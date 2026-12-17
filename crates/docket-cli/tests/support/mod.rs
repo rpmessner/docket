@@ -7,9 +7,9 @@ pub(super) fn sandbox(root: &Path) -> [(&'static str, &Path); 4] {
     for system in [
         "/usr/bin/hc",
         "/bin/hc",
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         "/opt/homebrew/bin/hc",
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         "/usr/local/bin/hc",
     ] {
         assert!(

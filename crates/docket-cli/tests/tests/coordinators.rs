@@ -22,6 +22,66 @@ fn project(root: &Path, client: &str) {
     .unwrap();
     script(&root.join("hc"), client);
 }
+#[cfg(target_os = "linux")]
+#[test]
+fn non_login_coordinator_reads_find_user_install_or_explain_its_absence() {
+    #[derive(serde::Deserialize)]
+    struct Route {
+        source: String,
+        address: Option<String>,
+        reason: Option<String>,
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(root);
+    File::create(root.join("live")).unwrap();
+    let bin = root.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::rename(root.join("hc"), bin.join("hc")).unwrap();
+    let report = || {
+        let output = super::docket(root)
+            .env("PATH", "/usr/bin:/bin")
+            .args(["coordinator", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice::<std::collections::BTreeMap<String, Route>>(&output.stdout).unwrap()
+    };
+    let key = root.join("sample project").display().to_string();
+    assert_eq!(report().get(&key).unwrap().address.as_deref(), Some("t8"));
+    assert!(matches!(
+        &read(root, &[]).coordinator(&key).unwrap().presence,
+        Presence::Live { address } if address == "t8"
+    ));
+    File::create(root.join("offline")).unwrap();
+    assert_eq!(
+        read(root, &[]).coordinator(&key).unwrap().presence,
+        Presence::Offline
+    );
+    fs::remove_file(bin.join("hc")).unwrap();
+    let missing = report();
+    for name in ["global", &key] {
+        let route = missing.get(name).unwrap();
+        assert_eq!(route.source, "unreachable");
+        assert!(
+            route
+                .reason
+                .as_deref()
+                .unwrap_or_default()
+                .contains("hc not found at ~/.local/bin/hc")
+        );
+    }
+    let data = read(root, &[]);
+    for project in ["", &key] {
+        let presence = &data.coordinator(project).unwrap().presence;
+        assert!(presence.incomplete());
+        assert!(matches!(
+            presence,
+            Presence::Trouble { reason, .. } if reason.contains("Herdr's hc not found at ~/.local/bin/hc")
+        ));
+    }
+}
+
 fn fixture(root: &Path) {
     project(
         root,
