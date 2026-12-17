@@ -87,10 +87,8 @@ impl Coordinator {
     }
 }
 
-fn recheck(
-    r: &Request,
-    ids: &[String],
-) -> Result<crate::coordinator::Route, Box<dyn std::error::Error>> {
+fn recheck(r: &Request, ids: &[String]) -> std::io::Result<crate::coordinator::Route> {
+    use std::io::Error;
     let root = Path::new(&r.project);
     let config = Config::read()?;
     let roots: Vec<_> = config
@@ -100,27 +98,35 @@ fn recheck(
         .map(docket_platform::expand_home)
         .collect();
     if !root.is_absolute() || !roots.iter().any(|p| p == root) {
-        return Err("Project changed".into());
+        return Err(Error::other("Project changed"));
     }
-    let rows = pulls(root, Kind::Repos)?;
+    let rows = pulls(root, Kind::Repos).map_err(Error::other)?;
     let labels = herdr::live_builds()?;
     let live = herdr::building_ids(&labels);
     let limits = crate::capacity::Limits::read(&docket_platform::window_config()?)?;
-    let repo = Repository::load_with(root, Some(&roots))?;
+    let repo = Repository::load_with(root, Some(&roots)).map_err(Error::other)?;
     let mut a = repo.remote_approvals(Some(&live), Some(&labels), Some(&limits))?;
-    let questions = Questions::open(root)?.list()?;
-    let steps = Steps::open(root)?.list()?;
+    let questions = Questions::open(root)
+        .and_then(|s| s.list())
+        .map_err(Error::other)?;
+    let steps = Steps::open(root)
+        .and_then(|s| s.list())
+        .map_err(Error::other)?;
     a.pickup = pickup(&repo, &roots, &a, &questions, &steps, &rows);
-    let queue = a.pickup.as_ref().ok_or("Incomplete read")?;
+    let queue = a
+        .pickup
+        .as_ref()
+        .ok_or_else(|| Error::other("Incomplete read"))?;
     if !ids.iter().all(|id| queue.contains(id)) {
-        return Err("Queue changed".into());
+        return Err(Error::other("Queue changed"));
     }
     let fresh = Config::read()?;
     let snapshot = herdr::coordinator_snapshot();
-    let c = Coordinator::observe(&fresh, &snapshot, &r.project).ok_or("No coordinator")?;
+    let c = Coordinator::observe(&fresh, &snapshot, &r.project)
+        .ok_or_else(|| Error::other("No coordinator"))?;
     let route = fresh.resolve(root, &snapshot);
     if c.ready_version(&a).as_ref() != Some(&r.version) || c.destination() != route.address() {
-        return Err("Route changed".into());
+        return Err(Error::other("Route changed"));
     }
     Ok(route)
 }

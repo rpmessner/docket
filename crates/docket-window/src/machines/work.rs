@@ -18,6 +18,7 @@ pub(crate) struct Work {
 #[derive(Clone, Default)]
 pub(super) struct Tools {
     menu: Option<String>,
+    dismissed: Option<String>,
     groups: std::collections::BTreeMap<String, gpui::FocusHandle>,
     hover: Option<String>,
     focus: Option<String>,
@@ -163,7 +164,17 @@ impl Machines {
             return None;
         }
         let park = editor.is_some();
-        let mut bar = div().flex().items_center().justify_end().gap_1().text_xs();
+        let current_review =
+            current.enabled && current.reviewed.version() == target.reviewed.version();
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_1()
+            .text_xs()
+            .when(!current_review, |d| {
+                d.child("Cancel and review the latest work.")
+            });
         if let Some(e) = editor {
             bar = bar
                 .child("Reason (optional)")
@@ -174,8 +185,7 @@ impl Machines {
             (if park { "Park" } else { "Confirm close" }, true),
         ] {
             let target = target.clone();
-            let enabled = !save
-                || (current.enabled && current.reviewed.version() == target.reviewed.version());
+            let enabled = !save || current_review;
             bar = bar.child(
                 kit::secondary(
                     t,
@@ -335,6 +345,15 @@ impl Machines {
         {
             return self.work_prompt(id, t, cx);
         }
+        self.work_receipt(s, name, t, cx)
+    }
+    fn work_receipt(
+        &self,
+        s: &super::Session,
+        name: &str,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> Option<Div> {
         let data = s.data.as_ref()?;
         let d = self.answers.rows.iter().rev().find(|d| {
             Some(&d.target.machine) == self.current()
@@ -344,9 +363,22 @@ impl Machines {
                     || (matches!(d.reviewed, Reviewed::Work { here: true, .. })
                         && Some(&d.target.project) == s.prefs.page.project.as_ref()))
         })?;
+        if d.request
+            .as_ref()
+            .is_some_and(|r| Some(&r.id) == s.tools.dismissed.as_ref())
+        {
+            return None;
+        }
         let message = match (&d.phase, &d.result) {
             (State::Confirmed, Some(Outcome::Confirmed { version, .. })) => {
                 let req = d.request.as_ref()?;
+                let unapproved = matches!(
+                    d.reviewed,
+                    Reviewed::Work {
+                        was_approved: false,
+                        ..
+                    }
+                );
                 let (text, can_undo) = match (req.op.as_str(), &req.args) {
                     ("batch_go", Args::Batch { scope, ids }) => (
                         format!(
@@ -355,26 +387,8 @@ impl Machines {
                         ),
                         true,
                     ),
-                    ("mark_go", _) => (
-                        format!("Approved {}", req.target),
-                        matches!(
-                            d.reviewed,
-                            Reviewed::Work {
-                                was_approved: false,
-                                ..
-                            }
-                        ),
-                    ),
-                    ("park_ticket", _) => (
-                        "Moved to Backlog".into(),
-                        matches!(
-                            d.reviewed,
-                            Reviewed::Work {
-                                was_approved: false,
-                                ..
-                            }
-                        ),
-                    ),
+                    ("mark_go", _) => (format!("Approved {}", req.target), unapproved),
+                    ("park_ticket", _) => ("Moved to Backlog".into(), unapproved),
                     ("close_stale", _) => ("Closed as stale".into(), true),
                     ("still_wanted", _) => ("Still wanted".into(), true),
                     ("bring_back", _) => ("Saved".into(), true),
@@ -424,7 +438,19 @@ impl Machines {
             .bg(rgb(t.surface))
             .map(crate::hit!(message.clone()))
             .child(message);
-        Some(row)
+        Some(row.when(!d.pending(), |row| {
+            let id = d.request.as_ref().map(|r| r.id.clone());
+            row.child(
+                kit::secondary(t, "dismiss-work", "Dismiss".into(), kit::State::Rest).on_click(
+                    cx.listener(move |shell, _, _, cx| {
+                        if let Some(session) = shell.machines.session_mut() {
+                            session.tools.dismissed.clone_from(&id);
+                            cx.notify();
+                        }
+                    }),
+                ),
+            )
+        }))
     }
 }
 impl Shell {
