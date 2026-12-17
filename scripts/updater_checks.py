@@ -1,13 +1,14 @@
 """Run by the CLI integration suite against the actual policy export."""
 import fcntl
 import os
+import pty
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from enrollment import enroll, review_cli, revoke, update_root
+from enrollment import enroll, grant, review_cli, revoke, update_root
 from mac.install import install_lock
 from updater import RollbackFailed, Target, Updater, Waiting
 
@@ -122,6 +123,54 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
         self.assertIn(f'Unmanaged install at {self.cli}', str(self.up.failure[1]))
         self.assertEqual(self.cli.read_text(), 'other')
         self.assertFalse(self.active.is_symlink())
+
+    def remove(self, answer='remove'):
+        master, slave = pty.openpty()
+        try:
+            os.write(master, (answer + '\n').encode())
+            return subprocess.run([Path(__file__).with_name('bootstrap'), '--remove'],
+                                  stdin=slave, text=True, capture_output=True, timeout=5,
+                                  env=dict(os.environ, XDG_RUNTIME_DIR=str(self.home / 'runtime')))
+        finally:
+            os.close(master)
+            os.close(slave)
+
+    @unittest.skipUnless(os.uname().sysname == 'Linux', 'Linux installer fixture')
+    def test_remove_confirms_then_revokes_and_removes_only_owned_outputs(self):
+        self.assertEqual(self.up.poll(), 'Current')
+        active = self.active.resolve()
+        other = self.up.root / ('build-' + '1' * 32)
+        other.mkdir()
+        self.assertNotEqual(self.remove('no').returncode, 0)
+        self.assertIsNotNone(grant(self.up.root))
+        self.assertTrue(self.cli.is_file())
+        with install_lock(self.cli.parent):
+            self.assertNotEqual(self.remove().returncode, 0)
+            self.assertIsNone(grant(self.up.root))
+            self.assertTrue(self.cli.is_file())
+        result = self.remove()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for path in (self.cli, self.menu, active, self.active, self.up.pending, self.up.root / 'install.json'):
+            self.assertIn(str(path), result.stdout)
+            self.assertFalse(path.exists() or path.is_symlink(), path)
+        self.assertTrue(other.exists())
+        self.assertTrue(self.source.is_dir())
+        self.assertEqual(self.remove().returncode, 0)
+
+    @unittest.skipUnless(os.uname().sysname == 'Linux', 'Linux installer fixture')
+    def test_remove_keeps_modified_outputs(self):
+        self.assertEqual(self.up.poll(), 'Current')
+        active = self.active.resolve()
+        (active / 'skills').write_text('edited')
+        self.menu.write_text('edited')
+        self.cli.unlink()
+        self.cli.symlink_to(self.source)
+        result = self.remove()
+        self.assertIsNone(grant(self.up.root))
+        self.assertIn('Keep for review', result.stdout)
+        self.assertEqual(self.cli.readlink(), self.source)
+        self.assertEqual(self.menu.read_text(), 'edited')
+        self.assertEqual((active / 'skills').read_text(), 'edited')
 
     def test_failed_build_and_failed_relaunch(self):
         self.assertEqual(self.up.poll(), 'Current')
