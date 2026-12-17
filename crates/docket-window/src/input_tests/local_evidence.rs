@@ -156,9 +156,17 @@ fn wait_visible(s: &mut Session, label: &str) {
             .app
             .update(|cx| cx.global::<super::Targets>().0.keys().cloned().collect());
         shown.retain(|name| {
-            ["ready", "Not ready", "missing", "Missing", "picture", "Before", "After"]
-                .iter()
-                .any(|word| name.contains(word))
+            [
+                "ready",
+                "Not ready",
+                "missing",
+                "Missing",
+                "picture",
+                "Before",
+                "After",
+            ]
+            .iter()
+            .any(|word| name.contains(word))
         });
         shown.sort();
         panic!("expected visible: {label}\nshown: {shown:#?}");
@@ -533,10 +541,7 @@ fn capture_design_card(out: &Path, filename: &str, width: u16, light: bool, link
 
     let png_file = dir.path().join("stub.png");
     write_png(&png_file, true, light);
-    stub(
-        dir.path(),
-        &format!("/bin/cat '{}'", png_file.display()),
-    );
+    stub(dir.path(), &format!("/bin/cat '{}'", png_file.display()));
 
     let mut model = Model::default();
     model.add_repo(docket_core::Repository::load(&root).unwrap());
