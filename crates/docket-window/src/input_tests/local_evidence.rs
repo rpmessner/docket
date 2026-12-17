@@ -68,7 +68,7 @@ fn setup_repo(root: &Path, linked: bool) {
             root,
             &[
                 "remote",
-                "add",
+                "set-url",
                 "origin",
                 "https://github.com/silverleaf/darkroom.git",
             ],
@@ -452,7 +452,7 @@ fn capture_pull(out: &Path, filename: &str, width: u16, light: bool, linked: boo
         (true, true) => "Not ready · 1 local picture missing",
         (true, false) => "Design evidence ready · 2 local pictures",
         (false, true) => "Not ready · 1 of 1 change needs fixes",
-        (false, false) => "Design evidence ready · 1 change · 2 pictures",
+        (false, false) => "Design evidence ready · 2 pictures",
     };
     wait_visible(&mut s, expected);
     save_shot(&mut s, out, filename);
@@ -570,6 +570,14 @@ fn capture_viewer(out: &Path, filename: &str, width: u16, light: bool, linked: b
     shell.model = Some(model);
     let mut s = Session::with_shell(shell, dir, f32::from(width), 790.);
     set_tone(&mut s, light);
+    if width == 658 {
+        s.hit("Decisions");
+    } else {
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.set_split(Some(48)).unwrap();
+        });
+        s.draw();
+    }
     let before_path = if linked {
         "builds/photo-3/before.png".to_owned()
     } else {
@@ -606,6 +614,10 @@ fn capture_viewer(out: &Path, filename: &str, width: u16, light: bool, linked: b
             Some(Viewer::screenshots_with_root(images, &after_path, entries, local_root).unwrap());
     });
     s.draw();
+    if paired && s.visible("Paired") {
+        s.hit("Paired");
+        s.draw();
+    }
     save_shot(&mut s, out, filename);
 }
 
