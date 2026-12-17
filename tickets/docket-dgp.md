@@ -2,7 +2,7 @@
 id: docket-dgp
 title: "Merged notice still reaches the coordinator that merged, when it closes out quickly"
 type: bug
-status: in_progress
+status: closed
 priority: 4
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "Merged as pull request 266 at 75fe1c4 and installed; gate exited 0; regression test failed on the base and passes in both orders of events."
 ---
 
 ## For you
