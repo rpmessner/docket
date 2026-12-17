@@ -2,7 +2,7 @@
 id: docket-4bo.17
 title: "Far pull outcomes: merged and closed wakes"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-4bo
 blocked_by: ["docket-4bo.16"]
