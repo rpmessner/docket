@@ -9,10 +9,45 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(any(test, target_os = "macos"))]
+fn mac_command(program: &str, inherited: Option<&OsStr>, brew: [&Path; 2]) -> Command {
+    let mut cmd = Command::new(program);
+    let path = inherited.unwrap_or_else(|| OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin"));
+    let mut dirs = Vec::new();
+    for dir in std::env::split_paths(path).chain(brew.map(Path::to_owned)) {
+        if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    if let Ok(path) = std::env::join_paths(dirs) {
+        cmd.env("PATH", path);
+    }
+    cmd
+}
+
+/// Keep desktop tool discovery local to Git and gh children of the forge reader.
+#[must_use]
+pub fn forge_command(program: &str) -> Command {
+    #[cfg(target_os = "macos")]
+    {
+        mac_command(
+            program,
+            std::env::var_os("PATH").as_deref(),
+            [Path::new("/opt/homebrew/bin"), Path::new("/usr/local/bin")],
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    Command::new(program)
+}
+
 #[must_use]
 pub fn remote_url(root: &Path) -> Option<String> {
+    remote_url_using(root, || forge_command("git"))
+}
+
+fn remote_url_using(root: &Path, command: impl Fn() -> Command) -> Option<String> {
     let git = |args: &[&str]| {
-        let Ok(output) = Command::new("git").current_dir(root).args(args).output() else {
+        let Ok(output) = command().current_dir(root).args(args).output() else {
             return None;
         };
         let Ok(text) = String::from_utf8(output.stdout) else {
@@ -112,6 +147,74 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stub(file: &Path, body: &str) {
+        use std::{fs, io::Write, os::unix::fs::PermissionsExt};
+        writeln!(fs::File::create_new(file).unwrap(), "#!/bin/sh\n{body}").unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn dock_finds_gh_outside_the_inherited_path() {
+        let dock = tempfile::tempdir().unwrap();
+        let brew = tempfile::tempdir().unwrap();
+        stub(&brew.path().join("gh"), "echo '[]'");
+        let cmd = mac_command(
+            "gh",
+            Some(dock.path().as_os_str()),
+            [brew.path(), dock.path()],
+        );
+        let output = run(dock.path(), None, Duration::from_secs(5), 1024, cmd).unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"[]\n");
+    }
+
+    #[test]
+    fn dock_missing_git_has_no_remote_but_brew_git_reads_the_tracked_one() {
+        let dock = tempfile::tempdir().unwrap();
+        let brew = tempfile::tempdir().unwrap();
+        let read = || {
+            remote_url_using(dock.path(), || {
+                mac_command(
+                    "git",
+                    Some(dock.path().as_os_str()),
+                    [dock.path(), brew.path()],
+                )
+            })
+        };
+        assert_eq!(read(), None);
+        stub(
+            &brew.path().join("git"),
+            r#"case "$*" in
+    'branch --show-current') echo feature;;
+    'config --get branch.feature.remote') echo upstream;;
+    'remote get-url -- upstream') echo git@github.com:demo/app.git;;
+    *) exit 1;;
+esac"#,
+        );
+        assert_eq!(read().as_deref(), Some("git@github.com:demo/app.git"));
+    }
+
+    #[test]
+    fn mac_search_preserves_precedence_and_defaults_only_when_unset() {
+        let brew = [Path::new("/opt/homebrew/bin"), Path::new("/usr/local/bin")];
+        for (path, expected) in [
+            (
+                None,
+                "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
+            ),
+            (
+                Some("/usr/local/bin:/bin:/bin"),
+                "/usr/local/bin:/bin:/opt/homebrew/bin",
+            ),
+        ] {
+            let command = mac_command("gh", path.map(OsStr::new), brew);
+            assert_eq!(
+                command.get_envs().find(|(key, _)| *key == "PATH"),
+                Some((OsStr::new("PATH"), Some(OsStr::new(expected))))
+            );
+        }
+    }
 
     #[test]
     fn pending_pipe_times_out_at_the_deadline() {

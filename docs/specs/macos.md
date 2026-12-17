@@ -151,6 +151,7 @@ note dates to BSD date on either side of a timezone boundary.
 M9. Git remains required for checkout work. Preserve tracked-remote selection,
 `origin` fallback and bounded `gh` execution, including time and output limits.
 No credentials or missing `gh` means unavailable pull data, not an empty result.
+Forge children only: deduplicate inherited PATH (system defaults if unset), then append missing `/opt/homebrew/bin` and `/usr/local/bin` without starting a shell.
 Probe `hc` and the Herdr app separately. A reachable `work_mac` is not proof
 that local GUI focus works. With `hc`, match the correct coordinator, show live
 build labels and send wakes once per eligible transition. Without the app,

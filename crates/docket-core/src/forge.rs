@@ -18,7 +18,7 @@ pub const LIST_LIMIT: u64 = 16 * 1024 * 1024;
 
 #[must_use]
 pub fn command(args: &[&str]) -> Command {
-    let mut cmd = Command::new("gh");
+    let mut cmd = docket_platform::checkout::forge_command("gh");
     cmd.env_remove("GH_REPO")
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
