@@ -2,7 +2,7 @@
 id: docket-lqi.8
 title: "macOS G: follow the journal across rotation"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-lqi
 blocked_by: ["docket-lqi.4"]
