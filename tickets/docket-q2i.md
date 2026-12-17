@@ -2,7 +2,7 @@
 id: docket-q2i
 title: "Board: show in-flight tickets without an epic by name, not only as No epic counts"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 301 after the owner's Approve; installed and relaunched on the desktop at 4f201419."
 ---
 
 ## For you

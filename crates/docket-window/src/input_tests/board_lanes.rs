@@ -108,7 +108,7 @@ fn sample_seeded(
 ) -> Session {
     let sandbox = tempfile::tempdir().unwrap();
     let root = sandbox.path().join("docket");
-    seed(&root, data, proposal);
+    seed_board(&root, data, proposal, seed);
     session(sandbox, width, height, rows)
 }
 
@@ -123,10 +123,15 @@ pub(super) fn albums(root: &std::path::Path) {
         "Restore the zoom level",
         "Save the library layout",
     ];
-    seed(root, &data, |_, text| text);
+    seed_board(root, &data, |_, text| text, |_| {});
 }
 
-fn seed(root: &std::path::Path, data: &[Epic<'_>], proposal: impl Fn(&str, String) -> String) {
+fn seed_board(
+    root: &std::path::Path,
+    data: &[Epic<'_>],
+    proposal: impl Fn(&str, String) -> String,
+    seed: impl FnOnce(&std::path::Path),
+) {
     let tickets = root.join("tickets");
     fs::create_dir_all(&tickets).unwrap();
     seed(&tickets);
