@@ -14,6 +14,7 @@ pub(crate) struct Work {
     target: Target,
     reviewed: Reviewed,
     pub(crate) enabled: bool,
+    inline: bool,
 }
 #[derive(Clone, Default)]
 pub(super) struct Tools {
@@ -159,7 +160,7 @@ impl Machines {
             }
         }
     }
-    pub(crate) fn work_prompt(&self, id: &str, t: Theme, cx: &Context<Shell>) -> Option<Div> {
+    fn work_prompt(&self, id: &str, t: Theme, cx: &Context<Shell>) -> Option<Div> {
         let (target, editor) = self.session()?.tools.prompt.as_ref()?;
         let current = self.work_control(id)?;
         if target.target != current.target {
@@ -295,6 +296,21 @@ impl Machines {
                 && d.pending()
         })
     }
+    // Timeline and Work approvals can show the same ticket side by side.
+    // Only the pane that opened the prompt may mount its editor.
+    pub(crate) fn timeline_control(&self, id: &str) -> Option<Work> {
+        let mut work = self.work_control(id)?;
+        work.inline = true;
+        Some(work)
+    }
+    pub(crate) fn timeline_prompt(&self, id: &str, t: Theme, cx: &Context<Shell>) -> Option<Div> {
+        let (target, _) = self.session()?.tools.prompt.as_ref()?;
+        if target.inline {
+            self.work_prompt(id, t, cx)
+        } else {
+            None
+        }
+    }
     pub(crate) fn work_control(&self, id: &str) -> Option<Work> {
         let s = self.session()?;
         let a = self.far_approvals()?;
@@ -314,6 +330,7 @@ impl Machines {
             && (matches!(id, "global" | "limit")
                 || a.live.as_ref().is_some_and(|ids| !ids.contains(id)));
         Some(Work {
+            inline: false,
             target,
             reviewed: Reviewed::Work {
                 work_version: version.clone(),
@@ -341,8 +358,8 @@ impl Machines {
     }
     pub(super) fn work_feedback(&self, name: &str, t: Theme, cx: &Context<Shell>) -> Option<Div> {
         let s = self.session()?;
-        if s.prefs.page.tickets.active() != Some(super::Finder::Timeline)
-            && let Some((target, _)) = &s.tools.prompt
+        if let Some((target, _)) = &s.tools.prompt
+            && !target.inline
             && let Some(id) = target.target.id.strip_prefix("work:")
         {
             return self.work_prompt(id, t, cx);

@@ -225,6 +225,9 @@ fn far_timeline_tools() {
             s.hit("Tickets");
         }
         s.hit("Timeline");
+        if width == 1198 {
+            s.hit("Work approvals");
+        }
         let row = s.bounds("test-1.1");
         s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
             position: row.center(),
@@ -233,6 +236,9 @@ fn far_timeline_tools() {
         s.draw();
         assert!(row.contains(&s.bounds("test-1.1 Still wanted").center()));
         s.hit("test-1.1 Close as stale");
+        if width == 1198 {
+            assert!(s.bounds("test-1.1 Cancel").right() < s.bounds("Divider").left());
+        }
         s.hit("test-1.1 Cancel");
         s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
             position: row.center(),

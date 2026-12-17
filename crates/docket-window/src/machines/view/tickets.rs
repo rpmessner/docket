@@ -122,16 +122,30 @@ impl<'a> View<'a> {
 
     fn tabs(&self) -> Div {
         let mut tabs = crate::view::panes::tab_row(self.t);
+        let parked = scoped(self.s)
+            .iter()
+            .filter_map(|p| p.sections.tickets.as_ref()?.rows.as_ref())
+            .flatten()
+            .filter(|r| r.status == "deferred")
+            .count();
         for (view, label) in TABS {
             let mut next = self.s.prefs.page.clone();
             next.tickets.decisions = false;
             next.tickets.view = Some(view);
             next.tickets.selection = None;
             tabs = tabs.child(
-                decision_tab(self.t, label, self.finder == view, 0).on_click(
-                    self.cx
-                        .listener(move |shell, _, _, cx| shell.machine_page(next.clone(), cx)),
-                ),
+                decision_tab(self.t, label, self.finder == view, 0)
+                    .when(view == Finder::Backlog && parked > 0, |tab| {
+                        tab.child(
+                            div()
+                                .text_color(rgb(self.t.muted))
+                                .child(format!("({parked})")),
+                        )
+                    })
+                    .on_click(
+                        self.cx
+                            .listener(move |shell, _, _, cx| shell.machine_page(next.clone(), cx)),
+                    ),
             );
         }
         if !self.s.layout.narrow() {
@@ -308,9 +322,24 @@ impl<'a> View<'a> {
                     .flatten()
                     .filter(|r| r.state == "closed")
                     .count();
+                let bar = self
+                    .t
+                    .board_heading(self.s.filters.board, done, false, self.cx);
                 list = list.child(
-                    self.t
-                        .board_heading(self.s.filters.board, done, false, self.cx),
+                    row()
+                        .flex_wrap()
+                        .child(kit::secondary(
+                            self.t,
+                            "far-epics",
+                            "Epic map".into(),
+                            kit::State::Disabled,
+                        ))
+                        .child(
+                            line("Epic map is local only.".into())
+                                .text_sm()
+                                .text_color(rgb(self.t.muted)),
+                        )
+                        .child(bar.flex_1()),
                 );
             }
             Finder::Graph => {
@@ -403,11 +432,10 @@ impl<'a> View<'a> {
                 .collect();
             if let Some(first) = lane.first() {
                 let ink = self.t.color(state);
-                let heading = row()
-                    .justify_between()
-                    .text_color(rgb(ink))
-                    .child(status(first).0)
-                    .child(lane.len().to_string());
+                let heading = self
+                    .t
+                    .lane_title(status(first).0, lane.len(), ink)
+                    .flex_none();
                 lanes = lanes.child(
                     stack()
                         .flex_1()

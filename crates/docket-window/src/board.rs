@@ -454,6 +454,27 @@ impl Theme {
                 .on_click(cx.listener(move |s, _, _, cx| s.view_all(epic.as_deref(), state, cx))),
         )
     }
+    pub(crate) fn lane_title(self, title: &'static str, count: usize, color: u32) -> Div {
+        #[cfg(test)]
+        let label = format!("{title} ({count})");
+        let heading = column()
+            .map(crate::hit!(label))
+            .items_center()
+            .gap_1()
+            .px_2()
+            .text_color(rgb(color))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child(div().flex_1().min_w_0().child(title))
+            .child(count.to_string());
+        if count == 0 {
+            heading.text_size(px(11.5)).flex_none()
+        } else {
+            heading
+                .min_h(px(29.))
+                .rounded(px(5.))
+                .bg(rgb(self.wash(color, 10)))
+        }
+    }
     fn lane_titles(self, board: &Dashboard<'_>, mode: mode::State, colors: [u32; 4]) -> Div {
         let mut headings = columns();
         let mut legend = columns();
@@ -467,26 +488,11 @@ impl Theme {
             if !mode.visible(header.state) {
                 continue;
             }
-            #[cfg(test)]
-            let label = format!("{} ({})", header.title, header.count);
-            let heading = column()
-                .map(crate::hit!(label))
-                .items_center()
-                .gap_1()
-                .px_2()
-                .text_color(rgb(color))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(div().flex_1().min_w_0().child(header.title))
-                .child(header.count.to_string());
+            let heading = self.lane_title(header.title, header.count, color);
             if header.count == 0 {
-                legend = legend.child(heading.text_size(px(11.5)).flex_none());
+                legend = legend.child(heading);
             } else {
-                headings = headings.child(
-                    heading
-                        .min_h(px(29.))
-                        .rounded(px(5.))
-                        .bg(rgb(self.wash(color, 10))),
-                );
+                headings = headings.child(heading);
             }
         }
         if single {
