@@ -24,6 +24,7 @@ pub mod stalled;
 pub mod status;
 pub mod store_paths;
 mod ticket;
+pub mod updater;
 pub mod work_approval;
 
 pub use codec::{ParseError, parse, print};

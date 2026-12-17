@@ -582,6 +582,15 @@ impl Shell {
         if !q.evidence.is_empty() {
             let mut evidence = evidence_group(t).map(crate::hit!("Evidence"));
             for (i, name) in q.evidence.iter().enumerate() {
+                // A previous review cannot fetch against a newer record version.
+                let name = if docket_core::forge::image_repo(name).is_some() {
+                    name.split_once("/blob/")
+                        .map_or(name.as_str(), |(_, path)| {
+                            path.trim_end_matches("?raw=true")
+                        })
+                } else {
+                    name.as_str()
+                };
                 evidence = evidence.child(
                     div()
                         .text_color(rgb(t.accent))

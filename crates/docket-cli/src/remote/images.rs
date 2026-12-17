@@ -42,12 +42,19 @@ fn load(req: &ImageRequest) -> Result<String, &'static str> {
         .chain(watch)
         .find(|(p, _)| p.to_str() == Some(&req.project))
         .ok_or("Project unavailable")?;
-    let rows = super::pulls(&root, kind)?;
-    let pull = rows
-        .iter()
-        .find(|p| p.url == req.target && p.details.image_version.as_ref() == Some(&req.version))
-        .ok_or("Pull changed")?;
-    let cmd = forge::pull_image(&pull.url, &pull.body, &req.image).ok_or("Image unavailable")?;
+    let cmd = if req.target.starts_with("https://") {
+        let rows = super::pulls(&root, kind)?;
+        let pull = rows
+            .iter()
+            .find(|p| p.url == req.target && p.details.image_version.as_ref() == Some(&req.version))
+            .ok_or("Pull changed")?;
+        forge::pull_image(&pull.url, &pull.body, &req.image)
+    } else if kind == Kind::Repos && attached(&root, req) {
+        forge::approval_image(&root, &req.image)
+    } else {
+        None
+    }
+    .ok_or("Image unavailable")?;
     // Leave room for both the detail and Herdr base64 envelopes.
     let data = forge::response(checkout::run(
         &root,
@@ -59,6 +66,28 @@ fn load(req: &ImageRequest) -> Result<String, &'static str> {
     (!data.is_empty())
         .then(|| encode(&data))
         .ok_or("Empty image")
+}
+
+fn attached(root: &std::path::Path, req: &ImageRequest) -> bool {
+    if let Ok(rows) = super::Questions::open(root).and_then(|store| store.list())
+        && let Some(q) = rows.into_iter().find(|q| q.header.id == req.target)
+    {
+        return q.evidence.contains(&req.image)
+            && remote::Card::new(q).is_ok_and(|card| card.version == req.version);
+    }
+    super::Steps::open(root)
+        .and_then(|store| store.list())
+        .is_ok_and(|rows| {
+            rows.iter().any(|step| {
+                step.id == req.target
+                    && remote::step_version(step).is_ok_and(|version| version == req.version)
+                    && (step.evidence.contains(&req.image)
+                        || step
+                            .details
+                            .as_ref()
+                            .is_some_and(|d| d.images().any(|url| url == &req.image)))
+            })
+        })
 }
 
 fn encode(bytes: &[u8]) -> String {

@@ -81,6 +81,36 @@ fn project(width: u16, height: f32, prefix: &str, setup: impl FnOnce(&std::path:
     s
 }
 
+#[test]
+fn check_fill_continues_through_view_run() {
+    use docket_platform::Appearance::{Dark, Light};
+    for appearance in [Dark, Light] {
+        let mut s = fixture(658, 820.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.model.as_mut().unwrap().theme =
+                crate::theme::Theme::default().resolve(Some(appearance));
+        });
+        show(&mut s, &["failed"], false);
+        let t = s.window_theme();
+        let fill = match appearance {
+            Dark => t.chrome,
+            Light => t.background,
+        };
+        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+        let frame = image::load_from_memory(&png).unwrap().into_rgba8();
+        s.assert_frame_ink("Tests name", &frame, fill);
+        // Cross both edges of the link above its text, but inside the row.
+        let run = s.bounds("Tests run");
+        let [_, red, green, blue] = fill.to_be_bytes();
+        let scale = frame.width().checked_div(658).unwrap();
+        let pixel = |p: gpui::Pixels| u32::from(p).saturating_mul(scale);
+        let y = pixel(run.top()).saturating_add(3);
+        for x in pixel(run.left()).saturating_sub(2)..pixel(run.right()).saturating_add(2) {
+            assert_eq!(frame.get_pixel(x, y).0, [red, green, blue, 255], "x={x}");
+        }
+    }
+}
+
 fn show(s: &mut Session, states: &[&str], long: bool) {
     s.shell.update(&mut s.app, |shell, cx| {
         buttons::seed(

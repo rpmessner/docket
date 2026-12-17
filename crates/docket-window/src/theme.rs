@@ -135,6 +135,15 @@ impl Theme {
         }
     }
 
+    /// Neutral inset on a card. In light mode chrome nearly matches the card surface.
+    pub(crate) fn inset_fill(self) -> u32 {
+        if light(self.background) > light(self.foreground) {
+            self.background
+        } else {
+            self.chrome
+        }
+    }
+
     fn with_hierarchy(mut self) -> Self {
         let ink = if contrast(self.foreground, self.background, 4.5) {
             self.foreground
