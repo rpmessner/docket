@@ -42,7 +42,17 @@ fn absolute(path: &Path) -> io::Result<&str> {
 
 fn entry(binary: &Path, home: &Path) -> io::Result<String> {
     // Exec quoting is decoded after desktop string escapes, not by a shell.
-    let exec = absolute(binary)?
+    // current_exe resolves the updater's selector. Never pin a menu to one build.
+    let stable = home.join(".cargo/bin/docket");
+    let managed = binary
+        .strip_prefix(home.join(".local/share/docket/updater"))
+        .is_ok_and(|path| {
+            path.starts_with("current")
+                || (path.components().count() == 3
+                    && path.as_os_str().as_encoded_bytes().starts_with(b"build-")
+                    && path.ends_with("bin/docket"))
+        });
+    let exec = absolute(if managed { &stable } else { binary })?
         .replace('\\', r"\\\\")
         .replace('"', r#"\\""#)
         .replace('$', r"\\$")
@@ -304,6 +314,14 @@ mod tests {
                 .join("scalable/apps/org.docketapp.Docket.svg")
                 .is_file()
         );
+    }
+
+    #[test]
+    fn managed_menu_survives_a_generation_change() {
+        let home = Path::new("/home/viewer");
+        let binary = home.join(".local/share/docket/updater/build-123/bin/docket");
+        let text = super::entry(&binary, home).expect("desktop entry");
+        assert!(text.contains("Exec=\"/home/viewer/.cargo/bin/docket\" ui"));
     }
 
     #[test]

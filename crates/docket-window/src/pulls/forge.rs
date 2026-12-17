@@ -116,6 +116,7 @@ fn graphql_reset(root: &Path, path: Option<&OsStr>) -> Option<i64> {
     }
     #[derive(serde::Deserialize)]
     struct Graphql {
+        remaining: u64,
         reset: i64,
     }
     let Ok(bytes) = run(
@@ -130,7 +131,8 @@ fn graphql_reset(root: &Path, path: Option<&OsStr>) -> Option<i64> {
     let Ok(quota) = serde_json::from_slice::<Quota>(&bytes) else {
         return None;
     };
-    Some(quota.resources.graphql.reset)
+    let graphql = quota.resources.graphql;
+    (graphql.remaining == 0).then_some(graphql.reset)
 }
 
 pub(super) fn list(
@@ -138,11 +140,12 @@ pub(super) fn list(
     root: &Path,
     path: Option<&OsStr>,
     timeout: Duration,
-    limit: Option<&super::refresh::RateLimit>,
+    limit: Option<(&super::throttle::RateLimit, bool)>,
 ) -> Listing {
-    if limit.is_some_and(super::refresh::RateLimit::paused) {
-        return Err(LIMITED);
-    }
+    let attempt = match limit {
+        Some((limit, manual)) => Some((limit, limit.begin(manual).ok_or(LIMITED)?)),
+        None => None,
+    };
     let output = checkout::run(
         root,
         path,
@@ -150,16 +153,19 @@ pub(super) fn list(
         forge::LIST_LIMIT,
         forge::open_pulls(repo),
     );
-    if let Some(limit) = limit
+    if let Some((limit, generation)) = attempt
         && let Ok(reply) = &output
         && !reply.status.success()
-        && limit.observe(&reply.stderr, || graphql_reset(root, path))
+        && limit.observe(generation, &reply.stderr, || graphql_reset(root, path))
     {
         return Err(LIMITED);
     }
     forge::response(output)
         .and_then(|bytes| parse(&bytes))
         .map(|mut rows| {
+            if let Some((limit, generation)) = attempt {
+                limit.success(generation);
+            }
             let names = forge::advisory_checks(root);
             for pull in &mut rows {
                 pull.classify(&names);
