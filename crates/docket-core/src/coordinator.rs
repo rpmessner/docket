@@ -1,6 +1,8 @@
 //! Coordinator addresses are observations, never part of the repository record.
 pub mod global;
 pub mod link;
+mod notices;
+pub use notices::Notices;
 pub mod parking;
 use crate::{Repository, herdr::Snapshot};
 use global::{Role, role};

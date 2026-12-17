@@ -122,6 +122,13 @@ fn parse(ticket: &str, text: &str) -> Result<LoopRecord, String> {
 }
 
 impl LoopRecord {
+    pub(crate) fn launcher(&self, ticket: &str, terminal: &str, cwd: &Path) -> Option<&str> {
+        (self.terminal.as_deref() == Some(terminal)
+            && self.worktree.as_deref().map(Path::new) == Some(cwd)
+            && self.tickets.iter().any(|id| id == ticket))
+        .then_some(self.coordinator.as_deref())?
+    }
+
     fn consume(&mut self, line: &str, journal: bool, legacy: bool) -> Result<bool, String> {
         let Some(body) = line.strip_prefix("- ") else {
             return Ok(false);

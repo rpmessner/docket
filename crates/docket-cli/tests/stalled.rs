@@ -181,6 +181,7 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             run(root, &["go", id, "--owner"]);
         }
         fs::File::create(root.join("hc")).unwrap().write_all(br#"#!/bin/sh
+if [ "$2" = --all ]; then echo '{"terminals":[{"address":"t8","state":"finished"}]}'; exit 0; fi
 case "$1" in
 ls) echo ls >> calls; echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"},{"address":"t3","state":"live"}]}' ;;
 get) case "$2" in
@@ -191,6 +192,45 @@ esac
 echo '{"address":"'"$2"'","state":"live","cwd":"'"$PWD"'","labels":{"role":"coordinator"'"$scope"'},"foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"}}' ;;
 *) exit 1;;
 esac"#).unwrap();
+    }
+
+    #[test]
+    fn scoped_report_reminder_has_one_owner() {
+        #[derive(Deserialize)]
+        struct Reports {
+            unreported: Vec<Item>,
+        }
+        #[derive(Deserialize)]
+        struct Item {
+            id: String,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        scoped_fixture(root);
+        run(root, &["update", ROOT, "--status", "in_progress"]);
+        let folder = root.canonicalize().unwrap().join("builds").join(ROOT);
+        fs::create_dir_all(&folder).unwrap();
+        let report = folder.join("report.md");
+        fs::File::create(&report).unwrap();
+        writeln!(
+            fs::File::create(folder.join("loop.md")).unwrap(),
+            "- Branch: feat/unpublished\n- Terminal: t8\n- Report: {}",
+            report.display()
+        )
+        .unwrap();
+        writeln!(fs::File::create(root.join("pull")).unwrap(), "closed").unwrap();
+        for scope in ["docket-a", "docket-b", "repo"] {
+            let rows: Reports =
+                serde_json::from_str(&run(root, &["stalled", "--scope", scope, "--json"])).unwrap();
+            let expected = (scope == "docket-a").then_some(ROOT);
+            assert!(
+                rows.unreported
+                    .iter()
+                    .map(|row| row.id.as_str())
+                    .eq(expected),
+                "{scope}"
+            );
+        }
     }
 
     #[test]
