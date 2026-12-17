@@ -3,6 +3,8 @@
 pub mod checkout;
 #[cfg(feature = "window")]
 mod chrome;
+#[cfg(feature = "client")]
+pub mod herdr;
 #[cfg(feature = "window")]
 pub use chrome::*;
 #[cfg(feature = "client")]

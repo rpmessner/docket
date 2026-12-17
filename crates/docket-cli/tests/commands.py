@@ -32,8 +32,9 @@ class Commands(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         from unittest.mock import patch
-        self.assertFalse(Path('/usr/bin/hc').exists(), 'fixture PATH exposes a real hc')
-        self.enterContext(patch.dict(os.environ, PATH='/usr/bin', XDG_RUNTIME_DIR=str(self.root),
+        for client in ['/usr/bin/hc', '/opt/homebrew/bin/hc', '/usr/local/bin/hc']:
+            self.assertFalse(Path(client).exists(), f'fixture PATH exposes {client}')
+        self.enterContext(patch.dict(os.environ, PATH='/usr/bin', HOME=str(self.root), XDG_RUNTIME_DIR=str(self.root),
                                      XDG_CONFIG_HOME=str(self.root)))
         subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
         (self.root / "tickets").mkdir()

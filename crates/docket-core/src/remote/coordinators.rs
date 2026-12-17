@@ -142,6 +142,11 @@ impl Coordinator {
                 return None;
             }
         }
+        if let Some(reason) = herdr::missing_client(snapshot) {
+            c.presence = Presence::Trouble {
+                reason: reason.into(),
+            };
+        }
         let executable = launcher(config, key);
         if executable.is_none() && matches!(c.presence, Presence::Missing | Presence::Ended { .. })
         {
@@ -275,7 +280,10 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'s
         &r.project
     });
     let exe = std::env::current_exe().map_err(|_error| "Cannot locate docket")?;
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = docket_platform::herdr::desktop_path()
+        .map_err(|_error| "Invalid launcher path")?
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
     let paths = std::env::join_paths(
         exe.parent()
             .into_iter()

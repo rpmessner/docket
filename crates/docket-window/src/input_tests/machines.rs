@@ -447,6 +447,33 @@ fn assert_ticket_finders(s: &mut Session, failed: bool) {
     assert!(s.visible("Pull requests"));
 }
 
+fn check_hc_footer(s: &mut Session, width: u16) {
+    use std::io::ErrorKind;
+    assert!(s.visible("Focus"));
+    capture(s, width, "hc-live");
+    for (kind, label) in [
+        (ErrorKind::TimedOut, "hc-offline"),
+        (ErrorKind::NotFound, "no-hc"),
+    ] {
+        let observed = docket_core::remote::Coordinator::observe(
+            &docket_core::coordinator::Config::default(),
+            &Err(kind.into()),
+            "",
+        )
+        .unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.coordinator_fixture(observed.presence, None);
+        });
+        s.draw();
+        assert!(!s.visible("Start") && !s.visible("Focus"));
+        assert_eq!(
+            s.visible("Coordinator: Herdr's hc not found at ~/.local/bin/hc or on PATH"),
+            kind == ErrorKind::NotFound
+        );
+        capture(s, width, label);
+    }
+}
+
 #[test]
 fn far_coordinators() {
     use docket_core::remote::Presence;
@@ -460,12 +487,22 @@ fn far_coordinators() {
         s.hit("work_mac");
         s.shell.update(&mut s.app, |shell, _| {
             shell.machines.fixture("connected", vec![]);
-            shell.machines.coordinator_fixture(Presence::Missing, None);
+            shell.machines.coordinator_fixture(
+                Presence::Live {
+                    address: "t7".into(),
+                },
+                None,
+            );
         });
         s.draw();
         s.hit("Work approvals");
         s.hit("Project picker");
         s.hit("Choose alpha");
+        check_hc_footer(&mut s, width);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.coordinator_fixture(Presence::Missing, None);
+        });
+        s.draw();
         assert!(s.visible("Start"));
         s.hit("Start");
         assert!(!s.visible("Start"));

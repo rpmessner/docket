@@ -359,10 +359,26 @@ pub fn isolate_client(client: Option<&std::path::Path>) -> io::Result<()> {
     Ok(())
 }
 
+/// A missing executable is not evidence about the state of the Herdr core.
+#[must_use]
+pub fn missing_client(snapshot: &io::Result<Snapshot>) -> Option<&'static str> {
+    snapshot
+        .as_ref()
+        .err()
+        .filter(|error| error.kind() == io::ErrorKind::NotFound)
+        .map(|_| "Herdr's hc not found at ~/.local/bin/hc or on PATH")
+}
+
 fn client() -> io::Result<Command> {
     match FIXTURE.get() {
         Some(Some(path)) if path.is_absolute() => Ok(Command::new(path)),
-        None if !cfg!(test) => Ok(Command::new("hc")),
+        None if !cfg!(test) => {
+            let mut hc = Command::new("hc");
+            if let Some(path) = docket_platform::herdr::desktop_path()? {
+                hc.env("PATH", path);
+            }
+            Ok(hc)
+        }
         _ => Err(io::ErrorKind::PermissionDenied.into()),
     }
 }
