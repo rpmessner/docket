@@ -1,0 +1,142 @@
+//! The desktop coordinator supplies the verified integration commit after install.
+//! Neither the reader nor the window consults the runtime checkout.
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{self, Write},
+    path::Path,
+};
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    version: u8,
+    generation: u64,
+    source_sha: String,
+}
+
+fn full_sha(sha: &str) -> bool {
+    sha.len() == 40
+        && sha != "0000000000000000000000000000000000000000"
+        && sha
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn read(path: &Path) -> io::Result<Option<Receipt>> {
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+        Ok(meta) if !meta.is_file() => {
+            return Err(io::Error::other("expected a regular install receipt"));
+        }
+        Ok(_) => {}
+    }
+    let bytes = fs::read(path)?;
+    let receipt: Receipt = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    if receipt.version != 1 || receipt.generation == 0 || !full_sha(&receipt.source_sha) {
+        return Err(io::Error::other("invalid or unsupported install receipt"));
+    }
+    Ok(Some(receipt))
+}
+
+fn publish(dir: &Path, path: &Path, sha: &str) -> io::Result<Receipt> {
+    if !full_sha(sha) || Some(sha) != docket_wire::SOURCE_SHA {
+        return Err(super::usage(
+            "installed CLI does not match the full integration SHA",
+        ));
+    }
+    fs::create_dir_all(dir)?;
+    // Lock a stable sibling: the receipt inode changes at every publication.
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("install-receipt.lock"))?;
+    lock.lock()?;
+    if super::ui::running_sha()?.as_deref() != Some(sha) {
+        return Err(io::Error::other(
+            "running window did not confirm the installed revision",
+        ));
+    }
+    record_verified(dir, path, sha)
+}
+
+fn record_verified(dir: &Path, path: &Path, sha: &str) -> io::Result<Receipt> {
+    let generation = match read(path)? {
+        Some(previous) if previous.source_sha == sha => return Ok(previous),
+        Some(previous) => previous
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("install generation exhausted"))?,
+        None => 1,
+    };
+    let receipt = Receipt {
+        version: 1,
+        generation,
+        source_sha: sha.to_owned(),
+    };
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut temp, &receipt).map_err(io::Error::other)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|e| e.error)?;
+    File::open(dir)?.sync_all()?;
+    Ok(receipt)
+}
+
+pub(super) fn run(args: &[String]) -> io::Result<()> {
+    let dir = docket_platform::data_dir()?;
+    let path = dir.join("install-receipt.json");
+    let receipt = match args {
+        [format] if format == "--json" => {
+            read(&path)?.ok_or_else(|| io::Error::other("no verified desktop install"))?
+        }
+        [verb, sha] if verb == "publish" => publish(&dir, &path, sha)?,
+        _ => {
+            return Err(super::usage(
+                "expected install-receipt --json or install-receipt publish SHA",
+            ));
+        }
+    };
+    writeln!(
+        io::stdout().lock(),
+        "{}",
+        serde_json::to_string(&receipt).map_err(io::Error::other)?
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retries_are_idempotent_but_rollback_is_a_new_generation() {
+        let dir = tempfile::tempdir().expect("data dir");
+        let path = dir.path().join("receipt");
+        let first = "a".repeat(40);
+        let second = "b".repeat(40);
+        for (sha, expected) in [(&first, 1), (&second, 2), (&second, 2), (&first, 3)] {
+            record_verified(dir.path(), &path, sha).expect("publish");
+            let saved = read(&path).expect("read").expect("receipt");
+            assert_eq!(saved.generation, expected);
+            assert_eq!(&saved.source_sha, sha);
+        }
+    }
+
+    #[test]
+    fn generation_cannot_wrap() {
+        let dir = tempfile::tempdir().expect("data dir");
+        let path = dir.path().join("receipt");
+        let last = Receipt {
+            version: 1,
+            generation: u64::MAX,
+            source_sha: "a".repeat(40),
+        };
+        serde_json::to_writer(File::create_new(&path).expect("create"), &last).expect("fixture");
+        assert!(record_verified(dir.path(), &path, &"b".repeat(40)).is_err());
+        assert_eq!(
+            read(&path).expect("read").expect("receipt").generation,
+            u64::MAX
+        );
+    }
+}
