@@ -2,7 +2,7 @@
 id: docket-lqi.17
 title: "macOS P: Notification Center alerts"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-lqi
 blocked_by: ["docket-lqi.5","docket-lqi.6"]

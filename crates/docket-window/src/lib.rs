@@ -223,13 +223,7 @@ impl Shell {
         };
         Self {
             started,
-            alerts: alerts::Alerts::new(|notice| {
-                docket_platform::notify(&docket_platform::Notification {
-                    title: format!("Local · {}", notice.title),
-                    key: notice.key.clone(),
-                    body: notice.body.clone(),
-                })
-            }),
+            alerts: alerts::Alerts::desktop(),
             active: window.is_window_active(),
             ..Self::empty(journal)
         }
@@ -534,6 +528,7 @@ pub fn run_on(initial: Option<String>) -> io::Result<()> {
     let path = docket_platform::window_config()?;
     let (result, failure) = mpsc::channel();
     docket_platform::application().run(move |cx: &mut App| {
+        docket_platform::prepare_notifications(cx);
         let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = docket_platform::window_options(WindowBounds::Windowed(bounds));
