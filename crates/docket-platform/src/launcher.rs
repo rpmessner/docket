@@ -51,7 +51,7 @@ fn entry(binary: &Path, home: &Path) -> io::Result<String> {
     let folder = absolute(home)?.replace('\\', r"\\");
     Ok(format!(
         "[Desktop Entry]\nType=Application\nName=Docket\nExec=\"{exec}\" ui\nPath={folder}\n\
-         Icon=accessories-text-editor\nTerminal=false\nCategories=Development;ProjectManagement;\nX-Docket-Managed=true\n"
+         Icon=org.docketapp.Docket\nTerminal=false\nCategories=Development;ProjectManagement;\nX-Docket-Managed=true\n"
     ))
 }
 
@@ -63,31 +63,78 @@ pub fn install() -> io::Result<PathBuf> {
     }
     let home = env::home_dir().ok_or_else(|| io::Error::other("no home directory"))?;
     let text = entry(&env::current_exe()?, &home)?;
-    let dir = crate::data_dir()?.with_file_name("applications");
+    install_at(&crate::data_dir()?, &text)
+}
+
+fn install_at(data: &Path, text: &str) -> io::Result<PathBuf> {
+    let dir = data.with_file_name("applications");
     fs::create_dir_all(&dir)?;
     let path = dir.join("docket.desktop");
-    match fs::symlink_metadata(&path) {
+    let unchanged = match fs::symlink_metadata(&path) {
         Ok(metadata) if !metadata.is_file() => {
             return Err(io::Error::other("docket.desktop is not a regular file"));
         }
         Ok(_) => {
             let previous = fs::read_to_string(&path)?;
-            if previous == text {
-                return Ok(path);
-            }
             if !previous.lines().any(|line| line == "X-Docket-Managed=true") {
                 return Err(io::Error::other(
                     "refusing to replace an unrelated docket.desktop",
                 ));
             }
+            previous == text
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
         Err(e) => return Err(e),
+    };
+    install_icons(&data.with_file_name("icons").join("hicolor"))?;
+    if !unchanged {
+        replace(&dir, &path, text.as_bytes())?;
     }
-    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    temp.write_all(text.as_bytes())?;
-    temp.persist(&path)?;
     Ok(path)
+}
+
+fn replace(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    temp.write_all(bytes)?;
+    temp.persist(path)?;
+    Ok(())
+}
+
+fn install_icons(theme: &Path) -> io::Result<()> {
+    let icons: &[(&str, &[u8])] = &[
+        ("16x16", include_bytes!("../icons/docket-16.png")),
+        ("32x32", include_bytes!("../icons/docket-32.png")),
+        ("48x48", include_bytes!("../icons/docket-48.png")),
+        ("64x64", include_bytes!("../icons/docket-64.png")),
+        ("128x128", include_bytes!("../icons/docket-128.png")),
+        ("256x256", include_bytes!("../icons/docket-256.png")),
+        ("512x512", include_bytes!("../icons/docket-512.png")),
+        ("1024x1024", include_bytes!("../icons/docket-1024.png")),
+        ("scalable", include_bytes!("../icons/docket.svg")),
+    ];
+    let mut changed = false;
+    for &(size, bytes) in icons {
+        let dir = theme.join(size).join("apps");
+        let extension = if size == "scalable" { "svg" } else { "png" };
+        let path = dir.join(format!("org.docketapp.Docket.{extension}"));
+        fs::create_dir_all(&dir)?;
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if !meta.is_file() => {
+                return Err(io::Error::other("icon is not a regular file"));
+            }
+            Ok(_) if fs::read(&path)? == bytes => continue,
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        replace(&dir, &path, bytes)?;
+        changed = true;
+    }
+    if changed {
+        // Theme readers use the top-level directory mtime to invalidate caches.
+        fs::File::open(theme)?.set_modified(std::time::SystemTime::now())?;
+    }
+    Ok(())
 }
 
 /// Keep the directory locked while running, including before the socket binds.
@@ -235,12 +282,35 @@ mod tests {
     }
 
     #[test]
+    fn reinstall_repairs_missing_icons_even_when_the_entry_matches() -> std::io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let data = home.path().join(".local/share/docket");
+        let text = super::entry(Path::new("/opt/docket"), home.path())?;
+        let entry = super::install_at(&data, &text)?;
+        assert_eq!(std::fs::read_to_string(entry)?, text);
+        let theme = data.with_file_name("icons").join("hicolor");
+        let png = theme.join("32x32/apps/org.docketapp.Docket.png");
+        std::fs::remove_file(&png)?;
+        super::install_at(&data, &text)?;
+        assert_eq!(
+            std::fs::read(png)?,
+            include_bytes!("../icons/docket-32.png")
+        );
+        assert!(
+            theme
+                .join("scalable/apps/org.docketapp.Docket.svg")
+                .is_file()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn menu_opens_the_installed_binary_from_home() {
         let text = super::entry(Path::new("/opt/my tools/docket"), Path::new("/home/test"))
             .expect("absolute paths");
         assert_eq!(
             text,
-            "[Desktop Entry]\nType=Application\nName=Docket\nExec=\"/opt/my tools/docket\" ui\nPath=/home/test\nIcon=accessories-text-editor\nTerminal=false\nCategories=Development;ProjectManagement;\nX-Docket-Managed=true\n"
+            "[Desktop Entry]\nType=Application\nName=Docket\nExec=\"/opt/my tools/docket\" ui\nPath=/home/test\nIcon=org.docketapp.Docket\nTerminal=false\nCategories=Development;ProjectManagement;\nX-Docket-Managed=true\n"
         );
     }
 }
