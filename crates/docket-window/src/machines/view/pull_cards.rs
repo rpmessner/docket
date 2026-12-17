@@ -90,13 +90,46 @@ impl Machines {
         cx: &Context<Shell>,
     ) -> Div {
         let source = format!("{name} · {}", project.name);
+        let (mut details, mut fix) = self.pull_details(project, p, t, cx);
+        let chat = self.far_chat(&project.key, p.details.issue_ticket.as_deref(), t, cx);
+        // Leave the original far layout alone on pulls without a linked ticket.
+        if chat.is_none()
+            && let Some(button) = fix.take()
+        {
+            details = details.child(row().child(button));
+        }
         Shell::read_only_pull(t, &source, name, p)
-            .child(self.pull_details(project, p, t, cx))
+            .child(details)
+            .child(
+                row().flex_wrap().children(chat).children(fix).child(
+                    crate::kit::primary(
+                        t,
+                        SharedString::from(format!("far-approve-{}-{}", project.key, p.number)),
+                        "Approve".into(),
+                        crate::kit::State::Disabled,
+                    )
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| {
+                            crate::connection::Tip(
+                                "Pull approval is unavailable on another machine.".into(),
+                                t,
+                            )
+                        })
+                        .into()
+                    }),
+                ),
+            )
             .when(p.fix_op().is_none(), |card| {
                 card.child(t.read_only_note(name))
             })
     }
-    fn pull_details(&self, project: &Project, p: &Pull, t: Theme, cx: &Context<Shell>) -> Div {
+    fn pull_details(
+        &self,
+        project: &Project,
+        p: &Pull,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> (Div, Option<gpui::Stateful<Div>>) {
         let d = &p.details;
         let urls: Vec<_> = images::screenshot_urls(&crate::markdown::parse(&p.body))
             .into_iter()
@@ -107,10 +140,10 @@ impl Machines {
             .collect();
         let mut card = summary(p, &urls);
         let (Some(s), Some(machine)) = (self.session(), self.current()) else {
-            return card;
+            return (card, None);
         };
         let Some(data) = &s.data else {
-            return card;
+            return (card, None);
         };
         let key = Target {
             machine: machine.clone(),
@@ -141,9 +174,8 @@ impl Machines {
             };
             card = card.child(line(format!("Sent back · {delivery}")));
         }
-        let chat = self.far_chat(&project.key, d.issue_ticket.as_deref(), t, cx);
         let Some(version) = &d.fix_version else {
-            return card.children(chat);
+            return (card, None);
         };
         let online = s.fresh(&key, version);
         let reviewed = Reviewed::Pull {
@@ -157,11 +189,11 @@ impl Machines {
             card = card.child(line(status(decision)));
             retry = decision.phase == Phase::Retryable && decision.reviewed.version() == version;
             if (decision.pending() && !retry) || decision.phase == Phase::Confirmed {
-                return card.children(chat);
+                return (card, None);
             }
         }
         let Some(op) = p.fix_op().filter(|_| online) else {
-            return card.children(chat);
+            return (card, None);
         };
         let (label, click) = if retry {
             ("Send again", Click::Retry)
@@ -171,14 +203,12 @@ impl Machines {
             ("Retry notice", Click::Fix(op))
         };
         let id = SharedString::from(format!("fix-{}-{}", key.project, key.id));
-        card.child(
-            row()
-                .flex_wrap()
-                .children(chat)
-                .child(t.button(id, label.into(), true).on_click(cx.listener(
-                    move |shell, _, _, cx| shell.far_click(&key, &reviewed, click.clone(), cx),
-                ))),
-        )
+        let fix = t
+            .button(id, label.into(), true)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.far_click(&key, &reviewed, click.clone(), cx);
+            }));
+        (card, Some(fix))
     }
 
     fn picture_row(&self, key: &Target, req: ImageRequest, t: Theme, cx: &Context<Shell>) -> Div {

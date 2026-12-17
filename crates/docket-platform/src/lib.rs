@@ -35,9 +35,7 @@ pub fn open_beneath(_: &std::path::Path, _: &std::path::Path) -> io::Result<std:
 #[cfg(feature = "window")]
 mod notification;
 #[cfg(feature = "window")]
-pub use notification::Notification;
-#[cfg(all(feature = "window", target_os = "linux"))]
-pub use notification::notify;
+pub use notification::{Notification, notify};
 #[cfg(all(feature = "window", test, not(target_os = "macos")))]
 pub mod mac_watch;
 #[cfg(all(feature = "window", target_os = "macos"))]
@@ -55,7 +53,7 @@ pub use desktop::*;
 #[cfg(all(feature = "window", not(any(target_os = "linux", target_os = "macos"))))]
 pub use unavailable::{Watch, open_beneath};
 #[cfg(all(feature = "window", not(target_os = "linux")))]
-pub use unavailable::{notify, primary_text, select_text};
+pub use unavailable::{primary_text, select_text};
 #[cfg(all(feature = "window", target_os = "linux"))]
 pub use watch::Watch;
 

@@ -76,6 +76,7 @@ const DATA: [(&str, &str, &str, [&str; 5]); 6] = [
     ),
 ];
 mod breadcrumb;
+mod initline;
 
 fn fixture(width: f32, rows: bool) -> Session {
     sample(width, rows, &DATA, if width > 800. { 987. } else { 894. })
@@ -83,9 +84,19 @@ fn fixture(width: f32, rows: bool) -> Session {
 
 type Epic<'a> = (&'a str, &'a str, &'a str, [&'a str; 5]);
 fn sample(width: f32, rows: bool, data: &[Epic<'_>], height: f32) -> Session {
+    sample_with(width, rows, data, height, |_, text| text)
+}
+
+fn sample_with(
+    width: f32,
+    rows: bool,
+    data: &[Epic<'_>],
+    height: f32,
+    proposal: impl Fn(&str, String) -> String,
+) -> Session {
     let sandbox = tempfile::tempdir().unwrap();
     let root = sandbox.path().join("docket");
-    seed(&root, data);
+    seed(&root, data, proposal);
     session(sandbox, width, height, rows)
 }
 
@@ -100,10 +111,10 @@ pub(super) fn albums(root: &std::path::Path) {
         "Restore the zoom level",
         "Save the library layout",
     ];
-    seed(root, &data);
+    seed(root, &data, |_, text| text);
 }
 
-fn seed(root: &std::path::Path, data: &[Epic<'_>]) {
+fn seed(root: &std::path::Path, data: &[Epic<'_>], proposal: impl Fn(&str, String) -> String) {
     let tickets = root.join("tickets");
     fs::create_dir_all(&tickets).unwrap();
     for (i, (key, title, states, names)) in data.iter().enumerate() {
@@ -120,6 +131,7 @@ fn seed(root: &std::path::Path, data: &[Epic<'_>]) {
                 .replace("test-1", &id)
                 .replace("Read me", name)
                 .replace("2026-12-12", &format!("2026-12-{:02}", i.saturating_add(1)));
+            text = proposal(&id, text);
             if j == 0 {
                 text = text.replace("type: task", "type: epic");
             } else {

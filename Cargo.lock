@@ -1284,7 +1284,9 @@ version = "0.1.0"
 name = "docket-platform"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "async-io",
+ "async-lock",
  "block2 0.6.2",
  "docket-fsm",
  "gpui",
@@ -1295,6 +1297,8 @@ dependencies = [
  "notify-rust",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
  "rustix",
  "tempfile",
 ]

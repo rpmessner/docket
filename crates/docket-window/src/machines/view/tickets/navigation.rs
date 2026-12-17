@@ -28,7 +28,7 @@ impl Session {
     }
 
     pub(in crate::machines::view) fn ticket_failure(&self) -> bool {
-        self.prefs.page.tickets.active().is_some()
+        self.showing_tickets()
             && (super::scoped(self).iter().any(|p| {
                 p.sections
                     .tickets
@@ -105,6 +105,7 @@ impl Shell {
         s.proposal = None;
         s.linked = None;
         s.scroll = ScrollHandle::default();
+        s.decision_scroll = ScrollHandle::default();
         s.reader_scroll = ScrollHandle::default();
         let missing = s.needs_tickets();
         s.retry_document();
@@ -121,11 +122,7 @@ impl Shell {
         e: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) {
-        let Some(s) = self
-            .machines
-            .session_mut()
-            .filter(|s| s.prefs.page.tickets.active().is_some())
-        else {
+        let Some(s) = self.machines.session_mut().filter(|s| s.showing_tickets()) else {
             return;
         };
         let key = &e.keystroke;
@@ -157,6 +154,7 @@ impl Shell {
     pub(super) fn clear_ticket_filter(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = self.machines.session_mut() {
             s.prefs.page.tickets.search.clear();
+            s.filters = crate::list::Filters::default();
             s.filtering = false;
             s.scroll = ScrollHandle::default();
         }

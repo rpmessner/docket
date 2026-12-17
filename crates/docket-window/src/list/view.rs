@@ -173,11 +173,16 @@ impl Shell {
         results
     }
     pub(crate) fn board_filter(&mut self, event: mode::Event, cx: &mut Context<Self>) {
-        self.edit_filters(|f| {
+        let edit = |f: &mut Filters| {
             let Ok(next) = mode::step(f.board, event);
             f.board = next.to;
-        });
-        self.scroll.board = gpui::ScrollHandle::default();
+        };
+        if self.machines.selected.is_some() {
+            self.machines.edit_ticket_filters(edit);
+        } else {
+            self.edit_filters(edit);
+            self.scroll.board = gpui::ScrollHandle::default();
+        }
         self.handled_release = true;
         self.click(Some(match event {
             mode::Event::Blocked => "Toggle blocked",
@@ -264,13 +269,17 @@ impl Shell {
         w.prevent_default();
     }
     fn change(&mut self, edit: impl FnOnce(&mut Filters), cx: &mut Context<Self>) {
-        self.edit_filters(edit);
-        self.list_scroll = gpui::UniformListScrollHandle::default();
+        if self.machines.selected.is_some() {
+            self.machines.edit_ticket_filters(edit);
+        } else {
+            self.edit_filters(edit);
+            self.list_scroll = gpui::UniformListScrollHandle::default();
+        }
         self.handled_release = true;
         self.click(Some("List filters"));
         cx.notify();
     }
-    fn list_controls(t: Theme, f: &Filters, cx: &Context<Self>) -> Div {
+    pub(crate) fn list_controls(t: Theme, f: &Filters, cx: &Context<Self>) -> Div {
         use crate::kit;
         let mut controls = kit::group(t);
         for state in COLUMNS {

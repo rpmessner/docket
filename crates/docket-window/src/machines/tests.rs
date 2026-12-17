@@ -62,6 +62,13 @@ fn snapshot(questions: Vec<Question>) -> Overview {
         }],
     }
 }
+fn desk_snapshot(questions: Vec<Question>) -> Overview {
+    let mut data = snapshot(questions);
+    for project in &mut data.projects {
+        project.sections.tickets = Some(Section::new(Ok(vec![])));
+    }
+    data
+}
 #[test]
 fn legacy_approval_is_unknown() {
     let p: Pull = serde_json::from_str(r#"{"number":42,"title":"Example","url":"https://github.com/demo/alpha/pull/42","isDraft":false,"headRefName":"topic","baseRefName":"main","headRefOid":"abc","body":"","approved":true}"#).unwrap();
@@ -139,7 +146,7 @@ impl Machines {
     ) -> Vec<remote::Request> {
         let key = self.current().unwrap().clone();
         let id = self.answers.lookup(&key).first().unwrap().clone();
-        let mut data = snapshot(vec![q.clone()]);
+        let mut data = desk_snapshot(vec![q.clone()]);
         data.receipts.push(remote::Receipt {
             v: 1,
             id,
@@ -158,7 +165,7 @@ impl Machines {
         reply: Option<remote::Outcome>,
     ) {
         let key = self.current().unwrap().clone();
-        let mut data = snapshot(vec![]);
+        let mut data = desk_snapshot(vec![]);
         let sections = &mut data.projects.first_mut().unwrap().sections;
         sections.steps = Section::new(Ok(step.cloned().into_iter().collect()));
         sections.step_versions = step.map(|r| {
@@ -199,7 +206,7 @@ impl Machines {
         reply: Option<remote::Outcome>,
     ) {
         let key = self.current().unwrap().clone();
-        let mut data = snapshot(vec![]);
+        let mut data = desk_snapshot(vec![]);
         let candidates = if presence == remote::Presence::Choose {
             vec![docket_core::coordinator::link::Session {
                 address: "t7".into(),
@@ -277,7 +284,7 @@ impl Machines {
                 session.received = SystemTime::now().checked_sub(Duration::from_secs(90));
                 Err(Problem::Failed("Read timed out"))
             }
-            _ => Ok(snapshot(questions)),
+            _ => Ok(desk_snapshot(questions)),
         };
         session.finish(session.generation, reply);
         assert!(self.reconcile(&route("core").key).is_empty());
@@ -314,6 +321,34 @@ fn examples(
 }
 
 impl Machines {
+    pub(crate) fn studio_groups(&mut self) {
+        let session = self.session_mut().unwrap();
+        let project = session.data.as_mut().unwrap().projects.first_mut().unwrap();
+        let rows = project
+            .sections
+            .tickets
+            .as_mut()
+            .unwrap()
+            .rows
+            .as_mut()
+            .unwrap();
+        for row in rows {
+            match row.parent.as_deref() {
+                Some("docket-dnc.42") => {
+                    row.state = "closed".into();
+                    row.status = "closed".into();
+                }
+                Some("docket-dnc.40" | "docket-dnc.41") => {
+                    row.state = "blocked".into();
+                    row.approved_by = None;
+                    if row.parent.as_deref() == Some("docket-dnc.40") {
+                        row.blocked_by = vec!["docket-dnc.37.17".into()];
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
     pub(crate) fn studio(&mut self, repo: &docket_core::Repository, builds: &[String], page: &str) {
         self.selected = Some("work_mac".into());
         self.fixture("ready", vec![]);
@@ -338,7 +373,16 @@ impl Machines {
         let mut limits = docket_core::capacity::Limits::default();
         limits.global = Some(10);
         p.name = "docket".into();
-        p.sections.go = Section::new(Ok(remote::work(repo, &[], Some(&live))));
+        let mut work = remote::work(repo, &[], Some(&live));
+        let waits = limits
+            .capacity(repo.prefix(), repo.repo_limit, Some(builds))
+            .slot_waits(repo, |ticket| !live.contains(&ticket.id));
+        for row in &mut work {
+            if waits.contains_key(&row.id) {
+                row.ledger = Some(remote::Ledger::InHand("Waiting for a slot".into(), None));
+            }
+        }
+        p.sections.go = Section::new(Ok(work));
         p.sections.approvals = Some(
             repo.remote_approvals(Some(&live), Some(builds), Some(&limits))
                 .unwrap(),
@@ -354,8 +398,20 @@ impl Machines {
         }
         p.sections.tickets = Some(tickets);
         s.prefs.page.project = Some(p.key.clone());
-        s.prefs.page.tab = super::Tab::Go;
-        s.prefs.page.tickets.view = (page == "triage").then_some(super::Finder::Timeline);
+        s.prefs.page.tab = match page {
+            "questions" => super::Tab::Questions,
+            "steps" => super::Tab::Steps,
+            "pulls" => super::Tab::Pulls,
+            _ => super::Tab::Go,
+        };
+        s.prefs.page.tickets.view = match page {
+            "board" => Some(super::Finder::Board),
+            "list" | "reader" => Some(super::Finder::List),
+            "graph" => Some(super::Finder::Graph),
+            "triage" => Some(super::Finder::Timeline),
+            "backlog" => Some(super::Finder::Backlog),
+            _ => None,
+        };
         data.projects.push(other);
     }
 }
@@ -407,6 +463,45 @@ impl Machines {
         });
         s.install(data);
         assert!(self.reconcile(&key).is_empty());
+    }
+    pub(crate) fn chat_cards(
+        &mut self,
+        repo: &docket_core::Repository,
+        mut question: Question,
+        mut step: docket_core::steps::OwnerStep,
+    ) {
+        self.limit_fixture(repo);
+        let s = self.session_mut().unwrap();
+        let project = s.data.as_mut().unwrap().projects.first_mut().unwrap();
+        let id = "test-1.1";
+        question.header.ticket = Some(id.into());
+        step.ticket = Some(id.into());
+        let sections = &mut project.sections;
+        sections.questions = Section::new(Ok(vec![remote::Card::new(question).unwrap()]));
+        sections.step_versions = Some(std::collections::BTreeMap::from([(
+            step.id.clone(),
+            remote::step_version(&step).unwrap(),
+        )]));
+        sections.steps = Section::new(Ok(vec![step]));
+        let pull = sections.pulls.rows.as_mut().unwrap().first_mut().unwrap();
+        pull.details.issue_ticket = Some(id.into());
+        project.coordinator = Some(remote::Coordinator {
+            version: "sessions".into(),
+            group: "alpha".into(),
+            launch_enabled: true,
+            presence: remote::Presence::Missing,
+            chat: None,
+            issue_chats: Some(std::collections::BTreeMap::from([(
+                id.into(),
+                docket_core::issue_chat::Chat {
+                    address: "t9".into(),
+                    idle: true,
+                },
+            )])),
+            covered: None,
+            warning: None,
+            candidates: vec![],
+        });
     }
     pub(crate) fn limit_fixture(&mut self, repo: &docket_core::Repository) {
         self.fixture("connected", vec![]);

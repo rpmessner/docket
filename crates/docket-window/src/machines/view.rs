@@ -3,6 +3,7 @@ use super::{
     action::State as Phase,
     decisions::{Click, Decision, Reviewed, Target},
 };
+use crate::navigation::Event as Nav;
 use crate::theme::Theme;
 use crate::{kit, theme::Icon};
 use docket_core::remote::{Card, Notice, Outcome};
@@ -103,9 +104,73 @@ fn total(s: &Session) -> String {
     };
     tally(data.projects.iter().flat_map(counts))
 }
+const DECISIONS: [(Nav, Tab); 4] = [
+    (Nav::ShowQuestions, Tab::Questions),
+    (Nav::ShowSteps, Tab::Steps),
+    (Nav::ShowPulls, Tab::Pulls),
+    (Nav::ShowGo, Tab::Go),
+];
+
+impl Machines {
+    pub(crate) fn split(&self) -> bool {
+        !self.menu
+            && self
+                .session()
+                .is_some_and(|s| s.layout.split() && !tickets::scoped(s).is_empty())
+    }
+    pub(crate) fn reading(&self) -> bool {
+        self.session().is_some_and(|s| {
+            s.prefs.page.tickets.active().is_some() && s.prefs.page.tickets.selection.is_some()
+        })
+    }
+    pub(crate) fn decision_data(&self) -> Option<(Nav, [usize; 4])> {
+        let s = self.session()?;
+        let page = &s.prefs.page;
+        let (event, _) = DECISIONS.into_iter().find(|(_, tab)| *tab == page.tab)?;
+        Some((event, project_counts(s, page.project.as_deref())))
+    }
+    pub(crate) fn decision_badge(&self, t: Theme) -> Option<Div> {
+        let count = self
+            .decision_data()?
+            .1
+            .into_iter()
+            .fold(0, usize::saturating_add);
+        (count > 0).then(|| {
+            t.dot(if count > 9 {
+                "9+".into()
+            } else {
+                count.to_string()
+            })
+        })
+    }
+}
 impl Shell {
+    pub(crate) fn far_decision(&mut self, event: Nav, cx: &mut Context<Self>) {
+        let Some(s) = self.machines.session_mut() else {
+            return;
+        };
+        let mut page = s.prefs.page.clone();
+        let Some((_, tab)) = DECISIONS.into_iter().find(|(nav, _)| *nav == event) else {
+            return;
+        };
+        page.tab = tab;
+        page.tickets.decisions = true;
+        s.pane(crate::desk::Event::Decisions);
+        self.machine_page(page, cx);
+    }
+    pub(crate) fn toggle_far_decisions(&mut self) {
+        self.cancel_divider();
+        if let Some(s) = self.machines.session_mut() {
+            s.pane(crate::desk::Event::Focus);
+        }
+    }
     fn switch(&mut self, name: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.flush_wheel();
+        self.cancel_divider();
+        self.strip = crate::view::Strip::default();
+        if let Some(s) = self.machines.session_mut() {
+            s.pane(crate::desk::Event::Narrow);
+        }
         self.picker.dismiss();
         self.machines.menu = false;
         self.machines.selected = name;
@@ -287,6 +352,7 @@ impl Shell {
                 };
                 let mut page = s.prefs.page.clone();
                 page.tab = tab.clone();
+                page.tickets.decisions = true;
                 shell.machine_page(page, cx);
                 if let Some(s) = shell.machines.session_mut() {
                     s.linked = Some(id.clone());
@@ -659,11 +725,12 @@ impl Shell {
             .track_focus(focus)
             .capture_key_down(Self::window_key)
             .when(!adding, |root| {
-                root.capture_key_down(cx.listener(Self::machine_key))
+                root.capture_key_down(cx.listener(Self::divider_key))
+                    .capture_key_down(cx.listener(Self::machine_key))
                     .on_key_down(kit::tab_key)
             })
             .size_full()
-            .bg(rgb(t.background))
+            .map(|root| t.well(root))
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
     }
@@ -675,8 +742,23 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let wide = !self.narrow_window();
+        if let Some(s) = self.machines.session_mut()
+            && s.layout.narrow() == wide
+        {
+            s.pane(if wide {
+                crate::desk::Event::Wide
+            } else {
+                crate::desk::Event::Narrow
+            });
+            if s.needs_tickets() {
+                self.machines.visit();
+                self.discover(cx);
+            }
+        }
+        self.prepare_divider(window, cx);
         let mut root = self.machine_root(t, window, cx);
-        let mut header = self.top_bar(t, cx).border_b_1().border_color(rgb(t.border));
+        let mut header = self.top_bar(t, cx);
         let session = self.machines.session();
         if let Some(s) = session
             && s.data
@@ -697,24 +779,18 @@ impl Shell {
             ));
         }
         root = root
-            .child(header)
+            .child(t.frame(header.mx(Theme::inset()), false))
             .children(self.machine_form(t, window, cx))
-            .child(self.machine_strip(name, t, cx))
-            .child(
-                line(format!("Actions apply to {name} only."))
-                    .px_3()
-                    .py_1()
-                    .bg(rgb(t.wash(t.identity, 12)))
-                    .text_color(rgb(t.identity)),
-            );
+            .child(self.machine_strip(name, t, cx));
         let body = self.machine_body(root, name, t, window, cx);
         if self.machines.menu {
             return body;
         }
         body.when(
-            !self.machines.session().is_some_and(|s| {
-                s.prefs.page.tab == Tab::Go && s.prefs.page.tickets.active().is_none()
-            }),
+            !self
+                .machines
+                .session()
+                .is_some_and(|s| s.prefs.page.tab == Tab::Go && self.far_decisions_visible(s)),
             |body| body.children(self.machines.work_feedback(name, t, cx)),
         )
         .children(self.work_footer(t, cx))
@@ -733,19 +809,32 @@ impl Shell {
             .flex_1()
             .text_color(rgb(t.muted));
         let status = match session {
-            Some(s) if s.prefs.page.tickets.active().is_some() => {
-                let source = tickets::source(s, name, t).flex_1();
+            Some(s) if s.showing_tickets() && !tickets::scoped(s).is_empty() => {
+                let source = tickets::source(s, t).flex_1();
                 if state == State::Connected {
                     source
                 } else {
                     stack().flex_1().child(source).child(status)
                 }
             }
+            Some(s) if state == State::Connected => row()
+                .flex_1()
+                .child(t.pill(t.identity).child(age(s.received))),
             _ => status,
         };
         row()
-            .px_3()
-            .child(status)
+            .mx(Theme::inset())
+            .px_2()
+            .flex_none()
+            .text_size(px(12.5))
+            .bg(rgb(t.wash(t.identity, 12)))
+            .child(
+                line(format!("Actions apply to {name} only."))
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(t.identity)),
+            )
+            .child(status.min_w_0().justify_end())
             .when(state != State::Refreshing, |d| {
                 d.child(
                     kit::secondary(t, "retry", retry.into(), kit::State::Rest)
@@ -762,14 +851,27 @@ impl Shell {
             })
     }
 
+    fn far_decisions_visible(&self, s: &Session) -> bool {
+        if self.split_visible() {
+            !self.machines.reading()
+        } else {
+            s.layout != crate::desk::State::Focused && s.prefs.page.tickets.active().is_none()
+        }
+    }
     fn machine_body(
-        &self,
+        &mut self,
         mut root: Div,
         name: &str,
         t: Theme,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Div {
+        let tabs = (!self.machines.menu
+            && self.machines.session().is_some_and(|s| {
+                s.data.as_ref().is_some_and(|d| !d.projects.is_empty())
+                    && (self.split_visible() || self.far_decisions_visible(s))
+            }))
+        .then(|| self.decision_tabs(t, window, cx));
         let session = self.machines.session();
         if self.machines.answers.warning {
             root = root.child(
@@ -798,20 +900,47 @@ impl Shell {
                 Config::Ok => format!("No projects configured on {name}."),
             };
             return root
-                .children(self.machines.coordinator_line(s, None, name, t, cx))
                 .child(line(text).p_3())
                 .child(self.machines.unlisted(s, name, t, cx));
         }
-        root = tickets::panes(root, s, t, cx);
-        if let Some(finder) = s.prefs.page.tickets.active() {
-            return tickets::View::new(self, s, name, t, finder, cx)
-                .render(root, window.viewport_size().width >= px(900.));
+        let split = self.split_visible();
+        let mut desk = self.frame_base(t);
+        if self.narrow_window() {
+            desk = tickets::panes(desk, s, t, cx);
         }
-        self.machine_list(root, s, name, t, cx)
+        let mut panes = Self::pane_row();
+        let place = &s.prefs.page.tickets;
+        let active = place.active().is_some() || s.layout == crate::desk::State::Focused;
+        let view = tickets::View::new(
+            self,
+            s,
+            name,
+            t,
+            place.view.unwrap_or(super::Finder::Board),
+            cx,
+        );
+        if split || active {
+            let left = self.pane_frame(t, active && !self.machines.reading(), true);
+            panes = panes.child(view.render(left, split));
+        }
+        if let Some(tabs) = tabs {
+            let right = self
+                .pane_frame(t, !active || self.machines.reading(), false)
+                .child(tabs);
+            panes = panes.child(if split && self.machines.reading() {
+                view.reading(right)
+            } else {
+                self.machine_list(right, s, name, t, cx)
+            });
+        }
+        if split {
+            panes = panes.child(self.divider_view(t, cx));
+        }
+        root.child(desk.child(panes))
     }
     fn machine_list(
         &self,
-        mut root: Div,
+        root: Div,
         s: &Session,
         name: &str,
         t: Theme,
@@ -820,40 +949,13 @@ impl Shell {
         let selected = s.prefs.page.project.as_ref();
         let projects = s.projects();
         let project = projects.iter().find(|p| Some(&p.key) == selected);
-        let [questions, steps, pulls, go] = project_counts(s, selected.map(String::as_str));
-        let mut tabs = crate::view::panes::group(t);
-        for (tab, title, count) in [
-            (Tab::Questions, "Questions", questions),
-            (Tab::Steps, "Your steps", steps),
-            (Tab::Pulls, "Pull requests", pulls),
-            (Tab::Go, "Work approvals", go),
-        ] {
-            let active = s.prefs.page.tab == tab;
-            let page = Page {
-                project: selected.cloned(),
-                tab,
-                tickets: s.prefs.page.tickets.clone(),
-            };
-            tabs = tabs.child(
-                crate::view::panes::decision_tab(t, title, active, count).on_click(
-                    cx.listener(move |shell, _, _, cx| shell.machine_page(page.clone(), cx)),
-                ),
-            );
-        }
-        root = root.child(tabs);
         let mut list = stack()
             .id("overview")
-            .track_scroll(&s.scroll)
+            .track_scroll(&s.decision_scroll)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .p_3();
-        if let Some(control) = self
-            .machines
-            .coordinator_line(s, project.copied(), name, t, cx)
-        {
-            list = list.child(control);
-        }
         if s.prefs.page.tab == Tab::Go {
             list = list.children(self.machines.work_feedback(name, t, cx));
         }
