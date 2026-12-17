@@ -8,7 +8,7 @@ fn script(path: &Path, body: &str) {
     f.set_permissions(fs::Permissions::from_mode(0o700))
         .unwrap();
 }
-fn fixture(root: &Path) {
+fn project(root: &Path, client: &str) {
     let repo = root.join("sample project");
     assert!(
         Command::new("git")
@@ -24,8 +24,19 @@ fn fixture(root: &Path) {
         "repos = [{repo:?}]"
     )
     .unwrap();
-    script(
-        &root.join("hc"),
+    let hc = root.join("hc");
+    script(&hc, client);
+    // The first launch of a new executable can exceed the snapshot deadline.
+    let listing = Command::new(hc)
+        .current_dir(root)
+        .args(["ls", "--json"])
+        .output()
+        .unwrap();
+    assert!(listing.status.success());
+}
+fn fixture(root: &Path) {
+    project(
+        root,
         r#"
 case "$1 $2" in
  'ls --all') test ! -f offline; if test -f ended && test "$4" = role=coordinator; then echo '{"terminals":[{"address":"t7","state":"finished"}]}'; else echo '{"terminals":[]}'; fi ;;
@@ -139,6 +150,34 @@ fn only_offered_candidates_can_be_labelled() {
     };
     verified(act(root, &req).outcome);
     assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "label\n");
+}
+#[test]
+fn remote_terminals_are_never_queried_or_counted_as_global_coverage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    project(
+        root,
+        r#"
+case "$*" in
+ 'ls --all --label role=coordinator --json') echo '{"terminals":[]}' ;;
+ 'ls --all --label role=global-coordinator --json') echo '{"terminals":[{"address":"peer/t1","state":"finished"}]}' ;;
+ 'ls --json') echo '{"terminals":[{"address":"peer/t2","state":"live"},{"address":"t2","state":"live"}]}' ;;
+ 'get peer/t1 --json')
+    echo "$2" >> remote_calls
+    echo '{"address":"peer/t1","state":"finished","labels":{"role":"global-coordinator"},"exit_code":129,"finished_ms":123}' ;;
+ 'get peer/t2 --json')
+    echo "$2" >> remote_calls
+    echo '{"address":"peer/t2","state":"live","cwd":"/","labels":{"role":"global-coordinator"},"status":{"app":"pi","state":"idle"},"foreground":{"name":"pi"}}' ;;
+ 'get t2 --json') echo "$2" >> local_calls; echo '{"address":"t2","state":"live","labels":{}}' ;;
+ *) exit 1 ;;
+esac"#,
+    );
+    let data = read(root, &[]);
+    let repo = data.projects.first().unwrap().coordinator.as_ref().unwrap();
+    assert_eq!(repo.covered, None);
+    assert_eq!(data.coordinator("").unwrap().presence, Presence::Missing);
+    assert!(root.join("local_calls").exists());
+    assert!(!root.join("remote_calls").exists());
 }
 #[test]
 fn global_coverage_does_not_grant_project_focus() {
