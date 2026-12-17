@@ -1,20 +1,7 @@
-use std::{ffi::OsStr, io, process::Command, time::Instant};
+use super::Client;
+use std::{io, time::Instant};
 
-pub(super) fn client(path: &OsStr, deadline: Instant) -> io::Result<Command> {
-    checked_client(
-        || {
-            let mut hc = Command::new("hc");
-            hc.env("PATH", path);
-            hc
-        },
-        deadline,
-    )
-}
-
-pub(super) fn checked_client(
-    command: impl Fn() -> Command,
-    deadline: Instant,
-) -> io::Result<Command> {
+pub(super) fn checked_client(client: Client, deadline: Instant) -> io::Result<Client> {
     // Normal hc commands can start a stopped core. Only status is a passive probe.
     #[derive(serde::Deserialize)]
     struct Status {
@@ -22,29 +9,26 @@ pub(super) fn checked_client(
         _pid: std::num::NonZeroU32,
     }
     let _: Status = super::run(
-        command().args(["server", "status", "--json"]),
+        client.command().args(["server", "status", "--json"]),
         deadline,
         None,
     )?;
-    Ok(command())
+    Ok(client)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, time::Duration};
+    use std::{fs, process::Command, time::Duration};
 
     #[test]
     fn dock_client_checks_core_before_reading_labels() {
         let home = tempfile::tempdir().unwrap();
+        let deadline = Instant::now().checked_add(Duration::from_secs(5)).unwrap();
         let bin = home.path().join(".local/bin");
         fs::create_dir_all(&bin).unwrap();
-        let path = bin.as_os_str();
-        let deadline = Instant::now().checked_add(Duration::from_secs(5)).unwrap();
-        assert_eq!(
-            client(path, deadline).unwrap_err().kind(),
-            io::ErrorKind::NotFound
-        );
+        let client = || checked_client(Client::Desktop(bin.clone().into_os_string()), deadline);
+        assert_eq!(client().unwrap_err().kind(), io::ErrorKind::NotFound);
         let hc = bin.join("hc");
         let script = r#"#!/bin/sh
 cd "${0%/*}" || exit 1
@@ -68,10 +52,10 @@ esac
                 .unwrap()
                 .success()
         );
-        assert!(client(path, deadline).is_err());
+        assert!(client().is_err());
         fs::File::create(bin.join("up")).unwrap();
         let list: super::super::Listing = super::super::run(
-            client(path, deadline).unwrap().args(["ls", "--json"]),
+            client().unwrap().command().args(["ls", "--json"]),
             deadline,
             None,
         )
