@@ -152,7 +152,16 @@ esac
                 serde_json::from_slice(&run(&["hold", "--list"])).unwrap();
             assert_eq!(holds[&id].waits_on, PULL);
             reply(state);
+            let runtime = root.join("docket");
+            fs::create_dir_all(&runtime).unwrap();
+            let path = runtime.join("123.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            listener.set_nonblocking(true).unwrap();
             let with_hold = run(&["pull", "show", PULL]);
+            let socket = listener.accept().unwrap().0.into();
+            let (request, _) = docket_wire::read::<serde_json::Value>(&socket).unwrap();
+            assert_eq!(request, serde_json::json!({"pull_finished": PULL}));
+            fs::remove_file(path).unwrap();
             assert_eq!(run(&["hold", "--list"]), b"{}\n");
             assert_eq!(with_hold, run(&["pull", "show", PULL]));
             let other = "https://github.com/demo/app/pull/13";

@@ -52,6 +52,9 @@ pub(super) struct Cache {
     pub(super) limit: Arc<RateLimit>,
     pub(super) error: Option<String>,
     pub(super) rows: Option<Vec<Pull>>,
+    // Keep withdrawn rows for the existing merge/close wake checks. The flag
+    // marks a withdrawal newer than the running listing.
+    retired: Vec<(Pull, bool)>,
     pub(super) holders: std::collections::BTreeMap<String, String>,
 }
 const PERIOD: Duration = Duration::from_secs(60);
@@ -73,6 +76,7 @@ impl Cache {
             limit,
             error: None,
             rows: None,
+            retired: Vec::new(),
             holders: std::collections::BTreeMap::new(),
         }
     }
@@ -87,6 +91,19 @@ impl Cache {
                 ..Self::with_limit(self.started, Arc::clone(&self.limit))
             };
         }
+    }
+    pub(super) fn retire(&mut self, url: &str) {
+        if let Some(rows) = &mut self.rows
+            && let Some(index) = rows.iter().position(|row| row.url == url)
+        {
+            self.retired.push((rows.remove(index), true));
+        }
+    }
+    pub(super) fn previous(&self) -> impl Iterator<Item = &Pull> {
+        self.rows
+            .iter()
+            .flatten()
+            .chain(self.retired.iter().map(|(row, _)| row))
     }
     pub(super) fn approved(&self, p: &Pull) -> bool {
         matches!(self.approvals.get(&p.url), Some(super::approval::Saved::Receipt(head)) if *head == p.head_ref_oid)
@@ -112,6 +129,9 @@ impl Cache {
         self.state = next.to;
         let fetch = next.effects.contains(&Effect::Fetch);
         if fetch {
+            for (_, newer) in &mut self.retired {
+                *newer = false;
+            }
             self.manual = false;
             self.started = now;
         }
@@ -152,7 +172,10 @@ impl Cache {
     }
     pub(super) fn finish(&mut self, result: forge::Listing, now: Instant) -> bool {
         match result {
-            Ok(rows) => {
+            Ok(mut rows) => {
+                self.retired
+                    .retain(|(old, newer)| *newer && rows.iter().any(|row| row.url == old.url));
+                rows.retain(|row| !self.retired.iter().any(|(old, _)| old.url == row.url));
                 self.rows = Some(rows);
                 self.read = Some(now);
                 self.error = None;

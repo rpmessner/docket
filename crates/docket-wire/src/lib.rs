@@ -70,6 +70,7 @@ pub struct Cursor {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     State,
+    PullFinished(String),
     Send(Action),
     Shot,
     Events { since: u64, cursor: Option<Cursor> },

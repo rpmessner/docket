@@ -139,6 +139,11 @@ pub(super) struct Feed {
     pub(super) path: Option<OsString>,
 }
 impl Feed {
+    pub(super) fn finished(&mut self, url: &str) {
+        for cache in self.listings.values_mut() {
+            cache.retire(url);
+        }
+    }
     pub(super) fn current_advisory(&self, root: &Path, url: &str, head: &str, check: &str) -> bool {
         self.listings
             .get(root)
@@ -417,9 +422,7 @@ impl Shell {
             .pulls
             .listings
             .get(root)?
-            .rows
-            .as_ref()?
-            .iter()
+            .previous()
             .find(|row| row.url == url)?;
         self.pull_ticket(root, pull)
     }
@@ -459,7 +462,7 @@ impl Shell {
         }
         let holder = tickets.and_then(|repo| {
             let cache = self.pulls.listings.get(root)?;
-            let pull = cache.rows.as_ref()?.iter().find(|p| p.url == url)?;
+            let pull = cache.previous().find(|p| p.url == url)?;
             Self::merge_holder(
                 pull,
                 repo,
@@ -475,9 +478,7 @@ impl Shell {
 
     fn previous_pulls(cache: &Cache) -> Vec<(String, u64)> {
         cache
-            .rows
-            .iter()
-            .flatten()
+            .previous()
             .map(|p| (p.url.clone(), p.number))
             .collect()
     }

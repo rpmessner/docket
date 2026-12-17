@@ -21,6 +21,32 @@ pub(crate) fn seed_reviews(feed: &mut super::Feed, root: &Path, ids: &[&str]) {
 pub(crate) const SAMPLE: &str = r#"[{"number":7,"body":"","files":[],"title":"Rebuild index","headRefName":"feat/test-1.1-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Tests","detailsUrl":"https://example.org/tests","conclusion":"SUCCESS","status":"COMPLETED"}]}]"#;
 
 #[test]
+fn verified_close_removes_the_row_even_if_an_older_read_finishes_late() {
+    let mut shell = crate::Shell::empty(None);
+    let root = Path::new("alpha");
+    seed_reviews(&mut shell.pulls, root, &["test-1.1"]);
+    let now = super::Instant::now();
+    let cache = shell.pulls.listings.get_mut(root).unwrap();
+    assert!(cache.request(super::Trigger::Startup, now));
+    let request =
+        serde_json::from_str(r#"{"pull_finished":"https://github.com/demo/alpha/pull/7"}"#)
+            .unwrap();
+    let _reply = shell.request(request);
+    let cache = shell.pulls.listings.get_mut(root).unwrap();
+    assert!(cache.rows.as_ref().unwrap().is_empty());
+    assert!(!cache.finish(parse(SAMPLE.as_bytes()), now));
+    assert!(cache.rows.as_ref().unwrap().is_empty());
+    assert!(cache.request(super::Trigger::Manual, now));
+    assert_eq!(crate::Shell::previous_pulls(cache).len(), 1);
+    assert!(!cache.finish(parse(SAMPLE.as_bytes()), now));
+    assert_eq!(
+        cache.rows.as_ref().unwrap().len(),
+        1,
+        "a newer listing can reopen the pull"
+    );
+}
+
+#[test]
 fn checkout_heading_survives_every_read_state() {
     use super::refresh::{Cache, Trigger};
     let now = super::Instant::now();
