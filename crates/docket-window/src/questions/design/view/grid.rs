@@ -2,6 +2,83 @@ use super::{Picture, Review, Shell, Theme, row, stack};
 use gpui::{Div, MouseButton, ObjectFit, div, img, prelude::*, px, rgb};
 use std::sync::Arc;
 
+fn column_letters(mut column: usize) -> String {
+    let mut label = String::new();
+    while let Some(letter) = ('A'..='Z').nth(column % 26) {
+        label.insert(0, letter);
+        let Some(next) = (column / 26).checked_sub(1) else {
+            break;
+        };
+        column = next;
+    }
+    label
+}
+
+const TILE: u32 = 0x0010_101b;
+
+impl Picture {
+    fn grid_preview(
+        &self,
+        index: usize,
+        tight: bool,
+        image: &super::super::Image,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let size = image.size(0);
+        let wide = i32::from(size.width) > i32::from(size.height).saturating_mul(5);
+        let height = px(match (tight, wide) {
+            (true, true) => 24.,
+            (false, false) => 42.,
+            _ => 32.,
+        });
+        let url = self.url.clone();
+        let crop = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .justify_center()
+            .mx(px(2.))
+            .overflow_hidden()
+            .h(height)
+            .child(
+                img(Arc::clone(image))
+                    .w_full()
+                    .h(height)
+                    .max_h(height)
+                    .object_fit(if wide {
+                        ObjectFit::Cover
+                    } else {
+                        ObjectFit::Contain
+                    }),
+            );
+        let preview = div()
+            .id(("preview", index))
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .focusable()
+            .tab_stop(true)
+            .aria_label(format!("Open {} / {}", self.change, self.file()))
+            .rounded(px(7.))
+            .border_2()
+            .border_color(rgb(TILE))
+            .hover(|d| d.border_color(rgb(t.accent)))
+            .focus(|d| d.border_color(rgb(0x0094_e2d5)))
+            .child(crop)
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.show_design(Some(&url));
+                cx.notify();
+            }));
+        Self::tile_frame(tight)
+            .bg(rgb(TILE))
+            .map(crate::hit!(format!("{}/{}", self.change, self.file())))
+            .child(div().size_full().p(px(1.)).child(preview))
+    }
+}
+
 impl Shell {
     fn column_controls(
         source: Option<&crate::machines::Source>,
@@ -102,15 +179,25 @@ impl Shell {
             .py_1()
             .text_center()
             .when(!tight, |r| r.child(label()))
-            .child(cell().text_color(rgb(t.identity)).child("Shared Before"));
+            .child(cell().text_color(rgb(t.foreground)).child("Shared Before"));
         let mut picks = row().when(!tight, |r| r.child(label())).child(cell());
-        for &(i, option) in &columns {
+        for (column, &(i, option)) in (first..).zip(&columns) {
+            let letter = column_letters(column);
+            let heading = format!("{letter} · {option}");
             headings = headings.child(
                 cell()
                     .text_color(rgb(t.accent))
-                    .child(format!("After · {option}")),
+                    .map(crate::hit!(heading.clone()))
+                    .child(heading),
             );
-            picks = picks.child(cell().child(self.design_option(review, option, i, t, cx)));
+            picks = picks.child(cell().child(self.design_option(
+                review,
+                option,
+                i,
+                Some(&letter),
+                t,
+                cx,
+            )));
         }
         let mut table = stack()
             .border_t_1()
@@ -129,7 +216,11 @@ impl Shell {
                         && key.map_or(p.shared, |option| !p.shared && &p.option == option)
                 });
                 let content = if let Some((n, p)) = picture {
-                    p.tile(n, tight, t, cx)
+                    if let Some(Ok(image)) = &p.result {
+                        p.grid_preview(n, tight, image, t, cx)
+                    } else {
+                        p.tile(n, tight, t, cx)
+                    }
                 } else {
                     let message = if key.is_none() { "No Before" } else { "—" };
                     row()
@@ -165,7 +256,7 @@ impl Shell {
                     .border_t_1()
                     .border_color(rgb(t.border))
                     .pt_1()
-                    .child(self.design_option(review, option, i, t, cx)),
+                    .child(self.design_option(review, option, i, None, t, cx)),
             );
         }
         body

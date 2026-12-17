@@ -39,14 +39,17 @@ impl Picture {
             .is_some_and(|(stem, _)| stem.rsplit(['-', '_']).next() == Some(label))
     }
 
-    fn tile(&self, index: usize, tight: bool, t: Theme, cx: &Context<Shell>) -> Div {
-        let tile = div()
+    fn tile_frame(tight: bool) -> Div {
+        div()
             .flex_1()
             .min_w_0()
             .h(px(if tight { 40. } else { 50. }))
             .rounded(px(7.))
-            .bg(rgb(t.well))
-            .overflow_hidden();
+            .overflow_hidden()
+    }
+
+    fn tile(&self, index: usize, tight: bool, t: Theme, cx: &Context<Shell>) -> Div {
+        let tile = Self::tile_frame(tight).bg(rgb(t.well));
         match &self.result {
             Some(Ok(image)) => {
                 let url = self.url.clone();
@@ -248,7 +251,7 @@ impl Shell {
                 .options
                 .iter()
                 .enumerate()
-                .map(|(i, option)| self.design_option(review, option, i, t, cx)),
+                .map(|(i, option)| self.design_option(review, option, i, None, t, cx)),
         )
     }
 
@@ -257,6 +260,7 @@ impl Shell {
         review: &Review,
         option: &str,
         index: usize,
+        letter: Option<&str>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
@@ -285,7 +289,9 @@ impl Shell {
             let send = self.reply_to(id);
             let painted = q.clone();
             let key = option.to_owned();
-            let label = if pictures.is_empty() {
+            let label = if let Some(letter) = letter {
+                format!("Pick {letter}")
+            } else if pictures.is_empty() {
                 key.clone()
             } else {
                 format!("Pick {option}")
@@ -310,7 +316,11 @@ impl Shell {
                 .max_w_full()
                 .whitespace_normal()
                 .text_center()
-                .when(review.grid && !pictures.is_empty(), Styled::w_full)
+                .when_some(letter, |d, letter| {
+                    d.w_full()
+                        .whitespace_nowrap()
+                        .aria_label(format!("Pick {letter}: {option}"))
+                })
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if let Some(source) = &source {
                         s.far_pick(source, &key, cx);
