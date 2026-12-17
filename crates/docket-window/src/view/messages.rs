@@ -290,10 +290,10 @@ impl Shell {
     fn mail_filters(&self, t: Theme, cx: &Context<Self>) -> Div {
         let panel = &self.desk.mail;
         let mut group = kit::group(t);
-        for (folder, name) in [
-            (Folder::Inbox, "Inbox"),
-            (Folder::Saved, "Saved"),
-            (Folder::Dismissed, "Dismissed"),
+        for (folder, id, name) in [
+            (Folder::Inbox, "mail-folder-inbox", "Inbox"),
+            (Folder::Saved, "mail-folder-saved", "Saved"),
+            (Folder::Dismissed, "mail-folder-dismissed", "Dismissed"),
         ] {
             let count = self
                 .mailboxes()
@@ -310,6 +310,7 @@ impl Shell {
             group = group.child(
                 kit::choice(
                     t,
+                    id,
                     name,
                     (panel.folder == folder).into(),
                     folder == Folder::Inbox,
