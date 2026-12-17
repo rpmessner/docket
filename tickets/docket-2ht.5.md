@@ -2,7 +2,7 @@
 id: docket-2ht.5
 title: "Paired skills and dotfiles components travel with each docket revision"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-2ht
 blocked_by: ["docket-2ht.2"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 327."
 ---
 
 ## For you
