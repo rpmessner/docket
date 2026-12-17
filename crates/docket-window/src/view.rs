@@ -397,6 +397,18 @@ impl Shell {
                 .child(div().flex_grow(1.))
                 .child(indicator);
         }
+        if let Some(notice) = self.launch_notice(t, cx) {
+            footer = div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .mx(Theme::inset())
+                .bg(rgb(t.chrome))
+                .text_size(px(12.5))
+                .pb(px(6.))
+                .child(footer.mx(px(0.)).h(px(38.)))
+                .child(div().px(px(if compact { 3. } else { 10. })).child(notice));
+        }
         Some(t.frame(footer, false))
     }
     pub(crate) fn stalled_chip(footer: Div, count: usize, compact: bool, t: Theme) -> Div {
