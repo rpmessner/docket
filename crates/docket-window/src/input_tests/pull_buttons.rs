@@ -95,12 +95,12 @@ fn check_fill_continues_through_view_run() {
         s.assert_frame_ink("Tests name", &frame, fill);
         // Cross both edges of the link above its text, but inside the row.
         let run = s.bounds("Tests run");
-        let [_, r, g, b] = fill.to_be_bytes();
+        let [_, red, green, blue] = fill.to_be_bytes();
         let scale = frame.width().checked_div(658).unwrap();
         let pixel = |p: gpui::Pixels| u32::from(p).saturating_mul(scale);
         let y = pixel(run.top()).saturating_add(3);
         for x in pixel(run.left()).saturating_sub(2)..pixel(run.right()).saturating_add(2) {
-            assert_eq!(frame.get_pixel(x, y).0, [r, g, b, 255], "x={x}");
+            assert_eq!(frame.get_pixel(x, y).0, [red, green, blue, 255], "x={x}");
         }
     }
 }
