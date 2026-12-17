@@ -1,6 +1,6 @@
 # Get docket on a new machine
 
-Draft for owner review · docket-tzs · **Not install instructions.** The owner requires automatic updates after a successful desktop install (04cdffbb65f8). The one-home and machine permission rules still apply. The six implementation proposals await approval.
+docket-tzs · **Not install instructions.** The owner accepted all eight decisions in docket-q-3569b000cf910f25, including automatic updates (04cdffbb65f8). This records the decisions, not permission to install or enroll a machine.
 
 ## Goal
 
@@ -12,17 +12,18 @@ The README starts with Cargo and adding a checkout. Neither tells a new Mac user
 
 ## Decisions
 
-| Question | Options | Recommendation and trade-off |
+| Question | Options | Owner decision and trade-off |
 | --- | --- | --- |
 | 1. Build source | Local checkout or signed CI releases | Build the desktop's published integration revision locally with the lockfile. Costs toolchain setup, but the [Mac job](../../.github/workflows/macos.yml) checks builds, not release signing, notarization or distribution. Main can lag the installed desktop. |
 | 2. Front door | Dotfiles task, installed subcommand or checkout script | One script in docket. Works before docket, Task or dotfiles exists. Keep the task as a wrapper, not a second installer. |
 | 3. Contents | Bundle the toolchain and skills, require everything everywhere, or check by role | Supply docket and its OS launcher. Check external dependencies where used. A viewer needs no local agent stack. |
 | 4. Pairing | Require both directions at setup or add each direction separately | Connect viewer to home first. Add the reverse only with separate permission for return messages. Avoid opening inbound SSH on a viewer just to read the board. |
-| 5. Updates | Desktop push on merge, pull a verified install receipt or download releases | **Revised, pending:** each enrolled machine polls for the last successful desktop install, builds that exact revision and relaunches automatically. No inbound SSH required on viewers. |
-| Owner rule: permission | Unattended or owner-controlled | **Settled:** ask first on personal machines. The owner drives work_mac. Standing permission for a local updater is a separate, pending decision. |
-| 6. Removal | Purge all data, manual deletion or remove verified install outputs | Remove only unchanged files the installer owns. Leave pairing and records for separate owner decisions. |
+| 5. Updates | Desktop push on merge, pull a verified install receipt or download releases | Each enrolled machine polls for the last successful desktop install, builds that exact revision and relaunches automatically. No inbound SSH required on viewers. |
+| 6. Work enrollment | Per-update permission or one-time local enrollment | The owner enrolls work_mac once. Its local updater needs no further owner step. No desktop agent writes. |
+| 7. Relaunch and visibility | Manual restart or automatic relaunch with status | Preserve windows and drafts, report failures to the desktop and show both versions on the far tab. |
+| 8. Removal and permissions | Purge all data, manual deletion or remove verified install outputs | Remove only unchanged files the installer owns. Unlink separately. Ask first on personal machines. The owner drives work_mac. |
 
-### 1–2. One route from the README (proposed)
+### 1–2. One route from the README
 
 Put **Install or update this machine** before checkout setup. Give copyable steps for both platforms, including obtaining Git, the public source URL, how to find the target SHA, prerequisites, the command, expected paths, pairing, repair and removal. No directions that require a working docket session on the new machine.
 
@@ -34,7 +35,7 @@ Put **Install or update this machine** before checkout setup. Give copyable step
 
 Dotfiles retains `task docket:install`, mise, the quoted `DOCKET_DIR` override and missing-checkout skip with a clear message ([M17](macos.md)). Delegate to the same route. The task must not silently install the default checkout's stale main. A direct invocation with no source must fail. `claude:hooks` merges settings and is never part of setup.
 
-### 3. What runs where (proposed)
+### 3. What runs where
 
 Roles describe work, not hardware. A machine can view another home and host unrelated projects.
 
@@ -48,7 +49,7 @@ Roles describe work, not hardware. A machine can view another home and host unre
 
 Check the launcher actually selected for that project: repo override, then configured default, then local PATH or the [far dispatch default](../../README.md#coordinators-on-another-machine). Check that the instructions it references resolve, not just that a script is executable. The skills coordinator supplies the install/link and update instructions for approved revisions, including fork paths. Never copy a loose script. The README must give the steps to obtain missing tools, not assume private dotfiles. No automatic third-party package installs, logins, settings merges or Herdr restarts. Local offline ticket work still works without Herdr or GitHub.
 
-### 4. Connect without moving the work (proposed)
+### 4. Connect without moving the work
 
 **Owner rule:** [one home per repo](mac-routine.md). The desktop owns upstream docket, skills and dotfiles. A build checkout, check session or temporary adoption helper is not a second coordinator. Questions, approvals, steps, holds and Go marks stay with the home clone.
 
@@ -59,11 +60,11 @@ Check the launcher actually selected for that project: repo override, then confi
 
 **Permission boundary (settled).** On my_mac ask before any change, including setup, keys, config, updates or removal. The local adoption helper handles only agreed steps. On work_mac the owner runs the steps. No desktop agent writes there. Preserve local forks, work-specific changes, foreman and tmux. Fork updates go through owner-reviewed fork PRs. Keep work identifiers, paths, screenshots and records off public tickets and commits. Follow docket-e7x's final decision, not its earlier migration plan.
 
-### 5. Follow desktop installs automatically (revised recommendation, pending)
+### 5–7. Follow desktop installs automatically
 
 **Owner requirement:** after a merge installs on the desktop, every other machine running the docket window, including my_mac and work_mac, should run the same revision without an owner step. This replaces the earlier manual-update proposal. Same version means the same full docket source SHA, not identical Mac and Linux binaries. Local CLI and app still come from one build. Skills updates remain separate.
 
-**Enroll once, locally.** During setup explain the source, automatic execution of new code, relaunch, reporting and revocation. Include an enrollment step for existing installs. Ask first on my_mac. Only the owner on work_mac may enable its local updater, subject to work policy. The proposed standing grant covers fetching and building trusted docket revisions, replacing managed docket outputs, relaunching docket and returning minimal status. It grants no desktop agent write access, package installation, fork edits, skills changes or additional SSH trust. If standing permission is refused or not allowed, show “Automatic updates not enabled” and count the rollout as incomplete. Do not infer permission from pairing or a previous install. Revocation stops pending work before activation. Removal cancels enrollment and its local schedule first.
+**Enroll once, locally.** During setup explain the source, automatic execution of new code, relaunch, reporting and revocation. Include an enrollment step for existing installs. Ask first on my_mac. Only the owner on work_mac may enable its local updater, subject to work policy. The standing grant covers fetching and building trusted docket revisions, replacing managed docket outputs, relaunching docket and returning minimal status. It grants no desktop agent write access, package installation, fork edits, skills changes or additional SSH trust. If standing permission is refused or not allowed, show “Automatic updates not enabled” and count the rollout as incomplete. Do not infer permission from pairing or a previous install. Revocation stops pending work before activation. Removal cancels enrollment and its local schedule first.
 
 #### Trigger and rollout
 
@@ -104,7 +105,7 @@ At open, refresh, machine or project change and immediately before use, recheck 
 | Required component absent → missing | “COMPONENT not found on NAME. Check setup.” For a missing launcher point to skills setup. | Disable only dependent actions. A viewer without local skills is healthy. If no window can start, setup prints the diagnosis. |
 | Connection or check failed → unknown | “Could not check NAME. Check the Herdr connection and retry.” | Preserve local work. Do not infer missing software or act on stale far data. |
 
-### 6. Install ownership and removal (proposed)
+### 8. Install ownership and removal
 
 Serialize install, update and removal per user. Keep a private local receipt of managed destinations, content identities and installed revision, never credentials or project records. Stage and verify before success. On failure restore the previous pair and receipt. After interruption detect partial work and recover before another change. Refuse redirected destinations, unmanaged collisions and edited files. For an existing pre-receipt install, show the conflict and require owner review and backup before replacement. Never infer ownership from a filename.
 
