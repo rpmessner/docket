@@ -66,6 +66,21 @@ pub fn watched_pull(address: &crate::coordinator::Route, url: &str) -> Result<()
     pull_notice(address, &line)
 }
 
+/// Inform the build owner without delegating a merge.
+/// # Errors
+/// Reject malformed URLs and report guarded delivery failures.
+pub fn approval_copy(route: &crate::coordinator::Route, url: &str) -> Result<(), String> {
+    if crate::forge::pull_identity(url).is_none() || url.len() > 4000 {
+        return Err("Invalid pull URL".into());
+    }
+    pull_notice(
+        route,
+        &format!(
+            "[docket pull] For information only: {url} approved. The repo coordinator handles the merge."
+        ),
+    )
+}
+
 fn pull_notice(route: &crate::coordinator::Route, line: &str) -> Result<(), String> {
     let address = route.address().ok_or_else(|| route.to_string())?.to_owned();
     let line = format!("{line}{}", route.notice_suffix());
@@ -287,6 +302,29 @@ impl DeliveryError {
             Self::Refused(reason) | Self::Uncertain(reason) | Self::Invalid(reason) => reason,
         }
     }
+}
+
+pub(crate) fn pull_outcome(
+    route: &crate::coordinator::Route,
+    op: &str,
+    url: &str,
+) -> Result<(), DeliveryError> {
+    if !matches!(op, "merged" | "closed") || crate::forge::pull_identity(url).is_none() {
+        return Err(DeliveryError::Invalid("Invalid pull outcome".into()));
+    }
+    let address = route
+        .address()
+        .ok_or_else(|| DeliveryError::Invalid(route.to_string()))?;
+    let line = format!("[docket] {op}: {url}{}", route.notice_suffix());
+    let name = get(address).map_err(DeliveryError::Refused)?.name;
+    guarded(
+        &Asker {
+            name,
+            address: address.to_owned(),
+        },
+        &line,
+        &line,
+    )
 }
 
 impl Wake {

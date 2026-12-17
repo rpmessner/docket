@@ -8,6 +8,7 @@ mod chrome;
 mod marked_pull;
 mod onboarding;
 mod reflow;
+mod scoped;
 mod send_back;
 
 // Run against a recording hc without touching the parent test runner's PATH.
@@ -40,7 +41,21 @@ pub(super) fn isolated_case(test: &str, case: &str) -> bool {
 fn recording_herdr(bin: &Path) {
     stub(
         bin,
-        r#"if test -f "$TMPDIR/dead-label"; then
+        r#"if test -f "$TMPDIR/scoped"; then
+  read -r repo < "$TMPDIR/scoped"
+  case "$1" in
+    ls) echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t41","state":"live"},{"address":"t42","state":"live"},{"address":"t55","state":"live"}]}'; exit 0 ;;
+    get) labels='"role":"coordinator"'; state=live
+      case "$2" in
+        t88) state=finished ;;
+        t41) labels="$labels,"'"scope":"test-1"'; test ! -f "$TMPDIR/ended-a" || state=finished ;;
+        t42) labels="$labels,"'"scope":"test-2"' ;;
+        t55) labels='"ticket":"test-1.1"'; test -f "$TMPDIR/build" || state=finished ;;
+      esac
+      echo '{"address":"'"$2"'","state":"'"$state"'","cwd":"'"$repo"'","labels":{'"$labels"'},"foreground":{"name":"pi"},"status":{"app":"pi","state":"working"}}'; exit 0 ;;
+  esac
+fi
+if test -f "$TMPDIR/dead-label"; then
   read -r repo < "$TMPDIR/dead-label"
   case "$*" in
     'ls --json') echo '{"terminals":[{"address":"t99","state":"live"},{"address":"t42","state":"live"}]}'; exit 0 ;;

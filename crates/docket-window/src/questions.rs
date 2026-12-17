@@ -11,6 +11,7 @@ mod feedback;
 
 #[derive(Clone)]
 struct Notice {
+    ticket: Option<String>,
     asker: Option<Asker>,
     target: String,
     root: std::path::PathBuf,
@@ -18,6 +19,20 @@ struct Notice {
     revision: usize,
     status: Status,
     result: Option<Result<(), String>>,
+}
+impl Notice {
+    fn new(q: &Question, root: &std::path::Path, message: String) -> Self {
+        Self {
+            ticket: q.header.ticket.clone(),
+            asker: q.header.asked_by.clone(),
+            root: root.to_owned(),
+            target: String::new(),
+            message,
+            revision: q.history.len(),
+            status: q.header.status,
+            result: None,
+        }
+    }
 }
 #[derive(Default)]
 pub(super) struct Inbox {
@@ -344,18 +359,9 @@ impl Shell {
         if let Some(message) = change.notification
             && !self.parked(&root)
         {
-            self.inbox.notices.insert(
-                id.to_owned(),
-                Notice {
-                    asker: change.question.header.asked_by.clone(),
-                    root: root.clone(),
-                    target: String::new(),
-                    message,
-                    revision: change.question.history.len(),
-                    status: change.question.header.status,
-                    result: None,
-                },
-            );
+            self.inbox
+                .notices
+                .insert(id.to_owned(), Notice::new(&change.question, &root, message));
             self.inbox.pending = Some(id.to_owned());
         }
         if let Some(card) = self
@@ -406,11 +412,11 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let (id, (target, delivered)) = cx
                 .background_spawn(async move {
-                    let route =
-                        config.map(|c| c.resolve(&job.root, &docket_core::herdr::snapshot()));
+                    let routes =
+                        config.map(|c| c.notices(&job.root, &docket_core::herdr::snapshot()));
                     let result = send(
                         job.asker.as_ref(),
-                        route.as_ref(),
+                        routes.as_ref().map(|r| r.ticket(job.ticket.as_deref())),
                         &id,
                         job.status,
                         &job.message,

@@ -2,7 +2,7 @@
 id: docket-lqi.10
 title: "macOS I: read pull requests from a desktop launch"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-lqi
 blocked_by: ["docket-lqi.5"]

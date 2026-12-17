@@ -15,7 +15,7 @@ docket_fsm::machine! {
         Idle | Done | Failed | Locked | Asking | Asked | Unreachable | Uncertain + Close => Confirming;
         Locked + BringBack => Asking / [Notify];
         Locked + MarkGo => Asking / [Notify];
-        Asking + Delivered => Asked;
+        Asking | Unreachable + Delivered => Asked;
         Asking + Offline => Unreachable;
         Asking + Unknown => Uncertain;
         Reason + Park => Writing / [Postpone];
@@ -30,7 +30,7 @@ docket_fsm::machine! {
     }
     refuse {
         Reason | Confirming | Writing | Locked | Asking | Asked | Unreachable | Uncertain + Ask => Busy;
-        Idle | Reason | Confirming | Writing | Done | Failed | Locked | Asked | Unreachable | Uncertain + Delivered => NoWrite;
+        Idle | Reason | Confirming | Writing | Done | Failed | Locked | Asked | Uncertain + Delivered => NoWrite;
         Idle | Reason | Confirming | Writing | Done | Failed | Locked | Asked | Unreachable | Uncertain + Offline => NoWrite;
         Idle | Reason | Confirming | Writing | Done | Failed | Locked | Asked | Unreachable | Uncertain + Unknown => NoWrite;
         Reason | Confirming | Writing + Close => Busy;

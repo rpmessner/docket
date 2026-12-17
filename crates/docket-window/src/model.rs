@@ -165,6 +165,7 @@ pub(super) struct Model {
     pub limits: docket_core::capacity::Limits,
     pub routing: docket_core::coordinator::Config,
     pub routes: BTreeMap<PathBuf, docket_core::coordinator::link::Link>,
+    pub scopes: BTreeMap<PathBuf, BTreeMap<String, docket_core::coordinator::Route>>,
     pub global: docket_core::coordinator::global::Global,
     pub watched_contacts: BTreeMap<PathBuf, docket_core::coordinator::PullContact>,
     pub notifications: Option<bool>,
@@ -205,6 +206,17 @@ impl Model {
     pub(super) fn coordinator(&self, root: &Path) -> Option<&str> {
         self.routes.get(root)?.route.address()
     }
+    pub(super) fn ready_coordinator(
+        &self,
+        repo: &docket_core::Repository,
+        id: &str,
+    ) -> Option<&str> {
+        self.scopes
+            .get(&repo.root)
+            .and_then(|routes| routes.get(repo.initiative(id)?))
+            .and_then(docket_core::coordinator::Route::own_address)
+            .or_else(|| self.coordinator(&repo.root))
+    }
     pub(super) fn pull_coordinator(&self, root: &Path) -> Option<&str> {
         self.coordinator(root).or_else(|| {
             self.watched_contacts
@@ -216,6 +228,7 @@ impl Model {
         let snapshot = docket_core::herdr::window_snapshot();
         self.global = self.routing.global(&snapshot);
         self.routes = self.routing.links(&snapshot);
+        self.scopes = self.routing.notice_scopes(&snapshot);
         self.watched_contacts = self.routing.watched_contacts(&snapshot);
         snapshot
     }

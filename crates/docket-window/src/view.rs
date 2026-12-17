@@ -464,6 +464,7 @@ impl Render for Shell {
             window.set_window_title(&format!("docket · {name}"));
             return self
                 .machine_screen(&name, t, window, cx)
+                .on_scroll(cx.listener(Self::history_swipe))
                 .font_family(ui_font);
         }
         window.set_window_title("docket");
@@ -513,6 +514,8 @@ impl Render for Shell {
         }
         let monitor = Self::monitor(cx.entity(), start);
         self.root_keys(window, cx)
+            // Bubble last: Graph and the tab strip stop their own pans first.
+            .on_scroll(cx.listener(Self::history_swipe))
             .size_full()
             .gap_0()
             .map(|root| t.well(root))
