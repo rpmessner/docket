@@ -49,6 +49,47 @@ fn station(width: u16, named: bool, count: usize) -> Card {
 }
 
 #[test]
+fn far_named_grid() {
+    for width in [658, 1198] {
+        let mut card = station(width, true, 2);
+        card.click("Review options");
+        card.capture("local-grid");
+        let rows = card.store.list().unwrap();
+        let s = &mut card.s;
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.fixture("list", vec![]);
+            for url in &rows.first().unwrap().evidence {
+                let mut parts = url.trim_end_matches("?raw=true").rsplit('/');
+                let file = parts.next().unwrap();
+                let change = parts.next().unwrap();
+                let bytes = fs::read(s.dir.path().join(format!("{change}-{file}"))).unwrap();
+                shell.machines.image_fixture.insert(url.clone(), bytes);
+            }
+        });
+        s.draw();
+        s.hit("work_mac");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.fixture("connected", rows);
+        });
+        s.draw();
+        s.draw();
+        card.capture("far-grid");
+        let line = card.s.bounds("Wind/Line-after.png");
+        let bars = card.s.bounds("Wind/Bars-after.png");
+        assert_eq!(line.top(), bars.top());
+        assert!(line.right() <= bars.left());
+        card.click("Wind/Bars-after.png");
+        card.click("Paired");
+        assert!(card.s.visible("Shared Before"));
+        card.click("Close");
+        card.click("Pick Bars");
+        assert!(card.s.visible("Sent"));
+        card.check(None);
+    }
+}
+
+#[test]
 fn grid_columns() {
     for count in [3, 4] {
         for (width, maximum) in [(658, false), (1198, false), (1198, true)] {

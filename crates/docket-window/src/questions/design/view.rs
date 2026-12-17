@@ -6,6 +6,18 @@ use docket_wire::Response;
 use gpui::{Div, MouseButton, ObjectFit, div, img, prelude::*, px, rgb};
 use std::sync::Arc;
 
+fn image_label(count: usize, failed: usize) -> String {
+    if failed == count {
+        "Retry images".into()
+    } else if failed > 0 {
+        format!("View {} of {count} images", count.saturating_sub(failed))
+    } else if count == 1 {
+        "View 1 image".into()
+    } else {
+        format!("View {count} images")
+    }
+}
+
 fn row() -> Div {
     div().flex().items_center().gap_2().min_w_0()
 }
@@ -38,6 +50,7 @@ impl Picture {
         match &self.result {
             Some(Ok(image)) => {
                 let url = self.url.clone();
+                let source = self.source.clone();
                 tile.child(
                     div()
                         .id(("preview", index))
@@ -56,7 +69,11 @@ impl Picture {
                                 .object_fit(ObjectFit::Contain),
                         )
                         .on_click(cx.listener(move |s, _, _, cx| {
-                            s.show_design(Some(&url));
+                            if let Some(source) = &source {
+                                s.open_far_image(source, Some(&url));
+                            } else {
+                                s.show_design(Some(&url));
+                            }
                             cx.notify();
                         })),
                 )
@@ -116,12 +133,20 @@ impl Shell {
         )
     }
 
-    fn review_body(&self, review: &Review, expanded: bool, t: Theme, cx: &Context<Self>) -> Div {
+    pub(crate) fn review_body(
+        &self,
+        review: &Review,
+        expanded: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let q = &review.card;
         let id = &q.header.id;
         let count = review.pictures.len();
         let mut body = stack().gap_1();
-        if let Some(next) = self.superseded_by(id) {
+        if review.source().is_none()
+            && let Some(next) = self.superseded_by(id)
+        {
             body = body.child(
                 div()
                     .text_color(rgb(t.needs_you))
@@ -130,6 +155,7 @@ impl Shell {
             );
         }
         let key = id.clone();
+        let source = review.source();
         let loading = review.pictures.iter().any(|p| p.state == State::Loading);
         let failed = review
             .pictures
@@ -142,15 +168,7 @@ impl Shell {
                 .text_color(rgb(t.colors[0]))
                 .child(format!("Loading proposal · {count} images"));
         } else {
-            let label = if failed == count {
-                "Retry images".into()
-            } else if failed > 0 {
-                format!("View {} of {count} images", count.saturating_sub(failed))
-            } else if count == 1 {
-                "View 1 image".into()
-            } else {
-                format!("View {count} images")
-            };
+            let label = image_label(count, failed);
             header = header.child(
                 crate::kit::control(
                     t,
@@ -165,7 +183,15 @@ impl Shell {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |s, _, _, cx| {
                     cx.stop_propagation();
-                    s.load_design(&key, true, None, cx);
+                    if let Some(source) = &source {
+                        if failed == count {
+                            s.machines.retry_images(source, None);
+                        } else {
+                            s.open_far_image(source, None);
+                        }
+                    } else {
+                        s.load_design(&key, true, None, cx);
+                    }
                     cx.notify();
                 })),
             );
@@ -254,7 +280,8 @@ impl Shell {
                     .child(option.to_owned()),
             );
         }
-        if review.can_pick(q, option) && self.superseded_by(id).is_none() {
+        let source = review.source();
+        if review.can_pick(q, option) && (source.is_some() || self.superseded_by(id).is_none()) {
             let send = self.reply_to(id);
             let painted = q.clone();
             let key = option.to_owned();
@@ -285,7 +312,9 @@ impl Shell {
                 .text_center()
                 .when(review.grid && !pictures.is_empty(), Styled::w_full)
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    if s.question(&painted.header.id) == Some(&painted) {
+                    if let Some(source) = &source {
+                        s.far_pick(source, &key, cx);
+                    } else if s.question(&painted.header.id) == Some(&painted) {
                         send(s, Response::Pick(vec![key.clone()]), cx);
                     }
                 })),
@@ -336,6 +365,7 @@ impl Shell {
                     if let Some(Err(reason)) = p.result {
                         let key = id.to_owned();
                         let url = p.url.clone();
+                        let source = p.source.clone();
                         body = body.child(
                             row()
                                 .text_xs()
@@ -356,7 +386,11 @@ impl Shell {
                                     .flex_none()
                                     .on_click(cx.listener(
                                         move |s, _, _, cx| {
-                                            s.load_design(&key, false, Some(&url), cx);
+                                            if let Some(source) = &source {
+                                                s.machines.retry_images(source, Some(&url));
+                                            } else {
+                                                s.load_design(&key, false, Some(&url), cx);
+                                            }
                                             cx.notify();
                                         },
                                     )),
@@ -375,7 +409,13 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<(Div, String)> {
-        let r = self.inbox.design.as_ref()?;
+        let far;
+        let r = if self.machines.selected.is_some() {
+            far = self.machines.viewing_design()?;
+            &far
+        } else {
+            self.inbox.design.as_ref()?
+        };
         if self.desk.image_question.as_ref() != Some(&r.card.header.id) {
             return None;
         }
