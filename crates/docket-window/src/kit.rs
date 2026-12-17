@@ -497,6 +497,11 @@ fn link(button: Button, t: Theme, state: State) -> Button {
     })
 }
 
+enum TipAnchor {
+    Below,
+    Offset(f32, f32),
+}
+
 #[derive(IntoElement)]
 pub(crate) struct Tool {
     id: ElementId,
@@ -506,12 +511,16 @@ pub(crate) struct Tool {
     state: State,
     icon: Icon,
     icon_size: f32,
-    tip_offset: Option<(f32, f32)>,
+    tip_anchor: Option<TipAnchor>,
 }
 impl Tool {
     /// Pin both pointer and keyboard tips relative to the button, clear of adjacent content.
     pub(crate) fn tip_at(mut self, left: f32, top: f32) -> Self {
-        self.tip_offset = Some((left, top));
+        self.tip_anchor = Some(TipAnchor::Offset(left, top));
+        self
+    }
+    pub(crate) fn tip_below(mut self) -> Self {
+        self.tip_anchor = Some(TipAnchor::Below);
         self
     }
     pub(crate) fn trailing(mut self, icon_size: f32, badge: Option<Div>) -> Self {
@@ -558,7 +567,8 @@ impl RenderOnce for Tool {
             square = ring(square, t);
         }
         let hovered = self
-            .tip_offset
+            .tip_anchor
+            .as_ref()
             .map(|_| w.use_keyed_state(self.id, cx, |_, _| false));
         let show_tip = focused || hovered.as_ref().is_some_and(|h| *h.read(cx));
         self.button
@@ -587,9 +597,11 @@ impl RenderOnce for Tool {
                 d.child(gpui::deferred(
                     div()
                         .absolute()
-                        .map(|tip| match self.tip_offset {
-                            Some((left, top)) => tip.left(px(left)).top(px(top)).w(px(144.)),
-                            None => tip.right_0().top(px(34.)),
+                        .map(|tip| match self.tip_anchor {
+                            Some(TipAnchor::Offset(left, top)) => {
+                                tip.left(px(left)).top(px(top)).w(px(144.))
+                            }
+                            Some(TipAnchor::Below) | None => tip.right_0().top(px(34.)),
                         })
                         .child(cx.new(|_| crate::connection::Tip(name.into(), t))),
                 ))
@@ -618,7 +630,7 @@ pub(crate) fn icon_button(
         .justify_center()
         .when(state != State::Disabled, |d| d.on_click(click));
     Tool {
-        tip_offset: None,
+        tip_anchor: None,
         id,
         button,
         name,

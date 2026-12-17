@@ -283,6 +283,27 @@ fn rail_close() {
     }
 }
 #[test]
+fn decisions_pointer_tip_sits_below_the_toggle() {
+    let mut s = Session::sized(1198., 720.);
+    for name in ["Hide decisions", "Show decisions"] {
+        let button = s.bounds(name);
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: gpui::point(button.right() - px(16.), button.center().y),
+            ..Default::default()
+        }));
+        s.app.advance_clock(std::time::Duration::from_secs(1));
+        s.draw();
+        let tip = format!("Tooltip {name}");
+        assert!(s.visible(&tip), "{tip}");
+        let bounds = s.bounds(&tip);
+        assert!(bounds.top() >= button.bottom());
+        // The tooltip target sits inside its one-pixel border.
+        assert_eq!(bounds.right() + px(1.), button.right());
+        s.hit(name);
+    }
+}
+
+#[test]
 fn rail_decisions_toggle() {
     use docket_wire::{Action, Reply, Request};
     let mut s = Session::sized(1198., 720.);

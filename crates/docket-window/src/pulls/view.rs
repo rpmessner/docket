@@ -696,7 +696,7 @@ impl Shell {
                     .px_2()
                     .min_h(gpui::px(32.))
                     .rounded_md()
-                    .bg(rgb(t.chrome))
+                    .bg(rgb(t.inset_fill()))
                     .text_size(gpui::px(12.5))
                     .when(self.decision_width() < 370, |d| {
                         d.flex_col().items_start().gap_1().py_1()
@@ -718,6 +718,8 @@ impl Shell {
                             t.accent,
                             kit::State::Rest,
                         )
+                        .bg(gpui::transparent_black())
+                        .border_color(gpui::transparent_black())
                         .aria_label(format!("View run: {name}"))
                         .map(crate::hit!(format!("{name} run")))
                         .px_2()

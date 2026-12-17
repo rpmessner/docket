@@ -30,6 +30,7 @@ type ResultImage = Result<Image, &'static str>;
 
 #[derive(Clone)]
 struct Picture {
+    source: Option<crate::machines::Source>,
     option: String,
     change: String,
     // Position in the proposal, before filtering failed loads (Before, After for a pair).
@@ -53,7 +54,8 @@ impl Fetch {
 }
 
 #[derive(Clone)]
-pub(super) struct Review {
+pub(crate) struct Review {
+    enabled: bool,
     card: Question,
     pictures: Vec<Picture>,
     grid: bool,
@@ -82,6 +84,7 @@ impl Review {
                         return Err("Proposal images do not match evidence");
                     }
                     pictures.push(Picture {
+                        source: None,
                         option: option.clone(),
                         change: change.into(),
                         position,
@@ -100,12 +103,38 @@ impl Review {
             return Err("Missing proposal images");
         }
         Ok(Self {
+            enabled: true,
             card: card.clone(),
             grid: mapping.named_sides(),
             first_column: 0,
             pictures,
             clicked: false,
         })
+    }
+
+    pub(crate) fn remote(
+        card: &Question,
+        gallery: &crate::machines::Gallery,
+        enabled: bool,
+    ) -> Option<Self> {
+        let Ok(mut review) = Self::new(card) else {
+            return None;
+        };
+        review.enabled = enabled;
+        review.first_column = gallery.first;
+        for p in &mut review.pictures {
+            p.source = Some(Arc::clone(&gallery.source));
+        }
+        for job in review.request() {
+            if let Some(result) = gallery.loaded.get(job.0.as_ref()) {
+                review.finish((job, result.clone()));
+            }
+        }
+        Some(review)
+    }
+
+    fn source(&self) -> Option<crate::machines::Source> {
+        self.pictures.first()?.source.clone()
     }
 
     fn request(&mut self) -> Vec<Fetch> {
@@ -149,8 +178,9 @@ impl Review {
         true
     }
 
-    fn can_pick(&self, card: &Question, option: &str) -> bool {
-        card == &self.card
+    pub(crate) fn can_pick(&self, card: &Question, option: &str) -> bool {
+        self.enabled
+            && card == &self.card
             && waiting(card)
             && card.header.options.iter().any(|key| key == option)
             && (!self.pictures.iter().any(|p| p.option == option)
@@ -376,11 +406,22 @@ impl Shell {
     }
 
     fn show_design(&mut self, url: Option<&str>) {
-        let Some(r) = &self.inbox.design else { return };
-        let id = &r.card.header.id;
-        if self.question(id) != Some(&r.card) {
+        if self.machines.selected.is_some() {
+            if let Some(review) = self.machines.viewing_design() {
+                self.show_review(&review, url);
+            }
             return;
         }
+        let Some(r) = self.inbox.design.clone() else {
+            return;
+        };
+        if self.question(&r.card.header.id) == Some(&r.card) {
+            self.show_review(&r, url);
+        }
+    }
+
+    pub(crate) fn show_review(&mut self, r: &Review, url: Option<&str>) {
+        let id = &r.card.header.id;
         if let Some(p) = r
             .pictures
             .iter()
