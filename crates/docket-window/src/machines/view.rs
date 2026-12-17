@@ -923,6 +923,13 @@ impl Shell {
             desk = tickets::panes(desk, s, t, cx);
         }
         let mut panes = Self::pane_row();
+        // As on Local, only a wide comparison spans the divider.
+        let wide_pair = split && self.showing_pairs();
+        let mut modal = if self.far_decisions_visible(s) {
+            self.modal(t, window, cx)
+        } else {
+            None
+        };
         let place = &s.prefs.page.tickets;
         let active = place.active().is_some() || s.layout == crate::desk::State::Focused;
         let view = tickets::View::new(
@@ -945,12 +952,13 @@ impl Shell {
                 view.reading(right)
             } else {
                 self.machine_list(right, s, name, t, cx)
+                    .when(!wide_pair, |pane| pane.children(modal.take()))
             });
         }
         if split {
             panes = panes.child(self.divider_view(t, cx));
         }
-        root.child(desk.child(panes))
+        root.child(desk.child(panes.children(modal)))
     }
     fn machine_list(
         &self,

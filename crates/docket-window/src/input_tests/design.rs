@@ -344,6 +344,12 @@ fn far_design_review() {
                 .shell
                 .update(&mut card.s.app, |shell, _| shell.showing_pairs())
         );
+        let single = card.s.bounds("Image viewer");
+        let strip = card.s.bounds("Actions apply to work_mac only.");
+        assert!(single.top() >= strip.bottom());
+        if width == 1198 {
+            assert!(single.left() >= card.s.bounds("Divider").left());
+        }
         card.capture("far-viewer");
         card.click("Paired");
         assert!(
@@ -351,6 +357,13 @@ fn far_design_review() {
                 .shell
                 .update(&mut card.s.app, |shell, _| shell.showing_pairs())
         );
+        let paired = card.s.bounds("Image viewer");
+        assert!(paired.top() >= strip.bottom());
+        if width == 1198 {
+            assert!(paired.left() < card.s.bounds("Divider").left());
+        } else {
+            assert_eq!(paired, single);
+        }
         card.capture("far-compare");
         card.click("Close");
         card.click("Pick Peaks");
