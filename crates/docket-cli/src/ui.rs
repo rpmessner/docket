@@ -136,13 +136,7 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
         "ui shot" => Request::Shot,
         _ => Request::State,
     };
-    let mut pid = env::var_os("DOCKET_WINDOW_PID")
-        .map(|p| {
-            p.to_string_lossy()
-                .parse()
-                .map_err(|_e| usage("invalid DOCKET_WINDOW_PID"))
-        })
-        .transpose()?;
+    let mut pid = selected_pid()?;
     loop {
         let (id, socket) = docket_platform::control::connect(pid)?;
         pid = Some(id);
@@ -215,14 +209,27 @@ fn decide(answer: Option<u32>, claimed: bool) -> Launch {
     }
 }
 
-#[cfg(feature = "window")]
-fn answering_window() -> io::Result<Option<u32>> {
-    let Some((pid, socket)) = docket_platform::control::discover(None)? else {
+fn selected_pid() -> io::Result<Option<u32>> {
+    env::var_os("DOCKET_WINDOW_PID")
+        .map(|p| {
+            p.to_string_lossy()
+                .parse()
+                .map_err(|_e| usage("invalid DOCKET_WINDOW_PID"))
+        })
+        .transpose()
+}
+
+pub(super) fn running_sha() -> io::Result<Option<String>> {
+    Ok(answering_window(selected_pid()?)?.and_then(|state| state.source_sha))
+}
+
+fn answering_window(selected: Option<u32>) -> io::Result<Option<Box<docket_wire::WindowState>>> {
+    let Some((pid, socket)) = docket_platform::control::discover(selected)? else {
         return Ok(None);
     };
     docket_wire::write(&socket, &Request::State, &[])?;
     match docket_wire::read::<Reply>(&socket)?.0 {
-        Reply::State(state) if state.pid == pid => Ok(Some(pid)),
+        Reply::State(state) if state.pid == pid => Ok(Some(state)),
         Reply::Error(message) => Err(io::Error::other(message)),
         Reply::State(_) | Reply::Shot(_) | Reply::Events(_) => {
             Err(io::Error::other("unexpected window reply"))
@@ -235,7 +242,7 @@ fn launch(initial: Option<String>) -> Result<(), CliError> {
     {
         use docket_platform::launcher;
         let claim = launcher::claim()?;
-        let message = match decide(answering_window()?, claim.is_some()) {
+        let message = match decide(answering_window(None)?.map(|s| s.pid), claim.is_some()) {
             Launch::Start => return Ok(docket_window::run_on(initial)?),
             Launch::Reuse(_) if initial.is_some() => {
                 "Choose the machine in the open docket window."

@@ -2,13 +2,17 @@
 import fcntl
 import json
 import os
+import pty
+import plistlib
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from enrollment import enroll, grant, review_cli, revoke, update_root
 from mac.install import install_lock
+from managed import bind, check_bindings, prepare, rollback_bindings
 from updater import RollbackFailed, Target, Updater, Waiting
 
 
@@ -24,10 +28,10 @@ class Fixture(unittest.TestCase):
         self.source.mkdir()
         self.git('init', '-q')
         self.target = self.commit(1)
-        self.active = self.home / 'managed/current'
+        self.active = self.home / '.local/share/docket/updater/current'
         self.cli = self.home / '.cargo/bin/docket'
         self.cli.parent.mkdir(parents=True)
-        self.cli.symlink_to(self.active / 'bin/docket')
+        self.menu = self.home / 'data/applications/docket.desktop'
         self.tools = self.home / 'tools'
         self.tools.mkdir()
         cargo = self.tools / 'cargo'
@@ -38,21 +42,27 @@ test "$(git rev-parse HEAD)" = "$DOCKET_SOURCE_SHA"
 test "$(cat source)" != dirty
 cat > "$6/bin/docket" <<EOF
 #!/bin/sh
+if [ "\\$1" = ui ]; then
+    mkdir -p "\\$XDG_DATA_HOME/applications"
+    echo "Exec=\\$HOME/.cargo/bin/docket ui" > "\\$XDG_DATA_HOME/applications/docket.desktop"
+    exit
+fi
 echo '{"version":1,"window":true,"revision":"$DOCKET_SOURCE_SHA","build":"$DOCKET_UPDATE_BUILD"}'
 EOF
 chmod +x "$6/bin/docket"
 ''')
         cargo.chmod(0o755)
-        env = patch.dict(os.environ, HOME=str(self.home), PATH=f'{self.tools}:{os.environ["PATH"]}')
+        env = patch.dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.home / 'data'), PATH=f'{self.tools}:{os.environ["PATH"]}')
         env.start()
         self.addCleanup(env.stop)
         self.window = 'Closed'
         self.starts = []
         self.builds = []
+        enroll(update_root())
         self.up = self.updater()
 
     def updater(self):
-        return Updater(Path(os.environ['DOCKET_TEST_CLI']), self.home / 'managed', self.source,
+        return Updater(Path(os.environ['DOCKET_TEST_CLI']), update_root(), self.source,
                        lambda: self.target, self, self)
 
     def git(self, *args):
@@ -88,6 +98,141 @@ chmod +x "$6/bin/docket"
 
 
 class Rollout(Fixture):
+    def test_first_verified_activation_and_legacy_rollback(self):
+        legacy = '''#!/bin/sh
+echo '{"version":1,"window":true,"revision":null,"build":null}'
+'''
+        self.cli.write_text(legacy)
+        self.cli.chmod(0o755)
+        revoke(self.up.root)
+        enroll(self.up.root, review_cli())
+        self.up = self.updater()
+        self.window = 'Open'
+        self.assertEqual(self.up.poll(), 'Ready')
+        self.assertEqual(self.cli.read_text(), legacy)
+        self.assertFalse(self.menu.exists())
+        self.window = 'Closed'
+        self.assertEqual(self.up.poll(), 'Current')
+        self.assertEqual(self.cli.readlink(), self.active / 'bin/docket')
+        self.assertIn(str(self.cli), self.menu.read_text())
+        with patch.object(self, 'running', side_effect=ValueError('wrong launch')):
+            with self.assertRaisesRegex(ValueError, 'wrong launch'):
+                self.updater().launched()
+        self.assertFalse(self.cli.is_symlink())
+        self.assertEqual(self.cli.read_text(), legacy)
+        self.assertFalse(self.menu.exists())
+
+    def test_mac_migration_checks_the_pair_and_restores_it(self):
+        binary = self.home / 'Applications/Docket.app/Contents/MacOS/Docket'
+        binary.parent.mkdir(parents=True)
+        plist = binary.parents[1] / 'Info.plist'
+        info = dict(CFBundleIdentifier='org.docketapp.Docket', CFBundleExecutable='Docket',
+                    DocketManaged=True, DocketCommit='a' * 40)
+        plist.write_bytes(plistlib.dumps(info))
+        for path in (binary, self.cli):
+            path.write_text('''#!/bin/sh
+echo '{"version":1,"window":true,"revision":null,"build":null}'
+''')
+            path.chmod(0o755)
+        root = self.up.root
+        revoke(root)
+        enroll(root, review_cli())
+        execute = subprocess.run
+
+        def signed(args, **kwargs):
+            if args[0] == '/usr/bin/codesign':
+                self.assertEqual(args[1:], ['--verify', '--strict', binary.parents[2]])
+                return subprocess.CompletedProcess(args, 0)
+            return execute(args, **kwargs)
+
+        with patch('sys.platform', 'darwin'), patch('subprocess.run', side_effect=signed):
+            plan, content = prepare(root, root / 'candidate')
+            bind(root, plan, content)
+            check_bindings(root, plan)
+            self.assertEqual(binary.parents[2].readlink(), self.active / 'Docket.app')
+            rollback_bindings(root, plan)
+            self.assertFalse(self.cli.is_symlink())
+            self.assertEqual(binary.read_bytes(), self.cli.read_bytes())
+            plist.write_bytes(plistlib.dumps(dict(info, CFBundleIdentifier='another')))
+            with self.assertRaisesRegex(ValueError, 'Unmanaged install at .*Docket.app'):
+                prepare(root, root / 'candidate')
+            self.assertFalse(self.cli.is_symlink())
+
+    def test_unmanaged_collision(self):
+        self.cli.write_text('other')
+        self.assertEqual(self.up.poll(), 'Retry')
+        self.assertIn(f'Unmanaged install at {self.cli}', str(self.up.failure[1]))
+        self.assertEqual(self.cli.read_text(), 'other')
+        self.assertFalse(self.active.is_symlink())
+
+    def remove(self, answer='remove'):
+        master, slave = pty.openpty()
+        try:
+            os.write(master, (answer + '\n').encode())
+            return subprocess.run([Path(__file__).with_name('bootstrap'), '--remove'],
+                                  stdin=slave, text=True, capture_output=True, timeout=5,
+                                  env=dict(os.environ, XDG_RUNTIME_DIR=str(self.home / 'runtime')))
+        finally:
+            os.close(master)
+            os.close(slave)
+
+    @unittest.skipUnless(os.uname().sysname == 'Linux', 'Linux installer fixture')
+    def test_remove_confirms_then_revokes_and_removes_only_owned_outputs(self):
+        self.assertEqual(self.up.poll(), 'Current')
+        active = self.active.resolve()
+        other = self.up.root / ('build-' + '1' * 32)
+        other.mkdir()
+        self.assertNotEqual(self.remove('no').returncode, 0)
+        self.assertIsNotNone(grant(self.up.root))
+        self.assertTrue(self.cli.is_file())
+        with install_lock(self.cli.parent):
+            self.assertNotEqual(self.remove().returncode, 0)
+            self.assertIsNone(grant(self.up.root))
+            self.assertTrue(self.cli.is_file())
+        result = self.remove()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for path in (self.cli, self.menu, active, self.active, self.up.pending, self.up.root / 'install.json'):
+            self.assertIn(str(path), result.stdout)
+            self.assertFalse(path.exists() or path.is_symlink(), path)
+        self.assertTrue(other.exists())
+        self.assertTrue(self.source.is_dir())
+        self.assertEqual(self.remove().returncode, 0)
+
+    @unittest.skipUnless(os.uname().sysname == 'Linux', 'Linux installer fixture')
+    def test_remove_keeps_modified_outputs(self):
+        self.assertEqual(self.up.poll(), 'Current')
+        active = self.active.resolve()
+        (active / 'skills').write_text('edited')
+        self.menu.write_text('edited')
+        self.cli.unlink()
+        self.cli.symlink_to(self.source)
+        result = self.remove()
+        self.assertIsNone(grant(self.up.root))
+        self.assertIn('Keep for review', result.stdout)
+        self.assertEqual(self.cli.readlink(), self.source)
+        self.assertEqual(self.menu.read_text(), 'edited')
+        self.assertEqual((active / 'skills').read_text(), 'edited')
+
+    @unittest.skipUnless(os.uname().sysname == 'Linux', 'Linux installer fixture')
+    def test_remove_keeps_new_directories(self):
+        self.assertEqual(self.up.poll(), 'Current')
+        active = self.active.resolve()
+        extra = active / 'private'
+        extra.mkdir()
+        result = self.remove()
+        self.assertTrue(extra.is_dir(), result.stdout)
+        self.assertIn(f'Keep for review: {active}', result.stdout)
+
+    def test_ready_receipt_cannot_redefine_owned_files(self):
+        self.window = 'Open'
+        self.assertEqual(self.up.poll(), 'Ready')
+        folder = self.up.candidate
+        receipt = folder / 'receipt.json'
+        receipt.write_bytes(receipt.read_bytes() + b' ')
+        self.window = 'Closed'
+        self.assertEqual(self.up.poll(), 'Retry')
+        self.assertFalse(self.active.is_symlink())
+
     def test_failed_build_and_failed_relaunch(self):
         self.assertEqual(self.up.poll(), 'Current')
         old = self.active.resolve()
@@ -151,12 +296,33 @@ class Rollout(Fixture):
         self.assertEqual(self.active.resolve(), old)
         self.assertIsNone(self.up.candidate)
 
+    def test_local_revocation_during_build_and_after_ready(self):
+        def cancel(*args):
+            revoke(self.up.root)
+            enroll(self.up.root)
+        with patch.object(self, 'verify', side_effect=cancel):
+            self.assertEqual(self.up.poll(), 'NotEnrolled')
+        self.assertFalse(self.active.is_symlink())
+        self.up = self.updater()
+        self.window = 'Open'
+        self.assertEqual(self.up.poll(), 'Ready')
+        revoke(self.up.root)
+        with patch.object(self.up, 'latest') as fetch:
+            self.assertEqual(self.up.click(), 'NotEnrolled')
+            fetch.assert_not_called()
+        self.assertFalse(self.active.is_symlink())
+        enroll(self.up.root)
+        self.window = 'Closed'
+        with patch.object(self, 'observe', side_effect=lambda: (revoke(update_root()), 'Closed')[1]):
+            self.assertEqual(self.updater().poll(), 'NotEnrolled')
+        self.assertFalse(self.active.is_symlink())
+
     def test_unenrolled_and_manual_cargo_lock(self):
         metadata = self.home / '.cargo/.crates.toml'
         with patch.object(self.up, 'latest', return_value=None):
             self.assertEqual(self.up.poll(), 'NotEnrolled')
         self.assertFalse(metadata.exists())
-        self.assertFalse(self.up.root.exists())
+        self.assertFalse(self.active.is_symlink())
         with metadata.open('w') as file:
             fcntl.flock(file, fcntl.LOCK_EX)
             with self.assertRaises(BlockingIOError):
@@ -191,7 +357,6 @@ class Rollout(Fixture):
         (self.up.candidate / 'skills').write_text('changed')
         self.assertEqual(self.up.click(), 'Retry')
         self.assertEqual(self.up.poll(), 'Ready')
-        self.cli.unlink()
         self.cli.write_text('unmanaged')
         self.assertEqual(self.up.click(), 'Retry')
         self.assertFalse(self.active.exists())

@@ -7,6 +7,7 @@ mod doc;
 mod graph;
 mod guard;
 mod help;
+mod install_receipt;
 mod message;
 mod output;
 mod pull;
@@ -77,6 +78,12 @@ fn run() -> Result<ExitCode, CliError> {
         input.push(String::from("ui"));
     } else if input.is_empty() {
         require_config()?;
+    }
+    if let [group, args @ ..] = input.as_slice()
+        && group == "install-receipt"
+    {
+        install_receipt::run(args)?;
+        return Ok(ExitCode::SUCCESS);
     }
     if input == ["updater", "table", "--json"] {
         output::updater_table()?;

@@ -24,7 +24,11 @@ pub(super) fn listen(window: &Window, cx: &Context<Shell>) -> io::Result<()> {
                             shell.graph.capture_motion = None;
                             return reply;
                         }
+                        let finished = matches!(request, Request::PullFinished(_));
                         let reply = shell.request(request);
+                        if finished {
+                            cx.notify();
+                        }
                         if send {
                             shell.evidence.launch(cx);
                             shell.deliver(cx);
