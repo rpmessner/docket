@@ -320,6 +320,16 @@ impl Repository {
     }
 
     #[must_use]
+    pub fn initiative(&self, id: &str) -> Option<&str> {
+        // Validation guarantees a complete, acyclic parent chain.
+        let mut root = self.get(id)?;
+        while let Some(parent) = &root.parent {
+            root = self.get(parent)?;
+        }
+        (root.ticket_type == TicketType::Epic).then_some(root.id.as_str())
+    }
+
+    #[must_use]
     pub fn get(&self, id: &str) -> Option<&Ticket> {
         self.tickets.get(id)
     }

@@ -163,7 +163,7 @@ case "$2" in
  t2) cwd=$PWD/linked ;;
  t3) labels='{"ticket":"test-1"}' ;;
  t4) parent='"t1"' ;;
- t5) case "$MODE" in blocked) status=blocked ;; moved) cwd=$PWD/docket; labels='{"role":"coordinator"}' ;; label|two) labels='{"role":"coordinator"}' ;; repo|global) program=sh ;; esac ;;
+ t5) case "$MODE" in scoped) labels='{"role":"coordinator","scope":"test-a"}' ;; malformed) labels='{"role":"coordinator","scope":""}' ;; null) labels='{"role":"coordinator","scope":null}' ;; blocked) status=blocked ;; moved) cwd=$PWD/docket; labels='{"role":"coordinator"}' ;; label|two) labels='{"role":"coordinator"}' ;; repo|global) program=sh ;; esac ;;
 esac
 echo '{"address":"'"$2"'","state":"live","parent":'"$parent"',"cwd":"'"$PWD"'","labels":'"$labels"',"status":{"app":"pi","state":"'"$status"'"},"foreground":{"name":"'"$program"'","cwd":"'"$cwd"'"}}'
 "#).expect("stub");
@@ -201,6 +201,10 @@ echo '{"address":"'"$2"'","state":"live","parent":'"$parent"',"cwd":"'"$PWD"'","
             routes.remove(root).expect("configured repo")
         };
         assert_roles(resolve);
+        assert_eq!(resolve("scoped").address.as_deref(), Some("t1"));
+        for mode in ["malformed", "null"] {
+            assert_eq!(resolve(mode).source, "conflict");
+        }
         fs::remove_file(hc).expect("remove stub");
         symlink("/usr/bin/git", root.join("git")).expect("keep git while hc is offline");
         assert_eq!(resolve("offline").source, "unreachable");
