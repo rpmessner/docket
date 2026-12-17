@@ -15,9 +15,21 @@ import tempfile
 import uuid
 
 from mac.install import install_lock
+import schedule_os
 
 
 SOURCE = 'github.com/rpmessner/docket'
+
+
+def valid_desktop(desktop):
+    if not isinstance(desktop, dict) or set(desktop.keys()) != {'name', 'id'}:
+        return False
+    name, machine_id = desktop['name'], desktop['id']
+    if not isinstance(name, str) or not isinstance(machine_id, str):
+        return False
+    if not name or not machine_id or name.startswith('-'):
+        return False
+    return not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in name + machine_id)
 
 
 def update_root():
@@ -92,7 +104,7 @@ def locked_install():
             os.close(fd)
 
 
-def grant(root):
+def registration(root):
     path = root / 'enrollment.json'
     try:
         validate(root)
@@ -101,24 +113,41 @@ def grant(root):
             return None
         data = read(path)
         token = data['token']
-        if (type(data['version']) is int and data == dict(version=1, source=SOURCE, token=token, cli=data['cli'])
+        desktop = data.get('desktop')
+        expected = dict(version=1, source=SOURCE, token=token, cli=data['cli'])
+        if 'desktop' in data:
+            if desktop is not None and not valid_desktop(desktop):
+                return None
+            expected['desktop'] = desktop
+        if (type(data['version']) is int and data == expected
                 and re.fullmatch('[0-9a-f]{32}', token)):
-            return token
+            return dict(version=1, source=SOURCE, token=token, cli=data['cli'], desktop=desktop)
     except (FileNotFoundError, KeyError, TypeError, json.JSONDecodeError, UnicodeError):
         return None
     return None
 
 
-def enroll(root, reviewed=None):
+def grant(root):
+    record = registration(root)
+    return record['token'] if record else None
+
+
+def enroll(root, reviewed=None, desktop=None):
+    if desktop is not None and not valid_desktop(desktop):
+        raise ValueError('invalid desktop identity')
     with consent_lock(root):
         path = root / 'enrollment.json'
         if not grant(root):
             if path.exists() or path.is_symlink():
                 raise ValueError('invalid enrollment; revoke first')
-            write(path, dict(version=1, source=SOURCE, token=uuid.uuid4().hex, cli=reviewed))
+            record = dict(version=1, source=SOURCE, token=uuid.uuid4().hex, cli=reviewed)
+            if desktop is not None:
+                record['desktop'] = desktop
+            write(path, record)
 
 
 def revoke(root):
     if root.exists():
         with consent_lock(root):
             (root / 'enrollment.json').unlink(missing_ok=True)
+    schedule_os.withdraw()
