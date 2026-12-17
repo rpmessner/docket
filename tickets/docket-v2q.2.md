@@ -2,7 +2,7 @@
 id: docket-v2q.2
 title: "Far tab: text can't be selected or copied, unlike Local"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-v2q
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 302."
 ---
 
 ## For you
