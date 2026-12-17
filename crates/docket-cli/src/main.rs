@@ -55,6 +55,22 @@ fn usage(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+fn updater_command(input: &[String]) -> io::Result<bool> {
+    let [group, verb, format] = input else {
+        return Ok(false);
+    };
+    if group != "updater" || format != "--json" {
+        return Ok(false);
+    }
+    match verb.as_str() {
+        "table" => output::updater_table()?,
+        "schedule-table" => output::updater_schedule_table()?,
+        "identity" => output::updater_identity()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
 fn require_config() -> io::Result<()> {
     let path = docket_platform::window_config()?;
     if !path.try_exists()? {
@@ -85,12 +101,7 @@ fn run() -> Result<ExitCode, CliError> {
         install_receipt::run(args)?;
         return Ok(ExitCode::SUCCESS);
     }
-    if input == ["updater", "table", "--json"] {
-        output::updater_table()?;
-        return Ok(ExitCode::SUCCESS);
-    }
-    if input == ["updater", "identity", "--json"] {
-        output::updater_identity()?;
+    if updater_command(&input)? {
         return Ok(ExitCode::SUCCESS);
     }
     if input == ["guard", "paths", "--json"] {
