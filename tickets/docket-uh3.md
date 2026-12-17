@@ -2,7 +2,7 @@
 id: docket-uh3
 title: "Link a ticket folder to a separate code repo"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 329."
 ---
 
 ## For you
