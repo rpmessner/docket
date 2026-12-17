@@ -2,7 +2,7 @@
 id: docket-x44
 title: "Pull requests: a rate-limit answer must not freeze the tab until the hourly reset"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 324; desktop installed 89ad014c."
 ---
 
 ## For you
