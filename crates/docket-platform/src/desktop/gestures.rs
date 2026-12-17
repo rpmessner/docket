@@ -78,10 +78,19 @@ fn trace_native(start: Instant, scroll: &ScrollEvent) {
 
     let event = MainThreadMarker::new()
         .and_then(|mtm| NSApplication::sharedApplication(mtm).currentEvent());
-    let Some(event) = event.filter(|e| e.r#type() == NSEventType::ScrollWheel) else {
-        log(start, format_args!("native absent"));
-        return;
-    };
+    let (direct, momentum, inverted) = event
+        .filter(|e| e.r#type() == NSEventType::ScrollWheel)
+        .map_or(('?', '?', '?'), |event| {
+            (
+                phase(event.phase()),
+                phase(event.momentumPhase()),
+                if event.isDirectionInvertedFromDevice() {
+                    '1'
+                } else {
+                    '0'
+                },
+            )
+        });
     let ScrollDelta::Pixels(delta) = scroll.delta else {
         log(start, format_args!("native lines"));
         return;
@@ -95,13 +104,10 @@ fn trace_native(start: Instant, scroll: &ScrollEvent) {
     log(
         start,
         format_args!(
-            "native {}{touch}{} {} {} {} {}",
-            phase(event.phase()),
-            phase(event.momentumPhase()),
+            "native {direct}{touch}{momentum} {} {} {} {inverted}",
             f32::from(delta.x),
             f32::from(delta.y),
             u8::from(NSEvent::isSwipeTrackingFromScrollEventsEnabled()),
-            u8::from(event.isDirectionInvertedFromDevice()),
         ),
     );
 }

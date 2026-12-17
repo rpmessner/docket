@@ -45,7 +45,8 @@ def judge(name, lines, before, after, back_sign=None):
     total = peak = vertical = count = passed = 0
     signs = set()
     for i, (code, x, y, _) in enumerate(samples):
-        if code[2] != '-' or not (x or y):
+        # With no current NSEvent report all GPUI motion, including any tail.
+        if code[2] not in '-?' or not (x or y):
             continue
         total += x
         vertical += y
@@ -66,6 +67,8 @@ def judge(name, lines, before, after, back_sign=None):
         error = 'setup'
     elif visit(before) != visit(after):
         error = 'visit'
+    elif any(s[0][0] == '?' and s[0][2] == '?' for s in samples):
+        error = 'absent'
     elif setting[0] != ('0' if name == 'off' else '1'):
         error = 'setting'
     elif not re.fullmatch(r'P?B[CS]*[EX]', direct) or not signs or '?' in momentum:

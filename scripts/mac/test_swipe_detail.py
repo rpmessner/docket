@@ -44,6 +44,12 @@ class Detail(unittest.TestCase):
         self.assertEqual(judge('forward', BACK, LIST, LIST, back_sign=1)[1], 'direction')
         self.assertIsNone(judge('forward', BACK, LIST, LIST, back_sign=-1)[1])
 
+    def test_missing_appkit_keeps_gpui_evidence(self):
+        lines = sample('?S?', 3, setting='?') + sample('?E?', 0, setting='?')
+        row, error, _ = judge('back', lines, LIST, LIST)
+        self.assertEqual(error, 'absent')
+        self.assertIn('/SE+? x3:3 y0 b1/1', row)
+
     def test_rejects_missing_native_data_and_setting_mismatch(self):
         for lines in ([], TAIL, BACK + BACK, ['docket gesture: native absent +1ms'],
                       BACK + ['docket gesture: down Back +10ms']):
