@@ -2,7 +2,7 @@
 id: docket-lqi.30
 title: "Mac: window test issue_chat fails every run; global_controls flaky under load"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-lqi
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 328; work_mac Mac check docket-lqi.30-check pending."
 ---
 
 ## For you
