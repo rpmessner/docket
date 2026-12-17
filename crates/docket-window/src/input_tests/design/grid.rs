@@ -1,11 +1,19 @@
 use super::*;
 
+const LINE: &str = "Continuous line with hourly markers";
+const BARS: &str = "Vertical bars with hourly intervals";
+
 fn forecast(store: &Questions, named: bool, count: usize) -> String {
     let mut evidence = Vec::new();
     let mut options = Vec::new();
     let mut mapping = Vec::new();
     for option in ["Line", "Bars", "Area", "Dots"].into_iter().take(count) {
-        options.push(option.to_owned());
+        let name = match (named, option) {
+            (true, "Line") => LINE,
+            (true, "Bars") => BARS,
+            _ => option,
+        };
+        options.push(name.to_owned());
         let mut changes = Vec::new();
         for change in ["Wind", "Waves", "Visibility"] {
             let url = |side| {
@@ -29,7 +37,7 @@ fn forecast(store: &Questions, named: bool, count: usize) -> String {
             };
             changes.push(format!(r#""{change}":{pictures}"#));
         }
-        mapping.push(format!(r#""{option}":{{{}}}"#, changes.join(",")));
+        mapping.push(format!(r#""{name}":{{{}}}"#, changes.join(",")));
     }
     options.push("Neither".into());
     let json = format!(r#"{{{},"Neither":{{}}}}"#, mapping.join(","));
@@ -37,7 +45,7 @@ fn forecast(store: &Questions, named: bool, count: usize) -> String {
         ticket: Some("test-1.1".into()), pull: None, kind: Kind::Design,
         title: "Which chart makes the afternoon crossing easiest to plan?".into(),
         ask: "Compare Wind speed, Waves and Visibility for the 12 hours after sunrise at North Pier. Which style makes it easiest to spot a short stretch of rough weather without losing sight of the rest of the day?".into(),
-        recommendation: Some("Bars".into()), options, evidence, asked_by: None,
+        recommendation: Some(if named { BARS } else { "Bars" }.into()), options, evidence, asked_by: None,
     }, serde_json::from_str(&json).unwrap(), None).unwrap().header.id
 }
 
@@ -65,20 +73,26 @@ fn grid_columns() {
                 if maximum { "maximum" } else { "default" }
             ));
             if width == 1198 && !maximum {
-                assert!(!card.s.visible("Pick Area"));
+                assert!(!card.s.visible("Pick C"));
                 assert!(card.s.visible("Next option"));
             } else {
-                assert!(card.s.visible("Pick Area"));
+                assert!(card.s.visible("Pick C"));
             }
-            for option in ["Line", "Bars"] {
-                let pick = card.s.bounds(&format!("Pick {option}"));
+            for (letter, name, option) in [("A", LINE, "Line"), ("B", BARS, "Bars")] {
+                assert!(card.s.visible(&format!("{letter} · {name}")));
+                let pick = card.s.bounds(&format!("Pick {letter}"));
+                assert!(pick.size.height <= px(32.));
                 let picture = card.s.bounds(&format!("Wind/{option}-after.png"));
                 // The kit hit marker is inside the button's one-pixel border.
                 assert_eq!(pick.left(), picture.left() + px(1.));
                 assert_eq!(pick.right(), picture.right() - px(1.));
                 assert!(pick.top() >= picture.bottom());
             }
-            let last = if count == 4 { "Pick Dots" } else { "Pick Area" };
+            let (last, answer) = if count == 4 {
+                ("Pick D", "Dots")
+            } else {
+                ("Pick C", "Area")
+            };
             for _ in 1..count {
                 if card.s.visible(last) {
                     break;
@@ -87,7 +101,7 @@ fn grid_columns() {
             }
             assert!(card.s.bounds(last).right() <= px(f32::from(width)));
             card.click(last);
-            card.check(last.strip_prefix("Pick "));
+            card.check(Some(answer));
         }
     }
 }
@@ -100,13 +114,13 @@ fn narrow_grid_keeps_before_beside_each_option() {
         .update(&mut card.s.app, |s, _| s.set_split(Some(99)).unwrap());
     card.s.draw();
     card.click("Review options");
-    for option in ["Line", "Bars", "Area"] {
+    for (letter, option) in [("A", "Line"), ("B", "Bars"), ("C", "Area")] {
         if option != "Line" {
             card.click("Next option");
         }
         let before = card.s.bounds("Wind/Line-before.png");
         let after = card.s.bounds(&format!("Wind/{option}-after.png"));
-        let pick = card.s.bounds(&format!("Pick {option}"));
+        let pick = card.s.bounds(&format!("Pick {letter}"));
         assert_eq!(before.top(), after.top());
         assert!(
             before.right() < after.left()
@@ -117,9 +131,51 @@ fn narrow_grid_keeps_before_beside_each_option() {
     card.click("Previous option");
     card.s.scroll_at(1100., -200.);
     card.s.draw();
-    assert!(card.s.bounds("Pick Bars").bottom() < card.s.bounds("build indicator").top());
-    card.click("Pick Bars");
-    card.check(Some("Bars"));
+    assert!(card.s.bounds("Pick B").bottom() < card.s.bounds("build indicator").top());
+    card.click("Pick B");
+    card.check(Some(BARS));
+}
+
+#[test]
+fn preview_keeps_dark_surround_and_crops_panorama() {
+    for width in [658, 1198] {
+        let mut card = station(width, true, 2);
+        card.s
+            .app
+            .simulate_window_scale_factor_change(card.s.handle.into(), 1.);
+        image::RgbImage::from_pixel(1600, 100, image::Rgb([0, 255, 0]))
+            .save(card.s.dir.path().join("Wind-Line-after.png"))
+            .unwrap();
+        card.click("Review options");
+        let s = &mut card.s;
+        let tile = "Wind/Line-after.png";
+        let bounds = s.bounds(tile);
+        let position = bounds.center();
+        let check = |s: &mut Session, color| {
+            s.draw();
+            let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
+            s.assert_frame_ink(tile, &frame, 0x10101b);
+            s.assert_frame_ink(tile, &frame, color);
+            let pixel = |x, y| frame.get_pixel(u32::from(x), u32::from(y)).0;
+            // The corner stays outside the rounded tile even while highlighted.
+            assert_eq!(
+                pixel(bounds.left(), bounds.top()),
+                pixel(bounds.left() - px(2.), bounds.top())
+            );
+            // A contained 16:1 strip would not reach ten pixels above center.
+            assert_eq!(pixel(position.x, position.y - px(10.)), [0, 255, 0, 255]);
+        };
+        check(s, 0x00ff00);
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        let accent = s.window_theme().accent;
+        check(s, accent);
+        s.press(position.x.into(), position.y.into());
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent::default()));
+        check(s, 0x94e2d5);
+    }
 }
 
 #[test]
@@ -129,10 +185,10 @@ fn forecast_grid() {
         card.click("Review options");
         card.capture("card");
         assert!(card.s.visible("No Before"));
-        assert!(card.s.visible("Pick Line"));
+        assert!(card.s.visible("Pick A"));
         card.click("View 11 images");
         assert!(card.s.state().viewer.unwrap().contains("Wind/Line-after"));
-        card.click("Bars");
+        card.click(BARS);
         card.capture("single");
         assert!(card.s.state().viewer.unwrap().contains("Wind/Bars-after"));
         card.click("Paired");
@@ -141,7 +197,7 @@ fn forecast_grid() {
         card.click("Next");
         card.click("Area");
         assert!(card.s.state().viewer.unwrap().contains("Waves/Area-after"));
-        card.click("Bars");
+        card.click(BARS);
         card.click("Next");
         card.capture("missing");
         assert!(card.s.visible("After only"));
@@ -162,7 +218,7 @@ fn forecast_grid() {
         card.click("Shared Before");
         assert!(card.s.state().viewer.unwrap().contains("Waves/Line-before"));
         card.click("Paired");
-        assert!(card.s.visible("After · Bars"));
+        assert!(card.s.visible(&format!("After · {BARS}")));
         card.check(None);
     }
 }
