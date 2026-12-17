@@ -163,7 +163,8 @@ fn sample_shell(subject: &str) -> (crate::Shell, tempfile::TempDir) {
         .replace("feat/test-1.1-index", "feat/docket-dnc.37.17-album")
         .replace("Rebuild index", subject)
         .replace(r#""body":"""#, body);
-    stub(dir.path(), &format!("echo '{data}'"));
+    // Some shells expand the JSON body's backslash escapes in echo.
+    stub(dir.path(), &format!("printf '%s' '{data}'"));
     let mut model = Model::default();
     model.add_repo(Repository::load(&root).unwrap());
     let mut shell = crate::Shell::empty(None);

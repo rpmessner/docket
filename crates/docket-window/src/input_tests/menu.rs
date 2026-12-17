@@ -209,24 +209,8 @@ fn menu_cells_keep_the_ellipsis_before_the_shortcut() {
             for b in [cell, hint] {
                 assert!(b.top() >= row.top() && b.bottom() <= row.bottom());
             }
-            let png = s.shell.update(&mut s.app, |shell, _| shell.shot()).unwrap();
-            let frame = image::load_from_memory(&png).unwrap().into_rgb8();
-            // At 1x, three short runs of blue-channel ink follow the tall W strokes.
-            let mut dots = 0_u8;
-            let mut inside = false;
-            for x in (u32::from(cell.left())..u32::from(cell.right())).rev() {
-                let ink = (u32::from(cell.top())..u32::from(cell.bottom()))
-                    .filter(|&y| frame.get_pixel(x, y).0[2] > 190)
-                    .count();
-                if ink > 4 {
-                    break;
-                }
-                if ink > 0 && !inside {
-                    dots = dots.saturating_add(1);
-                }
-                inside = ink > 0;
-            }
-            assert!(dots >= 3, "{width}: {cell:?} {dots}");
+            let t = s.window_theme();
+            pane_pulls::timeline::check_dots(&mut s, cell, t.accent, t.wash(t.accent, 15));
         }
     }
 }
