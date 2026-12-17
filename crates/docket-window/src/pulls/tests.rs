@@ -125,8 +125,9 @@ fn refresh_only_starts_from_idle_or_after_a_queued_approval() {
                 starts,
                 match row.event {
                     Event::Finished => from == State::FollowUp,
-                    Event::Superseded => false,
-                    Event::Request | Event::Published => from == State::Idle,
+                    Event::Superseded | Event::Throttled => false,
+                    Event::Request | Event::Published =>
+                        matches!(from, State::Idle | State::Limited),
                 }
             );
         }
@@ -163,7 +164,7 @@ fn refresh_backs_off_per_checkout_caps_and_resets_on_success() {
     assert!(cache.request(Trigger::Tick, now));
     for seconds in [120, 240, 480, 480] {
         assert!(!cache.finish(Err("offline"), now));
-        assert_eq!(cache.error, Some("offline"));
+        assert_eq!(cache.error.as_deref(), Some("offline"));
         assert_eq!(cache.rows.as_ref().expect("last good").len(), 1);
         now = now
             .checked_add(Duration::from_secs(seconds))
@@ -447,16 +448,138 @@ fn pull_list_command_includes_both_homebrew_locations() {
 }
 
 #[test]
+fn rate_limit_blocks_even_publication_until_reset() {
+    use super::refresh::{Cache, Trigger};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let remote = super::Remote::parse("git@github.com:demo/alpha.git");
+    let now = super::Instant::now();
+    let mut cache = Cache::new(now);
+    let reset = jiff::Timestamp::now()
+        .checked_add(Duration::from_secs(600))
+        .unwrap();
+    stub(
+        root,
+        &format!(
+            r#"echo "$1" >> calls
+if [ "$1" = api ]; then echo '{{"resources":{{"graphql":{{"reset":{}}}}}}}'; exit; fi
+echo 'GraphQL: API rate limit already exceeded' >&2; exit 1"#,
+            reset.as_second()
+        ),
+    );
+    assert!(cache.request(Trigger::Startup, now));
+    assert!(!cache.request(Trigger::Approved, now));
+    let result = super::forge::list(
+        remote.repo().unwrap(),
+        root,
+        Some(root.as_os_str()),
+        NO_DEADLINE,
+        Some(&cache.limit),
+    );
+    let again = cache.finish(result, now);
+    let time = reset
+        .to_zoned(jiff::tz::TimeZone::system())
+        .strftime("%H:%M")
+        .to_string();
+    assert_eq!(
+        cache.error.as_deref(),
+        Some(format!("GitHub rate limit reached. Pull requests refresh again at {time}.").as_str())
+    );
+    assert!(!again);
+    let deadline = jiff::Timestamp::from_second(reset.as_second()).unwrap();
+    for trigger in [
+        Trigger::Manual,
+        Trigger::Approved,
+        Trigger::Tick,
+        Trigger::Enter,
+    ] {
+        assert!(!cache.request_at(
+            trigger,
+            now,
+            deadline.checked_sub(Duration::from_secs(1)).unwrap()
+        ));
+    }
+    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "pr\napi\n");
+    stub(root, "echo $1 >> calls; echo '[]'");
+    assert!(cache.request_at(Trigger::Tick, now, deadline));
+    let rows = fetch(
+        remote.repo().unwrap(),
+        root,
+        Some(root.as_os_str()),
+        NO_DEADLINE,
+    );
+    assert!(!cache.finish(rows, now));
+    assert_eq!(cache.error, None);
+    assert_eq!(
+        fs::read_to_string(root.join("calls")).unwrap(),
+        "pr\napi\npr\n"
+    );
+}
+
+#[test]
+fn secondary_limit_pauses_other_checkouts_without_querying_primary_quota() {
+    use super::refresh::{Cache, Trigger};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let remote = super::Remote::parse("git@github.com:demo/alpha.git");
+    let now = super::Instant::now();
+    let mut cache = Cache::new(now);
+    let mut other = Cache::with_limit(now, std::sync::Arc::clone(&cache.limit));
+    stub(
+        root,
+        "echo $1 >> calls; echo 'You have exceeded a secondary rate limit.' >&2; exit 1",
+    );
+    let before = jiff::Timestamp::now();
+    assert!(cache.request(Trigger::Startup, now));
+    let poll = || {
+        super::forge::list(
+            remote.repo().unwrap(),
+            root,
+            Some(root.as_os_str()),
+            NO_DEADLINE,
+            Some(&other.limit),
+        )
+    };
+    assert!(!cache.finish(poll(), now));
+    assert!(
+        cache
+            .error
+            .as_deref()
+            .unwrap()
+            .starts_with("GitHub rate limit reached.")
+    );
+    // A job already queued on the worker must check again before starting gh.
+    assert!(poll().is_err());
+    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "pr\n");
+    assert!(!other.request_at(
+        Trigger::Manual,
+        now,
+        before.checked_add(Duration::from_secs(60)).unwrap()
+    ));
+    assert!(
+        other.request_at(
+            Trigger::Manual,
+            now,
+            jiff::Timestamp::now()
+                .checked_add(Duration::from_secs(120))
+                .unwrap()
+        )
+    );
+}
+
+#[test]
 fn gh_failures_are_bounded_and_redacted() {
     let dir = tempfile::tempdir().expect("dir");
     let root = dir.path();
     let remote = super::Remote::parse("git@github.com:demo/alpha.git");
+    let limit = super::refresh::RateLimit::default();
     let run = |timeout| {
-        fetch(
+        super::forge::list(
             remote.repo().expect("repo"),
             root,
             Some(root.as_os_str()),
             timeout,
+            Some(&limit),
         )
         .err()
     };
@@ -467,6 +590,10 @@ fn gh_failures_are_bounded_and_redacted() {
             "No GitHub remote",
         ),
         ("echo private >&2; exit 1", "GitHub unavailable or offline"),
+        (
+            "echo 'dial tcp: no such host' >&2; exit 1",
+            "GitHub unavailable or offline",
+        ),
         ("echo private", "Invalid gh response"),
     ] {
         stub(root, body);
