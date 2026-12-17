@@ -596,7 +596,7 @@ pub(crate) fn sheet(t: Theme) -> Div {
                     true,
                     true,
                 ),
-                "Sort" => kit::choice(t, "Priority", state, true, true),
+                "Sort" => kit::choice(t, "sort", "Priority", state, true, true),
                 "Menu" => named("Projects", kit::Kind::Menu),
                 "Tab" => named("List", kit::Kind::Tab),
                 "Checkbox" => kit::checkbox(t, "check", "Mark done: Sample".into(), state, false),
