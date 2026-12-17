@@ -21,3 +21,4 @@ Spec: docs/specs/macos.md. Slice table: builds/docket-lqi.1/report.md (Round 2).
 
 ## Notes
 - 2026-12-15 user: Part 1 merged (pull request 228): trace and tests. The swipe translation waits for the owner's trackpad trace.
+- 2026-12-16 user: Second swipe trace merged as pull request 271 at 8cc5b27; the translation waits for the owner's detailed trace.
