@@ -2,7 +2,7 @@
 id: docket-a4i
 title: "Say where the Review button for a repo request actually is"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 326."
 ---
 
 ## For you
