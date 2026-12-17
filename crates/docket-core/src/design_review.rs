@@ -111,8 +111,11 @@ impl Designs {
                 designs.specified.insert(t.id.clone(), quote);
             }
         }
-        if !designs.specified.is_empty() {
-            designs.origin = Questions::origin(&main).ok();
+        // An unavailable origin must block specified evidence, not unrelated pulls.
+        if !designs.specified.is_empty()
+            && let Ok(origin) = Questions::origin(&main)
+        {
+            designs.origin = Some(origin);
         }
         if !designs.marked.is_empty() && designs.read_picks(&main).is_err() {
             designs.unreadable = true;
@@ -184,16 +187,10 @@ impl Designs {
             .filter(|id| self.specified.contains_key(*id))
             .count();
         // The marker has no ticket ID. Closeout emits one per specified ticket.
-        if body.specified != specified {
-            result.gap(
-                "",
-                "Design",
-                if body.specified > specified {
-                    "unexpected Specified"
-                } else {
-                    "missing Specified"
-                },
-            );
+        if body.specified > specified {
+            result.gap("", "Design", "unexpected Specified");
+        } else if body.specified < specified {
+            result.gap("", "Design", "missing Specified");
         }
         if marked.is_empty() {
             if body.specified > 0 {
@@ -237,6 +234,13 @@ impl Designs {
             }
             if let Some(quote) = self.specified.get(id) {
                 result.identities.push((quote.clone(), None));
+                if self
+                    .origin
+                    .as_ref()
+                    .is_none_or(|repo| !repo.slug().eq_ignore_ascii_case(slug))
+                {
+                    result.gap(id, "Design", "missing or mismatched GitHub origin for");
+                }
                 if body.designs.contains_key(id) {
                     result.gap(id, "Design", "unexpected");
                 }
@@ -268,17 +272,7 @@ impl Designs {
         {
             result.gap("", "Visual change", "unapproved name in");
         }
-        if body.captures.is_empty() {
-            result.gap("", "Captured", "missing");
-        } else if !crate::pull::valid_head(base)
-            || !crate::pull::valid_head(head)
-            || !matches!(body.captures.as_slice(), [s] if s == &format!("{base} {head}"))
-        {
-            result.gap("", "Captured", "stale or duplicate");
-        }
-        if result.images.len() > 16 {
-            result.gap("", "screenshots", "more than 16");
-        }
+        result.check_captures(body, base, head);
         result
     }
 }
@@ -294,6 +288,20 @@ impl Review {
             item,
             reason: reason.into(),
         });
+    }
+
+    fn check_captures(&mut self, body: &Body, base: &str, head: &str) {
+        if body.captures.is_empty() {
+            self.gap("", "Captured", "missing");
+        } else if !crate::pull::valid_head(base)
+            || !crate::pull::valid_head(head)
+            || !matches!(body.captures.as_slice(), [s] if s == &format!("{base} {head}"))
+        {
+            self.gap("", "Captured", "stale or duplicate");
+        }
+        if self.images.len() > 16 {
+            self.gap("", "screenshots", "more than 16");
+        }
     }
 
     fn check_rows(&mut self, body: &Body) {

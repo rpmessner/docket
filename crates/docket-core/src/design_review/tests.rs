@@ -57,6 +57,7 @@ fn specified_requires_the_same_named_pairs_for_publication_and_screen() {
     assert_eq!(result.gaps, []);
     assert_eq!(result.images.len(), 2);
     for bad in [
+        format!("{source}\n{ID}/extra | before | after"),
         source.replace("Visual change:", "Example:"),
         source.replace("/badge |", "/extra |"),
         source.replace("Design:", "Example:"),
@@ -76,18 +77,10 @@ fn specified_requires_the_same_named_pairs_for_publication_and_screen() {
             ..Designs::default()
         },
     ] {
-        assert!(
-            !invalid
-                .check_body(&source, BASE, HEAD, &[ID])
-                .gaps
-                .is_empty()
-        );
-        assert!(
-            !invalid
-                .check(&source, ID, "demo/alpha", BASE, HEAD)
-                .gaps
-                .is_empty()
-        );
+        assert_ne!(invalid.check_body(&source, BASE, HEAD, &[ID]).gaps, []);
+        let screen = invalid.check(&source, ID, "demo/alpha", BASE, HEAD);
+        assert_ne!(screen.gaps, []);
+        assert_eq!(screen.tickets, [ID]);
     }
 }
 fn review(text: &str) -> Review {
