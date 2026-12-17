@@ -1,16 +1,14 @@
 """Local executor for `docket updater table --json`. No scheduler or network.
 
-The enrollment adapter provisions stable links through root/current and supplies
-latest() (authenticated Target, None on revocation, raise if offline). Components
+Each worker captures one local grant. The polling adapter supplies latest()
+(authenticated Target, None on revocation, raise if offline). Components
 stage(checkout, generation) and verify(generation, target) include role-specific
 bindings and probes. Window.observe() returns Open, Closed or Busy; relaunch and
 running take a pinned generation directory and must raise on failure. A click
 handler owns preservation and exclusive access to its managed window throughout
 click(). Call launched() on the first launch following an on-disk activation.
 """
-from contextlib import contextmanager
 from dataclasses import dataclass
-import fcntl
 import hashlib
 import json
 import os
@@ -22,7 +20,8 @@ import sys
 import tempfile
 import uuid
 
-from mac.install import install, install_lock, installed_cli
+from enrollment import consent_lock, grant, locked_install, read, validate, write
+from mac.install import install, installed_cli
 
 
 @dataclass(frozen=True)
@@ -43,18 +42,6 @@ class Waiting(Exception):
 
 class RollbackFailed(Exception):
     pass
-
-
-def read(path):
-    return json.loads(path.read_text())
-
-
-def write(path, data):
-    with tempfile.NamedTemporaryFile(dir=path.parent, mode='w', delete=False) as file:
-        json.dump(data, file)
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(file.name, path)
 
 
 def inventory(folder):
@@ -109,6 +96,7 @@ class Updater:
         self.components, self.window = components, window
         if not root.is_absolute() or not source.is_absolute():
             raise ValueError('absolute local paths required')
+        self.token = grant(root)
         self.current = root / 'current'
         self.pending = root / 'pending.json'
         self.cli = Path.home() / '.cargo/bin/docket'
@@ -130,23 +118,8 @@ class Updater:
                 self.candidate = None
         return effects
 
-    @contextmanager
-    def locked(self):
-        # Mac manual installs lock bin. Raw Linux `cargo install` locks the
-        # live root's crate metadata. Staged Cargo writes a different root.
-        if self.cli.parent.resolve() != self.cli.parent:
-            raise ValueError('redirected cargo root')
-        with install_lock(self.cli.parent):
-            metadata = self.cli.parent.parent / '.crates.toml'
-            if sys.platform == 'darwin':
-                yield
-                return
-            fd = os.open(metadata, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                yield
-            finally:
-                os.close(fd)
+    def authorized(self):
+        return self.token is not None and grant(self.root) == self.token
 
     def bindings(self):
         links = {self.cli: self.current / 'bin/docket'}
@@ -213,7 +186,7 @@ class Updater:
             raise RollbackFailed('rollback failed') from error
 
     def launched(self):
-        with self.locked():
+        with locked_install():
             self.validate_root()
             if self.pending.exists():
                 try:
@@ -262,7 +235,9 @@ class Updater:
 
     def run(self, click):
         self.failure = self.blocker = None
-        # The local adapter returns None without polling if consent is absent.
+        if not self.authorized():
+            self.step('Revoke')
+            return self.state
         # A failed receipt read is retryable, including on the very first poll.
         if self.candidate is None:
             self.step('Consent' if self.state == 'NotEnrolled' else 'Poll')
@@ -275,9 +250,12 @@ class Updater:
         if target is None:
             self.step('Revoke')
             return self.state
-        with self.locked():
+        with locked_install():
             try:
-                self.check(click, target)
+                if not self.authorized():
+                    self.step('Revoke')
+                else:
+                    self.check(click, target)
             except RollbackFailed:
                 self.step('Failed')
                 raise
@@ -293,8 +271,8 @@ class Updater:
             return self.state
 
     def validate_root(self):
-        if (self.root.resolve() != self.root or self.root.stat().st_mode & 0o077
-                or self.root.stat().st_uid != os.getuid() or self.pending.is_symlink()):
+        validate(self.root)
+        if self.pending.is_symlink():
             raise ValueError('unsafe generation root')
 
     def check(self, click, target):
@@ -338,7 +316,7 @@ class Updater:
     def finish(self, target, click):
         self.verify(self.candidate, target)
         self.bindings()
-        latest = self.latest()
+        latest = self.latest() if self.authorized() else None
         if latest is None:
             self.step('Revoke')
             return
@@ -350,14 +328,17 @@ class Updater:
         observed = self.window.observe()
         if click and observed == 'Open' and self.active() is None:
             raise ValueError('no managed running generation')
-        if observed == 'Closed':
-            self.activate(self.step('Closed'), target)
-        elif observed == 'Busy':
-            self.step('Busy')
-        elif observed == 'Open':
-            if click:
-                self.activate(self.step('Click'), target)
-            elif self.state == 'Building':
-                self.step('Open')
-        else:
-            raise ValueError('unknown window state')
+        with consent_lock(self.root):
+            if not self.authorized():
+                self.step('Revoke')
+            elif observed == 'Closed':
+                self.activate(self.step('Closed'), target)
+            elif observed == 'Busy':
+                self.step('Busy')
+            elif observed == 'Open':
+                if click:
+                    self.activate(self.step('Click'), target)
+                elif self.state == 'Building':
+                    self.step('Open')
+            else:
+                raise ValueError('unknown window state')

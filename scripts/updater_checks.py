@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from enrollment import enroll, revoke, update_root
 from mac.install import install_lock
 from updater import RollbackFailed, Target, Updater, Waiting
 
@@ -23,7 +24,7 @@ class Rollout(unittest.TestCase):
         self.source.mkdir()
         self.git('init', '-q')
         self.target = self.commit(1)
-        self.active = self.home / 'managed/current'
+        self.active = self.home / '.local/share/docket/updater/current'
         self.cli = self.home / '.cargo/bin/docket'
         self.cli.parent.mkdir(parents=True)
         self.cli.symlink_to(self.active / 'bin/docket')
@@ -48,10 +49,11 @@ chmod +x "$6/bin/docket"
         self.window = 'Closed'
         self.starts = []
         self.builds = []
+        enroll(update_root())
         self.up = self.updater()
 
     def updater(self):
-        return Updater(Path(os.environ['DOCKET_TEST_CLI']), self.home / 'managed', self.source,
+        return Updater(Path(os.environ['DOCKET_TEST_CLI']), update_root(), self.source,
                        lambda: self.target, self, self)
 
     def git(self, *args):
@@ -148,12 +150,33 @@ chmod +x "$6/bin/docket"
         self.assertEqual(self.active.resolve(), old)
         self.assertIsNone(self.up.candidate)
 
+    def test_local_revocation_during_build_and_after_ready(self):
+        def cancel(*args):
+            revoke(self.up.root)
+            enroll(self.up.root)
+        with patch.object(self, 'verify', side_effect=cancel):
+            self.assertEqual(self.up.poll(), 'NotEnrolled')
+        self.assertFalse(self.active.is_symlink())
+        self.up = self.updater()
+        self.window = 'Open'
+        self.assertEqual(self.up.poll(), 'Ready')
+        revoke(self.up.root)
+        with patch.object(self.up, 'latest') as fetch:
+            self.assertEqual(self.up.click(), 'NotEnrolled')
+            fetch.assert_not_called()
+        self.assertFalse(self.active.is_symlink())
+        enroll(self.up.root)
+        self.window = 'Closed'
+        with patch.object(self, 'observe', side_effect=lambda: (revoke(update_root()), 'Closed')[1]):
+            self.assertEqual(self.updater().poll(), 'NotEnrolled')
+        self.assertFalse(self.active.is_symlink())
+
     def test_unenrolled_and_manual_cargo_lock(self):
         metadata = self.home / '.cargo/.crates.toml'
         with patch.object(self.up, 'latest', return_value=None):
             self.assertEqual(self.up.poll(), 'NotEnrolled')
         self.assertFalse(metadata.exists())
-        self.assertFalse(self.up.root.exists())
+        self.assertFalse(self.active.is_symlink())
         with metadata.open('w') as file:
             fcntl.flock(file, fcntl.LOCK_EX)
             with self.assertRaises(BlockingIOError):
