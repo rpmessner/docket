@@ -282,18 +282,21 @@ mod tests {
     }
 
     #[test]
-    fn reinstall_repairs_missing_icons_even_when_the_entry_matches() -> std::io::Result<()> {
-        let home = tempfile::tempdir()?;
+    fn reinstall_repairs_missing_icons_even_when_the_entry_matches() {
+        let home = tempfile::tempdir().expect("scratch home");
         let data = home.path().join(".local/share/docket");
-        let text = super::entry(Path::new("/opt/docket"), home.path())?;
-        let entry = super::install_at(&data, &text)?;
-        assert_eq!(std::fs::read_to_string(entry)?, text);
+        let text = super::entry(Path::new("/opt/docket"), home.path()).expect("desktop entry");
+        let entry = super::install_at(&data, &text).expect("install");
+        assert_eq!(
+            std::fs::read_to_string(entry).expect("installed entry"),
+            text
+        );
         let theme = data.with_file_name("icons").join("hicolor");
         let png = theme.join("32x32/apps/org.docketapp.Docket.png");
-        std::fs::remove_file(&png)?;
-        super::install_at(&data, &text)?;
+        std::fs::remove_file(&png).expect("remove icon");
+        super::install_at(&data, &text).expect("reinstall");
         assert_eq!(
-            std::fs::read(png)?,
+            std::fs::read(png).expect("restored icon"),
             include_bytes!("../icons/docket-32.png")
         );
         assert!(
@@ -301,7 +304,6 @@ mod tests {
                 .join("scalable/apps/org.docketapp.Docket.svg")
                 .is_file()
         );
-        Ok(())
     }
 
     #[test]
