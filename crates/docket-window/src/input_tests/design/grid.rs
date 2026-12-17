@@ -88,10 +88,12 @@ fn far_named_grid() {
         assert_eq!(line.top(), bars.top());
         assert!(line.right() <= bars.left());
         card.click("Wind/Bars-after.png");
+        assert!(card.s.visible("Image viewer"));
         card.click("Paired");
         assert!(card.s.visible("Shared Before"));
+        assert!(card.s.visible(&format!("After · {BARS}")));
         card.click("Close");
-        card.click("Pick Bars");
+        card.click("Pick B");
         assert!(card.s.visible("Sent"));
         card.check(None);
     }

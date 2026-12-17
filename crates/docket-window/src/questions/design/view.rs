@@ -48,39 +48,44 @@ impl Picture {
             .overflow_hidden()
     }
 
+    fn preview_click(
+        &self,
+        cx: &Context<Shell>,
+    ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+        let url = self.url.clone();
+        let source = self.source.clone();
+        cx.listener(move |s, _, _, cx| {
+            if let Some(source) = &source {
+                s.open_far_image(source, Some(&url));
+            } else {
+                s.show_design(Some(&url));
+            }
+            cx.notify();
+        })
+    }
+
     fn tile(&self, index: usize, tight: bool, t: Theme, cx: &Context<Shell>) -> Div {
         let tile = Self::tile_frame(tight).bg(rgb(t.well));
         match &self.result {
-            Some(Ok(image)) => {
-                let url = self.url.clone();
-                let source = self.source.clone();
-                tile.child(
-                    div()
-                        .id(("preview", index))
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|d| d.bg(rgb(t.wash(t.accent, 15))))
-                        .map(crate::hit!(format!("{}/{}", self.change, self.file())))
-                        .child(
-                            img(Arc::clone(image))
-                                .w_full()
-                                .h(px(if tight { 38. } else { 48. }))
-                                .max_h(px(if tight { 38. } else { 48. }))
-                                .object_fit(ObjectFit::Contain),
-                        )
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if let Some(source) = &source {
-                                s.open_far_image(source, Some(&url));
-                            } else {
-                                s.show_design(Some(&url));
-                            }
-                            cx.notify();
-                        })),
-                )
-            }
+            Some(Ok(image)) => tile.child(
+                div()
+                    .id(("preview", index))
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(t.wash(t.accent, 15))))
+                    .map(crate::hit!(format!("{}/{}", self.change, self.file())))
+                    .child(
+                        img(Arc::clone(image))
+                            .w_full()
+                            .h(px(if tight { 38. } else { 48. }))
+                            .max_h(px(if tight { 38. } else { 48. }))
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .on_click(self.preview_click(cx)),
+            ),
             Some(Err(_)) => tile
                 .p_1()
                 .text_xs()
