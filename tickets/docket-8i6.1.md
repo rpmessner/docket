@@ -2,7 +2,7 @@
 id: docket-8i6.1
 title: "Scoped coordinators and queues"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-8i6
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "Merged as pull request 276 at cd2a0e8; unscoped ready and stalled output byte-identical; installed and relaunched here."
 ---
 
 ## For you

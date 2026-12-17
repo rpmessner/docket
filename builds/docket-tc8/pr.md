@@ -16,6 +16,8 @@ remote Focus        show machine/<chat> here; chat gone -> show the coordinator,
 notices             still only to the coordinator, never the chat
 ```
 
+After scoped coordinators (pull request 276): chat pairing is for the repo coordinator only; a chat session is never a coordinator candidate or notice destination in any scope. Pairing a chat with a coordinator scoped to an initiative is not decided here.
+
 The remote coordinator record carries an optional chat address, included in the reviewed version so a changed or vanished chat is noticed. No new remote action: starting a missing chat on another machine is a follow-up ticket.
 
 ## Try it
