@@ -258,6 +258,117 @@ fn capture(s: &mut Session, path: &std::path::Path) {
 }
 
 #[test]
+fn connected_timer_bounds() {
+    let folder = std::env::var_os("DOCKET_CONNECTED_SHOTS").map(PathBuf::from);
+    let mut running_width = None;
+    for width in [1728_u16, 658, 820, 880, 1198, 1440] {
+        for page in ["board", "go"] {
+            let mut s = Session::sized(f32::from(width), 900.);
+            fixture(&mut s, page);
+            s.shell.update(&mut s.app, |shell, _| {
+                shell.machines.studio_footer(page == "go");
+            });
+            let mut baseline = None;
+            let mut short_width = None;
+            for seconds in [1, 9, 10, 59, 60, 600, 3600, 36_000] {
+                s.shell.update(&mut s.app, |shell, _| {
+                    shell.machines.studio_elapsed(seconds, false);
+                });
+                s.draw();
+                let ticket = format!("Tickets read {} ago", crate::view::elapsed_label(seconds));
+                let mut labels = vec![
+                    "machine strip",
+                    "machine desk",
+                    "Refresh",
+                    "footer panel",
+                    "coordinator group",
+                    "build indicator",
+                    "Project shortcut docket",
+                    "read slot",
+                    "running status",
+                ];
+                let running = s.bounds("running status").size.width;
+                assert_eq!(
+                    *running_width.get_or_insert(running),
+                    running,
+                    "{page} {width}"
+                );
+                let pill = if s.visible("read pill") {
+                    s.bounds("read pill")
+                } else {
+                    labels.push("Ticket scope docket");
+                    s.bounds(&ticket)
+                };
+                assert_eq!(pill.right(), s.bounds("read slot").right());
+                let short = *short_width.get_or_insert(pill.size.width);
+                if seconds == 3600 {
+                    assert!(
+                        pill.size.width > short,
+                        "{page} {width}: pill should hug the text"
+                    );
+                }
+                labels.extend(if page == "board" {
+                    ["Resume coordinator", "Start a new one"]
+                } else {
+                    ["candidate label", "Use this one"]
+                });
+                let bounds = labels
+                    .iter()
+                    .map(|label| s.bounds(label))
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    baseline.get_or_insert_with(|| bounds.clone()),
+                    &bounds,
+                    "{page} {width} at {seconds}s: {labels:?}"
+                );
+                if let Some(folder) = &folder
+                    && matches!(seconds, 9 | 3600)
+                    && matches!((width, page), (658 | 880, "go") | (820 | 1198, "board"))
+                {
+                    capture(
+                        &mut s,
+                        &folder.join(format!("{page}-{width}-{seconds}.png")),
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn machine_strip_stays_put_as_timers_tick() {
+    for width in [658_u16, 1198] {
+        for offline in [false, true] {
+            let mut s = Session::sized(f32::from(width), 1100.);
+            fixture(&mut s, "board");
+            let mut baseline = None;
+            for seconds in [0, 9, 10, 59, 60, 600, 3600, 604_800] {
+                s.shell.update(&mut s.app, |shell, _| {
+                    shell.machines.studio_elapsed(seconds, offline);
+                });
+                s.draw();
+                let elapsed = crate::view::elapsed_label(seconds);
+                assert!(s.visible(&format!("Tickets read {elapsed} ago")));
+                let bounds = [s.bounds("machine strip"), s.bounds("machine desk")];
+                assert_eq!(
+                    *baseline.get_or_insert(bounds),
+                    bounds,
+                    "{width} offline={offline} at {seconds}s"
+                );
+                if let Some(folder) = std::env::var_os("DOCKET_STRIP_SHOTS")
+                    && matches!(seconds, 9 | 3600)
+                {
+                    capture(
+                        &mut s,
+                        &PathBuf::from(folder).join(format!("{width}-{offline}-{seconds}.png")),
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn studio_board_uses_the_local_map_and_footer() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 1100.);

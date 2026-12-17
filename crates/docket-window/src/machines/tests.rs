@@ -321,6 +321,54 @@ fn examples(
 }
 
 impl Machines {
+    pub(crate) fn studio_footer(&mut self, choose: bool) {
+        let s = self.session_mut().unwrap();
+        let c = s
+            .data
+            .as_mut()
+            .unwrap()
+            .projects
+            .first_mut()
+            .unwrap()
+            .coordinator
+            .as_mut()
+            .unwrap();
+        if choose {
+            c.presence = remote::Presence::Choose;
+            c.candidates.push(docket_core::coordinator::link::Session {
+                address: "t7".into(),
+                name: "docket".into(),
+                program: "pi".into(),
+                created_ms: Some(0),
+                labelled: true,
+            });
+        } else {
+            c.presence = remote::Presence::Ended {
+                ended: docket_core::coordinator::link::Ended {
+                    address: "t7".into(),
+                    exit: 0,
+                    when: 0,
+                },
+            };
+        }
+    }
+
+    pub(crate) fn studio_elapsed(&mut self, seconds: u64, offline: bool) {
+        self.routes.first_mut().unwrap().name = "desktop".into();
+        self.selected = Some("desktop".into());
+        let s = self.session_mut().unwrap();
+        let then = SystemTime::UNIX_EPOCH;
+        s.strip_clock = Some(then.checked_add(Duration::from_secs(seconds)).unwrap());
+        s.received = Some(then);
+        for time in s.ages.values_mut() {
+            *time = then;
+        }
+        if offline {
+            s.state = State::Offline;
+            s.lost = Some(then);
+        }
+    }
+
     pub(crate) fn studio_groups(&mut self) {
         let session = self.session_mut().unwrap();
         let project = session.data.as_mut().unwrap().projects.first_mut().unwrap();
