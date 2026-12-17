@@ -381,7 +381,10 @@ mod tests {
         let code = root.join("code");
         fs::create_dir(&code).expect("code");
         checkout(&code);
-        put(&root.join("docket/config.toml"), &format!("repos = [{root:?}]"));
+        put(
+            &root.join("docket/config.toml"),
+            &format!("repos = [{root:?}]"),
+        );
         let set_base = |base: &str| {
             crate::executable::install(
                 &root.join("gh"),
