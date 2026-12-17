@@ -33,7 +33,7 @@ mod tests {
     fn reuse_reports_focus_refusal_and_never_switches_machine() {
         let dir = runtime();
         let config = dir.path().join("docket/config.toml");
-        std::fs::write(config, "repos = []\n").expect("config");
+        std::fs::File::create_new(config).expect("config");
         let pid = u32::MAX;
         let listener =
             UnixListener::bind(dir.path().join(format!("docket/{pid}.sock"))).expect("bind");
