@@ -116,6 +116,8 @@ if [ -f "$PWD/live" ]; then
   exit 0
 fi
 case "$*" in
+  'pr view {A} --json url,state,headRefOid,baseRefName'|'pr view {B} --json url,state,headRefOid,baseRefName')
+    echo '{{"url":"'"$3"'","headRefOid":"{HEAD}","state":"OPEN","baseRefName":"main"}}' ;;
   'pr view {A} --json url,state,headRefOid'|'pr view {B} --json url,state,headRefOid')
     echo '{{"url":"'"$3"'","headRefOid":"{HEAD}","state":"OPEN"}}' ;;
   'repo view --json url') echo '{{"url":"https://github.com/example/project"}}' ;;
@@ -214,11 +216,13 @@ def check_history(repo, env, previous):
 def receipt_cases(home, env):
     other = 'b' * 40
     receipt = dict(version=1, pull=A, head=HEAD, by='owner', source='window', at=AT)
-    live = dict(url=A, state='OPEN', headRefOid=HEAD)
+    live = dict(url=A, state='OPEN', headRefOid=HEAD, baseRefName='main')
     cases = []
     for name, data, snapshot, reason, status in [
         ('current', receipt, live, 'owner_approved', 0),
         ('watch', receipt, live, 'owner_approved', 0),
+        ('linked-on-target', receipt, dict(live, baseRefName='develop'), 'owner_approved', 0),
+        ('linked-off-target', receipt, live, 'wrong_target', 0),
         ('missing', None, live, 'missing', 0),
         ('wrong-url', dict(receipt, pull=B), live, 'wrong_pull', 1),
         ('other-owner', dict(receipt, by='agent'), live, 'not_owner', 1),
@@ -230,7 +234,22 @@ def receipt_cases(home, env):
         ('wrong-live', receipt, dict(live, url=B), 'wrong_pull', 1),
         ('empty-error', receipt, None, 'unavailable', 1),
     ]:
-        repo = shutil.copytree(home / 'template', home / name)
+        linked = name.startswith('linked-')
+        if linked:
+            repo = home / name
+            repo.mkdir()
+            run(['git', 'init', '-q', repo], env=env)
+            (repo / 'tickets').mkdir()
+            (repo / 'docket.toml').write_text("prefix = 'test'\ncode_repo = './code'\nwork_branch = 'develop'\n")
+            run(['git', 'add', 'docket.toml'], cwd=repo, env=env)
+            run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                 'commit', '-qm', 'link'], cwd=repo, env=env)
+            code = repo / 'code'
+            run(['git', 'init', '-q', code], env=env)
+            run(['git', 'remote', 'add', 'origin', 'https://github.com/example/project.git'],
+                cwd=code, env=env)
+        else:
+            repo = shutil.copytree(home / 'template', home / name)
         watch = name == 'watch'
         config = repo / '.config/docket/config.toml'
         config.parent.mkdir(parents=True)
@@ -244,10 +263,12 @@ def receipt_cases(home, env):
         result = subprocess.run(['docket', 'pull', 'show', A, '--json'], cwd=repo, capture_output=True,
                                 env=dict(env, XDG_CONFIG_HOME=str(repo / '.config')))
         expected = dict(version=1, pull=A, head=snapshot['headRefOid'] if snapshot and snapshot['url'] == A else None,
-                        approved=reason == 'owner_approved', reason=reason)
+                        approved=reason == 'owner_approved',
+                        approved_at=AT if reason == 'owner_approved' else None,
+                        reason=reason)
         if result.returncode != status or json.loads(result.stdout) != expected:
             raise RuntimeError(f'{name}: expected {expected} exit {status}, got {result}')
-        cases.append((repo, MERGE, name == 'current'))
+        cases.append((repo, MERGE, name in ('current', 'linked-on-target')))
     print(f'docket: {len(cases)} receipt cases, 0 mismatches')
     current = home / 'current'
     for command in (MERGE.replace(HEAD, other), MERGE + f' --match-head-commit={HEAD}',
@@ -335,7 +356,12 @@ def compare(home, hooks, guard, node, previous=None):
     answers = exercise(home, hooks, guard, node, env, probes, len(direct))
     modes = []
     for label, side in zip(('Python', 'shell', 'Pi'), answers, strict=True):
-        events = {'same-head': 'Question', 'current': 'Receipt', 'watch': 'Watch'}
+        events = {
+            'same-head': 'Question',
+            'current': 'Receipt',
+            'linked-on-target': 'Receipt',
+            'watch': 'Watch',
+        }
         tests = [events.get(repo.name) if cmd == MERGE else None for repo, cmd, _ in probes[:len(side)]]
         legacy = [matrix.get(('Legacy', event), False) for event in tests]
         switched = [matrix.get(('Tracked', event), False) for event in tests]
