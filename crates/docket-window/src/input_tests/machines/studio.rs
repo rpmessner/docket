@@ -53,6 +53,13 @@ fn seed(s: &Session, page: &str) -> (Repository, Vec<String>) {
         .unwrap()
         .write_all(b"prefix='docket'\n")
         .unwrap();
+    let (epics, tasks) = match page {
+        "empty" => (0, 0),
+        "0" => (0, 3),
+        "1" => (1, 3),
+        "2" => (2, 7),
+        _ => (EPICS.len(), TITLES.len()),
+    };
     let save = |id: &str, title: &str, parent: Option<&str>, status: &str, date: &str| {
         let text = super::super::COMPLETE
             .replace("test-1", id)
@@ -61,7 +68,7 @@ fn seed(s: &Session, page: &str) -> (Repository, Vec<String>) {
             .replace("status: open", &format!("status: {status}"))
             .replace(
                 "type: task",
-                if parent.is_none() {
+                if epics > 0 && parent.is_none() {
                     "type: epic"
                 } else {
                     "type: task"
@@ -91,7 +98,7 @@ fn seed(s: &Session, page: &str) -> (Repository, Vec<String>) {
             .write_all(text.as_bytes())
             .unwrap();
     };
-    for (i, title) in EPICS.iter().enumerate() {
+    for (i, title) in EPICS.iter().take(epics).enumerate() {
         save(
             &format!("docket-dnc.{}", 37usize.saturating_add(i)),
             title,
@@ -101,7 +108,7 @@ fn seed(s: &Session, page: &str) -> (Repository, Vec<String>) {
         );
     }
     let mut approved = vec![];
-    for (i, title) in TITLES.iter().enumerate() {
+    for (i, title) in TITLES.iter().take(tasks).enumerate() {
         let parent = format!(
             "docket-dnc.{}",
             37usize.saturating_add(i.saturating_sub(1) / 4)
@@ -117,7 +124,7 @@ fn seed(s: &Session, page: &str) -> (Repository, Vec<String>) {
         save(
             &id,
             title,
-            Some(&parent),
+            (epics > 0).then_some(parent.as_str()),
             status,
             if i == 24 { "2026-10-10" } else { "2026-12-15" },
         );
@@ -138,7 +145,11 @@ fn fixture(s: &mut Session, page: &str) {
     let (repo, approved) = seed(s, page);
     s.shell.update(&mut s.app, |shell, cx| {
         shell.machines.restart_answers(s.dir.path());
-        shell.machines.studio(&repo, &approved, page);
+        let view = match page {
+            "empty" | "0" | "1" | "2" => "board",
+            _ => page,
+        };
+        shell.machines.studio(&repo, &approved, view);
         shell.live = Some(docket_core::herdr::building_ids(&approved));
         shell.builds = Some(approved);
         if matches!(page, "go" | "limits") {
@@ -291,6 +302,35 @@ fn studio_board_uses_the_local_map_and_footer() {
 }
 
 #[test]
+fn small_boards_use_local_layout() {
+    for width in [658., 1198.] {
+        for page in ["empty", "0", "1", "2"] {
+            let mut s = Session::sized(width, 1200.);
+            fixture(&mut s, page);
+            s.draw();
+            assert!(!s.visible("Search tickets"), "{page} at {width}");
+            if page == "empty" {
+                assert!(s.visible("No open work."));
+                s.hit("Blocked only");
+                s.hit("Clear filters");
+                assert!(s.visible("No open work."));
+                continue;
+            }
+            let tile = if page == "0" {
+                "tile-@none"
+            } else {
+                "tile-docket-dnc.37"
+            };
+            assert_eq!(s.visible("tile-docket-dnc.38"), page == "2");
+            s.hit(tile);
+            assert!(s.visible("Open project-a docket-dnc.37.17"));
+            s.hit("Epic map");
+            assert!(s.visible(tile));
+        }
+    }
+}
+
+#[test]
 fn studio_layout() {
     use crate::navigation::Event;
     let Some(dir) = std::env::var_os("DOCKET_LAYOUT_SHOTS").map(PathBuf::from) else {
@@ -304,6 +344,10 @@ fn studio_layout() {
     }
     for width in [658_u16, 1198] {
         for (page, event) in [
+            ("empty", Event::Home),
+            ("0", Event::Home),
+            ("1", Event::Home),
+            ("2", Event::Home),
             ("board", Event::Home),
             ("list", Event::ShowList),
             ("graph", Event::ShowGraph),
