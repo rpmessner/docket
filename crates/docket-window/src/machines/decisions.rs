@@ -271,8 +271,7 @@ impl Session {
         let data = self.data.as_ref().filter(|d| d.config == Config::Ok)?;
         if key.id == "coordinator" {
             let c = data.coordinator(&key.project)?;
-            return (!matches!(c.presence, remote::Presence::Offline))
-                .then_some(c.version == version);
+            return (!c.presence.incomplete()).then_some(c.version == version);
         }
         let Some(p) = data.projects.iter().find(|p| p.key == key.project) else {
             return Some(false);

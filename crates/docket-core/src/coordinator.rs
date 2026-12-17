@@ -385,7 +385,7 @@ impl Config {
         let global = self.global(snapshot);
         let Ok(snapshot) = snapshot else {
             return Route::Unreachable {
-                reason: "Herdr is unavailable",
+                reason: crate::herdr::missing_client(snapshot).unwrap_or("Herdr is unavailable"),
             };
         };
         let mut candidates = Vec::new();
