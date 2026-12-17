@@ -415,6 +415,16 @@ fn pin(client: Option<Recording>) -> io::Result<()> {
     Ok(())
 }
 
+/// A missing executable is not evidence about the state of the Herdr core.
+#[must_use]
+pub fn missing_client(snapshot: &io::Result<Snapshot>) -> Option<&'static str> {
+    snapshot
+        .as_ref()
+        .err()
+        .filter(|error| error.kind() == io::ErrorKind::NotFound)
+        .map(|_| "Herdr's hc not found at ~/.local/bin/hc or on PATH")
+}
+
 // Reuse a successful passive check within one operation, never across refreshes.
 #[derive(Debug)]
 enum Client {
@@ -450,7 +460,8 @@ fn checked_client(deadline: Instant) -> io::Result<Client> {
         }
         None if !cfg!(test) => match docket_platform::herdr::desktop_path()? {
             Some(path) => mac::checked_client(Client::Desktop(path), deadline),
-            None => Ok(Client::Direct("hc".into())),
+            None => Ok(docket_platform::herdr::client_path()?
+                .map_or_else(|| Client::Direct("hc".into()), Client::Desktop)),
         },
         _ => Err(io::ErrorKind::PermissionDenied.into()),
     }
