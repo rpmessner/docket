@@ -71,7 +71,13 @@ impl Repository {
         let states: Vec<_> = self
             .tickets
             .values()
-            .map(|t| (t.decision(), graph::state(self, t, live)))
+            .map(|t| {
+                (
+                    t.decision(),
+                    graph::state(self, t, live),
+                    live.is_some_and(|ids| ids.contains(&t.id)),
+                )
+            })
             .collect();
         remote::digest(&(
             &self.root,
@@ -175,7 +181,14 @@ impl Repository {
             }
             Err(RepositoryError::Invalid { reason, .. }) => (refused(&reason), None),
             Err(RepositoryError::Parse { .. }) => (refused("Cannot read the project"), None),
-            Err(RepositoryError::Io { .. }) => (Outcome::Pending, None),
+            Err(error @ RepositoryError::Io { .. }) => {
+                // Proposal checks run before publication. Other I/O can fail after
+                // publication or during rollback and must not invite a retry.
+                let outcome = error
+                    .incomplete()
+                    .map_or(Outcome::Pending, |gap| refused(gap.owner_reason()));
+                (outcome, None)
+            }
         }
     }
 
@@ -224,9 +237,8 @@ impl Repository {
                         .map(|saved| Some(Edit::Triage(saved)));
                 }
                 "ready" if id == "ready" && self.approval_preview(Some(live)) == selected => (),
-                "selected"
-                    if id == "selected" && selected.is_subset(&self.unmarked_ready(Some(live))) => {
-                }
+                // batch_locked checks every selected ID against unmarked_ready.
+                "selected" if id == "selected" => (),
                 _ => return Err(bad()),
             }
             return self
@@ -234,6 +246,16 @@ impl Repository {
                 .map(|saved| Some(Edit::Batch(saved)));
         }
         let ticket = self.get(id).ok_or_else(bad)?;
+        if ticket.status() == crate::Status::Closed {
+            return Err(invalid(store, "Ticket already closed."));
+        }
+        if r.op == "close_stale"
+            && self.tickets.values().any(|child| {
+                child.parent.as_deref() == Some(id) && child.status() != crate::Status::Closed
+            })
+        {
+            return Err(invalid(store, "Close open children first."));
+        }
         let (action, reason) = match (r.op.as_str(), &r.args) {
             ("mark_go", Args::Empty {})
                 if ticket.is_backlogged() && !self.conflicts.contains(id) =>
@@ -249,11 +271,14 @@ impl Repository {
                 self.withdraw_locked(store, id, false, Some(live), "")?;
                 return Ok(None);
             }
+            ("park_ticket", _) if ticket.is_backlogged() => {
+                return Err(invalid(store, "Already in Backlog."));
+            }
             ("park_ticket", Args::Empty {}) => (Triage::Park, ""),
             ("park_ticket", Args::Reason { reason }) if !reason.contains(['\n', '\r']) => {
                 (Triage::Park, reason.trim())
             }
-            ("bring_back", Args::Empty {}) => (Triage::BringBack, ""),
+            ("bring_back", Args::Empty {}) if ticket.is_backlogged() => (Triage::BringBack, ""),
             ("still_wanted", Args::Empty {}) => (Triage::StillWanted, ""),
             ("close_stale", Args::Empty {}) if self.finished_epic(id).is_none() => {
                 (Triage::CloseStale, "")

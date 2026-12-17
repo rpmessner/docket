@@ -146,6 +146,27 @@ fn batch_membership_and_undo() {
 }
 
 #[test]
+fn selected_undo_cannot_remove_a_replacement_grant() {
+    let tmp = machine();
+    let root = tmp.path();
+    let receipt = save(
+        root,
+        "batch_go",
+        "selected",
+        Args::Batch {
+            scope: "selected".into(),
+            ids: vec!["app-1".into()],
+        },
+    );
+    let undo = request(root, "undo", "selected", Args::Undo { receipt });
+    let path = root.join("sample project/.git/docket/go/app-1");
+    let replacement = r#"{"by":"owner","at":"2026-12-01T00:00:00Z"}"#;
+    seed(&path, replacement).unwrap();
+    assert!(matches!(replay(root, &undo), Outcome::Changed { .. }));
+    assert_eq!(fs::read_to_string(path).unwrap(), replacement);
+}
+
+#[test]
 fn triage_and_stale_undo() {
     let tmp = machine();
     let root = tmp.path();
@@ -194,8 +215,52 @@ fn epic_reopens_reviewed_children_only() {
             .unwrap()
             .contains("status: open")
     );
+    for (op, id) in [("clear_go", "app-2"), ("close_stale", "app-1")] {
+        let action = request(root, op, id, Args::Empty {});
+        assert!(
+            matches!(replay(root, &action), Outcome::Refused { .. }),
+            "{op}"
+        );
+    }
     save(root, "undo", "app-1", Args::Undo { receipt });
     assert_eq!(ticket(root), epic);
+}
+
+#[test]
+fn builds_guard_withdrawals_and_undo() {
+    let tmp = machine();
+    let root = tmp.path();
+    let receipt = save(root, "mark_go", "app-1", Args::Empty {});
+    let undo = request(root, "undo", "app-1", Args::Undo { receipt });
+    let hc = root.join("hc");
+    seed(
+        &hc,
+        r#"#!/bin/sh
+case "$1" in
+ ls) echo '{"terminals":[{"address":"t8","state":"live"}]}' ;;
+ get) echo '{"address":"t8","state":"live","labels":{"ticket":"app-1"}}' ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(replay(root, &undo), Outcome::Changed { .. }));
+    for op in ["clear_go", "park_ticket", "close_stale"] {
+        let action = request(root, op, "app-1", Args::Empty {});
+        assert!(matches!(replay(root, &action), Outcome::Refused { .. }));
+    }
+    assert!(root.join("sample project/.git/docket/go/app-1").is_file());
+}
+
+#[test]
+fn incomplete_proposal_is_refused_not_pending() {
+    let tmp = machine();
+    let root = tmp.path();
+    let text = ticket(root).replace(super::super::fixtures::proposal(), "");
+    seed(root.join("sample project/tickets/app-1.md"), &text).unwrap();
+    let action = request(root, "mark_go", "app-1", Args::Empty {});
+    assert!(matches!(replay(root, &action), Outcome::Refused { .. }));
+    assert_eq!(ticket(root), text);
 }
 
 #[test]
