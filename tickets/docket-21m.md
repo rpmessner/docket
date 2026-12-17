@@ -2,7 +2,7 @@
 id: docket-21m
 title: "Another machine's tab should look the same as the local tab"
 type: bug
-status: open
+status: in_progress
 priority: 2
 parent: null
 blocked_by: []
