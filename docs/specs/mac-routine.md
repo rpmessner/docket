@@ -35,6 +35,8 @@ For a Mac-specific change in any upstream repo, require both normal CI and a pas
 - In Docket, the local coordinator may run only Docket's own Mac scripts and tests in its checkout. Use made-up data, isolated config, state and runtime, and a disposable install if needed. Drive only Docket windows and the terminal for focus. Confirm any required focus permission first. The bounded exception on docket-lqi.5 doesn't change the [Mac rules for builds](macos.md).
 - In skills and dotfiles, the matching local agent runs only reviewed Mac checks from that repo. Use a disposable checkout at the requested upstream revision, fake inputs and isolated settings. Don't apply the configuration, control the desktop or touch another repo. Testing upstream doesn't authorize a port.
 
+For Docket, the former workflow steps now live in [`scripts/mac/check.sh`](../../scripts/mac/check.sh). Run `scripts/mac/check.sh --full` on work_mac for the proposed head and report each step under the request ID. See [M16](macos.md) for toolchain setup and failure handling.
+
 Review what the command actually writes before running it. If isolation isn't possible, stop. Never run `hc` with a changed runtime directory. Clean up only the test's own windows and disposable files.
 
 ### 3. Send one request and record the reply (agent call)
