@@ -357,7 +357,7 @@ impl Shell {
         docket_platform::track_history_swipe(event, travel);
     }
 
-    fn history_move(&mut self, back: bool, cx: &mut Context<Self>) {
+    pub(crate) fn history_move(&mut self, back: bool, cx: &mut Context<Self>) {
         if let Some(s) = self.machines.session_mut()
             && s.prefs.go(back)
         {

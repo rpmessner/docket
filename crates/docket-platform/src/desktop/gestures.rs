@@ -255,8 +255,9 @@ fn page_handler() -> impl Fn(f64, bool, bool) -> Option<gpui::NavigationDirectio
             return None;
         }
         match amount {
-            -1.0 => Some(Back),
-            1.0 => Some(Forward),
+            // AppKit already applied the user's scroll direction preference.
+            1.0 => Some(Back),
+            -1.0 => Some(Forward),
             _ => None,
         }
     }
@@ -268,8 +269,10 @@ mod tests {
     use gpui::NavigationDirection::{Back, Forward};
 
     #[test]
-    fn only_the_completed_page_travels_once() {
-        for (amount, direction) in [(-1., Back), (1., Forward)] {
+    fn completed_page_travels_once_in_webkit_ltr_direction() {
+        // WebKit ViewGestureControllerMac.mm: trackSwipeGesture gives Back
+        // [0, +1] and Forward [-1, 0] (isPhysicallySwipingLeft in LTR).
+        for (amount, direction) in [(1., Back), (-1., Forward)] {
             let tracker = super::page_handler();
             assert_eq!(tracker(amount, false, false), None);
             assert_eq!(tracker(amount, false, true), Some(direction));

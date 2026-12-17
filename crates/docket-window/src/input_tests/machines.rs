@@ -901,6 +901,20 @@ fn command_and_swipe_history_stay_on_the_remote_machine() {
     s.list_key("cmd-]");
     assert_eq!(s.state().screen, "Go");
     assert_eq!(s.state().machine, "work_mac");
+    // GPUI emits just Navigate down for a three-finger swipe.
+    for (direction, screen) in [
+        (gpui::NavigationDirection::Back, "Questions"),
+        (gpui::NavigationDirection::Forward, "Go"),
+    ] {
+        s.dispatch(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Navigate(direction),
+            click_count: 1,
+            ..Default::default()
+        }));
+        s.draw();
+        assert_eq!(s.state().screen, screen);
+        assert_eq!(s.state().machine, "work_mac");
+    }
     s.swipe(gpui::NavigationDirection::Back);
     assert_eq!(s.state().screen, "Questions");
     s.swipe(gpui::NavigationDirection::Forward);

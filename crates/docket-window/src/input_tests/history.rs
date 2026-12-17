@@ -37,6 +37,32 @@ fn ended_swipe(s: &mut Session, direction: NavigationDirection) {
 }
 
 #[test]
+fn two_finger_start_scrolls_overflowing_tabs_without_travelling() {
+    let mut s = Session::open();
+    s.hit("Timeline");
+    s.hit("Inbox");
+    let before = s.state().history_position;
+    assert!(before > 0);
+    s.app.update(|cx| cx.set_global(Page(Back)));
+    let position = s.bounds("Questions").center();
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    s.dispatch(PlatformInput::Scroll(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(-40.), px(0.))),
+        touch_phase: gpui::TouchPhase::Started,
+        ..Default::default()
+    }));
+    s.draw();
+    assert!(!s.visible("tab Inbox 0"));
+    s.bounds("‹ active true");
+    assert_eq!(s.state().history_position, before);
+    assert_eq!(s.state().decisions, "Inbox");
+}
+
+#[test]
 fn ended_swipe_moves_one_visit_without_a_mouse_up() {
     let mut s = Session::open();
     s.hit("Timeline");
