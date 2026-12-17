@@ -41,10 +41,32 @@ pub(super) mod scope {
 pub enum Presence {
     Missing,
     Offline,
-    Live { address: String },
-    Ended { ended: Ended },
+    Live {
+        address: String,
+    },
+    Ended {
+        ended: Ended,
+    },
     Choose,
-    Trouble { reason: String },
+    Trouble {
+        reason: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        incomplete: bool,
+    },
+}
+impl Presence {
+    /// A client lookup failure says nothing about a previously reviewed session.
+    #[must_use]
+    pub fn incomplete(&self) -> bool {
+        matches!(
+            self,
+            Self::Offline
+                | Self::Trouble {
+                    incomplete: true,
+                    ..
+                }
+        )
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Coordinator {
@@ -117,11 +139,15 @@ impl Coordinator {
             c.presence = match config.global(snapshot) {
                 Global::Global { address } => Presence::Live { address },
                 Global::GlobalConfig { address } => Presence::Trouble {
+                    incomplete: false,
                     reason: format!("Label {address} role=global-coordinator before focusing."),
                 },
                 Global::Missing => Presence::Missing,
                 Global::Offline => Presence::Offline,
-                Global::Conflict { fix } => Presence::Trouble { reason: fix },
+                Global::Conflict { fix } => Presence::Trouble {
+                    reason: fix,
+                    incomplete: false,
+                },
                 Global::Ended { ended } => Presence::Ended { ended },
             };
         } else {
@@ -145,6 +171,12 @@ impl Coordinator {
             } else if config.resolve(root, snapshot) == Route::Parked {
                 return None;
             }
+        }
+        if let Some(reason) = herdr::missing_client(snapshot) {
+            c.presence = Presence::Trouble {
+                incomplete: true,
+                reason: reason.into(),
+            };
         }
         let executable = launcher(config, key);
         if executable.is_none() && matches!(c.presence, Presence::Missing | Presence::Ended { .. })
@@ -195,9 +227,13 @@ impl Coordinator {
                 Presence::Live { address }
             }
             Route::Repo { address } => Presence::Trouble {
+                incomplete: false,
                 reason: format!("Label {address} role=coordinator before focusing."),
             },
-            Route::Conflict { fix } => Presence::Trouble { reason: fix },
+            Route::Conflict { fix } => Presence::Trouble {
+                reason: fix,
+                incomplete: false,
+            },
             _ if state == link::State::Choose => Presence::Choose,
             _ if state.can_resume()
                 && let Some(ended) = link.ended =>
@@ -296,7 +332,7 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'s
 }
 pub(crate) fn run_launcher(cmd: Command) -> Result<std::process::Output, &'static str> {
     let exe = std::env::current_exe().map_err(|_error| "Cannot locate docket")?;
-    let path = docket_platform::herdr::desktop_path()
+    let path = docket_platform::herdr::client_path()
         .map_err(|_error| "Invalid launcher path")?
         .or_else(|| std::env::var_os("PATH"))
         .unwrap_or_default();

@@ -221,13 +221,26 @@ fn coordinator(json: bool) -> Result<(), CliError> {
     let routes = config.routes(&snapshot);
     if json {
         #[derive(serde::Serialize)]
+        #[serde(untagged)]
+        enum GlobalReport {
+            Observed(docket_core::coordinator::global::Global),
+            Unavailable(docket_core::coordinator::Route),
+        }
+        #[derive(serde::Serialize)]
         struct Report {
-            global: docket_core::coordinator::global::Global,
+            global: GlobalReport,
             #[serde(flatten)]
             repos: std::collections::BTreeMap<std::path::PathBuf, docket_core::coordinator::Route>,
         }
         output::json(&Report {
-            global: config.global(&snapshot),
+            global: match docket_core::herdr::missing_client(&snapshot) {
+                Some(reason) => {
+                    GlobalReport::Unavailable(docket_core::coordinator::Route::Unreachable {
+                        reason,
+                    })
+                }
+                None => GlobalReport::Observed(config.global(&snapshot)),
+            },
             repos: routes,
         })
         .map_err(CliError::Stdout)?;
