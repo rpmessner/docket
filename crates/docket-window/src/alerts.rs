@@ -40,6 +40,23 @@ docket_fsm::machine! {
     refuse {}
 }
 
+// Independent of startup: denial must not stop badge tracking or coordinator wakes.
+mod permission {
+    docket_fsm::machine! {
+        states { Enabled, Denied }
+        events { Dispatch, Denial }
+        effects { Deliver, Warn }
+        refusals {}
+        transitions {
+            Enabled + Dispatch => Enabled / [Deliver];
+            Enabled + Denial => Denied / [Warn];
+            Denied + Dispatch => Denied;
+            Denied + Denial => Denied;
+        }
+        refuse {}
+    }
+}
+
 type Delivery = std::pin::Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
 type Backend = dyn Fn(Notification) -> Delivery + Send + Sync;
 
@@ -48,7 +65,7 @@ pub(super) struct Alerts {
     seen: BTreeSet<String>,
     startup: BTreeSet<String>,
     send: Arc<Backend>,
-    denied: bool,
+    permission: permission::State,
 }
 
 // Evidence and reopening create a new open revision of the same question.
@@ -74,7 +91,7 @@ impl Alerts {
 
     fn with_backend(send: impl Fn(Notification) -> Delivery + Send + Sync + 'static) -> Self {
         Self {
-            denied: false,
+            permission: permission::State::Enabled,
             phase: State::First,
             seen: BTreeSet::new(),
             startup: BTreeSet::new(),
@@ -166,7 +183,8 @@ impl Alerts {
     }
 
     fn dispatch(&self, notice: Notification, cx: &Context<Shell>) {
-        if self.denied {
+        let Ok(next) = permission::step(self.permission, permission::Event::Dispatch);
+        if !next.effects.contains(&permission::Effect::Deliver) {
             return;
         }
         let send = Arc::clone(&self.send);
@@ -175,10 +193,12 @@ impl Alerts {
             let Err(error) = delivery.await else { return };
             if error.kind() == io::ErrorKind::PermissionDenied {
                 drop(this.update(cx, |shell, cx| {
-                    if !shell.alerts.denied
+                    let Ok(next) =
+                        permission::step(shell.alerts.permission, permission::Event::Denial);
+                    shell.alerts.permission = next.to;
+                    if next.effects.contains(&permission::Effect::Warn)
                         && let Some(model) = &mut shell.model
                     {
-                        shell.alerts.denied = true;
                         model
                             .notices
                             .push("Desktop notification permission denied.".into());
@@ -383,6 +403,19 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn denial_silences_later_dispatches_and_in_flight_denials() {
+        for row in permission::TABLE {
+            for &state in row.from {
+                let Ok(next) = permission::step(state, row.event);
+                if state == permission::State::Denied {
+                    assert_eq!(next.to, state);
+                    assert_eq!(next.effects, []);
+                }
+            }
+        }
+    }
+
     #[test]
     fn only_initial_settlement_can_summarize() {
         for row in TABLE {

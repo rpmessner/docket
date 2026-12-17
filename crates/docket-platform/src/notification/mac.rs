@@ -71,3 +71,15 @@ pub(super) async fn send(notice: &Notification) -> io::Result<()> {
     }
     center::deliver(&PERMISSION, authorize, || post(notice)).await
 }
+
+#[test]
+fn unbundled_test_binary_refuses_before_requesting_permission() {
+    assert!(!installed());
+    let notice = Notification {
+        key: "test".into(),
+        title: "Test".into(),
+        body: String::new(),
+    };
+    let error = super::notify(&notice).expect_err("bare test executable");
+    assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+}
