@@ -1,8 +1,15 @@
-//! Window-issued v1 approval receipts. Never infer an approval from question history.
+//! Local v1 and paired remote v2 approval receipts. Never infer an approval from question history.
 mod store;
-use super::{pull_identity, valid_head};
+use super::{
+    pull_identity,
+    signed::{
+        ApprovalJournal, JournalBinding, KeyProvider, SignedApproveRequest, TrustStore,
+        crypto::{DOMAIN_APPROVE_RECEIPT, canonical_json, valid_peer_name, verify_signature},
+    },
+    valid_head,
+};
 use serde::{Deserialize, Serialize};
-pub use store::Store;
+pub use store::{PairedPublish, Store};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,6 +28,35 @@ pub enum Verdict {
     Unconfigured,
 }
 
+/// Verified provenance for a validated approval receipt (never exposes raw proof bytes).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Provenance {
+    Local {
+        at: jiff::Timestamp,
+    },
+    Paired {
+        window: String,
+        at: jiff::Timestamp,
+    },
+}
+
+impl Provenance {
+    #[must_use]
+    pub fn at(&self) -> jiff::Timestamp {
+        match self {
+            Self::Local { at } | Self::Paired { at, .. } => *at,
+        }
+    }
+
+    #[must_use]
+    pub fn paired_window(&self) -> Option<&str> {
+        match self {
+            Self::Local { .. } => None,
+            Self::Paired { window, .. } => Some(window.as_str()),
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
@@ -32,16 +68,106 @@ struct Receipt {
     at: String,
 }
 
-/// Check one record against a canonical pull and its live open head.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReceiptV2 {
+    pub version: u64,
+    pub pull: String,
+    pub head: String,
+    pub by: String,
+    pub source: String,
+    pub at: String,
+    pub window: String,
+    pub proof: SignedApproveRequest,
+    pub seal: String,
+}
+
+#[derive(Serialize)]
+struct ReceiptV2SealBody<'a> {
+    version: u64,
+    pull: &'a str,
+    head: &'a str,
+    by: &'a str,
+    source: &'a str,
+    at: &'a str,
+    window: &'a str,
+    proof: &'a SignedApproveRequest,
+}
+
+impl ReceiptV2 {
+    /// Construct and seal a strict remote v2 receipt on the recording machine.
+    ///
+    /// # Errors
+    /// Fails if canonicalization or sealing fails.
+    pub(crate) fn seal(
+        pull: String,
+        head: String,
+        at: jiff::Timestamp,
+        window: String,
+        proof: SignedApproveRequest,
+        key_handle: &str,
+        provider: &dyn KeyProvider,
+    ) -> std::io::Result<Self> {
+        let at_str = at.to_string();
+        let body = ReceiptV2SealBody {
+            version: 2,
+            pull: &pull,
+            head: &head,
+            by: "owner",
+            source: "paired_window",
+            at: &at_str,
+            window: &window,
+            proof: &proof,
+        };
+        let canonical = canonical_json(&body)?;
+        let seal = provider.sign(key_handle, DOMAIN_APPROVE_RECEIPT, &canonical)?;
+        Ok(Self {
+            version: 2,
+            pull,
+            head,
+            by: "owner".into(),
+            source: "paired_window".into(),
+            at: at_str,
+            window,
+            proof,
+            seal,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct VersionHeader {
+    version: u64,
+}
+
+/// Check one local v1 record against a canonical pull and its live open head.
+/// Stateless callers without a protected trust store reject v2 receipts.
 #[must_use]
 pub fn validate(url: &str, live: Option<&str>, bytes: &[u8]) -> Verdict {
     let Some(head) = live.filter(|s| valid_head(s)) else {
         return Verdict::Unavailable;
     };
-    decode(url, head, bytes).map_or_else(|why| why, |_| Verdict::OwnerApproved)
+    decode_v1(url, head, bytes).map_or_else(|why| why, |_| Verdict::OwnerApproved)
 }
 
-fn decode(url: &str, head: &str, bytes: &[u8]) -> Result<jiff::Timestamp, Verdict> {
+/// Check one v1 or v2 record against a canonical pull, its live open head, and
+/// the recording machine's protected trust store and approval journal.
+#[must_use]
+pub fn validate_with_trust(
+    url: &str,
+    live: Option<&str>,
+    bytes: &[u8],
+    trust: &TrustStore,
+    journal: &ApprovalJournal,
+) -> Verdict {
+    let Some(head) = live.filter(|s| valid_head(s)) else {
+        return Verdict::Unavailable;
+    };
+    decode_with_trust(url, head, bytes, Some((trust, journal)))
+        .map_or_else(|why| why, |_| Verdict::OwnerApproved)
+}
+
+fn decode_v1(url: &str, head: &str, bytes: &[u8]) -> Result<jiff::Timestamp, Verdict> {
     // Serde also accepts positional arrays for structs. Only objects are receipts.
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return Err(Verdict::Malformed);
@@ -65,4 +191,126 @@ fn decode(url: &str, head: &str, bytes: &[u8]) -> Result<jiff::Timestamp, Verdic
         }
     }
     at.map_err(|_error| Verdict::Malformed)
+}
+
+pub(super) fn decode_with_trust(
+    url: &str,
+    head: &str,
+    bytes: &[u8],
+    trust: Option<(&TrustStore, &ApprovalJournal)>,
+) -> Result<Provenance, Verdict> {
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(Verdict::Malformed);
+    }
+    let header: VersionHeader =
+        serde_json::from_slice(bytes).map_err(|_error| Verdict::Malformed)?;
+    match header.version {
+        1 => decode_v1(url, head, bytes).map(|at| Provenance::Local { at }),
+        2 => {
+            let Some((trust_store, journal)) = trust else {
+                return Err(Verdict::UnsupportedVersion);
+            };
+            decode_v2(url, head, bytes, trust_store, journal)
+        }
+        _ => Err(Verdict::UnsupportedVersion),
+    }
+}
+
+fn decode_v2(
+    url: &str,
+    head: &str,
+    bytes: &[u8],
+    trust: &TrustStore,
+    journal: &ApprovalJournal,
+) -> Result<Provenance, Verdict> {
+    if bytes.len() > super::signed::protocol::MAX_SIGNED_PAYLOAD_BYTES {
+        return Err(Verdict::Malformed);
+    }
+    let record: ReceiptV2 = serde_json::from_slice(bytes).map_err(|_error| Verdict::Malformed)?;
+    let at = record
+        .at
+        .parse::<jiff::Timestamp>()
+        .map_err(|_error| Verdict::Malformed)?;
+    let refusals = [
+        (record.version != 2, Verdict::UnsupportedVersion),
+        (
+            pull_identity(url).is_none() || record.pull != url,
+            Verdict::WrongPull,
+        ),
+        (
+            !valid_head(&record.head) || !valid_peer_name(&record.window),
+            Verdict::Malformed,
+        ),
+        (record.by != "owner", Verdict::NotOwner),
+        (record.source != "paired_window", Verdict::NotWindow),
+        (record.head != head, Verdict::Stale),
+        (
+            record.proof.target != record.pull || record.proof.head != record.head,
+            Verdict::WrongPull,
+        ),
+    ];
+    for (reject, why) in refusals {
+        if reject {
+            return Err(why);
+        }
+    }
+
+    let c = &record.proof.challenge.challenge;
+    let pairing = trust
+        .find_historical(&c.transcript_id, c.epoch)
+        .map_err(|_error| Verdict::Unavailable)?
+        .ok_or(Verdict::NotWindow)?;
+    if pairing.approving_name != record.window {
+        return Err(Verdict::NotWindow);
+    }
+    let (issued, expires) = record
+        .proof
+        .verify(&pairing)
+        .map_err(|_error| Verdict::NotWindow)?;
+    if at < issued || at > expires {
+        return Err(Verdict::Malformed);
+    }
+
+    let seal_body = ReceiptV2SealBody {
+        version: record.version,
+        pull: &record.pull,
+        head: &record.head,
+        by: &record.by,
+        source: &record.source,
+        at: &record.at,
+        window: &record.window,
+        proof: &record.proof,
+    };
+    let canonical = canonical_json(&seal_body).map_err(|_error| Verdict::Malformed)?;
+    verify_signature(
+        &pairing.recording_key,
+        DOMAIN_APPROVE_RECEIPT,
+        &canonical,
+        &record.seal,
+    )
+    .map_err(|_error| Verdict::NotWindow)?;
+
+    let request_digest = record
+        .proof
+        .request_digest()
+        .map_err(|_error| Verdict::Malformed)?;
+    let bound = journal
+        .has_committed_binding(JournalBinding {
+            transcript_id: &c.transcript_id,
+            epoch: c.epoch,
+            id: &record.proof.id,
+            request_digest: &request_digest,
+            pull: &record.pull,
+            head: &record.head,
+            at: &record.at,
+        })
+        .map_err(|_error| Verdict::Unavailable)?;
+    if !bound {
+        return Err(Verdict::NotWindow);
+    }
+
+    Ok(Provenance::Paired {
+        window: record.window,
+        at,
+    })
 }

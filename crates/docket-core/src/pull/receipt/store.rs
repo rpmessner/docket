@@ -1,5 +1,10 @@
-use super::{Verdict, decode, pull_identity, valid_head};
-use crate::{Repository, coordinator::Config, forge::Remote};
+use super::{Provenance, ReceiptV2, Verdict, decode_with_trust, pull_identity, valid_head};
+use crate::{
+    Repository,
+    coordinator::Config,
+    forge::Remote,
+    pull::signed::{ApprovalJournal, KeyProvider, SignedApproveRequest, TrustStore},
+};
 use docket_platform::{checkout, expand_home};
 use std::{
     collections::BTreeMap,
@@ -17,6 +22,7 @@ pub struct Store<'a> {
     url: &'a str,
     slug: &'a str,
     number: u64,
+    trust_root: Option<PathBuf>,
 }
 
 fn matches_origin(path: &Path, slug: &str) -> Result<bool, Verdict> {
@@ -57,6 +63,16 @@ fn matches_url(url: &str, slug: &str) -> bool {
         && (origin == home
             || origin == format!("git@{host}:{}", repo.slug())
             || origin == format!("ssh://git@{host}/{}", repo.slug()))
+}
+
+/// Inputs for sealing and publishing one strict remote v2 receipt.
+#[derive(Debug)]
+pub struct PairedPublish<'a> {
+    pub head: &'a str,
+    pub at: jiff::Timestamp,
+    pub window: String,
+    pub proof: SignedApproveRequest,
+    pub key_handle: &'a str,
 }
 
 impl<'a> Store<'a> {
@@ -117,7 +133,26 @@ impl<'a> Store<'a> {
             url,
             slug,
             number,
+            trust_root: None,
         })
+    }
+
+    /// Override the protected trust-store and journal root (for isolated scratch tests).
+    #[must_use]
+    pub fn with_trust_root(mut self, root: PathBuf) -> Self {
+        self.trust_root = Some(root);
+        self
+    }
+
+    fn trust_and_journal(&self) -> Option<(TrustStore, ApprovalJournal)> {
+        let root = match &self.trust_root {
+            Some(root) => root.clone(),
+            None => match docket_platform::data_dir() {
+                Ok(dir) => dir.join(crate::store_paths::SIGNED_APPROVAL),
+                Err(_) => return None,
+            },
+        };
+        Some((TrustStore::new(root.clone()), ApprovalJournal::new(root)))
     }
 
     #[must_use]
@@ -173,11 +208,18 @@ impl<'a> Store<'a> {
     /// # Errors
     /// Returns the same refusal as `check` if the head is not approved.
     pub fn approved_at(&self, head: &str) -> Result<jiff::Timestamp, Verdict> {
+        self.provenance(head).map(|p| p.at())
+    }
+
+    /// Return the validated approval provenance (local window or paired window) for this exact head.
+    /// # Errors
+    /// Returns the same refusal as `check` if the head is not approved.
+    pub fn provenance(&self, head: &str) -> Result<Provenance, Verdict> {
         if !valid_head(head) {
             return Err(Verdict::Unavailable);
         }
         match self.best(head)? {
-            Some((key, at)) if key == head => Ok(at),
+            Some((key, provenance)) if key == head => Ok(provenance),
             Some(_) => Err(Verdict::Stale),
             None => Err(Verdict::Missing),
         }
@@ -190,13 +232,14 @@ impl<'a> Store<'a> {
         Ok(self.best(head)?.map(|(key, _)| key))
     }
 
-    fn best(&self, head: &str) -> Result<Option<(String, jiff::Timestamp)>, Verdict> {
+    fn best(&self, head: &str) -> Result<Option<(String, Provenance)>, Verdict> {
         let dir = match self.directory(false) {
             Err(Verdict::Missing) => return Ok(None),
             other => other?,
         };
         let unavailable = |_: io::Error| Verdict::Unavailable;
-        let mut best = None;
+        let trust = self.trust_and_journal();
+        let mut best: Option<(bool, jiff::Timestamp, String, Provenance)> = None;
         for entry in fs::read_dir(dir).map_err(unavailable)? {
             let entry = entry.map_err(unavailable)?;
             let name = entry.file_name();
@@ -211,13 +254,24 @@ impl<'a> Store<'a> {
                 return Err(Verdict::Malformed);
             }
             let bytes = fs::read(entry.path()).map_err(unavailable)?;
-            let at = match decode(self.url, key, &bytes) {
+            let trust_ref = trust.as_ref().map(|(t, j)| (t, j));
+            let provenance = match decode_with_trust(self.url, key, &bytes, trust_ref) {
                 Err(Verdict::Stale) => return Err(Verdict::Ambiguous),
                 result => result?,
             };
-            best = best.max(Some((key == head, at, key.to_owned())));
+            let at = provenance.at();
+            let candidate_key = (key == head, at, key.to_owned());
+            let replace = match &best {
+                None => true,
+                Some((b_match, b_at, b_key, _)) => {
+                    candidate_key > (*b_match, *b_at, b_key.clone())
+                }
+            };
+            if replace {
+                best = Some((key == head, at, key.to_owned(), provenance));
+            }
         }
-        Ok(best.map(|(_, at, key)| (key, at)))
+        Ok(best.map(|(_, _, key, provenance)| (key, provenance)))
     }
 
     /// Publish the displayed head once, before notifying. The per-pull directory
@@ -277,6 +331,78 @@ impl<'a> Store<'a> {
                 at: jiff::Timestamp::now().to_string(),
             },
         )?;
+        temp.as_file().sync_all()?;
+        drop(
+            temp.persist_noclobber(dir.join(format!("{head}.json")))
+                .map_err(|e| e.error)?,
+        );
+        lock.sync_all()
+    }
+
+    /// Publish one strict remote v2 receipt for a tracked checkout under the same
+    /// main-checkout and per-pull directory locks as local Approve.
+    ///
+    /// # Errors
+    /// Refuses watched checkouts, changed origins, existing receipts, or failed checks/sealing.
+    pub fn publish_paired(
+        &self,
+        input: PairedPublish<'_>,
+        provider: &dyn KeyProvider,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> Result<(), crate::RepositoryError> {
+        if self.watched {
+            return Err(crate::repository::io(
+                &self.base,
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Signed far approval is only permitted for tracked projects",
+                ),
+            ));
+        }
+        let root = Repository::discover(&self.checkout)?;
+        Repository::with_write_lock(&Repository::main_checkout(&root)?, || {
+            self.publish_paired_locked(input, provider, check)
+                .map_err(|e| crate::repository::io(&self.base, e))
+        })
+    }
+
+    fn publish_paired_locked(
+        &self,
+        input: PairedPublish<'_>,
+        provider: &dyn KeyProvider,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let PairedPublish {
+            head,
+            at,
+            window,
+            proof,
+            key_handle,
+        } = input;
+        if !valid_head(head) || matches_origin(&self.checkout, self.slug) != Ok(true) {
+            return Err(io::Error::other("Cannot verify saved approval"));
+        }
+        let dir = self
+            .directory(true)
+            .map_err(|_error| io::Error::other("Cannot verify saved approval"))?;
+        let lock = fs::File::open(&dir)?;
+        lock.try_lock().map_err(io::Error::other)?;
+        if !matches!(self.check(head), Verdict::Missing | Verdict::Stale) {
+            return Err(io::Error::other("Approval already exists or store is invalid"));
+        }
+        check()?;
+        let receipt = ReceiptV2::seal(
+            self.url.into(),
+            head.into(),
+            at,
+            window,
+            proof,
+            key_handle,
+            provider,
+        )?;
+        let mut temp =
+            tempfile::NamedTempFile::new_in(self.base.join(crate::store_paths::APPROVALS))?;
+        serde_json::to_writer(&mut temp, &receipt)?;
         temp.as_file().sync_all()?;
         drop(
             temp.persist_noclobber(dir.join(format!("{head}.json")))
