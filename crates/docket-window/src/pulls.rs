@@ -328,7 +328,7 @@ impl Shell {
                 .entry(repo.root.clone())
                 .or_insert_with(|| Cache::with_limit(now, Arc::clone(&self.pulls.limit)));
             let remote = model.remotes.get(&repo.root).unwrap_or(&Remote::Missing);
-            cache.retarget(remote, repo.watched());
+            cache.retarget(remote, repo.watched(), model.links.get(&repo.root));
             if cache.remote.repo().is_some() && cache.request(trigger, now) {
                 Self::read_pulls(repo.root.clone(), cache, self.pulls.path.clone(), cx);
                 cx.notify();
@@ -489,11 +489,12 @@ impl Shell {
         };
         let watched = cache.watched;
         let limit = Arc::clone(&cache.limit);
+        let generation = Arc::clone(&cache.generation);
         let manual = cache.manual;
         let previous = Self::previous_pulls(cache);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
-            let (repo, result, outcomes, approvals, tickets) = cx
+            let (result, outcomes, approvals, tickets) = cx
                 .background_spawn(async move {
                     let mut approvals = None;
                     let timeout = Duration::from_secs(12);
@@ -522,7 +523,7 @@ impl Shell {
                         .iter()
                         .any(|(_, _, _, state)| matches!(state, Ok(forge::Outcome::Merged)));
                     let tickets = Self::notice_tickets(&dir, watched, &result, merged);
-                    (repo, result, outcomes, approvals, tickets)
+                    (result, outcomes, approvals, tickets)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
@@ -537,7 +538,7 @@ impl Shell {
                 let Some(cache) = shell.pulls.listings.get_mut(&root) else {
                     return;
                 };
-                if cache.remote.repo() != Some(&repo) || cache.watched != watched {
+                if !Arc::ptr_eq(&cache.generation, &generation) {
                     if cache.discard(cx.background_executor().now()) {
                         Self::read_pulls(root, cache, shell.pulls.path.clone(), cx);
                     }

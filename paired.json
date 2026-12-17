@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "pins": {"skills": null, "dotfiles": null},
+  "roles": {
+    "viewer": {
+      "dotfiles": {
+        "files": ["docket/install", "docket/prerequisites"],
+        "requires": ["docket:install", "prerequisites"]
+      }
+    },
+    "home": {
+      "skills": {
+        "files": [
+          "skills/dispatch/scripts/coordinator-start",
+          "skills/dispatch/scripts/launch.py",
+          "skills/dispatch/SKILL.md",
+          "skills/orient/SKILL.md",
+          "prompts/owner.md",
+          "prompts/global.md"
+        ],
+        "requires": ["pair", "headless", "isolated-lookup"]
+      },
+      "dotfiles": {
+        "files": ["docket/install", "docket/prerequisites"],
+        "requires": ["docket:install", "prerequisites", "live-guards"]
+      }
+    }
+  }
+}

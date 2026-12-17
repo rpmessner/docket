@@ -182,6 +182,7 @@ pub(super) struct Model {
     pub holds: BTreeMap<PathBuf, BTreeMap<String, docket_core::pickup::Hold>>,
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
+    pub links: BTreeMap<PathBuf, docket_core::CodeLink>,
     pub config_path: PathBuf,
     pub parked: std::collections::BTreeSet<PathBuf>,
     pub requests: Vec<docket_core::onboarding::Request>,
@@ -202,6 +203,7 @@ pub(super) struct Model {
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
     pub messages: BTreeMap<PathBuf, docket_core::message::Mailbox>,
     pub steps: BTreeMap<PathBuf, Vec<docket_core::steps::OwnerStep>>,
+    pub step_results: BTreeMap<(PathBuf, String), docket_core::steps::Delivery>,
     pub question_notices: Vec<String>,
     pub unreadable_steps: std::collections::BTreeSet<PathBuf>,
     pub unreadable_questions: std::collections::BTreeSet<PathBuf>,
@@ -309,8 +311,20 @@ impl Model {
                 .get(&repo.root)
                 .is_some_and(|h| h.values().any(|hold| hold.waits_on == "owner"))
         {
-            match docket_core::steps::Steps::open(&repo.root).and_then(|s| s.list()) {
-                Ok(records) => {
+            match docket_core::steps::Steps::open(&repo.root).and_then(|s| Ok((s.list()?, s))) {
+                Ok((records, store)) => {
+                    for row in records.iter().filter(|r| r.resolved.is_some()) {
+                        match store.delivery(row) {
+                            Ok(Some(receipt)) => {
+                                self.step_results
+                                    .insert((repo.root.clone(), row.id.clone()), receipt);
+                            }
+                            Ok(None) => {}
+                            Err(e) => self
+                                .notices
+                                .push(format!("Could not read step result for {}: {e}", row.id)),
+                        }
+                    }
                     self.steps.insert(repo.root.clone(), records);
                 }
                 Err(e) => {
@@ -329,9 +343,19 @@ impl Model {
                 .map(|ticket| ticket.id.clone())
                 .collect(),
         );
-        self.remotes
-            .insert(repo.root.clone(), crate::pulls::checkout(&repo.root));
+        self.read_remote(&repo.root);
         self.repos.push(repo.into());
+    }
+
+    fn read_remote(&mut self, root: &Path) {
+        let remote = if let Some(link) = docket_core::Repository::code_link(root) {
+            let remote = link.remote.clone().unwrap_or_default();
+            self.links.insert(root.to_owned(), link);
+            remote
+        } else {
+            crate::pulls::checkout(root)
+        };
+        self.remotes.insert(root.to_owned(), remote);
     }
 
     fn load_checkout(
@@ -444,9 +468,7 @@ impl Model {
                             // A bare checkout or broken ticket can still have a usable remote.
                             // Never inherit a parent repo's remote from a missing checkout.
                             if root.join(".git").exists() {
-                                model
-                                    .remotes
-                                    .insert(root.clone(), crate::pulls::checkout(&root));
+                                model.read_remote(&root);
                             }
                             model.repos.push(Checkout {
                                 health: Health::Unreadable {

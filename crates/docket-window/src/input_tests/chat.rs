@@ -112,19 +112,21 @@ fn issue_chat() {
     let root = s.dir.path().join("alpha");
     save(bin.join("root"), root.to_str().unwrap()).unwrap();
     for (name, body) in [
+        // The isolated PATH includes /usr/bin but not macOS's /bin/cat.
+        ("cat", "exit 127"),
         (
             "hc",
             r#"cd "$TMPDIR"
 [ ! -f offline ] || exit 1
 case "$1 $2" in
 'ls --json') if test -f chat; then echo '{"terminals":[{"address":"t7","state":"live"}]}'; else echo '{"terminals":[]}'; fi;;
-'get t7') printf '{"address":"t7","state":"live","cwd":"%s","labels":{"ticket":"docket-dnc.37.17","role":"issue-chat","herdr.space":"alpha"},"status":{"state":"working"}}' "$(cat root)";;
+'get t7') printf '{"address":"t7","state":"live","cwd":"%s","labels":{"ticket":"docket-dnc.37.17","role":"issue-chat","herdr.space":"alpha"},"status":{"state":"working"}}' "$(/bin/cat root)";;
 *) exit 2;; esac"#,
         ),
         (
             "coordinator-start",
             r#"cd "$TMPDIR"
-test "$1" = "$(cat root)" && test "$*" = "$1 --issue docket-dnc.37.17 --headless --json" || exit 2
+test "$1" = "$(/bin/cat root)" && test "$*" = "$1 --issue docket-dnc.37.17 --headless --json" || exit 2
 echo start >> calls
 touch chat
 echo '{"chat":{"address":"t7","role":"issue-chat","ticket":"docket-dnc.37.17"}}'"#,

@@ -317,6 +317,11 @@ pub fn stopped_addresses() -> io::Result<BTreeSet<String>> {
 // A single healthy macOS call can take 240 ms. Give each read room to finish,
 // retry one timeout, and cap each scan independently of the number of terminals.
 fn snapshot_query<T: DeserializeOwned>(hc: &Client, args: &[&str], end: Instant) -> io::Result<T> {
+    // Direct recorders test window behavior, not process startup speed. Keep
+    // the scan deadline, but leave per-call retries to real and Mac clients.
+    if matches!(FIXTURE.get(), Some(Some(Recording::Direct(_)))) {
+        return run(hc.command().args(args), end, None);
+    }
     let read = |millis| {
         let deadline = Instant::now()
             .checked_add(Duration::from_millis(millis))

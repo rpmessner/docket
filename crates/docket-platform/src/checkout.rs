@@ -45,7 +45,8 @@ pub fn remote_url(root: &Path) -> Option<String> {
     remote_url_using(root, || forge_command("git"))
 }
 
-fn remote_url_using(root: &Path, command: impl Fn() -> Command) -> Option<String> {
+/// Resolve the tracked remote or origin with the caller's Git environment.
+pub fn remote_url_using(root: &Path, command: impl Fn() -> Command) -> Option<String> {
     let git = |args: &[&str]| {
         let Ok(output) = command().current_dir(root).args(args).output() else {
             return None;
