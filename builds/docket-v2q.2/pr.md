@@ -21,7 +21,7 @@ In the updated native docket window on my_mac, select the desktop tab, open a ti
 
 ## Evidence
 
-Captured: 8231333585d7a0eda8b82ee639f8e8f96e7611d2 f21d3244ae482c1dd64d7801c25f34d270bdca74
+Captured: 1c1937b2ec5bd116ee19a7dfde5bf93d5a3cb497 6f47700c6501321cafb195ebfbb98fcf2c520cb5
 
 - Six window tests, one per far surface, failed before and pass now; each checks the exact clipboard text with Control and Command. Machine and selection tests: 36 passed.
 - The far reader before and after a drag, with Local beside it; the after matches Local byte for byte.
