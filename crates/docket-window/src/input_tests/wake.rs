@@ -16,7 +16,7 @@ fn isolated(test: &str) -> bool {
     isolated_case(test, &format!("input_tests::wake::{test}"))
 }
 
-pub(super) fn isolated_case(test: &str, case: &str) -> bool {
+pub(crate) fn isolated_case(test: &str, case: &str) -> bool {
     if env::var_os("DOCKET_WAKE_TEST").is_some() {
         super::isolate_herdr();
         let first = env::split_paths(&env::var_os("PATH").expect("path"))
@@ -35,6 +35,7 @@ pub(super) fn isolated_case(test: &str, case: &str) -> bool {
     }
     .expect("bin");
     recording_herdr(bin.path());
+    recording_desktop(bin.path());
     run_isolated(test, case, &bin)
 }
 
@@ -134,7 +135,15 @@ if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi;
 esac"#,
     );
     fs::rename(bin.join("gh"), bin.join("hc")).expect("hc");
-    stub(bin, r#"test "$*" = status && test ! -f "$TMPDIR/app-down""#);
+}
+
+fn recording_desktop(bin: &Path) {
+    stub(
+        bin,
+        r#"test "$*" = status || exit 1
+: > "$TMPDIR/app-status"
+test ! -f "$TMPDIR/app-down""#,
+    );
     fs::rename(bin.join("gh"), bin.join("herdr-app")).expect("app");
 }
 

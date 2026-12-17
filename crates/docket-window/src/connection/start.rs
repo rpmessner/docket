@@ -526,6 +526,14 @@ mod tests {
 
     #[test]
     fn scoped_window_launcher_uses_interactive_start_resume_and_pinned_focus() {
+        if !crate::input_tests::isolated_herdr_case(
+            "scoped_launcher",
+            "connection::start::tests::scoped_window_launcher_uses_interactive_start_resume_and_pinned_focus",
+        ) {
+            return;
+        }
+        let probe = std::env::temp_dir().join("app-status");
+        let desktop = docket_platform::herdr::desktop_path().unwrap().is_some();
         let dir = tempfile::tempdir().unwrap();
         crate::pulls::tests::stub(
             dir.path(),
@@ -554,6 +562,7 @@ esac"#,
             )
             .unwrap();
             assert_eq!(initiative_reply(&reply, expected).unwrap(), address);
+            assert_eq!(probe.exists(), desktop && expected.is_some());
         }
     }
 

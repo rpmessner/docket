@@ -441,6 +441,7 @@ fn narrow_remembers_ticket() {
     });
 }
 mod wake;
+pub(crate) use wake::isolated_case as isolated_herdr_case;
 
 #[test]
 fn go_reader_preserves_each_finder_and_question_count_opens_questions() {
