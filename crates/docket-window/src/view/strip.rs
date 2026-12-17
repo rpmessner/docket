@@ -192,14 +192,14 @@ fn edge(t: Theme, hidden: &[Item], right: bool, cx: &Context<Shell>) -> gpui::St
 }
 
 impl Shell {
-    pub(super) fn decision_tabs(
+    fn tab_range(
         &mut self,
+        items: &[Item],
         t: Theme,
         w: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> (usize, bool, Range<usize>) {
         let width = self.decision_width();
-        let items = self.decision_items();
         let active = items
             .iter()
             .position(|item| item.active)
@@ -220,6 +220,22 @@ impl Shell {
             .collect();
         let snug = fit_tabs(&mut widths, width);
         let visible = self.strip.visible(&widths, self.repo, active, width);
+        (active, snug, visible)
+    }
+    pub(crate) fn decision_tabs(
+        &mut self,
+        t: Theme,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let far = self.machines.selected.is_some();
+        let reading = if far {
+            self.machines.reading()
+        } else {
+            self.desk.layout.reading()
+        };
+        let items = self.decision_items();
+        let (active, snug, visible) = self.tab_range(&items, t, w, cx);
         let mut tabs = tab_row(t).flex_nowrap().map(crate::hit!("Decision strip"));
         if let Some(hidden) = items.get(..visible.start).filter(|h| !h.is_empty()) {
             tabs = tabs.child(edge(t, hidden, false, cx));
@@ -231,27 +247,36 @@ impl Shell {
         {
             let event = item.event;
             let mail = item.label == "Inbox";
+            let disabled = far && (mail || event.is_none());
             let button = item
-                .button(t, i == active && !self.desk.layout.reading())
+                .button(t, i == active && !reading)
                 .when(snug && i != 0, |d| {
                     d.px(Pixels::from(f64::from(Theme::SNUG_TAB_PAD)))
                 })
-                .when(i != active || self.desk.layout.reading(), |d| {
+                .when(!far && (i != active || reading), |d| {
                     d.child(mark(cx, Subject::Tab(item.label, event)))
                 })
-                .map(crate::hit!(format!("tab {} {}", item.label, item.count)))
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    if s.strip.state == State::Dragging {
-                        return;
+                .map(crate::hit!(format!("tab {} {}", item.label, item.count)));
+            if disabled {
+                tabs = tabs.child(button.cursor_default().opacity(0.5));
+                continue;
+            }
+            let button = button.on_click(cx.listener(move |s, _, _, cx| {
+                if s.strip.state == State::Dragging {
+                    return;
+                }
+                if far {
+                    if let Some(event) = event {
+                        s.far_decision(event, cx);
                     }
-                    if mail {
-                        s.show_messages(cx);
-                    } else if let Some(event) = event {
-                        s.navigate(event, cx);
-                    } else {
-                        s.show_answers(cx);
-                    }
-                }));
+                } else if mail {
+                    s.show_messages(cx);
+                } else if let Some(event) = event {
+                    s.navigate(event, cx);
+                } else {
+                    s.show_answers(cx);
+                }
+            }));
             tabs = tabs.child(button);
         }
         if let Some(hidden) = items.get(visible.end..).filter(|h| !h.is_empty()) {

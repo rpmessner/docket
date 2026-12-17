@@ -60,6 +60,13 @@ fn snapshot(questions: Vec<Question>) -> Overview {
         }],
     }
 }
+fn desk_snapshot(questions: Vec<Question>) -> Overview {
+    let mut data = snapshot(questions);
+    for project in &mut data.projects {
+        project.sections.tickets = Some(Section::new(Ok(vec![])));
+    }
+    data
+}
 #[test]
 fn legacy_approval_is_unknown() {
     let p: Pull = serde_json::from_str(r#"{"number":42,"title":"Example","url":"https://github.com/demo/alpha/pull/42","isDraft":false,"headRefName":"topic","baseRefName":"main","headRefOid":"abc","body":"","approved":true}"#).unwrap();
@@ -137,7 +144,7 @@ impl Machines {
     ) -> Vec<remote::Request> {
         let key = self.current().unwrap().clone();
         let id = self.answers.lookup(&key).first().unwrap().clone();
-        let mut data = snapshot(vec![q.clone()]);
+        let mut data = desk_snapshot(vec![q.clone()]);
         data.receipts.push(remote::Receipt {
             v: 1,
             id,
@@ -156,7 +163,7 @@ impl Machines {
         reply: Option<remote::Outcome>,
     ) {
         let key = self.current().unwrap().clone();
-        let mut data = snapshot(vec![]);
+        let mut data = desk_snapshot(vec![]);
         let sections = &mut data.projects.first_mut().unwrap().sections;
         sections.steps = Section::new(Ok(step.cloned().into_iter().collect()));
         sections.step_versions = step.map(|r| {
@@ -197,7 +204,7 @@ impl Machines {
         reply: Option<remote::Outcome>,
     ) {
         let key = self.current().unwrap().clone();
-        let mut data = snapshot(vec![]);
+        let mut data = desk_snapshot(vec![]);
         let candidates = if presence == remote::Presence::Choose {
             vec![docket_core::coordinator::link::Session {
                 address: "t7".into(),
@@ -274,7 +281,7 @@ impl Machines {
                 session.received = SystemTime::now().checked_sub(Duration::from_secs(90));
                 Err(Problem::Failed("Read timed out"))
             }
-            _ => Ok(snapshot(questions)),
+            _ => Ok(desk_snapshot(questions)),
         };
         session.finish(session.generation, reply);
         assert!(self.reconcile(&route("core").key).is_empty());
@@ -351,8 +358,20 @@ impl Machines {
         }
         p.sections.tickets = Some(tickets);
         s.prefs.page.project = Some(p.key.clone());
-        s.prefs.page.tab = super::Tab::Go;
-        s.prefs.page.tickets.view = (page == "triage").then_some(super::Finder::Timeline);
+        s.prefs.page.tab = match page {
+            "questions" => super::Tab::Questions,
+            "steps" => super::Tab::Steps,
+            "pulls" => super::Tab::Pulls,
+            _ => super::Tab::Go,
+        };
+        s.prefs.page.tickets.view = match page {
+            "board" => Some(super::Finder::Board),
+            "list" | "reader" => Some(super::Finder::List),
+            "graph" => Some(super::Finder::Graph),
+            "triage" => Some(super::Finder::Timeline),
+            "backlog" => Some(super::Finder::Backlog),
+            _ => None,
+        };
         data.projects.push(other);
     }
 }

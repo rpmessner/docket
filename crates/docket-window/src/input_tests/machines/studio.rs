@@ -134,7 +134,7 @@ fn fixture(s: &mut Session, page: &str) {
     s.shell.update(&mut s.app, |shell, cx| {
         shell.machines.restart_answers(s.dir.path());
         shell.machines.studio(&repo, &approved, page);
-        if page != "triage" {
+        if matches!(page, "go" | "limits") {
             shell.studio_receipt(cx);
         }
         shell.desk.layout = crate::desk::State::Focused;
@@ -226,6 +226,88 @@ pub(in crate::input_tests) fn row_reflow(width: f32) {
     }
 }
 
+fn capture(s: &mut Session, path: &std::path::Path) {
+    s.draw();
+    let bytes = s.shell.update(&mut s.app, |shell, cx| {
+        shell.scale = 1.;
+        shell.graph.capture_motion = Some(cx.reduce_motion());
+        let (reply, bytes) = shell.request(docket_wire::Request::Shot);
+        shell.graph.capture_motion = None;
+        assert!(!bytes.is_empty(), "{reply:?}");
+        bytes
+    });
+    docket_platform::save_capture(path, &bytes).unwrap();
+}
+
+#[test]
+fn studio_layout() {
+    use crate::navigation::Event;
+    let Some(dir) = std::env::var_os("DOCKET_LAYOUT_SHOTS").map(PathBuf::from) else {
+        return;
+    };
+    for width in [658_u16, 1198] {
+        for (page, event) in [
+            ("board", Event::Home),
+            ("list", Event::ShowList),
+            ("graph", Event::ShowGraph),
+            ("triage", Event::ShowTimeline),
+            ("backlog", Event::ShowBacklog),
+            ("questions", Event::ShowQuestions),
+            ("steps", Event::ShowSteps),
+            ("pulls", Event::ShowPulls),
+            ("go", Event::ShowGo),
+            ("limits", Event::ShowGo),
+            ("reader", Event::ShowList),
+        ] {
+            let mut s = Session::sized(f32::from(width), 1200.);
+            fixture(&mut s, page);
+            let root = s.dir.path().join("timetable");
+            fs::create_dir_all(root.join("tickets")).unwrap();
+            fs::File::create_new(root.join("docket.toml"))
+                .unwrap()
+                .write_all(b"prefix='timetable'\n")
+                .unwrap();
+            assert!(
+                std::process::Command::new("git")
+                    .args(["init", "-q"])
+                    .current_dir(&root)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let mut model = crate::model::Model::default();
+            model.add_repo(Repository::load(&s.dir.path().join("docket")).unwrap());
+            model.add_repo(Repository::load(&root).unwrap());
+            s.shell.update(&mut s.app, |shell, _| {
+                shell.model = Some(model);
+            });
+            s.draw();
+            if page == "reader" {
+                s.hit("Open project-a docket-dnc.37");
+            }
+            if page == "limits" {
+                s.hit("build indicator");
+            }
+            capture(&mut s, &dir.join(format!("far-{page}-{width}.png")));
+            s.shell.update(&mut s.app, |shell, cx| {
+                shell.machines.selected = None;
+                shell.desk.layout = crate::desk::State::SplitTickets;
+                shell.resize_desk();
+                shell.navigate(Event::ShowGo, cx);
+                shell.navigate(event, cx);
+            });
+            s.draw();
+            if page == "reader" {
+                s.hit("docket-dnc.37");
+            }
+            if page == "limits" {
+                s.hit("build indicator");
+            }
+            capture(&mut s, &dir.join(format!("local-{page}-{width}.png")));
+        }
+    }
+}
+
 #[test]
 fn studio_views() {
     for (page, width, height, target) in [
@@ -240,6 +322,10 @@ fn studio_views() {
         fixture(&mut s, page);
         s.draw();
         if page == "go" {
+            if width == 1198 {
+                s.scroll_at(960., -460.);
+                s.draw();
+            }
             s.hit("expand docket-dnc.38.20");
         }
         if page == "limits" {
@@ -254,19 +340,10 @@ fn studio_views() {
         }
         s.draw();
         if let Some(dir) = std::env::var_os("DOCKET_STUDIO_SHOTS") {
-            let bytes = s.shell.update(&mut s.app, |shell, cx| {
-                shell.scale = 1.;
-                shell.graph.capture_motion = Some(cx.reduce_motion());
-                let (reply, bytes) = shell.request(docket_wire::Request::Shot);
-                shell.graph.capture_motion = None;
-                assert!(!bytes.is_empty(), "{reply:?}");
-                bytes
-            });
-            docket_platform::save_capture(
+            capture(
+                &mut s,
                 &PathBuf::from(dir).join(format!("far-{page}-{width}-after.png")),
-                &bytes,
-            )
-            .unwrap();
+            );
         }
         assert!(s.visible("Actions apply to studio_mac only."));
         let bounds = s.bounds(target);

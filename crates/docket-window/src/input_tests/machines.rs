@@ -157,6 +157,31 @@ fn capture(session: &mut Session, width: u16, name: &str) {
 }
 
 #[test]
+fn split_far_desk_keeps_machine_controls_isolated() {
+    let mut s = Session::sized(1198., 920.);
+    let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.selected = Some("work_mac".into());
+        shell.machines.limit_fixture(&repo);
+    });
+    s.draw();
+    assert!(s.bounds("Board").right() < s.bounds("Divider").left());
+    assert!(s.bounds("Divider").right() <= s.bounds("Decision strip").left());
+    let before = s.state().screen;
+    s.hit("Inbox");
+    assert_eq!(s.state().screen, before);
+    s.hit("Hide decisions");
+    assert!(!s.visible("Decision strip") && !s.visible("Divider"));
+    s.hit("Show decisions");
+    s.hit("List");
+    s.hit("Open project-a test-1");
+    assert!(s.visible("Back to list") && s.visible("Decision strip"));
+    s.hit("Work approvals");
+    assert!(!s.visible("Back to list") && s.visible("Search tickets"));
+    assert_eq!(s.state().machine, "work_mac");
+}
+
+#[test]
 fn far_reader_approval() {
     for width in [658_u16, 1198] {
         let mut s = Session::sized(f32::from(width), 920.);
@@ -169,7 +194,9 @@ fn far_reader_approval() {
             shell.machines.limit_fixture(&repo);
         });
         s.draw();
-        s.hit("Tickets");
+        if width == 658 {
+            s.hit("Tickets");
+        }
         s.hit("List");
         s.hit("Open project-a test-1.1");
         s.hit("Approval");
@@ -194,7 +221,9 @@ fn far_timeline_tools() {
             shell.machines.limit_fixture(&repo);
         });
         s.draw();
-        s.hit("Tickets");
+        if width == 658 {
+            s.hit("Tickets");
+        }
         s.hit("Timeline");
         let row = s.bounds("test-1.1");
         s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
@@ -305,23 +334,21 @@ fn far_ticket_views() {
             });
             s.draw();
             assert!(s.visible("Pull requests"));
-            s.hit("Tickets");
+            if width == 658 {
+                s.hit("Tickets");
+            } else {
+                s.hit("Board");
+            }
             if state != "board" {
                 s.hit("List");
                 s.hit("Open project-a test-1");
             }
             {
                 s.draw();
-                for tab in [
-                    "Tickets",
-                    "Decisions",
-                    "Board",
-                    "List",
-                    "Graph",
-                    "Timeline",
-                    "Backlog",
-                    "Read only",
-                ] {
+                assert_eq!(s.visible("Tickets"), width == 658);
+                assert_eq!(s.visible("Decisions"), width == 658);
+                assert_eq!(s.visible("Divider"), width == 1198);
+                for tab in ["Board", "List", "Graph", "Timeline", "Backlog", "Read only"] {
                     assert!(s.visible(tab), "{tab}");
                 }
                 assert!(s.visible(if state == "board" {
@@ -330,6 +357,8 @@ fn far_ticket_views() {
                     "work_mac · alpha"
                 }));
                 if state == "board" && width == 1198 {
+                    assert!(!s.visible("test-4"));
+                    s.hit("Show Done");
                     for label in [
                         "test-2",
                         "test-3",
@@ -404,7 +433,11 @@ fn assert_ticket_finders(s: &mut Session, failed: bool) {
         s.hit("Back to ticket");
         assert!(s.visible("brief.md"));
     }
-    s.hit("Decisions");
+    if s.visible("Decisions") {
+        s.hit("Decisions");
+    } else {
+        s.hit("Pull requests");
+    }
     assert!(s.visible("Pull requests"));
 }
 
@@ -553,7 +586,7 @@ fn example_step() -> docket_core::steps::OwnerStep {
 fn far_steps() {
     use docket_core::remote::Outcome;
     for width in [658_u16, 1198] {
-        let mut s = Session::sized(f32::from(width), 720.);
+        let mut s = Session::sized(f32::from(width), 1040.);
         let mut step = example_step();
         s.shell.update(&mut s.app, |shell, _| {
             shell.machines.restart_answers(s.dir.path());
@@ -689,7 +722,7 @@ fn finish_step(mut s: Session, width: u16, mut step: docket_core::steps::OwnerSt
 fn far_answers() {
     use docket_core::remote::Outcome;
     for width in [658_u16, 1198] {
-        let mut s = Session::sized(f32::from(width), 720.);
+        let mut s = Session::sized(f32::from(width), 1040.);
         let (store, id) = s.ask(None);
         let mut q = store.show(&id).unwrap();
         q.header.title = "Restore the selected project?".into();
@@ -906,7 +939,7 @@ fn command_history_stays_on_the_remote_machine() {
 #[test]
 fn far_pull_card() {
     for width in [658_u16, 1198] {
-        let mut s = Session::sized(f32::from(width), 720.);
+        let mut s = Session::sized(f32::from(width), 1040.);
         s.shell.update(&mut s.app, |shell, _| {
             shell.machines.restart_answers(s.dir.path());
             shell.machines.fixture("list", vec![]);
@@ -959,7 +992,7 @@ fn far_pull_card() {
 #[test]
 fn machine_switch() {
     for width in [658_u16, 1198] {
-        let mut s = Session::sized(f32::from(width), 720.);
+        let mut s = Session::sized(f32::from(width), 920.);
         let (store, id) = s.ask(None);
         let mut q = store.show(&id).unwrap();
         q.header.title = "Restore the selected project?".into();

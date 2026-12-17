@@ -137,6 +137,9 @@ struct Session {
     wakes: crate::wake::far::Track,
     filtering: bool,
     document: Option<view::Document>,
+    layout: crate::desk::State,
+    filters: crate::list::Filters,
+    decision_scroll: ScrollHandle,
     reader_scroll: ScrollHandle,
     picture: Option<view::Picture>,
     navigation: BTreeMap<String, action::State>,
@@ -171,6 +174,9 @@ impl Session {
             wakes: crate::wake::far::Track::default(),
             filtering: false,
             document: None,
+            layout: crate::desk::State::NarrowTickets,
+            filters: crate::list::Filters::default(),
+            decision_scroll: ScrollHandle::default(),
             reader_scroll: ScrollHandle::default(),
             picture: None,
             navigation: BTreeMap::new(),
@@ -247,8 +253,16 @@ impl Session {
             self.apply(event, None);
         }
     }
+    fn pane(&mut self, event: crate::desk::Event) {
+        if let Ok(next) = crate::desk::step(self.layout, event) {
+            self.layout = next.to;
+        }
+    }
+    fn showing_tickets(&self) -> bool {
+        !self.layout.narrow() || self.prefs.page.tickets.active().is_some()
+    }
     fn needs_tickets(&self) -> bool {
-        self.prefs.page.tickets.active().is_some()
+        self.showing_tickets()
             && self.data.as_ref().is_some_and(|data| {
                 data.ticket_version == Some(1)
                     && data.projects.iter().any(|p| {
@@ -381,6 +395,12 @@ impl Machines {
     fn session_mut(&mut self) -> Option<&mut Session> {
         let key = self.current()?.clone();
         self.sessions.get_mut(&key)
+    }
+    pub(crate) fn edit_ticket_filters(&mut self, edit: impl FnOnce(&mut crate::list::Filters)) {
+        if let Some(s) = self.session_mut() {
+            edit(&mut s.filters);
+            s.scroll = ScrollHandle::default();
+        }
     }
     fn visit(&mut self) {
         if let Some(key) = self.current().cloned() {
@@ -592,7 +612,7 @@ impl Shell {
                 .sessions
                 .get(&route.key)
                 .is_some_and(|session| {
-                    session.prefs.page.tickets.active().is_some()
+                    session.showing_tickets()
                         && session
                             .data
                             .as_ref()

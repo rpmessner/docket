@@ -58,7 +58,7 @@ pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful
         })
         .when(!matches!(label, "›" | "‹"), |d| d.child(label))
 }
-pub(super) fn tab_row(t: Theme) -> Div {
+pub(crate) fn tab_row(t: Theme) -> Div {
     group(t).pb_0()
 }
 
@@ -103,13 +103,22 @@ impl Shell {
         super::count_label(n)
             .map(|label| t.dot(label).map(crate::hit!(format!("decision total {n}"))))
     }
-    fn decisions_toggle(&self, t: Theme, cx: &Context<Self>) -> crate::kit::Tool {
-        let hidden = self.desk.layout == Layout::Focused;
+    pub(crate) fn decisions_toggle(&self, t: Theme, cx: &Context<Self>) -> crate::kit::Tool {
+        let far = self.machines.selected.is_some();
+        let hidden = if far {
+            !self.split_visible()
+        } else {
+            self.desk.layout == Layout::Focused
+        };
         let (name, icon, badge) = if hidden {
             (
                 "Show decisions",
                 Icon::PanelRightOpen,
-                self.decision_badge(t),
+                if far {
+                    self.machines.decision_badge(t)
+                } else {
+                    self.decision_badge(t)
+                },
             )
         } else {
             ("Hide decisions", Icon::PanelRightClose, None)
@@ -123,7 +132,11 @@ impl Shell {
             152.,
             (!hidden).into(),
             cx.listener(|s, _, _, cx| {
-                drop(s.pane(Pane::Focus));
+                if s.machines.selected.is_some() {
+                    s.toggle_far_decisions();
+                } else {
+                    drop(s.pane(Pane::Focus));
+                }
                 cx.notify();
             }),
         )
@@ -179,9 +192,14 @@ impl Shell {
         tabs
     }
     pub(super) fn decision_items(&self) -> Vec<super::strip::Item> {
-        let answered = self.desk.answers != crate::answered::State::Waiting
+        let far = self.machines.decision_data();
+        let watched = far.is_none() && self.watched();
+        let answered = far.is_none()
+            && self.desk.answers != crate::answered::State::Waiting
             && matches!(self.desk.decision, State::Questions | State::Evidence);
-        let [questions, steps, pulls, approvals] = if self.all_projects() {
+        let [questions, steps, pulls, approvals] = if let Some((_, counts)) = far {
+            counts
+        } else if self.all_projects() {
             self.all_counts()
         } else {
             self.project_counts(self.repo)
@@ -190,8 +208,12 @@ impl Shell {
             (
                 "Inbox",
                 Event::ShowQuestions,
-                self.desk.mail.active,
-                self.unread_messages(),
+                far.is_none() && self.desk.mail.active,
+                if far.is_some() {
+                    0
+                } else {
+                    self.unread_messages()
+                },
             ),
             (
                 "Questions",
@@ -221,20 +243,24 @@ impl Shell {
             ),
         ]
         .into_iter()
-        .filter(|(_, event, ..)| !self.watched() || *event == Event::ShowPulls)
+        .filter(|(_, event, ..)| !watched || *event == Event::ShowPulls)
         .map(|(label, event, active, count)| super::strip::Item {
             label,
             event: Some(event),
-            active,
+            active: far.map_or(active, |(selected, _)| {
+                label != "Inbox" && selected == event
+            }),
             count,
         })
         .collect();
-        if !self.watched() {
+        if !watched {
             items.push(super::strip::Item {
                 label: "Answered",
                 event: None,
                 active: answered,
-                count: if self.all_projects() {
+                count: if far.is_some() {
+                    0
+                } else if self.all_projects() {
                     self.model
                         .iter()
                         .flat_map(crate::model::Model::active_projects)
@@ -417,17 +443,38 @@ impl Shell {
                 .child(div().text_color(rgb(t.colors[2])).child(repo.message()?)),
         )
     }
-    fn desk_frame(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let layout = self.desk.layout;
-        let mut desk = stack().gap_0().flex_1().min_h_0().my(Theme::inset()).when(
-            !self.split_visible(),
-            |d| {
+    pub(crate) fn frame_base(&self, t: Theme) -> Div {
+        stack()
+            .gap_0()
+            .flex_1()
+            .min_h_0()
+            .my(Theme::inset())
+            .when(!self.split_visible(), |d| {
                 t.frame(d.mx(Theme::inset()), true)
                     .overflow_hidden()
                     .bg(rgb(t.background))
-            },
-        );
-        if layout.narrow() && !self.watched() {
+            })
+    }
+    pub(crate) fn pane_row() -> Div {
+        div().relative().flex().flex_1().min_h_0().gap(Theme::gap())
+    }
+    pub(crate) fn pane_frame(&self, t: Theme, active: bool, left: bool) -> Div {
+        let pane = stack().gap_0().relative().min_w_0().overflow_hidden();
+        if !self.split_visible() {
+            return pane.flex_1();
+        }
+        let pane = t.frame(pane, active).bg(rgb(t.background));
+        if left {
+            pane.ml(Theme::inset())
+                .w(gpui::Pixels::from(f64::from(self.ticket_frame_width())))
+                .flex_none()
+        } else {
+            pane.flex_1().mr(Theme::inset())
+        }
+    }
+    fn desk_frame(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let mut desk = self.frame_base(t);
+        if self.desk.layout.narrow() && !self.watched() {
             desk = desk.child(
                 group(t)
                     .child(self.pane_tab(t, Pane::Tickets, "Tickets", cx))
@@ -443,18 +490,9 @@ impl Shell {
         self.prepare_pull_order(w, cx);
         let desk = self.desk_frame(t, cx);
         let layout = self.desk.layout;
-        let split = self.split_visible();
         let right_active = layout.decisions() || layout.reading();
         // Keep the absolute divider's origin at the viewport edge.
-        let mut panes = div().relative().flex().flex_1().min_h_0().gap(Theme::gap());
-        let pane = |active| {
-            stack()
-                .gap_0()
-                .relative()
-                .min_w_0()
-                .overflow_hidden()
-                .when(split, |d| t.frame(d, active).bg(rgb(t.background)))
-        };
+        let mut panes = Self::pane_row();
         let image_visible = if self.decision_image() {
             self.decisions_visible()
         } else {
@@ -468,16 +506,8 @@ impl Shell {
         let wide_pair = self.split_visible() && self.showing_pairs();
         let bookends = layout.reading() && !self.screen.document() && self.repo().is_some();
         if self.tickets_visible() {
-            let mut left = pane(!right_active)
-                .map(|p| {
-                    if split {
-                        p.ml(Theme::inset())
-                            .w(gpui::Pixels::from(f64::from(self.ticket_frame_width())))
-                            .flex_none()
-                    } else {
-                        p.flex_1()
-                    }
-                })
+            let mut left = self
+                .pane_frame(t, !right_active, true)
                 .when(!(bookends && layout.narrow()), |pane| {
                     pane.child(self.ticket_tabs(t, cx))
                 });
@@ -508,9 +538,8 @@ impl Shell {
             panes = panes.child(left);
         }
         if layout.split() || layout.decisions() {
-            let right = pane(right_active)
-                .flex_1()
-                .when(split, |p| p.mr(Theme::inset()))
+            let right = self
+                .pane_frame(t, right_active, false)
                 .when(!bookends, |pane| pane.child(self.decision_tabs(t, w, cx)))
                 .map(|right| {
                     if layout.reading()

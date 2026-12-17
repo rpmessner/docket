@@ -377,7 +377,7 @@ impl Theme {
             .hover(|d| d.underline().border_color(rgb(self.accent)))
             .child(label)
     }
-    fn board_heading(
+    pub(crate) fn board_heading(
         self,
         mode: mode::State,
         done: usize,

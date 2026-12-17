@@ -105,8 +105,10 @@ impl Machines {
         let Some(s) = self.session_mut() else {
             return false;
         };
+        let timeline =
+            s.showing_tickets() && s.prefs.page.tickets.view == Some(super::Finder::Timeline);
         let tools = &mut s.tools;
-        if s.prefs.page.tickets.active() == Some(super::Finder::Timeline) {
+        if timeline {
             let rows = s
                 .data
                 .iter()
