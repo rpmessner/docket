@@ -2,7 +2,7 @@
 id: docket-21m
 title: "Another machine's tab should look the same as the local tab"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-v2q
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 297 (owner approved at 580f4853)."
 ---
 
 ## For you
