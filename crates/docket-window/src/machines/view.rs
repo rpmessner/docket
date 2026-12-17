@@ -574,9 +574,10 @@ impl Shell {
     }
     fn machine_root(&mut self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         self.far_editors(t, cx);
-        let editing = self.machines.answers.editors.iter().any(|(k, (_, e))| {
-            Some(&k.machine) == self.machines.current() && e.read(cx).focus.is_focused(window)
-        });
+        let editing = self.machines.prepare_tools(window, cx)
+            || self.machines.answers.editors.iter().any(|(k, (_, e))| {
+                Some(&k.machine) == self.machines.current() && e.read(cx).focus.is_focused(window)
+            });
         let adding = self.machine_form_focused(window, cx);
         let focus = self.desk_focus.get_or_insert_with(|| cx.focus_handle());
         if !editing
@@ -646,9 +647,14 @@ impl Shell {
         if self.machines.menu {
             return body;
         }
-        body.children(self.machines.work_feedback(name, t, cx))
-            .children(self.work_footer(t, cx))
-            .children(self.limit_controls(t, cx))
+        body.when(
+            !self.machines.session().is_some_and(|s| {
+                s.prefs.page.tab == Tab::Go && s.prefs.page.tickets.active().is_none()
+            }),
+            |body| body.children(self.machines.work_feedback(name, t, cx)),
+        )
+        .children(self.work_footer(t, cx))
+        .children(self.limit_controls(t, cx))
     }
 
     fn machine_strip(&self, name: &str, t: Theme, cx: &Context<Self>) -> Div {
@@ -734,7 +740,7 @@ impl Shell {
         }
         root = tickets::panes(root, s, t, cx);
         if let Some(finder) = s.prefs.page.tickets.active() {
-            return tickets::View::new(s, name, t, finder, cx)
+            return tickets::View::new(self, s, name, t, finder, cx)
                 .render(root, window.viewport_size().width >= px(900.));
         }
         self.machine_list(root, s, name, t, cx)
@@ -783,6 +789,9 @@ impl Shell {
             .coordinator_line(s, project.copied(), name, t, cx)
         {
             list = list.child(control);
+        }
+        if s.prefs.page.tab == Tab::Go {
+            list = list.children(self.machines.work_feedback(name, t, cx));
         }
         if matches!(s.prefs.page.tab, Tab::Questions | Tab::Steps) {
             list = list.child(self.machines.unlisted(s, name, t, cx));

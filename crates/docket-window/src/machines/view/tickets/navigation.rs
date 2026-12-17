@@ -98,6 +98,10 @@ impl Shell {
             return;
         };
         s.filtering = false;
+        s.tools = super::super::super::work::Tools::default();
+        s.preview = crate::go::Preview::Off;
+        s.expanded.clear();
+        s.proposal = None;
         s.scroll = ScrollHandle::default();
         s.reader_scroll = ScrollHandle::default();
         let missing = s.needs_tickets();

@@ -15,7 +15,46 @@ pub(crate) struct Work {
     reviewed: Reviewed,
     pub(crate) enabled: bool,
 }
+#[derive(Clone, Default)]
+pub(super) struct Tools {
+    groups: std::collections::BTreeMap<String, gpui::FocusHandle>,
+    hover: Option<String>,
+    focus: Option<String>,
+    prompt: Option<(Work, Option<gpui::Entity<crate::editor::Editor>>)>,
+}
+impl Tools {
+    pub(super) fn detach(&mut self) {
+        self.groups.clear();
+        if self
+            .prompt
+            .as_ref()
+            .is_some_and(|(_, editor)| editor.is_some())
+        {
+            self.prompt = None;
+        }
+    }
+}
 impl Work {
+    pub(crate) fn prompt(
+        &self,
+        shell: &mut Shell,
+        park: bool,
+        t: Theme,
+        w: &mut gpui::Window,
+        cx: &mut Context<Shell>,
+    ) {
+        if !self.enabled || shell.machines.current() != Some(&self.target.machine) {
+            return;
+        }
+        let editor = park.then(|| cx.new(|cx| crate::editor::Editor::reason(t, cx)));
+        if let Some(e) = &editor {
+            e.read(cx).focus.clone().focus(w, cx);
+        }
+        if let Some(s) = shell.machines.session_mut() {
+            s.tools.prompt = Some((self.clone(), editor));
+        }
+        cx.notify();
+    }
     pub(crate) fn button(
         &self,
         label: &'static str,
@@ -38,9 +77,13 @@ impl Work {
         .map(crate::hit!(id.clone()))
         .aria_label(id)
         .when(self.enabled, |b| {
-            b.on_click(
-                cx.listener(move |shell, _, _, cx| target.send(shell, op, Args::Empty {}, cx)),
-            )
+            b.on_click(cx.listener(move |shell, _, w, cx| {
+                if op == "park_ticket" {
+                    target.prompt(shell, true, t, w, cx);
+                } else {
+                    target.send(shell, op, Args::Empty {}, cx);
+                }
+            }))
         })
     }
     pub(crate) fn send(
@@ -56,6 +99,116 @@ impl Work {
     }
 }
 impl Machines {
+    pub(super) fn prepare_tools(&mut self, w: &gpui::Window, cx: &mut Context<Shell>) -> bool {
+        let Some(s) = self.session_mut() else {
+            return false;
+        };
+        let tools = &mut s.tools;
+        if s.prefs.page.tickets.active() == Some(super::Finder::Timeline) {
+            let rows = s
+                .data
+                .iter()
+                .flat_map(|d| &d.projects)
+                .filter(|p| Some(&p.key) == s.prefs.page.project.as_ref())
+                .filter_map(|p| p.sections.tickets.as_ref()?.rows.as_ref())
+                .flatten();
+            tools.focus = None;
+            for row in rows {
+                let handle = tools
+                    .groups
+                    .entry(row.id.clone())
+                    .or_insert_with(|| cx.focus_handle());
+                if handle.contains_focused(w, cx) {
+                    tools.focus = Some(row.id.clone());
+                }
+            }
+        }
+        tools
+            .prompt
+            .as_ref()
+            .and_then(|(_, e)| e.as_ref())
+            .is_some_and(|e| e.read(cx).focus.is_focused(w))
+    }
+    pub(crate) fn tool_focus(&self, id: &str) -> Option<&gpui::FocusHandle> {
+        self.session()?.tools.groups.get(id)
+    }
+    pub(crate) fn show_tools(&self, id: &str) -> bool {
+        self.session().is_some_and(|s| {
+            s.tools.hover.as_deref() == Some(id) || s.tools.focus.as_deref() == Some(id)
+        })
+    }
+    pub(crate) fn hover_tool(&mut self, id: &str, over: bool) {
+        if let Some(s) = self.session_mut() {
+            if over {
+                s.tools.hover = Some(id.into());
+            } else if s.tools.hover.as_deref() == Some(id) {
+                s.tools.hover = None;
+            }
+        }
+    }
+    pub(crate) fn work_prompt(&self, id: &str, t: Theme, cx: &Context<Shell>) -> Option<Div> {
+        let (target, editor) = self.session()?.tools.prompt.as_ref()?;
+        let current = self.work_control(id)?;
+        if target.target != current.target {
+            return None;
+        }
+        let park = editor.is_some();
+        let mut bar = div().flex().items_center().justify_end().gap_1().text_xs();
+        if let Some(e) = editor {
+            bar = bar
+                .child("Reason (optional)")
+                .child(div().flex_1().min_w_0().child(e.clone()));
+        }
+        for (label, save) in [
+            ("Cancel", false),
+            (if park { "Park" } else { "Confirm close" }, true),
+        ] {
+            let target = target.clone();
+            let enabled = !save
+                || (current.enabled && current.reviewed.version() == target.reviewed.version());
+            bar = bar.child(
+                kit::secondary(
+                    t,
+                    label,
+                    label.into(),
+                    if enabled {
+                        kit::State::Rest
+                    } else {
+                        kit::State::Disabled
+                    },
+                )
+                .map(crate::hit!(format!("{id} {label}")))
+                .when(enabled, |b| {
+                    b.on_click(cx.listener(move |shell, _, _, cx| {
+                        cx.stop_propagation();
+                        let Some((old, editor)) = shell
+                            .machines
+                            .session_mut()
+                            .and_then(|s| s.tools.prompt.take())
+                        else {
+                            return;
+                        };
+                        if save && old.target == target.target {
+                            if let Some(editor) = editor {
+                                target.send(
+                                    shell,
+                                    "park_ticket",
+                                    Args::Reason {
+                                        reason: editor.read(cx).text.clone(),
+                                    },
+                                    cx,
+                                );
+                            } else {
+                                target.send(shell, "close_stale", Args::Empty {}, cx);
+                            }
+                        }
+                        cx.notify();
+                    }))
+                }),
+            );
+        }
+        Some(bar)
+    }
     pub(crate) fn preview(&self) -> Option<&crate::go::Preview> {
         Some(&self.session()?.preview)
     }
@@ -75,6 +228,21 @@ impl Machines {
     }
     pub(crate) fn expanded_mut(&mut self) -> Option<&mut std::collections::BTreeSet<String>> {
         Some(&mut self.session_mut()?.expanded)
+    }
+    pub(crate) fn far_row(&self, id: &str) -> Option<&docket_core::remote::Work> {
+        let s = self.session()?;
+        let key = s.prefs.page.project.as_ref()?;
+        s.data
+            .as_ref()?
+            .projects
+            .iter()
+            .find(|p| &p.key == key)?
+            .sections
+            .go
+            .rows
+            .as_ref()?
+            .iter()
+            .find(|r| r.id == id)
     }
     pub(crate) fn far_approvals(&self) -> Option<&Approvals> {
         let s = self.session()?;
@@ -135,6 +303,12 @@ impl Machines {
     }
     pub(super) fn work_feedback(&self, name: &str, t: Theme, cx: &Context<Shell>) -> Option<Div> {
         let s = self.session()?;
+        if s.prefs.page.tickets.active() != Some(super::Finder::Timeline)
+            && let Some((target, _)) = &s.tools.prompt
+            && let Some(id) = target.target.id.strip_prefix("work:")
+        {
+            return self.work_prompt(id, t, cx);
+        }
         let data = s.data.as_ref()?;
         let d = self.answers.rows.iter().rev().find(|d| {
             Some(&d.target.machine) == self.current()
@@ -183,7 +357,7 @@ impl Machines {
                                     receipt: receipt.clone(),
                                 },
                                 cx,
-                            )
+                            );
                         },
                     ));
                 }

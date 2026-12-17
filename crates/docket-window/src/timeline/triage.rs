@@ -251,7 +251,8 @@ impl Shell {
 impl super::Row {
     pub(super) fn actions(
         &self,
-        repo: &Repository,
+        repo: Option<&Repository>,
+        far: Option<&crate::machines::Work>,
         t: Theme,
         shown: bool,
         cx: &Context<Shell>,
@@ -259,7 +260,9 @@ impl super::Row {
         // All tips end just before the first 32px target (4px gutters).
         let tool = |name: &'static str, icon, event: Option<Event>, left| {
             let id = self.id.clone();
-            let root = repo.root.clone();
+            let root = repo.map(|repo| repo.root.clone());
+            let target = far.cloned();
+            let enabled = root.is_some() || target.as_ref().is_some_and(|w| w.enabled);
             div()
                 .flex_none()
                 .map(crate::hit!(format!("{id} {name}")))
@@ -270,13 +273,33 @@ impl super::Row {
                         name,
                         icon,
                         32.,
-                        kit::State::Rest,
+                        if enabled {
+                            kit::State::Rest
+                        } else {
+                            kit::State::Disabled
+                        },
                         cx.listener(move |s, _, w, cx| {
                             cx.stop_propagation();
+                            if let Some(target) = &target {
+                                if event == Some(Event::Keep) {
+                                    target.send(
+                                        s,
+                                        "still_wanted",
+                                        docket_core::remote::Args::Empty {},
+                                        cx,
+                                    );
+                                } else {
+                                    target.prompt(s, event.is_none(), t, w, cx);
+                                }
+                                return;
+                            }
+                            let Some(root) = &root else {
+                                return;
+                            };
                             if let Some(event) = event {
                                 s.decide(root.clone(), &id, event, cx);
                             } else {
-                                s.begin_park(&root, crate::backlog::Place::Timeline, &id, t, w, cx);
+                                s.begin_park(root, crate::backlog::Place::Timeline, &id, t, w, cx);
                             }
                         }),
                     )
@@ -290,9 +313,10 @@ impl super::Row {
             // Keep tab stops in the tree without leaving invisible click targets.
             .when(!shown, |d| d.absolute().w_0().overflow_hidden().opacity(0.))
             .child(tool("Still wanted", Icon::Check, Some(Event::Keep), -148.))
-            .when(repo.open_ticket(&self.id).is_some(), |d| {
-                d.child(tool("Move to Backlog", Icon::Layers, None, -184.))
-            })
+            .when(
+                repo.is_none_or(|repo| repo.open_ticket(&self.id).is_some()),
+                |d| d.child(tool("Move to Backlog", Icon::Layers, None, -184.)),
+            )
             .child(tool(
                 "Close as stale",
                 Icon::Error,

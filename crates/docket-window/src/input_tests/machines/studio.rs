@@ -1,0 +1,193 @@
+use super::Session;
+use docket_core::{Repository, Role};
+use std::{fs, io::Write, path::PathBuf};
+
+const EPICS: [&str; 6] = [
+    "Keep route changes visible to dispatchers working across depots during major track repairs",
+    "Accessible stations and step-free transfers",
+    "Live arrivals at interchange stations",
+    "Regional rail fare integration",
+    "Holiday service calendars",
+    "Passenger notices and station displays",
+];
+const TITLES: [&str; 25] = [
+    "Preserve the dispatcher’s selected stops when a replacement bus changes its route during a diversion and the timetable refreshes before new stops are published.",
+    "Show platform changes on the departure board",
+    "Keep draft detours after reconnecting",
+    "Link a cancelled trip to its replacement bus",
+    "List overnight closures in the morning handover",
+    "Check lift availability before suggesting a transfer",
+    "Use the step-free exit for wheelchair users",
+    "Mark closed pedestrian tunnels on station maps",
+    "Time the walk between platforms at Union Station",
+    "Restore audio announcements after a power cut",
+    "Refresh estimated arrivals after a signal delay",
+    "Flag duplicate arrivals from the regional feed",
+    "Compare scheduled and actual journey times",
+    "Show cancelled express trains in search results",
+    "Keep ticket prices in sync with the regional fare table",
+    "Import the new airport surcharge",
+    "Apply the daily cap to split journeys",
+    "Round refunds to the nearest cent",
+    "Publish the bank holiday timetable",
+    "Skip school services during winter break",
+    "Show extra trains on New Year’s Eve",
+    "Warn about missing dates before publishing",
+    "Translate closure notices into French",
+    "Test the fallback feed for station displays",
+    "Retire old platform announcements",
+];
+
+fn fixture(s: &mut Session, page: &str) {
+    let root = s.dir.path().join("docket");
+    fs::create_dir_all(root.join("tickets")).unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::File::create_new(root.join("docket.toml"))
+        .unwrap()
+        .write_all(b"prefix='docket'\n")
+        .unwrap();
+    let save = |id: &str, title: &str, parent: Option<&str>, status: &str, date: &str| {
+        let text = super::super::COMPLETE
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace("2026-12-12", date)
+            .replace("status: open", &format!("status: {status}"))
+            .replace(
+                "type: task",
+                if parent.is_none() {
+                    "type: epic"
+                } else {
+                    "type: task"
+                },
+            )
+            .replace(
+                "parent: null",
+                &format!("parent: {}", parent.unwrap_or("null")),
+            )
+            .replace(
+                "Find archived notes.",
+                "Keep dispatchers up to date when a route changes.",
+            )
+            .replace(
+                "Search skips them.",
+                "The current board shows yesterday’s stops.",
+            )
+            .replace("Search index.", "Route feed and departure board.")
+            .replace("Sorting.", "Fare calculations.")
+            .replace(
+                "Search for an archived note and see it.",
+                "Publish a diversion and check both boards.",
+            )
+            .replace("Larger index.", "One more read per refresh.");
+        fs::File::create_new(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    };
+    for (i, title) in EPICS.iter().enumerate() {
+        save(
+            &format!("docket-dnc.{}", 37usize.saturating_add(i)),
+            title,
+            None,
+            "open",
+            "2026-11-29",
+        );
+    }
+    let mut approved = vec![];
+    for (i, title) in TITLES.iter().enumerate() {
+        let parent = format!(
+            "docket-dnc.{}",
+            37usize.saturating_add(i.saturating_sub(1) / 4)
+        );
+        let id = format!("{parent}.{}", 17usize.saturating_add(i % 5));
+        let status = if i == 24 {
+            "in_progress"
+        } else if i < 5 && page == "go" {
+            "deferred"
+        } else {
+            "open"
+        };
+        save(
+            &id,
+            title,
+            Some(&parent),
+            status,
+            if i == 24 { "2026-10-10" } else { "2026-12-15" },
+        );
+        if i >= 5 {
+            approved.push(id);
+        }
+    }
+    let mut repo = Repository::load(&root).unwrap();
+    for id in &approved {
+        repo.edit_go(id, true, Some(Role::Owner)).unwrap();
+    }
+    repo.repo_limit = Some(6);
+    approved.truncate(3);
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.machines.restart_answers(s.dir.path());
+        shell.machines.studio(&repo, &approved, page);
+        if page != "triage" {
+            shell.studio_receipt(cx);
+        }
+        shell.desk.layout = crate::desk::State::Focused;
+    });
+}
+
+#[test]
+fn studio_views() {
+    for (page, width, height, target) in [
+        ("go", 658_u16, 1221., "Remove Go work:docket-dnc.38.20"),
+        ("go", 1198, 1084., "Remove Go work:docket-dnc.38.20"),
+        ("limits", 658, 993., "Repo (docket)-+"),
+        ("limits", 1198, 930., "Repo (docket)-+"),
+        ("triage", 658, 1041., "docket-dnc.42.21 Still wanted"),
+        ("triage", 1198, 997., "docket-dnc.42.21 Still wanted"),
+    ] {
+        let mut s = Session::sized(f32::from(width), height);
+        fixture(&mut s, page);
+        s.draw();
+        if page == "go" {
+            s.hit("expand docket-dnc.38.20");
+        }
+        if page == "limits" {
+            s.hit("build indicator");
+        }
+        if page == "triage" {
+            let position = s.bounds("docket-dnc.42.21").center();
+            s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position,
+                ..Default::default()
+            }));
+        }
+        s.draw();
+        if let Some(dir) = std::env::var_os("DOCKET_STUDIO_SHOTS") {
+            let bytes = s.shell.update(&mut s.app, |shell, cx| {
+                shell.scale = 1.;
+                shell.graph.capture_motion = Some(cx.reduce_motion());
+                let (reply, bytes) = shell.request(docket_wire::Request::Shot);
+                shell.graph.capture_motion = None;
+                assert!(!bytes.is_empty(), "{reply:?}");
+                bytes
+            });
+            docket_platform::save_capture(
+                &PathBuf::from(dir).join(format!("far-{page}-{width}-after.png")),
+                &bytes,
+            )
+            .unwrap();
+        }
+        assert!(s.visible("Actions apply to studio_mac only."));
+        let bounds = s.bounds(target);
+        assert!(
+            bounds.right() <= gpui::px(f32::from(width)) && bounds.bottom() <= gpui::px(height),
+            "{page} {width} {bounds:?}"
+        );
+    }
+}

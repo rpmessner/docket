@@ -310,6 +310,70 @@ fn examples(
 }
 
 impl Machines {
+    pub(crate) fn studio(&mut self, repo: &docket_core::Repository, builds: &[String], page: &str) {
+        self.selected = Some("work_mac".into());
+        self.fixture("ready", vec![]);
+        self.coordinator_fixture(
+            remote::Presence::Live {
+                address: "t42".into(),
+            },
+            None,
+        );
+        self.routes.first_mut().unwrap().name = "studio_mac".into();
+        self.selected = Some("studio_mac".into());
+        let s = self.session_mut().unwrap();
+        let data = s.data.as_mut().unwrap();
+        let p = data.projects.first_mut().unwrap();
+        let mut other = p.clone();
+        other.name = "timetable".into();
+        other.key = "project-b".into();
+        other.coordinator = None;
+        other.sections.pulls = Section::new(Ok(vec![]));
+        other.sections.tickets = Some(Section::new(Ok(vec![])));
+        let live = docket_core::herdr::building_ids(builds);
+        let mut limits = docket_core::capacity::Limits::default();
+        limits.global = Some(10);
+        p.name = "docket".into();
+        p.sections.go = Section::new(Ok(remote::work(repo, &[], Some(&live))));
+        p.sections.approvals = Some(
+            repo.remote_approvals(Some(&live), Some(builds), Some(&limits))
+                .unwrap(),
+        );
+        let mut tickets = remote::tickets(repo, Some(&live));
+        for row in tickets.rows.iter_mut().flatten() {
+            row.effective_idle_days = Some(if row.id == "docket-dnc.42.21" {
+                41
+            } else {
+                row.age_days.min(4)
+            });
+            row.status_since = Some(row.created.clone());
+        }
+        p.sections.tickets = Some(tickets);
+        s.prefs.page.project = Some(p.key.clone());
+        s.prefs.page.tab = super::Tab::Go;
+        s.prefs.page.tickets.view = (page == "triage").then_some(super::Finder::Timeline);
+        data.projects.push(other);
+    }
+}
+impl super::Shell {
+    pub(crate) fn studio_receipt(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(target) = self.machines.work_control("ready") else {
+            panic!("requires studio snapshot");
+        };
+        let ids = (17..=20).map(|n| format!("docket-dnc.38.{n}")).collect();
+        target.send(
+            self,
+            "batch_go",
+            remote::Args::Batch {
+                scope: "ready".into(),
+                ids,
+            },
+            cx,
+        );
+        self.machines.confirm_work();
+    }
+}
+impl Machines {
     pub(crate) fn confirm_work(&mut self) {
         let key = self.current().unwrap().clone();
         let d = self.answers.rows.last_mut().unwrap();
@@ -359,6 +423,7 @@ impl Machines {
             version: "global-token".into(),
         });
         project.sections.go = Section::new(Ok(remote::work(repo, &[], approvals.live.as_ref())));
+        project.sections.tickets = Some(remote::tickets(repo, approvals.live.as_ref()));
         project.sections.approvals = Some(approvals);
         s.prefs.page.project = Some(project.key.clone());
         s.install(data);

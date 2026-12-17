@@ -13,9 +13,9 @@ impl Timeline {
         Self::layout(today, ages)
     }
 
-    pub(crate) fn far_track(item: &docket_core::remote::TicketRow, span: i32, t: Theme) -> Div {
+    fn from_remote(item: &docket_core::remote::TicketRow) -> Row {
         let age = |day: &str| docket_core::ages::days_ago(&item.today, day);
-        let row = Row {
+        Row {
             id: item.id.clone(),
             title: item.title.clone(),
             age: item.age_days,
@@ -24,7 +24,10 @@ impl Timeline {
             note: item.last_note.as_deref().and_then(age),
             since: item.status_since.as_deref().and_then(age),
             single: false,
-        };
+        }
+    }
+    pub(crate) fn far_track(item: &docket_core::remote::TicketRow, span: i32, t: Theme) -> Div {
+        let row = Self::from_remote(item);
         let axis = Axis {
             days: span,
             total: span,
@@ -51,6 +54,50 @@ const LINE: i32 = 41;
 impl Shell {
     pub(crate) fn timeline(&self) -> Option<&Timeline> {
         self.model.as_ref()?.timelines.get(&self.repo()?.root)
+    }
+    pub(crate) fn far_timeline(
+        &self,
+        rows: &[docket_core::remote::TicketRow],
+        scroll: &gpui::ScrollHandle,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let mut open: Vec<_> = rows
+            .iter()
+            .filter(|r| matches!(r.status.as_str(), "open" | "in_progress"))
+            .collect();
+        open.sort_by_key(|r| std::cmp::Reverse(r.age_days));
+        if open.is_empty() {
+            return div().p_4().child("No open tickets.");
+        }
+        let chart = Timeline {
+            days: open.first().map_or(1, |r| r.age_days.max(1)),
+            ..Timeline::default()
+        };
+        let calendar = Chart::new(
+            &chart,
+            i32::try_from(self.single_width()).unwrap_or(i32::MAX),
+            super::Viewport::default(),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .on_key_down(cx.listener(super::triage::tab))
+            .child(calendar.header(open.len(), false, t, cx))
+            .child(
+                div()
+                    .id("far-timeline")
+                    .track_scroll(scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(pixels(GUTTER))
+                    .children(open.into_iter().map(|item| {
+                        Timeline::from_remote(item).view(&calendar, t, self, Lane::Far(item), cx)
+                    })),
+            )
     }
     pub(crate) fn timeline_view(&self, t: Theme, cx: &Context<Self>) -> Div {
         let groups: Vec<_> = self
@@ -93,7 +140,7 @@ impl Shell {
                     })
                     .children(
                         rows.into_iter()
-                            .map(|row| row.view(&calendar, t, self, repo, cx)),
+                            .map(|row| row.view(&calendar, t, self, Lane::Local(repo), cx)),
                     ),
             );
         }
@@ -170,6 +217,11 @@ fn elapsed(idle: Option<i32>, age: i32) -> String {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Lane<'a> {
+    Local(&'a docket_core::Repository),
+    Far(&'a docket_core::remote::TicketRow),
+}
 impl Row {
     fn status(
         &self,
@@ -197,31 +249,29 @@ impl Row {
             State::Blocked => ("Blocked", blocked),
         }
     }
-    fn view(
+    fn row_title(
         &self,
-        chart: &Chart,
-        t: Theme,
+        repo: Option<&docket_core::Repository>,
         shell: &Shell,
-        repo: &docket_core::Repository,
-        cx: &Context<Shell>,
-    ) -> impl IntoElement + use<> {
-        let (label, color) = self.status(shell, repo, t);
-        let root = repo.root.clone();
-        let picked = shell.selected.as_deref() == Some(&self.id)
-            && shell.repo().is_some_and(|r| r.root == root);
-        let id = self.id.clone();
-        let key = (root.clone(), id.clone());
-        let shown = shell.triage.hovered.as_ref() == Some(&key)
-            || shell.triage.focused.as_ref() == Some(&key);
-        let feedback = self.feedback(shell, repo, t, cx);
+        actions: Option<Div>,
+        t: Theme,
+    ) -> Div {
         let idle = elapsed(self.idle, self.age);
-        let title = strip()
+        strip()
             .w_full()
             .gap_3()
             .h(px(26.))
+            .when_some(
+                repo.filter(|r| r.owner_hold(&self.id, shell.live.as_ref()).is_none()),
+                |d, repo| d.children(Shell::go_marker(repo, &self.id, t)),
+            )
             .when(
-                repo.owner_hold(&self.id, shell.live.as_ref()).is_none(),
-                |d| d.children(Shell::go_marker(repo, &self.id, t)),
+                repo.is_none()
+                    && shell
+                        .machines
+                        .far_row(&self.id)
+                        .is_some_and(|r| r.approved_by.is_some() && r.hold.is_none()),
+                |d| d.child(Shell::approval_marker("Approved".into(), t)),
             )
             .child(
                 div()
@@ -232,9 +282,7 @@ impl Row {
                     .text_base()
                     .child(self.title.clone()),
             )
-            .when(feedback.is_none(), |d| {
-                d.child(self.actions(repo, t, shown, cx))
-            })
+            .children(actions)
             .child(
                 div()
                     .map(crate::hit!(format!("{} {idle}", self.id)))
@@ -246,7 +294,61 @@ impl Row {
                         t.muted
                     }))
                     .child(idle),
-            );
+            )
+    }
+    fn view(
+        &self,
+        chart: &Chart,
+        t: Theme,
+        shell: &Shell,
+        lane: Lane<'_>,
+        cx: &Context<Shell>,
+    ) -> impl IntoElement + use<> {
+        let id = self.id.clone();
+        let (repo, (label, color)) = match lane {
+            Lane::Local(r) => (Some(r), self.status(shell, r, t)),
+            Lane::Far(item) => (
+                None,
+                match item.state.as_str() {
+                    _ if item.stale_claim => ("claimed, nothing running", t.needs_you),
+                    _ if item.ticket_type == "epic" => ("Epic", t.foreground),
+                    "ready" => ("Ready", t.colors[1]),
+                    "building" => ("Building", t.colors[0]),
+                    _ => ("Blocked", t.colors[2]),
+                },
+            ),
+        };
+        let root = repo.map(|r| r.root.clone());
+        let picked = shell.selected.as_deref() == Some(&id)
+            && root
+                .as_ref()
+                .is_some_and(|path| shell.repo().is_some_and(|r| &r.root == path));
+        let key = root.clone().map(|root| (root, id.clone()));
+        let (shown, focus, feedback) = if let (Some(repo), Some(key)) = (repo, &key) {
+            (
+                shell.triage.hovered.as_ref() == Some(key)
+                    || shell.triage.focused.as_ref() == Some(key),
+                shell.triage.groups.get(key),
+                self.feedback(shell, repo, t, cx),
+            )
+        } else {
+            (
+                shell.machines.show_tools(&id),
+                shell.machines.tool_focus(&id),
+                shell.machines.work_prompt(&id, t, cx),
+            )
+        };
+        let hover_id = id.clone();
+        let actions = feedback.is_none().then(|| {
+            self.actions(
+                repo,
+                shell.machines.work_control(&id).as_ref(),
+                t,
+                shown,
+                cx,
+            )
+        });
+        let title = self.row_title(repo, shell, actions, t);
         let facts = self.facts(chart, shown, t, label, color);
         let wash = t.wash(t.accent, 18);
         strip()
@@ -254,14 +356,13 @@ impl Row {
             .map(crate::hit!(id.clone()))
             .flex_col()
             .items_start()
-            .when_some(
-                shell.triage.groups.get(&key),
-                InteractiveElement::track_focus,
-            )
+            .when_some(focus, InteractiveElement::track_focus)
             .on_hover(cx.listener(move |s, over: &bool, _, cx| {
-                if *over {
-                    s.triage.hovered = Some(key.clone());
-                } else if s.triage.hovered.as_ref() == Some(&key) {
+                if key.is_none() {
+                    s.machines.hover_tool(&hover_id, *over);
+                } else if *over {
+                    s.triage.hovered.clone_from(&key);
+                } else if s.triage.hovered == key {
                     s.triage.hovered = None;
                 }
                 cx.notify();
@@ -278,8 +379,12 @@ impl Row {
             .cursor_pointer()
             .when(shown, |s| s.bg(rgb(wash)))
             .on_click(cx.listener(move |s, _, _, cx| {
-                if s.target_project(&root) {
-                    s.activate(Event::Pick, Some(id.clone()), cx);
+                if let Some(root) = &root {
+                    if s.target_project(root) {
+                        s.activate(Event::Pick, Some(id.clone()), cx);
+                    }
+                } else {
+                    s.open_far_work(&id, cx);
                 }
             }))
             .child(title)

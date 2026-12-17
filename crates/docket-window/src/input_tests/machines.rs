@@ -1,5 +1,6 @@
 use super::Session;
 
+mod studio;
 fn type_machine(s: &mut Session, address: bool, text: &str) {
     use gpui::EntityInputHandler;
     let editor = s
@@ -152,6 +153,44 @@ fn inline_machine() {
 fn capture(session: &mut Session, width: u16, name: &str) {
     if let Some(dir) = std::env::var_os("DOCKET_MACHINE_SHOTS") {
         session.save_offscreen_fixture(dir, &format!("{width}-{name}"));
+    }
+}
+
+#[test]
+fn far_timeline_tools() {
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 820.);
+        let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.selected = Some("work_mac".into());
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.limit_fixture(&repo);
+        });
+        s.draw();
+        s.hit("Tickets");
+        s.hit("Timeline");
+        let row = s.bounds("test-1.1");
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: row.center(),
+            ..Default::default()
+        }));
+        s.draw();
+        assert!(row.contains(&s.bounds("test-1.1 Still wanted").center()));
+        s.hit("test-1.1 Close as stale");
+        s.hit("test-1.1 Cancel");
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: row.center(),
+            ..Default::default()
+        }));
+        s.draw();
+        s.hit("test-1.1 Close as stale");
+        s.hit("test-1.1 Confirm close");
+        let req = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.machines.intent());
+        let req: docket_core::remote::Request = serde_json::from_str(&req).unwrap();
+        assert_eq!(req.op, "close_stale");
+        assert_eq!(req.target, "test-1.1");
     }
 }
 

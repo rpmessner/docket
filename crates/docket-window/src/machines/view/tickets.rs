@@ -58,7 +58,10 @@ pub(super) fn source(s: &Session, machine: &str, t: Theme) -> Div {
     let ink = if failed { t.needs_you } else { t.identity };
     row()
         .child(line(format!("{machine} · {scope}")).text_color(rgb(ink)))
-        .child(t.pill(t.accent).child(line("Read only".into())))
+        .when(
+            focus.is_none_or(|p| p.sections.approvals.is_none()) || s.prefs.page.project.is_none(),
+            |bar| bar.child(t.pill(t.accent).child(line("Read only".into()))),
+        )
         .when_some(oldest, |bar, time| {
             bar.child(t.pill(ink).child(format!("Tickets {}", age(Some(time)))))
         })
@@ -89,6 +92,7 @@ pub(super) fn panes(root: Div, s: &Session, t: Theme, cx: &Context<Shell>) -> Di
 }
 
 pub(super) struct View<'a> {
+    shell: &'a Shell,
     s: &'a Session,
     machine: &'a str,
     t: Theme,
@@ -98,6 +102,7 @@ pub(super) struct View<'a> {
 
 impl<'a> View<'a> {
     pub(super) fn new(
+        shell: &'a Shell,
         s: &'a Session,
         machine: &'a str,
         t: Theme,
@@ -105,6 +110,7 @@ impl<'a> View<'a> {
         cx: &'a Context<'a, Shell>,
     ) -> Self {
         Self {
+            shell,
             s,
             machine,
             t,
@@ -169,6 +175,22 @@ impl<'a> View<'a> {
                     "Couldn't read tickets on {machine}: {reason}. Retry."
                 )));
             }
+        }
+        if self.finder == Finder::Timeline
+            && selected.is_none()
+            && self.s.prefs.page.project.is_some()
+            && let Some(project) = projects.first()
+            && project.sections.approvals.is_some()
+            && let Some(rows) = project
+                .sections
+                .tickets
+                .as_ref()
+                .and_then(|section| section.rows.as_ref())
+        {
+            return page.child(
+                self.shell
+                    .far_timeline(rows, &self.s.scroll, self.t, self.cx),
+            );
         }
         let list = || {
             self.results(&projects)

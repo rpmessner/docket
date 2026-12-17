@@ -132,6 +132,7 @@ struct Session {
     preview: crate::go::Preview,
     proposal: Option<String>,
     expanded: BTreeSet<String>,
+    tools: work::Tools,
     filtering: bool,
     document: Option<view::Document>,
     reader_scroll: ScrollHandle,
@@ -163,6 +164,7 @@ impl Session {
             preview: crate::go::Preview::Off,
             proposal: None,
             expanded: BTreeSet::new(),
+            tools: work::Tools::default(),
             filtering: false,
             document: None,
             reader_scroll: ScrollHandle::default(),
@@ -356,6 +358,9 @@ impl Machines {
         let mut copy = self.clone();
         // The capture renderer owns a different GPUI entity map.
         copy.answers.editors.clear();
+        for session in copy.sessions.values_mut() {
+            session.tools.detach();
+        }
         copy.add.controls = None;
         copy
     }
