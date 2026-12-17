@@ -350,7 +350,7 @@ impl Config {
             snapshot
                 .terminals
                 .get(address)
-                .is_some_and(|t| t.agent().is_ok())
+                .is_some_and(|t| !link::owner_chat(t) && t.agent().is_ok())
         };
         match candidates.as_slice() {
             [address] if !reachable(address) => {

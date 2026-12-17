@@ -62,6 +62,8 @@ pub struct Link {
     pub ended: Option<Ended>,
     pub main: PathBuf,
     pub route: Route,
+    /// Navigation only; never a notice destination or coordinator candidate.
+    pub chat: Option<String>,
     pub sessions: Vec<Session>,
     pub name: Option<String>,
     pub stale: Vec<String>,
@@ -117,6 +119,10 @@ pub(super) fn belongs(t: &Terminal, main: &Path) -> bool {
         || (super::role(t) != super::Role::Neither && t.cwd.as_ref().is_some_and(matches))
 }
 
+pub(super) fn owner_chat(t: &Terminal) -> bool {
+    t.labels.as_ref().and_then(|l| l.role.as_deref()) == Some("owner-chat")
+}
+
 fn session(address: &str, t: &Terminal) -> Option<Session> {
     let program = t.foreground.as_ref().map_or("unknown", |p| p.name.as_str());
     if !labelled(t)
@@ -159,6 +165,7 @@ impl Config {
         let mut link = Link {
             main: main.as_deref().unwrap_or(root).to_owned(),
             route,
+            chat: None,
             sessions: Vec::new(),
             name: None,
             stale: Vec::new(),
@@ -169,7 +176,27 @@ impl Config {
             return Some(link);
         };
         let terminals = &snapshot.terminals;
+        let mut chats = terminals.iter().filter(|(_, t)| {
+            owner_chat(t)
+                && t.live()
+                && t.labels
+                    .as_ref()
+                    .is_some_and(|l| l.ticket.is_none() && l.scratch.is_none())
+                && main.as_ref().is_some_and(|m| {
+                    t.cwd.as_ref().is_some_and(|p| {
+                        p.is_absolute() && (p == m || p.canonicalize().is_ok_and(|dir| dir == *m))
+                    })
+                })
+        });
+        if let Some((address, _)) = chats.next()
+            && chats.next().is_none()
+        {
+            link.chat = Some(address.clone());
+        }
         for (address, t) in terminals {
+            if owner_chat(t) {
+                continue;
+            }
             if main.as_ref().is_some_and(|m| {
                 belongs(t, m)
                     || t.cwd

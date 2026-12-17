@@ -113,7 +113,8 @@ impl Config {
             [] => self
                 .coordinator
                 .as_ref()
-                .and_then(|a| snapshot.terminals.get_key_value(a)),
+                .and_then(|a| snapshot.terminals.get_key_value(a))
+                .filter(|(_, t)| !super::link::owner_chat(t)),
             [one] => Some(*one),
             _ => {
                 return Global::Conflict {
