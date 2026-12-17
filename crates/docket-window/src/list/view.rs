@@ -317,14 +317,15 @@ impl Shell {
             );
         }
         let mut sorting = kit::group(t);
-        for (name, sort) in [
-            ("Priority", Sort::Priority),
-            ("Age", Sort::Age),
-            ("Last change", Sort::Changed),
+        for (id, name, sort) in [
+            ("list-sort-priority", "Priority", Sort::Priority),
+            ("list-sort-age", "Age", Sort::Age),
+            ("list-sort-changed", "Last change", Sort::Changed),
         ] {
             sorting = sorting.child(
                 kit::choice(
                     t,
+                    id,
                     name,
                     (f.sort == sort).into(),
                     sort == Sort::Priority,

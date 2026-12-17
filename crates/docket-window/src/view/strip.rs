@@ -30,8 +30,16 @@ impl Item {
         } else {
             tab(t, self.label, selected)
                 .flex_none()
-                // History shows the exact total, not the pending tabs' 9+ cap.
-                .when(self.count > 0, |d| d.child(t.dot(self.count.to_string())))
+                // History shows the exact total as plain muted text, not an attention badge.
+                .when(self.count > 0, |d| {
+                    d.child(
+                        gpui::div()
+                            .map(crate::hit!(format!("{} count {}", self.label, self.count)))
+                            .font_weight(gpui::FontWeight::NORMAL)
+                            .text_color(gpui::rgb(t.muted))
+                            .child(format!("({})", self.count)),
+                    )
+                })
         }
     }
 }
