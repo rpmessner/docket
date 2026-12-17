@@ -69,13 +69,14 @@ fi
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def branch_remote(self, config=None):
+    def branch_remote(self, config=None, root=None):
+        root = root or self.root
         def git(*args):
-            subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True)
+            subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
 
         git('init', '--bare', '-b', 'trunk', 'remote.git')
         if config is not None:
-            (self.root / 'docket.toml').write_text(config)
+            (root / 'docket.toml').write_text(config)
             git('add', 'docket.toml')
         git('config', 'user.name', 'Test')
         git('config', 'user.email', 'test@example.org')
@@ -85,11 +86,45 @@ fi
         git('remote', 'set-head', 'origin', 'trunk')
         return git
 
+    def test_branch_link_uses_committed_ticket_settings_without_writing_code(self):
+        tickets = self.root
+        code = tickets / 'darkroom'
+        code.mkdir()
+        subprocess.run(['git', 'init', '-q', code], check=True)
+        code_git = self.branch_remote('work_branch = "trunk"\n', root=code)
+        code_git('worktree', 'add', '-b', 'camera', 'studio')
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                            *args], cwd=tickets, check=True, capture_output=True)
+        (tickets / '.gitignore').write_text('/darkroom/\n')
+        config = tickets / 'docket.toml'
+        config.write_text('prefix = "test"\ncode_repo = "./darkroom"\nwork_branch = "team/next"\n')
+        git('add', '.gitignore', 'docket.toml')
+        git('commit', '-m', 'link')
+        git('worktree', 'add', '-b', 'reader', 'other')
+        config.write_text('prefix = "test"\ncode_repo = "./wrong"\n')
+        def snapshot():
+            return {p: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                    for p in code.rglob('*')}
+        before = snapshot()
+        for cwd in [tickets, tickets / 'other']:
+            result = self.read('branch', '--json', cwd=cwd)
+            self.assertEqual(result, dict(work_branch='team/next', default_branch='trunk',
+                                          code_repo=str(code.resolve())))
+            trees = subprocess.check_output(['git', 'worktree', 'list', '--porcelain'],
+                                             cwd=result['code_repo'], text=True)
+            self.assertIn('branch refs/heads/camera\n', trees)
+            self.assertNotIn('branch refs/heads/reader\n', trees)
+        config.write_text('prefix = "test"\ncode_repo = "./darkroom"\n')
+        git('commit', '-am', 'remove required work branch')
+        self.assert_branch_refusal('work_branch')
+        self.assertEqual(before, snapshot())
+
     def test_branch_defaults_to_cached_origin_head(self):
         self.branch_remote()
         (self.root / 'docket.toml').write_text('prefix = "test"\nwork_branch = "team/next"\n')
-        self.assertEqual(self.read('branch', '--json', cwd=self.root / 'tickets'),
-                         dict(work_branch='trunk', default_branch='trunk'))
+        self.assertEqual(self.run_cli('branch', '--json', cwd=self.root / 'tickets').stdout,
+                         '{"work_branch":"trunk","default_branch":"trunk"}\n')
 
     def test_branch_reads_work_branch_without_contacting_origin(self):
         self.branch_remote('prefix = "test"\nwork_branch = "team/next"\n')
@@ -468,6 +503,33 @@ fi
                           XDG_RUNTIME_DIR=str(self.root / 'run'), HC_TERMINAL_ID='t8')
         (self.root / 'run').mkdir()
         (self.root / 'docket.toml').write_text('prefix = "test"\n')
+
+    def test_linked_pulls_follow_code_and_go_stays_with_tickets(self):
+        self.capacity_fixture()
+        self.put('test-1')
+        self.read('go', 'test-1', '--owner')
+        self.read('build-limit', '1', '--owner')
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                            *args], cwd=self.root, check=True)
+        (self.root / 'docket.toml').write_text('prefix = "test"\ncode_repo = "./darkroom"\nwork_branch = "develop"\n')
+        git('add', 'docket.toml', 'tickets')
+        git('commit', '-qm', 'link')
+        git('init', '-q', 'darkroom')
+        git('-C', 'darkroom', 'remote', 'add', 'origin', 'https://github.com/silverleaf/darkroom.git')
+        gh = self.root / 'gh'
+        gh.write_text('#!/bin/sh\necho "$@" >> "$HOME/requests"\necho "[]"\n')
+        gh.chmod(0o700)
+        row, = self.read('ready', '--go', '--json')
+        self.assertTrue(row['pulls_checked'])
+        self.assertIn('--repo github.com/silverleaf/darkroom', (self.root / 'requests').read_text())
+        self.assertTrue((self.root / '.git/docket/go/test-1').exists())
+        self.assertFalse((self.root / 'darkroom/.git/docket').exists())
+        git('remote', 'add', 'origin', 'https://github.com/demo/private.git')
+        (self.root / 'darkroom').rename(self.root / 'offline')
+        row, = self.read('ready', '--go', '--json')
+        self.assertFalse(row['pulls_checked'])
+        self.assertNotIn('private', (self.root / 'requests').read_text())
 
     def test_check_warns_only_until_global_limit_is_set(self):
         self.capacity_fixture()

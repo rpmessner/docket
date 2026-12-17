@@ -82,6 +82,9 @@ if test -f "$TMPDIR/global-ended"; then
   esac
 fi
 if test -f "$TMPDIR/global"; then
+  if test "$1 $2" = 'get t99' && test -f "$TMPDIR/slow-focus"; then
+    /bin/sleep 0.85 && /bin/mv "$TMPDIR/slow-focus" "$TMPDIR/focus-read" || exit 1
+  fi
   role=global-coordinator
   state=working
   test ! -f "$TMPDIR/resting" || state=done
@@ -2565,7 +2568,13 @@ esac"#,
         assert!(!s.visible("Start coordinator"));
         s.hit("global-start");
         s.bounds("Global coordinator: t99");
+        // Simulate a loaded host during Focus's live identity check.
+        let read = bin.join("focus-read");
+        if !read.exists() {
+            fs::File::create(bin.join("slow-focus")).unwrap();
+        }
         s.hit("global-focus");
+        assert!(read.exists());
         watch_shot(&mut s, &format!("present-{width}"));
         for (flag, message) in [
             (
