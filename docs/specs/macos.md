@@ -17,7 +17,7 @@ There is no second UI, new service, record migration or remote protocol.
 | docket-q-5078b7716b2d5ef0 | Start with `docket ui` in the terminal. Later install a local Docket.app for the Dock and notifications (M5). | A bundle gives Notification Center a stable identity. |
 | docket-q-adae7de3ba787d8b | Use Command for editing, copy, history, close and quit (M10). | Leave Option-arrows for text. |
 | docket-q-bf2aaa3c4a54e7fe | The owner takes Mac screenshots by hand when asked (M15). | Builds must leave the desktop alone. |
-| docket-q-3cd0dc60a1ba1875 | Run a hosted macOS build and display-free tests on PRs (M16). | Catch compile failures before an interactive trial. |
+| docket-q-3cd0dc60a1ba1875 | Hosted PR checks superseded by docket-lqi.27: run builds and display-free tests on work_mac (M16). | Catch compile failures before an interactive trial. |
 
 ## Requirements and checks
 
@@ -269,16 +269,22 @@ Expect 658 by 800 and 1316 by 1600 pixels. Force renderer failure and verify
 `shot.rs` restores selection, draft and scroll on both paths. Check exclusive
 0600 PNG creation and refusal to overwrite an existing file.
 
-M16. CI. Keep the Linux gate. On a hosted macOS runner verify the
-SDK and Metal tools, build both M1 variants, compile workspace tests with
-`cargo test --workspace --locked --no-run` and run display-free core, wire,
-platform, CLI-only and fake-input checks. Separate tests requiring a GPU,
-WindowServer, permissions, hardware gestures or live tools. No owner data or
-credentials. A green build cannot substitute for Mac checks.
+M16. Keep the Linux gate. For Mac-specific changes, follow the [Mac routine](mac-routine.md).
+On work_mac, verify the proposed head and run `scripts/mac/check.sh --full`
+from the checkout root. Use an isolated `RUSTUP_HOME`: the script updates
+stable and sets it as default. If Metal is missing, Xcode downloads the Metal
+toolchain. Confirm that setup is permitted before running. Use no owner data
+or credentials.
 
-Verify (Darwin): inspect a PR log for both builds, named test suites and
-explicit exclusions. Show a failing platform test fails the job. Attach the
-interactive checklist results separately before closing the epic.
+Without `--full`, the script checks Rust, Xcode, the SDK and Metal, builds
+both M1 variants, reads docket-lqi with each, compiles workspace tests and
+runs platform tests. A failure skips subsequent default steps. `--full` adds
+core, CLI-only and window tests even after a failure. Report any display or
+permission requirements separately. A green build cannot replace interactive checks.
+
+Verify (Darwin): record the request ID, SHA and each PASS, FAIL or SKIP.
+Require all eight steps to pass and exit zero. Attach the interactive checklist
+results separately before closing the epic.
 
 M17. Coordinate `task docket:install` in dotfiles. It already honors
 `DOCKET_DIR`, skips a missing checkout and invokes mise and locked Cargo with

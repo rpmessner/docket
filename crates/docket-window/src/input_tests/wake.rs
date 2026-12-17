@@ -5,6 +5,8 @@ use std::{env, path::Path, process::Command, time::Instant};
 
 mod backlog;
 mod chrome;
+#[path = "../../../test-support/executable.rs"]
+mod executable;
 mod marked_pull;
 mod onboarding;
 mod reflow;
@@ -40,8 +42,8 @@ pub(crate) fn isolated_case(test: &str, case: &str) -> bool {
 }
 
 fn recording_herdr(bin: &Path) {
-    stub(
-        bin,
+    executable::install_hc(
+        &bin.join("hc"),
         r#"if test "$*" = 'ls --json' && test -f "$TMPDIR/listings"; then echo ls >> "$TMPDIR/listings"; fi
 if test "$*" = 'server status --json'; then
   : > "$TMPDIR/preflight"
@@ -134,8 +136,8 @@ send) if test -f "$TMPDIR/resume" && test -f "$TMPDIR/idle"; then
 fi
 if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi; echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
 esac"#,
+        0o700,
     );
-    fs::rename(bin.join("gh"), bin.join("hc")).expect("hc");
 }
 
 fn recording_desktop(bin: &Path) {

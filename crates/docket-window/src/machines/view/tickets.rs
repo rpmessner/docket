@@ -547,10 +547,11 @@ impl<'a> View<'a> {
                     .map(crate::hit!(label.clone()))
                     .id(gpui::SharedString::from(label))
                     .cursor_pointer()
-                    .on_click(
-                        self.cx
-                            .listener(move |shell, _, _, cx| shell.machine_page(next.clone(), cx)),
-                    ),
+                    .on_click(self.cx.listener(move |shell, event, _, cx| {
+                        if shell.selection.is_click(event) {
+                            shell.machine_page(next.clone(), cx);
+                        }
+                    })),
             );
             if self.finder == Finder::Backlog
                 && item.backlogged == Some(true)
@@ -572,6 +573,9 @@ impl<'a> View<'a> {
         let t = self.t;
         let (label, state) = self.row_status(project, item);
         let ink = t.color(state);
+        // Unlike Local's virtual list, these cards are laid out in full each frame.
+        let pane = crate::selection::Pane::Board;
+        let line = |text| super::text_line(pane, self.cx, text);
         if self.finder == Finder::List {
             return row()
                 .py_1()
@@ -586,8 +590,8 @@ impl<'a> View<'a> {
                         .child(line(item.id.clone()).text_xs().text_color(rgb(t.muted))),
                 )
                 .child(line(label.into()).text_color(rgb(ink)))
-                .child(format!("P{}", item.priority))
-                .child(format!("Age {}d", item.age_days));
+                .child(pane.plain(self.cx, format!("P{}", item.priority)))
+                .child(pane.plain(self.cx, format!("Age {}d", item.age_days)));
         }
         let mut card = stack()
             .p_2()
@@ -600,10 +604,10 @@ impl<'a> View<'a> {
             .child(
                 row()
                     .child(t.state_mark(state))
-                    .child(t.pill(ink).child(label))
+                    .child(t.pill(ink).child(pane.plain(self.cx, label)))
                     .child(line(item.id.clone()))
                     .child(div().flex_1())
-                    .child(format!("P{}", item.priority)),
+                    .child(pane.plain(self.cx, format!("P{}", item.priority))),
             )
             .child(line(item.title.clone()).text_size(px(14.)));
         if !item.blocked_by.is_empty() {

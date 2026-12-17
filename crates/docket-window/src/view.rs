@@ -482,6 +482,7 @@ impl Render for Shell {
             .map_or_else(Theme::default, |m| m.theme)
             .for_window(window);
         self.picker.wrapped = self.wrap_bar(t, window, cx);
+        self.selection.frame(t.border);
         if let Some(name) = self.machines.selected.clone() {
             self.popup.dismiss();
             window.set_window_title(&format!("docket · {name}"));
@@ -495,7 +496,6 @@ impl Render for Shell {
         self.prepare();
         self.finish_visit();
         self.prepare_graph(start, window, cx);
-        self.selection.frame(t.border);
         self.prepare_editors(t, cx);
         self.prepare_search(t, window, cx);
         self.prepare_divider(window, cx);
@@ -585,18 +585,17 @@ impl Shell {
                                 } else {
                                     s.travel(direction, cx);
                                 }
-                            } else if !remote {
+                            } else {
                                 s.text_down(e, w, cx);
                             }
                         });
                     }
                 });
-                if remote {
-                    return;
-                }
-                this.read(cx).slow("frame", start);
                 this.read(cx).scroll_selection(window, this.downgrade());
-                this.update(cx, Self::validate_menu);
+                if !remote {
+                    this.read(cx).slow("frame", start);
+                    this.update(cx, Self::validate_menu);
+                }
                 let releasing = this.clone();
                 window.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
@@ -614,6 +613,9 @@ impl Shell {
                         moving.update(cx, |s, cx| s.text_move(e, cx));
                     }
                 });
+                if remote {
+                    return;
+                }
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
                         if this.update(cx, |s, cx| s.menu_scroll(e, cx)) {

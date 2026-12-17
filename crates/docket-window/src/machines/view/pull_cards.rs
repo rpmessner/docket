@@ -29,7 +29,8 @@ impl Picture {
         }
     }
 }
-fn summary(p: &Pull, urls: &[String]) -> Div {
+fn summary(p: &Pull, urls: &[String], cx: &Context<Shell>) -> Div {
+    let line = |text| super::text_line(super::Pane::Pulls, cx, text);
     let mut card = stack();
     let body = p
         .body
@@ -98,7 +99,7 @@ impl Machines {
         {
             details = details.child(row().child(button));
         }
-        Shell::read_only_pull(t, &source, name, p)
+        Shell::read_only_pull(t, &source, name, p, cx)
             .child(details)
             .child(
                 row().flex_wrap().children(chat).children(fix).child(
@@ -138,7 +139,7 @@ impl Machines {
                     && docket_core::forge::image_endpoint(&p.url, &p.body, url).is_some()
             })
             .collect();
-        let mut card = summary(p, &urls);
+        let mut card = summary(p, &urls, cx);
         let (Some(s), Some(machine)) = (self.session(), self.current()) else {
             return (card, None);
         };
@@ -172,7 +173,11 @@ impl Machines {
                 Delivery::Unknown => "Notice delivery unknown",
                 Delivery::Sent(_) => "Coordinator notified",
             };
-            card = card.child(line(format!("Sent back · {delivery}")));
+            card = card.child(super::text_line(
+                super::Pane::Pulls,
+                cx,
+                format!("Sent back · {delivery}"),
+            ));
         }
         let Some(version) = &d.fix_version else {
             return (card, None);
@@ -186,7 +191,7 @@ impl Machines {
         if let Some(decision) = self.answers.find(&key)
             && (decision.pending() || decision.reviewed.version() == version)
         {
-            card = card.child(line(status(decision)));
+            card = card.child(super::text_line(super::Pane::Pulls, cx, status(decision)));
             retry = decision.phase == Phase::Retryable && decision.reviewed.version() == version;
             if (decision.pending() && !retry) || decision.phase == Phase::Confirmed {
                 return (card, None);
