@@ -2,20 +2,19 @@ use super::{Picture, Review, Shell, Theme, row, stack};
 use gpui::{Div, MouseButton, ObjectFit, div, img, prelude::*, px, rgb};
 use std::sync::Arc;
 
-// After Z continue with AA, AB, …
-fn letter(mut column: usize) -> String {
+fn column_letters(mut column: usize) -> String {
     let mut label = String::new();
-    loop {
-        let offset = u8::try_from(column % 26).unwrap_or_default();
-        label.insert(0, char::from(b'A'.saturating_add(offset)));
+    while let Some(letter) = ('A'..='Z').nth(column % 26) {
+        label.insert(0, letter);
         let Some(next) = (column / 26).checked_sub(1) else {
-            return label;
+            break;
         };
         column = next;
     }
+    label
 }
 
-const TILE: u32 = 0x10101b;
+const TILE: u32 = 0x0010_101b;
 
 impl Picture {
     fn grid_preview(
@@ -67,7 +66,7 @@ impl Picture {
             .border_2()
             .border_color(rgb(TILE))
             .hover(|d| d.border_color(rgb(t.accent)))
-            .focus(|d| d.border_color(rgb(0x94e2d5)))
+            .focus(|d| d.border_color(rgb(0x0094_e2d5)))
             .child(crop)
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.show_design(Some(&url));
@@ -176,7 +175,7 @@ impl Shell {
             .child(cell().text_color(rgb(t.foreground)).child("Shared Before"));
         let mut picks = row().when(!tight, |r| r.child(label())).child(cell());
         for (column, &(i, option)) in (first..).zip(&columns) {
-            let letter = letter(column);
+            let letter = column_letters(column);
             let heading = format!("{letter} · {option}");
             headings = headings.child(
                 cell()

@@ -137,6 +137,25 @@ fn narrow_grid_keeps_before_beside_each_option() {
 }
 
 #[test]
+fn two_long_names_keep_one_line_picks_inside_the_card() {
+    for width in [658, 1198] {
+        let mut card = station(width, true, 2);
+        card.click("Review options");
+        let s = &mut card.s;
+        assert!(s.visible(&format!("A · {LINE}")));
+        assert!(s.visible(&format!("B · {BARS}")));
+        let panel = s.bounds("measured question");
+        let a = s.bounds("Pick A");
+        let b = s.bounds("Pick B");
+        assert!(panel.left() < a.left() && a.right() < b.left() && b.right() < panel.right());
+        assert_eq!(a.top(), b.top());
+        assert!(a.size.height <= px(32.) && b.size.height <= px(32.));
+        card.click("Pick B");
+        card.check(Some(BARS));
+    }
+}
+
+#[test]
 fn preview_keeps_dark_surround_and_crops_panorama() {
     for width in [658, 1198] {
         let mut card = station(width, true, 2);
@@ -154,7 +173,7 @@ fn preview_keeps_dark_surround_and_crops_panorama() {
         let check = |s: &mut Session, color| {
             s.draw();
             let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
-            s.assert_frame_ink(tile, &frame, 0x10101b);
+            s.assert_frame_ink(tile, &frame, 0x0010_101b);
             s.assert_frame_ink(tile, &frame, color);
             let pixel = |x, y| frame.get_pixel(u32::from(x), u32::from(y)).0;
             // The corner stays outside the rounded tile even while highlighted.
@@ -165,7 +184,7 @@ fn preview_keeps_dark_surround_and_crops_panorama() {
             // A contained 16:1 strip would not reach ten pixels above center.
             assert_eq!(pixel(position.x, position.y - px(10.)), [0, 255, 0, 255]);
         };
-        check(s, 0x00ff00);
+        check(s, 0x0000_ff00);
         s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position,
             ..Default::default()
@@ -174,7 +193,7 @@ fn preview_keeps_dark_surround_and_crops_panorama() {
         check(s, accent);
         s.press(position.x.into(), position.y.into());
         s.dispatch(PlatformInput::MouseMove(MouseMoveEvent::default()));
-        check(s, 0x94e2d5);
+        check(s, 0x0094_e2d5);
     }
 }
 
