@@ -2,7 +2,7 @@
 id: docket-8i6.4
 title: "Window: coordinator line follows the selected initiative"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-8i6
 blocked_by: ["docket-8i6.1","docket-8i6.2"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "Merged as pull request 292 (owner approved at b813f18e); installed and relaunched."
 ---
 
 ## For you
