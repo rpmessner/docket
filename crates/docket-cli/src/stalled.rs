@@ -39,7 +39,7 @@ struct PullIndex {
 }
 
 fn pull_index(root: &Path) -> Option<PullIndex> {
-    let remote = Remote::parse(&checkout::remote_url(root)?);
+    let remote = Remote::parse(&Repository::code_remote(root)?);
     let request = forge::open_pulls(remote.repo()?);
     let Ok(bytes) = forge::response(checkout::run(
         root,

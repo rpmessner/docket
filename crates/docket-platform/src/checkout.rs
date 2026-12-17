@@ -47,7 +47,19 @@ pub fn remote_url(root: &Path) -> Option<String> {
 
 fn remote_url_using(root: &Path, command: impl Fn() -> Command) -> Option<String> {
     let git = |args: &[&str]| {
-        let Ok(output) = command().current_dir(root).args(args).output() else {
+        let mut cmd = command();
+        for (key, _) in std::env::vars_os() {
+            if key.as_encoded_bytes().starts_with(b"GIT_") {
+                cmd.env_remove(key);
+            }
+        }
+        let Ok(output) = cmd
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .current_dir(root)
+            .args(args)
+            .output()
+        else {
             return None;
         };
         let Ok(text) = String::from_utf8(output.stdout) else {

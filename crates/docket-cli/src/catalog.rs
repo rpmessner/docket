@@ -224,10 +224,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "branch",
         "Show the branch to target for work in this checkout.",
         "",
-        "Prints work_branch from docket.toml on the cached default branch (origin/HEAD), or the default branch if unset. Never fetches. The answer is only as fresh as the last fetch.",
+        "If the ticket main checkout's committed docket.toml sets code_repo, uses its required work_branch and the linked checkout's cached origin refs. Otherwise uses work_branch from the cached default branch's docket.toml, or the default branch if unset. Never fetches.",
         &[],
         ["branch", "branch --json"],
-        "work_branch and default_branch as short branch names."
+        "work_branch and default_branch as short branch names. Linked projects also return code_repo, the absolute checkout path."
     ),
     command!(
         Read,
