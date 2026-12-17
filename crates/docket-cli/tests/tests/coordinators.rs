@@ -42,7 +42,8 @@ case "$1 $2" in
  'ls --all') test ! -f offline; if test -f ended && test "$4" = role=coordinator; then echo '{"terminals":[{"address":"t7","state":"finished"}]}'; else echo '{"terminals":[]}'; fi ;;
  'get t7') printf '{"state":"finished","address":"t7","exit_code":129,"finished_ms":123,"cwd":"%s/sample project","labels":{"role":"coordinator"}}' "$HOME" ;;
  'get t9') printf '{"state":"live","address":"t9","cwd":"%s/sample project","labels":{"role":"coordinator"}}' "$HOME" ;;
- 'ls --json') if test -f blocked; then echo '{"terminals":[{"address":"t8","state":"live"},{"address":"t9","state":"live"}]}'; elif test -f live; then echo '{"terminals":[{"address":"t8","state":"live"}]}'; else echo '{"terminals":[]}'; fi ;;
+ 'get t6') printf '{"state":"live","address":"t6","cwd":"%s/sample project","labels":{"role":"owner-chat"}}' "$HOME" ;;
+ 'ls --json') if test -f paired; then echo '{"terminals":[{"address":"t8","state":"live"},{"address":"t6","state":"live"}]}'; elif test -f blocked; then echo '{"terminals":[{"address":"t8","state":"live"},{"address":"t9","state":"live"}]}'; elif test -f live; then echo '{"terminals":[{"address":"t8","state":"live"}]}'; else echo '{"terminals":[]}'; fi ;;
  'get t8'|'label t8')
     if test "$1" = label; then test "$3" = role=coordinator; echo label >> calls; touch chosen; fi
     role=coordinator; dir="$HOME/sample project"
@@ -57,6 +58,7 @@ esac"#,
     script(
         &dir.join("coordinator-start"),
         r#"
+if test "$1" = --pair; then touch paired; shift; fi
 test "$1" = --headless && test "$2" = --json || exit 2
 shift 2
 if test -f ended; then
@@ -66,7 +68,11 @@ test "$#" = 1
 if test "$1" = --global; then touch global; else test "$1" = "$HOME/sample project"; fi
 echo start >> calls
 touch live
-if test -f mismatch; then echo '{"address":"t9"}'; else echo '{"address":"t8"}'; fi"#,
+if test -f global; then test ! -f paired; echo '{"address":"t8"}'; exit 0; fi
+test -f paired || exit 2
+chat=t6
+if test -f mismatch; then chat=t9; fi
+printf '{"coordinator":{"address":"t8","role":"coordinator"},"chat":{"address":"%s","role":"owner-chat"}}' "$chat""#,
     );
 }
 fn request(root: &Path, op: &str, global: bool) -> Request {
@@ -101,6 +107,26 @@ fn start_is_verified_and_never_replayed() {
     fixture(root);
     let mut req = request(root, "start", false);
     verified(act(root, &req).outcome);
+    let data = read(root, &[]);
+    let c = data.coordinator(&req.project).unwrap();
+    assert_eq!(serde_json::to_value(c).unwrap()["chat"], "t6");
+    assert_eq!(
+        c.presence,
+        Presence::Live {
+            address: "t8".into()
+        }
+    );
+    fs::remove_file(root.join("paired")).unwrap();
+    let refreshed = read(root, &[]);
+    let missing = refreshed.coordinator(&req.project).unwrap();
+    assert_ne!(c.version, missing.version);
+    assert!(
+        missing
+            .warning
+            .as_deref()
+            .unwrap()
+            .contains("Chat is not running")
+    );
     assert!(matches!(act(root, &req).outcome, Outcome::Duplicate { .. }));
     req.id = remote::random_id().unwrap();
     assert!(matches!(act(root, &req).outcome, Outcome::Changed { .. }));

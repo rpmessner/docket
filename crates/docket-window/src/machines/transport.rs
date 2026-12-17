@@ -208,6 +208,10 @@ fn valid_coordinator(c: &docket_core::remote::Coordinator) -> bool {
     use docket_core::remote::{Presence, terminal_id};
     let mut seen = BTreeSet::new();
     !c.version.is_empty()
+        && c.chat.as_ref().is_none_or(|chat| {
+            terminal_id(chat)
+                && matches!(&c.presence, Presence::Live { address } if address != chat)
+        })
         && c.candidates
             .iter()
             .all(|s| terminal_id(&s.address) && seen.insert(&s.address))
@@ -260,7 +264,10 @@ fn unpack(reply: &Reply) -> Result<Overview, Problem> {
     }
     let data: Overview = serde_json::from_slice(&bytes).map_err(|_error| INVALID)?;
     let mut keys = BTreeSet::new();
-    if data.global.as_ref().is_some_and(|c| !valid_coordinator(c))
+    if data
+        .global
+        .as_ref()
+        .is_some_and(|c| c.chat.is_some() || !valid_coordinator(c))
         || data.as_of.is_empty()
         || data.store.is_empty()
         || (data.config == Config::Error && data.reason.is_none())

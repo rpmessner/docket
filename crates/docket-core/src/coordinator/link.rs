@@ -123,6 +123,21 @@ pub(super) fn owner_chat(t: &Terminal) -> bool {
     t.labels.as_ref().and_then(|l| l.role.as_deref()) == Some("owner-chat")
 }
 
+fn chat_address(snapshot: &Snapshot, main: &Path) -> Option<String> {
+    let mut chats = snapshot.terminals.iter().filter(|(_, t)| {
+        owner_chat(t)
+            && t.live()
+            && t.labels
+                .as_ref()
+                .is_some_and(|l| l.ticket.is_none() && l.scratch.is_none())
+            && t.cwd.as_ref().is_some_and(|p| {
+                p.is_absolute() && (p == main || p.canonicalize().is_ok_and(|dir| dir == main))
+            })
+    });
+    let (address, _) = chats.next()?;
+    chats.next().is_none().then(|| address.clone())
+}
+
 fn session(address: &str, t: &Terminal) -> Option<Session> {
     let program = t.foreground.as_ref().map_or("unknown", |p| p.name.as_str());
     if !labelled(t)
@@ -176,23 +191,7 @@ impl Config {
             return Some(link);
         };
         let terminals = &snapshot.terminals;
-        let mut chats = terminals.iter().filter(|(_, t)| {
-            owner_chat(t)
-                && t.live()
-                && t.labels
-                    .as_ref()
-                    .is_some_and(|l| l.ticket.is_none() && l.scratch.is_none())
-                && main.as_ref().is_some_and(|m| {
-                    t.cwd.as_ref().is_some_and(|p| {
-                        p.is_absolute() && (p == m || p.canonicalize().is_ok_and(|dir| dir == *m))
-                    })
-                })
-        });
-        if let Some((address, _)) = chats.next()
-            && chats.next().is_none()
-        {
-            link.chat = Some(address.clone());
-        }
+        link.chat = main.as_deref().and_then(|m| chat_address(snapshot, m));
         for (address, t) in terminals {
             if owner_chat(t) {
                 continue;
