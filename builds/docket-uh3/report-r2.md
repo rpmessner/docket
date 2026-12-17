@@ -1,6 +1,8 @@
 # docket-uh3 · Linked checkout
 
-Captured: 208119542c109f26312bb54967a7b2cca3d544a8 b0f26760b8b18644e6893749bb5fa65395b9cd0d
+Captured: 2747bdf2ef757d830c0b09b307c295a5347b7af2 2314020e7de487aec2b266ef364f915b8c8d037f
+
+Branch head: `b7471baa61a7bedf8d82fc40e2f018b915cdea87` (only `builds/docket-uh3/pr.md` differs from `2314020e7de487aec2b266ef364f915b8c8d037f`).
 
 ## Summary
 
@@ -14,7 +16,7 @@ Visual change: In the four failure captures the existing Local count reads `24+`
 
 ## Evidence
 
-`builds/docket-uh3/evidence/manifest.json` in the main checkout lists exactly eight `new` → PNG rows. Whole-window headless `Request::Shot`, fictional alpha / silverleaf/darkroom, 658 and 1198 by 790. Compared against the Header images at `bcc6dfdae8da6cb5a1dd1233ff111f706a71c198`. All four working images are pixel-identical. Difference bounds in both failure states: 17×32 at (109,14) narrow, 23×32 at (115,14) wide, limited to the badge.
+`builds/docket-uh3/evidence/manifest.json` in the main checkout (`~/dev/utils/docket/builds/docket-uh3/evidence/`) lists the eight recaptured PNGs (`working-dark-658.png`, `working-light-658.png`, `working-dark-1198.png`, `working-light-1198.png`, `missing-dark-658.png`, `missing-light-1198.png`, `unreadable-dark-658.png`, `unreadable-light-1198.png`). Whole-window headless `Request::Shot`, fictional alpha / silverleaf/darkroom, 658 and 1198 by 790. Compared against the Header images at `bcc6dfdae8da6cb5a1dd1233ff111f706a71c198`. All four working images are pixel-identical. Difference bounds in both failure states: 17×32 at (109,14) narrow, 23×32 at (115,14) wide, limited to the badge.
 
 - Before implementation the CLI refused the remote-less ticket repo, `ready --go` reported unchecked pulls, and the rendered test found no header. All passed on the branch.
 - `crates/docket-cli/tests/commands.py:89,507`: 11 focused branch/linked CLI tests passed. Ignored nested code, ticket main and secondary worktree, different cached default and linked branch, uncommitted settings ignored, missing required branch refused, `git worktree list` via returned path sees the code worktree only. Compared code tree and Git metadata contents and mtimes before/after. Unlinked JSON byte-checked. Stub `gh` checked the explicit code slug, no fallback to private origin and Go stored on ticket side.
@@ -51,18 +53,22 @@ Coordinator to file the separate dispatch skills change: read `code_repo` from `
 - `79a42886f28e3f177d916692b608969d7a1c6eb0` project header and pull refresh
 - `dcc65e90b1426019d921f06974b90307158d8cd5` detect same-path remote changes and verify recovery
 
-- `b0f26760b8b18644e6893749bb5fa65395b9cd0d` merged `208119542c109f26312bb54967a7b2cca3d544a8` (#306 and #317) without conflicts. Recaptured all eight images on this tip and replaced the evidence PNGs. All eight were byte-identical to the previous captures.
+- `b0f26760b8b18644e6893749bb5fa65395b9cd0d` merged `208119542c109f26312bb54967a7b2cca3d544a8` (#306 and #317)
+- `6437ced6040d583fa2a21b6db7c89e31d817d7a3` merged `4b7b2769d6ce5c3ffbb7db1561d6540d82fead6f` (#322)
+- `d8ef0880a98300eccd0ff2f8bedec039ce12df59` merged `b110f3eed3c292a56a6ce29b6a77c314c7b2a600` (resolved `pulls.rs` conflict keeping both `generation` and `manual`)
+- `2314020e7de487aec2b266ef364f915b8c8d037f` merged `2747bdf2ef757d830c0b09b307c295a5347b7af2` (#327) cleanly; recaptured all eight PNGs into `~/dev/utils/docket/builds/docket-uh3/evidence/`
+- `b7471baa61a7bedf8d82fc40e2f018b915cdea87` updated `Captured:` in `builds/docket-uh3/pr.md`
 
-`nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exited 0 on the merged tip (`/tmp/uh3-b0f26760-gate.log`). Format, Clippy and workspace tests passed; no Rust test failures. The existing question fixture printed missing evidence/recommendation warnings. Final output:
+`nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exited 0 on `b7471baa61a7bedf8d82fc40e2f018b915cdea87` (`/tmp/uh3-b7471baa-gate.log`). Format, Clippy and workspace tests passed; no Rust test failures. The existing question fixture printed missing evidence/recommendation warnings. Final output:
 
 ```text
 advisories ok, bans ok, licenses ok, sources ok
 lint floor ok (68 entries, 6 crates)
 crates/docket-platform/tests/boundary.rs: OK
-text guard ok (1106 tests, 0 expectations)
-Ran 10 tests in 0.254s
+text guard ok (1129 tests, 0 expectations)
+Ran 12 tests in 0.575s
 OK
-Ran 29 tests in 0.065s
+Ran 29 tests in 0.071s
 OK
 ```
 
