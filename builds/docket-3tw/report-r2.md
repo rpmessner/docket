@@ -29,3 +29,4 @@ Branch `feat/docket-3tw-local-evidence`, head `4f22f64e8a5c1ca73d0b2507e1fd8ada6
 ## Fixed after the first Mac check
 - `bb90c0d7`: a failing local evidence wait lists the banners shown (diagnostic).
 - `39c13b27`: work_mac showed no pull loaded at all; the test stubs called `/usr/bin/cat`, which macOS lacks. They use `/bin/cat`, like the rest of the suite.
+- `da02f31d`: formatting of the diagnostic (the gate caught it).

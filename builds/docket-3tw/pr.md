@@ -31,7 +31,7 @@ Visual change: docket-3tw/viewer-light-658: viewer shows the local path, single
 
 ## Evidence
 
-Captured: f6b8c4e641655e3f460219efac7112562e2883a9 39c13b27eda1184611c8f1960d07e752a94eae5a
+Captured: f6b8c4e641655e3f460219efac7112562e2883a9 da02f31d254e3bff409d1f3c735c86f5e92c3fc1
 
 Made-up linked project `alpha` (code repo `./darkroom`, work branch `develop`); each Before is the same screen for an unlinked project.
 
