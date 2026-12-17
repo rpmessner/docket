@@ -462,7 +462,11 @@ impl Shell {
             | Action::SelectProject
             | Action::Pin
             | Action::Unpin
-            | Action::CopySelection => {}
+            | Action::CopySelection
+            | Action::Cut
+            | Action::Copy
+            | Action::Paste
+            | Action::SelectAll => {}
         }
     }
     fn launch_pull(&mut self, url: String, cx: &mut Context<Self>) {

@@ -406,7 +406,7 @@ pub(crate) fn menu_row(
     icon: Icon,
     label: String,
     selected: bool,
-    shortcut: Option<&'static str>,
+    shortcut: Option<&str>,
 ) -> Div {
     div()
         .map(crate::hit!(format!("menu {label}")))
@@ -436,7 +436,45 @@ pub(crate) fn menu_row(
                     .flex_none()
                     .text_size(px(11.))
                     .text_color(rgb(if selected { t.foreground } else { t.muted }))
-                    .child(hint),
+                    .child(hint.to_owned()),
+            )
+        })
+}
+
+pub(crate) fn menu_row_disabled(
+    t: Theme,
+    icon: Icon,
+    label: String,
+    shortcut: Option<&str>,
+) -> Div {
+    div()
+        .map(crate::hit!(format!("menu {label}")))
+        .flex()
+        .items_center()
+        .h(px(32.))
+        .px(px(8.))
+        .gap(px(9.))
+        .rounded(px(5.))
+        .cursor_default()
+        .opacity(0.45)
+        .text_color(rgb(t.foreground))
+        .child(icon.draw(16., t.muted))
+        .child(
+            div()
+                .map(crate::hit!(format!("menu label {label}")))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(label),
+        )
+        .when_some(shortcut, |d, hint| {
+            d.child(
+                div()
+                    .map(crate::hit!(format!("menu hint {hint}")))
+                    .flex_none()
+                    .text_size(px(11.))
+                    .text_color(rgb(t.muted))
+                    .child(hint.to_owned()),
             )
         })
 }

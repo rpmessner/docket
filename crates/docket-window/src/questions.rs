@@ -38,6 +38,7 @@ impl Notice {
 pub(super) struct Inbox {
     design: Option<design::Review>,
     pub(super) editors: BTreeMap<String, Entity<Editor>>,
+    editor_snapshots: BTreeMap<String, crate::editor::EditorSnapshot>,
     marked: BTreeMap<String, BTreeSet<usize>>,
     notices: BTreeMap<String, Notice>,
     pending: Option<String>,
@@ -72,6 +73,7 @@ impl Inbox {
             exits: std::mem::take(&mut self.exits),
             highlight: self.highlight,
             snapshot: true,
+            editor_snapshots: self.editor_snapshots.clone(),
             design: self.design.clone(),
             answers: answered::Panel::restore(&self.answers.position()),
             marked: self.marked.clone(),
@@ -157,7 +159,12 @@ impl Shell {
     fn question(&self, id: &str) -> Option<&Question> {
         self.questions().iter().find(|q| q.header.id == id)
     }
-    pub(super) fn prepare_editors(&mut self, t: Theme, cx: &mut Context<Self>) {
+    pub(super) fn prepare_editors(
+        &mut self,
+        t: Theme,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.questions_visible() {
             return;
         }
@@ -188,13 +195,29 @@ impl Shell {
         self.inbox.heights.retain(|id, _| ids.contains(id));
         for id in ids {
             self.inbox.heights.entry(id.clone()).or_default();
+            let restored = self
+                .inbox
+                .snapshot
+                .then(|| self.inbox.editor_snapshots.get(&id).cloned())
+                .flatten();
             self.inbox.editors.entry(id).or_insert_with(|| {
                 cx.new(|cx| {
-                    let mut editor = Editor::new(t, cx);
+                    let mut editor = match restored {
+                        Some(state) => Editor::restored(t, state, cx),
+                        None => Editor::new(t, cx),
+                    };
                     editor.focus = editor.focus.tab_stop(true);
                     editor
                 })
             });
+        }
+        if !self.inbox.snapshot {
+            self.inbox.editor_snapshots = self
+                .inbox
+                .editors
+                .iter()
+                .map(|(id, editor)| (id.clone(), editor.read(cx).snapshot(window)))
+                .collect();
         }
     }
     fn inspect(&mut self, id: &str, n: usize) -> Result<(), String> {

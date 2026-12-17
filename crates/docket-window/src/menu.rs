@@ -10,16 +10,35 @@ pub(super) enum Fix {
 
 /// Capabilities from the rendered controls, not a second authorization policy.
 /// Only resting pull cards, interactive questions, inactive tabs and unparked
-/// project chips are targets. A selection inside a card takes precedence.
+/// project chips are targets. Editor fields and selections inside a card take
+/// precedence.
 #[derive(Clone, Copy)]
 pub(super) enum Target {
-    Ticket { question: bool },
-    Pull { screenshots: bool, fix: Option<Fix> },
-    Question { evidence: usize },
-    Step { command: bool, ticket: bool },
+    Ticket {
+        question: bool,
+    },
+    Pull {
+        screenshots: bool,
+        fix: Option<Fix>,
+    },
+    Question {
+        evidence: usize,
+    },
+    Step {
+        command: bool,
+        ticket: bool,
+    },
     Tab,
-    Project { current: bool, pinned: bool },
+    Project {
+        current: bool,
+        pinned: bool,
+    },
     Selection,
+    Editor {
+        has_selection: bool,
+        has_clipboard: bool,
+        has_text: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,39 +58,91 @@ pub(super) enum Action {
     Pin,
     Unpin,
     CopySelection,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
 }
 
-pub(super) fn items(target: Target) -> Vec<Action> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Item {
+    pub(super) action: Action,
+    pub(super) enabled: bool,
+}
+
+impl Item {
+    const fn enabled(action: Action) -> Self {
+        Self {
+            action,
+            enabled: true,
+        }
+    }
+}
+
+pub(super) fn items(target: Target) -> Vec<Item> {
     match target {
         Target::Ticket { question } => {
-            let mut rows = vec![Action::OpenTicket];
-            rows.extend(question.then_some(Action::OpenQuestion));
+            let mut rows = vec![Item::enabled(Action::OpenTicket)];
+            rows.extend(question.then_some(Item::enabled(Action::OpenQuestion)));
             rows
         }
         Target::Pull { screenshots, fix } => {
-            let mut rows = vec![Action::OpenPull, Action::OpenGithub];
-            rows.extend(screenshots.then_some(Action::ViewScreenshots));
-            rows.extend(fix.map(|event| match event {
-                Fix::Request => Action::SendBack,
-                Fix::Retry => Action::SendAgain,
+            let mut rows = vec![
+                Item::enabled(Action::OpenPull),
+                Item::enabled(Action::OpenGithub),
+            ];
+            rows.extend(screenshots.then_some(Item::enabled(Action::ViewScreenshots)));
+            rows.extend(fix.map(|event| {
+                Item::enabled(match event {
+                    Fix::Request => Action::SendBack,
+                    Fix::Retry => Action::SendAgain,
+                })
             }));
             rows
         }
-        Target::Question { evidence } => (0..evidence).map(Action::Inspect).collect(),
+        Target::Question { evidence } => (0..evidence)
+            .map(|i| Item::enabled(Action::Inspect(i)))
+            .collect(),
         Target::Step { command, ticket } => {
             let mut rows = Vec::new();
-            rows.extend(command.then_some(Action::CopyCommand));
-            rows.extend(ticket.then_some(Action::PreviewTicket));
+            rows.extend(command.then_some(Item::enabled(Action::CopyCommand)));
+            rows.extend(ticket.then_some(Item::enabled(Action::PreviewTicket)));
             rows
         }
-        Target::Tab => vec![Action::SelectTab],
+        Target::Tab => vec![Item::enabled(Action::SelectTab)],
         Target::Project { current, pinned } => {
             let mut rows = Vec::new();
-            rows.extend((!current).then_some(Action::SelectProject));
-            rows.push(if pinned { Action::Unpin } else { Action::Pin });
+            rows.extend((!current).then_some(Item::enabled(Action::SelectProject)));
+            rows.push(Item::enabled(if pinned {
+                Action::Unpin
+            } else {
+                Action::Pin
+            }));
             rows
         }
-        Target::Selection => vec![Action::CopySelection],
+        Target::Selection => vec![Item::enabled(Action::CopySelection)],
+        Target::Editor {
+            has_selection,
+            has_clipboard,
+            has_text,
+        } => vec![
+            Item {
+                action: Action::Cut,
+                enabled: has_selection,
+            },
+            Item {
+                action: Action::Copy,
+                enabled: has_selection,
+            },
+            Item {
+                action: Action::Paste,
+                enabled: has_clipboard,
+            },
+            Item {
+                action: Action::SelectAll,
+                enabled: has_text,
+            },
+        ],
     }
 }
 
@@ -111,29 +182,60 @@ pub(super) enum Menu<K> {
     Closed,
     Open {
         key: K,
-        rows: Vec<Action>,
-        at: usize,
+        rows: Vec<Item>,
+        at: Option<usize>,
     },
+}
+
+fn first_enabled(rows: &[Item]) -> Option<usize> {
+    rows.iter().position(|r| r.enabled)
+}
+
+fn next_enabled(rows: &[Item], at: Option<usize>) -> Option<usize> {
+    let Some(i) = at else {
+        return first_enabled(rows);
+    };
+    (i.saturating_add(1)..rows.len())
+        .chain(0..=i)
+        .find(|&idx| rows.get(idx).is_some_and(|r| r.enabled))
+}
+
+fn prev_enabled(rows: &[Item], at: Option<usize>) -> Option<usize> {
+    let Some(i) = at else {
+        return rows.iter().rposition(|r| r.enabled);
+    };
+    (0..i)
+        .rev()
+        .chain((i..rows.len()).rev())
+        .find(|&idx| rows.get(idx).is_some_and(|r| r.enabled))
 }
 
 impl<K> Menu<K> {
     pub(super) fn highlight(&self) -> Option<Action> {
         match self {
             Self::Closed => None,
-            Self::Open { rows, at, .. } => rows.get(*at).copied(),
+            Self::Open { rows, at, .. } => at
+                .and_then(|i| rows.get(i))
+                .filter(|r| r.enabled)
+                .map(|r| r.action),
         }
     }
 
     pub(super) fn handle(&mut self, input: Input<K>) -> Option<(K, Action)> {
         let (state, cursor) = match self {
-            Self::Closed => (State::Closed, 0),
+            Self::Closed => (State::Closed, None),
             Self::Open { rows, at, .. } => {
-                let last = rows.len().saturating_sub(1);
+                if matches!(input, Input::Activate)
+                    && at.and_then(|i| rows.get(i)).is_none_or(|r| !r.enabled)
+                {
+                    return None;
+                }
                 let cursor = match &input {
-                    Input::Next if *at == last => 0,
-                    Input::Next => at.saturating_add(1),
-                    Input::Previous => at.checked_sub(1).unwrap_or(last),
-                    Input::Hover(index) if *index <= last => *index,
+                    Input::Next => next_enabled(rows, *at),
+                    Input::Previous => prev_enabled(rows, *at),
+                    Input::Hover(index) if rows.get(*index).is_some_and(|r| r.enabled) => {
+                        Some(*index)
+                    }
                     Input::Hover(_) | Input::Open(_, _) | Input::Activate | Input::Dismiss => *at,
                 };
                 (State::Open, cursor)
@@ -146,7 +248,8 @@ impl<K> Menu<K> {
                 if rows.is_empty() {
                     Event::Dismiss
                 } else {
-                    replacement = Self::Open { key, rows, at: 0 };
+                    let at = first_enabled(&rows);
+                    replacement = Self::Open { key, rows, at };
                     Event::Show
                 }
             }
@@ -168,7 +271,10 @@ impl<K> Menu<K> {
                 }
                 Effect::Invoke => {
                     if let Self::Open { key, rows, at } = std::mem::take(self) {
-                        invocation = rows.get(at).map(|action| (key, *action));
+                        invocation = at
+                            .and_then(|i| rows.get(i))
+                            .filter(|r| r.enabled)
+                            .map(|row| (key, row.action));
                     }
                 }
             }
@@ -187,11 +293,18 @@ mod tests {
     #[test]
     fn only_visible_controls_supply_actions() {
         use Action::{
-            CopyCommand, CopySelection, Inspect, OpenGithub, OpenPull, OpenTicket, Pin,
-            SelectProject, SelectTab, SendAgain, SendBack, Unpin, ViewScreenshots,
+            Copy, CopyCommand, CopySelection, Cut, Inspect, OpenGithub, OpenPull, OpenTicket,
+            Paste, Pin, SelectAll, SelectProject, SelectTab, SendAgain, SendBack, Unpin,
+            ViewScreenshots,
         };
-        assert_eq!(items(Target::Ticket { question: false }), [OpenTicket]);
-        let pull = |screenshots, fix| items(Target::Pull { screenshots, fix });
+        let actions = |target| {
+            items(target)
+                .into_iter()
+                .map(|r| r.action)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(actions(Target::Ticket { question: false }), [OpenTicket]);
+        let pull = |screenshots, fix| actions(Target::Pull { screenshots, fix });
         assert_eq!(pull(false, None), [OpenPull, OpenGithub]);
         assert_eq!(
             pull(true, Some(Fix::Request)),
@@ -202,39 +315,136 @@ mod tests {
             [OpenPull, OpenGithub, SendAgain]
         );
         assert_eq!(
-            items(Target::Question { evidence: 2 }),
+            actions(Target::Question { evidence: 2 }),
             [Inspect(0), Inspect(1)]
         );
         assert_eq!(
-            items(Target::Step {
+            actions(Target::Step {
                 command: true,
                 ticket: true
             }),
             [CopyCommand, Action::PreviewTicket]
         );
         assert_eq!(
-            items(Target::Step {
+            actions(Target::Step {
                 command: false,
                 ticket: false
             }),
             Vec::<Action>::new()
         );
-        assert_eq!(items(Target::Tab), [SelectTab]);
+        assert_eq!(actions(Target::Tab), [SelectTab]);
         assert_eq!(
-            items(Target::Project {
+            actions(Target::Project {
                 current: true,
                 pinned: false
             }),
             [Pin]
         );
         assert_eq!(
-            items(Target::Project {
+            actions(Target::Project {
                 current: false,
                 pinned: true
             }),
             [SelectProject, Unpin]
         );
-        assert_eq!(items(Target::Selection), [CopySelection]);
+        assert_eq!(actions(Target::Selection), [CopySelection]);
+        assert_eq!(
+            items(Target::Editor {
+                has_selection: false,
+                has_clipboard: true,
+                has_text: true,
+            }),
+            [
+                Item {
+                    action: Cut,
+                    enabled: false
+                },
+                Item {
+                    action: Copy,
+                    enabled: false
+                },
+                Item {
+                    action: Paste,
+                    enabled: true
+                },
+                Item {
+                    action: SelectAll,
+                    enabled: true
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn disabled_editor_rows_are_skipped_by_highlight_navigation_and_activation() {
+        let mut menu = Menu::default();
+        // Caret only, clipboard ready -> Paste highlighted first; Cut/Copy skipped.
+        assert_eq!(
+            menu.handle(Input::Open(
+                "ed",
+                Target::Editor {
+                    has_selection: false,
+                    has_clipboard: true,
+                    has_text: true,
+                },
+            )),
+            None
+        );
+        assert_eq!(menu.highlight(), Some(Action::Paste));
+        assert_eq!(menu.handle(Input::Hover(0)), None);
+        assert_eq!(menu.highlight(), Some(Action::Paste));
+        assert_eq!(menu.handle(Input::Next), None);
+        assert_eq!(menu.highlight(), Some(Action::SelectAll));
+        assert_eq!(menu.handle(Input::Next), None);
+        assert_eq!(menu.highlight(), Some(Action::Paste));
+        assert_eq!(menu.handle(Input::Previous), None);
+        assert_eq!(menu.highlight(), Some(Action::SelectAll));
+
+        // Empty clipboard, text present -> SelectAll highlighted.
+        assert_eq!(
+            menu.handle(Input::Open(
+                "ed",
+                Target::Editor {
+                    has_selection: false,
+                    has_clipboard: false,
+                    has_text: true,
+                },
+            )),
+            None
+        );
+        assert_eq!(menu.highlight(), Some(Action::SelectAll));
+
+        // Selection + clipboard -> Cut highlighted first.
+        assert_eq!(
+            menu.handle(Input::Open(
+                "ed",
+                Target::Editor {
+                    has_selection: true,
+                    has_clipboard: true,
+                    has_text: true,
+                },
+            )),
+            None
+        );
+        assert_eq!(menu.highlight(), Some(Action::Cut));
+
+        // All disabled (empty field + empty clipboard) -> no highlight; Activate keeps open.
+        assert_eq!(
+            menu.handle(Input::Open(
+                "ed",
+                Target::Editor {
+                    has_selection: false,
+                    has_clipboard: false,
+                    has_text: false,
+                },
+            )),
+            None
+        );
+        assert_eq!(menu.highlight(), None);
+        assert_eq!(menu.handle(Input::Next), None);
+        assert_eq!(menu.highlight(), None);
+        assert_eq!(menu.handle(Input::Activate), None);
+        assert!(matches!(menu, Menu::Open { .. }));
     }
 
     #[test]
@@ -303,7 +513,10 @@ mod tests {
     fn ticket_with_waiting_question_offers_its_badge_action() {
         assert_eq!(
             items(Target::Ticket { question: true }),
-            [Action::OpenTicket, Action::OpenQuestion]
+            [
+                Item::enabled(Action::OpenTicket),
+                Item::enabled(Action::OpenQuestion)
+            ]
         );
     }
 }
