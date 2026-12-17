@@ -21,6 +21,11 @@ pub(crate) struct Command {
     pub output: &'static str,
 }
 
+const SCOPE: Flag = (
+    "--scope",
+    "EPIC|repo",
+    "Only this top-level epic, or repo for work without a live initiative coordinator.",
+);
 const STATUS: Flag = ("--status", "STATUS", "open, in_progress, backlog or closed");
 const TYPE: Flag = (
     "--type",
@@ -210,7 +215,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "List Go tickets with no visible progress.",
         "",
         "Groups stalled work under its blocker. Missing terminal or pull request data is reported, not fatal. Stalled tickets do not change the exit code.",
-        &[],
+        &[SCOPE],
         ["stalled", "stalled --json"],
         "tickets: every open non-epic Go ticket with id, title and accounted.kind. skipped: unavailable reads."
     ),
@@ -243,6 +248,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[
             STATUS,
             TYPE,
+            SCOPE,
             (
                 "--unmarked",
                 "",

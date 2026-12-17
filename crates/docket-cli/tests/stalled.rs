@@ -156,6 +156,126 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
             }
         }
     }
+    fn scoped_fixture(root: &Path) {
+        fixture(root);
+        for (id, kind, parent) in [
+            ("docket-a", "epic", "null"),
+            ("docket-a.1", "epic", "docket-a"),
+            ("docket-b", "epic", "null"),
+            ("docket-c", "epic", "null"),
+            (ROOT, "task", "docket-a.1"),
+            (LONE, "task", "docket-b"),
+            ("docket-z", "task", "docket-c"),
+            ("docket-y", "task", "null"),
+        ] {
+            let text = include_str!("../../docket-core/tests/fixtures/complete.ticket")
+                .replace("test-1", id)
+                .replace("type: task", &format!("type: {kind}"))
+                .replace("parent: null", &format!("parent: {parent}"));
+            fs::File::create(root.join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        for id in ["docket-y", "docket-z"] {
+            run(root, &["go", id, "--owner"]);
+        }
+        fs::File::create(root.join("hc")).unwrap().write_all(br#"#!/bin/sh
+case "$1" in
+ls) echo ls >> calls; echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"},{"address":"t3","state":"live"}]}' ;;
+get) case "$2" in
+t1) scope=''; if [ -f conflict ]; then scope=',"scope":"docket-a"'; fi ;;
+t2) scope=',"scope":"docket-a"' ;;
+t3) scope=',"scope":"docket-b"' ;;
+esac
+echo '{"address":"'"$2"'","state":"live","cwd":"'"$PWD"'","labels":{"role":"coordinator"'"$scope"'},"foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"}}' ;;
+*) exit 1;;
+esac"#).unwrap();
+    }
+
+    #[test]
+    fn scoped_conflict_returns_only_that_initiative_to_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        scoped_fixture(root);
+        fs::File::create_new(root.join("conflict")).unwrap();
+        let ready = run(root, &["ready", "--go", "--json", "--scope", "repo"]);
+        assert!(ready.contains(ROOT));
+        assert!(!ready.contains(LONE));
+        let board: Report =
+            serde_json::from_str(&run(root, &["stalled", "--json", "--scope", "repo"])).unwrap();
+        assert!(board.tickets.iter().any(|row| row.id == ROOT));
+        assert!(!board.tickets.iter().any(|row| row.id == LONE));
+    }
+
+    #[test]
+    fn scoped_queues_share_one_observation_and_keep_repo_slot_order() {
+        #[derive(Deserialize)]
+        struct Mark {
+            at: String,
+        }
+        #[derive(Deserialize)]
+        struct ReadyRow {
+            id: String,
+            go: Mark,
+            pickup: String,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        scoped_fixture(root);
+        let all = run(root, &["ready", "--go", "--json"]);
+        let board = run(root, &["stalled", "--json"]);
+        let mut pinned = all.clone();
+        for row in serde_json::from_str::<Vec<ReadyRow>>(&all).unwrap() {
+            pinned = pinned.replace(&row.go.at, "TIME");
+        }
+        assert_eq!(pinned, include_str!("fixtures/unscoped-ready.json"));
+        assert_eq!(board, include_str!("fixtures/unscoped-stalled.json"));
+        for (scope, expected) in [
+            ("docket-a", vec![ROOT]),
+            ("docket-b", vec![LONE]),
+            ("repo", vec!["docket-y", "docket-z"]),
+        ] {
+            let ready = run(root, &["ready", "--go", "--json", "--scope", scope]);
+            let rows: Vec<ReadyRow> = serde_json::from_str(&ready).unwrap();
+            assert_eq!(
+                rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+                expected
+            );
+            for row in rows {
+                assert_eq!(
+                    row.pickup,
+                    if scope == "repo" {
+                        "waiting_for_slot"
+                    } else {
+                        "unclaimed"
+                    }
+                );
+            }
+            let json = run(root, &["stalled", "--json", "--scope", scope]);
+            let scoped: Report = serde_json::from_str(&json).unwrap();
+            assert_eq!(
+                scoped
+                    .tickets
+                    .iter()
+                    .filter(|r| r.accounted.kind != "blocked_by")
+                    .map(|r| r.id.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("calls")).unwrap(),
+            "ls\n".repeat(8)
+        );
+        for invalid in ["docket-a.1", ROOT, "docket-missing", "bad scope"] {
+            let result = cmd(root)
+                .args(["ready", "--go", "--scope", invalid])
+                .output()
+                .unwrap();
+            assert!(!result.status.success());
+        }
+    }
     #[test]
     fn board_distinguishes_hidden_marks_from_accounted_dependencies() {
         #[derive(Deserialize)]
@@ -242,6 +362,12 @@ echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index",
         assert!(finished.go_outside_queue.is_empty());
         assert_eq!(finished.finished_epics[0].id, "docket-abc");
         assert_eq!(finished.finished_epics[0].children, 1);
+        let scoped: Summary =
+            serde_json::from_str(&run(root, &["stalled", "--scope", "docket-abc", "--json"]))
+                .unwrap();
+        assert_eq!(scoped.finished_epics[0].id, "docket-abc");
+        assert!(scoped.needs_design.is_empty());
+        assert!(scoped.tickets.is_empty());
     }
 
     #[test]

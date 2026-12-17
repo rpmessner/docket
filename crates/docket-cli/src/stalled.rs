@@ -117,7 +117,7 @@ impl Report<'_> {
     }
 }
 
-pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
+pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result<(), CliError> {
     let mut skipped = Vec::new();
     let config = Config::read()?;
     if config.is_parked(&repo.root) {
@@ -149,7 +149,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         }
     });
     let pull_skip = skipped.first().copied();
-    let (terminals, capacity, live) = match herdr::snapshot() {
+    let (terminals, capacity, live, owns) = match herdr::snapshot() {
         Ok(snapshot) => {
             let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
             let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&snapshot.builds));
@@ -157,11 +157,12 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
                 Some(snapshot.ticket_terminals()),
                 Some(capacity),
                 Some(herdr::building_ids(&snapshot.builds)),
+                output::queue_filter(repo, scope, Some(&snapshot))?,
             )
         }
         Err(_unavailable) => {
             skipped.push("Terminals were not read.");
-            (None, None, None)
+            (None, None, None, output::queue_filter(repo, scope, None)?)
         }
     };
     let evidence = Evidence {
@@ -180,12 +181,14 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             live.as_ref(),
             pulls.branches.as_ref(),
             pull_skip,
+            &owns,
         )?
     } else {
         (account(repo, &evidence), Board::default())
     };
     let tickets = states
         .into_iter()
+        .filter(|(id, _)| owns(id))
         .filter_map(|(id, accounted)| {
             let ticket = repo.get(&id)?;
             Some(Row {
