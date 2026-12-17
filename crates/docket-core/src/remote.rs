@@ -54,12 +54,39 @@ pub struct Project {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Sections {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub approvals: Option<Approvals>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tickets: Option<Section<TicketRow>>,
     pub questions: Section<Card>,
     pub steps: Section<OwnerStep>,
     pub step_versions: Option<std::collections::BTreeMap<String, String>>,
     pub go: Section<Work>,
     pub pulls: Section<Pull>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Approvals {
+    pub version: String,
+    pub ready: BTreeSet<String>,
+    pub proposals: std::collections::BTreeMap<String, BTreeSet<String>>,
+    pub live: Option<BTreeSet<String>>,
+    pub repo: Limit,
+    pub global: Option<Limit>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Limit {
+    pub value: Option<u32>,
+    pub version: String,
+}
+
+impl Limit {
+    pub(crate) fn new(project: &str, value: Option<u32>) -> std::io::Result<Self> {
+        Ok(Self {
+            value,
+            version: digest(&("limit", project, value))?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

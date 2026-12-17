@@ -5,6 +5,7 @@ pub use store::{message, steps};
 pub(crate) use store::{read as read_record, records::Records};
 mod write;
 pub use write::{GoReceipt, Triage, TriageReceipt, Withdrawal};
+pub(crate) use write::{WorkUndo, global_limit};
 
 use std::{
     collections::{BTreeMap, BTreeSet},

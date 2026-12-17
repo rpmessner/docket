@@ -179,6 +179,7 @@ fn project(
     live: &io::Result<BTreeSet<String>>,
     include_tickets: bool,
 ) -> Project {
+    let mut approvals = None;
     let mut tickets = (include_tickets && kind == Kind::Repos)
         .then(|| Section::new(Err("Check the checkout and ticket files")));
     let (questions, steps, go) = if kind == Kind::Watch {
@@ -203,6 +204,7 @@ fn project(
                 Repository::load_with(root, Some(roots))
                     .map(|repo| {
                         let labels = live.iter().next();
+                        approvals = repo.remote_approvals(labels).into_iter().next();
                         if include_tickets {
                             tickets = Some(remote::tickets(&repo, labels));
                         }
@@ -247,6 +249,7 @@ fn project(
             .into_owned(),
         kind,
         sections: Sections {
+            approvals,
             tickets,
             questions,
             step_versions: Some(step_versions),

@@ -214,7 +214,10 @@ mod tests {
             Args::Result { result } => assert_eq!(saved.result.as_ref(), Some(result)),
             Args::Reason { reason } => assert_eq!(saved.reason.as_ref(), Some(reason)),
             Args::Empty {} => assert!(saved.result.is_none()),
-            Args::Pull { .. }
+            Args::Batch { .. }
+            | Args::Undo { .. }
+            | Args::Limit { .. }
+            | Args::Pull { .. }
             | Args::Address { .. }
             | Args::Write { .. }
             | Args::Accept { .. }
@@ -658,8 +661,7 @@ mod tests {
         assert!(request("file:///tmp/image", version).is_none());
     }
 
-    #[test]
-    fn overview_and_owner_actions() {
+    fn sample() -> tempfile::TempDir {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let checkout = root.join("sample project");
@@ -697,6 +699,18 @@ mod tests {
             "repos = [{checkout:?}]"
         )
         .unwrap();
+        tmp
+    }
+
+    mod far_work;
+
+    #[test]
+    fn overview_and_owner_actions() {
+        let tmp = sample();
+        let root = tmp.path();
+        let checkout = root.join("sample project");
+        let ticket = checkout.join("tickets/app-1.md");
+        let bytes = fs::read(&ticket).unwrap();
         let reply = read(root, &[]);
         assert_eq!(reply.v, 1);
         assert_eq!(reply.config, Config::Ok);

@@ -144,7 +144,18 @@ impl Limits {
     /// # Errors
     /// Refuses malformed config, competing writers and failed publication.
     pub fn set_global(path: &Path, limit: Option<u32>) -> io::Result<Self> {
+        Self::set_checked(path, limit, |_| Ok(true)).map(|(limits, _)| limits)
+    }
+
+    pub(crate) fn set_checked(
+        path: &Path,
+        limit: Option<u32>,
+        check: impl FnOnce(Option<u32>) -> io::Result<bool>,
+    ) -> io::Result<(Self, bool)> {
         edit_config(path, |doc| {
+            if !check(Self::read(path)?.global)? {
+                return Ok(false);
+            }
             let builds = table(doc.as_table_mut(), "builds")?;
             if let Some(value) = limit {
                 builds.insert("global", toml_edit::value(i64::from(value)));
@@ -153,7 +164,6 @@ impl Limits {
             }
             Ok(true)
         })
-        .map(|(limits, _)| limits)
     }
 }
 

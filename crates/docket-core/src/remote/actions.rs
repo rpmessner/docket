@@ -20,7 +20,7 @@ pub fn random_id() -> io::Result<String> {
     Ok(format!("{bytes:032x}"))
 }
 
-pub(super) fn digest(value: &impl Serialize) -> io::Result<String> {
+pub(crate) fn digest(value: &impl Serialize) -> io::Result<String> {
     use sha2::{Digest as _, Sha256};
     use std::fmt::Write as _;
     let mut result = String::with_capacity(64);
@@ -81,14 +81,40 @@ pub struct Request {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Args {
-    Pull { url: String, head: String },
-    Address { address: String },
-    Accept { accept: bool },
-    Write { write: String },
-    Pick { pick: Vec<String> },
-    Result { result: String },
-    Reason { reason: String },
+    Pull {
+        url: String,
+        head: String,
+    },
+    Address {
+        address: String,
+    },
+    Accept {
+        accept: bool,
+    },
+    Write {
+        write: String,
+    },
+    Pick {
+        pick: Vec<String>,
+    },
+    Result {
+        result: String,
+    },
+    Reason {
+        reason: String,
+    },
     Empty {},
+    Batch {
+        scope: String,
+        ids: Vec<String>,
+    },
+    Undo {
+        receipt: String,
+    },
+    Limit {
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        limit: Option<u32>,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -164,6 +190,8 @@ struct Record {
     digest: Option<String>,
     outcome: Outcome,
     proof: Option<Proof>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    undo: Option<crate::repository::WorkUndo>,
 }
 #[derive(Serialize, Deserialize)]
 struct Proof {
@@ -370,6 +398,7 @@ impl Book {
                 digest: None,
                 outcome: outcome.clone(),
                 proof: None,
+                undo: None,
             },
         )?;
         Ok(self.receipt(&key.id, outcome))
@@ -395,6 +424,7 @@ impl Book {
             digest: Some(hash),
             outcome: Outcome::Pending,
             proof: None,
+            undo: None,
         };
         let path = self.path(&r.id)?;
         save_private(&path, &row)?;
@@ -434,6 +464,9 @@ impl Book {
         if r.target == "coordinator" {
             return Ok(super::coordinators::execute(&config, r));
         }
+        if r.project.is_empty() && r.op == "set_limit" {
+            return Ok(crate::repository::global_limit(r));
+        }
         if !root.is_absolute()
             || !config
                 .repos
@@ -447,6 +480,53 @@ impl Book {
         if matches!(r.op.as_str(), "step_done" | "step_cannot_do") {
             return execute_step(r, row, path);
         }
+        if matches!(
+            r.op.as_str(),
+            "mark_go"
+                | "batch_go"
+                | "clear_go"
+                | "park_ticket"
+                | "bring_back"
+                | "still_wanted"
+                | "close_stale"
+                | "undo"
+                | "set_limit"
+        ) {
+            let undo = if let ("undo", Args::Undo { receipt }) = (r.op.as_str(), &r.args) {
+                if !valid(receipt) {
+                    return Ok(refused("Invalid receipt"));
+                }
+                let Some(old) = self.record(receipt)? else {
+                    return Ok(refused("Unknown receipt"));
+                };
+                let (Outcome::Confirmed { version, .. }, Some(undo)) = (old.outcome, old.undo)
+                else {
+                    return Ok(refused("Cannot undo this action"));
+                };
+                if version != r.version {
+                    return Ok(Outcome::Changed {
+                        reason: "Work changed since this action.".into(),
+                    });
+                }
+                Some(undo)
+            } else {
+                None
+            };
+            let (outcome, saved) = crate::Repository::remote_work(r, undo.as_ref());
+            row.undo = saved;
+            return Ok(outcome);
+        }
+        self.execute_question(r, row, path, &config)
+    }
+
+    fn execute_question(
+        &self,
+        r: &Request,
+        row: &mut Record,
+        path: &Path,
+        config: &coordinator::Config,
+    ) -> io::Result<Outcome> {
+        let root = Path::new(&r.project);
         let Ok(action) = r.action() else {
             return Ok(refused("Unsupported question response"));
         };

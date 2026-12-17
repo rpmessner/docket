@@ -32,6 +32,7 @@ fn snapshot(questions: Vec<Question>) -> Overview {
             kind: Kind::Repos,
             coordinator: None,
             sections: Sections {
+                approvals: None,
                 tickets: None,
                 questions: Section::new(Ok(questions
                     .into_iter()

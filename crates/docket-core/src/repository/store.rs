@@ -386,14 +386,16 @@ impl Repository {
         role: Option<Role>,
     ) -> Result<(), RepositoryError> {
         owner(&self.root, role)?;
-        Self::with_store(&self.root, |dir| {
-            let path = dir.join(paths::BUILD_LIMIT);
-            match value {
-                Some(n) => save(&path, &n.to_string()),
-                None => remove(&path),
-            }
-        })?;
+        Self::with_store(&self.root, |dir| Self::limit_locked(dir, value))?;
         self.repo_limit = value;
         Ok(())
+    }
+
+    pub(super) fn limit_locked(dir: &Path, value: Option<u32>) -> Result<(), RepositoryError> {
+        let path = dir.join(paths::BUILD_LIMIT);
+        match value {
+            Some(n) => save(&path, &n.to_string()),
+            None => remove(&path),
+        }
     }
 }
