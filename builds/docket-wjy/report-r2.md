@@ -1,6 +1,8 @@
 # docket-wjy · Grouped step results
 
-Captured: 208119542c109f26312bb54967a7b2cca3d544a8 a6229ac67a468cae594ce665093d4ed8bf1a6465
+Captured: 7c5c9450d97f17372f8ccf8cbabefc59e30115af 16558a4c8c89125b6da97d60248924052545d7b9
+
+Head: `16558a4c8c89125b6da97d60248924052545d7b9` (clean, not pushed)
 
 Your steps now groups failed deliveries by count. Expand one to Resend its saved outcome to the current coordinator or Clear only its receipt. The completed step stays in history. Successful sends name the actual destination. Sending, Retrying and Delivery uncertain offer neither action.
 
@@ -16,13 +18,36 @@ Branch `fix/docket-wjy-step-results`, clean, not pushed:
 
 - `41d7a356545c84b263a4b86de6dbe32b3b1870a1` merge integration 3c004120 (#302, #317). No conflicts. The first gate exposed a race recording delivery.
 - `767f0e9c8706f0140dc2b024b4926a82f02125cd` docket-wjy: serialize step receipts on the common lock so a racing sender cannot block delivery confirmation. Separate fix and deterministic regression test.
-- `a6229ac67a468cae594ce665093d4ed8bf1a6465` merge integration 20811954 (#306). No conflicts. Captured and gated tree `d5d8bf36474ef220a0b0ad1244473bcf89d7d5cf` matches this commit.
+- `a6229ac67a468cae594ce665093d4ed8bf1a6465` merge integration 20811954 (#306). No conflicts.
+- `71b7585a` merge integration 4b7b2769 (#322). No conflicts.
+- `286886e08a82369d6fa09335da62f6b298de6ec1` merge integration b110f3ee (#323–#326). No conflicts.
+- `ceb2365e` update Captured in `builds/docket-wjy/pr.md` for b110f3ee.
+- `309debf49ecdc648060dedce496f563fa2947b31` merge integration 2747bdf2 (#327). No conflicts.
+- `4db8b0be71722052101c35cde096c1e5a0262002` update `Captured:` in `builds/docket-wjy/pr.md` for 2747bdf2.
+- `16558a4c8c89125b6da97d60248924052545d7b9` merge integration 7c5c9450 (#328, #329). No conflicts (`pr.md` untouched).
 
 ## Evidence
 
 The two-sender test initially counted 2 pastes instead of 1. The restart test initially failed at Resend; the offline window test reported `missing 1 result not delivered`. The first integrated gate counted one paste but failed on its saved status. The new `racing_sender_cannot_block_the_winners_final_write` held the checkout lock while t99 competed and t42 acknowledged. Before the fix, `.foreman-write-lock` returned AlreadyExists and the reopened receipt said Sending. After the fix, no second paste occurred and the reopened receipt said Delivered to t42. All four delivery tests passed in 50 consecutive runs and in the full gate. Core tests cover concurrent destinations, reopen, interrupted and ambiguous sends, stale claims and Clear without changing the outcome. Rendered tests exercise count, selection, both actions, the last failure disappearing, keyboard traversal, Sending/Retrying and uncertainty. The isolated fake hc recorded exactly one send to t42 for each resent or replacement step originally asked by t99. The receipt named t42.
 
-`builds/docket-wjy/evidence/manifest.json` in the main checkout pairs seven Request::Shot captures with the design-round today images. Recaptured on the 20811954 merge tree in a fresh directory and replaced only the seven listed after files. All seven were byte-identical to the prior 767f0e9c round. Both today images remain byte-identical to `05fc5026`. Compared decoded RGB against the Grouped mockups: the result areas are unchanged in all seven. The first changed row is at y=391 or below, where integration adds Chat about this to open steps and shifts history in split view. No scratch terminals or desktop windows started.
+`builds/docket-wjy/evidence/manifest.json` in the main checkout pairs seven Request::Shot captures at `16558a4c8c89125b6da97d60248924052545d7b9` with seven distinct `before-*.png` captures at base `7c5c9450d97f17372f8ccf8cbabefc59e30115af` (14 distinct PNGs, no reused before file). Picture paths to push:
+- `~/dev/utils/docket/builds/docket-wjy/evidence/manifest.json`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/before-failed-658.png`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/failed-658.png`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/before-failed-1198.png`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/failed-1198.png`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/before-resent-658.png`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/resent-658.png`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/before-resent-1198.png`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/resent-1198.png`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/before-cleared-1198.png`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/cleared-1198.png`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/before-replacement-658.png`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/replacement-658.png`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/before-replacement-1198.png`
+- `~/dev/utils/docket/builds/docket-wjy/evidence/replacement-1198.png`
+
+No scratch terminals or desktop windows started.
 
 ## Review notes
 
@@ -38,22 +63,22 @@ Native GPUI, no web preview, URL, unit, database, browser walkthrough or video. 
 
 ## Remaining work
 
-Coordinator publication. Verification is pinned to 20811954 plus this branch. Check work_mac only through the approved routine. Old in-memory failures may disappear on install; no safe way to infer failed sends from historical completions alone. No live Mac diagnosis or deployment performed.
+Coordinator publication. Verification is pinned to 7c5c9450 plus this branch (`16558a4c8c89125b6da97d60248924052545d7b9`). Check work_mac only through the approved routine. Old in-memory failures may disappear on install; no safe way to infer failed sends from historical completions alone. No live Mac diagnosis or deployment performed.
 
 ## Final gate
 
-`nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exited 0 (`/tmp/wjy-20811954-gate.log`). Core 104 passed, window 660 passed, no failures. CLI fixture printed missing evidence/recommendation warnings. Main checkout `docket check`: valid, no errors, 3 unrelated warnings. Crate diff `--check` clean. The previously published report has one trailing space, removed in this update.
+`python3 ~/.agents/skills/dispatch/scripts/closeout.py gate docket-wjy --gate 'nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh'` from `~/dev/utils/docket` exited 0 (`check_gate docket-wjy: ok`, `gates fix/docket-wjy-step-results: ok`), recorded in `builds/docket-wjy/gates.json` for base `7c5c9450d97f17372f8ccf8cbabefc59e30115af` and tip `16558a4c8c89125b6da97d60248924052545d7b9`.
 
 ```text
-text guard ok (1109 tests, 0 expectations)
-..........
+text guard ok (1132 tests, 0 expectations)
+............
 ----------------------------------------------------------------------
-Ran 10 tests in 0.340s
+Ran 12 tests in 0.570s
 
 OK
 .............................
 ----------------------------------------------------------------------
-Ran 29 tests in 0.089s
+Ran 29 tests in 0.070s
 
 OK
 ```
