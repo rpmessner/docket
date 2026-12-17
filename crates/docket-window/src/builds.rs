@@ -30,6 +30,13 @@ enum Adjustment {
 struct Disabled;
 
 impl Adjustment {
+    fn context(self) -> &'static str {
+        match self {
+            Self::Decrease => "LimitDecrease",
+            Self::Increase => "LimitIncrease",
+            Self::Clear => "LimitClear",
+        }
+    }
     fn label(self) -> &'static str {
         match self {
             Self::Decrease => "Decrease",
@@ -297,6 +304,7 @@ impl Shell {
             .px(px(7.))
             .min_w(px(32.))
             .map(crate::hit!(format!("{scope}-{title}")))
+            .key_context(change.context())
             .aria_label(name.clone())
             .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(name.clone(), t)).into());
             group = group.child(if enabled {

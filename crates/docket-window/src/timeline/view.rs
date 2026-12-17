@@ -84,7 +84,6 @@ impl Shell {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .on_key_down(cx.listener(super::triage::tab))
             .child(calendar.header(open.len(), false, t, cx))
             .child(
                 div()

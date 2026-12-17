@@ -597,6 +597,7 @@ impl Shell {
             .capture_key_down(Self::window_key)
             .when(!adding, |root| {
                 root.capture_key_down(cx.listener(Self::machine_key))
+                    .on_key_down(kit::tab_key)
             })
             .size_full()
             .bg(rgb(t.background))

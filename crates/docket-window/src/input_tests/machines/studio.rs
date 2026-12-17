@@ -141,6 +141,91 @@ fn fixture(s: &mut Session, page: &str) {
     });
 }
 
+fn matches_focus(s: &mut Session, key: &str) -> bool {
+    s.app
+        .update_window(s.handle.into(), |_, w, _| {
+            w.context_stack().iter().any(|c| c.contains(key))
+        })
+        .unwrap()
+}
+pub(in crate::input_tests) fn row_reflow(width: f32) {
+    for (page, row, next, order) in [
+        (
+            "go",
+            "ledger row docket-dnc.37.17",
+            "ledger row docket-dnc.37.18",
+            &["ProposalTitle", "ProposalToggle", "NewApprove"][..],
+        ),
+        (
+            "limits",
+            "Global-+",
+            "Repo (docket)-+",
+            &[
+                "LimitDecrease",
+                "LimitIncrease",
+                "LimitClear",
+                "LimitDecrease",
+                "LimitIncrease",
+                "LimitClear",
+            ][..],
+        ),
+        (
+            "triage",
+            "docket-dnc.42.21",
+            "docket-dnc.37",
+            &[
+                "Tooltip Still wanted",
+                "Tooltip Move to Backlog",
+                "Tooltip Close as stale",
+                "Tooltip Copy number",
+            ][..],
+        ),
+    ] {
+        let mut s = Session::sized(width, 1150.);
+        fixture(&mut s, page);
+        s.draw();
+        if page == "limits" {
+            s.hit("build indicator");
+        }
+        let measure = |s: &mut Session| [s.bounds(row), s.bounds(next)];
+        let rest = measure(&mut s);
+        for position in [
+            s.bounds(row).center(),
+            gpui::point(gpui::px(1.), gpui::px(1.)),
+        ] {
+            s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position,
+                ..Default::default()
+            }));
+            s.draw();
+            assert_eq!(rest, measure(&mut s), "{page} hover {width}");
+        }
+        let focused = |s: &mut Session, key: &str| {
+            if page == "triage" {
+                s.visible(key)
+            } else {
+                matches_focus(s, key)
+            }
+        };
+        for (index, key) in order.iter().enumerate() {
+            if index == 0 {
+                for _ in 0..60 {
+                    s.list_key("tab");
+                    s.draw();
+                    if focused(&mut s, key) {
+                        break;
+                    }
+                }
+            } else {
+                s.list_key("tab");
+                s.draw();
+            }
+            assert!(focused(&mut s, key), "{page} Tab {key} {width}");
+            assert_eq!(rest, measure(&mut s), "{page} focus {width}");
+        }
+    }
+}
+
 #[test]
 fn studio_views() {
     for (page, width, height, target) in [

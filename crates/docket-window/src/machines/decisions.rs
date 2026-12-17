@@ -38,6 +38,8 @@ pub(super) enum Reviewed {
         store: String,
         #[serde(skip)]
         here: bool,
+        #[serde(skip)]
+        was_approved: bool,
     },
     Pull {
         pull_version: String,
@@ -185,7 +187,13 @@ impl Decision {
         let unique = matches.next().is_none();
         self.resolve(
             if unique { reply } else { None },
-            comparison.map(|same| if same { Event::Absent } else { Event::Missing }),
+            comparison.map(|same| {
+                if same && !matches!(self.reviewed, Reviewed::Work { .. }) {
+                    Event::Absent
+                } else {
+                    Event::Missing
+                }
+            }),
         )
     }
     fn respond(&mut self, response: Response) -> Option<Effect> {
@@ -270,7 +278,13 @@ impl Session {
             return Some(false);
         };
         if let Some(id) = key.id.strip_prefix("work:") {
-            if p.sections.go.error.is_some() {
+            if p.sections.go.error.is_some()
+                || (self.prefs.page.tickets.active().is_some()
+                    && p.sections
+                        .tickets
+                        .as_ref()
+                        .is_none_or(|section| section.error.is_some() || section.rows.is_none()))
+            {
                 return None;
             }
             let work = p.sections.approvals.as_ref()?;

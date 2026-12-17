@@ -307,6 +307,22 @@ impl Machines {
                 work_version: version.clone(),
                 store: s.data.as_ref()?.store.clone(),
                 here: true,
+                was_approved: self.far_row(id).is_some_and(|w| w.approved_by.is_some())
+                    || s.data
+                        .as_ref()?
+                        .projects
+                        .iter()
+                        .find(|p| Some(&p.key) == s.prefs.page.project.as_ref())
+                        .and_then(|p| {
+                            p.sections
+                                .tickets
+                                .as_ref()?
+                                .rows
+                                .as_ref()?
+                                .iter()
+                                .find(|t| t.id == id)
+                        })
+                        .is_some_and(|t| t.approved_by.is_some()),
             },
             enabled,
         })
@@ -339,7 +355,26 @@ impl Machines {
                         ),
                         true,
                     ),
-                    ("mark_go", _) => (format!("Approved {}", req.target), true),
+                    ("mark_go", _) => (
+                        format!("Approved {}", req.target),
+                        matches!(
+                            d.reviewed,
+                            Reviewed::Work {
+                                was_approved: false,
+                                ..
+                            }
+                        ),
+                    ),
+                    ("park_ticket", _) => (
+                        "Moved to Backlog".into(),
+                        matches!(
+                            d.reviewed,
+                            Reviewed::Work {
+                                was_approved: false,
+                                ..
+                            }
+                        ),
+                    ),
                     ("close_stale", _) => ("Closed as stale".into(), true),
                     ("still_wanted", _) => ("Still wanted".into(), true),
                     ("bring_back", _) => ("Saved".into(), true),
@@ -380,7 +415,7 @@ impl Machines {
             (State::Draft, _) => return None,
             _ => format!("Sent, not confirmed · {name}"),
         };
-        let mut row = div()
+        let row = div()
             .flex()
             .items_center()
             .justify_between()
@@ -389,17 +424,6 @@ impl Machines {
             .bg(rgb(t.surface))
             .map(crate::hit!(message.clone()))
             .child(message);
-        if d.phase == State::Retryable && s.fresh(&d.target, d.reviewed.version()) {
-            let key = d.target.clone();
-            let reviewed = d.reviewed.clone();
-            row = row.child(
-                kit::secondary(t, "retry-work", "Send again".into(), kit::State::Rest).on_click(
-                    cx.listener(move |shell, _, _, cx| {
-                        shell.far_click(&key, &reviewed, Click::Retry, cx);
-                    }),
-                ),
-            );
-        }
         Some(row)
     }
 }

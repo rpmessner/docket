@@ -1,6 +1,6 @@
 use super::Session;
 
-mod studio;
+pub(super) mod studio;
 fn type_machine(s: &mut Session, address: bool, text: &str) {
     use gpui::EntityInputHandler;
     let editor = s
