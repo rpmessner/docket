@@ -41,10 +41,32 @@ pub(super) mod scope {
 pub enum Presence {
     Missing,
     Offline,
-    Live { address: String },
-    Ended { ended: Ended },
+    Live {
+        address: String,
+    },
+    Ended {
+        ended: Ended,
+    },
     Choose,
-    Trouble { reason: String },
+    Trouble {
+        reason: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        incomplete: bool,
+    },
+}
+impl Presence {
+    /// A client lookup failure says nothing about a previously reviewed session.
+    #[must_use]
+    pub fn incomplete(&self) -> bool {
+        matches!(
+            self,
+            Self::Offline
+                | Self::Trouble {
+                    incomplete: true,
+                    ..
+                }
+        )
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Coordinator {
@@ -113,11 +135,15 @@ impl Coordinator {
             c.presence = match config.global(snapshot) {
                 Global::Global { address } => Presence::Live { address },
                 Global::GlobalConfig { address } => Presence::Trouble {
+                    incomplete: false,
                     reason: format!("Label {address} role=global-coordinator before focusing."),
                 },
                 Global::Missing => Presence::Missing,
                 Global::Offline => Presence::Offline,
-                Global::Conflict { fix } => Presence::Trouble { reason: fix },
+                Global::Conflict { fix } => Presence::Trouble {
+                    reason: fix,
+                    incomplete: false,
+                },
                 Global::Ended { ended } => Presence::Ended { ended },
             };
         } else {
@@ -144,6 +170,7 @@ impl Coordinator {
         }
         if let Some(reason) = herdr::missing_client(snapshot) {
             c.presence = Presence::Trouble {
+                incomplete: true,
                 reason: reason.into(),
             };
         }
@@ -186,9 +213,13 @@ impl Coordinator {
                 Presence::Live { address }
             }
             Route::Repo { address } => Presence::Trouble {
+                incomplete: false,
                 reason: format!("Label {address} role=coordinator before focusing."),
             },
-            Route::Conflict { fix } => Presence::Trouble { reason: fix },
+            Route::Conflict { fix } => Presence::Trouble {
+                reason: fix,
+                incomplete: false,
+            },
             _ if state == link::State::Choose => Presence::Choose,
             _ if state.can_resume()
                 && let Some(ended) = link.ended =>

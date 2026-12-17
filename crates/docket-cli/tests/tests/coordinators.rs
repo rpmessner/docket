@@ -61,6 +61,11 @@ fn non_login_coordinator_reads_find_user_install_or_explain_its_absence() {
         &read(root, &[]).coordinator(&key).unwrap().presence,
         Presence::Live { address } if address == "t8"
     ));
+    File::create(root.join("offline")).unwrap();
+    assert_eq!(
+        read(root, &[]).coordinator(&key).unwrap().presence,
+        Presence::Offline
+    );
     fs::remove_file(bin.join("hc")).unwrap();
     let missing = report();
     for name in ["global", &key] {
@@ -76,9 +81,11 @@ fn non_login_coordinator_reads_find_user_install_or_explain_its_absence() {
     }
     let data = read(root, &[]);
     for project in ["", &key] {
+        let presence = &data.coordinator(project).unwrap().presence;
+        assert!(presence.incomplete());
         assert!(matches!(
-            &data.coordinator(project).unwrap().presence,
-            Presence::Trouble { reason } if reason.contains("Herdr's hc not found at ~/.local/bin/hc")
+            presence,
+            Presence::Trouble { reason, .. } if reason.contains("Herdr's hc not found at ~/.local/bin/hc")
         ));
     }
 }

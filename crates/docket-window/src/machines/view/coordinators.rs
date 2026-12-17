@@ -92,7 +92,7 @@ fn summary(c: &Coordinator, role: &str, name: &str, project: &str) -> String {
             "{role} ended · {} ago",
             crate::connection::age(Some(ended.when))
         ),
-        Presence::Trouble { reason } => format!("{role}: {reason}"),
+        Presence::Trouble { reason, .. } => format!("{role}: {reason}"),
         Presence::Choose => "Choose a coordinator on the Work approvals tab".into(),
     };
     if c.covered.is_some() {
