@@ -28,7 +28,7 @@ Visual change: docket-wjy/replacement-1198: a result delivered to the current co
 
 ## Evidence
 
-Captured: 208119542c109f26312bb54967a7b2cca3d544a8 a6229ac67a468cae594ce665093d4ed8bf1a6465
+Captured: b110f3eed3c292a56a6ce29b6a77c314c7b2a600 286886e08a82369d6fa09335da62f6b298de6ec1
 
 - Captures are made-up data; before is today's pile-up. Afters match the picked pictures with zero differing pixels.
 - **Before:** two senders pasted the same result twice; after a restart Resend failed; the offline window lost the group. **After:** one paste across two senders, a restart and another window's Clear; core and window tests cover concurrent destinations, interrupted and uncertain sends.
