@@ -132,6 +132,15 @@ impl Shell {
         self.go.reader_feedback = Some(id);
     }
 
+    #[cfg(test)]
+    pub(crate) fn fixture_error(&mut self, id: &str) {
+        self.go.reader_feedback = Some(id.into());
+        self.go.error = Some(
+            "Approval not saved. The ticket changed on disk. Check the ticket and try again."
+                .into(),
+        );
+    }
+
     pub(crate) fn reader_approval(
         &self,
         repo: &Repository,
@@ -295,6 +304,12 @@ impl Shell {
     }
     fn approval_panel(&self, panel: Panel<'_>, t: Theme, cx: &Context<Self>) -> Div {
         let trigger = Self::approval_trigger(&panel, t, cx);
+        let (chat, error) = if panel.far.is_some() {
+            self.machines.reader_chat(panel.id, t, cx)
+        } else {
+            self.reader_chat(panel.id, t, cx)
+        }
+        .map_or((None, None), |(button, error)| (Some(button), error));
         let Panel {
             id,
             items,
@@ -346,12 +361,14 @@ impl Shell {
                                 )
                             }),
                     )
+                    .children(chat)
                     .child(if items.contains(&Choice::Move) {
                         Self::reader_actions(id, trigger, lock.is_some(), far, t, cx)
                     } else {
                         trigger
                     }),
             )
+            .children(error)
     }
 
     fn reader_actions(

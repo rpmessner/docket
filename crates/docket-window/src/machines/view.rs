@@ -1143,6 +1143,7 @@ impl Machines {
             t,
             cx,
             inputs,
+            self.far_chat(&key.project, q.question.header.ticket.as_deref(), t, cx),
             move |shell, response, cx| shell.far_click(&key, &reviewed, Click::Reply(response), cx),
         ))
     }

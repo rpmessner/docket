@@ -141,6 +141,7 @@ impl Machines {
             };
             card = card.child(line(format!("Sent back · {delivery}")));
         }
+        card = card.children(self.far_chat(&project.key, d.issue_ticket.as_deref(), t, cx));
         let Some(version) = &d.fix_version else {
             return card;
         };

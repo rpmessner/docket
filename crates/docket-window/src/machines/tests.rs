@@ -217,6 +217,7 @@ impl Machines {
             launch_enabled: true,
             presence,
             chat: None,
+            issue_chats: Some(std::collections::BTreeMap::new()),
             covered: None,
             warning: None,
             candidates,

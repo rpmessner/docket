@@ -803,6 +803,10 @@ impl Shell {
                     .child("Send back asks the coordinator for the missing evidence."),
             );
         }
-        block.child(self.pull_actions(repo, p, state, row, t, cx))
+        let chat = repo
+            .readable()
+            .and_then(|r| p.ticket_hint(r))
+            .and_then(|id| self.local_chat(id, t, cx));
+        block.child(self.pull_actions(repo, p, state, row.children(chat), t, cx))
     }
 }
