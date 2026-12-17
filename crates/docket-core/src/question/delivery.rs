@@ -25,15 +25,16 @@ fn failure(error: &io::Error) -> String {
 }
 
 fn get(address: &str) -> Result<Terminal, String> {
+    // macOS runs both the passive server status probe and get under this deadline.
+    get_within(address, Duration::from_secs(5))
+}
+
+fn get_within(address: &str, budget: Duration) -> Result<Terminal, String> {
     if address.is_empty() || address.starts_with('-') {
         return Err("invalid terminal address".into());
     }
-    // macOS runs both the passive server status probe and get under this deadline.
-    let terminal: Terminal = query(
-        &["get", address, "--json"],
-        deadline(Duration::from_secs(5))?,
-    )
-    .map_err(|e| failure(&e))?;
+    let terminal: Terminal =
+        query(&["get", address, "--json"], deadline(budget)?).map_err(|e| failure(&e))?;
     if terminal.address.as_deref() != Some(address) || !terminal.live() {
         return Err("asking terminal no longer live".into());
     }
@@ -45,7 +46,7 @@ pub fn asker() -> Option<Asker> {
     let Ok(address) = env::var("HC_TERMINAL_ID") else {
         return None;
     };
-    let name = get(&address).map_or(None, |t| t.name);
+    let name = get_within(&address, Duration::from_millis(500)).map_or(None, |t| t.name);
     Some(Asker { name, address })
 }
 
