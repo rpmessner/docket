@@ -175,6 +175,7 @@ impl<'a> View<'a> {
                 .id("far-ticket-results")
                 .track_scroll(&self.s.scroll)
                 .overflow_scroll()
+                .on_scroll(docket_platform::keep_horizontal_scroll)
         };
         let Some(sel) = selected else {
             return page.child(list());

@@ -204,7 +204,8 @@ impl Shell {
             )))
             .min_w_0()
             .max_w(px(240.))
-            .overflow_x_scroll();
+            .overflow_x_scroll()
+            .on_scroll(docket_platform::keep_horizontal_scroll);
         for (i, (name, online, session)) in routes.into_iter().enumerate() {
             let active = selected.as_ref() == Some(&name);
             #[cfg(test)]
@@ -277,6 +278,42 @@ impl Shell {
         }
         cx.notify();
     }
+    pub(crate) fn history_swipe(
+        &mut self,
+        event: &gpui::ScrollEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.touch_phase != gpui::TouchPhase::Started {
+            return;
+        }
+        let session = self.machines.current().cloned();
+        let shell = cx.weak_entity();
+        let app = cx.to_async();
+        let travel = move |direction| {
+            // AppKit can complete during dispatch or after switching machines.
+            let session = session.clone();
+            let shell = shell.clone();
+            app.spawn(async move |cx| {
+                drop(shell.update(cx, |s, cx| {
+                    if let Some(key) = session {
+                        if s.machines.current() == Some(&key) {
+                            s.history_move(direction == gpui::NavigationDirection::Back, cx);
+                        }
+                    } else if s.machines.selected.is_none() {
+                        s.travel(direction, cx);
+                    }
+                }));
+            })
+            .detach();
+        };
+        #[cfg(test)]
+        if let Some(page) = cx.try_global::<crate::input_tests::Page>() {
+            return travel(page.0);
+        }
+        docket_platform::track_history_swipe(event, travel);
+    }
+
     fn history_move(&mut self, back: bool, cx: &mut Context<Self>) {
         if let Some(s) = self.machines.session_mut()
             && s.prefs.go(back)
