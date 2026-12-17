@@ -13,6 +13,21 @@ use std::{
 };
 
 pub(super) type Ledger = BTreeMap<PathBuf, Receipts>;
+
+#[derive(Clone)]
+pub(super) struct PullSubject {
+    pub ticket: Option<String>,
+    // Only an approval and merge both observed without scopes use the old holder rule.
+    pub legacy_merge: bool,
+}
+impl PullSubject {
+    pub(super) fn new(ticket: Option<String>) -> Self {
+        Self {
+            ticket,
+            legacy_merge: false,
+        }
+    }
+}
 #[derive(Clone, Default)]
 pub(super) struct Receipts {
     known: std::collections::BTreeSet<String>,
@@ -421,10 +436,10 @@ impl Shell {
         root: &Path,
         address: Option<&str>,
         notice: Wake,
-        ticket: Option<String>,
+        subject: PullSubject,
         cx: &Context<Self>,
     ) {
-        Self::dispatch(root, address, notice, ticket, Arc::new(()), &[], cx);
+        Self::dispatch(root, address, notice, Some(subject), Arc::new(()), &[], cx);
     }
 
     fn attempt_wake(
@@ -461,8 +476,9 @@ impl Shell {
         checkout: &Path,
         notice: &Wake,
         address: Option<&str>,
-        ticket: Option<&str>,
+        subject: Option<&PullSubject>,
     ) -> Option<Result<(), DeliveryError>> {
+        let ticket = subject.and_then(|s| s.ticket.as_deref());
         let snapshot = docket_core::herdr::snapshot();
         let routes = config.notices(checkout, &snapshot);
         let live = match notice {
@@ -499,7 +515,17 @@ impl Shell {
                 }
                 first
             }
-            Wake::Merged(..) | Wake::Closed(..) | Wake::Advisory { .. } if ticket.is_none() => {
+            Wake::Merged(..) if !routes.scoped() => {
+                if !subject?.legacy_merge {
+                    return None;
+                }
+                return Self::attempt_wake(
+                    notice,
+                    address,
+                    &config.resolve_pull(checkout, &snapshot),
+                );
+            }
+            Wake::Closed(..) | Wake::Advisory { .. } if ticket.is_none() => {
                 return Self::attempt_wake(
                     notice,
                     address,
@@ -526,7 +552,7 @@ impl Shell {
         root: &Path,
         address: Option<&str>,
         notice: Wake,
-        ticket: Option<String>,
+        subject: Option<PullSubject>,
         token: Arc<()>,
         delays: &'static [u64],
         cx: &Context<Self>,
@@ -554,7 +580,7 @@ impl Shell {
                         &checkout,
                         &notice,
                         address.as_deref(),
-                        ticket.as_deref(),
+                        subject.as_ref(),
                     )?;
                     Some((notice, address, result))
                 })

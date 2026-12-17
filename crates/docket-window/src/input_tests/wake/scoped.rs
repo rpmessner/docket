@@ -284,6 +284,37 @@ esac"#,
 }
 
 #[test]
+fn coordinator_started_after_approval_gets_merge() {
+    if !isolated("scoped::coordinator_started_after_approval_gets_merge") {
+        return;
+    }
+    let mut s = pull(SAMPLE);
+    let marker = env::temp_dir().join("scoped");
+    fs::rename(&marker, env::temp_dir().join("root")).unwrap();
+    s.hit("Approve");
+    s.draw();
+    assert!(
+        messages().contains("t42 [docket pull] Approved."),
+        "{}",
+        messages()
+    );
+    fs::rename(env::temp_dir().join("root"), marker).unwrap();
+    stub(
+        s.dir.path(),
+        r#"case "$2" in
+list) echo '[]' ;;
+view) echo '{"state":"MERGED"}' ;;
+esac"#,
+    );
+    s.wait(120_000);
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+    let sent = messages();
+    assert!(sent.contains("t41 [docket] alpha #7 is merged."), "{sent}");
+    assert_eq!(sent.lines().count(), 2);
+}
+
+#[test]
 fn merged_after_exit_does_not_wake_merger() {
     if !isolated("scoped::merged_after_exit_does_not_wake_merger") {
         return;

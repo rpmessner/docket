@@ -4,7 +4,7 @@ use gpui::{AppContext, Context};
 use std::path::Path;
 
 pub(super) enum Notice {
-    Approval(bool),
+    Approval(bool, (String, String)),
     Fix {
         record: Box<Record>,
         attempt: Attempt,
@@ -14,7 +14,7 @@ pub(super) enum Notice {
 impl Notice {
     pub(super) fn watched(&self) -> bool {
         match self {
-            Self::Approval(watched) | Self::Fix { watched, .. } => *watched,
+            Self::Approval(watched, _) | Self::Fix { watched, .. } => *watched,
         }
     }
     pub(super) fn send(
@@ -23,7 +23,7 @@ impl Notice {
         url: &str,
     ) -> Result<(), String> {
         match self {
-            Self::Approval(_) => delivery::watched_pull(address, url),
+            Self::Approval(..) => delivery::watched_pull(address, url),
             Self::Fix { record, .. } => delivery::sent_back(address, record),
         }
     }

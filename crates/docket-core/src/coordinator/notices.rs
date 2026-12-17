@@ -56,9 +56,13 @@ impl Config {
             routes.holders = repo
                 .observed_holds(&[])
                 .into_iter()
+                .filter(|(_, h)| routes.owner(&h.by).is_some())
                 .map(|(id, h)| (id, h.by))
                 .collect();
             for (id, build) in live.ticket_terminals() {
+                if repo.get(&id).is_none() || routes.holders.contains_key(&id) {
+                    continue;
+                }
                 let Some(t) = live.terminals.get(&build.terminal) else {
                     continue;
                 };
@@ -111,21 +115,18 @@ impl Notices {
         &self.repo
     }
 
+    fn owner(&self, address: &str) -> Option<&Route> {
+        std::iter::once(&self.repo)
+            .chain(self.scopes.values())
+            .find(|route| route.own_address() == Some(address))
+    }
+
     /// New work follows current ancestry. Existing work first checks its live owner.
     #[must_use]
     pub fn ticket(&self, id: Option<&str>) -> &Route {
         let Some(id) = id else { return &self.repo };
-        if let Some(owner) = self.holders.get(id) {
-            if self.repo.own_address() == Some(owner) {
-                return &self.repo;
-            }
-            if let Some(route) = self
-                .scopes
-                .values()
-                .find(|r| r.own_address() == Some(owner))
-            {
-                return route;
-            }
+        if let Some(route) = self.holders.get(id).and_then(|owner| self.owner(owner)) {
+            return route;
         }
         self.tickets
             .as_ref()
