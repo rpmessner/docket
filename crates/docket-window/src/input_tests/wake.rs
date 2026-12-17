@@ -2641,7 +2641,8 @@ fn coordinator_failures() {
     stub(
         &bin,
         r#"echo "$*" >> "$TMPDIR/calls"
-if test "$1" = --pair; then shift; elif test -f "$TMPDIR/chat-failed"; then echo 'alpha: focused t42'; exit 0; fi
+if test "$1" = --pair; then shift; elif test -f "$TMPDIR/chat-failed" || test -f "$TMPDIR/incomplete"; then echo 'alpha: focused t42'; exit 0; fi
+if test -f "$TMPDIR/incomplete"; then echo 'alpha: already running at t42'; exit 0; fi
 test "$2" = --expect || exit 1
 if test -f "$TMPDIR/chat-failed"; then echo 'cannot start chat' >&2; exit 1; fi
 if test -f "$TMPDIR/old"; then
@@ -2667,6 +2668,10 @@ exit 1"#,
     s.hit("Focus");
     s.bounds("cannot start chat");
     fs::remove_file(bin.join("chat-failed")).unwrap();
+    fs::File::create_new(bin.join("incomplete")).unwrap();
+    s.hit("Focus");
+    s.bounds("This launcher cannot focus: update coordinator-start");
+    fs::remove_file(bin.join("incomplete")).unwrap();
     s.hit("Focus");
     s.bounds("Terminal t42 is gone.");
     s.bounds("Start coordinator");
@@ -2681,9 +2686,11 @@ exit 1"#,
     assert_eq!(
         fs::read_to_string(bin.join("calls")).expect("calls"),
         format!(
-            "--pair --focus --expect t42 {0}\n--focus --expect t42 {0}\n--pair --focus --expect t42 {0}\n--focus --expect t42 {0}\n--pair --focus --expect t42 {0}\n",
+            "--pair --focus --expect t42 {0}\n--focus --expect t42 {0}\n",
             root.display()
         )
+        .repeat(3)
+            + &format!("--pair --focus --expect t42 {}\n", root.display())
     );
 }
 

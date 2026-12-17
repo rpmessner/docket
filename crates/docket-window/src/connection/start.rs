@@ -237,24 +237,27 @@ fn launch(
         );
     }
     let fresh = confirmed.effects.contains(&Effect::LaunchFresh);
+    // A partial launch may have left a usable coordinator. Never start a
+    // second one or follow a replacement for the one the owner selected.
+    let fallback = |reason: String| {
+        let observed = read();
+        if let Some(link) = &observed
+            && link.main == before.main
+            && let Some(address) = link.route.own_address()
+            && expected.is_none_or(|target| target == address)
+            && let Err(error) = invoke(command, Some(root), Some(address), false)
+            && error != reason
+        {
+            return (read(), Err(format!("{reason} · {error}")));
+        }
+        (observed, Err(reason))
+    };
     let reply = match run_launcher(command, Some(root), expected, fresh, true) {
         Ok(reply) => reply,
-        Err(reason) => {
-            let observed = read();
-            if let Some(link) = &observed
-                && link.main == before.main
-                && let Some(address) = link.route.own_address()
-                && expected.is_none_or(|target| target == address)
-                && let Err(error) = invoke(command, Some(root), Some(address), false)
-                && error != reason
-            {
-                return (read(), Err(format!("{reason} · {error}")));
-            }
-            return (observed, Err(reason));
-        }
+        Err(reason) => return fallback(reason),
     };
     let Some((address, chat)) = pair_reply(&reply) else {
-        return (read(), Err(UPDATE.into()));
+        return fallback(UPDATE.into());
     };
     if expected.is_some_and(|target| target != address) {
         return (read(), Err("Coordinator changed. Check Herdr.".into()));
@@ -278,6 +281,9 @@ fn launch(
             return (Some(link), Err(format!("Terminal {address} is gone.")));
         }
         if started.elapsed() >= APPEARANCE_TIMEOUT {
+            if link.route.own_address() == Some(address) && link.chat.as_deref() != Some(chat) {
+                return fallback(format!("Terminal {chat} is gone."));
+            }
             return (
                 Some(link),
                 Err(format!(
