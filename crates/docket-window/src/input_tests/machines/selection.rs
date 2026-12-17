@@ -1,5 +1,5 @@
 use super::{Session, example_step, studio};
-use std::{fs, path::PathBuf};
+use std::{fs, io::Write, path::PathBuf};
 
 const BODY: &str = "Restore the reading position when switching projects.";
 const NOTE: &str = "- 2026-12-16 Jo: Verified with two projects.";
@@ -20,7 +20,9 @@ fn tickets(far: bool) -> Session {
     let path = root.join("tickets/test-1.1.md");
     let ticket = fs::read_to_string(&path).unwrap();
     let (header, _) = ticket.split_once("Hello.").unwrap();
-    fs::write(path, format!("{header}{BODY}\n\n## Notes\n\n{NOTE}\n")).unwrap();
+    let mut file = tempfile::NamedTempFile::new_in(&root).unwrap();
+    writeln!(file, "{header}{BODY}\n\n## Notes\n\n{NOTE}").unwrap();
+    file.persist(path).unwrap();
     let repo = docket_core::Repository::load(&root).unwrap();
     if far {
         shell.machines.selected = Some("work_mac".into());
@@ -109,7 +111,7 @@ fn pull_request() {
 fn step() {
     let mut s = decisions();
     s.shell.update(&mut s.app, |shell, _| {
-        shell.machines.step_fixture(Some(&example_step()), None)
+        shell.machines.step_fixture(Some(&example_step()), None);
     });
     s.draw();
     s.hit("Your steps");

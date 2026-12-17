@@ -410,7 +410,12 @@ impl Machines {
             Pane::Questions | Pane::Pulls | Pane::Go | Pane::Steps => {
                 Some(&session.decision_scroll)
             }
-            _ => None,
+            Pane::Title
+            | Pane::Answers
+            | Pane::Status
+            | Pane::Notices
+            | Pane::PullCard
+            | Pane::Preview => None,
         }
     }
     fn session_mut(&mut self) -> Option<&mut Session> {

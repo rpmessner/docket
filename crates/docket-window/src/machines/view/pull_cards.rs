@@ -159,7 +159,11 @@ impl Machines {
                 Delivery::Unknown => "Notice delivery unknown",
                 Delivery::Sent(_) => "Coordinator notified",
             };
-            card = card.child(line(format!("Sent back · {delivery}")));
+            card = card.child(super::text_line(
+                super::Pane::Pulls,
+                cx,
+                format!("Sent back · {delivery}"),
+            ));
         }
         let Some(version) = &d.fix_version else {
             return card;
@@ -173,7 +177,7 @@ impl Machines {
         if let Some(decision) = self.answers.find(&key)
             && (decision.pending() || decision.reviewed.version() == version)
         {
-            card = card.child(line(status(decision)));
+            card = card.child(super::text_line(super::Pane::Pulls, cx, status(decision)));
             retry = decision.phase == Phase::Retryable && decision.reviewed.version() == version;
             if (decision.pending() && !retry) || decision.phase == Phase::Confirmed {
                 return card;

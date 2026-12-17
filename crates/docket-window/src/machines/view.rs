@@ -1096,6 +1096,12 @@ fn feedback(mut card: Div, d: &Decision, t: Theme, cx: &Context<Shell>, editable
         Phase::Draft => t.muted,
         Phase::Changed | Phase::Retryable | Phase::Unknown => t.needs_you,
     };
+    let pane = if d.target.step {
+        Pane::Steps
+    } else {
+        Pane::Questions
+    };
+    let line = |text| text_line(pane, cx, text);
     card = card.child(line(status(d)).text_color(rgb(color)));
     if !editable && !d.text.is_empty() {
         let text = d.text.clone();
@@ -1393,15 +1399,16 @@ fn read_only_work(
                 Pane::Go,
                 cx,
             )
-            .child(format!("P{} · {}", work.priority, work.progress));
+            .child(Pane::Go.plain(cx, format!("P{} · {}", work.priority, work.progress)));
             if let Some(id) = &work.approved_by {
-                item = item.child(format!("Approved via {id}"));
+                item = item.child(Pane::Go.plain(cx, format!("Approved via {id}")));
             }
             if let Some(reason) = &work.hold {
-                item = item.child(format!("Held: {reason}"));
+                item = item.child(Pane::Go.plain(cx, format!("Held: {reason}")));
             }
             if !work.blocked_by.is_empty() {
-                item = item.child(format!("Blockers: {}", work.blocked_by.join(", ")));
+                item = item
+                    .child(Pane::Go.plain(cx, format!("Blockers: {}", work.blocked_by.join(", "))));
             }
             list = list.child(item);
         }
