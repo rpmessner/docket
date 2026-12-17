@@ -66,7 +66,7 @@ pub(crate) trait Item {
     const BOARD: bool = false;
     fn id(&self) -> &str;
     fn group(&self) -> EpicGroup;
-    fn content(&self, t: Theme) -> Div;
+    fn content(&self, t: Theme, badge: Option<Div>) -> Div;
 }
 
 // Pick in map order without changing the order of the arrow buttons.
@@ -320,7 +320,7 @@ impl Overview {
         width: u32,
         t: Theme,
         cx: &Context<Shell>,
-        links: impl Fn(&I) -> Option<Div>,
+        extras: impl Fn(&I) -> (Option<Div>, Option<Div>),
     ) -> Div {
         let columns = columns(width, I::BOARD);
         let mut list = div()
@@ -357,9 +357,10 @@ impl Overview {
                     .gap_2()
                     .flex_none();
                 for d in chunk {
+                    let (badge, links) = extras(d);
                     line = line.child(
-                        self.tile(*d, source, d.content(t), I::BOARD, t, cx)
-                            .when_some(links(d), |tile, needs| tile.gap_1().child(needs)),
+                        self.tile(*d, source, d.content(t, badge), I::BOARD, t, cx)
+                            .when_some(links, |tile, needs| tile.gap_1().child(needs)),
                     );
                 }
                 list = list.child(line);

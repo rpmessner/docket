@@ -9,13 +9,12 @@ use std::{
 };
 
 impl Questions {
-    fn origin(&self) -> Result<forge::Repo, RepositoryError> {
-        let mut git = Repository::checkout_git(&self.root);
+    pub(crate) fn origin(root: &std::path::Path) -> Result<forge::Repo, RepositoryError> {
+        let mut git = Repository::checkout_git(root);
         git.args(["remote", "get-url", "--all", "origin"]);
-        let output =
-            docket_platform::checkout::run(&self.root, None, Duration::from_secs(3), 65536, git)
-                .map_err(|e| io(&self.root, e))?;
-        let bad = || invalid(&self.root, "design requires one GitHub origin");
+        let output = docket_platform::checkout::run(root, None, Duration::from_secs(3), 65536, git)
+            .map_err(|e| io(root, e))?;
+        let bad = || invalid(root, "design requires one GitHub origin");
         let urls = std::str::from_utf8(&output.stdout).map_err(|_err| bad())?;
         if !output.status.success() || urls.lines().count() != 1 {
             return Err(bad());
@@ -33,7 +32,7 @@ impl Questions {
             let h = &q.header;
             let home = match &origin {
                 Some(home) => home,
-                None => origin.insert(self.origin()?),
+                None => origin.insert(Self::origin(&self.root)?),
             };
             if !h
                 .design_options

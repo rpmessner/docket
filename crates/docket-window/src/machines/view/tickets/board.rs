@@ -190,7 +190,7 @@ impl View<'_> {
                 self.shell.ticket_width(),
                 t,
                 cx,
-                |_| None,
+                |_| (None, None),
             )));
         }
         let mut list = div()
@@ -205,7 +205,7 @@ impl View<'_> {
             let section = if many(&items) {
                 map.group_rows(
                     &items,
-                    |item| item.content(t),
+                    |item| item.content(t, None),
                     TileSource::Far(&p.key),
                     None,
                     t,

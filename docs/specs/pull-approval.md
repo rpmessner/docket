@@ -13,11 +13,15 @@ matching origin (canonical checkout path; repos wins over watch on overlap).
 Refuse watch-only until both guards pass identical exact-version tests.
 
 Require exit 0 and stdout containing exactly one JSON object with exactly these
-five top-level keys (order immaterial, no duplicates). This is the only allow:
+six top-level keys (order immaterial, no duplicates). This is the only allow:
 
 ```json
-{"version":1,"pull":"https://github.com/demo/alpha/pull/7","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","approved":true,"reason":"owner_approved"}
+{"version":1,"pull":"https://github.com/demo/alpha/pull/7","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","approved":true,"approved_at":"2026-12-14T15:00:03Z","reason":"owner_approved"}
 ```
+
+`approved_at` is the owner's approval time for the live open head in RFC 3339 UTC.
+It is `null` whenever `approved` is false, even if an older head has a receipt.
+The timestamp is metadata, not an independent grant of approval.
 
 Require integer 1, exact target URL, 40 lowercase hex characters equal to the
 single literal `--match-head-commit` argument, boolean true and the exact reason.

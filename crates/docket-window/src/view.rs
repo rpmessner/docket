@@ -371,7 +371,7 @@ impl Shell {
             .map(crate::hit!("footer panel"))
     }
     fn footer(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        let footer = self.footer_panel(t);
+        let mut footer = self.footer_panel(t);
         if !self.all_projects()
             && let Some(root) = self.checkout_root().filter(|r| self.parked(r))
         {
@@ -388,13 +388,19 @@ impl Shell {
                 false,
             ));
         }
+        let initiative = self.initiative_line(t, cx);
+        let scoped = initiative.is_some();
         let status = if self.all_projects() || self.checkout_root().is_none() {
             self.global_control(t, cx)
+        } else if let Some(line) = initiative {
+            footer = footer.h(px(58.));
+            Some(line)
         } else {
             self.connection_controls(self.checkout_root()?, t, cx)
         };
         Some(self.finish_footer(
             footer.children(status),
+            scoped,
             || self.repo().map_or(0, |repo| self.stalled(repo).len()),
             t,
             cx,
@@ -403,6 +409,7 @@ impl Shell {
     pub(crate) fn finish_footer(
         &self,
         mut footer: Div,
+        scoped: bool,
         stalled: impl FnOnce() -> usize,
         t: Theme,
         cx: &Context<Self>,
@@ -410,7 +417,23 @@ impl Shell {
         if let Some(indicator) = self.build_indicator(t, cx) {
             footer = Self::stalled_chip(footer, stalled(), self.compact_footer(), t)
                 .child(div().flex_grow(1.))
-                .child(indicator);
+                .child(indicator.when(scoped, Styled::flex_none));
+        }
+        if !scoped
+            && self.machines.selected.is_none()
+            && let Some(notice) = self.launch_notice(t, cx)
+        {
+            let compact = self.compact_footer();
+            footer = div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .mx(Theme::inset())
+                .bg(rgb(t.chrome))
+                .text_size(px(12.5))
+                .pb(px(6.))
+                .child(footer.mx(px(0.)).h(px(38.)))
+                .child(div().px(px(if compact { 3. } else { 10. })).child(notice));
         }
         t.frame(footer, false)
     }

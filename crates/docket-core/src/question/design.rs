@@ -80,7 +80,7 @@ impl Pictures {
     }
 }
 
-fn segment(name: &str) -> bool {
+pub(crate) fn segment(name: &str) -> bool {
     !name.is_empty()
         && !matches!(name, "." | "..")
         && name
