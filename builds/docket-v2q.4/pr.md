@@ -17,7 +17,7 @@ Visual change: docket-v2q.4/coordinator-1198: far footer at 1198 px shows Focus 
 
 ## Evidence
 
-Captured: 1f3b796e262759a8baf5c5fbc0f505fea23f9df2 c64860b1bd61ced97314666fb496ba961aa000f4
+Captured: 1c1937b2ec5bd116ee19a7dfde5bf93d5a3cb497 f4c295c6d10406cd28225822af664d2968a220b8
 
 - On the desktop, `env -i HOME=$HOME PATH=/usr/bin:/bin docket coordinator --json` reported global offline before; with this build it lists t1dx, t16s and the other live coordinators.
 - A scratch-HOME test failed before the change (null instead of the fake's address) and passes for a fake `hc` in `~/.local/bin`, a failing `hc`, and no `hc` at all.
