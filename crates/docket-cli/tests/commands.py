@@ -33,7 +33,7 @@ class Commands(unittest.TestCase):
         self.root = Path(self.temp.name)
         from unittest.mock import patch
         clients = ['/usr/bin/hc']
-        if sys.platform == 'darwin':
+        if sys.platform in ('darwin', 'linux'):
             clients.extend(['/opt/homebrew/bin/hc', '/usr/local/bin/hc'])
         for client in clients:
             self.assertFalse(Path(client).exists(), f'fixture PATH exposes {client}')
