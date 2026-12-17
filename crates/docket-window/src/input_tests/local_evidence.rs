@@ -284,7 +284,7 @@ fn linked_repo_missing_local_picture_blocks_approval_and_recovers_on_check_again
     stub(
         dir.path(),
         &format!(
-            "if [ \"$1\" = \"pr\" ]; then /usr/bin/cat '{}'; else exit 99; fi",
+            "if [ \"$1\" = \"pr\" ]; then /bin/cat '{}'; else exit 99; fi",
             pr_file.display()
         ),
     );
@@ -436,7 +436,7 @@ fn capture_pull(out: &Path, filename: &str, width: u16, light: bool, linked: boo
     stub(
         dir.path(),
         &format!(
-            "if [ \"$1\" = \"pr\" ]; then /usr/bin/cat '{}'; else /usr/bin/cat '{}'; fi",
+            "if [ \"$1\" = \"pr\" ]; then /bin/cat '{}'; else /bin/cat '{}'; fi",
             pr_file.display(),
             png_file.display()
         ),
@@ -535,7 +535,7 @@ fn capture_design_card(out: &Path, filename: &str, width: u16, light: bool, link
     write_png(&png_file, true, light);
     stub(
         dir.path(),
-        &format!("/usr/bin/cat '{}'", png_file.display()),
+        &format!("/bin/cat '{}'", png_file.display()),
     );
 
     let mut model = Model::default();
