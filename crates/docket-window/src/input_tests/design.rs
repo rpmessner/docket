@@ -182,7 +182,13 @@ impl Card {
         Self::with_proposal(width, |store| propose(store, None))
     }
     fn with_proposal(width: u16, file: impl FnOnce(&Questions) -> String) -> Self {
-        let mut s = Session::sized(f32::from(width), 900.);
+        let (shell, dir) = Session::fixture_shell();
+        let app = HeadlessAppContext::with_platform(
+            docket_platform::headless_text_system(),
+            std::sync::Arc::new(()),
+            docket_platform::current_headless_renderer,
+        );
+        let mut s = Session::with_app(app, shell, dir, f32::from(width), 900.);
         let dir = s.dir.path();
         let root = dir.join("alpha");
         assert!(
@@ -407,9 +413,16 @@ fn design_card_at_both_widths() {
         card.check(None);
         assert!(!card.s.visible("Pick Peaks"));
         card.click("Review options");
-        card.s
-            .assert_ink("recommendation", |t| t.wash(t.accent, 15));
-        card.s.assert_ink("Pick Peaks", |t| t.accent);
+        // Read both colours from the same pinned-font window as the hit targets.
+        let s = &mut card.s;
+        let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
+        let t = s.window_theme();
+        for (label, color) in [
+            ("recommendation", t.wash(t.accent, 15)),
+            ("Pick Peaks", t.accent),
+        ] {
+            s.assert_frame_ink(label, &frame, color);
+        }
         card.capture("open");
         card.click("Trend/peaks-after.png");
         assert!(card.s.state().viewer.unwrap().contains("Trend/peaks-after"));
