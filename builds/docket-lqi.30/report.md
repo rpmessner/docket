@@ -1,6 +1,6 @@
 # docket-lqi.30 — Linux candidate, Mac verification pending
 
-Head `1f4eb879393733e7b04d68f251a9a54af4f7e832` on `fix/docket-lqi.30-mac-issue-chat`. No product launch change or production timeout increase.
+Merged `208119542c109f26312bb54967a7b2cca3d544a8` cleanly. Head `ae4f4c0e1efa586263a2eea69940f933583a7911` on `fix/docket-lqi.30-mac-issue-chat`. No product launch change or production timeout increase.
 
 ## Changes and evidence
 
@@ -17,8 +17,8 @@ Against `1c1937b2ec5bd116ee19a7dfde5bf93d5a3cb497`:
 
 ## Final gate
 
-`nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exited 0. Window: 652 passed, 0 failed. `advisories ok, bans ok, licenses ok, sources ok`; `lint floor ok (68 entries, 6 crates)`; `text guard ok (1096 tests, 0 expectations)`; Python 10 and 29 tests OK. Clean worktree. No child terminals started.
+`nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exited 0. Window: 658 passed, 0 failed. `advisories ok, bans ok, licenses ok, sources ok`; `lint floor ok (68 entries, 6 crates)`; `text guard ok (1103 tests, 0 expectations)`; Python 10 and 29 tests OK. Clean worktree. No child terminals started.
 
 ## Remaining work — work_mac
 
-Verify `git rev-parse HEAD` is `1f4eb879393733e7b04d68f251a9a54af4f7e832`. Run `cargo test --locked -p docket-window --lib input_tests::chat::issue_chat -- --exact` alone, then three ordinary `scripts/mac/check.sh --full` runs under normal load. Capture both window test results on each run. No Mac pass claimed.
+Verify `git rev-parse HEAD` is `ae4f4c0e1efa586263a2eea69940f933583a7911`. Run `cargo test --locked -p docket-window --lib input_tests::chat::issue_chat -- --exact` alone, then three ordinary `scripts/mac/check.sh --full` runs under normal load. Capture both window test results on each run. No Mac pass claimed.
