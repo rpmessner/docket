@@ -2,7 +2,7 @@
 id: docket-8i6.4
 title: "Window: coordinator line follows the selected initiative"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: docket-8i6
 blocked_by: ["docket-8i6.1","docket-8i6.2"]
