@@ -131,6 +131,69 @@ impl Machines {
 }
 
 impl View<'_> {
+    fn standalone(&self, p: &Project, item: &Tile) -> Option<Div> {
+        use crate::board::standalone::{Candidate, owner_ids, tiles};
+        use docket_core::forge::mentions;
+        if item.id.is_some() {
+            return None;
+        }
+        let sections = &p.sections;
+        let rows = sections.tickets.as_ref()?.rows.as_ref()?;
+        let index: Index<'_> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
+        let owners = owner_ids(
+            sections
+                .questions
+                .rows
+                .iter()
+                .flatten()
+                .map(|c| &c.question),
+            sections.steps.rows.iter().flatten(),
+        );
+        let reviews: std::collections::BTreeSet<_> = sections
+            .pulls
+            .rows
+            .iter()
+            .flatten()
+            .flat_map(|pull| [&pull.head, &pull.title, &pull.body])
+            .flat_map(|text| mentions(text))
+            .collect();
+        let candidates = rows
+            .iter()
+            .filter(|r| r.ticket_type != "epic" && lane_parent(r, &index).is_none())
+            .map(|r| Candidate {
+                id: &r.id,
+                title: &r.title,
+                parked: parked(r),
+                lane: self.row_status(p, r).1,
+                owner: owners.contains(r.id.as_str()),
+                review: reviews.contains(&r.id),
+            });
+        let key = p.key.clone();
+        let page = self.s.prefs.page.clone();
+        tiles(candidates, self.t, self.cx, move |shell, id, cx| {
+            let mut next = page.clone();
+            // The split Board remains visible even when Decisions owns focus.
+            next.tickets.decisions = false;
+            if let Some(id) = id {
+                next.tickets.view = Some(super::Finder::Board);
+                next.tickets.selection = Some(super::Selection {
+                    project: key.clone(),
+                    ticket: id.to_owned(),
+                    document: None,
+                });
+            } else {
+                next.project = Some(key.clone());
+                next.tickets.selection = None;
+                next.tickets.view = Some(super::Finder::List);
+                next.tickets.search.clear();
+                shell
+                    .machines
+                    .edit_ticket_filters(|f| *f = crate::list::Filters::default());
+            }
+            shell.machine_page(next, cx);
+        })
+    }
+
     pub(super) fn epic_board(&self, projects: &[&Project]) -> Option<Div> {
         let sections: Vec<_> = projects
             .iter()
@@ -197,7 +260,7 @@ impl View<'_> {
                 self.shell.ticket_width(),
                 t,
                 cx,
-                |_| (None, None),
+                |item| (None, None, self.standalone(p, item)),
             )));
         }
         let mut list = div()
@@ -212,7 +275,7 @@ impl View<'_> {
             let section = if many(&items) {
                 map.group_rows(
                     &items,
-                    |item| item.content(t, None),
+                    |item| (item.content(t, None), self.standalone(p, item)),
                     TileSource::Far(&p.key),
                     None,
                     t,

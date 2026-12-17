@@ -1,4 +1,5 @@
 //! One scrolling board, with fixed headings aligned to the nonempty state lanes.
+pub(crate) mod standalone;
 use crate::theme::Icon;
 use crate::{Event, Shell, list::mode, overview::Item, theme::Theme};
 use docket_core::graph::{
@@ -250,6 +251,7 @@ impl Shell {
                         (
                             self.coverage_chip(repo, p.id(), t),
                             self.finished_action(repo, p.id(), t, cx),
+                            self.standalone_tiles(repo, p, t, cx),
                         )
                     },
                 ))
@@ -290,9 +292,10 @@ impl Shell {
                         .child(self.graph.map.group_rows(
                             &tiles,
                             |p| {
-                                div()
+                                let body = div()
                                     .child(p.content(t, self.coverage_chip(repo, p.id(), t)))
-                                    .children(self.finished_action(repo, p.id(), t, cx))
+                                    .children(self.finished_action(repo, p.id(), t, cx));
+                                (body, self.standalone_tiles(repo, p, t, cx))
                             },
                             crate::overview::TileSource::Local(Some(&repo.root)),
                             None,
