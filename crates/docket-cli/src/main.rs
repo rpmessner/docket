@@ -240,6 +240,19 @@ fn coordinator(json: bool) -> Result<(), CliError> {
     Ok(())
 }
 
+fn queue_scope<'a>(args: &Args<'a>, repo: &Repository) -> io::Result<Option<&'a str>> {
+    let scope = args.options.get("--scope").copied();
+    if let Some(id) = scope {
+        if args.cmd.path == "ready" && !args.options.contains_key("--go") {
+            return Err(usage("--scope requires --go"));
+        }
+        if id != "repo" && repo.initiative(id) != Some(id) {
+            return Err(usage("--scope requires a top-level epic ID or repo"));
+        }
+    }
+    Ok(scope)
+}
+
 fn read(args: &Args<'_>) -> Result<(), CliError> {
     let root = Repository::discover(&env::current_dir()?)?;
     if args.cmd.path == "branch" {
@@ -263,9 +276,10 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
     let id = args.words.first().copied();
     let status = args.options.get("--status").copied();
     let ticket_type = args.options.get("--type").copied();
+    let scope = queue_scope(args, &repository)?;
     match args.cmd.path {
         "capacity" => return capacity::read(&repository, args.json),
-        "stalled" => return stalled::read(&repository, args.json),
+        "stalled" => return stalled::read(&repository, args.json, scope),
         "show" => {
             let ticket = id
                 .and_then(|id| repository.get(id))
@@ -303,6 +317,7 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
             &repository,
             status,
             ticket_type,
+            scope,
             match args.cmd.path {
                 "ready"
                     if args.options.contains_key("--unclaimed")

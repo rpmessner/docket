@@ -66,6 +66,29 @@ pub(crate) struct Labels {
     pub(crate) ticket: Option<String>,
     pub(crate) scratch: Option<String>,
     pub(crate) role: Option<String>,
+    #[serde(default, deserialize_with = "present_scope")]
+    pub(crate) scope: Option<String>,
+}
+
+// Only absence denotes repo authority. Keep even an explicit null distinct
+// without losing the other terminals (and build counts) in this observation.
+fn present_scope<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum ScopeLabel {
+        Text(String),
+        Invalid(serde::de::IgnoredAny),
+    }
+    Ok(Some(match ScopeLabel::deserialize(d)? {
+        ScopeLabel::Text(id) => id,
+        ScopeLabel::Invalid(_) => String::new(),
+    }))
+}
+
+impl Terminal {
+    pub(crate) fn scope(&self) -> Option<&str> {
+        self.labels.as_ref()?.scope.as_deref()
+    }
 }
 /// Higher variants win when several live terminals name the same ticket.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
