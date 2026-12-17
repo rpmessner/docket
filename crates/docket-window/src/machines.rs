@@ -9,6 +9,7 @@ mod link;
 mod tests;
 mod transport;
 mod view;
+mod work;
 use crate::Shell;
 use docket_core::remote::{Overview, Project, Section};
 use gpui::{ScrollHandle, prelude::*};
@@ -20,6 +21,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use transport::{Identity, Machine, Problem};
+pub(crate) use work::Work;
 
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq, Debug)]
 enum Tab {
@@ -126,6 +128,10 @@ impl Preferences {
 
 #[derive(Clone)]
 struct Session {
+    limits: crate::builds::State,
+    preview: crate::go::Preview,
+    proposal: Option<String>,
+    expanded: BTreeSet<String>,
     filtering: bool,
     document: Option<view::Document>,
     reader_scroll: ScrollHandle,
@@ -153,6 +159,10 @@ struct Session {
 impl Session {
     fn new(prefs: Preferences) -> Self {
         Self {
+            limits: crate::builds::State::Closed,
+            preview: crate::go::Preview::Off,
+            proposal: None,
+            expanded: BTreeSet::new(),
             filtering: false,
             document: None,
             reader_scroll: ScrollHandle::default(),
@@ -243,6 +253,24 @@ impl Session {
 
     fn install(&mut self, mut data: Overview) {
         let now = SystemTime::now();
+        if let Some(key) = &self.prefs.page.project {
+            let version = |d: &Overview| {
+                d.projects
+                    .iter()
+                    .find(|p| &p.key == key)?
+                    .sections
+                    .approvals
+                    .as_ref()
+                    .map(|a| a.version.clone())
+            };
+            if self
+                .data
+                .as_ref()
+                .is_none_or(|old| old.store != data.store || version(old) != version(&data))
+            {
+                self.preview = crate::go::Preview::Off;
+            }
+        }
         self.navigation
             .retain(|_, phase| *phase == action::State::Sent);
         for project in &mut data.projects {

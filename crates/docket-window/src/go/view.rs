@@ -99,11 +99,110 @@ impl Shell {
             .map(crate::hit!(format!("ledger row {}", ticket.id)))
             .child(body)
     }
+    pub(crate) fn far_go_rows(
+        &self,
+        work: &docket_core::remote::Approvals,
+        rows: &[docket_core::remote::Work],
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Vec<Div> {
+        let mut sections = Vec::new();
+        let count = rows.iter().filter(|row| row.approved_by.is_none()).count();
+        if count > 0 {
+            sections.push(group(
+                "Needs your decision",
+                count,
+                Icon::Pen,
+                t.needs_you,
+                t,
+            ));
+        }
+        if work.live.is_none() {
+            sections.push(div().child("Build state unknown. Retry."));
+        }
+        if !work.proposals.is_empty() {
+            sections.push(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child("Keep in Backlog is not available from another machine yet."),
+            );
+            for row in rows.iter().filter(|r| work.proposals.contains_key(&r.id)) {
+                if let Some(ticket) = row.ticket() {
+                    sections.push(self.new_row(super::Source::Far(row), ticket, t, cx));
+                }
+            }
+        }
+        if !work.ready.is_empty() {
+            sections.push(self.go_bar(
+                t,
+                work.ready.clone(),
+                count.saturating_sub(work.proposals.len()),
+                cx,
+            ));
+        }
+        let date = today();
+        for row in rows
+            .iter()
+            .filter(|r| r.approved_by.is_none() && !work.proposals.contains_key(&r.id))
+        {
+            if let Some(ticket) = row.ticket() {
+                let age = days_ago(&date, &ticket.created)
+                    .map_or_else(|| ticket.created.clone(), |n| format!("{n}d"));
+                sections.push(self.go_row(
+                    super::Source::Far(row),
+                    (ticket, check(ticket)),
+                    &age,
+                    t,
+                    cx,
+                ));
+            }
+        }
+        let approved = rows.len().saturating_sub(count);
+        if approved > 0 {
+            sections.push(group("Approved", approved, Icon::Approved, t.muted, t));
+        }
+        for row in rows {
+            let (Some(ticket), Some(source), Some(target)) = (
+                row.ticket(),
+                &row.approved_by,
+                self.machines.work_control(&row.id),
+            ) else {
+                continue;
+            };
+            let state = match row.progress.as_str() {
+                "Building" => "Building",
+                "Blocked" => "Waiting",
+                _ => "Ready",
+            };
+            sections.push(
+                self.work_summary(ticket, (state, row.hold.clone()), t, cx, |d| {
+                    d.child(
+                        line()
+                            .justify_end()
+                            .gap_2()
+                            .when(source == &row.id, |d| {
+                                d.child(target.button("Remove Go", "clear_go", t, cx))
+                            })
+                            .when(source != &row.id, |d| {
+                                d.child(format!("Approved through epic {source}"))
+                            })
+                            .child(target.button("Move to Backlog", "park_ticket", t, cx)),
+                    )
+                }),
+            );
+        }
+        if sections.is_empty() {
+            sections.push(div().child("Nothing is waiting for your approval."));
+        }
+        sections
+    }
     fn decisions(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Vec<Div> {
         let mut sections = repo
             .new_tickets()
             .into_iter()
-            .map(|ticket| self.new_row(repo, ticket, t, cx))
+            .map(|ticket| self.new_row(super::Source::Local(repo), ticket, t, cx))
             .collect::<Vec<_>>();
         sections.extend(
             repo.list(None, Some("epic"))
@@ -151,7 +250,7 @@ impl Shell {
                 Some(days) => format!("{days}d"),
                 None => ticket.created.clone(),
             };
-            sections.push(self.go_row(repo, (ticket, proposal), &age, t, cx));
+            sections.push(self.go_row(super::Source::Local(repo), (ticket, proposal), &age, t, cx));
         }
         sections
     }

@@ -118,6 +118,19 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
+        self.work_summary(ticket, (state, why), t, cx, |d| {
+            d.children(self.trial_card(&ticket.id, GoText, t, cx))
+                .child(self.withdrawal_controls(repo, ticket, t, cx))
+        })
+    }
+    pub(super) fn work_summary(
+        &self,
+        ticket: &Ticket,
+        (state, why): (&'static str, Option<String>),
+        t: Theme,
+        cx: &Context<Self>,
+        details: impl FnOnce(Div) -> Div,
+    ) -> Div {
         let small = self.compact_work();
         let id = &ticket.id;
         let label = div()
@@ -157,8 +170,7 @@ impl Shell {
                     .p_2()
                     .child(Self::go_title(ticket, t, cx))
                     .children(why)
-                    .children(self.trial_card(id, GoText, t, cx))
-                    .child(self.withdrawal_controls(repo, ticket, t, cx)),
+                    .map(details),
             )
         })
     }

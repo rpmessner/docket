@@ -103,14 +103,22 @@ impl Repository {
     /// Reviewed work and limit tokens for the selected far checkout.
     /// # Errors
     /// Returns an error if the snapshot cannot be hashed.
-    pub fn remote_approvals(&self, live: Option<&Ids>) -> io::Result<Approvals> {
+    pub fn remote_approvals(
+        &self,
+        live: Option<&Ids>,
+        builds: Option<&[String]>,
+        limits: Option<&Limits>,
+    ) -> io::Result<Approvals> {
         let project = self.root.to_str().ok_or(io::ErrorKind::InvalidData)?;
-        let global = docket_platform::window_config()
-            .and_then(|path| Limits::read(&path))
-            .and_then(|limits| Limit::new("", limits.global))
-            .into_iter()
-            .next();
+        let global = limits.map(|l| Limit::new("", l.global)).transpose()?;
+        let capacity = limits.map(|l| {
+            let mut counts = l.capacity(self.prefix(), self.repo_limit, builds);
+            counts.ids = None;
+            counts
+        });
         Ok(Approvals {
+            capacity,
+            prefix: self.prefix().map(str::to_owned),
             version: self.work_version(live)?,
             ready: self.approval_preview(live),
             proposals: self

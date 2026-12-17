@@ -67,6 +67,8 @@ pub struct Sections {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Approvals {
     pub version: String,
+    pub prefix: Option<String>,
+    pub capacity: Option<crate::capacity::Capacity>,
     pub ready: BTreeSet<String>,
     pub proposals: std::collections::BTreeMap<String, BTreeSet<String>>,
     pub live: Option<BTreeSet<String>>,
@@ -123,6 +125,8 @@ impl<T> Section<T> {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Work {
+    ticket: Option<WorkTicket>,
+    pub excluded: Option<usize>,
     pub id: String,
     pub title: String,
     pub priority: u8,
@@ -132,13 +136,40 @@ pub struct Work {
     pub hold: Option<String>,
 }
 
+// Use the existing ticket codec for the proposal, not a second parser in the
+// window. The grant source and build status are separate snapshot facts.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct WorkTicket(#[serde(with = "proposal")] crate::Ticket);
+impl Work {
+    #[must_use]
+    pub fn ticket(&self) -> Option<&crate::Ticket> {
+        self.ticket.as_ref().map(|t| &t.0)
+    }
+}
+mod proposal {
+    use serde::{Deserialize, Deserializer, Serializer};
+    pub(super) fn serialize<S: Serializer>(
+        ticket: &crate::Ticket,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&crate::print(ticket).map_err(serde::ser::Error::custom)?)
+    }
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<crate::Ticket, D::Error> {
+        crate::parse(&String::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
+}
+
 #[must_use]
 pub fn work(repo: &Repository, roots: &[PathBuf], live: Option<&BTreeSet<String>>) -> Vec<Work> {
     let holds = repo.observed_holds(roots);
-    repo.waiting_go(live)
+    repo.new_tickets()
         .into_iter()
+        .chain(repo.waiting_go(live))
         .chain(repo.approved_work())
         .map(|t| Work {
+            ticket: Some(WorkTicket(t.clone())),
+            excluded: (t.ticket_type == crate::TicketType::Epic && repo.needs_decision(t))
+                .then(|| repo.preview_new_epic(&t.id).1),
             id: t.id.clone(),
             title: t.title.clone(),
             priority: t.priority,

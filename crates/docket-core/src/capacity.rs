@@ -23,7 +23,7 @@ pub struct Limits {
     _legacy: BTreeMap<String, u32>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Capacity {
     pub limit: Option<u32>,
     pub running: Option<usize>,

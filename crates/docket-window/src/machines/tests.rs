@@ -310,6 +310,59 @@ fn examples(
 }
 
 impl Machines {
+    pub(crate) fn confirm_work(&mut self) {
+        let key = self.current().unwrap().clone();
+        let d = self.answers.rows.last_mut().unwrap();
+        d.disconnect();
+        let id = d.request.as_ref().unwrap().id.clone();
+        let s = self.session_mut().unwrap();
+        let mut data = s.data.clone().unwrap();
+        let version = "post-version".to_owned();
+        data.projects
+            .first_mut()
+            .unwrap()
+            .sections
+            .approvals
+            .as_mut()
+            .unwrap()
+            .version = version.clone();
+        data.receipts.push(remote::Receipt {
+            v: 1,
+            id,
+            store: data.store.clone(),
+            outcome: remote::Outcome::Confirmed {
+                version,
+                at: remote::now(),
+                address: None,
+                notice: remote::Notice::None,
+            },
+        });
+        s.install(data);
+        assert!(self.reconcile(&key).is_empty());
+    }
+    pub(crate) fn limit_fixture(&mut self, repo: &docket_core::Repository) {
+        self.fixture("connected", vec![]);
+        let s = self.session_mut().unwrap();
+        let mut data = snapshot(vec![]);
+        let project = data.projects.first_mut().unwrap();
+        let mut limits = docket_core::capacity::Limits::default();
+        limits.global = Some(10);
+        let mut approvals = repo
+            .remote_approvals(
+                Some(&std::collections::BTreeSet::new()),
+                Some(&[]),
+                Some(&limits),
+            )
+            .unwrap();
+        approvals.global = Some(remote::Limit {
+            value: Some(10),
+            version: "global-token".into(),
+        });
+        project.sections.go = Section::new(Ok(remote::work(repo, &[], approvals.live.as_ref())));
+        project.sections.approvals = Some(approvals);
+        s.prefs.page.project = Some(project.key.clone());
+        s.install(data);
+    }
     pub(crate) fn ticket_fixture(&mut self, repo: &docket_core::Repository, failed: bool) {
         self.fixture("connected", vec![]);
         let session = self.session_mut().unwrap();

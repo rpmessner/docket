@@ -130,7 +130,18 @@ fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Ove
     };
     let watch = config.watched_roots();
     let roots: Vec<_> = config.repos.iter().cloned().map(expand_home).collect();
-    let live = herdr::live_tickets();
+    let builds = herdr::live_builds();
+    let limits = docket_platform::window_config()
+        .and_then(|path| docket_core::capacity::Limits::read(&path));
+    let live = Builds {
+        ids: builds
+            .as_ref()
+            .map(|labels| herdr::building_ids(labels))
+            .into_iter()
+            .next(),
+        labels: builds.as_deref().into_iter().next(),
+        limits: limits.as_ref().into_iter().next(),
+    };
     let mut seen = BTreeSet::new();
     let projects: Vec<_> = roots
         .iter()
@@ -172,11 +183,17 @@ fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Ove
     result
 }
 
+struct Builds<'a> {
+    ids: Option<BTreeSet<String>>,
+    labels: Option<&'a [String]>,
+    limits: Option<&'a docket_core::capacity::Limits>,
+}
+
 fn project(
     root: &Path,
     kind: Kind,
     roots: &[PathBuf],
-    live: &io::Result<BTreeSet<String>>,
+    live: &Builds<'_>,
     include_tickets: bool,
 ) -> Project {
     let mut approvals = None;
@@ -203,8 +220,11 @@ fn project(
             Section::new(
                 Repository::load_with(root, Some(roots))
                     .map(|repo| {
-                        let labels = live.iter().next();
-                        approvals = repo.remote_approvals(labels).into_iter().next();
+                        let labels = live.ids.as_ref();
+                        approvals = repo
+                            .remote_approvals(labels, live.labels, live.limits)
+                            .into_iter()
+                            .next();
                         if include_tickets {
                             tickets = Some(remote::tickets(&repo, labels));
                         }
