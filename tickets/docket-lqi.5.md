@@ -21,3 +21,5 @@ Spec: docs/specs/macos.md. Slice table: builds/docket-lqi.1/report.md (Round 2).
 
 ## Notes
 - 2026-12-16 user: Merged as pull request 269 at 56c085a; the installed app's behaviour on the Mac is the owner's check.
+- 2026-12-16 user: Check codes merged as pull request 273 at 81d862c; the Dock launch itself is the owner's check on the Mac.
+- 2026-12-16 user: Owner chose A in chat (2026-12-17, answer to docket-q-908fe09c154ba81f): an agent on work_mac may run docket's own Mac scripts and tests in its docket checkout, with made-up demo data, driving only Docket's windows and the terminal for focus; no captures or Mac details leave the machine or enter the public repo; the owner does only what needs his hands (trackpad swipes).
