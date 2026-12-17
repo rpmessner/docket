@@ -152,7 +152,7 @@ fn refresh_only_starts_from_idle_or_after_a_queued_approval() {
                 match row.event {
                     Event::Finished => from == State::FollowUp,
                     Event::Superseded | Event::Throttled => false,
-                    Event::Request | Event::Published =>
+                    Event::Request | Event::Manual | Event::Published =>
                         matches!(from, State::Idle | State::Limited),
                 }
             );
@@ -630,15 +630,53 @@ fn secondary_limit_pauses_other_checkouts_without_querying_primary_quota() {
         now,
         before.checked_add(Duration::from_secs(28)).unwrap()
     ));
-    assert!(
-        other.request_at(
-            Trigger::Enter,
-            now,
-            jiff::Timestamp::now()
-                .checked_add(Duration::from_secs(31))
-                .unwrap()
-        )
+    let after = jiff::Timestamp::now()
+        .checked_add(Duration::from_secs(31))
+        .unwrap();
+    assert!(other.request_at(Trigger::Enter, now, after));
+    assert!(cache.request_at(Trigger::Tick, now, after));
+    stub(root, &format!("echo $1 >> calls; echo '{SAMPLE}'"));
+    let rows = fetch(
+        remote.repo().unwrap(),
+        root,
+        Some(root.as_os_str()),
+        NO_DEADLINE,
     );
+    assert!(!cache.finish(rows, now));
+    assert_eq!(cache.error, None);
+    assert_eq!(cache.rows.unwrap().len(), 1);
+    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "pr\npr\n");
+}
+
+#[test]
+fn repeated_limits_grow_once_per_attempt_and_a_late_success_cannot_clear_them() {
+    let limit = super::throttle::RateLimit::default();
+    let denied = b"GraphQL: API rate limit exceeded";
+    let first = limit.begin(false).unwrap();
+    let late = limit.begin(false).unwrap();
+    assert!(limit.observe(first, denied, || None));
+    limit.success(late);
+    assert!(limit.begin(false).is_none());
+    let mut queried = false;
+    assert!(limit.observe(late, denied, || {
+        queried = true;
+        None
+    }));
+    assert!(!queried);
+    let at = |seconds| {
+        jiff::Timestamp::now()
+            .checked_add(Duration::from_secs(seconds))
+            .unwrap()
+    };
+    assert!(limit.active(at(55)));
+    assert!(!limit.active(at(61)));
+    let retry = limit.begin(true).unwrap();
+    assert!(limit.observe(retry, denied, || None));
+    assert!(limit.active(at(115)));
+    assert!(!limit.active(at(121)));
+    limit.success(limit.begin(true).unwrap());
+    assert!(limit.observe(limit.begin(false).unwrap(), denied, || None));
+    assert!(!limit.active(at(61)));
 }
 
 #[test]

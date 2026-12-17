@@ -159,8 +159,8 @@ esac
             listener.set_nonblocking(true).unwrap();
             let with_hold = run(&["pull", "show", PULL]);
             let socket = listener.accept().unwrap().0.into();
-            let (request, _) = docket_wire::read::<serde_json::Value>(&socket).unwrap();
-            assert_eq!(request, serde_json::json!({"pull_finished": PULL}));
+            let (request, _) = docket_wire::read::<docket_wire::Request>(&socket).unwrap();
+            assert!(matches!(request, docket_wire::Request::PullFinished(url) if url == PULL));
             fs::remove_file(path).unwrap();
             assert_eq!(run(&["hold", "--list"]), b"{}\n");
             assert_eq!(with_hold, run(&["pull", "show", PULL]));

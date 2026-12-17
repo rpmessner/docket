@@ -317,7 +317,8 @@ impl Shell {
         let now = cx.background_executor().now();
         for (index, repo) in model.repos.iter().enumerate() {
             if !repo.lists_pulls()
-                || (matches!(trigger, Trigger::Switch | Trigger::Manual) && index != self.repo)
+                || (trigger == Trigger::Switch && index != self.repo)
+                || (trigger == Trigger::Manual && self.decision_root() != Some(repo.root.as_path()))
             {
                 continue;
             }
@@ -496,19 +497,14 @@ impl Shell {
                 .background_spawn(async move {
                     let mut approvals = None;
                     let timeout = Duration::from_secs(12);
-                    let result = forge::list(
-                        &repo,
-                        &dir,
-                        path.as_deref(),
-                        timeout,
-                        Some((&limit, manual)),
-                    )
-                    .map(|rows| design::attach(rows, &dir, &repo, watched))
-                    .and_then(send_back::restore)
-                    .and_then(|rows| {
-                        approvals = Some(Self::saved_approvals(&dir, watched, &repo, &rows)?);
-                        Ok(rows)
-                    });
+                    let budget = Some((&*limit, manual));
+                    let result = forge::list(&repo, &dir, path.as_deref(), timeout, budget)
+                        .map(|rows| design::attach(rows, &dir, &repo, watched))
+                        .and_then(send_back::restore)
+                        .and_then(|rows| {
+                            approvals = Some(Self::saved_approvals(&dir, watched, &repo, &rows)?);
+                            Ok(rows)
+                        });
                     let mut outcomes = Vec::new();
                     if let Ok(rows) = &result {
                         let open: std::collections::BTreeSet<_> =

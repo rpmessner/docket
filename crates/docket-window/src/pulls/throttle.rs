@@ -33,7 +33,10 @@ impl RateLimit {
         if !budget.reset || budget.until <= Timestamp::now().as_second() {
             return None;
         }
-        Timestamp::from_second(budget.until).ok()
+        let Ok(reset) = Timestamp::from_second(budget.until) else {
+            return None;
+        };
+        Some(reset)
     }
 
     pub(super) fn begin(&self, manual: bool) -> Option<u64> {
@@ -66,9 +69,12 @@ impl RateLimit {
             let line = line
                 .trim()
                 .trim_start_matches("gh: ")
-                .trim_start_matches("graphql: ");
+                .trim_start_matches("graphql: ")
+                .trim_start_matches("http 403: ")
+                .trim_start_matches("http 429: ");
             [
                 "you have exceeded a secondary rate limit",
+                "exceeded a secondary rate limit",
                 "secondary rate limit exceeded",
                 "api rate limit exceeded",
                 "api rate limit already exceeded",
@@ -80,13 +86,11 @@ impl RateLimit {
             return false;
         };
         let retry = reason.lines().find_map(|line| {
-            line.trim()
-                .trim_start_matches("< ")
-                .strip_prefix("retry-after:")?
-                .trim()
-                .parse::<i64>()
-                .ok()
-                .filter(|&s| s > 0)
+            let (_, value) = line.split_once("retry-after:")?;
+            let Ok(seconds) = value.trim().parse::<i64>() else {
+                return None;
+            };
+            (seconds > 0).then_some(seconds)
         });
         let _probe = self
             .probe

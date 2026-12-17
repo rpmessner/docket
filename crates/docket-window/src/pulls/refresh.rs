@@ -6,11 +6,14 @@ use std::sync::Arc;
 
 docket_fsm::machine! {
     states { Idle, Reading, FollowUp, Limited }
-    events { Request, Published, Finished, Superseded, Throttled }
-    effects { Fetch }
+    events { Request, Manual, Published, Finished, Superseded, Throttled }
+    effects { Fetch, BypassPause }
     refusals { NotReading }
     transitions {
         Idle | Limited + Request => Reading / [Fetch];
+        Idle | Limited + Manual => Reading / [Fetch, BypassPause];
+        Reading + Manual => Reading / [];
+        FollowUp + Manual => FollowUp;
         Idle | Limited + Published => Reading / [Fetch];
         Reading | FollowUp + Throttled => Limited / [];
         Reading + Request => Reading / [];
@@ -132,7 +135,7 @@ impl Cache {
             for (_, newer) in &mut self.retired {
                 *newer = false;
             }
-            self.manual = false;
+            self.manual = next.effects.contains(&Effect::BypassPause);
             self.started = now;
         }
         fetch
@@ -157,18 +160,16 @@ impl Cache {
         if elapsed < wait {
             return false;
         }
-        let fetch = self.advance(
-            if trigger == Trigger::Approved {
-                Event::Published
-            } else {
-                Event::Request
-            },
-            now,
-        );
-        if fetch {
-            self.manual = trigger == Trigger::Manual;
-        }
-        fetch
+        let event = match trigger {
+            Trigger::Manual => Event::Manual,
+            Trigger::Approved => Event::Published,
+            Trigger::Startup
+            | Trigger::Enter
+            | Trigger::Switch
+            | Trigger::Activate
+            | Trigger::Tick => Event::Request,
+        };
+        self.advance(event, now)
     }
     pub(super) fn finish(&mut self, result: forge::Listing, now: Instant) -> bool {
         match result {
