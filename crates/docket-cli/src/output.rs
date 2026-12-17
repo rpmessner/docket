@@ -533,10 +533,36 @@ fn omit_designs(repo: &Repository, tickets: &mut Vec<&Ticket>) -> io::Result<Vec
     Ok(omitted)
 }
 
+// Compute coverage once, from the same live observation used for pickup. A
+// conflict or an absent coordinator leaves that initiative in the repo queue.
+pub(super) fn queue_filter<'a>(
+    repo: &'a Repository,
+    scope: Option<&'a str>,
+    snapshot: Option<&docket_core::herdr::Snapshot>,
+) -> io::Result<impl Fn(&str) -> bool + use<'a>> {
+    let routes = if scope == Some("repo")
+        && let Some(live) = snapshot
+    {
+        let main = Repository::main_checkout(&repo.root).map_err(io::Error::other)?;
+        docket_core::coordinator::Config::read()?.initiatives(&main, live)
+    } else {
+        std::collections::BTreeMap::new()
+    };
+    Ok(move |id: &str| match scope {
+        None => true,
+        Some("repo") => repo
+            .initiative(id)
+            .and_then(|epic| routes.get(epic))
+            .is_none_or(|route| route.own_address().is_none()),
+        Some(epic) => repo.initiative(id) == Some(epic),
+    })
+}
+
 pub(crate) fn tickets(
     repo: &Repository,
     status: Option<&str>,
     kind: Option<&str>,
+    scope: Option<&str>,
     list: List,
     use_json: bool,
 ) -> io::Result<()> {
@@ -576,6 +602,10 @@ pub(crate) fn tickets(
     } else {
         Facts::default()
     };
+    if scope.is_some() {
+        let owns = queue_filter(repo, scope, snapshot.as_ref())?;
+        tickets.retain(|ticket| owns(&ticket.id));
+    }
     if matches!(list, List::Go { .. }) && live.is_none() {
         tickets.retain(|ticket| facts.available_offline(repo, ticket));
     }

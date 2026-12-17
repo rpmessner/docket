@@ -307,6 +307,75 @@ impl Config {
         };
         self.resolve_at(&scope, snapshot)
     }
+    /// Labelled initiative routes in one main checkout. No legacy or global
+    /// fallback: only an unambiguous, reachable owner takes work out of repo.
+    #[must_use]
+    pub fn initiatives(&self, main: &Path, snapshot: &Snapshot) -> BTreeMap<String, Route> {
+        let mut routes = BTreeMap::new();
+        if self.parked.contains(main) {
+            return routes;
+        }
+        let mut groups = BTreeMap::<&str, Vec<(&String, &crate::herdr::Terminal)>>::new();
+        for (address, t) in &snapshot.terminals {
+            if let Some(id) = t.scope().filter(|id| crate::valid_id(id))
+                && matches!(role(t), Role::Repo | Role::Conflict)
+                && link::belongs(t, main)
+            {
+                groups.entry(id).or_default().push((address, t));
+            }
+        }
+        for (id, candidates) in groups {
+            if let Some(route) = self.label_route(snapshot, &candidates, None) {
+                routes.insert(id.to_owned(), route);
+            }
+        }
+        routes
+    }
+
+    fn label_route(
+        &self,
+        snapshot: &Snapshot,
+        candidates: &[(&String, &crate::herdr::Terminal)],
+        fallback: Option<&str>,
+    ) -> Option<Route> {
+        for &(address, terminal) in candidates {
+            if role(terminal) != Role::Repo
+                || (self.coordinator.as_ref() == Some(address)
+                    && !snapshot.terminals.values().any(|t| role(t) == Role::Global))
+            {
+                return Some(Route::Conflict {
+                    fix: format!(
+                        "{address} has conflicting roles. Remove the global label or global coordinator setting."
+                    ),
+                });
+            }
+        }
+        Some(match candidates {
+            [] => return None,
+            [(address, terminal)] if terminal.agent().is_ok() => Route::Label {
+                address: (*address).clone(),
+            },
+            [(address, _)] => match fallback {
+                Some(global) => Route::Covered {
+                    global_address: global.to_owned(),
+                    warning: Some(format!(
+                        "{address} cannot receive notices. Remove its role=coordinator label."
+                    )),
+                },
+                None => Route::Unreachable {
+                    reason: "The coordinator cannot receive notices",
+                },
+            },
+            _ => Route::Ambiguous {
+                addresses: candidates
+                    .iter()
+                    .map(|&(address, _)| address.clone())
+                    .collect(),
+                fix: "keep only one role=coordinator label",
+            },
+        })
+    }
+
     fn resolve_at(&self, scope: &Scope<'_>, snapshot: &io::Result<Snapshot>) -> Route {
         if scope.main.as_ref().is_some_and(|p| self.parked.contains(p)) {
             return Route::Parked;
@@ -318,6 +387,7 @@ impl Config {
             };
         };
         let mut candidates = Vec::new();
+        let mut malformed = None;
         for (address, t) in &snapshot.terminals {
             if !scope
                 .main
@@ -326,67 +396,36 @@ impl Config {
             {
                 continue;
             }
-            match role(t) {
-                Role::Repo
-                    if self.coordinator.as_ref() != Some(address)
-                        || snapshot
-                            .terminals
-                            .values()
-                            .any(|term| role(term) == Role::Global) =>
-                {
-                    candidates.push(address.clone());
+            if let Some(id) = t.scope() {
+                if role(t) == Role::Repo && !crate::valid_id(id) {
+                    malformed = Some(address);
                 }
-                Role::Neither => (),
-                Role::Global | Role::Conflict | Role::Repo => {
-                    return Route::Conflict {
-                        fix: format!(
-                            "{address} has conflicting roles. Remove the global label or global coordinator setting."
-                        ),
-                    };
+                if !matches!(role(t), Role::Global) {
+                    continue;
                 }
+            }
+            if role(t) != Role::Neither {
+                candidates.push((address, t));
             }
         }
-        let reachable = |address: &String| {
-            snapshot
-                .terminals
-                .get(address)
-                .is_some_and(|t| !link::owner_chat(t) && t.agent().is_ok())
-        };
-        match candidates.as_slice() {
-            [address] if !reachable(address) => {
-                if let Some(global_address) = global.address() {
-                    return Route::Covered {
-                        global_address: global_address.to_owned(),
-                        warning: Some(format!(
-                            "{address} cannot receive notices. Remove its role=coordinator label."
-                        )),
-                    };
-                }
-                return Route::Unreachable {
-                    reason: "The coordinator cannot receive notices",
-                };
-            }
-            [address] => {
-                return Route::Label {
-                    address: address.clone(),
-                };
-            }
-            [] => (),
-            _ => {
-                return Route::Ambiguous {
-                    addresses: candidates,
-                    fix: "keep only one role=coordinator label",
-                };
-            }
+        if let Some(route) = self.label_route(snapshot, &candidates, global.address()) {
+            return route;
+        }
+        if let Some(address) = malformed {
+            return Route::Conflict {
+                fix: format!(
+                    "{address} has an invalid coordinator scope. Set scope to a top-level epic ID."
+                ),
+            };
         }
         if let Some(address) = scope.hint
-            && reachable(address)
+            && let Some(t) = snapshot.terminals.get(address)
+            && !link::owner_chat(t)
+            && t.agent().is_ok()
         {
             if self.coordinator.as_ref() == Some(address)
-                || snapshot
-                    .terminals
-                    .get(address)
-                    .is_some_and(|t| role(t) != Role::Neither)
+                || role(t) != Role::Neither
+                || t.scope().is_some()
             {
                 return Route::Conflict {
                     fix: format!(
@@ -484,6 +523,78 @@ mod tests {
     }
 
     #[test]
+    fn conflicts_candidates_and_recovery_are_local_to_one_initiative() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let config = Config {
+            repos: vec![root.clone()],
+            ..Config::default()
+        };
+        let mut snapshot = Snapshot::default();
+        for (address, scope) in [
+            ("t1", None),
+            ("t2", Some("app-a")),
+            ("t3", Some("app-b")),
+            ("t4", Some("app-a")),
+        ] {
+            let mut t: crate::herdr::Terminal = serde_json::from_str(r#"{"state":"live","labels":{"role":"coordinator"},"foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"}}"#).unwrap();
+            t.cwd = Some(root.clone());
+            t.labels.as_mut().unwrap().scope = scope.map(str::to_owned);
+            snapshot.terminals.insert(address.into(), t);
+        }
+        for (address, scope) in [("t5", None), ("t6", Some("app-a")), ("t7", Some(""))] {
+            let mut chat: crate::herdr::Terminal = serde_json::from_str(r#"{"state":"live","labels":{"role":"owner-chat"},"foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"}}"#).unwrap();
+            chat.cwd = Some(root.clone());
+            chat.labels.as_mut().unwrap().scope = scope.map(str::to_owned);
+            snapshot.terminals.insert(address.into(), chat);
+        }
+        let mut live = Ok(snapshot);
+        let link = |scope, snapshot: &io::Result<Snapshot>| {
+            config.link_for(&root, scope, snapshot).unwrap()
+        };
+        let a = link(Some("app-a"), &live);
+        assert!(matches!(a.route, Route::Ambiguous { .. }));
+        assert_eq!(a.sessions.len(), 2);
+        assert!(a.chat.is_none());
+        assert_eq!(link(Some("app-b"), &live).route.own_address(), Some("t3"));
+        let repo = link(None, &live);
+        assert_eq!(repo.route.own_address(), Some("t1"));
+        assert_eq!(repo.sessions.len(), 1);
+        assert_eq!(repo.chat.as_deref(), Some("t5"));
+        live.as_mut().unwrap().terminals.remove("t1");
+        let mut legacy = config.clone();
+        legacy.coordinators.insert(root.clone(), "t5".into());
+        assert!(legacy.resolve(&root, &live).address().is_none());
+        let observed = live.as_mut().unwrap();
+        observed.terminals.clear();
+        for (address, scope, when, exit) in [
+            ("t1", None, 1, 129),
+            ("t2", Some("app-a"), 2, 143),
+            ("t3", Some("app-b"), 3, 0),
+        ] {
+            let mut t: crate::herdr::Terminal =
+                serde_json::from_str(r#"{"state":"finished","labels":{"role":"coordinator"}}"#)
+                    .unwrap();
+            t.cwd = Some(root.clone());
+            t.labels.as_mut().unwrap().scope = scope.map(str::to_owned);
+            t.finished_ms = Some(when);
+            t.exit_code = Some(exit);
+            observed.finished.insert(address.into(), t);
+        }
+        assert_eq!(link(None, &live).ended.unwrap().address, "t1");
+        assert_eq!(link(Some("app-a"), &live).ended.unwrap().address, "t2");
+        assert!(link(Some("app-b"), &live).ended.is_none());
+    }
+
+    #[test]
     fn coverage_never_grants_repo_focus() {
         let dir = tempfile::tempdir().expect("fixture");
         let root = dir.path();
@@ -511,6 +622,7 @@ mod tests {
                 role: Some(role.into()),
                 ticket: None,
                 scratch: None,
+                scope: None,
             });
             t.cwd = cwd.map(Path::to_owned);
             snapshot.terminals.insert(address.into(), t);

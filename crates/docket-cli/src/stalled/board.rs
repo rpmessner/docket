@@ -30,6 +30,20 @@ pub(super) struct Board<'a> {
 }
 
 impl Board<'_> {
+    fn stopped_build(&mut self, id: &str, state: &Accounted, reason: Option<&'static str>) {
+        let stop = Stop {
+            id: id.to_owned(),
+            state: state.clone(),
+            reason,
+        };
+        if reason.is_some() {
+            self.skipped_builds.push(stop);
+        } else {
+            self.needs_attention.push(stop);
+        }
+        self.availability = Availability::Work;
+    }
+
     pub(super) fn parked() -> Self {
         Self {
             unreported_reason: Some("Repository is parked."),
@@ -83,6 +97,7 @@ fn unreported<'a>(
     evidence: &Evidence<'_>,
     branches: Option<&BTreeSet<String>>,
     skipped: &[Stop],
+    owns: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<Unreported<'a>>, &'static str> {
     if evidence.terminals.is_none() {
         return Err("Terminals were not read.");
@@ -91,7 +106,8 @@ fn unreported<'a>(
     let mut stopped = None;
     for ticket in repo.list(None, None) {
         let id = ticket.id.as_str();
-        if ticket.status() != Status::InProgress
+        if !owns(id)
+            || ticket.status() != Status::InProgress
             || ticket.ticket_type == TicketType::Epic
             || skipped.iter().any(|row| row.id == id)
             || docket_core::pickup::open_question(evidence.questions, id).is_some()
@@ -135,40 +151,34 @@ pub(super) fn observe<'a>(
     live: Option<&BTreeSet<String>>,
     branches: Option<&BTreeSet<String>>,
     skip: Option<&'static str>,
+    owns: &dyn Fn(&str) -> bool,
 ) -> Result<(BTreeMap<String, Accounted>, Board<'a>), CliError> {
-    let (states, stale_holds) = board_account(repo, evidence);
+    let (states, mut stale_holds) = board_account(repo, evidence);
+    stale_holds.retain(|hold| owns(&hold.id));
     let mut board = Board {
         stale_holds,
         ..Board::default()
     };
     for (id, state) in &states {
-        if matches!(
-            state,
-            Accounted::TurnEnded { .. }
-                | Accounted::BuildBlocked { .. }
-                | Accounted::BuildError { .. }
-        ) {
-            let stop = Stop {
-                id: id.clone(),
-                state: state.clone(),
-                reason: skip,
-            };
-            if skip.is_some() {
-                board.skipped_builds.push(stop);
-            } else {
-                board.needs_attention.push(stop);
-            }
-            board.availability = Availability::Work;
+        if owns(id)
+            && matches!(
+                state,
+                Accounted::TurnEnded { .. }
+                    | Accounted::BuildBlocked { .. }
+                    | Accounted::BuildError { .. }
+            )
+        {
+            board.stopped_build(id, state, skip);
         }
     }
-    match unreported(repo, main, evidence, branches, &board.skipped_builds) {
+    match unreported(repo, main, evidence, branches, &board.skipped_builds, owns) {
         Ok(rows) => board.unreported = Some(rows),
         Err(reason) => board.unreported_reason = Some(reason),
     }
     let facts = output::Facts::observed(repo, evidence)?;
     let mut queued = BTreeSet::new();
     for ticket in repo.ready_go_with_live(None, None, Some(live.unwrap_or(&BTreeSet::new()))) {
-        if live.is_none() && !facts.available_offline(repo, ticket) {
+        if !owns(&ticket.id) || (live.is_none() && !facts.available_offline(repo, ticket)) {
             continue;
         }
         let id = ticket.id.as_str();
@@ -193,7 +203,8 @@ pub(super) fn observe<'a>(
         }
     }
     if repo.ready_with_live(None, None, live).iter().any(|ticket| {
-        ticket.status() == Status::Open
+        owns(&ticket.id)
+            && ticket.status() == Status::Open
             && facts.design(ticket).is_none()
             && !queued.contains(ticket.id.as_str())
     }) {
@@ -201,6 +212,9 @@ pub(super) fn observe<'a>(
     }
     for ticket in repo.list(None, None) {
         let id = ticket.id.as_str();
+        if !owns(id) {
+            continue;
+        }
         let title = ticket.title.as_str();
         if ticket.ticket_type == TicketType::Epic {
             if let Some(children) = repo.finished_epic(id) {

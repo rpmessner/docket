@@ -76,7 +76,7 @@ fn expired(hold: &Hold, age: jiff::SignedDuration) -> bool {
 
 #[derive(Debug, Serialize)]
 pub struct StaleHold {
-    id: String,
+    pub id: String,
     reason: String,
     age_minutes: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
