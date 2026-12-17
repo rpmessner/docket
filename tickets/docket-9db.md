@@ -2,7 +2,7 @@
 id: docket-9db
 title: "Routine for Mac work: run Mac checks on the Mac and port skills/dotfiles fixes to its repos"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 289 (owner approved). Dry run: docket-9db-watch-1 passed at ae268615; port docket-9db-port-1 (sk-ap4, 8945facaa29b) blocked at the applicability check on work_mac: missing prerequisite, nothing changed there. The routine is in use (lqi.11-mac-3, lqi.17-mac-1)."
 ---
 
 ## For you
@@ -38,3 +38,11 @@ No
 
 ## Notes
 - 2026-12-16 user: 2026-12-17: owner approved the routine (docket-q-e713483e7be049a9) at draft revision 01aac8fa. Dry run attempt docket-9db-watch-1: requested; upstream SHA d04e9625fa3cab186369748b4a7f6b909fc1b1c9; command cargo test --locked -p docket-platform --features window --lib mac_watch::tests::edits_during_read_rename_removal_and_recreation_rearm_each_source -- --exact; expect exit 0 and exactly 1 passed; route check sent to work_mac/t7.
+- 2026-12-16 user: 2026-12-17: docket-9db-watch-1 route confirmed (ack received from work_mac). Request sent at upstream SHA ae26861516cef16de0510fc1a3493e22f52cee38 (integration tip; supersedes the SHA in the earlier note). State: requested.
+- 2026-12-16 user: 2026-12-17: docket-9db-watch-1 reported: SHA ae26861516cef16de0510fc1a3493e22f52cee38, pass, 1 passed (exit 0). Acknowledged. Next: dry run step 3, pick one skills or dotfiles fix to port.
+- 2026-12-16 user: 2026-12-17: port candidate docket-9db-port-1: skills sk-ap4, merged 8945facaa29b9d6bf3d70e113160978c0d0f917b (skills pull request 143); check: cd skills/dispatch/scripts && python3 -m unittest test_launch.LaunchTest.test_go_checks_provider_before_prepare (missing before at 1d7e40d, OK after). Asked the owner to select it.
+- 2026-12-16 user: 2026-12-17: owner selected port docket-9db-port-1 (sk-ap4, docket-q-9d8657f631802017). Needs the Mac's skills agent; filing the owner step to start it.
+- 2026-12-16 user: 2026-12-17: Mac skills agent started by the owner; route check for docket-9db-port-1 sent.
+- 2026-12-16 user: 2026-12-17: Mac skills agent acknowledged docket-9db-port-1; port request sent. State: requested.
+- 2026-12-16 user: 2026-12-17: docket-9db-port-1 acknowledged by the Mac skills agent at 8945facaa29b9d6bf3d70e113160978c0d0f917b. State: running.
+- 2026-12-17 user: 2026-12-17 correction: docket-9db-watch-1 was requested and run at ae26861516cef16de0510fc1a3493e22f52cee38 (PASS, 1 passed), not d04e9625fa3cab186369748b4a7f6b909fc1b1c9; no run happened at d04e9625 under that ID.

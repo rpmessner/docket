@@ -16,7 +16,7 @@ pub fn open_beneath(_: &Path, _: &Path) -> io::Result<File> {
 
 /// # Errors
 /// No desktop delivery backend is available.
-pub fn notify(_: &Notification) -> io::Result<()> {
+pub(crate) fn notify(_: &Notification) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "desktop notifications are unavailable",

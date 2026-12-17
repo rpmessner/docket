@@ -29,8 +29,18 @@ fn stack() -> Div {
 fn line(text: String) -> Div {
     div().map(crate::hit!(text.clone())).child(text)
 }
-fn age(time: Option<SystemTime>) -> String {
-    time.map(|t| t.elapsed().unwrap_or(std::time::Duration::ZERO))
+fn read_slot(width: f32, pill: Div) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .w(px(width))
+        .justify_end()
+        .whitespace_nowrap()
+        .map(crate::hit!("read slot"))
+        .child(pill)
+}
+fn age(now: SystemTime, time: Option<SystemTime>) -> String {
+    time.map(|t| now.duration_since(t).unwrap_or(std::time::Duration::ZERO))
         .map_or_else(
             || "No projects read yet".into(),
             |d| format!("read {} ago", crate::view::elapsed_label(d.as_secs())),
@@ -423,7 +433,7 @@ impl Shell {
         docket_platform::track_history_swipe(event, travel);
     }
 
-    fn history_move(&mut self, back: bool, cx: &mut Context<Self>) {
+    pub(crate) fn history_move(&mut self, back: bool, cx: &mut Context<Self>) {
         if let Some(s) = self.machines.session_mut()
             && s.prefs.go(back)
         {
@@ -636,6 +646,7 @@ impl Shell {
                     InteractiveElement::track_focus,
                 )
                 .map(crate::hit!(label.to_owned()))
+                .map(crate::hit!(format!("Project shortcut {label}")))
                 .max_w(px(180.))
                 .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
                 .when(project.is_some(), |b| b.child(t.mark(label)))
@@ -805,21 +816,28 @@ impl Shell {
         } else {
             "Retry"
         };
-        let status = line(self.machine_status(name))
+        let now = SystemTime::now();
+        #[cfg(test)]
+        let now = session.and_then(|s| s.strip_clock).unwrap_or(now);
+        let status = self
+            .machine_status(name, now)
             .flex_1()
             .text_color(rgb(t.muted));
         let status = match session {
             Some(s) if s.showing_tickets() && !tickets::scoped(s).is_empty() => {
-                let source = tickets::source(s, t).flex_1();
+                let source = tickets::source(s, t, now).flex_1();
                 if state == State::Connected {
                     source
                 } else {
                     stack().flex_1().child(source).child(status)
                 }
             }
-            Some(s) if state == State::Connected => row()
-                .flex_1()
-                .child(t.pill(t.identity).child(age(s.received))),
+            Some(s) if state == State::Connected => row().flex_1().child(read_slot(
+                128.,
+                t.pill(t.identity)
+                    .map(crate::hit!("read pill"))
+                    .child(age(now, s.received)),
+            )),
             _ => status,
         };
         row()
@@ -828,6 +846,7 @@ impl Shell {
             .flex_none()
             .text_size(px(12.5))
             .bg(rgb(t.wash(t.identity, 12)))
+            .map(crate::hit!("machine strip"))
             .child(
                 line(format!("Actions apply to {name} only."))
                     .min_w_0()
@@ -904,7 +923,7 @@ impl Shell {
                 .child(self.machines.unlisted(s, name, t, cx));
         }
         let split = self.split_visible();
-        let mut desk = self.frame_base(t);
+        let mut desk = self.frame_base(t).map(crate::hit!("machine desk"));
         if self.narrow_window() {
             desk = tickets::panes(desk, s, t, cx);
         }
@@ -978,16 +997,20 @@ impl Shell {
         }
         root.child(list)
     }
-    fn machine_status(&self, name: &str) -> String {
+    fn machine_status(&self, name: &str, now: SystemTime) -> Div {
         let session = self.machines.session();
         let received = session.and_then(|s| s.received);
-        let age = age(received);
+        let age = age(now, received);
         let last = if received.is_some() {
             format!("Showing what was {age}.")
         } else {
             "No projects read yet.".into()
         };
-        match session.map_or(State::Offline, |s| s.state) {
+        // Allow a break between sentences, not inside a timer. Leave room
+        // for week-long outages (five digits of minutes) from the first tick.
+        let status = div().flex().flex_wrap().gap_x(px(4.));
+        let read = |text: String| div().min_w(px(252.)).whitespace_nowrap().child(text);
+        let (prefix, suffix) = match session.map_or(State::Offline, |s| s.state) {
             State::Offline => {
                 let since = session.and_then(|s| s.lost).or(self.machines.unknown_since);
                 let reason = match self
@@ -1002,32 +1025,49 @@ impl Shell {
                     None => " Check the machine name in Herdr.",
                     _ => "",
                 };
-                let loss = since.map_or(0, |t| t.elapsed().map_or(0, |d| d.as_secs()));
+                let loss = since.map_or(0, |t| now.duration_since(t).map_or(0, |d| d.as_secs()));
                 let duration = if loss == 0 {
                     String::new()
                 } else {
                     format!(" for {}", crate::view::elapsed_label(loss))
                 };
-                format!("Not connected to {name}{duration}.{reason} {last}")
+                let prefix = format!("Not connected to {name}");
+                return status
+                    .map(crate::hit!(format!("{prefix}{duration}.{reason} {last}")))
+                    .child(
+                        div().flex().min_w_0().child(prefix).child(
+                            div()
+                                .flex_none()
+                                .min_w(px(100.))
+                                .whitespace_nowrap()
+                                .child(format!("{duration}.")),
+                        ),
+                    )
+                    .when(!reason.is_empty(), |d| d.child(reason.trim_start()))
+                    .child(read(last));
             }
-            State::Refreshing if received.is_none() => format!("Reading {name}…"),
-            State::Refreshing => format!("Refreshing {name} · {age}"),
-            State::Connected => format!("{name} · {age}"),
+            State::Refreshing if received.is_none() => return line(format!("Reading {name}…")),
+            State::Refreshing => (format!("Refreshing {name} ·"), age),
+            State::Connected => (format!("{name} ·"), age),
             State::Stale => {
                 let reason = match session.and_then(|s| s.problem) {
                     Some(Problem::Failed(reason)) => reason,
                     _ => "Refresh overdue",
                 };
-                format!("{reason}. {last}")
+                (format!("{reason}."), last)
             }
             State::Missing => {
                 if session.is_some_and(|s| s.problem == Some(Problem::Missing)) {
-                    format!("Install docket on {name}. {last}")
+                    (format!("Install docket on {name}."), last)
                 } else {
-                    format!("Update docket on {name}. {last}")
+                    (format!("Update docket on {name}."), last)
                 }
             }
-        }
+        };
+        status
+            .map(crate::hit!(format!("{prefix} {suffix}")))
+            .child(prefix)
+            .child(read(suffix))
     }
 }
 
@@ -1245,6 +1285,7 @@ impl Machines {
             t,
             cx,
             inputs,
+            self.far_chat(&key.project, q.question.header.ticket.as_deref(), t, cx),
             move |shell, response, cx| shell.far_click(&key, &reviewed, Click::Reply(response), cx),
         ))
     }
@@ -1267,7 +1308,10 @@ fn failure<T>(
     section: &Section<T>,
 ) -> Option<Div> {
     let error = section.error.as_ref()?;
-    let age = age(s.ages.get(&(p.key.clone(), label)).copied());
+    let age = age(
+        SystemTime::now(),
+        s.ages.get(&(p.key.clone(), label)).copied(),
+    );
     Some(line(format!(
         "Couldn't read {label} on {name}: {error}. {age}. Retry."
     )))

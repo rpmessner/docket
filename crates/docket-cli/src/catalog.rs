@@ -1046,13 +1046,20 @@ pub(crate) static COMMANDS: &[Command] = &[
         } else {
             "Unavailable. Rebuild with default features."
         },
-        "[--machine <name>]",
+        "[--machine <name> | --swipe-log]",
         "Reads the repos list from $XDG_CONFIG_HOME/docket/config.toml.\nIf XDG_CONFIG_HOME is unset, it uses ~/.config/docket/config.toml.",
-        &[(
-            "--machine",
-            "NAME",
-            "Open a new window on this Herdr machine instead of Local."
-        )],
+        &[
+            (
+                "--machine",
+                "NAME",
+                "Open a new window on this Herdr machine instead of Local."
+            ),
+            (
+                "--swipe-log",
+                "",
+                "Print up to 32 recent Mac swipe records without opening a window."
+            )
+        ],
         ["ui", "ui --help"],
         "No ticket output on a terminal or when piped. No --json support."
     ),

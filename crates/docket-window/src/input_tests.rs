@@ -46,7 +46,12 @@ pub(super) fn isolate_herdr() {
         );
         hc
     });
-    docket_core::herdr::isolate_client(client.as_deref()).expect("fixed Herdr fixture");
+    if env::var("DOCKET_WAKE_TEST").as_deref() == Ok("mac") {
+        docket_core::herdr::isolate_mac_client(client.as_deref().expect("recording hc"))
+            .expect("fixed Mac Herdr fixture");
+    } else {
+        docket_core::herdr::isolate_client(client.as_deref()).expect("fixed Herdr fixture");
+    }
 }
 
 #[test]
@@ -436,6 +441,7 @@ fn narrow_remembers_ticket() {
     });
 }
 mod wake;
+pub(crate) use wake::isolated_case as isolated_herdr_case;
 
 #[test]
 fn go_reader_preserves_each_finder_and_question_count_opens_questions() {
@@ -595,6 +601,7 @@ struct Session {
 }
 mod approved_work;
 mod card_titles;
+mod chat;
 mod choose_project;
 mod ledger;
 mod list_sign;

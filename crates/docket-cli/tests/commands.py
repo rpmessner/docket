@@ -32,11 +32,31 @@ class Commands(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         from unittest.mock import patch
-        self.assertFalse(Path('/usr/bin/hc').exists(), 'fixture PATH exposes a real hc')
-        self.enterContext(patch.dict(os.environ, PATH='/usr/bin', XDG_RUNTIME_DIR=str(self.root),
+        clients = ['/usr/bin/hc']
+        if sys.platform == 'darwin':
+            clients.extend(['/opt/homebrew/bin/hc', '/usr/local/bin/hc'])
+        for client in clients:
+            self.assertFalse(Path(client).exists(), f'fixture PATH exposes {client}')
+        self.enterContext(patch.dict(os.environ, PATH='/usr/bin', HOME=str(self.root), XDG_RUNTIME_DIR=str(self.root),
                                      XDG_CONFIG_HOME=str(self.root)))
         subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
         (self.root / "tickets").mkdir()
+
+    def install_hc(self, body='''echo "$@" >> calls
+echo '{"terminals":[]}'
+'''):
+        hc = self.root / 'hc'
+        hc.write_text('''#!/bin/sh
+if [ "$*" = 'server status --json' ]; then
+    echo '{"pid":123}'
+    exit 0
+fi
+''' + body)
+        hc.chmod(0o700)
+        # Check the Mac preflight contract even when the CLI runs on Linux.
+        status = subprocess.check_output([hc, 'server', 'status', '--json'], cwd=self.root)
+        self.assertEqual(json.loads(status), {'pid': 123})
+        return hc
 
     def put(self, ident, **changes):
         (self.root / "tickets" / f"{ident}.md").write_text(ticket(ident, **changes))
@@ -195,12 +215,7 @@ class Commands(unittest.TestCase):
         self.put('test-2', status='in_progress')
         path = self.root / 'tickets/test-1.md'
         with unittest.mock.patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), HC_TERMINAL_ID='t8'):
-            hc = self.root / 'hc'
-            hc.write_text('''#!/bin/sh
-echo "$@" >> calls
-echo '{"terminals":[]}'
-''')
-            hc.chmod(0o755)
+            self.install_hc()
             os.environ['PATH'] = f'{self.root}:/usr/bin'
             self.read('go', 'test-1', '--owner')
             result = self.run_cli('hold', 'test-1', '--reason', 'Wait', '--waits-on', 'test-2')
@@ -448,12 +463,7 @@ echo '{"terminals":[]}'
         self.assertNotIn('go:', path.read_text())
 
     def capacity_fixture(self):
-        hc = self.root / 'hc'
-        hc.write_text('''#!/bin/sh
-echo "$@" >> calls
-echo '{"terminals":[]}'
-''')
-        hc.chmod(0o700)
+        self.install_hc()
         os.environ.update(PATH=f'{self.root}:/usr/bin', XDG_CONFIG_HOME=str(self.root),
                           XDG_RUNTIME_DIR=str(self.root / 'run'), HC_TERMINAL_ID='t8')
         (self.root / 'run').mkdir()
@@ -492,9 +502,7 @@ echo '{"terminals":[]}'
         for priority, ident in enumerate(ids):
             self.put(ident, priority=priority)
             self.read('go', ident, '--owner')
-        hc = self.root / 'hc'
-        hc.write_text('''#!/bin/sh
-case "$1" in
+        hc = self.install_hc('''case "$1" in
 ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
 get) echo '{"state":"live","labels":{"ticket":"test-9"}}' ;;
 esac
@@ -536,8 +544,7 @@ esac
         for ident, blockers in [('test-1', []), ('test-2', []), ('test-3', ['test-2'])]:
             self.put(ident, blocked_by=blockers)
             self.read('go', ident, '--owner')
-        (self.root / 'hc').write_text('''#!/bin/sh
-case "$1" in
+        self.install_hc('''case "$1" in
 ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
 get) echo '{"state":"live","labels":{"ticket":"test-1"},"status":{"state":"done"}}' ;;
 esac
@@ -689,15 +696,12 @@ esac
             self.read('go', ident, '--owner')
         marks = self.root / '.git/docket/go'
         (marks / 'test-4').write_bytes((marks / 'test-1').read_bytes())
-        hc = self.root / 'hc'
-        hc.write_text('''#!/bin/sh
-case "$1:$2" in
+        hc = self.install_hc('''case "$1:$2" in
 ls:*) echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"},{"address":"t3","state":"live"}]}' ;;
 get:t1|get:t2) echo '{"state":"live","labels":{"ticket":"test-1"}}' ;;
 get:t3) echo '{"state":"live","labels":{"ticket":"other-1"}}' ;;
 esac
 ''')
-        hc.chmod(0o700)
         with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), PATH=f'{self.root}:/usr/bin'):
             result = self.read('capacity')
             self.assertIsNone(result['limit'])

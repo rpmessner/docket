@@ -1,6 +1,20 @@
 mod global;
 mod initiative;
 mod start;
+
+/// `status` only talks to an existing desktop. Never gate hc reads or sends on it.
+pub(crate) fn app_running(path: &std::ffi::OsStr) -> bool {
+    let mut command = std::process::Command::new("herdr-app");
+    command.arg("status");
+    docket_platform::checkout::run(
+        Path::new("."),
+        Some(path),
+        std::time::Duration::from_secs(2),
+        1_048_576,
+        command,
+    )
+    .is_ok_and(|output| output.status.success())
+}
 use crate::{Shell, selection::Pane::Go as GoText, theme::Theme};
 use docket_core::coordinator::link::{Event, Link, Session, State};
 use gpui::{Div, Window, div, prelude::*, px, rgb};
@@ -58,10 +72,14 @@ impl Render for Tip {
 }
 
 pub(super) fn age(start: Option<u64>) -> String {
+    age_at(start, SystemTime::now())
+}
+
+pub(super) fn age_at(start: Option<u64>, now: SystemTime) -> String {
     let Some(start) = start else {
         return "age unknown".into();
     };
-    let Ok(now) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) else {
+    let Ok(now) = now.duration_since(SystemTime::UNIX_EPOCH) else {
         return "age unknown".into();
     };
     let minutes = now.as_millis().saturating_sub(u128::from(start)) / 60_000;

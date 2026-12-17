@@ -540,7 +540,7 @@ impl Viewport {
                                 .repo()
                                 .and_then(|repo| shell.finished_action(repo, &d.id, t, cx))
                                 .or_else(|| self.needs(d, t, cx));
-                            (None, links)
+                            (None, links, None)
                         },
                     ))
                 } else {
