@@ -10,6 +10,12 @@ use std::{
     time::SystemTime,
 };
 
+enum LaunchNotice {
+    CoordinatorOnly,
+    Diagnostic(String),
+    InlineError(String),
+}
+
 #[derive(Default)]
 pub(super) struct Actions {
     global_pending: Option<docket_core::coordinator::global::State>,
@@ -18,18 +24,18 @@ pub(super) struct Actions {
     pending: BTreeMap<PathBuf, State>,
     scoped_pending: BTreeMap<(PathBuf, String), State>,
     scoped_errors: BTreeMap<(PathBuf, String), (docket_core::coordinator::Route, String)>,
-    errors: BTreeMap<PathBuf, (Event, String)>,
+    launch_notices: BTreeMap<PathBuf, (Event, LaunchNotice)>,
     visible: Option<PathBuf>,
     checking: Option<gpui::Task<()>>,
 }
 
 impl Actions {
     pub(super) fn observe(&mut self, routes: &BTreeMap<PathBuf, Link>) -> bool {
-        let before = self.errors.len();
-        self.errors.retain(|root, (event, _)| {
+        let before = self.launch_notices.len();
+        self.launch_notices.retain(|root, (event, _)| {
             *event != Event::Focus || routes.get(root).is_some_and(|l| !l.clears_focus_error())
         });
-        before != self.errors.len()
+        before != self.launch_notices.len()
     }
 }
 
@@ -134,9 +140,12 @@ impl Shell {
             if let Some(current) = model.routes.get_mut(root) {
                 *current = link;
                 if current.clears_focus_error()
-                    && matches!(self.connections.errors.get(root), Some((Event::Focus, _)))
+                    && matches!(
+                        self.connections.launch_notices.get(root),
+                        Some((Event::Focus, _))
+                    )
                 {
-                    self.connections.errors.remove(root);
+                    self.connections.launch_notices.remove(root);
                 }
                 self.check_ended(cx);
             }
@@ -225,6 +234,26 @@ impl Shell {
         }
     }
 
+    pub(super) fn launch_notice(
+        &self,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        if self.all_projects() {
+            return None;
+        }
+        let (_, notice) = self.connections.launch_notices.get(self.checkout_root()?)?;
+        let (text, color) = match notice {
+            LaunchNotice::CoordinatorOnly => (
+                "Chat not started: update coordinator-start for paired sessions.",
+                t.muted,
+            ),
+            LaunchNotice::Diagnostic(reason) => (reason.as_str(), t.colors[2]),
+            LaunchNotice::InlineError(_) => return None,
+        };
+        Some(message("launch-result", text.into(), t, cx).text_color(rgb(color)))
+    }
+
     pub(super) fn connection_controls(
         &self,
         root: &Path,
@@ -234,7 +263,9 @@ impl Shell {
         let link = self.link(root)?;
         let compact = self.compact_footer();
         let mut group = coordinator_row(t, compact);
-        if let Some((_, reason)) = self.connections.errors.get(root) {
+        if let Some((_, LaunchNotice::InlineError(reason))) =
+            self.connections.launch_notices.get(root)
+        {
             group = group.child(
                 message("connection-error", reason.clone(), t, cx).text_color(rgb(t.colors[2])),
             );

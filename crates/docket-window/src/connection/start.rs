@@ -1,4 +1,5 @@
 //! One in-flight owner request per main checkout and scope, including linked worktrees.
+use super::LaunchNotice;
 use crate::Shell;
 use docket_core::coordinator::{
     Config, Route,
@@ -116,6 +117,17 @@ fn run_launcher(
     fresh: bool,
     target: Target<'_>,
 ) -> Result<String, String> {
+    let output = launcher_output(command, root, expected, fresh, target)?;
+    checked_reply(command, output, root, expected, fresh, target)
+}
+
+fn launcher_output(
+    command: &Path,
+    root: Option<&Path>,
+    expected: Option<&str>,
+    fresh: bool,
+    target: Target<'_>,
+) -> Result<std::process::Output, String> {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let directory = executable
         .parent()
@@ -152,7 +164,60 @@ fn run_launcher(
     {
         launcher.arg(repo);
     }
-    let output = run(launcher, COMMAND_TIMEOUT)?;
+    run(launcher, COMMAND_TIMEOUT)
+}
+
+fn diagnostic<'a>(command: &Path, stderr: &'a str) -> Option<&'a str> {
+    let name = command.file_name().and_then(|name| name.to_str());
+    let mut lines = stderr.lines().map(str::trim);
+    lines
+        .clone()
+        .rev()
+        .find(|line| {
+            line.split_once(':').is_some_and(|(prefix, _)| {
+                matches!(prefix, "error" | "coordinator-start") || Some(prefix) == name
+            })
+        })
+        .or_else(|| lines.find(|line| !line.is_empty() && !line.starts_with("usage:")))
+}
+
+enum PairAttempt {
+    Unsupported,
+    Confirmed(String, String),
+}
+
+fn invoke_pair(
+    command: &Path,
+    root: &Path,
+    expected: Option<&str>,
+    fresh: bool,
+) -> Result<PairAttempt, String> {
+    let output = launcher_output(command, Some(root), expected, fresh, Target::Pair)?;
+    // Usage can mention supported options. Only retry an explicit rejection.
+    if output.status.code() == Some(2)
+        && let Ok(stderr) = std::str::from_utf8(&output.stderr)
+        && let Some(line) = diagnostic(command, stderr)
+        && matches!(
+            line.split_once(": error: ")
+                .map_or(line, |(_, detail)| detail),
+            "unrecognized arguments: --pair" | "error: unrecognized arguments: --pair"
+        )
+    {
+        return Ok(PairAttempt::Unsupported);
+    }
+    let reply = checked_reply(command, output, Some(root), expected, fresh, Target::Pair)?;
+    let (address, chat) = pair_reply(&reply).ok_or(UPDATE)?;
+    Ok(PairAttempt::Confirmed(address.into(), chat.into()))
+}
+
+fn checked_reply(
+    command: &Path,
+    output: std::process::Output,
+    root: Option<&Path>,
+    expected: Option<&str>,
+    fresh: bool,
+    target: Target<'_>,
+) -> Result<String, String> {
     let stderr = std::str::from_utf8(&output.stderr).unwrap_or("Launcher returned invalid UTF-8");
     if !output.status.success() {
         if matches!(target, Target::Initiative(_)) && output.status.code() == Some(2) {
@@ -168,7 +233,7 @@ fn run_launcher(
         if expected.is_some() && (output.status.code() == Some(2) || stderr.contains("--expect")) {
             return Err(UPDATE.into());
         }
-        return Err(stderr.trim().lines().next().map_or_else(
+        return Err(diagnostic(command, stderr).map_or_else(
             || format!("Coordinator launcher failed: {}", output.status),
             str::to_owned,
         ));
@@ -226,14 +291,23 @@ fn pair_reply(reply: &str) -> Option<(&str, &str)> {
     }
 }
 
-fn changed_route(before: &Link, original: &Link, expected: Option<&str>) -> Result<(), String> {
+pub(super) enum Outcome {
+    Connected,
+    CoordinatorOnly,
+}
+
+fn changed_route(
+    before: &Link,
+    original: &Link,
+    expected: Option<&str>,
+) -> Result<Outcome, String> {
     // A coordinator appearing before Start gets the normal catch-up, not a launch.
     if let Some(address) = expected {
         Err(format!(
             "Terminal {address} is gone or no longer coordinator."
         ))
     } else if before.main == original.main && before.route.own_address().is_some() {
-        Ok(())
+        Ok(Outcome::Connected)
     } else {
         Err("Sessions changed. No start command ran.".into())
     }
@@ -246,7 +320,7 @@ pub(super) fn launch(
     original: &Link,
     command: &Path,
     event: Event,
-) -> (Option<Link>, Result<(), String>) {
+) -> (Option<Link>, Result<Outcome, String>) {
     let expected = original
         .route
         .own_address()
@@ -290,22 +364,25 @@ pub(super) fn launch(
         }
         (observed, Err(reason))
     };
-    let target = initiative.map_or(Target::Pair, Target::Initiative);
-    let reply = match run_launcher(command, Some(root), expected, fresh, target) {
-        Ok(reply) => reply,
-        Err(reason) if initiative.is_some() => return (read(), Err(reason)),
-        Err(reason) => return fallback(reason),
-    };
-    let (address, chat) = if initiative.is_some() {
-        match initiative_reply(&reply, expected) {
-            Ok(address) => (address, None),
+    let (address, chat, outcome) = if let Some(id) = initiative {
+        let result = run_launcher(command, Some(root), expected, fresh, Target::Initiative(id))
+            .and_then(|reply| initiative_reply(&reply, expected).map(str::to_owned));
+        match result {
+            Ok(address) => (address, None, Outcome::Connected),
             Err(reason) => return (read(), Err(reason)),
         }
-    } else if let Some((address, chat)) = pair_reply(&reply) {
-        (address, Some(chat))
     } else {
-        return fallback(UPDATE.into());
+        match invoke_pair(command, root, expected, fresh) {
+            Err(reason) => return fallback(reason),
+            Ok(PairAttempt::Confirmed(address, chat)) => (address, Some(chat), Outcome::Connected),
+            // The plain invocation retains --fresh/--expect and cannot retry again.
+            Ok(PairAttempt::Unsupported) => match invoke(command, Some(root), expected, fresh) {
+                Ok(address) => (address, None, Outcome::CoordinatorOnly),
+                Err(reason) => return (read(), Err(reason)),
+            },
+        }
     };
+    let (address, chat) = (address.as_str(), chat.as_deref());
     if expected.is_some_and(|target| target != address) {
         return (read(), Err("Coordinator changed. Check Herdr.".into()));
     }
@@ -316,10 +393,10 @@ pub(super) fn launch(
         };
         if link.main == before.main
             && link.route.own_address() == Some(address)
-            && link.chat.as_deref() == chat
+            && (matches!(outcome, Outcome::CoordinatorOnly) || link.chat.as_deref() == chat)
             && (expected.is_some() || matches!(link.route, Route::Label { .. }))
         {
-            return (Some(link), Ok(()));
+            return (Some(link), Ok(outcome));
         }
         if link.state(false) == State::Offline {
             return (Some(link), Err("Herdr is offline.".into()));
@@ -374,7 +451,7 @@ impl Shell {
         };
         let original = link.clone();
         self.connections.pending.insert(link.main.clone(), next.to);
-        self.connections.errors.remove(root);
+        self.connections.launch_notices.remove(root);
         let config = model.routing.clone();
         let root = root.to_owned();
         cx.notify();
@@ -388,10 +465,22 @@ impl Shell {
             drop(this.update(cx, |shell, cx| {
                 shell.connections.pending.remove(&main);
                 shell.replace_link(&root, link, cx);
-                if let Err(reason) = result {
-                    shell.connections.errors.insert(root, (event, reason));
-                } else if next.to == State::Starting {
+                if result.is_ok() && next.to == State::Starting {
                     shell.wake_ready(cx);
+                }
+                let notice = match result {
+                    Ok(Outcome::Connected) => None,
+                    Ok(Outcome::CoordinatorOnly) => Some(LaunchNotice::CoordinatorOnly),
+                    Err(reason) if reason.starts_with("error:") || reason.contains(": error:") => {
+                        Some(LaunchNotice::Diagnostic(reason))
+                    }
+                    Err(reason) => Some(LaunchNotice::InlineError(reason)),
+                };
+                if let Some(notice) = notice {
+                    shell
+                        .connections
+                        .launch_notices
+                        .insert(root, (event, notice));
                 }
                 cx.notify();
             }));
