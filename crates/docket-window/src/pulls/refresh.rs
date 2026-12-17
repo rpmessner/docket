@@ -1,63 +1,8 @@
 //! One reader per checkout. Only publication needs a read newer than a running one.
+use super::throttle::RateLimit;
 use super::{Duration, Instant, Pull, Remote, forge};
 use jiff::Timestamp;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicI64, Ordering},
-};
-
-// All local listings in this window spend the same GitHub quota. Keep only
-// the deadline, never gh's stderr. Concurrent failures cannot shorten it.
-#[derive(Default)]
-pub(super) struct RateLimit {
-    deadline: AtomicI64,
-    probe: Mutex<()>,
-}
-
-impl RateLimit {
-    fn active(&self, now: Timestamp) -> Option<Timestamp> {
-        let Ok(reset) = Timestamp::from_second(self.deadline.load(Ordering::Relaxed)) else {
-            return None;
-        };
-        (reset > now).then_some(reset)
-    }
-
-    pub(super) fn paused(&self) -> bool {
-        self.active(Timestamp::now()).is_some()
-    }
-
-    pub(super) fn observe(&self, stderr: &[u8], lookup: impl FnOnce() -> Option<i64>) -> bool {
-        let Ok(reason) = std::str::from_utf8(stderr) else {
-            return false;
-        };
-        let reason = reason.to_ascii_lowercase();
-        let secondary = reason.contains("secondary rate limit");
-        if !secondary
-            && !reason.contains("api rate limit exceeded")
-            && !reason.contains("api rate limit already exceeded")
-        {
-            return false;
-        }
-        // Only background readers take this lock. If several listings fail at
-        // startup, just one asks for the reset, and the UI never waits for gh.
-        let _probe = self
-            .probe
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if self.paused() {
-            return true;
-        }
-        // The primary reset is unrelated to a secondary throttle. GitHub
-        // recommends waiting at least a minute when Retry-After is absent.
-        let reset = if secondary { None } else { lookup() };
-        let now = Timestamp::now().as_second();
-        let until = reset
-            .filter(|&s| s > now && s <= now.saturating_add(3600))
-            .unwrap_or_else(|| now.saturating_add(120));
-        self.deadline.store(until, Ordering::Relaxed);
-        true
-    }
-}
+use std::sync::Arc;
 
 docket_fsm::machine! {
     states { Idle, Reading, FollowUp, Limited }
@@ -100,6 +45,7 @@ pub(super) struct Cache {
     pub(super) watched: bool,
     pub(super) approvals: std::collections::BTreeMap<String, super::approval::Saved>,
     state: State,
+    pub(super) manual: bool,
     started: Instant,
     read: Option<Instant>,
     delay: Duration,
@@ -120,6 +66,7 @@ impl Cache {
             watched: false,
             approvals: std::collections::BTreeMap::new(),
             state: State::Idle,
+            manual: false,
             started: now,
             read: None,
             delay: Duration::ZERO,
@@ -165,6 +112,7 @@ impl Cache {
         self.state = next.to;
         let fetch = next.effects.contains(&Effect::Fetch);
         if fetch {
+            self.manual = false;
             self.started = now;
         }
         fetch
@@ -173,7 +121,7 @@ impl Cache {
         self.request_at(trigger, now, Timestamp::now())
     }
     pub(super) fn request_at(&mut self, trigger: Trigger, now: Instant, wall: Timestamp) -> bool {
-        if self.limit.active(wall).is_some() {
+        if trigger != Trigger::Manual && self.limit.active(wall) {
             return false;
         }
         let elapsed = now.saturating_duration_since(self.started);
@@ -189,14 +137,18 @@ impl Cache {
         if elapsed < wait {
             return false;
         }
-        self.advance(
+        let fetch = self.advance(
             if trigger == Trigger::Approved {
                 Event::Published
             } else {
                 Event::Request
             },
             now,
-        )
+        );
+        if fetch {
+            self.manual = trigger == Trigger::Manual;
+        }
+        fetch
     }
     pub(super) fn finish(&mut self, result: forge::Listing, now: Instant) -> bool {
         match result {
@@ -213,13 +165,16 @@ impl Cache {
                             super::design::Evidence::Failed("pull request data is stale".into());
                     }
                 }
-                if error == forge::LIMITED
-                    && let Some(reset) = self.limit.active(Timestamp::now())
-                {
-                    let local = reset.to_zoned(jiff::tz::TimeZone::system());
-                    self.error = Some(format!(
-                        "GitHub rate limit reached. Pull requests refresh again at {}.",
-                        local.strftime("%H:%M")
+                if error == forge::LIMITED {
+                    self.error = Some(self.limit.reset().map_or_else(
+                        || error.into(),
+                        |reset| {
+                            let local = reset.to_zoned(jiff::tz::TimeZone::system());
+                            format!(
+                                "GitHub rate limit reached. Pull requests refresh again at {}.",
+                                local.strftime("%H:%M")
+                            )
+                        },
                     ));
                     return self.advance(Event::Throttled, now);
                 }

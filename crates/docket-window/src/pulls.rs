@@ -11,6 +11,7 @@ pub(super) mod images;
 pub(crate) use images::load as load_image;
 mod order;
 mod refresh;
+mod throttle;
 use refresh::{Cache, Trigger};
 #[cfg(test)]
 pub(super) mod tests;
@@ -119,7 +120,7 @@ enum Receipt {
 #[derive(Default, Clone)]
 pub(super) struct Feed {
     listings: BTreeMap<PathBuf, Cache>,
-    limit: Arc<refresh::RateLimit>,
+    limit: Arc<throttle::RateLimit>,
     order: order::Order,
     comparisons: BTreeMap<approval::Comparison, Option<u64>>,
     description: images::Description,
@@ -310,7 +311,9 @@ impl Shell {
         let Some(model) = &self.model else { return };
         let now = cx.background_executor().now();
         for (index, repo) in model.repos.iter().enumerate() {
-            if !repo.lists_pulls() || (trigger == Trigger::Switch && index != self.repo) {
+            if !repo.lists_pulls()
+                || (matches!(trigger, Trigger::Switch | Trigger::Manual) && index != self.repo)
+            {
                 continue;
             }
             let cache = self
@@ -484,6 +487,7 @@ impl Shell {
         };
         let watched = cache.watched;
         let limit = Arc::clone(&cache.limit);
+        let manual = cache.manual;
         let previous = Self::previous_pulls(cache);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
@@ -491,13 +495,19 @@ impl Shell {
                 .background_spawn(async move {
                     let mut approvals = None;
                     let timeout = Duration::from_secs(12);
-                    let result = forge::list(&repo, &dir, path.as_deref(), timeout, Some(&limit))
-                        .map(|rows| design::attach(rows, &dir, &repo, watched))
-                        .and_then(send_back::restore)
-                        .and_then(|rows| {
-                            approvals = Some(Self::saved_approvals(&dir, watched, &repo, &rows)?);
-                            Ok(rows)
-                        });
+                    let result = forge::list(
+                        &repo,
+                        &dir,
+                        path.as_deref(),
+                        timeout,
+                        Some((&limit, manual)),
+                    )
+                    .map(|rows| design::attach(rows, &dir, &repo, watched))
+                    .and_then(send_back::restore)
+                    .and_then(|rows| {
+                        approvals = Some(Self::saved_approvals(&dir, watched, &repo, &rows)?);
+                        Ok(rows)
+                    });
                     let mut outcomes = Vec::new();
                     if let Ok(rows) = &result {
                         let open: std::collections::BTreeSet<_> =
