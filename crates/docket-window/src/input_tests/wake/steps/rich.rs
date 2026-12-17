@@ -381,6 +381,55 @@ fn picture_retry() {
     assert_eq!(s.state().viewer.as_deref(), Some(url.as_str()));
 }
 #[test]
+fn far_step_pictures() {
+    if !isolated("steps::rich::far_step_pictures") {
+        return;
+    }
+    for width in [658_u16, 1198] {
+        let (mut s, store) = fixture(f32::from(width), 1000., vec![CHART.into()]);
+        let rows = store.list().unwrap();
+        let step = rows
+            .iter()
+            .find(|step| {
+                step.details
+                    .as_ref()
+                    .is_some_and(|d| d.images().any(|url| url == CHART))
+            })
+            .unwrap();
+        s.draw();
+        if let Some(dir) = std::env::var_os("DOCKET_STEP_SHOTS") {
+            s.save_offscreen_fixture(dir, &format!("{width}-local-step"));
+        }
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.fixture("list", vec![]);
+        });
+        s.draw();
+        s.hit("work_mac");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.image_fixture.insert(
+                CHART.into(),
+                fs::read(s.dir.path().join("chart.png")).unwrap(),
+            );
+            shell.machines.step_fixture(Some(step), None);
+        });
+        s.draw();
+        s.hit("Your steps");
+        s.hit("Project picker");
+        s.hit("Choose alpha");
+        s.draw();
+        if let Some(dir) = std::env::var_os("DOCKET_STEP_SHOTS") {
+            s.save_offscreen_fixture(dir, &format!("{width}-far-step"));
+        }
+        assert!(s.visible("View image 1"));
+        s.check_selectable(&step.instruction, "Compare the import");
+        s.hit("View image 1");
+        s.list_key("escape");
+        assert!(s.visible("Done"));
+        assert_eq!(store.list().unwrap(), rows);
+    }
+}
+
+#[test]
 fn picture_order() {
     if !isolated("steps::rich::picture_order") {
         return;

@@ -19,7 +19,6 @@ mod coordinators;
 mod pull_cards;
 mod step_cards;
 mod tickets;
-pub(super) use pull_cards::Picture;
 pub(super) use tickets::Document;
 fn row() -> Div {
     div().flex().items_center().gap_2()
@@ -181,10 +180,14 @@ impl Shell {
         }
     }
     fn switch(&mut self, name: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.viewer = None;
+        self.desk.image_question = None;
         self.flush_wheel();
         self.cancel_divider();
         self.strip = crate::view::Strip::default();
         if let Some(s) = self.machines.session_mut() {
+            s.galleries.clear();
+            s.viewing = None;
             s.pane(crate::desk::Event::Narrow);
         }
         self.picker.dismiss();
@@ -471,6 +474,9 @@ impl Shell {
         choices
     }
     fn machine_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.viewer.is_some() {
+            return;
+        }
         let key = &e.keystroke;
         if let Some(docket_platform::Shortcut::History(direction)) =
             docket_platform::remote_shortcut(cx, key)
@@ -776,6 +782,14 @@ impl Shell {
             }
         }
         self.prepare_divider(window, cx);
+        if !self.machines.menu
+            && self
+                .machines
+                .session()
+                .is_some_and(|s| self.far_decisions_visible(s))
+        {
+            self.prepare_far_images(cx);
+        }
         let mut root = self.machine_root(t, window, cx);
         let mut header = self.top_bar(t, cx);
         let session = self.machines.session();
@@ -936,6 +950,13 @@ impl Shell {
             desk = tickets::panes(desk, s, t, cx);
         }
         let mut panes = Self::pane_row();
+        // As on Local, only a wide comparison spans the divider.
+        let wide_pair = split && self.showing_pairs();
+        let mut modal = if self.far_decisions_visible(s) {
+            self.modal(t, window, cx)
+        } else {
+            None
+        };
         let place = &s.prefs.page.tickets;
         let active = place.active().is_some() || s.layout == crate::desk::State::Focused;
         let view = tickets::View::new(
@@ -958,12 +979,13 @@ impl Shell {
                 view.reading(right)
             } else {
                 self.machine_list(right, s, name, t, cx)
+                    .when(!wide_pair, |pane| pane.children(modal.take()))
             });
         }
         if split {
             panes = panes.child(self.divider_view(t, cx));
         }
-        root.child(desk.child(panes))
+        root.child(desk.child(panes.children(modal)))
     }
     fn machine_list(
         &self,
@@ -1213,6 +1235,36 @@ impl Machines {
         }
         list
     }
+}
+impl Shell {
+    fn illustrated_question(
+        &self,
+        gallery: &super::Gallery,
+        q: &Card,
+        source: &str,
+        interactive: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let review = gallery.design(interactive);
+        let mut shown = q.question.clone();
+        if review.is_some() {
+            shown.header.options.clear();
+        }
+        shown.evidence.retain(|u| !gallery.contains(u));
+        let card = Shell::far_question(&shown, source, t, interactive, cx)
+            .relative()
+            .child(gallery.visibility(cx));
+        if let Some(review) = review {
+            let scope = gpui::SharedString::from(format!(
+                "design-{}-{}",
+                gallery.source.project, gallery.source.target
+            ));
+            card.child(self.review_body(&review, true, t, cx).id(scope))
+        } else {
+            card.child(gallery.previews(t, cx))
+        }
+    }
     fn decision_card(
         &self,
         s: &Session,
@@ -1223,13 +1275,17 @@ impl Machines {
         cx: &Context<Shell>,
     ) -> Div {
         let online = s.fresh(&key, &q.version);
-        let d = self.answers.find(&key);
+        let d = self.machines.answers.find(&key);
         let interactive = online
             && d.is_none_or(|draft| {
                 matches!(draft.phase, Phase::Draft | Phase::Confirmed)
                     && s.data.as_ref().is_some_and(|x| x.store == draft.store)
             });
-        let mut card = Shell::far_question(&q.question, source, t, interactive, cx);
+        let mut card = if let Some(g) = s.gallery(&key.project, &key.id) {
+            self.illustrated_question(g, q, source, interactive, t, cx)
+        } else {
+            Shell::far_question(&q.question, source, t, interactive, cx)
+        };
         let mut resend = false;
         if let Some(d) = d {
             let same_store = s.data.as_ref().is_some_and(|x| x.store == d.store);
@@ -1291,7 +1347,12 @@ impl Machines {
             resend = matches!(&d.result,Some(Outcome::Confirmed{notice:Notice::Failed|Notice::Unknown,version,..}) if version==&q.version);
         }
         let inputs = crate::questions::Inputs {
-            editor: self.answers.editors.get(&key).map(|(_, editor)| editor),
+            editor: self
+                .machines
+                .answers
+                .editors
+                .get(&key)
+                .map(|(_, editor)| editor),
             marked: d.map(|d| &d.marked),
             resend,
             online,
@@ -1302,7 +1363,8 @@ impl Machines {
             t,
             cx,
             inputs,
-            self.far_chat(&key.project, q.question.header.ticket.as_deref(), t, cx),
+            self.machines
+                .far_chat(&key.project, q.question.header.ticket.as_deref(), t, cx),
             move |shell, response, cx| shell.far_click(&key, &reviewed, Click::Reply(response), cx),
         ))
     }
@@ -1379,7 +1441,7 @@ fn section(
                     continue;
                 }
                 empty = false;
-                list = list.child(m.decision_card(s, &source, key, q, t, cx));
+                list = list.child(shell.decision_card(s, &source, key, q, t, cx));
             }
             if empty && data.error.is_none() {
                 list = list.child(line(format!("No questions waiting for you on {name}.")));
@@ -1396,7 +1458,7 @@ fn section(
             let mut rows: Vec<_> = data.rows.iter().flatten().collect();
             rows.sort_by_key(|p| s.linked.as_ref() != Some(&p.number.to_string()));
             for pull in rows {
-                list = list.child(m.pull_card(p, pull, name, t, cx));
+                list = list.child(shell.pull_card(p, pull, name, t, cx));
             }
         }
         Tab::Go => {

@@ -704,6 +704,170 @@ mod tests {
 
     mod far_work;
 
+    #[cfg(unix)]
+    #[test]
+    fn far_design_images_and_pick_are_bound_to_the_reviewed_proposal() {
+        use docket_core::question::{Draft, Kind, Questions};
+        let tmp = sample();
+        let root = tmp.path();
+        let checkout = root.join("sample project");
+        assert!(
+            Command::new("git")
+                .current_dir(&checkout)
+                .args([
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://github.com/demo/alpha.git"
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        crate::executable::install(
+            &root.join("gh"),
+            "#!/bin/sh\n[ \"$1\" = api ] || exit 1\nprintf abcd\n",
+            0o755,
+        );
+        let store = Questions::open(&checkout).unwrap();
+        let image = format!(
+            "https://github.com/demo/alpha/blob/{}/app-1/Trend/peak.png?raw=true",
+            "a".repeat(40)
+        );
+        let other = image.replace("peak.png", "bar.png");
+        let options =
+            format!(r#"{{"Peaks":{{"Trend":["{image}"]}},"Bars":{{"Trend":["{other}"]}}}}"#);
+        let question = store
+            .create_design(
+                Draft {
+                    ticket: Some("app-1".into()),
+                    pull: None,
+                    kind: Kind::Design,
+                    title: "Forecast".into(),
+                    ask: "Choose a chart for Trend.".into(),
+                    recommendation: Some("Peaks".into()),
+                    options: vec!["Peaks".into(), "Bars".into()],
+                    evidence: vec![image.clone(), other],
+                    asked_by: None,
+                },
+                serde_json::from_str(&options).unwrap(),
+                None,
+            )
+            .unwrap();
+        let data = read(root, &[]);
+        let q = card(&data);
+        let req = Request {
+            v: 1,
+            store: data.store.clone(),
+            id: remote::random_id().unwrap(),
+            project: data.projects.first().unwrap().key.clone(),
+            target: question.header.id,
+            version: q.version.clone(),
+            op: "answer".into(),
+            args: Args::Pick {
+                pick: vec!["Peaks".into()],
+            },
+        };
+        let fetch = |url: &str| {
+            let detail = remote::ImageRequest {
+                v: 1,
+                read: "detail".into(),
+                store: req.store.clone(),
+                project: req.project.clone(),
+                target: req.target.clone(),
+                version: req.version.clone(),
+                image: url.into(),
+            };
+            let reply: remote::ImageReply = serde_json::from_slice(&run(
+                root,
+                "snapshot",
+                &serde_json::to_vec(&detail).unwrap(),
+            ))
+            .unwrap();
+            reply.detail.bytes
+        };
+        assert_eq!(fetch(&image).as_deref(), Some("YWJjZA=="));
+        assert!(fetch(&image.replace("peak.png", "unknown.png")).is_none());
+        assert!(matches!(act(root, &req).outcome, Outcome::Confirmed { .. }));
+        assert!(fetch(&image).is_none());
+        let verdict = store.show_with_design(&req.target).unwrap().1.unwrap();
+        assert_eq!(verdict.approved_option.as_deref(), Some("Peaks"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn far_step_image_requires_current_version_and_attached_file() {
+        use docket_core::steps::{Context, Details, Extras, Steps};
+        let tmp = sample();
+        let root = tmp.path();
+        let checkout = root.join("sample project");
+        assert!(
+            Command::new("git")
+                .current_dir(&checkout)
+                .args([
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://github.com/demo/alpha.git"
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        crate::executable::install(
+            &root.join("gh"),
+            "#!/bin/sh\n[ \"$1\" = api ] || exit 1\nprintf abcd\n",
+            0o755,
+        );
+        let image = format!(
+            "https://github.com/demo/alpha/blob/{}/app-1/Trend/chart.png?raw=true",
+            "a".repeat(40)
+        );
+        let store = Steps::open(&checkout).unwrap();
+        store
+            .create_with_details(
+                Some("app-1"),
+                "Compare the chart",
+                "I’ll update the labels.",
+                None,
+                "t99",
+                Extras {
+                    details: Some(Details {
+                        context: Context {
+                            images: vec![image.clone()],
+                            ..Context::default()
+                        },
+                        ..Details::default()
+                    }),
+                    evidence: Vec::new(),
+                },
+            )
+            .unwrap();
+        let data = read(root, &[]);
+        let step = store.list().unwrap().pop().unwrap();
+        let mut request = remote::ImageRequest {
+            v: 1,
+            read: "detail".into(),
+            store: data.store,
+            project: data.projects.first().unwrap().key.clone(),
+            version: remote::step_version(&step).unwrap(),
+            target: step.id,
+            image,
+        };
+        let fetch = |req: &remote::ImageRequest| {
+            let reply: remote::ImageReply =
+                serde_json::from_slice(&run(root, "snapshot", &serde_json::to_vec(req).unwrap()))
+                    .unwrap();
+            reply.detail.bytes
+        };
+        assert_eq!(fetch(&request).as_deref(), Some("YWJjZA=="));
+        let mut changed = request.clone();
+        changed.image = changed.image.replace("chart.png", "other.png");
+        assert!(fetch(&changed).is_none());
+        request.version.push('0');
+        assert!(fetch(&request).is_none());
+    }
+
     #[test]
     fn overview_and_owner_actions() {
         let tmp = sample();

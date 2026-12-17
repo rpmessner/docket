@@ -4,6 +4,45 @@ use std::io::{self, Write};
 use docket_core::{Repository, Ticket, TicketType, Tree};
 use serde::Serialize;
 
+/// Export only legal steps to the local installer. Missing pairs are refusals.
+pub(crate) fn updater_table() -> io::Result<()> {
+    use docket_core::updater::{TABLE, step};
+    #[derive(Serialize)]
+    struct Policy {
+        version: u8,
+        steps: std::collections::BTreeMap<String, (String, Vec<String>)>,
+    }
+    let mut steps = std::collections::BTreeMap::new();
+    for row in TABLE {
+        for &from in row.from {
+            if let Ok(next) = step(from, row.event) {
+                let effects: Vec<_> = next.effects.iter().map(|fx| format!("{fx:?}")).collect();
+                steps.insert(
+                    format!("{from:?}.{:?}", row.event),
+                    (format!("{:?}", next.to), effects),
+                );
+            }
+        }
+    }
+    json(&Policy { version: 1, steps })
+}
+
+pub(crate) fn updater_identity() -> io::Result<()> {
+    #[derive(Serialize)]
+    struct Identity {
+        version: u8,
+        revision: Option<&'static str>,
+        build: Option<&'static str>,
+        window: bool,
+    }
+    json(&Identity {
+        version: 1,
+        revision: option_env!("DOCKET_SOURCE_SHA"),
+        build: option_env!("DOCKET_UPDATE_BUILD"),
+        window: cfg!(feature = "window"),
+    })
+}
+
 pub(crate) fn version() -> io::Result<()> {
     writeln!(io::stdout().lock(), "docket {}", env!("CARGO_PKG_VERSION"))
 }

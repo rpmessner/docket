@@ -323,6 +323,7 @@ impl Shell {
             .flex()
             .flex_row_reverse()
             .items_center()
+            .gap_2()
             .child(title)
             .child(invoke(toggle, cx, move |s, cx| {
                 let from = if s.open_proposal() == Some(&id) {

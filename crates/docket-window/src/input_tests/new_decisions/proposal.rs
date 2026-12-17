@@ -161,16 +161,22 @@ fn proposal_layout() {
             [
                 "Needs your decision",
                 "read go docket-dnc.37.17",
+                "ledger number docket-dnc.37.17",
                 "Approve docket-dnc.37.17",
                 "Keep in Backlog docket-dnc.37.17",
             ]
             .map(|key| s.bounds(key))
         };
+        let button = s.bounds("Show proposal docket-dnc.37.17");
+        let title = s.bounds("read go docket-dnc.37.17");
+        assert!(title.left() >= button.right() + crate::theme::Theme::gap());
         let initial = fixed(&mut s);
         let next = "ledger row docket-dnc.37.18";
         let below = s.bounds(next);
         s.hit("Show proposal docket-dnc.37.17");
         assert_eq!(initial, fixed(&mut s));
+        assert_eq!(button, s.bounds("Hide proposal docket-dnc.37.17"));
+        assert_eq!(button.left(), s.bounds("proposal For you").left());
         assert!(s.bounds(next).top() > below.top());
         capture(&mut s, &format!("new-open-{width}-after"));
         let mut bottom = initial.last().unwrap().bottom();
