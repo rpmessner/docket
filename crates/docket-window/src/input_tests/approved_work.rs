@@ -339,8 +339,8 @@ fn parent_numbers_use_the_epic_not_the_child() {
     rail_copy(&mut s);
 }
 
-fn owner_wait() -> (Session, String) {
-    let mut s = Session::sized(658., 1400.);
+fn held_work(reason: &str, target: &str) -> (Session, Model) {
+    let s = Session::sized(658., 1400.);
     let root = s.dir.path().join("alpha");
     fs::File::create_new(root.join("docket.toml"))
         .unwrap()
@@ -353,16 +353,42 @@ fn owner_wait() -> (Session, String) {
         .unwrap();
     let mut repo = Repository::load(&root).unwrap();
     repo.edit_go(id, true, Some(Owner)).unwrap();
-    repo.hold(id, "Move this ticket to Backlog.", "owner", "t99", &[])
-        .unwrap();
+    repo.hold(id, reason, target, "t99", &[]).unwrap();
     let repo = Repository::load(&root).unwrap();
     let ticket = repo.get(id).unwrap();
     assert_eq!(ticket.status(), docket_core::Status::Open);
     assert!(ticket.parent.is_none() && ticket.blocked_by.is_empty() && ticket.own_go().is_some());
-    assert!(repo.owner_hold(id, None).is_some());
+    assert_eq!(repo.owner_hold(id, None).is_some(), target == "owner");
     let mut model = Model::default();
     model.add_repo(repo);
     model.add_repo(Repository::load(&s.dir.path().join("beta")).unwrap());
+    (s, model)
+}
+
+#[test]
+fn instruction_hold_shows_the_reason_without_a_step() {
+    let reason = "Stopped by you. Say resume test-2 in chat.";
+    let (mut s, model) = held_work(reason, "instruction:f960114c3a07");
+    let root = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model = Some(model);
+        shell.set_builds(Ok(docket_core::herdr::Snapshot::default()));
+    });
+    s.draw();
+    s.hit("Decisions");
+    s.bounds("tab Your steps 0");
+    s.hit("Work approvals");
+    s.bounds("Held test-2");
+    assert_eq!(
+        s.state().pickup_by_repo[&root]["test-2"].reason.as_deref(),
+        Some(reason)
+    );
+}
+
+fn owner_wait() -> (Session, String) {
+    let (mut s, model) = held_work("Move this ticket to Backlog.", "owner");
+    let root = s.dir.path().join("alpha");
+    let id = "test-2";
     let [step] = model.steps[&root].as_slice() else {
         panic!("expected one owner step")
     };

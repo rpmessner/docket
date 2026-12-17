@@ -1,6 +1,7 @@
 #![cfg(unix)]
 mod executable;
 mod fixtures;
+mod support;
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
@@ -80,9 +81,8 @@ mod tests {
         fn run(&self, args: &[&str]) -> Vec<u8> {
             let out = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(&self.0)
+                .envs(super::support::sandbox(&self.0))
                 .env("PATH", &self.0)
-                .env("XDG_RUNTIME_DIR", &self.0)
-                .env("XDG_CONFIG_HOME", &self.0)
                 .env("XDG_STATE_HOME", &self.0)
                 .args(args)
                 .output()
@@ -117,7 +117,12 @@ mod tests {
             stale_claim: bool,
         }
         let repo = Fixture::new("claim");
-        repo.fake_hc(r#"echo '{"terminals":[]}'"#);
+        repo.fake_hc(
+            r#"case "$1" in
+ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
+get) echo '{"state":"live","labels":{"ticket":"x-a.1","role":"issue-chat"}}' ;;
+esac"#,
+        );
         let waiting = ["ready", "--unmarked", "--json"];
         let rows: Vec<Ready> = serde_json::from_slice(&repo.run(&waiting)).unwrap();
         assert_eq!(

@@ -5,6 +5,7 @@ mod board;
 mod builds;
 mod connection;
 mod control;
+mod issue_chat;
 // HeadlessAppContext has no TestAppContext::debug_bounds. Observe real painted
 // bounds without adding a hitbox or a layout child to production windows.
 macro_rules! hit {
@@ -118,6 +119,7 @@ struct Shell {
     live: Option<BTreeSet<String>>,
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
     builds: Option<Vec<String>>,
+    chats: issue_chat::Chats,
     limits: builds::State,
     limit_error: Option<(Option<String>, String)>,
     wakes: wake::Ledger,
@@ -282,6 +284,7 @@ impl Shell {
             live: None,
             terminals: std::collections::BTreeMap::new(),
             builds: None,
+            chats: issue_chat::Chats::default(),
             limits: builds::State::Closed,
             limit_error: None,
             wakes: wake::Ledger::default(),
@@ -422,7 +425,7 @@ impl Shell {
             Ok(observed) => observed.ticket_terminals(),
             Err(_) => std::collections::BTreeMap::new(),
         };
-        let changed = self.terminals != terminals;
+        let changed = self.chats.observe(snapshot.iter().next()) || self.terminals != terminals;
         self.terminals = terminals;
         match snapshot.map(|s| s.builds) {
             Ok(labels) if self.builds.as_ref() != Some(&labels) => {

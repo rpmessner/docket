@@ -15,6 +15,7 @@ use std::{
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 pub(super) const APPEARANCE_TIMEOUT: Duration = Duration::from_secs(15);
+const APP_UNAVAILABLE: &str = "Herdr app unavailable. Check the terminal in Herdr.";
 const UPDATE: &str = "This launcher cannot focus: update coordinator-start";
 
 fn run(mut launcher: Command, timeout: Duration) -> Result<std::process::Output, String> {
@@ -132,7 +133,15 @@ fn launcher_output(
     let directory = executable
         .parent()
         .ok_or("Cannot locate the running docket")?;
-    let inherited = std::env::var_os("PATH");
+    let desktop = docket_platform::herdr::desktop_path().map_err(|e| e.to_string())?;
+    if expected.is_some()
+        && desktop
+            .as_deref()
+            .is_some_and(|path| !super::app_running(path))
+    {
+        return Err(APP_UNAVAILABLE.into());
+    }
+    let inherited = desktop.or_else(|| std::env::var_os("PATH"));
     let paths = std::iter::once(directory.to_owned())
         .chain(inherited.iter().flat_map(std::env::split_paths));
     let mut launcher = Command::new(command);
@@ -239,7 +248,7 @@ fn checked_reply(
         ));
     }
     if stderr.contains("herdr-app unavailable") {
-        return Err("Herdr app unavailable. Check the terminal in Herdr.".into());
+        return Err(APP_UNAVAILABLE.into());
     }
     String::from_utf8(output.stdout).map_err(|e| e.to_string())
 }
@@ -517,6 +526,14 @@ mod tests {
 
     #[test]
     fn scoped_window_launcher_uses_interactive_start_resume_and_pinned_focus() {
+        if !crate::input_tests::isolated_herdr_case(
+            "scoped_launcher",
+            "connection::start::tests::scoped_window_launcher_uses_interactive_start_resume_and_pinned_focus",
+        ) {
+            return;
+        }
+        let probe = std::env::temp_dir().join("app-status");
+        let desktop = docket_platform::herdr::desktop_path().unwrap().is_some();
         let dir = tempfile::tempdir().unwrap();
         crate::pulls::tests::stub(
             dir.path(),
@@ -545,6 +562,7 @@ esac"#,
             )
             .unwrap();
             assert_eq!(initiative_reply(&reply, expected).unwrap(), address);
+            assert_eq!(probe.exists(), desktop && expected.is_some());
         }
     }
 

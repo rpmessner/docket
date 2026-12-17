@@ -2,7 +2,7 @@
 id: docket-fk5
 title: "Start coordinator fails with a bare usage line when coordinator-start predates --pair"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 295 (owner approved at f66c5361)."
 ---
 
 ## For you

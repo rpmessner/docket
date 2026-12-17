@@ -563,32 +563,39 @@ impl Shell {
         gpui::canvas(
             |_, _, _| (),
             move |_, (), window, cx| {
-                this.read(cx).slow("frame", start);
-                this.read(cx).scroll_selection(window, this.downgrade());
-                let local = this.read(cx).machines.selected.is_none();
-                if local {
-                    this.update(cx, Self::validate_menu);
-                    docket_platform::trace_gestures(window);
-                }
+                docket_platform::trace_gestures(window);
+                let remote = this.read(cx).machines.selected.is_some();
                 // A drag can finish over an occluding divider or outside the
                 // root hitbox. Observe both ends at window scope.
                 let pressing = this.clone();
                 window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, w, cx| {
                     if phase == gpui::DispatchPhase::Capture {
                         pressing.update(cx, |s, cx| {
-                            if local && s.menu_press(e, w, cx) {
+                            if !remote && s.menu_press(e, w, cx) {
                                 return;
                             }
                             // The picker and divider can occlude the root hitbox.
-                            if local && let gpui::MouseButton::Navigate(direction) = e.button {
+                            if let gpui::MouseButton::Navigate(direction) = e.button {
                                 cx.stop_propagation();
-                                s.travel(direction, cx);
+                                if remote {
+                                    s.history_move(
+                                        direction == gpui::NavigationDirection::Back,
+                                        cx,
+                                    );
+                                } else {
+                                    s.travel(direction, cx);
+                                }
                             } else {
                                 s.text_down(e, w, cx);
                             }
                         });
                     }
                 });
+                this.read(cx).scroll_selection(window, this.downgrade());
+                if !remote {
+                    this.read(cx).slow("frame", start);
+                    this.update(cx, Self::validate_menu);
+                }
                 let releasing = this.clone();
                 window.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
@@ -606,7 +613,7 @@ impl Shell {
                         moving.update(cx, |s, cx| s.text_move(e, cx));
                     }
                 });
-                if !local {
+                if remote {
                     return;
                 }
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {

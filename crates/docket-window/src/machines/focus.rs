@@ -217,6 +217,15 @@ impl Shell {
                     let Ok(data) = super::transport::fetch(&focus.machine, &[]) else {
                         return false;
                     };
+                    let Ok(path) = docket_platform::herdr::desktop_path() else {
+                        return false;
+                    };
+                    if path
+                        .as_deref()
+                        .is_some_and(|p| !crate::connection::app_running(p))
+                    {
+                        return false;
+                    }
                     let Some(command) = focus.command(&data, |req| {
                         super::transport::send(&focus.machine, docket_core::herdr::Far::Act(req))
                     }) else {
@@ -224,7 +233,7 @@ impl Shell {
                     };
                     docket_platform::checkout::run(
                         std::path::Path::new("."),
-                        None,
+                        path.as_deref(),
                         std::time::Duration::from_secs(5),
                         65_536,
                         command,

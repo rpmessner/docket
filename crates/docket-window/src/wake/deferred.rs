@@ -1,12 +1,13 @@
 //! One-shot notices have no ready edge to rediscover after a restart.
 use super::{
     DeliveryError, Receipts, Shell, Wake,
+    round::{Effect, Event},
     store::{self, Outcome},
 };
 use docket_core::{Repository, Status, Triage, coordinator::Route};
 use gpui::{AppContext, Context};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{path::Path, sync::Arc, time::Duration};
 
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 enum Subject {
@@ -166,23 +167,19 @@ impl Record {
     fn replay(
         mut self,
         root: &Path,
-        config: &docket_core::coordinator::Config,
+        route: &Route,
         stale: bool,
     ) -> Result<Option<Wake>, DeliveryError> {
         use super::{Receipt, Response};
-        let snapshot = docket_core::herdr::snapshot();
-        let routes = config.notices(root, &snapshot);
-        let pull = config.resolve_pull(root, &snapshot);
-        let route = self
-            .subject
-            .ticket()
-            .map_or(&pull, |id| routes.ticket(Some(id)));
         let repo = Repository::load(root).map_err(|e| DeliveryError::Invalid(e.to_string()))?;
         let Some(mut notice) = self.subject.notice(&repo).filter(|_| !stale) else {
             self.apply(root, Receipt::Waiting, Response::Retire)?;
             return Ok(None);
         };
-        if route.address().is_none() || !self.apply(root, Receipt::Waiting, Response::Reachable)? {
+        if route.address().is_none() {
+            return Err(DeliveryError::Refused(route.to_string()));
+        }
+        if !self.apply(root, Receipt::Waiting, Response::Reachable)? {
             return Ok(None);
         }
         if let Wake::NewTickets(ids) = &mut notice {
@@ -196,6 +193,31 @@ impl Record {
         self.apply(root, Receipt::Sending, super::response(&result, true))?;
         result.map(|()| Some(notice))
     }
+}
+
+// One worker per checkout. Share the routing observation, but still check the
+// current ticket and reserve each record immediately before its own paste.
+fn replay_round(
+    root: &Path,
+    config: &docket_core::coordinator::Config,
+    records: Vec<(Record, bool)>,
+) -> Vec<Result<Option<Wake>, DeliveryError>> {
+    let snapshot = docket_core::herdr::snapshot();
+    if let Err(error) = &snapshot {
+        return vec![Err(DeliveryError::Refused(error.to_string()))];
+    }
+    let routes = config.notices(root, &snapshot);
+    let pull = config.resolve_pull(root, &snapshot);
+    records
+        .into_iter()
+        .map(|(record, stale)| {
+            let route = record
+                .subject
+                .ticket()
+                .map_or(&pull, |id| routes.ticket(Some(id)));
+            record.replay(root, route, stale)
+        })
+        .collect()
 }
 
 impl Receipts {
@@ -221,20 +243,21 @@ impl Receipts {
             saved.other = book.other;
         }
     }
+}
 
-    pub(super) fn resume(
+impl store::Book {
+    fn candidates(
         &self,
         repo: &Repository,
         model: &crate::model::Model,
         pulls: &crate::pulls::Feed,
-        cx: &Context<Shell>,
-    ) {
-        let Some(book) = &self.saved else { return };
-        for row in &book.other {
+    ) -> Vec<(Record, bool)> {
+        let mut records = Vec::new();
+        let root = &repo.root;
+        for row in &self.other {
             if row.outcome != Outcome::Waiting {
                 continue;
             }
-            let root = &repo.root;
             let stale = match &row.subject {
                 Subject::Advisory(url, head, check, _) if pulls.checked(root) => {
                     !pulls.current_advisory(root, url, head, check)
@@ -256,18 +279,54 @@ impl Receipts {
             if !stale && address.is_none() && row.subject.notice(repo).is_some() {
                 continue;
             }
-            let root = root.clone();
-            let record = row.clone();
-            let config = model.routing.clone();
-            cx.spawn(async move |this, cx| {
-                let checkout = root.clone();
-                let result = cx
-                    .background_spawn(async move { record.replay(&checkout, &config, stale) })
-                    .await;
-                drop(this.update(cx, |shell, cx| {
-                    if let Some(receipts) = shell.wakes.get_mut(&root) {
-                        receipts.reload_other(&root);
-                    }
+            records.push((row.clone(), stale));
+        }
+        records
+    }
+}
+
+impl Receipts {
+    pub(super) fn resume(
+        &mut self,
+        repo: &Repository,
+        model: &crate::model::Model,
+        pulls: &crate::pulls::Feed,
+        delays: &'static [u64],
+        cx: &Context<Shell>,
+    ) {
+        let Some(book) = &self.saved else { return };
+        let records = book.candidates(repo, model, pulls);
+        if records.is_empty() || self.replay.apply(Event::Refresh) != Some(Effect::Start) {
+            return;
+        }
+        let token = Arc::clone(&self.replay.token);
+        let root = repo.root.clone();
+        let config = model.routing.clone();
+        cx.spawn(async move |this, cx| {
+            let checkout = root.clone();
+            let results = cx
+                .background_spawn(async move { replay_round(&checkout, &config, records) })
+                .await;
+            let retry = results.iter().any(|result| {
+                matches!(
+                    result,
+                    Err(DeliveryError::Refused(_) | DeliveryError::Invalid(_))
+                )
+            });
+            let Ok(true) = this.update(cx, |shell, cx| {
+                let mut schedule = false;
+                if let Some(receipts) = shell.wakes.get_mut(&root)
+                    && Arc::ptr_eq(&token, &receipts.replay.token)
+                {
+                    receipts.reload_other(&root);
+                    let event = if retry && !delays.is_empty() {
+                        Event::Retry
+                    } else {
+                        Event::Finish
+                    };
+                    schedule = receipts.replay.apply(event) == Some(Effect::Schedule);
+                }
+                for result in results {
                     match result {
                         Ok(Some(Wake::Advisory { pull, head, check })) => {
                             shell.pulls.advisory_sent((pull, head, check));
@@ -280,11 +339,40 @@ impl Receipts {
                         }
                         _ => {}
                     }
-                    cx.notify();
-                }));
-            })
-            .detach();
-        }
+                }
+                cx.notify();
+                schedule
+            }) else {
+                return;
+            };
+            let Some((&delay, remaining)) = delays.split_first() else {
+                return;
+            };
+            cx.background_executor()
+                .timer(Duration::from_secs(delay))
+                .await;
+            drop(this.update(cx, |shell, cx| {
+                if let Some(receipts) = shell.wakes.get_mut(&root)
+                    && Arc::ptr_eq(&token, &receipts.replay.token)
+                {
+                    receipts.replay.apply(Event::Due);
+                } else {
+                    return;
+                }
+                if let Some(model) = &shell.model
+                    && !shell.silent(model, &root)
+                    && let Some(repo) = model
+                        .repos
+                        .iter()
+                        .find(|r| r.root == root)
+                        .and_then(crate::model::Checkout::readable)
+                    && let Some(receipts) = shell.wakes.get_mut(&root)
+                {
+                    receipts.resume(repo, model, &shell.pulls, remaining, cx);
+                }
+            }));
+        })
+        .detach();
     }
 }
 

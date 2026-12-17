@@ -486,7 +486,7 @@ impl Book {
         if matches!(r.op.as_str(), "send_back" | "retry_send_back") {
             return Ok(super::pulls::execute(&config, r));
         }
-        if r.target == "coordinator" {
+        if r.target == "coordinator" || r.op == "issue_chat" {
             return Ok(super::coordinators::execute(&config, r));
         }
         if r.project.is_empty() && r.op == "set_limit" {

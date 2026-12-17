@@ -19,6 +19,63 @@ fn restart(s: &mut Session) {
 }
 
 #[test]
+fn mac_focus_is_independent_of_live_labels_and_wake() {
+    if !isolated("scoped::mac_focus_is_independent_of_live_labels_and_wake") {
+        return;
+    }
+    let mut s = Session::open();
+    scoped(&s);
+    let bin = env::temp_dir();
+    let path = bin.as_os_str();
+    assert!(crate::connection::app_running(path));
+    fs::File::create(bin.join("app-down")).unwrap();
+    assert!(!crate::connection::app_running(path));
+    stub(s.dir.path(), "echo '[]'");
+    reload(&mut s, None);
+    approve_epic(&s.dir.path().join("alpha"));
+    reload(&mut s, None);
+    reload(&mut s, None);
+    assert_eq!(
+        messages(),
+        "send --json --if working t41 [docket] ready: test-1.1\n"
+    );
+    fs::File::create(bin.join("build")).unwrap();
+    let snapshot = docket_core::herdr::snapshot().unwrap();
+    assert!(docket_core::herdr::building_ids(&snapshot.builds).contains("test-1.1"));
+    fs::remove_file(bin.join("app-down")).unwrap();
+    assert!(crate::connection::app_running(path));
+    restart(&mut s);
+    assert_eq!(
+        messages(),
+        "send --json --if working t41 [docket] ready: test-1.1\n"
+    );
+}
+
+#[test]
+fn missing_hc_keeps_local_answer_after_restart() {
+    if !isolated("scoped::missing_hc_keeps_local_answer_after_restart") {
+        return;
+    }
+    let mut s = Session::open();
+    fs::remove_file(env::temp_dir().join("hc")).unwrap();
+    assert_eq!(
+        docket_core::herdr::snapshot().unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    let (store, id) = s.ask(None);
+    s.hit("Questions");
+    s.hit("Accept");
+    s.app.run_until_parked();
+    restart(&mut s);
+    assert_eq!(s.state().machine, "Local");
+    assert_eq!(
+        store.show(&id).unwrap().header.answer,
+        Some(docket_core::question::Action::Accept)
+    );
+    assert_eq!(messages(), "");
+}
+
+#[test]
 fn offline_restart() {
     if !isolated("scoped::offline_restart") {
         return;
@@ -172,6 +229,100 @@ fn uncertain_is_not_retried_at_repo() {
     assert!(messages().contains("t41 [docket] ready: test-1.1"));
 }
 
+fn backlog(count: usize) -> Session {
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    reload(&mut s, None);
+    let root = s.dir.path().join("alpha");
+    for n in 0..count {
+        let id = format!("test-x{n}");
+        let task = super::super::COMPLETE
+            .replace("test-1", &id)
+            .replace("status: open", "status: deferred");
+        fs::File::create(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(task.as_bytes())
+            .unwrap();
+    }
+    reload(&mut s, None);
+    assert_eq!(waiting(&s), count);
+    s
+}
+
+fn waiting(s: &Session) -> usize {
+    fs::read_to_string(s.dir.path().join("alpha/.git/docket/notices.json"))
+        .unwrap()
+        .matches("Waiting")
+        .count()
+}
+
+#[test]
+fn decision_backlog() {
+    if !isolated("scoped::decision_backlog") {
+        return;
+    }
+    let mut s = backlog(300);
+    scoped(&s);
+    let listings = env::temp_dir().join("listings");
+    for expected in [2, 1] {
+        fs::File::create(&listings).unwrap();
+        restart(&mut s);
+        let calls = fs::read_to_string(&listings).unwrap().lines().count();
+        // One model refresh; only the first load also has a replay round.
+        assert_eq!(calls, expected);
+        assert_eq!(waiting(&s), 0);
+        let sent = messages();
+        assert_eq!(sent.lines().count(), 300);
+        assert_eq!(
+            sent.lines()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            300
+        );
+        assert!(
+            sent.lines()
+                .all(|line| line.contains("t99 [docket] needs your decision"))
+        );
+    }
+}
+
+#[test]
+fn failed_round_backs_off() {
+    if !isolated("scoped::failed_round_backs_off") {
+        return;
+    }
+    let mut s = backlog(12);
+    scoped(&s);
+    let bin = env::temp_dir();
+    let listings = bin.join("listings");
+    let calls = || fs::read_to_string(&listings).unwrap().lines().count();
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.model.as_mut().unwrap().refresh_routes().unwrap();
+        fs::remove_file(bin.join("scoped")).unwrap();
+        fs::File::create(bin.join("offline")).unwrap();
+        fs::File::create(&listings).unwrap();
+        shell.refresh_ready(false, cx);
+        shell.refresh_ready(false, cx);
+    });
+    s.wait(0);
+    assert_eq!(calls(), 1);
+    assert_eq!(waiting(&s), 12);
+    s.shell
+        .update(&mut s.app, |shell, cx| shell.refresh_ready(false, cx));
+    s.wait(999);
+    assert_eq!(calls(), 1);
+    s.wait(1);
+    assert_eq!(calls(), 2);
+    assert_eq!(waiting(&s), 12);
+    scoped(&s);
+    s.wait(1999);
+    assert_eq!(messages(), "");
+    s.wait(1);
+    assert_eq!(calls(), 3);
+    assert_eq!(waiting(&s), 0);
+    assert_eq!(messages().lines().count(), 12);
+}
+
 #[test]
 fn offline_decisions() {
     if !isolated("scoped::offline_decisions") {
@@ -263,10 +414,25 @@ fn answers() {
 
 #[test]
 fn step_after_move() {
-    use docket_core::steps::{Action, Steps};
-    if !isolated("scoped::step_after_move") {
+    if isolated("scoped::step_after_move") {
+        moved_step();
+    }
+}
+
+#[test]
+fn mac_step_after_move_with_slow_client() {
+    if !isolated("scoped::mac_step_after_move_with_slow_client") {
         return;
     }
+    let bin = env::temp_dir();
+    fs::File::create(bin.join("slow-list")).unwrap();
+    moved_step();
+    assert!(bin.join("delayed").exists());
+    assert!(bin.join("preflight").exists());
+}
+
+fn moved_step() {
+    use docket_core::steps::{Action, Steps};
     let mut s = Session::open();
     scoped(&s);
     let _question = s.ask(None);

@@ -1,5 +1,5 @@
 use super::{Args, Outcome, Request, act, read, remote, sample};
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs, path::Path};
 
 fn seed(path: impl AsRef<Path>, text: impl AsRef<str>) -> std::io::Result<()> {
     use std::io::Write;
@@ -12,8 +12,7 @@ fn seed(path: impl AsRef<Path>, text: impl AsRef<str>) -> std::io::Result<()> {
 fn machine() -> tempfile::TempDir {
     let tmp = sample();
     let hc = tmp.path().join("hc");
-    seed(&hc, "#!/bin/sh\necho '{\"terminals\":[]}'\n").unwrap();
-    fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable::install(&hc, "#!/bin/sh\necho '{\"terminals\":[]}'\n", 0o755);
     tmp
 }
 
@@ -273,7 +272,7 @@ fn builds_guard_withdrawals_and_undo() {
     let receipt = save(root, "mark_go", "app-1", Args::Empty {});
     let undo = request(root, "undo", "app-1", Args::Undo { receipt });
     let hc = root.join("hc");
-    seed(
+    crate::executable::install(
         &hc,
         r#"#!/bin/sh
 case "$1" in
@@ -281,9 +280,8 @@ case "$1" in
  get) echo '{"address":"t8","state":"live","labels":{"ticket":"app-1"}}' ;;
 esac
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).unwrap();
+        0o755,
+    );
     assert!(matches!(replay(root, &undo), Outcome::Changed { .. }));
     for op in ["clear_go", "park_ticket", "close_stale"] {
         let action = request(root, op, "app-1", Args::Empty {});
@@ -346,8 +344,7 @@ esac
         ),
     ] {
         let path = root.join(name);
-        seed(&path, script).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::executable::install(&path, script, 0o755);
     }
     tmp
 }

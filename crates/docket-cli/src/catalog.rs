@@ -592,14 +592,14 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "hold",
         "Record why approved work is waiting.",
-        "<id> --reason <text> [--waits-on owner|<ticket-id>|<question-id>|<step-id>|<pull-request-url>] | --list",
-        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nFor approval, wait on the open pull request URL, not owner. After merge or close, run docket pull show <url> to clear the hold.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
+        "<id> --reason <text> [--waits-on owner|instruction:<id>|<ticket-id>|<question-id>|<step-id>|<pull-request-url>] | --list",
+        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nFor approval, wait on the open pull request URL, not owner. After merge or close, run docket pull show <url> to clear the hold.\nFor an owner stop, use instruction:<id> (12 lowercase hex digits). This creates no step and has no time limit. Run docket release <ticket-id> on resume.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
         &[
             ("--reason", "TEXT", "What needs to happen."),
             (
                 "--waits-on",
                 "TARGET",
-                "owner, a ticket, question or step ID, or a GitHub pull request URL."
+                "owner, instruction:<id>, a ticket, question or step ID, or a GitHub pull request URL."
             ),
             ("--list", "", "Show active holds.")
         ],
@@ -1046,13 +1046,20 @@ pub(crate) static COMMANDS: &[Command] = &[
         } else {
             "Unavailable. Rebuild with default features."
         },
-        "[--machine <name>]",
+        "[--machine <name> | --swipe-log]",
         "Reads the repos list from $XDG_CONFIG_HOME/docket/config.toml.\nIf XDG_CONFIG_HOME is unset, it uses ~/.config/docket/config.toml.",
-        &[(
-            "--machine",
-            "NAME",
-            "Open a new window on this Herdr machine instead of Local."
-        )],
+        &[
+            (
+                "--machine",
+                "NAME",
+                "Open a new window on this Herdr machine instead of Local."
+            ),
+            (
+                "--swipe-log",
+                "",
+                "Print up to 32 recent Mac swipe records without opening a window."
+            )
+        ],
         ["ui", "ui --help"],
         "No ticket output on a terminal or when piped. No --json support."
     ),

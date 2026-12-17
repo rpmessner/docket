@@ -4,6 +4,7 @@ mod action;
 mod add;
 mod decisions;
 mod focus;
+mod issue_chat;
 mod link;
 mod outcomes;
 #[cfg(test)]
@@ -153,6 +154,8 @@ struct Session {
     focus_observed: Option<Overview>,
     #[cfg(test)]
     focus_failure: bool,
+    #[cfg(test)]
+    strip_clock: Option<SystemTime>,
     prefs: Preferences,
     scroll: ScrollHandle,
     state: State,
@@ -193,6 +196,8 @@ impl Session {
             focus_observed: None,
             #[cfg(test)]
             focus_failure: false,
+            #[cfg(test)]
+            strip_clock: None,
             prefs,
             scroll: ScrollHandle::default(),
             state: State::Offline,
@@ -363,6 +368,7 @@ fn retain<T: Clone>(new: &mut Section<T>, prev: Option<&Section<T>>) -> bool {
 #[derive(Clone, Default)]
 pub(super) struct Machines {
     answers: decisions::Answers,
+    chats: BTreeMap<issue_chat::Key, crate::issue_chat::Request>,
     add: add::Form,
     available: bool,
     directory_epoch: u64,
