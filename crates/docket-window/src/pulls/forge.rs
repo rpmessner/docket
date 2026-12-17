@@ -100,21 +100,72 @@ pub(super) fn parse(bytes: &[u8]) -> Listing {
 }
 
 pub(super) fn fetch(repo: &Repo, root: &Path, path: Option<&OsStr>, timeout: Duration) -> Listing {
-    forge::response(checkout::run(
+    list(repo, root, path, timeout, None)
+}
+
+pub(super) const LIMITED: &str = "GitHub rate limit reached.";
+
+fn graphql_reset(root: &Path, path: Option<&OsStr>) -> Option<i64> {
+    #[derive(serde::Deserialize)]
+    struct Quota {
+        resources: Resources,
+    }
+    #[derive(serde::Deserialize)]
+    struct Resources {
+        graphql: Graphql,
+    }
+    #[derive(serde::Deserialize)]
+    struct Graphql {
+        reset: i64,
+    }
+    let Ok(bytes) = run(
+        root,
+        path,
+        Duration::from_secs(5),
+        65_536,
+        &["api", "rate_limit"],
+    ) else {
+        return None;
+    };
+    let Ok(quota) = serde_json::from_slice::<Quota>(&bytes) else {
+        return None;
+    };
+    Some(quota.resources.graphql.reset)
+}
+
+pub(super) fn list(
+    repo: &Repo,
+    root: &Path,
+    path: Option<&OsStr>,
+    timeout: Duration,
+    limit: Option<&super::refresh::RateLimit>,
+) -> Listing {
+    if limit.is_some_and(super::refresh::RateLimit::paused) {
+        return Err(LIMITED);
+    }
+    let output = checkout::run(
         root,
         path,
         timeout,
         forge::LIST_LIMIT,
         forge::open_pulls(repo),
-    ))
-    .and_then(|bytes| parse(&bytes))
-    .map(|mut rows| {
-        let names = forge::advisory_checks(root);
-        for pull in &mut rows {
-            pull.classify(&names);
-        }
-        rows
-    })
+    );
+    if let Some(limit) = limit
+        && let Ok(reply) = &output
+        && !reply.status.success()
+        && limit.observe(&reply.stderr, || graphql_reset(root, path))
+    {
+        return Err(LIMITED);
+    }
+    forge::response(output)
+        .and_then(|bytes| parse(&bytes))
+        .map(|mut rows| {
+            let names = forge::advisory_checks(root);
+            for pull in &mut rows {
+                pull.classify(&names);
+            }
+            rows
+        })
 }
 
 fn run(
