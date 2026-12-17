@@ -2,7 +2,7 @@
 id: docket-lqi.28
 title: "Mac test runs fail at random: new fake hc scripts launch slowly"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-lqi
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 315; work_mac check docket-lqi.28-mac-1 still to confirm."
 ---
 
 ## For you
