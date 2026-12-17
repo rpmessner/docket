@@ -529,7 +529,13 @@ impl Shell {
         cx.notify();
     }
     // Plain references only: the interactive ask renderer resolves links in the active checkout.
-    pub(crate) fn far_question(q: &Question, source: &str, t: Theme, interactive: bool) -> Div {
+    pub(crate) fn far_question(
+        q: &Question,
+        source: &str,
+        t: Theme,
+        interactive: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let h = &q.header;
         let meta = meta_items()
             .text_xs()
@@ -537,25 +543,28 @@ impl Shell {
             .child(
                 div()
                     .map(crate::hit!(source.to_owned()))
-                    .child(source.to_owned()),
+                    .child(Questions.plain(cx, source.to_owned())),
             )
-            .child("For the owner")
-            .children(h.ticket.clone())
-            .children(h.pull.clone())
-            .child(asker(q).to_owned())
-            .child(h.status.as_str())
-            .child(h.id.clone());
+            .child(Questions.plain(cx, "For the owner"))
+            .children(h.ticket.clone().map(|id| Questions.plain(cx, id)))
+            .children(h.pull.clone().map(|url| Questions.plain(cx, url)))
+            .child(Questions.plain(cx, asker(q).to_owned()))
+            .child(Questions.plain(cx, h.status.as_str()))
+            .child(Questions.plain(cx, h.id.clone()));
         let mut card = question_frame(t)
             // Review can nest a second, previously viewed question in the same card.
             .gap_1()
             .p_3()
             .flex_none()
             .child(meta)
-            .child(title_line(t, h.kind, h.title.clone(), false).map(crate::hit!(h.title.clone())))
-            .child(q.ask.clone());
+            .child(
+                title_line(t, h.kind, Questions.plain(cx, h.title.clone()), false)
+                    .map(crate::hit!(h.title.clone())),
+            )
+            .child(Questions.plain(cx, q.ask.clone()));
         if !(interactive && waiting(q) && matches!(h.kind, Kind::Choice | Kind::Multi)) {
             for option in &h.options {
-                card = card.child(format!("• {option}"));
+                card = card.child(Questions.plain(cx, format!("• {option}")));
             }
         }
         if let Some(rec) = &h.recommendation
@@ -565,7 +574,9 @@ impl Shell {
             let text = format!("Recommendation: {rec}");
             card = card.child(recommendation(
                 t,
-                div().map(crate::hit!(text.clone())).child(rec.clone()),
+                div()
+                    .map(crate::hit!(text.clone()))
+                    .child(Questions.plain(cx, rec.clone())),
             ));
         }
         if !q.evidence.is_empty() {
@@ -583,13 +594,13 @@ impl Shell {
                 evidence = evidence.child(
                     div()
                         .text_color(rgb(t.accent))
-                        .child(format!("{}. {name}", i.saturating_add(1))),
+                        .child(Questions.plain(cx, format!("{}. {name}", i.saturating_add(1)))),
                 );
             }
             card = card.child(evidence);
         }
         if let Some(a) = &h.answer {
-            card = card.child(format!("Your answer: {}", answer(a)));
+            card = card.child(Questions.plain(cx, format!("Your answer: {}", answer(a))));
         }
         card
     }

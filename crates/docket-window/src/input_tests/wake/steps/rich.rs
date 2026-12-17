@@ -421,6 +421,7 @@ fn far_step_pictures() {
             s.save_offscreen_fixture(dir, &format!("{width}-far-step"));
         }
         assert!(s.visible("View image 1"));
+        s.check_selectable(&step.instruction, "Compare the import");
         s.hit("View image 1");
         s.list_key("escape");
         assert!(s.visible("Done"));

@@ -1,8 +1,11 @@
-use super::{Click, Phase, Project, Reviewed, Shell, Target, Theme, line, row, stack, status};
+use super::{
+    Click, Pane, Phase, Project, Reviewed, Shell, Target, Theme, row, stack, status, text_line,
+};
 use docket_core::{pull::sent_back::Delivery, remote::Pull};
 use gpui::{Div, SharedString, prelude::*};
 
-fn summary(p: &Pull, mut card: Div) -> Div {
+fn summary(p: &Pull, mut card: Div, cx: &Context<Shell>) -> Div {
+    let line = |text| text_line(Pane::Pulls, cx, text);
     let d = &p.details;
     let merge = match d.mergeable.as_deref() {
         Some("CONFLICTING") => "Conflicts",
@@ -52,7 +55,7 @@ impl Shell {
         {
             details = details.child(row().child(button));
         }
-        Shell::read_only_pull(t, &source, name, p)
+        Shell::read_only_pull(t, &source, name, p, cx)
             .child(details)
             .child(
                 row().flex_wrap().children(chat).children(fix).child(
@@ -96,9 +99,9 @@ impl Shell {
                 card = card.child(prose.block(i, block));
             }
         } else if !p.body.is_empty() {
-            card = card.child(line(p.body.clone()));
+            card = card.child(text_line(Pane::Pulls, cx, p.body.clone()));
         }
-        card = summary(p, card);
+        card = summary(p, card, cx);
         let key = Target {
             machine: machine.clone(),
             project: project.key.clone(),
@@ -112,7 +115,11 @@ impl Shell {
                 Delivery::Unknown => "Notice delivery unknown",
                 Delivery::Sent(_) => "Coordinator notified",
             };
-            card = card.child(line(format!("Sent back · {delivery}")));
+            card = card.child(text_line(
+                Pane::Pulls,
+                cx,
+                format!("Sent back · {delivery}"),
+            ));
         }
         let Some(version) = &d.fix_version else {
             return (card, None);
@@ -126,7 +133,7 @@ impl Shell {
         if let Some(decision) = self.machines.answers.find(&key)
             && (decision.pending() || decision.reviewed.version() == version)
         {
-            card = card.child(line(status(decision)));
+            card = card.child(text_line(Pane::Pulls, cx, status(decision)));
             retry = decision.phase == Phase::Retryable && decision.reviewed.version() == version;
             if (decision.pending() && !retry) || decision.phase == Phase::Confirmed {
                 return (card, None);

@@ -131,7 +131,9 @@ impl<'a> Prose<'a> {
     }
     pub(super) fn far_pull(mut self, gallery: &crate::machines::Gallery) -> Self {
         self.far = Some((Arc::clone(&gallery.source), gallery.description()));
-        self.pull()
+        self.remote = true;
+        self.pane = crate::selection::Pane::Pulls;
+        self
     }
     pub(super) fn document(mut self, source: &str, blocks: &[Block]) -> Self {
         self.source = source.into();
@@ -225,7 +227,15 @@ impl<'a> Prose<'a> {
                 {
                     items = items.child(self.image(key, span));
                 } else {
-                    items = items.child(self.prose(key, group, bold));
+                    // An image gets its own row. Don't copy the Markdown soft break
+                    // separating it from the preceding far pull text.
+                    let group = match group {
+                        [text @ .., last] if self.far.is_some() && last.text == " " => text,
+                        _ => group,
+                    };
+                    if !group.is_empty() {
+                        items = items.child(self.prose(key, group, bold));
+                    }
                 }
             }
             return items.into_any_element();

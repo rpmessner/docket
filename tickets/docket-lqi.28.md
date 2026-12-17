@@ -2,7 +2,7 @@
 id: docket-lqi.28
 title: "Mac test runs fail at random: new fake hc scripts launch slowly"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-lqi
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 315; work_mac check docket-lqi.28-mac-1 still to confirm."
 ---
 
 ## For you
@@ -39,3 +39,4 @@ No
 
 ## Notes
 - 2026-12-17 user: 2026-12-17 work_mac also saw stalled build_turns_agree_across_commands fail one-at-a-time on main 1f3b796e every run, and far_work mark_remove_and_park fail in parallel; check whether these are the same cause.
+- 2026-12-17 user: 2026-12-17 docket-lqi.28-mac-1 (work_mac, 96cee0b8, three full runs): CLI tests pass 3/3 under load 37-72; window tests fail on issue_chat (every run, also alone) and once on global_controls; filed as docket-lqi.30.

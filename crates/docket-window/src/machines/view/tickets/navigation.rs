@@ -94,6 +94,7 @@ impl Session {
 
 impl Shell {
     pub(in crate::machines::view) fn enter_machine_page(&mut self, cx: &mut Context<Self>) {
+        self.selection.clear();
         self.machines.set_reader_menu(None);
         let Some(s) = self.machines.session_mut() else {
             return;
