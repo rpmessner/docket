@@ -91,6 +91,21 @@ def sample_background(pid, observe, trace):
         current = observe(pid)
 
 
+def check_reuse(pid, background, observe, ui):
+    if ui('--machine', 'other') != b'Choose the machine in the open docket window.':
+        raise Failed('machine')
+    observation = observe(pid)
+    if observation != f'{background} 1':
+        raise Failed(f'focus-after-machine {describe(pid, observation, {})}')
+    try:
+        output = ui()
+    except subprocess.CalledProcessError as error:
+        raise Failed(f'reuse-output exit {error.returncode}') from error
+    if output:
+        detail = output.decode(errors='replace')[:80]
+        raise Failed(f'reuse-output {detail}')
+
+
 def exercise(root, probe, trace):
     env = dict(HOME=str(root), PATH='/usr/bin:/bin', XDG_RUNTIME_DIR=str(root),
                XDG_CONFIG_HOME=str(root / 'config'), XDG_DATA_HOME=str(root / 'data'),
@@ -156,10 +171,7 @@ def exercise(root, probe, trace):
               'When Docket comes forward, minimize it with its yellow button, '
               'wait two seconds and click its Dock icon. ')
         background = sample_background(pid, observe, trace)
-        if ui('--machine', 'other') != b'Choose the machine in the open docket window.':
-            raise Failed('machine')
-        if observe(pid) != f'{background} 1' or ui():
-            raise Failed('focus')
+        check_reuse(pid, background, observe, ui)
         wait_for('front', lambda: observe(pid) == f'{pid} 1')
         wait_for('minimize', lambda: observe(pid).endswith(' 0'), 60)
         wait_for('reopen', lambda: observe(pid) == f'{pid} 1', 60)
