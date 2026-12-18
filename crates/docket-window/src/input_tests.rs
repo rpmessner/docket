@@ -11,6 +11,7 @@ use crate::pulls::tests::HEAD;
 mod answered;
 mod backlog_layout;
 mod board_lanes;
+mod checkins;
 mod colours;
 mod design;
 mod divider;
