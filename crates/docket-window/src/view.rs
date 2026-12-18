@@ -619,6 +619,13 @@ impl Shell {
     ) {
         self.prepare();
         self.finish_visit();
+        #[cfg(test)]
+        if crate::input_tests::kit::show_sheet() {
+            self.prepare_checkins(cx);
+            self.refresh_pulls(cx);
+            self.check_start(cx);
+            return;
+        }
         self.prepare_graph(start, window, cx);
         self.prepare_editors(t, window, cx);
         self.prepare_search(t, window, cx);
