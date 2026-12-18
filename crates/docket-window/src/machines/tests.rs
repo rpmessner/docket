@@ -19,6 +19,7 @@ fn snapshot(questions: Vec<Question>) -> Overview {
     Overview {
         ticket_version: Some(1),
         signed_approval_version: None,
+        revision: None,
         v: 1,
         store: "a".repeat(32),
         receipts: vec![],
