@@ -1,3 +1,4 @@
+mod header_note;
 mod linked;
 mod order;
 use super::{COMPLETE, Model, Session, Write, fs};

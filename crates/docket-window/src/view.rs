@@ -332,7 +332,7 @@ impl Shell {
         let root = if self.search.is_some() {
             root
         } else {
-            // Reclaim focus when the document dock (and its focused button) disappears.
+            // Reclaim focus when the document header (and its focused button) disappears.
             let key = if self.screen.document() {
                 "document-focus"
             } else {
@@ -525,7 +525,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui_font = crate::theme::font(cx);
         let start = std::time::Instant::now();
-        self.popup.frame(window);
+        self.popup.frame(window, cx);
         if self.size != window.viewport_size() {
             self.popup.dismiss();
             self.size = window.viewport_size();
@@ -537,6 +537,7 @@ impl Render for Shell {
         self.scale = window.scale_factor();
         self.appearance = docket_platform::THEME_SOURCE.appearance(window.appearance());
         self.picker.prepare_tabs(cx);
+        self.sync_update_saving(cx);
         let t = self
             .model
             .as_ref()
@@ -545,11 +546,11 @@ impl Render for Shell {
         self.picker.wrapped = self.wrap_bar(t, window, cx);
         self.selection.frame(t.border);
         if let Some(name) = self.machines.selected.clone() {
-            self.popup.dismiss();
             window.set_window_title(&format!("docket · {name}"));
             return self
                 .machine_screen(&name, t, window, cx)
                 .child(Self::monitor(cx.entity(), start))
+                .children(self.context_menu(t, cx))
                 .on_scroll(cx.listener(Self::history_swipe))
                 .font_family(ui_font);
         }
@@ -557,7 +558,7 @@ impl Render for Shell {
         self.prepare();
         self.finish_visit();
         self.prepare_graph(start, window, cx);
-        self.prepare_editors(t, cx);
+        self.prepare_editors(t, window, cx);
         self.prepare_search(t, window, cx);
         self.prepare_divider(window, cx);
         self.prepare_timeline(window, cx);
@@ -638,7 +639,7 @@ impl Shell {
                 window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, w, cx| {
                     if phase == gpui::DispatchPhase::Capture {
                         pressing.update(cx, |s, cx| {
-                            if !remote && s.menu_press(e, w, cx) {
+                            if s.menu_press(e, w, cx) {
                                 return;
                             }
                             // The picker and divider can occlude the root hitbox.
@@ -661,8 +662,8 @@ impl Shell {
                 this.read(cx).scroll_selection(window, this.downgrade());
                 if !remote {
                     this.read(cx).slow("frame", start);
-                    this.update(cx, Self::validate_menu);
                 }
+                this.update(cx, |s, cx| s.validate_menu(window, cx));
                 let releasing = this.clone();
                 window.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
@@ -680,12 +681,12 @@ impl Shell {
                         moving.update(cx, |s, cx| s.text_move(e, cx));
                     }
                 });
-                if remote {
-                    return;
-                }
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
                         if this.update(cx, |s, cx| s.menu_scroll(e, cx)) {
+                            return;
+                        }
+                        if remote {
                             return;
                         }
                         if this.read(cx).divider.dragging() {
@@ -748,14 +749,11 @@ impl Shell {
         let root = stack()
             .when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus)
             .capture_key_down(Self::window_key);
-        if self.machine_form_focused(window, cx) {
-            return root;
-        }
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
         }
         let root = root.capture_key_down(cx.listener(Self::menu_key));
-        if self.popup.open() {
+        if self.popup.open() || self.machine_form_focused(window, cx) {
             return root;
         }
         let root = root.capture_key_down(cx.listener(Self::text_key));

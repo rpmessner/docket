@@ -164,7 +164,7 @@ fn reader_and_document_scroll_clear_fixed_bottom_bars() {
             ));
         }
 
-        // 2. Build document drawer (brief.md) scrolled to end clears the document dock.
+        // 2. Build document drawer (brief.md) scrolled to end keeps bottom padding inside reader viewport.
         s.shell.update(&mut s.app, |shell, _| {
             shell.scroll.drawer.set_offset(gpui::Point::default());
         });
@@ -178,21 +178,22 @@ fn reader_and_document_scroll_clear_fixed_bottom_bars() {
         });
         assert!(max_doc.y > px(0.));
         s.draw();
-        let dock = s.bounds("document dock");
-        let doc_body = s.bounds("reader body");
-        // The scroll container's recorded origin moves with its offset, so add the
-        // offset back to get the fixed viewport bottom.
-        let doc_vp_bot = doc_body.origin.y + max_doc.y + doc_body.size.height;
+        assert!(!s.visible("document dock"));
+        let doc_vp = s.bounds("reader viewport");
+        let doc_panel = s.bounds("reader panel");
         let last_doc = text_bottom(&mut s, LAST_DOC_LINE);
         save_shot(&mut s, &format!("doc-{width}"));
-        if !(last_doc + px(MIN_BOTTOM_PAD) <= doc_vp_bot && doc_vp_bot < dock.top()) {
+        if !(last_doc + px(MIN_BOTTOM_PAD) <= doc_vp.bottom()
+            && doc_vp.bottom() < doc_panel.bottom())
+        {
             failures.push(format!(
-                "doc {width}: last={last_doc:?} vp_bot={doc_vp_bot:?} dock_top={:?}",
-                dock.top()
+                "doc {width}: last={last_doc:?} vp_bot={:?} panel_bot={:?}",
+                doc_vp.bottom(),
+                doc_panel.bottom()
             ));
         }
 
-        // 3. Linked evidence document (evidence_view) scrolled to end clears the document dock.
+        // 3. Linked evidence document (evidence_view) scrolled to end keeps bottom padding inside reader viewport.
         s.shell.update(&mut s.app, |shell, _| {
             shell.open_target("docs/spec.md", None, &[]).unwrap();
         });
@@ -204,15 +205,16 @@ fn reader_and_document_scroll_clear_fixed_bottom_bars() {
         });
         assert!(max_ev.y > px(0.));
         s.draw();
-        let ev_dock = s.bounds("document dock");
-        let ev_body = s.bounds("reader body");
-        let ev_vp_bot = ev_body.origin.y + max_ev.y + ev_body.size.height;
+        assert!(!s.visible("document dock"));
+        let ev_vp = s.bounds("reader viewport");
+        let ev_panel = s.bounds("reader panel");
         let last_ev = text_bottom(&mut s, LAST_EVIDENCE_LINE);
         save_shot(&mut s, &format!("evidence-{width}"));
-        if !(last_ev + px(MIN_BOTTOM_PAD) <= ev_vp_bot && ev_vp_bot < ev_dock.top()) {
+        if !(last_ev + px(MIN_BOTTOM_PAD) <= ev_vp.bottom() && ev_vp.bottom() < ev_panel.bottom()) {
             failures.push(format!(
-                "evidence {width}: last={last_ev:?} vp_bot={ev_vp_bot:?} dock_top={:?}",
-                ev_dock.top()
+                "evidence {width}: last={last_ev:?} vp_bot={:?} panel_bot={:?}",
+                ev_vp.bottom(),
+                ev_panel.bottom()
             ));
         }
     }

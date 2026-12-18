@@ -171,16 +171,23 @@ impl Shell {
         px(if self.split_visible() { 10. } else { 16. })
     }
 
-    fn reader_bar(&self, t: Theme, ticket: Option<&Ticket>, cx: &Context<Self>) -> Div {
-        let bar = div().flex().items_center().flex_none().gap_2();
-        if self.screen.document() {
-            return bar
-                .map(crate::hit!("document dock"))
-                .p_2()
-                .rounded(px(8.))
-                .bg(rgb(t.chrome))
-                .when_some(self.ticket_id(), |d, id| {
-                    d.child(kit::icon_button(
+    fn document_bar(&self, bar: Div, t: Theme, cx: &Context<Self>) -> Div {
+        let doc_name = self
+            .evidence
+            .name()
+            .or(self.document.as_deref())
+            .unwrap_or("Document")
+            .to_owned();
+        let doc_tip = doc_name.clone();
+        bar.when_some(self.ticket_id(), |d, id| {
+            let id = id.to_owned();
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_none()
+                    .gap_0()
+                    .child(kit::icon_button(
                         t,
                         "back",
                         "Back to ticket",
@@ -191,34 +198,63 @@ impl Shell {
                     ))
                     .child(
                         div()
+                            .id("document-ticket")
                             .map(crate::hit!("document ticket"))
-                            .min_w_0()
-                            .truncate()
+                            .flex_none()
+                            .cursor_pointer()
                             .text_sm()
                             .text_color(rgb(t.accent))
-                            .child(id.to_owned()),
-                    )
+                            .hover(Styled::underline)
+                            .child(id)
+                            .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_sm()
+                    .text_color(rgb(t.muted))
+                    .child("/"),
+            )
+        })
+        .child(
+            div()
+                .id("document-name")
+                .map(crate::hit!("document name"))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(t.foreground))
+                .role(gpui::Role::Heading)
+                .aria_label(doc_name.clone())
+                .tooltip(move |_, cx| {
+                    cx.new(|_| crate::connection::Tip(doc_tip.clone(), t))
+                        .into()
                 })
-                .child(div().flex_1())
-                .child(kit::icon_button(
-                    t,
-                    "close",
-                    "Close",
-                    Icon::Error,
-                    32.,
-                    kit::State::Rest,
-                    cx.listener(|s, _, _, cx| s.navigate(Event::Close, cx)),
-                ));
-        }
+                .child(crate::selection::Pane::Title.plain(cx, doc_name)),
+        )
+    }
+
+    fn reader_bar(&self, t: Theme, ticket: Option<&Ticket>, cx: &Context<Self>) -> Div {
         let scrolled = self.scroll.drawer.offset().y < px(0.);
-        let id = self.ticket_id().unwrap_or_default().to_owned();
-        bar.px(self.reader_gutter())
+        let bar = div()
+            .flex()
+            .items_center()
+            .flex_none()
+            .gap_2()
+            .px(self.reader_gutter())
             .py_3()
             .bg(rgb(t.surface))
             .border_b_2()
             .border_color(rgb(if scrolled { t.accent } else { t.muted }))
-            .map(crate::hit!("reader header"))
-            .child(
+            .map(crate::hit!("reader header"));
+        let bar = if self.screen.document() {
+            self.document_bar(bar, t, cx)
+        } else {
+            let id = self.ticket_id().unwrap_or_default().to_owned();
+            bar.child(
                 div()
                     .id("reader-number")
                     .flex_1()
@@ -236,15 +272,16 @@ impl Shell {
                     })
                     .child(crate::selection::Pane::Title.plain(cx, id)),
             )
-            .child(kit::icon_button(
-                t,
-                "close-ticket",
-                "Close",
-                Icon::Error,
-                66.,
-                kit::State::Rest,
-                cx.listener(|s, _, _, cx| s.navigate(Event::Close, cx)),
-            ))
+        };
+        bar.child(kit::icon_button(
+            t,
+            "close-ticket",
+            "Close",
+            Icon::Error,
+            66.,
+            kit::State::Rest,
+            cx.listener(|s, _, _, cx| s.navigate(Event::Close, cx)),
+        ))
     }
 
     pub(super) fn ticket_reading(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
@@ -279,25 +316,16 @@ impl Shell {
             .w_full()
             .map(crate::hit!("reader panel"))
             .bg(rgb(t.chrome))
-            .when(document, |reader| {
-                reader
-                    .bg(rgb(t.surface))
-                    .py_4()
-                    .px(self.reader_gutter())
-                    .gap_2()
-            })
-            .when(!document, |d| d.child(self.reader_bar(t, ticket, cx)))
+            .child(self.reader_bar(t, ticket, cx))
             .children(self.evidence.error.as_ref().map(|e| {
                 div()
                     .map(crate::hit!("reader error"))
+                    .px(self.reader_gutter())
+                    .pt_2()
                     .text_color(rgb(t.colors[2]))
                     .child(e.replacen("Go not saved.", "Approval not saved.", 1))
             }))
-            .child(if document {
-                crate::scroll_cue::wrap(content, &self.scroll.drawer, t.surface, t)
-                    .map(crate::hit!("document viewport"))
-                    .into_any_element()
-            } else {
+            .child(
                 div()
                     .flex()
                     .flex_col()
@@ -307,20 +335,19 @@ impl Shell {
                     .my_3()
                     .overflow_hidden()
                     .map(crate::hit!("reader viewport"))
+                    .when(document, |d| d.map(crate::hit!("document viewport")))
                     .child(crate::scroll_cue::wrap(
                         content,
                         &self.scroll.drawer,
                         t.chrome,
                         t,
-                    ))
-                    .into_any_element()
-            })
+                    )),
+            )
             .children(
                 ticket
                     .filter(|ticket| !document && ticket.status() != Status::Closed)
                     .map(|ticket| self.reader_approval(repo, ticket, t, cx)),
             )
-            .when(document, |d| d.child(self.reader_bar(t, ticket, cx)))
     }
     fn question_link(
         &self,
@@ -365,15 +392,15 @@ impl Shell {
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_col().gap_1().pb_4();
         let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
-        let title = div().text_size(px(18.)).font_weight(FontWeight::BOLD);
         if let Some(name) = &self.document {
-            body = body.child(title.child(text(name.clone())));
             if self.drawer.blocks.is_none() {
                 return body.child(format!("Could not read builds/{}/{name}. Check that the file exists and is readable text.",ticket.id));
             }
         } else {
             body = body.child(
-                title
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::BOLD)
                     .line_height(px(24.))
                     .mb_2()
                     .child(text(ticket.title.clone())),
@@ -518,7 +545,9 @@ impl Shell {
         body
     }
     fn markdown_body(&self, mut body: Div, t: Theme, ticket: &Ticket, cx: &Context<Self>) -> Div {
-        body = body.child(div().my_2().border_t_1().border_color(rgb(t.border)));
+        if !self.screen.document() {
+            body = body.child(div().my_2().border_t_1().border_color(rgb(t.border)));
+        }
         if let Some(blocks) = &self.drawer.blocks {
             if blocks.is_empty() {
                 return body.child(if self.screen.document() {

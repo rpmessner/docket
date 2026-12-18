@@ -59,6 +59,7 @@ mod shot;
 mod steps;
 mod theme;
 mod timeline;
+mod update;
 mod view;
 mod viewer;
 mod wake;
@@ -135,6 +136,8 @@ struct Shell {
     wakes: wake::Ledger,
     connections: connection::Actions,
     installed: Option<Instant>,
+    update: update::UpdatePill,
+    pending_session: Option<update::RelaunchSession>,
 }
 impl Shell {
     fn owner_name(&self) -> Option<&str> {
@@ -203,6 +206,7 @@ impl Shell {
             shell.active = window.is_window_active();
             if shell.active {
                 shell.activate_pulls(cx);
+                shell.refresh_update_status(cx);
             } else {
                 shell.cancel_divider();
                 shell.popup.dismiss();
@@ -243,15 +247,19 @@ impl Shell {
     fn empty(journal: Option<journal::Journal>) -> Self {
         #[cfg(test)]
         input_tests::isolate_herdr();
+        let picker = view::Picker::load(journal.as_ref());
+        let divider = divider::Divider::load(journal.as_ref());
+        let screenshot_mode = paired::mode::load(journal.as_ref());
+        let pending_session = update::RelaunchSession::take(journal.as_ref());
         Self {
             machines: machines::Machines::default(),
             model: None,
             scope: scope::Scope::Project,
             inboxes: std::collections::BTreeMap::default(),
-            picker: view::Picker::load(journal.as_ref()),
+            picker,
             popup: menu::Popup::default(),
-            divider: divider::Divider::load(journal.as_ref()),
-            screenshot_mode: paired::mode::load(journal.as_ref()),
+            divider,
+            screenshot_mode,
             selection: selection::Selection::default(),
             desk_focus: None,
             divider_focus: None,
@@ -301,6 +309,8 @@ impl Shell {
             wakes: wake::Ledger::default(),
             connections: connection::Actions::default(),
             installed: None,
+            pending_session,
+            update: update::UpdatePill::default(),
         }
     }
     fn install(&mut self, mut model: Model, started: Instant, cx: &mut Context<Self>) -> bool {
@@ -348,6 +358,10 @@ impl Shell {
         self.repo = current.unwrap_or_default();
         if current.is_none() {
             drop(self.transition(Event::Switch, None));
+        }
+        if startup {
+            self.restore_relaunch_session(cx);
+            self.refresh_update_status(cx);
         }
         self.check_alerts(cx);
         self.graph.invalidate();
@@ -471,12 +485,14 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let started = Instant::now();
-                let (config, ids, claimed) = match this.update(cx, |shell, _| {
+                let (config, ids, claimed, update_root) = match this.update(cx, |shell, _| {
+                    let root = shell.update_root();
                     shell.model.as_ref().map(|m| {
                         (
                             m.routing.clone(),
                             m.initiative_ids.clone(),
                             m.claimed.clone(),
+                            root,
                         )
                     })
                 }) {
@@ -484,10 +500,21 @@ impl Shell {
                     Ok(None) => continue,
                     Err(_) => break,
                 };
-                let (global, routes, initiatives, scopes, watched_contacts, builds) = cx
+                let (
+                    global,
+                    routes,
+                    initiatives,
+                    scopes,
+                    watched_contacts,
+                    builds,
+                    observed_update,
+                ) = cx
                     .background_spawn(async move {
                         let mut snapshot = docket_core::herdr::window_snapshot();
                         claimed.observe(&mut snapshot);
+                        let observed_update = update_root
+                            .as_deref()
+                            .map(|root| update::read_observed(root, docket_wire::SOURCE_SHA));
                         (
                             config.global(&snapshot),
                             config.links(&snapshot),
@@ -495,18 +522,28 @@ impl Shell {
                             config.notice_scopes(&snapshot),
                             config.watched_contacts(&snapshot),
                             snapshot,
+                            observed_update,
                         )
                     })
                     .await;
                 if this
                     .update(cx, |shell, cx| {
+                        let update_changed = observed_update.is_some_and(|observed| {
+                            let now = shell.update.now();
+                            let busy = shell.update_write_in_flight();
+                            shell.update.apply(observed, now, busy)
+                        });
                         if shell.installed.is_some_and(|t| t > started) {
+                            if update_changed {
+                                cx.notify();
+                            }
                             return;
                         }
                         let cleared = shell.connections.observe(&routes);
                         let changed = shell.set_builds(builds);
                         if let Some(model) = &mut shell.model
                             && (changed
+                                || update_changed
                                 || model.global != global
                                 || model.routes != routes
                                 || model.initiatives != initiatives
@@ -522,6 +559,7 @@ impl Shell {
                             shell.check_ended(cx);
                             cx.notify();
                         } else if cleared
+                            || update_changed
                             || !shell.wakes.is_empty()
                             || shell.model.as_ref().is_some_and(|m| {
                                 m.routes
@@ -568,7 +606,13 @@ pub fn run_on(initial: Option<String>) -> io::Result<()> {
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 let mut shell = Shell::new(path, window, cx);
-                shell.start_machines(initial, cx);
+                let restored_machine = initial.or_else(|| {
+                    shell
+                        .pending_session
+                        .as_ref()
+                        .and_then(|s| s.machine.clone())
+                });
+                shell.start_machines(restored_machine, cx);
                 shell
             })
         });

@@ -9,6 +9,8 @@ use crate::{kit, model::Checkout};
 mod actions;
 use gpui::{Div, div, prelude::*, rgb};
 
+const HEADER_HELP: &str = "Approve records your assent in docket; Send back asks the coordinator for a fix. Neither merges or changes the pull request.";
+
 fn pull_color(t: Theme, state: State) -> u32 {
     match state {
         State::Approved => t.closed,
@@ -124,6 +126,49 @@ fn other_target_section(t: Theme, count: usize, compact: bool) -> Div {
                 .map(crate::hit!(heading.clone()))
                 .child(heading),
         )
+}
+
+fn waiting_header(t: Theme, count: usize, detail: Option<String>, compact: bool) -> Div {
+    let status = if count > 0 {
+        let label = format!("{count} waiting");
+        t.pill(t.needs_you)
+            .map(crate::hit!(label.clone()))
+            .child(label)
+    } else {
+        div()
+            .flex_none()
+            .text_color(rgb(t.muted))
+            .map(crate::hit!("Nothing waiting"))
+            .child("Nothing waiting")
+    };
+    let mut row = div()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .gap_1()
+        .text_sm()
+        .when(compact, Styled::text_xs)
+        .map(crate::hit!("pulls waiting header"))
+        .child(status);
+    if let Some(detail) = detail {
+        row = row
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(t.muted))
+                    .map(crate::hit!("pulls waiting separator"))
+                    .child("·"),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(t.muted))
+                    .map(crate::hit!(detail.clone()))
+                    .child(detail),
+            );
+    }
+    row
 }
 
 impl Shell {
@@ -278,7 +323,12 @@ impl Shell {
                 )));
             }
         }
-        list = list.child(format!("{} waiting · Oldest first", self.queue_count(true)));
+        list = list.child(waiting_header(
+            t,
+            self.queue_count(true),
+            Some("Oldest first".into()),
+            false,
+        ));
         let mut on_target = Vec::new();
         let mut off_target = Vec::new();
         for item @ (_, p, cache) in self.ordered_pulls() {
@@ -344,24 +394,8 @@ impl Shell {
                     .child(format!("Stale · {reason}")),
             );
         } else if let Some(count) = self.pull_count(self.repo) {
-            header = header.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(t.needs_you))
-                    .text_xs()
-                    .child(format!("{count} waiting")),
-            );
-            if let Some(age) = cache.and_then(|c| c.age(cx.background_executor().now())) {
-                header = header.child(
-                    div()
-                        .text_sm()
-                        .min_w_0()
-                        .truncate()
-                        .when(compact, Styled::text_xs)
-                        .text_color(rgb(t.muted))
-                        .child(age),
-                );
-            }
+            let age = cache.and_then(|c| c.age(cx.background_executor().now()));
+            header = header.child(waiting_header(t, count, age, compact));
         }
         header = header.child(div().flex_1());
         header = if cache.is_some_and(|c| c.remote.repo().is_none()) {
@@ -430,19 +464,17 @@ impl Shell {
                 on_target.push(p);
             }
         }
+        if !on_target.is_empty() {
+            list = list.child(
+                div()
+                    .text_size(gpui::px(12.))
+                    .text_color(rgb(t.muted))
+                    .map(crate::hit!(HEADER_HELP))
+                    .child(HEADER_HELP),
+            );
+        }
         for p in &on_target {
             list = list.child(self.listed_pull(repo, p, t, cx));
-        }
-        if !on_target.is_empty() {
-            let help = if on_target
-                .iter()
-                .any(|p| matches!(p.status().0, State::Failing | State::Conflicts))
-            {
-                "Send back asks the coordinator for a fix. It doesn’t change the pull request or revoke approval."
-            } else {
-                "Approve records your assent in docket. It does not merge or submit a review."
-            };
-            list = list.child(div().text_sm().text_color(rgb(t.muted)).child(help));
         }
         if !off_target.is_empty() {
             let mut section = other_target_section(t, off_target.len(), false);
@@ -550,7 +582,11 @@ impl Shell {
             | Action::SelectProject
             | Action::Pin
             | Action::Unpin
-            | Action::CopySelection => {}
+            | Action::CopySelection
+            | Action::Cut
+            | Action::Copy
+            | Action::Paste
+            | Action::SelectAll => {}
         }
     }
     fn launch_pull(&mut self, url: String, cx: &mut Context<Self>) {

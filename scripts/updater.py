@@ -228,6 +228,27 @@ class Updater:
             write(self.pending, dict(txn, on_disk=True))
         self.step('Verified')
 
+    def load_staged(self, name):
+        if not name or not self.authorized():
+            return False
+        try:
+            self.validate_root()
+            folder = self.generation(name)
+            if folder is None:
+                return False
+            target = Target(**read(folder / 'receipt.json')['target'])
+            self.verify(folder, target)
+            old = self.active()
+            if old is not None:
+                installed = Target(**read(old / 'receipt.json')['target'])
+                if target.generation <= installed.generation:
+                    return False
+        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+            return False
+        self.candidate = folder
+        self.state = 'Ready'
+        return True
+
     def poll(self):
         return self.run(False)
 
