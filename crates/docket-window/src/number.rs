@@ -255,6 +255,19 @@ impl Presentation {
     }
 }
 
+fn parent_id(id: String, overlay: bool) -> Div {
+    div()
+        .map(|d| {
+            if overlay {
+                d.flex_none().whitespace_nowrap()
+            } else {
+                d.min_w_0().truncate()
+            }
+        })
+        .map(crate::hit!(format!("Parent ID {id}")))
+        .child(id)
+}
+
 impl RenderOnce for Number {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
@@ -303,18 +316,8 @@ impl RenderOnce for Number {
             .when(
                 !matches!(self.presentation, Presentation::Board | Presentation::Tile),
                 |row| {
-                    row.child(
-                        div()
-                            .map(|d| {
-                                if matches!(self.presentation, Presentation::ListOverlay { .. }) {
-                                    d.flex_none().whitespace_nowrap()
-                                } else {
-                                    d.min_w_0().truncate()
-                                }
-                            })
-                            .map(crate::hit!(format!("Parent ID {id}")))
-                            .child(id),
-                    )
+                    let overlay = matches!(self.presentation, Presentation::ListOverlay { .. });
+                    row.child(parent_id(id, overlay))
                 },
             )
             .child(

@@ -224,7 +224,7 @@ fn inside(outer: gpui::Bounds<gpui::Pixels>, inner: gpui::Bounds<gpui::Pixels>) 
 // The Graph card is the bounds rule: confirmation and long Finished titles stay inside it.
 #[test]
 fn graph_card_text_stays_inside_card_in_narrow_panes() {
-    let single = crate::theme::Theme::SINGLE_TRIM as f32;
+    let single = f32::from(u16::try_from(crate::theme::Theme::SINGLE_TRIM).unwrap());
     for pane in [536., 658., 767.] {
         let mut s = open(pane + single, 2);
         let root = s.dir.path().join("alpha");

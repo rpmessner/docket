@@ -9,12 +9,7 @@ use docket_wire::Request;
 
 const APPROVED: [&str; 4] = ["harb-1", "harb-1.7", "harb-2", "harb-5"];
 
-fn harbor(width: f32, appearance: Appearance, split: Option<u8>) -> Session {
-    let (mut shell, dir) = Session::fixture_shell();
-    let root = dir.path().join("harbor");
-    fs::rename(dir.path().join("alpha"), &root).unwrap();
-    fs::remove_dir_all(root.join("tickets")).unwrap();
-    fs::create_dir(root.join("tickets")).unwrap();
+fn seed(root: &std::path::Path) {
     let write = |id: &str, title: &str, parent: Option<&str>, typ: &str, closed: bool| {
         let mut text = COMPLETE
             .replace("test-1", id)
@@ -102,11 +97,21 @@ fn harbor(width: f32, appearance: Appearance, split: Option<u8>) -> Session {
             );
         }
     }
-    let mut approved = Repository::load(&root).unwrap();
+    let mut approved = Repository::load(root).unwrap();
     for id in APPROVED {
         approved.edit_go(id, true, Some(Role::Owner)).unwrap();
-        approved = Repository::load(&root).unwrap();
+        approved = Repository::load(root).unwrap();
     }
+}
+
+fn harbor(width: f32, appearance: Appearance, split: Option<u8>) -> Session {
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("harbor");
+    fs::rename(dir.path().join("alpha"), &root).unwrap();
+    fs::remove_dir_all(root.join("tickets")).unwrap();
+    fs::create_dir(root.join("tickets")).unwrap();
+    seed(&root);
+    let approved = Repository::load(&root).unwrap();
     let mut model = Model::default();
     model.add_repo(approved);
     model.theme = Theme::default().resolve(Some(appearance)).pinned();
