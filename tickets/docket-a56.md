@@ -2,7 +2,7 @@
 id: docket-a56
 title: "Stale focus disables every shell key until something refocuses"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: docket-nm3
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 355."
 ---
 
 ## For you

@@ -13,6 +13,8 @@ const HANDLE_HEIGHT: u32 = 3;
 const HANDLE_BOTTOM_OFFSET: u32 = 7;
 const MIN_HANDLE_HEIGHT: u32 = 10;
 const MIN_HANDLE_WIDTH: u32 = 12;
+/// Overflow below this many pixels is rounding, not content: no cue.
+const MIN_OVERFLOW: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Edges {
@@ -25,7 +27,7 @@ fn px_u32(n: u32) -> Pixels {
 }
 
 pub(crate) fn edges(max_y: u32, offset_y: Pixels) -> Edges {
-    if max_y == 0 {
+    if max_y < MIN_OVERFLOW {
         return Edges {
             top: false,
             bottom: false,
@@ -203,6 +205,27 @@ mod tests {
             Edges {
                 top: false,
                 bottom: false,
+            }
+        );
+    }
+
+    #[test]
+    fn sub_pixel_overflow_counts_as_fitting() {
+        // On macOS at 2x, a list that fits can settle 1.5px taller than its pane.
+        for max_y in [1, MIN_OVERFLOW - 1] {
+            assert_eq!(
+                edges(max_y, px(0.)),
+                Edges {
+                    top: false,
+                    bottom: false,
+                }
+            );
+        }
+        assert_eq!(
+            edges(MIN_OVERFLOW, px(0.)),
+            Edges {
+                top: false,
+                bottom: true,
             }
         );
     }
