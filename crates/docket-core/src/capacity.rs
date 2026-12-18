@@ -142,7 +142,7 @@ impl Limits {
 
     /// Edit one limit without rewriting unrelated preferences or comments.
     /// # Errors
-    /// Refuses malformed config, competing writers and failed publication.
+    /// Waits for other writers; refuses malformed config and failed publication.
     pub fn set_global(path: &Path, limit: Option<u32>) -> io::Result<Self> {
         edit_config(path, |doc| Self::write_global(doc, limit)).map(|(limits, _)| limits)
     }
@@ -186,7 +186,9 @@ pub(crate) fn edit_config(
         .truncate(false)
         .write(true)
         .open(dir.join("config.lock"))?;
-    lock.try_lock().map_err(io::Error::other)?;
+    // Blocking, not try_lock: a concurrent fork can briefly hold a copy of this
+    // descriptor (flock is per open file description), which is not a competing writer.
+    lock.lock()?;
     if path.is_symlink() {
         return Err(io::Error::other("cannot replace symlinked config"));
     }

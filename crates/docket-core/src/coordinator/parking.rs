@@ -122,14 +122,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn change_reports_unparked_only_on_parked_to_active() {
-        use super::{Event, change};
+    /// A git repo with a linked worktree, and a config that lists the repo.
+    fn fixture(
+        dir: &std::path::Path,
+    ) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
         use std::{fs, io::Write as _, process::Command};
 
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().join("alpha");
-        let worktree = dir.path().join("alpha-wt");
+        let repo = dir.join("alpha");
+        let worktree = dir.join("alpha-wt");
         fs::create_dir(&repo).unwrap();
         for args in [
             vec!["init", "-q"],
@@ -152,13 +152,58 @@ mod tests {
                     .success()
             );
         }
-        let config_path = dir.path().join("config.toml");
+        let config_path = dir.join("config.toml");
         writeln!(
             fs::File::create(&config_path).unwrap(),
             "repos = ['{}']",
             repo.display()
         )
         .unwrap();
+        (repo, worktree, config_path)
+    }
+
+    #[test]
+    fn change_waits_for_a_briefly_held_config_lock() {
+        use super::{Event, change};
+        use std::{
+            fs, thread,
+            time::{Duration, Instant},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, _worktree, config_path) = fixture(dir.path());
+        // Another open file description holds the config lock, as a forked
+        // child still holding a copy of the descriptor would.
+        let holder = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.path().join("config.lock"))
+            .unwrap();
+        holder.lock().unwrap();
+        let caller = {
+            let (config, root) = (config_path, repo.clone());
+            thread::spawn(move || change(&config, &root, Event::Park))
+        };
+        // Hold only until the caller has finished or waited a while; release, then it must succeed.
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while !caller.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        drop(holder);
+        let parked = caller
+            .join()
+            .unwrap()
+            .expect("change waits for a briefly held config lock");
+        assert!(parked.config.is_parked(&repo));
+    }
+
+    #[test]
+    fn change_reports_unparked_only_on_parked_to_active() {
+        use super::{Event, change};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, worktree, config_path) = fixture(dir.path());
 
         let already_active = change(&config_path, &repo, Event::BringBack).unwrap();
         assert!(!already_active.unparked);
