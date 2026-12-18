@@ -329,3 +329,53 @@ fn no_coordinator() {
     assert_eq!(list(Some(URL)).expect("local")[0].delivery, Delivery::Local);
     assert!(s.visible("Send again"));
 }
+
+#[test]
+fn leaves_in_review_and_retires_pull_hold() {
+    if !isolated("send_back::leaves_in_review_and_retires_pull_hold") {
+        return;
+    }
+    let listing = SAMPLE
+        .replace("SUCCESS", "FAILURE")
+        .replace("feat/index", "feat/test-1.1-index");
+    let mut s = open(658., &listing);
+    let root = s.dir.path().join("alpha");
+    let mut repo = docket_core::Repository::load(&root).expect("repo");
+    repo.edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .expect("go");
+    let hold = repo
+        .hold("test-1.1", "Await merge", URL, "t99", &[])
+        .expect("pull hold");
+    s.shell.update(&mut s.app, |shell, _| {
+        if let Some(model) = &mut shell.model {
+            model.holds.entry(root.clone()).or_default().insert("test-1.1".into(), hold);
+        }
+    });
+    assert!(root.join(".git/docket/hold/test-1.1").exists());
+    let before = s.shell.read_with(&s.app, |shell, _| {
+        (
+            shell.pulls.branch_pull(&root, "test-1.1"),
+            shell.pulls.ticket_reviews(&root).get("test-1.1").copied(),
+        )
+    });
+    assert_eq!(before, (Some(7), Some(7)));
+
+    s.hit(BUTTON);
+    s.draw();
+
+    assert!(messages().contains("alpha #7 sent back: checks failed: Tests at abcdef1."));
+    assert!(!root.join(".git/docket/hold/test-1.1").exists());
+    let after = s.shell.read_with(&s.app, |shell, _| {
+        let held = shell
+            .model
+            .as_ref()
+            .and_then(|m| m.holds.get(&root))
+            .is_some_and(|h| h.contains_key("test-1.1"));
+        (
+            shell.pulls.branch_pull(&root, "test-1.1"),
+            shell.pulls.ticket_reviews(&root).get("test-1.1").copied(),
+            held,
+        )
+    });
+    assert_eq!(after, (None, None, false));
+}

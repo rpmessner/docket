@@ -16,6 +16,7 @@ enum Subject {
     Removed(String),
     Proposal(String),
     Closed(String, u64, Option<String>),
+    SentBack(String, String, Option<String>),
     Advisory(String, String, String, Option<String>),
 }
 
@@ -31,7 +32,9 @@ impl Subject {
             Self::Decision(id) | Self::Triage(id, _) | Self::Removed(id) | Self::Proposal(id) => {
                 Some(id)
             }
-            Self::Closed(_, _, id) | Self::Advisory(_, _, _, id) => id.as_deref(),
+            Self::Closed(_, _, id) | Self::SentBack(_, _, id) | Self::Advisory(_, _, _, id) => {
+                id.as_deref()
+            }
         }
     }
 
@@ -65,6 +68,14 @@ impl Subject {
                 current.then(|| Wake::Triage(id.clone(), *action))
             }
             Self::Closed(repo, number, _) => Some(Wake::Closed(repo.clone(), *number)),
+            Self::SentBack(pull, head, _) => {
+                let record = docket_core::pull::sent_back::read(pull, head).ok()??;
+                (!matches!(
+                    record.delivery,
+                    docket_core::pull::sent_back::Delivery::Sent(_)
+                ))
+                .then(|| Wake::SentBack(Box::new(record)))
+            }
             Self::Advisory(pull, head, check, _) => Some(Wake::Advisory {
                 pull: pull.clone(),
                 head: head.clone(),
@@ -81,6 +92,9 @@ fn subjects(notice: &Wake, ticket: Option<&str>) -> Vec<Subject> {
         Wake::RemovedGo(id) => Subject::Removed(id.clone()),
         Wake::Proposal(problem) => Subject::Proposal(problem.id.clone()),
         Wake::Closed(repo, n) => Subject::Closed(repo.clone(), *n, ticket.map(str::to_owned)),
+        Wake::SentBack(record) => {
+            Subject::SentBack(record.pull.clone(), record.head.clone(), ticket.map(str::to_owned))
+        }
         Wake::Advisory { pull, head, check } => Subject::Advisory(
             pull.clone(),
             head.clone(),
@@ -90,6 +104,28 @@ fn subjects(notice: &Wake, ticket: Option<&str>) -> Vec<Subject> {
         // Ready has its own receipts. A merger replacement is never owed a copy.
         Wake::Ready(_) | Wake::Merged(..) => return Vec::new(),
     }]
+}
+
+pub(super) fn queue_sent_back(
+    root: &Path,
+    pull: String,
+    head: String,
+    ticket: Option<String>,
+) -> bool {
+    let subject = Subject::SentBack(pull, head, ticket);
+    store::update(root, |book| {
+        if !book.other.iter().any(|r| {
+            r.subject == subject && !matches!(r.outcome, Outcome::Dropped(_))
+        }) {
+            book.other.push(Record {
+                subject,
+                outcome: Outcome::Waiting,
+            });
+            return true;
+        }
+        false
+    })
+    .unwrap_or(false)
 }
 
 pub(super) fn attempt(
@@ -191,6 +227,18 @@ impl Record {
         }
         let result = notice.attempt(route);
         self.apply(root, Receipt::Sending, super::response(&result, true))?;
+        if result.is_ok()
+            && let Wake::SentBack(record) = &mut notice
+            && let Some(address) = route.address()
+        {
+            let previous = record.as_ref().clone();
+            record.delivery = docket_core::pull::sent_back::Delivery::Sent(address.to_owned());
+            if let Ok(attempt) =
+                docket_core::pull::sent_back::Attempt::publish(root, record, Some(&previous))
+            {
+                let _saved = attempt.save(record);
+            }
+        }
         result.map(|()| Some(notice))
     }
 }
@@ -237,10 +285,12 @@ impl Receipts {
     }
 
     pub(super) fn reload_other(&mut self, root: &Path) {
-        if let Some(saved) = &mut self.saved
-            && let Ok(book) = store::load(root)
-        {
-            saved.other = book.other;
+        if let Ok(book) = store::load(root) {
+            if let Some(saved) = &mut self.saved {
+                saved.other = book.other;
+            } else {
+                self.saved = Some(book);
+            }
         }
     }
 }
@@ -266,7 +316,10 @@ impl store::Book {
                     .numbers()
                     .get(root)
                     .is_some_and(|ns| ns.contains(number)),
-                Subject::Advisory(..) | Subject::Closed(..) => continue,
+                Subject::SentBack(url, head, _) if pulls.checked(root) => {
+                    !pulls.has_open_head(root, url, head)
+                }
+                Subject::Advisory(..) | Subject::Closed(..) | Subject::SentBack(..) => continue,
                 Subject::Decision(_)
                 | Subject::Triage(..)
                 | Subject::Removed(_)
@@ -333,6 +386,9 @@ impl Receipts {
                         }
                         Ok(Some(Wake::Proposal(problem))) => {
                             shell.proposal_replayed(&root, &problem, cx);
+                        }
+                        Ok(Some(Wake::SentBack(record))) => {
+                            shell.pulls.finish_fix(*record, true);
                         }
                         Err(error) => {
                             shell.wake_failed(&root, "pending notice".into(), error.reason());

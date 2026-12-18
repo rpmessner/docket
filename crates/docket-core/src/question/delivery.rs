@@ -84,13 +84,20 @@ pub fn approval_copy(route: &crate::coordinator::Route, url: &str) -> Result<(),
 }
 
 fn pull_notice(route: &crate::coordinator::Route, line: &str) -> Result<(), String> {
-    let address = route.address().ok_or_else(|| route.to_string())?.to_owned();
+    pull_notice_result(route, line).map_err(DeliveryError::reason)
+}
+
+fn pull_notice_result(route: &crate::coordinator::Route, line: &str) -> Result<(), DeliveryError> {
+    let address = route
+        .address()
+        .ok_or_else(|| DeliveryError::Refused(route.to_string()))?
+        .to_owned();
     let line = format!("{line}{}", route.notice_suffix());
     if line.len() > 4096 {
-        return Err("Notice too long".into());
+        return Err(DeliveryError::Invalid("Notice too long".into()));
     }
-    let name = get(&address)?.name;
-    guarded(&Asker { name, address }, &line, &line).map_err(DeliveryError::reason)
+    let name = get(&address).map_err(DeliveryError::Refused)?.name;
+    guarded(&Asker { name, address }, &line, &line)
 }
 
 // Even a done agent can fall back to a shell. Limit forge identifiers to
@@ -108,20 +115,14 @@ fn identifier(text: &str) -> String {
         .collect()
 }
 
-/// Notify the coordinator about a published request for a fix.
-/// # Errors
-/// Reject malformed identities and report guarded delivery failures.
-pub fn sent_back(
-    address: &crate::coordinator::Route,
-    record: &crate::pull::sent_back::Record,
-) -> Result<(), String> {
+fn sent_back_line(record: &crate::pull::sent_back::Record) -> Result<String, &'static str> {
     let url = &record.pull;
     let (slug, number) = crate::forge::pull_identity(url).ok_or("Invalid pull URL")?;
     let (_, repo) = slug.split_once('/').ok_or("Invalid repository")?;
     let sha = record
         .head
         .get(..7)
-        .filter(|s| s.bytes().all(|c| c.is_ascii_hexdigit()))
+        .filter(|s| crate::pull::valid_head(&record.head) && s.bytes().all(|c| c.is_ascii_hexdigit()))
         .ok_or("Invalid commit")?;
     let mut reasons = Vec::new();
     if let Some(base) = &record.conflicts_with {
@@ -152,6 +153,9 @@ pub fn sent_back(
             .collect::<Vec<_>>();
         reasons.push(format!("design evidence: {}", gaps.join(", ")));
     }
+    if reasons.is_empty() {
+        return Err("Invalid send-back record");
+    }
     let reason = reasons.join(", ");
     let mut line = format!(
         "[docket] {repo} #{number} sent back: {reason} at {sha}. Run: docket pull sent-back {url}"
@@ -163,9 +167,31 @@ pub fn sent_back(
         );
     }
     if line.len() > 4096 {
-        return Err("Send-back notice too long".into());
+        return Err("Send-back notice too long");
     }
-    pull_notice(address, &line)
+    Ok(line)
+}
+
+/// Notify the coordinator about a published request for a fix.
+/// # Errors
+/// Reject malformed identities and report guarded delivery failures.
+pub fn sent_back(
+    address: &crate::coordinator::Route,
+    record: &crate::pull::sent_back::Record,
+) -> Result<(), String> {
+    sent_back_result(address, record).map_err(DeliveryError::reason)
+}
+
+/// Notify the coordinator about a published request for a fix, preserving whether
+/// failure happened before any paste (`Refused`) or ambiguously (`Uncertain`).
+/// # Errors
+/// Reject malformed identities and report guarded delivery failures.
+pub fn sent_back_result(
+    address: &crate::coordinator::Route,
+    record: &crate::pull::sent_back::Record,
+) -> Result<(), DeliveryError> {
+    let line = sent_back_line(record).map_err(|reason| DeliveryError::Invalid(reason.into()))?;
+    pull_notice_result(address, &line)
 }
 
 /// Choose the recipient after publication. Fall back only before attempting a send:
@@ -283,6 +309,7 @@ pub enum Wake {
     NewTickets(Vec<String>),
     Merged(String, u64),
     Closed(String, u64),
+    SentBack(Box<crate::pull::sent_back::Record>),
     Advisory {
         pull: String,
         head: String,
@@ -390,6 +417,9 @@ impl Wake {
                 format!(
                     "[docket] {pull} at {head}: advisory check {check} failed. File a ticket for this failure."
                 )
+            }
+            Self::SentBack(record) => {
+                sent_back_line(record).map_err(|reason| DeliveryError::Invalid(reason.into()))?
             }
             Self::Merged(repo, number) | Self::Closed(repo, number)
                 if *number > 0
@@ -505,6 +535,19 @@ mod tests {
         assert_eq!(
             Wake::Ready(vec!["test-1".into(); 600]).send(String::new()),
             Err("wake exceeds 4096 bytes".into())
+        );
+        let invalid_send_back = crate::pull::sent_back::Record {
+            pull: "https://github.com/demo/alpha/pull/7".into(),
+            head: "a".repeat(40),
+            at: "2026-12-18T00:00:00Z".into(),
+            conflicts_with: None,
+            checks: Vec::new(),
+            design_gaps: Vec::new(),
+            delivery: crate::pull::sent_back::Delivery::Unknown,
+        };
+        assert_eq!(
+            Wake::SentBack(Box::new(invalid_send_back)).send(String::new()),
+            Err("Invalid send-back record".into())
         );
     }
 

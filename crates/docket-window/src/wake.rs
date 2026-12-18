@@ -187,6 +187,7 @@ impl Entry {
 fn subjects(notice: &Wake) -> String {
     match notice {
         Wake::Advisory { pull, .. } => pull.clone(),
+        Wake::SentBack(record) => record.pull.clone(),
         Wake::Triage(id, _) | Wake::RemovedGo(id) => id.clone(),
         Wake::Proposal(problem) => problem.id.clone(),
         Wake::Ready(ids) | Wake::NewTickets(ids) => ids.join(" "),
@@ -227,6 +228,15 @@ fn change(before: bool, after: bool) -> Option<Effect> {
     };
     let Ok(next) = step(state, event);
     next.effects.first().copied()
+}
+
+pub(super) fn queue_sent_back(
+    root: &Path,
+    pull: String,
+    head: String,
+    ticket: Option<String>,
+) -> bool {
+    deferred::queue_sent_back(root, pull, head, ticket)
 }
 
 pub(super) fn left_listing(still_listed: bool) -> bool {
@@ -373,6 +383,24 @@ impl Shell {
 
     pub(super) fn wake_ready(&mut self, cx: &Context<Self>) {
         self.collect_ready(false, false, None, cx);
+    }
+
+    pub(super) fn resume_sent_back(&mut self, root: &Path, cx: &Context<Self>) {
+        let Some(model) = &self.model else { return };
+        if self.silent(model, root) {
+            return;
+        }
+        let Some(repo) = model
+            .repos
+            .iter()
+            .find(|r| r.root == root)
+            .and_then(model::Checkout::readable)
+        else {
+            return;
+        };
+        let receipts = self.wakes.entry(root.to_path_buf()).or_default();
+        receipts.reload_other(root);
+        receipts.resume(repo, model, &self.pulls, BACKOFF, cx);
     }
 
     pub(super) fn refresh_ready(&mut self, startup: bool, cx: &Context<Self>) {
@@ -617,7 +645,7 @@ impl Shell {
                     &config.resolve_pull(checkout, &snapshot),
                 );
             }
-            Wake::Closed(..) | Wake::Advisory { .. } if ticket.is_none() => {
+            Wake::Closed(..) | Wake::Advisory { .. } | Wake::SentBack(_) if ticket.is_none() => {
                 return deferred::attempt(
                     checkout,
                     notice,
@@ -635,7 +663,7 @@ impl Shell {
                 }
                 return Self::attempt_wake(notice, Some(target), route);
             }
-            Wake::Closed(..) | Wake::Advisory { .. } => routes.ticket(ticket),
+            Wake::Closed(..) | Wake::Advisory { .. } | Wake::SentBack(_) => routes.ticket(ticket),
             Wake::Triage(id, _) | Wake::RemovedGo(id) => routes.ticket(Some(id)),
             Wake::Proposal(problem) => routes.ticket(Some(&problem.id)),
         };

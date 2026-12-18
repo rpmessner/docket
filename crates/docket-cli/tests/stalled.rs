@@ -1175,4 +1175,180 @@ esac"#,
         // Still works cleanly with no lock file present.
         report(root, "building");
     }
+
+    #[test]
+    fn sent_back_pull_wakes_coordinator_retires_pull_hold_and_leaves_in_review() {
+        #[derive(Deserialize)]
+        struct ReadyRow {
+            id: String,
+            pickup: String,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        let run_with_data = |args: &[&str]| {
+            let out = cmd(root)
+                .env("XDG_DATA_HOME", data.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let url = "https://github.com/demo/alpha/pull/7";
+        let head_a = "abcdef1234567890abcdef1234567890abcdef12";
+        let head_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+        fs::create_dir_all(root.join("docket")).unwrap();
+        writeln!(
+            fs::File::create(root.join("docket/config.toml")).unwrap(),
+            "repos = [{root:?}]\n[coordinators]\n{root:?} = 't99'"
+        )
+        .unwrap();
+        run(root, &["build-limit", "2", "--owner"]);
+        let root_json = serde_json::to_string(&root.to_string_lossy()).unwrap();
+        let hc = format!(
+            r#"#!/bin/sh
+echo "$*" >> calls
+case "$1" in
+ls) echo '{{"terminals":[{{"address":"t99","state":"live"}}]}}' ;;
+get) echo '{{"address":"t99","name":"lead","state":"live","cwd":{root_json},"labels":{{"role":"coordinator"}},"status":{{"state":"idle","app":"claude-code"}},"foreground":{{"name":"claude"}}}}' ;;
+send) echo '{{"ok":true}}' ;;
+*) exit 1 ;;
+esac
+"#
+        );
+        crate::executable::install(&root.join("hc"), &hc, 0o700);
+        let gh = format!(
+            r#"#!/bin/sh
+[ "$1 $2" = 'pr list' ] || exit 1
+head=$(cat head)
+echo '[{{"number":7,"body":"Fixes {ROOT}.","files":[],"title":"Rebuild index","headRefName":"feat/{ROOT}-index","headRefOid":"'"$head"'","baseRefName":"main","url":"{url}","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{{"name":"Tests","conclusion":"FAILURE","detailsUrl":"https://example.org/tests"}}]}}]'
+"#
+        );
+        crate::executable::install(&root.join("gh"), &gh, 0o700);
+        fs::write(root.join("head"), head_a).unwrap();
+
+        // Before send-back, PR #7 puts ROOT in_review.
+        let before_ready: Vec<ReadyRow> =
+            serde_json::from_str(&run_with_data(&["ready", "--go", "--json"])).unwrap();
+        let root_before = before_ready.iter().find(|r| r.id == ROOT).unwrap();
+        assert_eq!(root_before.pickup, "in_review");
+        let before_stalled: Report =
+            serde_json::from_str(&run_with_data(&["stalled", "--json"])).unwrap();
+        assert_eq!(
+            before_stalled
+                .tickets
+                .iter()
+                .find(|r| r.id == ROOT)
+                .unwrap()
+                .accounted
+                .kind,
+            "in_review"
+        );
+
+        // Coordinator also has a pull hold waiting on PR #7.
+        run(
+            root,
+            &["hold", ROOT, "--reason", "Await merge", "--waits-on", url],
+        );
+        assert!(root.join(".git/docket/hold").join(ROOT).exists());
+
+        // Read remote snapshot to get fix_version and send back PR #7 at head_a.
+        let snapshot_req = serde_json::json!({"v": 1, "read": "overview", "lookup": []}).to_string();
+        let mut snap_cmd = cmd(root);
+        snap_cmd
+            .env("XDG_DATA_HOME", data.path())
+            .args(["remote", "snapshot", "--json"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = snap_cmd.spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(snapshot_req.as_bytes())
+            .unwrap();
+        let snap_out = child.wait_with_output().unwrap();
+        assert!(snap_out.status.success(), "{snap_out:?}");
+        let snap: serde_json::Value = serde_json::from_slice(&snap_out.stdout).unwrap();
+        let store_id = snap["store"].as_str().unwrap();
+        let project = snap["projects"][0]["key"].as_str().unwrap();
+        let fix_version = snap["projects"][0]["sections"]["pulls"]["rows"][0]["fix_version"]
+            .as_str()
+            .unwrap();
+
+        let act_req = serde_json::json!({
+            "v": 1,
+            "store": store_id,
+            "id": "0123456789abcdef0123456789abcdef",
+            "project": project,
+            "target": url,
+            "version": fix_version,
+            "op": "send_back",
+            "args": { "url": url, "head": head_a }
+        })
+        .to_string();
+        let mut act_cmd = cmd(root);
+        act_cmd
+            .env("XDG_DATA_HOME", data.path())
+            .args(["remote", "act", "--owner", "--json"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut act_child = act_cmd.spawn().unwrap();
+        act_child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(act_req.as_bytes())
+            .unwrap();
+        let act_out = act_child.wait_with_output().unwrap();
+        let act_text = String::from_utf8(act_out.stdout).unwrap();
+        assert!(
+            act_out.status.success(),
+            "{act_text} {:?}",
+            String::from_utf8_lossy(&act_out.stderr)
+        );
+        assert!(act_text.contains("\"confirmed\""), "{act_text}");
+
+        // Wake line was delivered to coordinator t99.
+        let calls = fs::read_to_string(root.join("calls")).unwrap();
+        assert!(
+            calls.contains(&format!(
+                "send --json --if idle t99 [docket] alpha #7 sent back: checks failed: Tests at abcdef1. Run: docket pull sent-back {url}"
+            )),
+            "{calls}"
+        );
+
+        // Pull hold on ROOT was retired.
+        assert!(!root.join(".git/docket/hold").join(ROOT).exists());
+
+        // Ticket immediately leaves in_review in ready --go and stalled.
+        let after_ready: Vec<ReadyRow> =
+            serde_json::from_str(&run_with_data(&["ready", "--go", "--json"])).unwrap();
+        let root_after = after_ready.iter().find(|r| r.id == ROOT).unwrap();
+        assert_eq!(root_after.pickup, "unclaimed");
+        let after_stalled: Report =
+            serde_json::from_str(&run_with_data(&["stalled", "--json"])).unwrap();
+        assert_eq!(
+            after_stalled
+                .tickets
+                .iter()
+                .find(|r| r.id == ROOT)
+                .unwrap()
+                .accounted
+                .kind,
+            "stalled"
+        );
+
+        // A new commit at head_b puts ROOT back in_review.
+        fs::write(root.join("head"), head_b).unwrap();
+        let repushed: Vec<ReadyRow> =
+            serde_json::from_str(&run_with_data(&["ready", "--go", "--json"])).unwrap();
+        let root_repushed = repushed.iter().find(|r| r.id == ROOT).unwrap();
+        assert_eq!(root_repushed.pickup, "in_review");
+    }
 }
