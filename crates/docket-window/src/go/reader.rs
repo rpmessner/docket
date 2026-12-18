@@ -302,9 +302,6 @@ impl Shell {
     }
     fn approval_panel(&self, panel: Panel<'_>, t: Theme, cx: &Context<Self>) -> Div {
         let trigger = Self::approval_trigger(&panel, t, cx);
-        // Keep Approval to the right of the status when there is space for
-        // both columns. In a narrower pane the actions start on their own line.
-        let columns = self.decision_width() >= 380;
         let (chat, error) = if panel.far.is_some() {
             self.machines.reader_chat(panel.id, t, cx)
         } else {
@@ -340,11 +337,12 @@ impl Shell {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .justify_between()
+                    .justify_end()
                     .gap_2()
                     .child(
                         div()
                             .min_w_0()
+                            .mr_auto()
                             .child(kit::status_receipt(t, label, color, sign).map(crate::hit!(hit)))
                             .when_some(lock, |d, reason| {
                                 d.child(
@@ -356,19 +354,11 @@ impl Shell {
                             }),
                     )
                     // Preserve the existing keyboard path to Approval.
-                    .children(chat.map(|button| {
-                        button
-                            .when(columns, |b| b.flex_grow(1.).justify_center())
-                            .tab_index(1)
-                            .tab_stop(false)
-                            .tab_group()
-                    }))
+                    .children(chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()))
                     .child(if items.contains(&Choice::Move) {
                         Self::reader_actions(id, trigger, lock.is_some(), far, t, cx)
-                            .when(columns, Styled::ml_auto)
                     } else {
-                        // The menu extends left from its anchor, even after a wrap.
-                        trigger.ml_auto()
+                        trigger
                     }),
             )
             .children(error)
@@ -394,6 +384,7 @@ impl Shell {
         div()
             .flex()
             .flex_wrap()
+            .justify_end()
             .max_w_full()
             .items_center()
             .gap_2()
