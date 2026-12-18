@@ -1,6 +1,6 @@
 use super::{Choice, Shell, Theme, model, row};
-use crate::{kit, view::requests::top_bar_divider};
-use gpui::{AvailableSpace, Div, Stateful, Window, prelude::*, px, size};
+use crate::{kit, theme::Icon, view::requests::top_bar_divider};
+use gpui::{AvailableSpace, Div, FocusHandle, Stateful, Window, div, prelude::*, px, rgb, size};
 use std::{cmp::Reverse, path::PathBuf};
 
 pub(crate) fn width(button: Div, window: &mut Window, cx: &mut Context<Shell>) -> u32 {
@@ -58,6 +58,42 @@ pub(crate) fn projects_button(t: Theme, open: bool) -> Stateful<Div> {
     )
     .aria_expanded(open)
     .map(crate::hit!("Project picker"))
+}
+
+pub(crate) fn all_projects_tab(
+    t: Theme,
+    selected: bool,
+    compact: bool,
+    focus: Option<&FocusHandle>,
+) -> Stateful<Div> {
+    let text = if compact { "All" } else { "All projects" };
+    let icon_color = if selected { t.accent } else { t.muted };
+    kit::rail_tab(
+        t,
+        "all-projects-tab",
+        Choice::All.label(),
+        selected,
+        true,
+        compact,
+    )
+    .when_some(focus.filter(|_| selected), InteractiveElement::track_focus)
+    .map(crate::hit!("All projects tab"))
+    .tooltip(move |_, cx| {
+        cx.new(|_| crate::connection::Tip(Choice::All.label(), t))
+            .into()
+    })
+    .child(Icon::Layers.draw(13., icon_color))
+    .child(text)
+}
+
+pub(crate) fn all_projects_divider(t: Theme) -> Div {
+    div()
+        .flex_none()
+        .w(px(1.))
+        .h(px(18.))
+        .mx(px(2.))
+        .bg(rgb(t.border))
+        .map(crate::hit!("all projects divider"))
 }
 
 /// Reserve the current tab first, then find the longest ranked prefix that
@@ -172,6 +208,15 @@ impl Shell {
     pub(crate) fn compact_bar(&self) -> bool {
         self.size.width < px(900.)
     }
+    pub(crate) fn repo_tab_max_w(&self, has_waiting: bool) -> gpui::Pixels {
+        px(if !has_waiting {
+            124.
+        } else if self.size.width < px(520.) {
+            144.
+        } else {
+            180.
+        })
+    }
     pub(in crate::view) fn wrap_bar(
         &self,
         t: Theme,
@@ -198,11 +243,12 @@ impl Shell {
         let mut line = row()
             .child(self.machine_bar(t, cx))
             .children(self.update_pill(t, cx));
-        let mut tabs = kit::group(t);
-        if self.all_projects() {
-            tabs = tabs.children(self.project_tab(model, None, t, cx));
+        let mut tabs = kit::group(t).children(self.project_tab(model, None, t, cx));
+        let mut active = model.active_projects().peekable();
+        if active.peek().is_some() {
+            tabs = tabs.child(all_projects_divider(t));
         }
-        for (index, repo) in model.active_projects() {
+        for (index, repo) in active {
             tabs = tabs.child(self.repo_button(t, index, repo, cx));
         }
         line = line.child(tabs).child(projects_button(t, false));
@@ -217,7 +263,7 @@ impl Shell {
             .tab_stop(false)
             .flex_none()
             .justify_between()
-            .bg(gpui::rgb(t.chrome))
+            .bg(rgb(t.chrome))
             .px(gpui::Pixels::from(Theme::HEADER_GUTTER))
             .when(self.picker.wrapped, |d| {
                 d.flex_col().items_start().gap(px(2.)).h(px(90.)).py(px(7.))
@@ -253,6 +299,35 @@ impl Shell {
         }
         projects
     }
+    pub(crate) fn tab_room_with_all_projects(
+        &self,
+        room: u32,
+        reserve_all: bool,
+        has_repos: bool,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u32 {
+        let mut tab_room = room;
+        if reserve_all {
+            let all_w = width(
+                row().child(all_projects_tab(
+                    t,
+                    false,
+                    self.compact_bar(),
+                    self.picker.project_focus.as_ref(),
+                )),
+                window,
+                cx,
+            )
+            .saturating_add(2);
+            tab_room = tab_room.saturating_sub(all_w);
+        }
+        if has_repos {
+            tab_room = tab_room.saturating_sub(9);
+        }
+        tab_room
+    }
     fn project_tab(
         &self,
         model: &model::Model,
@@ -264,20 +339,17 @@ impl Shell {
             return Some(self.repo_button(t, i, model.repos.get(i)?, cx));
         }
         Some(
-            kit::rail_tab(
+            all_projects_tab(
                 t,
-                "all-projects-tab",
-                Choice::All.label(),
-                true,
-                true,
+                self.all_projects(),
                 self.compact_bar(),
-            )
-            .when_some(
                 self.picker.project_focus.as_ref(),
-                InteractiveElement::track_focus,
             )
-            .map(crate::hit!("All projects tab"))
-            .child(self.project_label(&Choice::All, t, None)),
+            .on_click(cx.listener(|shell, _, _, cx| {
+                shell.flush_wheel();
+                drop(shell.show_all());
+                cx.notify();
+            })),
         )
     }
     pub(in crate::view) fn project_header(
@@ -302,8 +374,16 @@ impl Shell {
         let projects = self.ranked(model);
         let active = projects.iter().position(|p| Some(p.index) == current);
         let waiting = projects.iter().map(|p| p.count > 0).collect::<Vec<_>>();
-        let shown = fit_tabs(
+        let tab_room = self.tab_room_with_all_projects(
             room,
+            current.is_some(),
+            !projects.is_empty(),
+            t,
+            window,
+            cx,
+        );
+        let shown = fit_tabs(
+            tab_room,
             active,
             &waiting,
             |i, cx| {
@@ -318,11 +398,8 @@ impl Shell {
             window,
             cx,
         );
-        let mut visible = Vec::new();
+        let mut visible = vec![None];
         let mut hidden = Vec::new();
-        if current.is_none() {
-            visible.push(None);
-        }
         for (i, p) in projects.into_iter().enumerate() {
             if i < shown || Some(p.index) == current {
                 visible.push(Some(p.index));
@@ -331,7 +408,10 @@ impl Shell {
             }
         }
         let mut tabs = kit::group(t).map(crate::hit!("Project scroller"));
-        for index in &visible {
+        for (pos, index) in visible.iter().enumerate() {
+            if pos == 1 {
+                tabs = tabs.child(all_projects_divider(t));
+            }
             tabs = tabs.children(self.project_tab(model, *index, t, cx));
         }
         line = line.child(
@@ -339,14 +419,18 @@ impl Shell {
                 .role(gpui::Role::TabList)
                 .aria_label("Projects")
                 .on_key_down(cx.listener(move |s, e, _, cx| {
-                    if let Some(i) = adjacent(&visible, &current, e)
+                    if let Some(target) = adjacent(&visible, &current, e)
                         .and_then(|n| visible.get(n))
                         .copied()
-                        .flatten()
                     {
                         s.flush_wheel();
-                        s.change_repo(i);
-                        s.navigate(crate::Event::Switch, cx);
+                        if let Some(i) = target {
+                            s.change_repo(i);
+                            s.navigate(crate::Event::Switch, cx);
+                        } else {
+                            drop(s.show_all());
+                            cx.notify();
+                        }
                         cx.stop_propagation();
                     }
                 })),

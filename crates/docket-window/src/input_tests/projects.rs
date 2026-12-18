@@ -326,9 +326,10 @@ fn seven_projects(width: f32, names: [&str; 7], first_waiting: usize) -> Session
 }
 
 fn assert_project_mark(s: &mut Session, frame: &str, name: &str) {
-    let initial = name.chars().next().unwrap();
-    let mark = s.bounds(&format!("project mark {name} {initial}"));
-    assert_eq!(mark.size.width, px(18.));
+    let monogram = crate::theme::Theme::monogram(name);
+    let mark = s.bounds(&format!("project mark {name} {monogram}"));
+    // Hit targets measure inside the 1px border of the 22x18 badge.
+    assert_eq!(mark.size.width, px(20.));
     assert!(s.bounds(frame).contains(&mark.center()), "{frame}: {name}");
 }
 
@@ -350,10 +351,10 @@ fn project_marks_in_shortcuts_picker_and_menu() {
         for name in REST {
             assert_project_mark(&mut s, &format!("Choose {name}"), name);
         }
-        assert!(!s.visible("project mark All projects A"));
+        assert!(!s.visible("project mark All projects AP"));
         s.hit("All projects");
         s.draw();
-        assert!(!s.visible("project mark All projects A"));
+        assert!(!s.visible("project mark All projects AP"));
     }
 }
 
@@ -378,7 +379,7 @@ fn small_project_picker_marks_only_a_named_project() {
         });
         s.draw();
         assert!(s.visible("Project picker"));
-        assert!(!s.visible("project mark alpha a") && !s.visible("project mark Projects P"));
+        assert!(!s.visible("project mark alpha AL") && !s.visible("project mark Projects PR"));
     }
 }
 
@@ -640,17 +641,19 @@ fn narrow_project_badges() {
     assert!(top.origin.x >= px(0.) && top.right() <= s.bounds("project-06").origin.x);
     assert!(s.bounds("project-06").right() <= s.bounds("project-03").left());
     let mut s = waiting_projects(520.);
-    let more = "+2 more need you";
-    assert!(s.visible("project-05"));
+    let more = "+3 more need you";
+    assert!(s.visible("All projects tab"));
+    assert!(!s.visible("project-05"));
     assert!(s.bounds("Project picker").right() <= px(520.));
     assert!(s.bounds(more).right() <= s.bounds("Project picker").origin.x);
     s.hit(more);
     s.draw();
     capture(&mut s, "520-overflow");
+    assert!(s.bounds("Choose project-05").bottom() <= s.bounds("Choose project-06").origin.y);
     assert!(s.bounds("Choose project-06").bottom() <= s.bounds("Choose project-03").origin.y);
     assert!(s.bounds("Choose project-03").bottom() <= s.bounds("All projects").origin.y);
     s.list_key("enter");
-    assert_eq!(s.state().repo.as_deref(), Some("project-06"));
+    assert_eq!(s.state().repo.as_deref(), Some("project-05"));
 }
 
 #[test]
