@@ -204,6 +204,9 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
                 writeln!(out, "Copied {} records.", copied.len()).map_err(CliError::Stdout)?;
             }
         }
+        Job::Write if args.cmd.path == "pull unpair" => {
+            pull::unpair(&args)?;
+        }
         Job::Write if args.cmd.path == "triage" => {
             ages::triage(&checkout()?, &args)?;
         }
@@ -223,6 +226,9 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         }
         Job::Read if matches!(args.cmd.path, "pull verify-design" | "pull check-body") => {
             return pull::verify(&args.words, json);
+        }
+        Job::Read if args.cmd.path == "pull pair" => {
+            return pull::pair(&args);
         }
         Job::Read if args.cmd.path == "pull show" => {
             let url = args

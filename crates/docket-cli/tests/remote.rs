@@ -216,7 +216,8 @@ mod tests {
             Args::Result { result } => assert_eq!(saved.result.as_ref(), Some(result)),
             Args::Reason { reason } => assert_eq!(saved.reason.as_ref(), Some(reason)),
             Args::Empty {} => assert!(saved.result.is_none()),
-            Args::Batch { .. }
+            Args::ApprovePull(_)
+            | Args::Batch { .. }
             | Args::OutcomeUrl { .. }
             | Args::Ready { .. }
             | Args::Undo { .. }
@@ -926,6 +927,21 @@ mod tests {
         actions(root);
         seed_hold(root, &checkout);
         step_actions(root);
+        // Signed far approval fails closed by default under Rule 1 deployment gate
+        // and writes zero approval receipts.
+        let approve_req = Request {
+            v: 1,
+            store: read(root, &[]).store,
+            id: remote::random_id().unwrap(),
+            project: checkout.to_string_lossy().into_owned(),
+            target: "https://github.com/demo/app/pull/42".into(),
+            version: "rev-1".into(),
+            op: "approve_pull".into(),
+            args: Args::Empty {},
+        };
+        let reply = act(root, &approve_req);
+        assert!(matches!(reply.outcome, Outcome::Refused { .. }));
+        assert!(!checkout.join(".git/docket/approvals").exists());
     }
     fn far_ticket_reads(root: &Path, checkout: &Path) {
         let dir = checkout.join("builds/app-1/evidence");

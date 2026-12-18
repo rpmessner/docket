@@ -36,24 +36,31 @@ pub fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
         }
         p.details.image_version = Some(p.image_version().map_err(|_error| "Cannot version pull")?);
         p.details.approval_version = Some(1);
-        let verdict = Store::local(&p.url, root, kind == Kind::Watch).map_or_else(
-            |reason| reason,
-            |store| store.check_pull(&p.oid, &p.head, &p.base),
-        );
-        p.approved = match verdict {
-            Verdict::OwnerApproved => Some(true),
-            Verdict::Missing | Verdict::Stale | Verdict::WrongTarget | Verdict::Unrecorded => {
+        let provenance = Store::local(&p.url, root, kind == Kind::Watch)
+            .and_then(|store| store.provenance_pull(&p.oid, &p.head, &p.base));
+        p.details.approved_from = None;
+        p.details.approved_at = None;
+        p.approved = match provenance {
+            Ok(prov) => {
+                p.details.approved_from = prov.paired_window().map(str::to_owned);
+                p.details.approved_at = Some(prov.at().to_string());
+                Some(true)
+            }
+            Err(Verdict::Missing | Verdict::Stale | Verdict::WrongTarget | Verdict::Unrecorded) => {
                 Some(false)
             }
-            Verdict::Malformed
-            | Verdict::UnsupportedVersion
-            | Verdict::WrongPull
-            | Verdict::NotOwner
-            | Verdict::NotWindow
-            | Verdict::Ambiguous
-            | Verdict::Unavailable
-            | Verdict::Closed
-            | Verdict::Unconfigured => None,
+            Err(
+                Verdict::OwnerApproved
+                | Verdict::Malformed
+                | Verdict::UnsupportedVersion
+                | Verdict::WrongPull
+                | Verdict::NotOwner
+                | Verdict::NotWindow
+                | Verdict::Ambiguous
+                | Verdict::Unavailable
+                | Verdict::Closed
+                | Verdict::Unconfigured,
+            ) => None,
         };
         p.details.fix_version = None;
         p.details.sent_back = None;

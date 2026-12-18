@@ -2,6 +2,7 @@
 pub mod receipt;
 pub mod recorded;
 pub mod sent_back;
+pub mod signed;
 use crate::forge::pull_identity;
 use serde::{Deserialize, Serialize};
 use std::{
