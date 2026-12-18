@@ -194,7 +194,13 @@ fn observe_with<'a>(
     (states, mut stale_holds): (BTreeMap<String, Accounted>, Vec<StaleHold>),
 ) -> Result<(BTreeMap<String, Accounted>, Board<'a>), CliError> {
     stale_holds.retain(|hold| owns(&hold.id));
+    let has_clearable = stale_holds.iter().any(|hold| hold.clearable == Some(true));
     let mut board = Board {
+        availability: if has_clearable {
+            Availability::Work
+        } else {
+            Availability::Empty
+        },
         stale_holds,
         ..Board::default()
     };

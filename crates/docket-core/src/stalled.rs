@@ -103,6 +103,8 @@ pub enum Accounted {
     },
     Held {
         reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        clearable: Option<bool>,
     },
     InReview {
         pull: u64,
@@ -233,6 +235,12 @@ pub struct StaleHold {
     other_open_ask: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pull_request_is_the_ask: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clearable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    condition: Option<crate::pickup::ConditionKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reset_at: Option<String>,
 }
 
 /// Account and date hold diagnostics at the same instant. A duplicate ask
@@ -292,13 +300,19 @@ pub fn board_account_at(
                 .terminals
                 .as_ref()
                 .is_some_and(|map| !map.contains_key(id));
-        if expired(hold, age) || other_open_ask.is_some() || beside_pull {
+        let clearable = hold.is_clearable_at(now);
+        if expired(hold, age) || other_open_ask.is_some() || beside_pull || clearable {
             stale.push(StaleHold {
                 id: id.clone(),
                 reason: hold.reason.clone(),
                 age_minutes: age.as_secs().div_euclid(60),
                 other_open_ask,
                 pull_request_is_the_ask: beside_pull.then_some(true),
+                clearable: clearable.then_some(true),
+                condition: clearable.then(|| hold.condition()).flatten(),
+                reset_at: clearable
+                    .then(|| hold.recheck.as_ref().and_then(|r| r.reset_at.clone()))
+                    .flatten(),
             });
         }
     }
@@ -361,6 +375,7 @@ impl Evidence<'_> {
             }
             return Some(Accounted::Held {
                 reason: hold.reason.clone(),
+                clearable: hold.is_clearable_at(now).then_some(true),
             });
         }
         self.pulls
@@ -405,7 +420,7 @@ fn waiting(
             }
             Some(Building { terminal }) => format!("building in {terminal}"),
             Some(Asked { id }) => format!("waiting for {id}"),
-            Some(Held { reason }) => format!("held: {reason}"),
+            Some(Held { reason, .. }) => format!("held: {reason}"),
             Some(InReview { pull }) => format!("pull request #{pull}"),
             Some(Accounted::WaitingForSlot { .. }) => "waiting for a slot".into(),
             Some(Accounted::WaitingForUndo) => "waiting for Undo".into(),

@@ -197,11 +197,16 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         if target == "owner" {
             crate::pull::wording::check_instruction(reason, None)?;
         }
-        let hold = repo.hold(
+        let command = options.get("--recheck").map(|s| (*s).to_owned());
+        let reset_at = options.get("--reset-at").map(|s| (*s).to_owned());
+        let recheck = (command.is_some() || reset_at.is_some())
+            .then_some(docket_core::pickup::Recheck { command, reset_at });
+        let hold = repo.hold_with_recheck(
             id,
             reason,
             target,
             &by,
+            recheck,
             &docket_core::coordinator::Config::read()?.repos,
         )?;
         return output::json(&hold).map_err(CliError::Stdout);
