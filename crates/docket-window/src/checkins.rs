@@ -11,16 +11,18 @@ use jiff::Timestamp;
 
 docket_fsm::machine! {
     states { Closed, Open }
-    events { Toggle, Close }
+    events { Toggle, Close, Dismiss }
     effects { DismissLimits, RestoreFocus }
     refusals { AlreadyClosed }
     transitions {
         Closed + Toggle => Open / [DismissLimits];
         Open + Toggle => Closed / [RestoreFocus];
         Open + Close => Closed / [RestoreFocus];
+        Open + Dismiss => Closed / [];
     }
     refuse {
         Closed + Close => AlreadyClosed;
+        Closed + Dismiss => AlreadyClosed;
     }
 }
 
@@ -52,7 +54,9 @@ impl Panel {
     }
 
     pub(crate) fn close(&mut self) {
-        self.state = State::Closed;
+        if let Ok(next) = step(self.state, Event::Dismiss) {
+            self.state = next.to;
+        }
     }
 
     pub(crate) fn frame(&mut self) {
@@ -79,7 +83,11 @@ impl Panel {
 
     #[cfg(test)]
     pub(crate) fn force_open(&mut self) {
-        self.state = State::Open;
+        if self.state == State::Closed
+            && let Ok(next) = step(self.state, Event::Toggle)
+        {
+            self.state = next.to;
+        }
     }
 
     #[cfg(test)]

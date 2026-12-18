@@ -59,7 +59,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(pairs, 35);
+        assert_eq!(pairs, 40);
     }
 
     #[test]

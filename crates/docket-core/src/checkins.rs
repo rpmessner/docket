@@ -21,13 +21,15 @@ docket_fsm::machine! {
         ReportFailed,
         DelayedFailure,
         CheckinTimeout,
-        DuplicateAttempt
+        DuplicateAttempt,
+        StaleGeneration
     }
     effects {
         RecordSuccess,
         RecordUpdating,
         RecordFailure,
         RecordLateFailureNote,
+        RecordSeen,
         MarkStale,
         Ignore
     }
@@ -45,6 +47,7 @@ docket_fsm::machine! {
         Updating + DelayedFailure => Updating / [RecordLateFailureNote];
         Updating + CheckinTimeout => Stale / [MarkStale];
         Updating + DuplicateAttempt => Updating / [Ignore];
+        Updating + StaleGeneration => Updating / [RecordSeen];
 
         Failed + ReportCurrent => Current / [RecordSuccess];
         Failed + ReportBuilding => Updating / [RecordUpdating];
@@ -53,6 +56,7 @@ docket_fsm::machine! {
         Failed + DelayedFailure => Failed / [RecordLateFailureNote];
         Failed + CheckinTimeout => Stale / [MarkStale];
         Failed + DuplicateAttempt => Failed / [Ignore];
+        Failed + StaleGeneration => Failed / [RecordSeen];
 
         Current + ReportCurrent => Current / [RecordSuccess];
         Current + ReportBuilding => Updating / [RecordUpdating];
@@ -61,6 +65,7 @@ docket_fsm::machine! {
         Current + DelayedFailure => Current / [RecordLateFailureNote];
         Current + CheckinTimeout => Stale / [MarkStale];
         Current + DuplicateAttempt => Current / [Ignore];
+        Current + StaleGeneration => Current / [RecordSeen];
 
         Stale + ReportCurrent => Current / [RecordSuccess];
         Stale + ReportBuilding => Updating / [RecordUpdating];
@@ -69,11 +74,13 @@ docket_fsm::machine! {
         Stale + DelayedFailure => Stale / [RecordLateFailureNote];
         Stale + CheckinTimeout => Stale / [MarkStale];
         Stale + DuplicateAttempt => Stale / [Ignore];
+        Stale + StaleGeneration => Stale / [RecordSeen];
     }
     refuse {
         NoneEnrolled + DelayedFailure => Unexpected;
         NoneEnrolled + CheckinTimeout => Unexpected;
         NoneEnrolled + DuplicateAttempt => Unexpected;
+        NoneEnrolled + StaleGeneration => Unexpected;
     }
 }
 
@@ -536,13 +543,13 @@ fn classify_event(existing: Option<&MachineCheckin>, report: &CheckinReport) -> 
             if matches!(report.stage, Stage::Building | Stage::Ready)
                 && report.generation <= success_gen
             {
-                return (Event::DuplicateAttempt, Outcome::StaleGenerationIgnored);
+                return (Event::StaleGeneration, Outcome::StaleGenerationIgnored);
             }
             if report.stage == Stage::Current && report.generation < success_gen {
-                return (Event::DuplicateAttempt, Outcome::StaleGenerationIgnored);
+                return (Event::StaleGeneration, Outcome::StaleGenerationIgnored);
             }
         } else if report.generation < prev.generation {
-            return (Event::DuplicateAttempt, Outcome::StaleGenerationIgnored);
+            return (Event::StaleGeneration, Outcome::StaleGenerationIgnored);
         }
     }
     let event = match report.stage {
@@ -637,14 +644,12 @@ impl Registry {
                         }
                     }
                 }
-                Effect::Ignore => {
-                    if outcome == Outcome::StaleGenerationIgnored
-                        && let Some(entry) = updated.as_mut()
-                    {
+                Effect::RecordSeen => {
+                    if let Some(entry) = updated.as_mut() {
                         entry.record_attempt(attempt.clone());
                     }
                 }
-                Effect::MarkStale => {}
+                Effect::Ignore | Effect::MarkStale => {}
             }
         }
         let saved = updated.ok_or(ValidationError("missing check-in entry after transition"))?;

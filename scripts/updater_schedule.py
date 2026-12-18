@@ -21,7 +21,7 @@ import time
 from enrollment import SOURCE, consent_lock, grant, read, registration, update_root, valid_desktop, validate, write
 from removal import closed_window
 import schedule_os
-from updater import Target, Updater
+from updater import RollbackFailed, Target, Updater
 from updater_checkins import (
     PendingReports, build_report, classify_worker_outcome,
     enrollment_id, send_desktop_checkin,
@@ -389,7 +389,11 @@ class SchedulePoller:
             effects = self.step(outcome)
             if 'HandOff' in effects:
                 self._pending_target = candidate
-                worker_state = self.worker.poll()
+                try:
+                    worker_state = self.worker.poll()
+                except RollbackFailed:
+                    self._report_checkin(reg, candidate, 'Retry', rollback_failed=True)
+                    raise
                 if self.worker.failure and isinstance(self.worker.failure[1], IncompatibleUpdater):
                     self.last_error = self.worker.failure[1]
                     self.step(event_name)
@@ -403,7 +407,7 @@ class SchedulePoller:
         self._write_status()
         return self.state
 
-    def _report_checkin(self, reg, candidate, worker_state):
+    def _report_checkin(self, reg, candidate, worker_state, *, rollback_failed=False):
         alias = self.checkin_alias or reg.get('alias')
         desktop = reg.get('desktop')
         if not alias or desktop is None:
@@ -412,7 +416,9 @@ class SchedulePoller:
             return
         active = _active_target(self.root)
         running_sha = active.revision if active is not None else candidate.revision
-        if self.state == 'Incompatible':
+        if rollback_failed:
+            stage, error_code = 'failed', 'rollback'
+        elif self.state == 'Incompatible':
             stage, error_code = 'failed', 'incompatible'
         else:
             stage, error_code = classify_worker_outcome(

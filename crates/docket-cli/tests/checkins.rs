@@ -208,4 +208,38 @@ mod tests {
         assert!(text.contains(r#""Current.DelayedFailure":["Current",["RecordLateFailureNote"]]"#));
         assert!(text.contains(r#""Current.CheckinTimeout":["Stale",["MarkStale"]]"#));
     }
+
+    #[test]
+    fn concurrent_checkins_preserve_every_machine_without_corruption() {
+        let dir = tempfile::tempdir().expect("home");
+        let home = dir.path().to_path_buf();
+        let handles: Vec<_> = (1_u8..=6)
+            .map(|i| {
+                let home = home.clone();
+                std::thread::spawn(move || {
+                    let body = payload(
+                        &format!("mac-{i:02}"),
+                        &format!("att-{i}"),
+                        15,
+                        Stage::Current,
+                        None,
+                        "2099-01-01T00:00:00Z",
+                    );
+                    let out = run(&home, &["updater", "check-in", "--json"], Some(&body));
+                    assert!(out.status.success(), "{out:?}");
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("worker");
+        }
+        let listed = run(&home, &["updater", "check-ins", "--json"], None);
+        assert!(listed.status.success(), "{listed:?}");
+        let snap: Snapshot = serde_json::from_slice(&listed.stdout).expect("snapshot");
+        let aliases: Vec<_> = snap.machines.iter().map(|m| m.alias.as_str()).collect();
+        assert_eq!(
+            aliases,
+            ["mac-01", "mac-02", "mac-03", "mac-04", "mac-05", "mac-06"]
+        );
+    }
 }
