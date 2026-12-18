@@ -354,6 +354,8 @@ class SchedulePoller:
                         revision=target['revision'],
                         ready_since=ready_since,
                     )
+                elif self.worker.state == 'Waiting' and self.worker.blocker in ('Fork', 'Hook'):
+                    payload['blocker'] = self.worker.blocker.lower()
                 elif self.worker.state == 'Retry' and self.worker.failure is not None:
                     stage = self.worker.failure[0]
                     stage_map = {
