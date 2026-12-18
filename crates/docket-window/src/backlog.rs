@@ -680,7 +680,12 @@ impl Shell {
                 "Nothing is parked here. Choose Move to Backlog in Work approvals or Timeline to park a ticket.",
             ));
         }
-        panel.child(list)
+        panel.child(crate::scroll_cue::wrap(
+            list,
+            &self.scroll.backlog,
+            t.background,
+            t,
+        ))
     }
     fn backlog_rows(
         &self,

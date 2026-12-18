@@ -249,7 +249,7 @@ impl Shell {
                             d.child(Pane::Questions.plain(cx, date(at, &Zoned::now(), true)))
                         }),
                 )
-                .child(
+                .child(crate::scroll_cue::wrap(
                     div()
                         .id("full-question")
                         .track_scroll(&self.scroll.answer)
@@ -257,7 +257,10 @@ impl Shell {
                         .min_h_0()
                         .overflow_y_scroll()
                         .child(self.question_card(q, t, cx)),
-                );
+                    &self.scroll.answer,
+                    t.background,
+                    t,
+                ));
         }
         if self.answered_count() == 0 {
             return body.child("No answers yet. Questions you answer will appear here.");
@@ -293,7 +296,7 @@ impl Shell {
             .into_iter()
             .flatten()
             .any(|at| at.to_zoned(now.time_zone().clone()).year() != now.year());
-        body.child(
+        body.child(crate::scroll_cue::wrap_list(
             uniform_list(
                 "answer-rows",
                 items.len(),
@@ -309,7 +312,10 @@ impl Shell {
             .track_scroll(&panel.scroll)
             .flex_1()
             .min_h_0(),
-        )
+            &panel.scroll,
+            t.background,
+            t,
+        ))
     }
     fn answer_filters(&self, count: usize, t: Theme, cx: &Context<Self>) -> Div {
         let mut controls = line().flex_wrap().gap_1();

@@ -294,7 +294,9 @@ impl Shell {
                     .child(e.replacen("Go not saved.", "Approval not saved.", 1))
             }))
             .child(if document {
-                content.into_any_element()
+                crate::scroll_cue::wrap(content, &self.scroll.drawer, t.surface, t)
+                    .map(crate::hit!("document viewport"))
+                    .into_any_element()
             } else {
                 div()
                     .flex()
@@ -305,7 +307,12 @@ impl Shell {
                     .my_3()
                     .overflow_hidden()
                     .map(crate::hit!("reader viewport"))
-                    .child(content)
+                    .child(crate::scroll_cue::wrap(
+                        content,
+                        &self.scroll.drawer,
+                        t.chrome,
+                        t,
+                    ))
                     .into_any_element()
             })
             .children(

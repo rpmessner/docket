@@ -194,6 +194,38 @@ impl View<'_> {
         })
     }
 
+    fn expanded_epic_board(&self, board: Div, p: &Project, rows: &[TicketRow], epic: &Tile) -> Div {
+        let mode = self.s.filters.board;
+        let t = self.t;
+        let index: Index<'_> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
+        let cards: Vec<_> = rows
+            .iter()
+            .filter(|r| {
+                r.ticket_type != "epic"
+                    && !parked(r)
+                    && lane_parent(r, &index) == epic.id.as_deref()
+                    && mode.visible(self.row_status(p, r).1)
+            })
+            .collect();
+        let [_, _, _, done] = epic.counts;
+        board
+            .px_4()
+            .child(t.board_heading(mode, done, true, self.cx))
+            .child(line(epic.title.clone()).py_2())
+            .child(crate::scroll_cue::wrap(
+                div()
+                    .id("far-epic-lanes")
+                    .flex_1()
+                    .min_h_0()
+                    .track_scroll(&self.s.scroll)
+                    .overflow_scroll()
+                    .child(self.board(p, &cards)),
+                &self.s.scroll,
+                t.background,
+                t,
+            ))
+    }
+
     pub(super) fn epic_board(&self, projects: &[&Project]) -> Option<Div> {
         let sections: Vec<_> = projects
             .iter()
@@ -225,32 +257,7 @@ impl View<'_> {
                 .find(|(p, _, _)| Some(&p.key) == self.s.map_project.as_ref())
             && let Some(epic) = items.iter().find(|item| item.id() == id)
         {
-            let index: Index<'_> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
-            let cards: Vec<_> = rows
-                .iter()
-                .filter(|r| {
-                    r.ticket_type != "epic"
-                        && !parked(r)
-                        && lane_parent(r, &index) == epic.id.as_deref()
-                        && mode.visible(self.row_status(p, r).1)
-                })
-                .collect();
-            let [_, _, _, done] = epic.counts;
-            return Some(
-                board
-                    .px_4()
-                    .child(t.board_heading(mode, done, true, cx))
-                    .child(line(epic.title.clone()).py_2())
-                    .child(
-                        div()
-                            .id("far-epic-lanes")
-                            .flex_1()
-                            .min_h_0()
-                            .track_scroll(&self.s.scroll)
-                            .overflow_scroll()
-                            .child(self.board(p, &cards)),
-                    ),
-            );
+            return Some(self.expanded_epic_board(board, p, rows, epic));
         }
         board = board.child(map.map_bar(t, cx));
         if let [(p, _, items)] = sections.as_slice() {
@@ -295,6 +302,6 @@ impl View<'_> {
                     .child(section),
             );
         }
-        Some(board.child(list))
+        Some(board.child(crate::scroll_cue::wrap(list, &map.scroll, t.background, t)))
     }
 }

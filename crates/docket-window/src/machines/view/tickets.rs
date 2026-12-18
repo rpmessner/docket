@@ -267,11 +267,18 @@ impl<'a> View<'a> {
             );
         }
         let list = || {
-            self.results(&projects)
-                .id("far-ticket-results")
-                .track_scroll(&self.s.scroll)
-                .overflow_scroll()
-                .on_scroll(docket_platform::keep_horizontal_scroll)
+            crate::scroll_cue::wrap(
+                self.results(&projects)
+                    .id("far-ticket-results")
+                    .flex_1()
+                    .min_h_0()
+                    .track_scroll(&self.s.scroll)
+                    .overflow_scroll()
+                    .on_scroll(docket_platform::keep_horizontal_scroll),
+                &self.s.scroll,
+                self.t.background,
+                self.t,
+            )
         };
         if split || selected.is_none() {
             return page.child(list());
@@ -283,11 +290,17 @@ impl<'a> View<'a> {
         let Some(sel) = self.s.prefs.page.tickets.selection.as_ref() else {
             return page;
         };
-        let drawer = self
-            .reader(sel, &projects)
-            .id("far-ticket-reader")
-            .track_scroll(&self.s.reader_scroll)
-            .overflow_y_scroll();
+        let drawer = crate::scroll_cue::wrap(
+            self.reader(sel, &projects)
+                .id("far-ticket-reader")
+                .track_scroll(&self.s.reader_scroll)
+                .overflow_y_scroll(),
+            &self.s.reader_scroll,
+            self.t.surface,
+            self.t,
+        )
+        .rounded_md()
+        .overflow_hidden();
         let approval = projects
             .iter()
             .find(|p| {
