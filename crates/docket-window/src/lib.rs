@@ -3,6 +3,7 @@ mod alerts;
 mod answered;
 mod board;
 mod builds;
+mod checkins;
 mod connection;
 mod control;
 mod issue_chat;
@@ -131,6 +132,7 @@ struct Shell {
     chats: issue_chat::Chats,
     limits: builds::State,
     limit_error: Option<(Option<String>, String)>,
+    checkins: checkins::Panel,
     wakes: wake::Ledger,
     connections: connection::Actions,
     installed: Option<Instant>,
@@ -297,6 +299,7 @@ impl Shell {
             chats: issue_chat::Chats::default(),
             limits: builds::State::Closed,
             limit_error: None,
+            checkins: checkins::Panel::default(),
             wakes: wake::Ledger::default(),
             connections: connection::Actions::default(),
             installed: None,
@@ -520,10 +523,16 @@ impl Shell {
                         } else if cleared
                             || !shell.wakes.is_empty()
                             || shell.model.as_ref().is_some_and(|m| {
-                                m.routes
-                                    .values()
-                                    .chain(m.initiatives.values().flat_map(|links| links.values()))
-                                    .any(|l| l.ended.is_some())
+                                m.checkins
+                                    .registry
+                                    .as_ref()
+                                    .is_ok_and(|r| !r.machines.is_empty())
+                                    || m.routes
+                                        .values()
+                                        .chain(
+                                            m.initiatives.values().flat_map(|links| links.values()),
+                                        )
+                                        .any(|l| l.ended.is_some())
                             })
                         {
                             // Warnings and relative times can change without a route change.

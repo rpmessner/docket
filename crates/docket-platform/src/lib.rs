@@ -132,6 +132,40 @@ pub fn save_capture(path: &Path, png: &[u8]) -> io::Result<()> {
         .write_all(png)
 }
 
+/// # Errors
+/// Fails if the lock file is a symlink or cannot be opened with private permissions.
+#[cfg(feature = "client")]
+pub fn open_private_lock(path: &Path) -> io::Result<fs::File> {
+    if path
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return Err(io::Error::other("refusing symlinked lock file"));
+    }
+    fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+}
+
+/// # Errors
+/// Fails if the temporary file cannot be created, synced, or persisted atomically.
+#[cfg(feature = "client")]
+pub fn write_private_atomic(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let mut temp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o600))
+        .tempfile_in(dir)?;
+    temp.write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|e| e.error)?;
+    fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
 #[cfg(feature = "client")]
 #[cfg(test)]
 mod tests {

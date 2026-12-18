@@ -10,6 +10,7 @@ use std::{fs, io::Write, time::Duration};
 use crate::pulls::tests::HEAD;
 mod answered;
 mod board_lanes;
+mod checkins;
 mod colours;
 mod design;
 mod divider;

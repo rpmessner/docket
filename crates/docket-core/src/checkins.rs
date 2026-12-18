@@ -1,13 +1,7 @@
 //! Desktop enrolled machine check-in reconciliation and private registry storage.
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    fmt,
-    fs::{self, File},
-    io,
-    path::Path,
-};
+use std::{collections::BTreeMap, fmt, fs, io, path::Path};
 
 pub const POLL_INTERVAL_SECS: i64 = 300;
 pub const STALE_AFTER_SECS: i64 = 900;
@@ -686,21 +680,15 @@ impl Registry {
         validate_report(report)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
         fs::create_dir_all(dir)?;
-        let lock_path = dir.join(LOCK_FILE);
-        if lock_path
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.file_type().is_symlink())
-        {
-            return Err(io::Error::other("refusing symlinked check-ins lock"));
-        }
-        let lock = open_private_lock(&lock_path)?;
+        let lock = docket_platform::open_private_lock(&dir.join(LOCK_FILE))?;
         lock.lock()?;
         let path = dir.join(REGISTRY_FILE);
         let mut registry = Self::read(&path)?;
         let result = registry
             .apply(report)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
-        write_private_json(dir, &path, &registry)?;
+        let bytes = serde_json::to_vec(&registry).map_err(io::Error::other)?;
+        docket_platform::write_private_atomic(dir, &path, &bytes)?;
         Ok(result)
     }
 
@@ -735,30 +723,4 @@ impl Registry {
     pub fn snapshot_now(&self, desktop: Option<InstallReceipt>) -> Snapshot {
         self.snapshot_at(Timestamp::now(), desktop)
     }
-}
-
-fn open_private_lock(path: &Path) -> io::Result<File> {
-    let mut opts = File::options();
-    opts.create(true).truncate(false).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    opts.open(path)
-}
-
-fn write_private_json(dir: &Path, path: &Path, registry: &Registry) -> io::Result<()> {
-    let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o600));
-    }
-    let mut temp = builder.tempfile_in(dir)?;
-    serde_json::to_writer(&mut temp, registry).map_err(io::Error::other)?;
-    temp.as_file().sync_all()?;
-    temp.persist(path).map_err(|e| e.error)?;
-    File::open(dir)?.sync_all()?;
-    Ok(())
 }
