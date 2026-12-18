@@ -2,7 +2,7 @@
 id: docket-q4v
 title: "Formal check: merge only to the permitted target at the approved commit"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: ["docket-f92"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 360."
 ---
 
 ## For you
