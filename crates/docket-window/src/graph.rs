@@ -850,6 +850,8 @@ impl Camera {
     }
     fn card_secondary(self, t: Theme, card: &diagram::Card, closed: bool) -> Option<Div> {
         let unit = |n| pixels(self.length(n));
+        // Below this card width the ID needs the whole row, so the secondary
+        // labels drop out together, as "unblocks" always has.
         if unit(WIDTH) < px(155.) {
             return None;
         }
@@ -869,8 +871,6 @@ impl Camera {
                 .when(card.in_review, |m| {
                     m.child(
                         div()
-                            .min_w_0()
-                            .truncate()
                             .map(crate::hit!(format!("node {} in review", card.id)))
                             .child("in review"),
                     )
@@ -886,12 +886,7 @@ impl Camera {
                     )
                 })
                 .when(show_unblocks, |m| {
-                    m.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(format!("unblocks {}", card.unblocks)),
-                    )
+                    m.child(format!("unblocks {}", card.unblocks))
                 }),
         )
     }

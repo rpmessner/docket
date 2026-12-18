@@ -254,40 +254,47 @@ fn graph_nodes_always_show_ticket_id_when_zoomed_out() {
             zoom <= 50,
             "expected zoomed-out fit at {width}, got {zoom}%"
         );
+        // harbour-ep1.1 is closed and carries no label, so its ID gets the
+        // whole row. A label on any other node must not take width from the ID.
+        let reference = s.bounds("node harbour-ep1.1 id").size.width;
         for id in all_ids {
             let card = s.bounds(id);
             let id_box = s.bounds(&format!("node {id} id"));
             assert!(
-                id_box.size.width >= px(24.),
+                id_box.size.width >= px(24.) && id_box.size.width >= reference - px(1.),
                 "at {width}px ({zoom}%), {id} id box was crushed to {:?} inside card {:?}",
                 id_box.size.width,
                 card.size.width
             );
-            assert!(
-                !s.visible(&format!("node {id} Approved via harbour-ep1")),
-                "at {width}px ({zoom}%), {id} should hide inherited approval label when narrow"
-            );
-            assert!(
-                !s.visible(&format!("node {id} Approved")),
-                "at {width}px ({zoom}%), {id} should hide direct approval label when narrow"
-            );
+            for label in ["Approved via harbour-ep1", "Approved"] {
+                assert!(
+                    !s.visible(&format!("node {id} {label}")),
+                    "at {width}px ({zoom}%), {id} shows {label:?} on a card too narrow for it"
+                );
+            }
         }
         s.shell.update(&mut s.app, |shell, cx| {
             shell.graph.manual = Some(crate::graph::Camera::default());
             cx.notify();
         });
         s.draw();
-        let inherited_id = s.bounds("node harbour-ep1.4 id");
-        let inherited_go = s.bounds("node harbour-ep1.4 Approved via harbour-ep1");
-        assert!(
-            inherited_id.origin.x < inherited_go.origin.x,
-            "at 100%, id should lead before approval label"
-        );
-        assert!(
-            inherited_id.size.width >= px(60.),
-            "at 100%, harbour-ep1.4 id was crushed to {:?}",
-            inherited_id.size.width
-        );
+        let reference = s.bounds("node harbour-ep1.1 id").size.width;
+        for (id, label) in [
+            ("harbour-ep1.4", "Approved via harbour-ep1"),
+            ("harbour-ep1.5", "Approved"),
+        ] {
+            let id_box = s.bounds(&format!("node {id} id"));
+            let go = s.bounds(&format!("node {id} {label}"));
+            assert!(
+                id_box.origin.x + id_box.size.width <= go.origin.x,
+                "at 100%, {id} should lead before {label:?}"
+            );
+            assert!(
+                id_box.size.width >= reference - px(1.),
+                "at 100%, {id} id was crushed to {:?}",
+                id_box.size.width
+            );
+        }
     }
 }
 
@@ -299,8 +306,7 @@ fn graph_node_id_captures() {
     let prefix = std::env::var("DOCKET_GRAPH_ID_PREFIX").unwrap_or_else(|_| "after".into());
     let root = std::path::PathBuf::from(out);
     fs::create_dir_all(&root).unwrap();
-    for width in [658., 1198.] {
-        let (mut s, _dir) = open_zoomed_graph(width);
+    let shot = |s: &mut Session, name: String| {
         let bytes = s.shell.update(&mut s.app, |shell, cx| {
             shell.scale = 1.;
             shell.graph.capture_motion = Some(cx.reduce_motion());
@@ -309,7 +315,16 @@ fn graph_node_id_captures() {
             assert!(!bytes.is_empty(), "{reply:?}");
             bytes
         });
-        let path = root.join(format!("{prefix}-{width:.0}.png"));
-        docket_platform::save_capture(&path, &bytes).unwrap();
+        docket_platform::save_capture(&root.join(name), &bytes).unwrap();
+    };
+    for width in [658., 1198.] {
+        let (mut s, _dir) = open_zoomed_graph(width);
+        shot(&mut s, format!("{prefix}-{width:.0}.png"));
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.graph.manual = Some(crate::graph::Camera::default());
+            cx.notify();
+        });
+        s.draw();
+        shot(&mut s, format!("{prefix}-{width:.0}-100.png"));
     }
 }
