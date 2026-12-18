@@ -76,7 +76,7 @@ mod tests {
         crate::executable::install(
             &gh,
             &format!(
-                "#!/bin/sh\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\"}}'\n"
+                "#!/bin/sh\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"baseRefName\":\"main\"}}'\n"
             ),
             0o755,
         );

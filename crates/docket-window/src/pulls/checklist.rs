@@ -113,6 +113,7 @@ fn picture_sign(state: PictureState, t: Theme) -> (Icon, u32, &'static str) {
         PictureState::Retry => (Icon::Refresh, t.colors[0], "Download failed"),
         PictureState::Trying | PictureState::Checking => (Icon::Working, t.accent, "Checking"),
         PictureState::Replace => (Icon::Error, t.colors[2], "Replace"),
+        PictureState::Missing => (Icon::Error, t.colors[2], "Missing"),
         PictureState::Setup => (Icon::Error, t.muted, "Cannot check"),
         PictureState::Passed => (Icon::Check, t.colors[1], "Passed"),
     }
@@ -132,11 +133,24 @@ impl Shell {
         };
         let title = format!("{key} {}", capture.side);
         let reason = if picture.state == PictureState::Trying {
-            "Retrying download…"
+            if p.review.source.is_local() {
+                "Checking local file…"
+            } else {
+                "Retrying download…"
+            }
         } else {
             picture.reason.as_str()
         };
-        let emphasis = reason.find(" The coordinator").unwrap_or(reason.len());
+        let emphasis = reason
+            .find(" The coordinator")
+            .or_else(|| {
+                p.review
+                    .source
+                    .is_local()
+                    .then(|| reason.find(". ").map(|i| i.saturating_add(1)))
+                    .flatten()
+            })
+            .unwrap_or(reason.len());
         let styled = gpui::StyledText::new(reason.to_owned()).with_highlights([(
             0..emphasis,
             gpui::HighlightStyle {
@@ -145,7 +159,11 @@ impl Shell {
                 ..Default::default()
             },
         )]);
-        let wide = self.size.width >= px(900.);
+        let wide = if p.review.source.is_local() {
+            self.decision_width() >= 700
+        } else {
+            self.size.width >= px(900.)
+        };
         let text = div()
             .flex()
             .flex_1()
@@ -165,7 +183,7 @@ impl Shell {
                     .map(crate::hit!(reason.to_owned()))
                     .child(styled),
             );
-        let mut row = div().flex().items_center().gap_2().child(
+        let row = div().flex().items_center().gap_2().child(
             div()
                 .flex()
                 .flex_1()
@@ -174,10 +192,20 @@ impl Shell {
                 .child(div().pt(px(2.)).child(icon.draw(16., color)))
                 .child(text),
         );
+        row.children(Self::picture_action(p, picture, t, cx))
+    }
+
+    fn picture_action(
+        p: &Pull,
+        picture: &Picture,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        let capture = &picture.capture;
         if picture.state == PictureState::Retry {
             let review = std::sync::Arc::clone(&p.review);
             let url = capture.url.clone();
-            row = row.child(
+            Some(
                 crate::kit::secondary(
                     t,
                     gpui::SharedString::from(format!("design-retry-{}-{url}", p.url)),
@@ -192,13 +220,38 @@ impl Shell {
                     cx.stop_propagation();
                     s.retry_picture(std::sync::Arc::clone(&review), url.clone(), cx);
                 })),
-            );
+            )
+        } else if picture.state == PictureState::Missing {
+            let review = std::sync::Arc::clone(&p.review);
+            let url = capture.url.clone();
+            Some(
+                crate::kit::secondary(
+                    t,
+                    gpui::SharedString::from(format!("local-recheck-{}-{url}", p.url)),
+                    "Check again".into(),
+                    crate::kit::State::Rest,
+                )
+                .flex_row_reverse()
+                .child(Icon::Refresh.draw(14., t.foreground))
+                .flex_none()
+                .map(crate::hit!("Check again"))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    cx.stop_propagation();
+                    s.retry_picture(std::sync::Arc::clone(&review), url.clone(), cx);
+                })),
+            )
         } else if picture.state == PictureState::Trying {
-            row = row.child(
+            let label = if p.review.source.is_local() {
+                "Check again"
+            } else {
+                "Retry"
+            };
+            Some(
                 div()
                     .flex_none()
                     .h(px(32.))
-                    .w(px(62.))
+                    .px_2()
+                    .min_w(px(62.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -212,10 +265,11 @@ impl Shell {
                         p.url, capture.url
                     )))
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    .child("Retry"),
-            );
+                    .child(label),
+            )
+        } else {
+            None
         }
-        row
     }
 
     pub(super) fn evidence_panel(&self, p: &Pull, t: Theme, cx: &Context<Self>) -> Option<Div> {

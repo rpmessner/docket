@@ -8,6 +8,7 @@ mod config;
 pub mod coordinator;
 pub mod design_review;
 pub mod doc;
+pub mod evidence;
 pub mod forge;
 pub mod graph;
 pub mod herdr;
@@ -25,6 +26,7 @@ pub mod status;
 pub mod store_paths;
 mod ticket;
 pub mod updater;
+pub mod updater_schedule;
 pub mod work_approval;
 
 pub use codec::{ParseError, parse, print};

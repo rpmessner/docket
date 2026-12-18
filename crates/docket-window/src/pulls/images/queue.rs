@@ -133,9 +133,22 @@ pub(crate) struct Loader {
     dir: Option<PathBuf>,
     path: Option<std::ffi::OsString>,
     roots: Vec<(String, PathBuf)>,
+    local_root: Option<PathBuf>,
 }
 impl Shell {
-    pub(crate) fn picture_loader(&self) -> Arc<Loader> {
+    pub(crate) fn evidence_source(&self, root: &Path) -> docket_core::evidence::Source {
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|m| m.links.contains_key(root))
+        {
+            docket_core::evidence::Source::Local
+        } else {
+            docket_core::evidence::Source::PrAssets
+        }
+    }
+
+    pub(crate) fn picture_loader_for(&self, local_root: Option<PathBuf>) -> Arc<Loader> {
         Arc::new(Loader {
             dir: self.journal.as_ref().map(|j| j.0.join("pull-images")),
             path: self.pulls.path.clone(),
@@ -145,6 +158,7 @@ impl Shell {
                 .flat_map(|m| &m.remotes)
                 .filter_map(|(root, remote)| Some((remote.repo()?.slug().to_owned(), root.clone())))
                 .collect(),
+            local_root,
         })
     }
 }
@@ -159,6 +173,16 @@ impl Loader {
         #[cfg(test)]
         use tests::picture_pool;
 
+        if let Some(root) = self.local_root.clone() {
+            let permit = turn(picture_pool(), visible, clicked).await;
+            let address = url.to_owned();
+            return executor
+                .spawn(async move {
+                    let _permit = permit;
+                    read_local_picture(&root, &address).map_err(Failure::viewer_message)
+                })
+                .await;
+        }
         let dir = self.dir.as_ref().ok_or("No state directory")?;
         let cached = || {
             let mut entries = recent();

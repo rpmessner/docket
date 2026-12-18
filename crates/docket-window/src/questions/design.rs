@@ -57,6 +57,7 @@ impl Fetch {
 pub(crate) struct Review {
     enabled: bool,
     card: Question,
+    local_root: Option<std::path::PathBuf>,
     pictures: Vec<Picture>,
     grid: bool,
     first_column: usize,
@@ -105,6 +106,7 @@ impl Review {
         Ok(Self {
             enabled: true,
             card: card.clone(),
+            local_root: None,
             grid: mapping.named_sides(),
             first_column: 0,
             pictures,
@@ -235,7 +237,8 @@ impl Review {
             })
             .ok_or("No preview available")?
             .to_owned();
-        let mut viewer = Viewer::screenshots(available, &url, entries)?;
+        let mut viewer =
+            Viewer::screenshots_with_root(available, &url, entries, self.local_root.clone())?;
         if self.grid {
             viewer.grid_option = Some(option.to_owned());
         }
@@ -340,16 +343,20 @@ impl Shell {
             self.show_design(None);
             return;
         }
+        let local_root = self.evidence_source(&root).is_local().then(|| root.clone());
         if self.inbox.design.as_ref().is_none_or(|r| &r.card != q) {
             match Review::new(q) {
-                Ok(review) => self.inbox.design = Some(review),
+                Ok(mut review) => {
+                    review.local_root.clone_from(&local_root);
+                    self.inbox.design = Some(review);
+                }
                 Err(reason) => {
                     self.inbox.error = Some((id.into(), reason.into()));
                     return;
                 }
             }
         }
-        let loader = self.picture_loader();
+        let loader = self.picture_loader_for(local_root);
         let Some(review) = &mut self.inbox.design else {
             return;
         };

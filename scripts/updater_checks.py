@@ -6,6 +6,7 @@ import pty
 import plistlib
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,7 +14,9 @@ from unittest.mock import patch
 from enrollment import enroll, grant, review_cli, revoke, update_root
 from mac.install import install_lock
 from managed import bind, check_bindings, prepare, rollback_bindings
+import schedule_os
 from updater import RollbackFailed, Target, Updater, Waiting
+from updater_schedule import SchedulePoller
 
 
 class Fixture(unittest.TestCase):
@@ -412,6 +415,342 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
         self.assertEqual(self.cli.resolve(), self.active.resolve() / 'bin/docket')
         self.assertEqual((self.source / 'source').read_text(), 'dirty')
         self.assertTrue(all(not path.exists() for path in self.builds))
+
+
+class ScheduleRollout(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix='schedule home ')
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name).resolve()
+        platform = patch('updater.sys.platform', 'linux')
+        platform.start()
+        self.addCleanup(platform.stop)
+        self.source = self.home / 'official-source'
+        self.source.mkdir()
+        self.git('init', '-q', '-b', 'main')
+        self.rev1 = self.commit_on('main', 1)
+        self.git('checkout', '-q', '-b', 'integration')
+        self.rev2 = self.commit_on('integration', 2)
+        self.rev3 = self.commit_on('integration', 3)
+        self.git('checkout', '-q', 'main')
+        self.active = self.home / '.local/share/docket/updater/current'
+        self.cli = self.home / '.cargo/bin/docket'
+        self.cli.parent.mkdir(parents=True)
+        self.tools = self.home / 'tools'
+        self.tools.mkdir()
+        cargo = self.tools / 'cargo'
+        cargo.write_text('''#!/bin/sh
+set -eu
+test "$1 $2 $3 $4 $5 $7" = 'install --path crates/docket-cli --locked --root --force'
+test "$(git rev-parse HEAD)" = "$DOCKET_SOURCE_SHA"
+cat > "$6/bin/docket" <<EOF
+#!/bin/sh
+if [ "\\$1" = ui ]; then
+    mkdir -p "\\$XDG_DATA_HOME/applications"
+    echo "Exec=\\$HOME/.cargo/bin/docket ui" > "\\$XDG_DATA_HOME/applications/docket.desktop"
+    exit
+fi
+echo '{"version":1,"window":true,"revision":"$DOCKET_SOURCE_SHA","build":"$DOCKET_UPDATE_BUILD"}'
+EOF
+chmod +x "$6/bin/docket"
+''')
+        cargo.chmod(0o755)
+        self.hc_state = self.home / 'hc-state.json'
+        self.hc_log = self.home / 'hc-log.jsonl'
+        self.hc = self.tools / 'hc'
+        self.hc.write_text(f'''#!{sys.executable}
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path({str(self.hc_log)!r}).open('a') as log:
+    log.write(json.dumps(args) + '\\n')
+state = json.loads(Path({str(self.hc_state)!r}).read_text())
+if state.get('fail_ls') and args[:2] == ['machine', 'ls']:
+    sys.exit(1)
+if args == ['machine', 'ls', '--json']:
+    print(json.dumps(dict(machines=state['machines'])))
+    sys.exit(0)
+if args[:4] == ['exec', '--on', state.get('expect_on', 'desktop'), '--json']:
+    assert args[-4:] == ['--', 'docket', 'install-receipt', '--json'], args
+    reply = state['exec_reply']
+    if isinstance(reply, list):
+        item = reply.pop(0) if len(reply) > 1 else reply[0]
+        Path({str(self.hc_state)!r}).write_text(json.dumps(state))
+        reply = item
+    print(json.dumps(reply))
+    sys.exit(0)
+sys.exit(2)
+''')
+        self.hc.chmod(0o755)
+        env = patch.dict(
+            os.environ,
+            HOME=str(self.home),
+            XDG_DATA_HOME=str(self.home / 'data'),
+            XDG_CONFIG_HOME=str(self.home / 'config'),
+            XDG_RUNTIME_DIR=str(self.home / 'runtime'),
+            PATH=f'{self.tools}:{os.environ["PATH"]}',
+        )
+        env.start()
+        self.addCleanup(env.stop)
+        self.desktop = dict(name='desktop', id='desk-42')
+        self.window = 'Closed'
+        self.starts = []
+        self.builds = []
+        self.os_cmds = []
+        enroll(update_root(), desktop=self.desktop)
+        self.set_desktop(receipt=dict(version=1, generation=1, source_sha=self.rev1))
+        self.poller = self.make_poller()
+
+    def make_poller(self):
+        return SchedulePoller(
+            Path(os.environ['DOCKET_TEST_CLI']), update_root(), self.source,
+            self, self, hc=str(self.hc),
+            integration_refs=('refs/heads/main', 'refs/heads/integration'),
+            platform='linux', os_runner=self.os_cmds.append,
+        )
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ['git', '-c', 'user.name=test', '-c', 'user.email=test@example.org', *args],
+            cwd=self.source, text=True,
+        ).strip()
+
+    def commit_on(self, branch, number):
+        current = self.git('symbolic-ref', '--short', 'HEAD')
+        if current != branch:
+            self.git('checkout', '-q', branch)
+        (self.source / 'source').write_text(f'{branch}-{number}')
+        self.git('add', 'source')
+        self.git('commit', '-qm', f'commit {branch} {number}')
+        return self.git('rev-parse', 'HEAD')
+
+    def set_desktop(self, *, state='connected', machine_id='desk-42', receipt=None,
+                    raw_stdout=None, code=0, timed_out=False, fail_ls=False, replies=None):
+        if replies is not None:
+            exec_reply = replies
+        else:
+            stdout = raw_stdout if raw_stdout is not None else json.dumps(receipt)
+            exec_reply = dict(code=code, signal=None, timed_out=timed_out,
+                              truncated=False, stdout=stdout, stderr='')
+        payload = dict(
+            fail_ls=fail_ls,
+            expect_on='desktop',
+            machines=[dict(name='desktop', id=machine_id, state=state)],
+            exec_reply=exec_reply,
+        )
+        self.hc_state.write_text(json.dumps(payload))
+
+    def stage(self, checkout, folder):
+        self.builds.append(folder)
+
+    def verify(self, folder, target):
+        pass
+
+    def observe(self):
+        return self.window
+
+    def relaunch(self, folder):
+        self.starts.append(folder)
+
+    def running(self, folder):
+        pass
+
+    def installed_target(self):
+        return Target(**json.loads((self.active.resolve() / 'receipt.json').read_text())['target'])
+
+    def test_triggers_and_same_receipt_without_window_relaunch(self):
+        self.assertEqual(self.poller.trigger('Login'), 'Scheduled')
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+        self.assertEqual(len(self.builds), 1)
+        self.assertEqual(self.starts, [])
+
+        # Same receipt on Timer does not rebuild.
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        self.assertEqual(len(self.builds), 1)
+        self.assertEqual(self.poller.worker.state, 'Current')
+
+        # Newer receipt on Wake activates on disk while window is closed.
+        self.set_desktop(receipt=dict(version=1, generation=2, source_sha=self.rev2))
+        self.assertEqual(self.poller.trigger('Wake'), 'Scheduled')
+        self.assertEqual(self.installed_target(), Target(2, self.rev2))
+        self.assertEqual(len(self.builds), 2)
+        self.assertEqual(self.starts, [])
+
+        # Open window on Reconnect stages to Ready and never relaunches.
+        self.window = 'Open'
+        self.poller.worker.launched()
+        self.set_desktop(receipt=dict(version=1, generation=3, source_sha=self.rev3))
+        self.assertEqual(self.poller.trigger('Reconnect'), 'Scheduled')
+        self.assertEqual(self.poller.worker.state, 'Ready')
+        self.assertEqual(self.installed_target(), Target(2, self.rev2))
+        self.assertEqual(self.starts, [])
+
+    def test_older_replayed_and_conflicting_receipts_rejected(self):
+        self.set_desktop(receipt=dict(version=1, generation=2, source_sha=self.rev2))
+        self.assertEqual(self.poller.trigger('Login'), 'Scheduled')
+        self.assertEqual(self.installed_target(), Target(2, self.rev2))
+        self.assertEqual(len(self.builds), 1)
+
+        # Older / replayed generation is rejected.
+        self.set_desktop(receipt=dict(version=1, generation=1, source_sha=self.rev1))
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        self.assertEqual(self.poller.status, 'replayed')
+        self.assertEqual(self.installed_target(), Target(2, self.rev2))
+        self.assertEqual(len(self.builds), 1)
+
+        # Same generation with conflicting SHA is rejected.
+        self.set_desktop(receipt=dict(version=1, generation=2, source_sha=self.rev3))
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        self.assertEqual(self.poller.status, 'replayed')
+        self.assertEqual(self.installed_target(), Target(2, self.rev2))
+        self.assertEqual(len(self.builds), 1)
+
+        # Deliberate desktop rollback uses a new generation (3) with rev1 and is accepted.
+        self.set_desktop(receipt=dict(version=1, generation=3, source_sha=self.rev1))
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        self.assertEqual(self.installed_target(), Target(3, self.rev1))
+        self.assertEqual(len(self.builds), 2)
+
+    def test_malformed_and_injected_fields_rejected(self):
+        self.assertEqual(self.poller.trigger('Login'), 'Scheduled')
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+
+        bad_payloads = [
+            'not json',
+            '[]',
+            json.dumps(dict(version=1, generation=2)),
+            json.dumps(dict(version=1, generation=2, source_sha=self.rev2, url='https://evil.example/repo')),
+            json.dumps(dict(version=1, generation=2, source_sha=self.rev2, command='rm -rf /')),
+            json.dumps(dict(version=1, generation=2, source_sha=self.rev2, path='/tmp/evil')),
+            json.dumps(dict(version=True, generation=2, source_sha=self.rev2)),
+            json.dumps(dict(version=1, generation=0, source_sha=self.rev2)),
+            json.dumps(dict(version=1, generation=True, source_sha=self.rev2)),
+            json.dumps(dict(version=1, generation=2, source_sha='0' * 40)),
+            json.dumps(dict(version=1, generation=2, source_sha=self.rev2.upper())),
+        ]
+        for raw in bad_payloads:
+            self.set_desktop(raw_stdout=raw)
+            self.assertEqual(self.poller.trigger('Timer'), 'Scheduled', raw)
+            self.assertEqual(self.poller.status, 'rejected', raw)
+            self.assertEqual(self.installed_target(), Target(1, self.rev1))
+        self.assertEqual(len(self.builds), 1)
+
+    def test_unknown_receipt_format_stops_activation_and_reports_incompatible(self):
+        self.assertEqual(self.poller.trigger('Login'), 'Scheduled')
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+
+        # Unknown receipt version (even with new fields) stops activation.
+        self.set_desktop(receipt=dict(version=2, generation=2, source_sha=self.rev2, extra=True))
+        self.assertEqual(self.poller.trigger('Timer'), 'Incompatible')
+        self.assertEqual(self.poller.status, 'incompatible updater')
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+        self.assertEqual(len(self.builds), 1)
+
+        # Mid-build switch to unknown version stops activation before swap.
+        self.set_desktop(replies=[
+            dict(code=0, signal=None, timed_out=False, truncated=False,
+                 stdout=json.dumps(dict(version=1, generation=2, source_sha=self.rev2)), stderr=''),
+            dict(code=0, signal=None, timed_out=False, truncated=False,
+                 stdout=json.dumps(dict(version=2, generation=3, source_sha=self.rev3)), stderr=''),
+        ])
+        self.assertEqual(self.poller.trigger('Timer'), 'Incompatible')
+        self.assertEqual(self.poller.status, 'incompatible updater')
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+        self.assertIsNone(self.poller.worker.candidate)
+
+    def test_unverified_sha_not_in_published_integration_history_rejected(self):
+        self.assertEqual(self.poller.trigger('Login'), 'Scheduled')
+        self.git('checkout', '-q', '-b', 'unmerged-feature', 'main')
+        unmerged_rev = self.commit_on('unmerged-feature', 99)
+        self.git('checkout', '-q', 'main')
+
+        self.set_desktop(receipt=dict(version=1, generation=2, source_sha=unmerged_rev))
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        self.assertEqual(self.poller.status, 'rejected')
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+        self.assertEqual(len(self.builds), 1)
+
+        # Because unmerged gen 2 was rejected, a later valid gen 2 is still accepted.
+        self.set_desktop(receipt=dict(version=1, generation=2, source_sha=self.rev2))
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        self.assertEqual(self.installed_target(), Target(2, self.rev2))
+
+    def test_desktop_identity_pinning_rejects_retargeted_alias(self):
+        self.set_desktop(machine_id='evil-99', receipt=dict(version=1, generation=1, source_sha=self.rev1))
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        self.assertEqual(self.poller.status, 'rejected')
+        self.assertFalse(self.active.exists())
+        calls = [json.loads(line) for line in self.hc_log.read_text().splitlines()]
+        self.assertTrue(all(call[0] != 'exec' for call in calls))
+
+    def test_offline_keeps_last_working_and_catches_up_across_two_installs(self):
+        self.assertEqual(self.poller.trigger('Login'), 'Scheduled')
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+        self.assertEqual(len(self.builds), 1)
+
+        # Offline while desktop advances through generation 2 and generation 3.
+        self.set_desktop(state='disconnected', receipt=dict(version=1, generation=2, source_sha=self.rev2))
+        self.assertEqual(self.poller.trigger('Timer'), 'Offline')
+        self.assertEqual(self.poller.status, 'offline')
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+        self.assertEqual(len(self.builds), 1)
+
+        # Reconnect directly to generation 3: converges on latest, skips generation 2.
+        self.set_desktop(state='connected', receipt=dict(version=1, generation=3, source_sha=self.rev3))
+        self.assertEqual(self.poller.trigger('Reconnect'), 'Scheduled')
+        self.assertEqual(self.installed_target(), Target(3, self.rev3))
+        self.assertEqual(len(self.builds), 2)
+
+    def test_grant_absence_withdraws_job_and_new_token_starts_fresh_worker(self):
+        self.assertEqual(self.poller.sync(), 'Scheduled')
+        first_worker = self.poller.worker
+        first_token = self.poller.token
+        self.assertEqual(self.poller.workers_created, 1)
+        self.assertTrue(all(p.is_file() for p in schedule_os.job_paths(platform='linux')))
+
+        revoke(update_root())
+        self.assertEqual(self.poller.trigger('Timer'), 'Unscheduled')
+        self.assertIsNone(self.poller.worker)
+        self.assertTrue(all(not p.exists() for p in schedule_os.job_paths(platform='linux')))
+
+        enroll(update_root(), desktop=self.desktop)
+        self.assertEqual(self.poller.trigger('Login'), 'Scheduled')
+        self.assertEqual(self.poller.workers_created, 2)
+        self.assertIsNot(self.poller.worker, first_worker)
+        self.assertNotEqual(self.poller.token, first_token)
+        self.assertEqual(self.poller.worker.token, self.poller.token)
+
+    def test_cli_entrypoint_headless_trigger_offline_and_incompatible(self):
+        script = Path(__file__).with_name('updater_schedule.py')
+        # Run the entry point as Linux, like the in-process tests (setUp patches
+        # sys.platform); on the Mac it would otherwise build Docket.app, which the
+        # fake cargo cannot.
+        linux = (
+            "import os, runpy, sys; sys.platform = 'linux'; sys.argv = sys.argv[1:]; "
+            "sys.path.insert(0, os.path.dirname(sys.argv[0])); "
+            "runpy.run_path(sys.argv[0], run_name='__main__')"
+        )
+        cmd = [sys.executable, '-c', linux, str(script), '--trigger', 'timer',
+               '--cli', os.environ['DOCKET_TEST_CLI'],
+               '--source', str(self.source),
+               '--hc', str(self.hc)]
+        run1 = subprocess.run(cmd, text=True, capture_output=True)
+        self.assertEqual(run1.returncode, 0, run1.stderr)
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+
+        # Offline exits 0 quietly without error noise.
+        self.set_desktop(state='disconnected', receipt=dict(version=1, generation=2, source_sha=self.rev2))
+        run2 = subprocess.run(cmd, text=True, capture_output=True)
+        self.assertEqual(run2.returncode, 0, run2.stderr)
+        self.assertEqual(run2.stderr, '')
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+
+        # Unknown receipt format exits non-zero and reports incompatible updater.
+        self.set_desktop(receipt=dict(version=2, generation=2, source_sha=self.rev2))
+        run3 = subprocess.run(cmd, text=True, capture_output=True)
+        self.assertEqual(run3.returncode, 2)
+        self.assertIn('incompatible updater', run3.stderr)
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
 
 
 class PairedRollout(Fixture):
