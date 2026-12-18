@@ -157,8 +157,10 @@ pub(crate) fn linked(feed: &mut Feed, root: &std::path::Path, now: crate::pulls:
         "photo-kit.37.17",
     );
     let cache = feed.listings.get_mut(root).unwrap();
+    let url = cache.remote.repo().unwrap().pull(3);
     let row = cache.rows.as_mut().unwrap().first_mut().unwrap();
-    row.url = cache.remote.repo().unwrap().pull(3);
+    row.url = url.clone();
+    cache.recorded.insert_url(&url);
 }
 
 pub(crate) fn linked_target_branch(
@@ -202,6 +204,81 @@ pub(crate) fn linked_target_branch(
     on.created_at = format!("{one_day_ago}T14:20:00Z");
     on.review = Arc::default();
     on.evidence = Evidence::Unmarked;
+    for url in [remote.pull(11), remote.pull(12)] {
+        cache.recorded.insert_url(&url);
+    }
+}
+
+/// Fixture for docket-f92: #9 unrecorded, #14 recorded on develop, #15 recorded stacked on #14.
+pub(crate) fn linked_recorded(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
+    use jiff::ToSpan;
+    seed_rows(
+        feed,
+        root,
+        [(Some(9), "ready"), (Some(14), "ready"), (Some(15), "ready")].into_iter(),
+        false,
+        now,
+        "photo-kit",
+    );
+    let today = docket_core::status::today()
+        .parse::<jiff::civil::Date>()
+        .unwrap();
+    let ago = |days: i64| today.checked_sub(days.days()).unwrap();
+    let cache = feed.listings.get_mut(root).unwrap();
+    let remote = cache.remote.repo().unwrap().clone();
+    cache.recorded = docket_core::pull::recorded::Recorded::default();
+    let rows = cache.rows.as_mut().unwrap();
+
+    let unrec = &mut rows[0];
+    unrec.number = 9;
+    unrec.url = remote.pull(9);
+    unrec.title = "Update the image decoder to 3.2".into();
+    unrec.head_ref_name = "deps/image-decoder-3.2".into();
+    unrec.base_ref_name = "develop".into();
+    unrec.created_at = format!("{}T09:15:00Z", ago(5));
+    Arc::get_mut(&mut unrec.sources).unwrap().ordered = Default::default();
+    unrec.review = Arc::default();
+    unrec.evidence = Evidence::Unmarked;
+
+    let parent = &mut rows[1];
+    parent.number = 14;
+    parent.url = remote.pull(14);
+    parent.title = "Restore the selected album when switching displays".into();
+    parent.head_ref_name = "feat/photo-kit-album".into();
+    parent.base_ref_name = "develop".into();
+    parent.created_at = format!("{}T14:20:00Z", ago(2));
+    Arc::get_mut(&mut parent.sources).unwrap().ordered = Default::default();
+    parent.review = Arc::default();
+    parent.evidence = Evidence::Unmarked;
+
+    let child = &mut rows[2];
+    child.number = 15;
+    child.url = remote.pull(15);
+    child.title = "Export an album as a contact sheet".into();
+    child.head_ref_name = "feat/photo-kit-export".into();
+    child.base_ref_name = "feat/photo-kit-album".into();
+    child.created_at = format!("{}T16:40:00Z", ago(1));
+    Arc::get_mut(&mut child.sources).unwrap().ordered = Default::default();
+    child.review = Arc::default();
+    child.evidence = Evidence::Unmarked;
+
+    for n in [14, 15] {
+        cache.recorded.insert_url(&remote.pull(n));
+    }
+}
+
+pub(crate) fn linked_branch_recorded(
+    feed: &mut Feed,
+    root: &std::path::Path,
+    now: crate::pulls::Instant,
+) {
+    linked_recorded(feed, root, now);
+    let cache = feed.listings.get_mut(root).unwrap();
+    cache.recorded = docket_core::pull::recorded::Recorded::load(root).unwrap();
+    let rows = cache.rows.as_mut().unwrap();
+    rows[1].head_ref_name = "feat/photo-kit.37-album".into();
+    rows[2].head_ref_name = "feat/photo-kit.38-export".into();
+    rows[2].base_ref_name = "feat/photo-kit.37-album".into();
 }
 
 pub(crate) fn set_base_ref(feed: &mut Feed, root: &std::path::Path, index: usize, base: &str) {

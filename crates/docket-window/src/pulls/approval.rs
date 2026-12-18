@@ -23,7 +23,7 @@ pub(super) enum Earlier {
 
 impl Cache {
     pub(super) fn stale(&self, p: &Pull, questions: &[Question]) -> Option<Earlier> {
-        if self.off_target(p) {
+        if self.scope(p) != super::decision::Scope::Allowed {
             return None;
         }
         let head = match self.approvals.get(&p.url) {

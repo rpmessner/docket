@@ -714,7 +714,10 @@ impl Shell {
         let board = self.finder_visible()
             && self.finder() == crate::State::Dashboard
             && (self.graph.on_map() || self.graph.board_epic().is_some());
-        if visible || board {
+        let has_graph = visible
+            && ((self.all_projects() && self.graph.on_map()) || self.graph.diagram().is_some());
+        let has_board = board && (self.repo().is_some() || !self.ticket_repos().is_empty());
+        if has_graph || has_board {
             // After a tab switch the desk may own the fallback focus. In narrow
             // mode there is no divider to forward Tab into the Graph.
             let desk_focused = self

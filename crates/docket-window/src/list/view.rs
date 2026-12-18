@@ -286,7 +286,16 @@ impl Shell {
             self.search = None;
             return;
         };
-        if self.search.as_ref().is_some_and(|s| s.root == repo.root) {
+        if let Some(search) = &self.search
+            && search.root == repo.root
+        {
+            if !self.desk.layout.reading()
+                && !self.picker.open()
+                && !self.popup.open()
+                && self.desk_focus.as_ref().is_some_and(|h| h.is_focused(w))
+            {
+                search.focus.focus(w, cx);
+            }
             return;
         }
         let root = repo.root.clone();

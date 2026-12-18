@@ -16,7 +16,12 @@ fn pull_color(t: Theme, state: State) -> u32 {
         State::Approved => t.closed,
         State::Mergeable => t.colors[1],
         State::Pending => t.colors[0],
-        State::Draft | State::Checking | State::MissingEvidence | State::OtherTarget => t.muted,
+        State::Draft
+        | State::Checking
+        | State::MissingEvidence
+        | State::OtherTarget
+        | State::Unrecorded
+        | State::Stacked => t.muted,
         State::Failing | State::Conflicts | State::SentBack => t.colors[2],
     }
 }
@@ -108,8 +113,7 @@ fn earlier_receipt(t: Theme, label: String) -> Div {
         .child(label)
 }
 
-fn other_target_section(t: Theme, count: usize, compact: bool) -> Div {
-    let heading = format!("Other target branches {}", Theme::count_bracket(count));
+fn pull_section(t: Theme, heading: String, compact: bool) -> Div {
     div()
         .flex()
         .flex_col()
@@ -147,7 +151,9 @@ fn combined_pull_header(
         | State::MissingEvidence
         | State::Checking
         | State::SentBack
-        | State::OtherTarget => None,
+        | State::OtherTarget
+        | State::Unrecorded
+        | State::Stacked => None,
     };
     div()
         .flex()
@@ -179,6 +185,59 @@ fn combined_pull_header(
         )
 }
 
+fn push_stack<'a>(
+    mut list: Div,
+    parent: &'a Pull,
+    stacked: &[&'a Pull],
+    cache: &super::Cache,
+    compact: bool,
+    t: Theme,
+    render: &impl Fn(&'a Pull) -> gpui::Stateful<Div>,
+) -> Div {
+    let gap = if compact { -8. } else { -12. };
+    for &child in stacked {
+        if cache.stacked_parent(child).map(|q| q.number) == Some(parent.number) {
+            let has_grandchildren = stacked
+                .iter()
+                .any(|g| cache.stacked_parent(g).map(|q| q.number) == Some(child.number));
+            let content = if has_grandchildren {
+                div().flex_1().min_w_0().child(push_stack(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .when(compact, Styled::gap_2)
+                        .when(!compact, Styled::gap_3),
+                    child,
+                    stacked,
+                    cache,
+                    compact,
+                    t,
+                    render,
+                ))
+            } else {
+                div().flex_1().min_w_0().child(render(child))
+            };
+            list = list.child(
+                div()
+                    .flex()
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(gpui::px(14.))
+                            .ml(gpui::px(10.))
+                            .mb(gpui::px(gap))
+                            .border_l_2()
+                            .border_t_2()
+                            .rounded_tl(gpui::px(8.))
+                            .mt(gpui::px(22.))
+                            .border_color(rgb(t.border)),
+                    )
+                    .child(content),
+            );
+        }
+    }
+    list.child(render(parent))
+}
 fn waiting_header(t: Theme, count: usize, detail: Option<String>, compact: bool) -> Div {
     let status = if count > 0 {
         #[cfg(test)]
@@ -293,6 +352,8 @@ impl Shell {
             State::Pending => "Pending",
             State::SentBack => "Sent back",
             State::OtherTarget => "Other target branch",
+            State::Unrecorded => "Managed on GitHub",
+            State::Stacked => "Waiting on parent",
         };
         let target = if cache.linked() {
             format!(" · → {}", p.base_ref_name)
@@ -323,15 +384,31 @@ impl Shell {
             .children(self.check_lines(p, t, false, cx))
             .child(div().line_clamp(2).text_ellipsis().child(p.title.clone()))
             .children(self.evidence_panel(p, t, cx))
-            .when(state == State::OtherTarget, |row| {
-                row.child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(t.muted))
-                        .map(crate::hit!("You merge and deploy this one yourself."))
-                        .child("You merge and deploy this one yourself."),
-                )
-            })
+            .when_some(
+                match state {
+                    State::OtherTarget => Some("You merge and deploy this one yourself."),
+                    State::Unrecorded => Some("Not from Docket. Managed on GitHub."),
+                    State::Stacked => Some("Waiting for the one below it."),
+                    State::Mergeable
+                    | State::Pending
+                    | State::Draft
+                    | State::Failing
+                    | State::Conflicts
+                    | State::MissingEvidence
+                    | State::Checking
+                    | State::SentBack
+                    | State::Approved => None,
+                },
+                |row, text| {
+                    row.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(t.muted))
+                            .map(crate::hit!(text))
+                            .child(text),
+                    )
+                },
+            )
             .when_some(cache.stale(p, questions), |row, earlier| {
                 row.child(self.pulls.earlier_label(&earlier))
             })
@@ -376,21 +453,62 @@ impl Shell {
             Some("Oldest first".into()),
             false,
         ));
-        let mut on_target = Vec::new();
-        let mut off_target = Vec::new();
+        let mut recorded = Vec::new();
+        let mut stacked = Vec::new();
+        let mut orphan_stacked = Vec::new();
+        let mut other_target = Vec::new();
+        let mut unrecorded = Vec::new();
         for item @ (_, p, cache) in self.ordered_pulls() {
-            if cache.off_target(p) {
-                off_target.push(item);
-            } else {
-                on_target.push(item);
+            match cache.scope(p) {
+                decision::Scope::Allowed => recorded.push(item),
+                decision::Scope::Stacked if cache.stacked_parent(p).is_some() => {
+                    stacked.push(item);
+                }
+                decision::Scope::Stacked => orphan_stacked.push(item),
+                decision::Scope::OtherTarget => other_target.push(item),
+                decision::Scope::Unrecorded => unrecorded.push(item),
             }
         }
-        for (repo, p, cache) in on_target {
-            list = list.child(self.combined_pull_card(repo, p, cache, t, cx));
+        let repo_stacked = |root: &std::path::Path| -> Vec<&Pull> {
+            stacked
+                .iter()
+                .filter(|(r, _, _)| r.root == root)
+                .map(|(_, p, _)| *p)
+                .collect()
+        };
+        for (repo, p, cache) in recorded.into_iter().chain(orphan_stacked) {
+            let children = repo_stacked(&repo.root);
+            list = push_stack(list, p, &children, cache, true, t, &|pull| {
+                self.combined_pull_card(repo, pull, cache, t, cx)
+            });
         }
-        if !off_target.is_empty() {
-            let mut section = other_target_section(t, off_target.len(), true);
-            for (repo, p, cache) in off_target {
+        if !other_target.is_empty() {
+            let mut section = pull_section(
+                t,
+                format!(
+                    "Other target branches {}",
+                    Theme::count_bracket(other_target.len())
+                ),
+                true,
+            );
+            for (repo, p, cache) in other_target {
+                let children = repo_stacked(&repo.root);
+                section = push_stack(section, p, &children, cache, true, t, &|pull| {
+                    self.combined_pull_card(repo, pull, cache, t, cx)
+                });
+            }
+            list = list.child(section);
+        }
+        if !unrecorded.is_empty() {
+            let mut section = pull_section(
+                t,
+                format!(
+                    "Managed on GitHub {}",
+                    Theme::count_bracket(unrecorded.len())
+                ),
+                true,
+            );
+            for (repo, p, cache) in unrecorded {
                 section = section.child(self.combined_pull_card(repo, p, cache, t, cx));
             }
             list = list.child(section);
@@ -502,16 +620,24 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let mut on_target = Vec::new();
-        let mut off_target = Vec::new();
-        for (_, p, cache) in self.ordered_pulls() {
-            if cache.off_target(p) {
-                off_target.push(p);
-            } else {
-                on_target.push(p);
+        let Some(cache) = self.pulls.listings.get(&repo.root) else {
+            return list;
+        };
+        let mut recorded = Vec::new();
+        let mut stacked = Vec::new();
+        let mut orphan_stacked = Vec::new();
+        let mut other_target = Vec::new();
+        let mut unrecorded = Vec::new();
+        for (_, p, c) in self.ordered_pulls() {
+            match c.scope(p) {
+                decision::Scope::Allowed => recorded.push(p),
+                decision::Scope::Stacked if c.stacked_parent(p).is_some() => stacked.push(p),
+                decision::Scope::Stacked => orphan_stacked.push(p),
+                decision::Scope::OtherTarget => other_target.push(p),
+                decision::Scope::Unrecorded => unrecorded.push(p),
             }
         }
-        if !on_target.is_empty() {
+        if !recorded.is_empty() {
             list = list.child(
                 div()
                     .text_size(gpui::px(12.))
@@ -520,13 +646,35 @@ impl Shell {
                     .child(HEADER_HELP),
             );
         }
-        for p in &on_target {
-            list = list.child(self.listed_pull(repo, p, t, cx));
+        let render = |pull: &Pull| self.listed_pull(repo, pull, t, cx);
+        for &p in recorded.iter().chain(&orphan_stacked) {
+            list = push_stack(list, p, &stacked, cache, false, t, &render);
         }
-        if !off_target.is_empty() {
-            let mut section = other_target_section(t, off_target.len(), false);
-            for p in off_target {
-                section = section.child(self.listed_pull(repo, p, t, cx));
+        if !other_target.is_empty() {
+            let mut section = pull_section(
+                t,
+                format!(
+                    "Other target branches {}",
+                    Theme::count_bracket(other_target.len())
+                ),
+                false,
+            );
+            for p in other_target {
+                section = push_stack(section, p, &stacked, cache, false, t, &render);
+            }
+            list = list.child(section);
+        }
+        if !unrecorded.is_empty() {
+            let mut section = pull_section(
+                t,
+                format!(
+                    "Managed on GitHub {}",
+                    Theme::count_bracket(unrecorded.len())
+                ),
+                false,
+            );
+            for p in unrecorded {
+                section = section.child(render(p));
             }
             list = list.child(section);
         }
@@ -729,9 +877,9 @@ impl Shell {
         expanded: bool,
     ) -> Div {
         let (status, reason) = p.status();
-        let off_target = cache.is_some_and(|c| c.off_target(p));
+        let muted = cache.is_some_and(|c| c.scope(p) != decision::Scope::Allowed);
         let show_target = cache.is_some_and(super::Cache::linked);
-        let color = if off_target {
+        let color = if muted {
             t.muted
         } else {
             pull_color(t, status)
@@ -1004,7 +1152,10 @@ impl Shell {
             .justify_end()
             .flex_wrap()
             .gap_2();
-        let state = cache.map_or_else(|| p.decision(false, false), |c| c.decision(p));
+        let state = cache.map_or_else(
+            || p.decision(false, decision::Scope::Allowed),
+            |c| c.decision(p),
+        );
         let stripe = pull_color(t, state);
         let mut block = pull_block(
             t,
@@ -1033,7 +1184,11 @@ impl Shell {
         if !p.review.gaps.is_empty()
             && !matches!(
                 state,
-                State::SentBack | State::Approved | State::OtherTarget
+                State::SentBack
+                    | State::Approved
+                    | State::OtherTarget
+                    | State::Unrecorded
+                    | State::Stacked
             )
         {
             block = block.child(
@@ -1048,6 +1203,11 @@ impl Shell {
             .and_then(|id| self.local_chat(id, t, cx));
         // Chat follows the existing decision controls in keyboard order.
         let row = row.children(chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()));
-        block.child(self.pull_actions(repo, p, state, row, t, cx))
+        let actions = if state == State::Unrecorded && expanded {
+            self.record_actions(repo, p, t, cx)
+        } else {
+            self.pull_actions(repo, p, state, row, t, cx)
+        };
+        block.child(actions)
     }
 }

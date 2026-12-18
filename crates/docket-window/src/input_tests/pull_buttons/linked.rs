@@ -2,7 +2,7 @@ use super::{Session, Write, fs};
 use crate::theme::Theme;
 use std::{path::Path, process::Command};
 
-fn setup(root: &Path, state: &str) {
+pub(super) fn setup(root: &Path, state: &str) {
     let git = |args: &[&str]| {
         assert!(
             Command::new("git")

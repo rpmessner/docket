@@ -102,10 +102,20 @@ impl Pull {
         let changed = || io::Error::other("Pull or design changed. Review it again.");
         let designs = Designs::load(root).map_err(io::Error::other)?;
         let link = docket_core::Repository::code_link(root);
-        if link
-            .as_ref()
-            .is_some_and(|link| link.branch != self.base_ref_name)
-        {
+        let recorded = if link.is_some() {
+            Some(
+                docket_core::pull::recorded::Recorded::load(root)
+                    .map_err(|_error| io::Error::other("Cannot read recorded pull requests"))?,
+            )
+        } else {
+            None
+        };
+        if link.as_ref().is_some_and(|link| {
+            link.branch != self.base_ref_name
+                || recorded
+                    .as_ref()
+                    .is_some_and(|r| !r.recognizes_pull(&self.url, &self.head_ref_name))
+        }) {
             return Err(changed());
         }
         // With no marked tickets there is no possible design association, even
@@ -120,9 +130,20 @@ impl Pull {
             .into_iter()
             .find(|row| row.url == self.url)
             .ok_or_else(changed)?;
-        let off_target = link
-            .as_ref()
-            .is_some_and(|link| link.branch != live.base_ref_name);
+        let scope = if let Some(link) = &link {
+            if recorded
+                .as_ref()
+                .is_some_and(|r| !r.recognizes_pull(&live.url, &live.head_ref_name))
+            {
+                decision::Scope::Unrecorded
+            } else if link.branch != live.base_ref_name {
+                decision::Scope::OtherTarget
+            } else {
+                decision::Scope::Allowed
+            }
+        } else {
+            decision::Scope::Allowed
+        };
         live.review_design(&designs, repo);
         if !self.same_inputs(&live) || !live.review.gaps.is_empty() || !self.evidence.available() {
             return Err(changed());
@@ -130,7 +151,7 @@ impl Pull {
         if live.evidence == Evidence::Checking {
             live.evidence = validate(&live.review, &live.body, root, dir, path);
         }
-        if decision::step(live.decision(false, off_target), decision::Event::Approve).is_err() {
+        if decision::step(live.decision(false, scope), decision::Event::Approve).is_err() {
             return Err(changed());
         }
         Ok(())
@@ -362,6 +383,12 @@ mod tests {
             Evidence::Failed("missing image".into())
         ));
         assert!(!complete(&mut rows, &current, Evidence::Checked));
-        assert!(decision::step(rows[0].decision(false, false), decision::Event::Approve).is_err());
+        assert!(
+            decision::step(
+                rows[0].decision(false, decision::Scope::Allowed),
+                decision::Event::Approve
+            )
+            .is_err()
+        );
     }
 }

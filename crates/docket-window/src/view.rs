@@ -273,25 +273,20 @@ impl Shell {
         if !reading || (self.viewer.is_some() && !self.decision_image()) {
             return root;
         }
-        let root = if self.search.is_some() {
-            root
-        } else {
+        if self.search.is_none() {
             // Reclaim focus when the document header (and its focused button) disappears.
             let key = if self.screen.document() {
                 "document-focus"
             } else {
                 "ticket-focus"
             };
-            let focus = w
-                .use_keyed_state(key, cx, |window, cx| {
-                    let handle = cx.focus_handle();
-                    handle.focus(window, cx);
-                    handle
-                })
-                .read(cx)
-                .clone();
-            root.track_focus(&focus)
-        };
+            let focus = self.desk_focus.clone();
+            w.use_keyed_state(key, cx, |window, cx| {
+                if let Some(focus) = focus {
+                    focus.focus(window, cx);
+                }
+            });
+        }
         root.capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
             if s.backlog
                 .editor
@@ -576,6 +571,13 @@ impl Shell {
     ) {
         self.prepare();
         self.finish_visit();
+        #[cfg(test)]
+        if crate::input_tests::kit::show_sheet() {
+            self.prepare_checkins(cx);
+            self.refresh_pulls(cx);
+            self.check_start(cx);
+            return;
+        }
         self.prepare_graph(start, window, cx);
         self.prepare_editors(t, window, cx);
         self.prepare_search(t, window, cx);
@@ -632,6 +634,10 @@ impl Shell {
                     this.read(cx).slow("frame", start);
                 }
                 this.update(cx, |s, cx| s.validate_menu(window, cx));
+                let reclaiming = this.downgrade();
+                window.defer(cx, move |window, cx| {
+                    drop(reclaiming.update(cx, |s, cx| s.reclaim_focus(window, cx)));
+                });
                 let releasing = this.clone();
                 window.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
@@ -699,6 +705,17 @@ impl Shell {
         }
     }
 
+    /// Reclaim focus onto the shell root when the focused handle was not painted in the
+    /// finished frame, so shell key handlers stay on GPUI's focus dispatch path.
+    fn reclaim_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.focused(cx).is_some_and(|h| h.is_rendered(window)) {
+            return;
+        }
+        if let Some(focus) = self.desk_focus.as_ref().filter(|h| h.is_rendered(window)) {
+            focus.focus(window, cx);
+        }
+    }
+
     fn rail_decision(&self) -> bool {
         self.decisions_visible()
             && (self.desk.mail.active
@@ -708,14 +725,12 @@ impl Shell {
                 ))
     }
     fn root_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // A hidden epic map can retain focus after switching narrow panes.
-        if self.rail_decision() && !self.split_visible() && self.desk_focus.is_none() {
-            self.desk_focus
-                .get_or_insert_with(|| cx.focus_handle())
-                .focus(window, cx);
-        }
+        let focus = self
+            .desk_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
         let root = stack()
-            .when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus)
+            .track_focus(&focus)
             .capture_key_down(Self::window_key);
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
