@@ -319,6 +319,56 @@ fn graph_nodes_use_accent_ids_and_shaped_marks() {
 }
 
 #[test]
+fn graph_node_marks_clear_ids_and_have_no_overlapping_halo() {
+    let (mut s, harbor, beacon) = harbor_fixture(1198., 920., Appearance::Light);
+    go_action(&mut s, Action::Graph(Some("harb-1".into())));
+    go_action(&mut s, Action::Pulls);
+    reseed_pulls(&mut s, &harbor, &beacon);
+    let png = s.shell.update(&mut s.app, |shell, cx| {
+        shell.graph.capture_motion = Some(cx.reduce_motion());
+        let (reply, bytes) = shell.request(Request::Shot);
+        shell.graph.capture_motion = None;
+        assert!(!bytes.is_empty(), "{reply:?}");
+        bytes
+    });
+    let frame = image::load_from_memory(&png).unwrap().into_rgba8();
+    let theme = s.window_theme();
+    let [_, sr, sg, sb] = theme.surface.to_be_bytes();
+    let near_surface = |x: u32, y: u32| {
+        let px = frame.get_pixel(x, y).0;
+        px[0].abs_diff(sr) <= 3 && px[1].abs_diff(sg) <= 3 && px[2].abs_diff(sb) <= 3
+    };
+    for id in [
+        "harb-1.1", "harb-1.2", "harb-1.3", "harb-1.4", "harb-1.5", "harb-1.6",
+    ] {
+        let mark = s.bounds(&format!("node {id} mark"));
+        let id_box = s.bounds(&format!("node {id} id"));
+        assert!(
+            mark.right() < id_box.left(),
+            "{id}: mark {mark:?} overlaps or touches id {id_box:?}"
+        );
+        // The old dot halo drew at (-unit(3), -unit(3)) outside the mark box; verify that
+        // area stays clean card surface on active/approved nodes too.
+        let halo_x = u32::from(mark.left()).saturating_sub(2);
+        let halo_y = u32::from(mark.top()).saturating_sub(2);
+        assert!(
+            near_surface(halo_x, halo_y),
+            "{id}: unexpected ink at ({halo_x},{halo_y}) outside mark {mark:?}"
+        );
+    }
+    // Ready nodes render a clean hollow ring (surface color at the center pixel).
+    for id in ["harb-1.3", "harb-1.6"] {
+        let mark = s.bounds(&format!("node {id} mark"));
+        let cx = u32::from(mark.left()).saturating_add(u32::from(mark.size.width) / 2);
+        let cy = u32::from(mark.top()).saturating_add(u32::from(mark.size.height) / 2);
+        assert!(
+            near_surface(cx, cy),
+            "{id}: ready ring center ({cx},{cy}) is not hollow inside {mark:?}"
+        );
+    }
+}
+
+#[test]
 fn reader_footer_uses_secondary_buttons_and_status_pill() {
     let mut s = Session::sized(1198., 920.);
     s.shell.update(&mut s.app, |shell, _| {

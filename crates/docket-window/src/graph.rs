@@ -923,21 +923,7 @@ impl Camera {
         let compact = dimensions.y < px(27.);
         let mark_px = f32::from(u16::try_from(self.length(12).clamp(10, 16)).unwrap_or(12));
         let mark = Theme::state_mark_colored(card.state, color, mark_px)
-            .relative()
-            .when(card.sample.light > 0, |dot| {
-                let opacity = std::time::Duration::from_millis(card.sample.light)
-                    .div_duration_f32(std::time::Duration::from_millis(100));
-                dot.child(
-                    div()
-                        .absolute()
-                        .top(pixels(self.length(3).saturating_neg()))
-                        .left(pixels(self.length(3).saturating_neg()))
-                        .size(unit(14))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(rgb(color).opacity(opacity)),
-                )
-            });
+            .map(crate::hit!(format!("node {} mark", card.id)));
         let meta = div()
             .when(badge, Styled::pr_3)
             .flex()
