@@ -4,6 +4,8 @@ pub mod checkout;
 #[cfg(feature = "window")]
 mod chrome;
 #[cfg(feature = "client")]
+pub mod gate_locks;
+#[cfg(feature = "client")]
 pub mod herdr;
 #[cfg(feature = "window")]
 pub use chrome::*;

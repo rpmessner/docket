@@ -130,6 +130,7 @@ struct Shell {
     divider_focus: Option<gpui::FocusHandle>,
     live: Option<BTreeSet<String>>,
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
+    gate_stalled: std::collections::BTreeMap<String, i64>,
     builds: Option<Vec<String>>,
     chats: issue_chat::Chats,
     limits: builds::State,
@@ -304,6 +305,7 @@ impl Shell {
             strip: view::Strip::default(),
             live: None,
             terminals: std::collections::BTreeMap::new(),
+            gate_stalled: std::collections::BTreeMap::new(),
             builds: None,
             chats: issue_chat::Chats::default(),
             limits: builds::State::Closed,
@@ -473,9 +475,18 @@ impl Shell {
             ),
             Err(_) => (std::collections::BTreeMap::new(), None, None),
         };
+        let gate_stalled: std::collections::BTreeMap<String, i64> = terminals
+            .iter()
+            .filter_map(|(id, build)| {
+                let minutes = build.gate.as_ref()?.stalled_minutes_now()?;
+                Some((id.clone(), minutes))
+            })
+            .collect();
         let builds_changed = self.live != live || self.builds != labels;
-        let changed = chat_changed || self.terminals != terminals || builds_changed;
+        let gate_changed = self.gate_stalled != gate_stalled;
+        let changed = chat_changed || self.terminals != terminals || builds_changed || gate_changed;
         self.terminals = terminals;
+        self.gate_stalled = gate_stalled;
         self.live = live;
         self.builds = labels;
         if builds_changed {
