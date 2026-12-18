@@ -140,6 +140,10 @@ impl LoopRecord {
         .then_some(self.coordinator.as_deref())?
     }
 
+    pub(crate) fn terminal(&self) -> Option<&str> {
+        self.terminal.as_deref()
+    }
+
     pub(crate) fn self_build_coordinator(&self) -> Option<&str> {
         (self.author.as_deref() == Some("coordinator")).then_some(self.coordinator.as_deref())?
     }

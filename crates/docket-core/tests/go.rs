@@ -171,7 +171,7 @@ mod tests {
             .checked_add(jiff::SignedDuration::from_hours(2))
             .unwrap();
         let rows = account_at(&repo, &evidence, later);
-        assert!(matches!(&rows["test-1"], Accounted::Held { reason } if reason == "Pause"));
+        assert!(matches!(&rows["test-1"], Accounted::Held { reason, .. } if reason == "Pause"));
         assert!(
             matches!(&rows["test-4"], Accounted::BlockedBy { ticket, .. } if ticket == "test-1")
         );
@@ -1094,5 +1094,117 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn condition_holds_validate_recheck_do_not_persist_derived_fields_and_do_not_expire_like_rescope()
+     {
+        use docket_core::{
+            Role::Owner,
+            pickup::{ConditionKind, HoldOwner, Recheck},
+            stalled::{Accounted, Evidence, board_account_at},
+        };
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).expect("load");
+        load().edit_go("test-1", true, Some(Owner)).expect("go");
+
+        // Invalid recheck inputs are refused.
+        for bad in [
+            None,
+            Some(Recheck {
+                command: None,
+                reset_at: None,
+            }),
+            Some(Recheck {
+                command: Some("   ".into()),
+                reset_at: None,
+            }),
+            Some(Recheck {
+                command: Some("echo hi\nrm -rf /".into()),
+                reset_at: None,
+            }),
+            Some(Recheck {
+                command: None,
+                reset_at: Some("2026-12-18T12:00:00+00:00".into()),
+            }),
+        ] {
+            assert!(
+                load()
+                    .hold_with_recheck(
+                        "test-1",
+                        "Harness choice",
+                        "condition:harness",
+                        "t1",
+                        bad,
+                        &[]
+                    )
+                    .is_err()
+            );
+        }
+
+        // Valid harness condition hold persists recheck, omits derived fields on disk.
+        let recheck = Recheck {
+            command: Some("which agy".into()),
+            reset_at: Some("2026-12-18T20:00:00Z".into()),
+        };
+        let created = load()
+            .hold_with_recheck(
+                "test-1",
+                "Harness choice pending",
+                "condition:harness",
+                "t1",
+                Some(recheck.clone()),
+                &[],
+            )
+            .expect("condition hold");
+        assert_eq!(created.owner, Some(HoldOwner::Coordinator));
+        assert_eq!(created.condition(), Some(ConditionKind::Harness));
+        assert_eq!(created.recheck, Some(recheck));
+
+        let stored_path = root.join(".git/docket/hold/test-1");
+        let stored = fs::read_to_string(&stored_path).expect("stored");
+        assert!(!stored.contains("\"owner\""), "{stored}");
+        assert!(!stored.contains("\"clearable\""), "{stored}");
+        assert!(stored.contains("\"recheck\""), "{stored}");
+
+        // Does not expire after 1 hour unlike rescope; becomes clearable once reset_at passes.
+        let repo = load();
+        let holds = repo.observed_holds(&[]);
+        assert!(repo.owner_hold("test-1", None).is_none());
+        let evidence = Evidence {
+            holds: Some(&holds),
+            ..Evidence::default()
+        };
+        let before: jiff::Timestamp = "2026-12-18T19:59:59Z".parse().unwrap();
+        let (states_before, stale_before) = board_account_at(&repo, &evidence, before);
+        assert!(matches!(
+            states_before.get("test-1"),
+            Some(Accounted::Held {
+                clearable: None,
+                ..
+            })
+        ));
+        assert!(stale_before.is_empty());
+
+        let after: jiff::Timestamp = "2026-12-18T20:00:00Z".parse().unwrap();
+        let (states_after, stale_after) = board_account_at(&repo, &evidence, after);
+        assert!(matches!(
+            states_after.get("test-1"),
+            Some(Accounted::Held {
+                clearable: Some(true),
+                ..
+            })
+        ));
+        assert_eq!(stale_after.len(), 1);
+        assert_eq!(stale_after[0].clearable, Some(true));
+
+        // Hand-tampered disk file containing derived fields is rejected.
+        let tampered = stored.replace('}', r#","clearable":true}"#);
+        fs::File::create(&stored_path)
+            .expect("tamper")
+            .write_all(tampered.as_bytes())
+            .expect("write");
+        assert!(Repository::load(root).is_err());
     }
 }
