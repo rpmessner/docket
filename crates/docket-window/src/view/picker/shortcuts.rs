@@ -1,5 +1,5 @@
 use super::{Choice, Shell, Theme, model, row};
-use crate::kit;
+use crate::{kit, view::requests::top_bar_divider};
 use gpui::{AvailableSpace, Div, Stateful, Window, prelude::*, px, size};
 use std::{cmp::Reverse, path::PathBuf};
 
@@ -104,30 +104,44 @@ pub(crate) fn fit_tabs(
 }
 
 impl Shell {
-    fn machine_row(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let machines = self.machine_bar(t, cx);
-        let Some(model) = self
+    fn request_strip(&self, t: Theme, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let model = self
             .model
             .as_ref()
-            .filter(|m| self.machines.selected.is_none() && !m.requests.is_empty())
-        else {
+            .filter(|m| self.machines.selected.is_none() && !m.requests.is_empty())?;
+        Some(
+            row()
+                .id("repos")
+                .min_w_0()
+                .max_w(px(210.))
+                .track_scroll(&self.scroll.repos)
+                .overflow_x_scroll()
+                .on_scroll(docket_platform::keep_horizontal_scroll)
+                .children(
+                    model
+                        .requests
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| Self::request_button(t, i, r, cx)),
+                ),
+        )
+    }
+    fn machine_row(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let machines = self.machine_bar(t, cx);
+        let Some(requests) = self.request_strip(t, cx) else {
             return machines;
         };
-        let requests = row()
-            .id("repos")
-            .min_w_0()
-            .max_w(px(210.))
-            .track_scroll(&self.scroll.repos)
-            .overflow_x_scroll()
-            .on_scroll(docket_platform::keep_horizontal_scroll)
-            .children(
-                model
-                    .requests
-                    .iter()
-                    .enumerate()
-                    .map(|(i, r)| Self::request_button(t, i, r, cx)),
-            );
-        row().min_w_0().max_w_full().child(machines).child(requests)
+        let empty_repos = self.model.as_ref().is_none_or(|m| m.repos.is_empty());
+        if self.picker.wrapped || empty_repos {
+            row()
+                .w_full()
+                .min_w_0()
+                .justify_between()
+                .child(machines)
+                .child(requests)
+        } else {
+            machines
+        }
     }
     pub(crate) fn project_room(
         &self,
@@ -140,6 +154,12 @@ impl Shell {
             room = room
                 .saturating_sub(width(self.machine_row(t, cx), window, cx))
                 .saturating_sub(8);
+            if let Some(requests) = self.request_strip(t, cx) {
+                let request_cluster = row().child(requests).child(top_bar_divider(t));
+                room = room
+                    .saturating_sub(width(request_cluster, window, cx))
+                    .saturating_sub(8);
+            }
         }
         // Picker, gap, group padding, less one trailing 2px inter-tab gap.
         room.saturating_sub(width(row().child(projects_button(t, false)), window, cx))
@@ -267,6 +287,11 @@ impl Shell {
         }
         let room = self.project_room(t, window, cx);
         let mut line = row().min_w_0();
+        if !self.picker.wrapped
+            && let Some(requests) = self.request_strip(t, cx)
+        {
+            line = line.child(requests).child(top_bar_divider(t));
+        }
         let current = (!self.all_projects()).then_some(self.repo);
         let projects = self.ranked(model);
         let active = projects.iter().position(|p| Some(p.index) == current);
