@@ -256,6 +256,14 @@ esac"#,
 
     #[test]
     fn doc_takeover_writes_the_line_only_from_a_live_coordinator() {
+        #[derive(Deserialize)]
+        struct Shown {
+            takeover: Option<Taken>,
+        }
+        #[derive(Deserialize)]
+        struct Taken {
+            coordinator: String,
+        }
         let repo = Fixture::new("takeover-cli");
         let loop_path = repo.0.join("builds/x-a.1/loop.md");
         fs::File::create(&loop_path)
@@ -285,7 +293,7 @@ esac"#,
         assert!(
             out.status.success(),
             "{}",
-            String::from_utf8_lossy(&out.stderr)
+            String::from_utf8(out.stderr).unwrap()
         );
         let text = fs::read_to_string(&loop_path).unwrap();
         assert!(
@@ -297,9 +305,9 @@ esac"#,
         );
         let out = repo.run_as(Some("t2j6"), &["doc", "takeover", "x-a.1"]);
         assert!(!out.status.success(), "second takeover must be refused");
-        let shown: serde_json::Value =
+        let shown: Shown =
             serde_json::from_slice(&repo.run(&["doc", "show", "loop", "x-a.1"])).unwrap();
-        assert_eq!(shown["takeover"]["coordinator"], "t2j6");
+        assert_eq!(shown.takeover.unwrap().coordinator, "t2j6");
         let check = String::from_utf8(repo.run(&["check", "--json"])).unwrap();
         assert!(!check.contains("claimed, nothing running"), "{check}");
     }

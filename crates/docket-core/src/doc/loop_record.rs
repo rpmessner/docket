@@ -76,9 +76,8 @@ pub fn take_over(main: &Path, ticket: &str, coordinator: &str) -> Result<(), Rep
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    text.push_str(&format!(
-        "- Taken over: {at} by coordinator {coordinator}\n"
-    ));
+    let line = format!("- Taken over: {at} by coordinator {coordinator}\n");
+    text.push_str(&line);
     let mut temp =
         tempfile::NamedTempFile::new_in(path.parent().unwrap_or(main)).map_err(|e| io(&path, e))?;
     std::io::Write::write_all(&mut temp, text.as_bytes()).map_err(|e| io(&path, e))?;
@@ -168,6 +167,21 @@ fn parse(ticket: &str, text: &str) -> Result<LoopRecord, String> {
     Ok(record)
 }
 
+fn takeover(value: &str) -> Result<Takeover, String> {
+    let (at, coordinator) = value
+        .split_once(" by coordinator ")
+        .ok_or("expected Taken over: <time> by coordinator <terminal>")?;
+    at.parse::<jiff::Timestamp>()
+        .map_err(|e| format!("invalid Taken over time: {e}"))?;
+    if !terminal_address(coordinator) {
+        return Err(format!("invalid terminal address: {coordinator}"));
+    }
+    Ok(Takeover {
+        at: at.into(),
+        coordinator: coordinator.into(),
+    })
+}
+
 fn terminal_address(token: &str) -> bool {
     token.strip_prefix('t').is_some_and(|id| {
         !id.is_empty()
@@ -228,18 +242,7 @@ impl LoopRecord {
             if self.takeover.is_some() {
                 return Err("duplicate Taken over".into());
             }
-            let (at, coordinator) = value
-                .split_once(" by coordinator ")
-                .ok_or("expected Taken over: <time> by coordinator <terminal>")?;
-            at.parse::<jiff::Timestamp>()
-                .map_err(|e| format!("invalid Taken over time: {e}"))?;
-            if !terminal_address(coordinator) {
-                return Err(format!("invalid terminal address: {coordinator}"));
-            }
-            self.takeover = Some(Takeover {
-                at: at.into(),
-                coordinator: coordinator.into(),
-            });
+            self.takeover = Some(takeover(value)?);
             return Ok(true);
         }
         let slot = match key {

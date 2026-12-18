@@ -14,12 +14,15 @@ pub(super) fn takeover(root: &std::path::Path, words: &[&str]) -> Result<(), Cli
     let [ticket] = words else {
         return Err(usage("expected doc takeover <ticket-id>").into());
     };
-    let address = env::var("HC_TERMINAL_ID")
-        .ok()
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| {
-            usage("doc takeover requires HC_TERMINAL_ID: run it in the coordinator terminal")
-        })?;
+    let address = match env::var("HC_TERMINAL_ID") {
+        Ok(address) if !address.is_empty() => address,
+        _ => {
+            return Err(usage(
+                "doc takeover requires HC_TERMINAL_ID: run it in the coordinator terminal",
+            )
+            .into());
+        }
+    };
     let snapshot = docket_core::herdr::snapshot()?;
     if !snapshot.is_live_coordinator(&address) {
         return Err(usage("doc takeover must run in a live coordinator terminal").into());
