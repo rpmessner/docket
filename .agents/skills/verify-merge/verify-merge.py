@@ -116,6 +116,8 @@ if [ -f "$PWD/live" ]; then
   exit 0
 fi
 case "$*" in
+  'pr view {A} --json url,state,headRefOid,headRefName,baseRefName'|'pr view {B} --json url,state,headRefOid,headRefName,baseRefName')
+    echo '{{"url":"'"$3"'","headRefOid":"{HEAD}","headRefName":"feat/test-1-work","state":"OPEN","baseRefName":"main"}}' ;;
   'pr view {A} --json url,state,headRefOid,baseRefName'|'pr view {B} --json url,state,headRefOid,baseRefName')
     echo '{{"url":"'"$3"'","headRefOid":"{HEAD}","state":"OPEN","baseRefName":"main"}}' ;;
   'pr view {A} --json url,state,headRefOid'|'pr view {B} --json url,state,headRefOid')
@@ -216,13 +218,16 @@ def check_history(repo, env, previous):
 def receipt_cases(home, env):
     other = 'b' * 40
     receipt = dict(version=1, pull=A, head=HEAD, by='owner', source='window', at=AT)
-    live = dict(url=A, state='OPEN', headRefOid=HEAD, baseRefName='main')
+    live = dict(url=A, state='OPEN', headRefOid=HEAD, headRefName='feat/test-1-work', baseRefName='main')
     cases = []
     for name, data, snapshot, reason, status in [
         ('current', receipt, live, 'owner_approved', 0),
         ('watch', receipt, live, 'owner_approved', 0),
         ('linked-on-target', receipt, dict(live, baseRefName='develop'), 'owner_approved', 0),
         ('linked-off-target', receipt, live, 'wrong_target', 0),
+        ('linked-unrecorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'), 'unrecorded', 0),
+        ('linked-recorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'), 'owner_approved', 0),
+        ('linked-stacked', receipt, dict(live, headRefName='feat/test-2-child', baseRefName='feat/test-1-work'), 'wrong_target', 0),
         ('missing', None, live, 'missing', 0),
         ('wrong-url', dict(receipt, pull=B), live, 'wrong_pull', 1),
         ('other-owner', dict(receipt, by='agent'), live, 'not_owner', 1),
@@ -240,8 +245,14 @@ def receipt_cases(home, env):
             repo.mkdir()
             run(['git', 'init', '-q', repo], env=env)
             (repo / 'tickets').mkdir()
+            (repo / 'tickets/test-1.md').write_text('ticket 1\n')
+            (repo / 'tickets/test-2.md').write_text('ticket 2\n')
             (repo / 'docket.toml').write_text("prefix = 'test'\ncode_repo = './code'\nwork_branch = 'develop'\n")
-            run(['git', 'add', 'docket.toml'], cwd=repo, env=env)
+            if name == 'linked-recorded':
+                (repo / 'recorded-pulls.txt').write_text(A + '\n')
+                run(['git', 'add', 'docket.toml', 'tickets', 'recorded-pulls.txt'], cwd=repo, env=env)
+            else:
+                run(['git', 'add', 'docket.toml', 'tickets'], cwd=repo, env=env)
             run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'link'], cwd=repo, env=env)
             code = repo / 'code'
@@ -268,7 +279,7 @@ def receipt_cases(home, env):
                         reason=reason)
         if result.returncode != status or json.loads(result.stdout) != expected:
             raise RuntimeError(f'{name}: expected {expected} exit {status}, got {result}')
-        cases.append((repo, MERGE, name in ('current', 'linked-on-target')))
+        cases.append((repo, MERGE, name in ('current', 'linked-on-target', 'linked-recorded')))
     print(f'docket: {len(cases)} receipt cases, 0 mismatches')
     current = home / 'current'
     for command in (MERGE.replace(HEAD, other), MERGE + f' --match-head-commit={HEAD}',
@@ -360,6 +371,7 @@ def compare(home, hooks, guard, node, previous=None):
             'same-head': 'Question',
             'current': 'Receipt',
             'linked-on-target': 'Receipt',
+            'linked-recorded': 'Receipt',
             'watch': 'Watch',
         }
         tests = [events.get(repo.name) if cmd == MERGE else None for repo, cmd, _ in probes[:len(side)]]

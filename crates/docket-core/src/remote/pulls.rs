@@ -36,11 +36,15 @@ pub fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
         }
         p.details.image_version = Some(p.image_version().map_err(|_error| "Cannot version pull")?);
         p.details.approval_version = Some(1);
-        let verdict = Store::local(&p.url, root, kind == Kind::Watch)
-            .map_or_else(|reason| reason, |store| store.check_target(&p.oid, &p.base));
+        let verdict = Store::local(&p.url, root, kind == Kind::Watch).map_or_else(
+            |reason| reason,
+            |store| store.check_pull(&p.oid, &p.head, &p.base),
+        );
         p.approved = match verdict {
             Verdict::OwnerApproved => Some(true),
-            Verdict::Missing | Verdict::Stale | Verdict::WrongTarget => Some(false),
+            Verdict::Missing | Verdict::Stale | Verdict::WrongTarget | Verdict::Unrecorded => {
+                Some(false)
+            }
             Verdict::Malformed
             | Verdict::UnsupportedVersion
             | Verdict::WrongPull

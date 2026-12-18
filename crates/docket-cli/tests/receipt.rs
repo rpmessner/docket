@@ -59,7 +59,7 @@ mod tests {
         crate::executable::install(
             &root.join("gh"),
             &format!(
-                "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,baseRefName' ] || exit 1\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"baseRefName\":\"main\"}}'\n"
+                "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName' ] || exit 1\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"headRefName\":\"feat/demo-1-work\",\"baseRefName\":\"main\"}}'\n"
             ),
             0o755,
         );
@@ -361,11 +361,12 @@ mod tests {
         let root = dir.path();
         git(root, &["init", "-q"]);
         fs::create_dir(root.join("tickets")).expect("tickets");
+        put(&root.join("tickets/demo-1.md"), "ticket\n");
         put(
             &root.join("docket.toml"),
             "prefix = 'demo'\ncode_repo = './code'\nwork_branch = 'develop'\n",
         );
-        git(root, &["add", "docket.toml"]);
+        git(root, &["add", "docket.toml", "tickets/demo-1.md"]);
         git(
             root,
             &[
@@ -389,7 +390,7 @@ mod tests {
             crate::executable::install(
                 &root.join("gh"),
                 &format!(
-                    "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,baseRefName' ] || exit 1\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"baseRefName\":\"{base}\"}}'\n"
+                    "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName' ] || exit 1\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"headRefName\":\"feat/demo-1-work\",\"baseRefName\":\"{base}\"}}'\n"
                 ),
                 0o755,
             );
@@ -445,5 +446,88 @@ mod tests {
         let approved = show(root, true);
         assert!(approved.approved);
         assert_eq!(approved.reason, "owner_approved");
+    }
+
+    #[test]
+    fn linked_repo_requires_recorded_pull_or_build_branch() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        fs::create_dir(root.join("tickets")).expect("tickets");
+        put(&root.join(".gitignore"), "code/\n");
+        put(&root.join("tickets/demo-1.md"), "ticket 1\n");
+        put(&root.join("tickets/demo-2.md"), "ticket 2\n");
+        put(
+            &root.join("docket.toml"),
+            "prefix = 'demo'\ncode_repo = './code'\nwork_branch = 'develop'\n",
+        );
+        git(root, &["add", ".gitignore", "docket.toml", "tickets"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "link",
+            ],
+        );
+        let code = root.join("code");
+        fs::create_dir(&code).expect("code");
+        checkout(&code);
+        put(
+            &root.join("docket/config.toml"),
+            &format!("repos = [{root:?}]"),
+        );
+        docket_core::pull::receipt::Store::local(URL, root, false)
+            .expect("store")
+            .publish(HEAD)
+            .expect("publish");
+        let set_pr = |head_branch: &str, base: &str| {
+            crate::executable::install(
+                &root.join("gh"),
+                &format!(
+                    "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName' ] || exit 1\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"headRefName\":\"{head_branch}\",\"baseRefName\":\"{base}\"}}'\n"
+                ),
+                0o755,
+            );
+        };
+
+        // Unrecorded non-build branch is refused even with a receipt.
+        set_pr("deps/image-decoder-3.2", "develop");
+        refused(root, true, "unrecorded");
+
+        // Build branch naming a missing ticket is refused.
+        set_pr("feat/demo-99-missing", "develop");
+        refused(root, true, "unrecorded");
+
+        // Build branch naming an existing ticket into work_branch passes.
+        set_pr("feat/demo-1-album", "develop");
+        let ok = show(root, true);
+        assert!(ok.approved);
+        assert_eq!(ok.reason, "owner_approved");
+
+        // Stacked build branch targeting parent branch is refused until retargeted.
+        set_pr("feat/demo-2-export", "feat/demo-1-album");
+        refused(root, true, "wrong_target");
+        set_pr("feat/demo-2-export", "develop");
+        assert!(show(root, true).approved);
+
+        // Uncommitted edit to recorded-pulls.txt does not satisfy the check.
+        set_pr("deps/image-decoder-3.2", "develop");
+        put(
+            &root.join(docket_core::pull::recorded::FILE),
+            &format!("{URL}\n"),
+        );
+        refused(root, true, "unrecorded");
+        fs::remove_file(root.join(docket_core::pull::recorded::FILE)).expect("cleanup");
+
+        // Deliberate owner recording commits the line and makes it approvable.
+        docket_core::pull::recorded::record_pull(root, URL).expect("record");
+        let recorded = show(root, true);
+        assert!(recorded.approved);
+        assert_eq!(recorded.reason, "owner_approved");
     }
 }

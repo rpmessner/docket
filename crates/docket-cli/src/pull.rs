@@ -21,6 +21,7 @@ struct Live {
     url: String,
     state: String,
     head_ref_oid: String,
+    head_ref_name: String,
     base_ref_name: String,
 }
 
@@ -76,7 +77,7 @@ fn lookup(url: &str) -> Result<(String, Verdict, Option<String>), Verdict> {
         "view",
         url,
         "--json",
-        "url,state,headRefOid,baseRefName",
+        "url,state,headRefOid,headRefName,baseRefName",
     ]);
     let started = std::time::SystemTime::now();
     let bytes = forge::response(docket_platform::checkout::run(
@@ -95,7 +96,11 @@ fn lookup(url: &str) -> Result<(String, Verdict, Option<String>), Verdict> {
         return Err(Verdict::WrongPull);
     }
     let (reason, approved_at) = match live.state.as_str() {
-        "OPEN" => match store.approved_at_target(&live.head_ref_oid, &live.base_ref_name) {
+        "OPEN" => match store.approved_at_pull(
+            &live.head_ref_oid,
+            &live.head_ref_name,
+            &live.base_ref_name,
+        ) {
             Ok(at) => (Verdict::OwnerApproved, Some(at.to_string())),
             Err(reason) => (reason, None),
         },
@@ -159,6 +164,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
                 | Verdict::Missing
                 | Verdict::Stale
                 | Verdict::WrongTarget
+                | Verdict::Unrecorded
                 | Verdict::Closed
                 | Verdict::Unconfigured
         ) {
@@ -224,6 +230,7 @@ fn message(reason: Verdict) -> &'static str {
         Verdict::UnsupportedVersion => "unsupported approval version",
         Verdict::WrongPull => "pull request URL does not match",
         Verdict::WrongTarget => "target branch does not match the linked work branch",
+        Verdict::Unrecorded => "pull request was not recorded by docket",
         Verdict::NotOwner => "not approved by the owner",
         Verdict::NotWindow => "approval did not come from the window",
         Verdict::Ambiguous => "conflicting checkouts or approval records",

@@ -13,6 +13,7 @@ pub enum Verdict {
     UnsupportedVersion,
     WrongPull,
     WrongTarget,
+    Unrecorded,
     NotOwner,
     NotWindow,
     Stale,
