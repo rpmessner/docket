@@ -245,7 +245,7 @@ pub(super) fn key(s: &mut Session, k: &'static str) {
 }
 #[test]
 fn rail_keyboard() {
-    let mut s = sample(658, 717., LONG);
+    let mut s = sample(658, 760., LONG);
     open(&mut s, "list");
     s.hit("Blocked");
     key(&mut s, "right");
