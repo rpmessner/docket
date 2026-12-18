@@ -503,11 +503,15 @@ impl Shell {
         let model = self.model.as_ref()?;
         let now = self.checkins.current_time();
         let (summary, kind, icon) = summarize(&model.checkins.registry, now);
-        let tiny = self.compact_footer();
+        let warning = !self.all_projects()
+            && self
+                .checkout_root()
+                .is_some_and(|root| self.coordinator_warning(root).is_some());
+        let icon_only = self.compact_footer() || (warning && self.single_width() < 1060);
         let narrow = self.single_width() < 760;
         let aria = format!("Check-ins: {summary}");
         let label = if narrow { summary } else { aria.clone() };
-        let pad_x = if tiny {
+        let pad_x = if icon_only {
             3.
         } else if narrow {
             8.
@@ -525,7 +529,7 @@ impl Shell {
         .inset_0();
         let mut button = trigger_button(
             t,
-            (!tiny).then_some(label.as_str()),
+            (!icon_only).then_some(label.as_str()),
             aria,
             kind,
             icon,
@@ -533,7 +537,7 @@ impl Shell {
             pad_x,
         )
         .map(crate::hit!("checkins trigger"))
-        .when(!tiny, |b| b.map(crate::hit!(label)))
+        .when(!icon_only, |b| b.map(crate::hit!(label)))
         .child(bounds_probe)
         .on_click(cx.listener(|shell, _, window, cx| {
             shell.toggle_checkins(window, cx);
@@ -546,7 +550,7 @@ impl Shell {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(if tiny {
+                .gap(px(if icon_only {
                     3.
                 } else if narrow {
                     6.
