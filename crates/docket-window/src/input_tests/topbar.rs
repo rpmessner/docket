@@ -733,14 +733,9 @@ fn remote_chip_click_switches_in_one_frame_with_revision_line() {
             shell.machines.selected = Some("work_mac".into());
             shell.machines.ticket_fixture(&repo, false);
             // No revision reported: the line shows "Version unknown".
-            shell.machines.revision_fixture(
-                "work_mac",
-                None,
-                None,
-                false,
-                false,
-                std::time::Duration::ZERO,
-            );
+            shell
+                .machines
+                .revision_fixture("work_mac", None, None, false, false, Duration::ZERO);
         });
         s.draw();
         assert!(s.visible("revision line"), "line at {width}");
