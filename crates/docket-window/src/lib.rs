@@ -52,6 +52,7 @@ mod prose;
 mod pulls;
 mod questions;
 mod scope;
+mod scroll_cue;
 mod selection;
 mod server;
 mod shot;
