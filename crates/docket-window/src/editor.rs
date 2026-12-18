@@ -90,6 +90,12 @@ pub(crate) struct Editor {
     theme: Theme,
     background: Background,
     snapshot_focused: bool,
+    hint: Option<SearchHint>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SearchHint {
+    placeholder: &'static str,
+    shortcut: &'static str,
 }
 enum Background {
     Plain,
@@ -118,6 +124,7 @@ impl Editor {
             theme,
             background: Background::Plain,
             snapshot_focused: false,
+            hint: None,
         }
     }
     pub(crate) fn snapshot(&self, window: &Window) -> EditorSnapshot {
@@ -188,6 +195,21 @@ impl Editor {
             ..Self::new(theme, cx)
         }
     }
+    pub(super) fn search_hinted(
+        theme: Theme,
+        text: String,
+        placeholder: &'static str,
+        shortcut: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            hint: Some(SearchHint {
+                placeholder,
+                shortcut,
+            }),
+            ..Self::search(theme, text, cx)
+        }
+    }
     pub(super) fn machine(theme: Theme, text: String, cx: &mut Context<Self>) -> Self {
         Self {
             background: Background::Well,
@@ -242,6 +264,60 @@ impl Editor {
             cx.notify();
         }
         start
+    }
+    fn paint_search_hints(
+        &self,
+        d: gpui::Div,
+        t: Theme,
+        focused: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let Some(hint) = self.hint.filter(|_| self.text.is_empty()) else {
+            return d;
+        };
+        d.child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px_2()
+                .gap_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(t.muted))
+                        .map(crate::hit!(format!(
+                            "Search placeholder {}",
+                            hint.placeholder
+                        )))
+                        .child(hint.placeholder),
+                )
+                .when(!focused, |row| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h(px(20.))
+                            .min_w(px(20.))
+                            .px(px(5.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(rgb(t.control_border()))
+                            .bg(rgb(t.surface))
+                            .text_size(px(11.))
+                            .font_family(crate::theme::mono(cx))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(t.muted))
+                            .map(crate::hit!(format!("Search shortcut {}", hint.shortcut)))
+                            .child(hint.shortcut),
+                    )
+                }),
+        )
     }
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         if self.marked.is_some() {
@@ -405,7 +481,7 @@ impl Render for Editor {
         let layout = text.layout().clone();
         let caret = self.selection.end;
         let focused = focus.is_focused(w) || self.snapshot_focused;
-        div()
+        let field = div()
             .relative()
             .track_focus(&focus)
             .on_key_down(cx.listener(Self::key))
@@ -436,36 +512,32 @@ impl Render for Editor {
             }))
             .bg(rgb(t.background))
             .cursor_text()
-            .child(text)
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, (), w, cx| {
-                        let visible = bounds.intersect(&w.content_mask().bounds);
-                        if !visible.is_empty() {
-                            cx.default_global::<EditorSpots>()
-                                .0
-                                .entry(w.window_handle().window_id())
-                                .or_default()
-                                .push((visible, entity.clone()));
-                        }
-                        w.handle_input(
-                            &focus,
-                            ElementInputHandler::new(bounds, entity.clone()),
-                            cx,
-                        );
-                        if focused && let Some(p) = layout.position_for_index(caret) {
-                            w.paint_quad(gpui::fill(
-                                Bounds::new(p, size(px(1.), layout.line_height())),
-                                rgb(t.accent),
-                            ));
-                        }
-                        entity.update(cx, |s, _| s.layout = Some(layout));
-                    },
-                )
-                .absolute()
-                .size_full(),
+            .child(text);
+        self.paint_search_hints(field, t, focused, cx).child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), w, cx| {
+                    let visible = bounds.intersect(&w.content_mask().bounds);
+                    if !visible.is_empty() {
+                        cx.default_global::<EditorSpots>()
+                            .0
+                            .entry(w.window_handle().window_id())
+                            .or_default()
+                            .push((visible, entity.clone()));
+                    }
+                    w.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
+                    if focused && let Some(p) = layout.position_for_index(caret) {
+                        w.paint_quad(gpui::fill(
+                            Bounds::new(p, size(px(1.), layout.line_height())),
+                            rgb(t.accent),
+                        ));
+                    }
+                    entity.update(cx, |s, _| s.layout = Some(layout));
+                },
             )
+            .absolute()
+            .size_full(),
+        )
     }
 }
 #[cfg(test)]
@@ -485,6 +557,7 @@ mod tests {
                 assert_eq!(machine.read(cx).palette(appearance).background, t.well);
                 assert_eq!(search.read(cx).palette(appearance).background, t.background);
             }
+            assert_eq!(search.read(cx).hint, None);
         });
     }
 

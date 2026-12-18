@@ -21,6 +21,7 @@ mod graph_input;
 mod history;
 pub(crate) mod kit;
 mod list;
+mod list_header;
 mod local_evidence;
 mod menu;
 mod messages;
