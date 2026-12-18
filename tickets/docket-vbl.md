@@ -2,7 +2,7 @@
 id: docket-vbl
 title: "Approve far pull requests from a paired window with a signed click (option B)"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-v2q
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 352."
 ---
 
 ## For you
