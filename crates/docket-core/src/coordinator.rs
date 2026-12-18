@@ -671,6 +671,7 @@ mod tests {
         assert_eq!(route.to_string(), "Project parked");
         assert!(route.warning("demo", 1, 1).is_none());
         assert!(Wake::Ready(vec!["app-1".into()]).attempt(&route).is_err());
+        assert!(Wake::Unparked("app".into()).attempt(&route).is_err());
         assert!(
             answer(
                 None,

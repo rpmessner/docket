@@ -135,8 +135,9 @@ impl Shell {
             Event::Park
         };
         match parking::change(&model.config_path, root, action) {
-            Ok(config) => {
-                model.routing.parked = config.parked;
+            Ok(change) => {
+                let unparked = change.unparked.then(|| change.project());
+                model.routing.parked = change.config.parked;
                 model.refresh_parking();
                 // Discard route polls and config reloads started before the click.
                 self.last_write = Some(std::time::Instant::now());
@@ -144,6 +145,14 @@ impl Shell {
                 self.graph.invalidate();
                 self.refresh_scope();
                 self.refresh_ready(false, cx);
+                if let Some(project) = unparked {
+                    Self::wake(
+                        root,
+                        None,
+                        docket_core::question::delivery::Wake::Unparked(project),
+                        cx,
+                    );
+                }
                 if let Some(menu) = &mut self.picker.menu {
                     menu.error = None;
                     menu.first.clear();
