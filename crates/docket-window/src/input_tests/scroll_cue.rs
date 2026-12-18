@@ -600,21 +600,33 @@ fn scroll_cue_evidence_frames() {
     for (theme_name, appearance) in [("dark", Dark), ("light", Light)] {
         let (shell, dir) = fixture_shell();
         let mut s = Session::with_shell(shell, dir, 1198., 720.);
+        s.app
+            .simulate_window_scale_factor_change(s.handle.into(), 1.);
         s.shell.update(&mut s.app, |shell, cx| {
             shell.model.as_mut().unwrap().theme =
                 Theme::default().resolve(Some(appearance)).pinned();
             shell.activate(Event::ShowList, None, cx);
         });
-        capture_shot(&mut s, &format!("1198-{theme_name}"));
+        let split_png = capture_shot(&mut s, &format!("1198-{theme_name}"));
+        let split_img = image::load_from_memory(&split_png)
+            .expect("split png")
+            .into_rgba8();
+        assert_eq!(split_img.dimensions(), (1198, 720));
 
         let (shell, dir) = fixture_shell();
         let mut s = Session::with_shell(shell, dir, 658., 720.);
+        s.app
+            .simulate_window_scale_factor_change(s.handle.into(), 1.);
         s.shell.update(&mut s.app, |shell, cx| {
             shell.model.as_mut().unwrap().theme =
                 Theme::default().resolve(Some(appearance)).pinned();
             shell.activate(Event::ShowList, None, cx);
             shell.activate(Event::Pick, Some("acme-1.3".into()), cx);
         });
-        capture_shot(&mut s, &format!("658-{theme_name}"));
+        let narrow_png = capture_shot(&mut s, &format!("658-{theme_name}"));
+        let narrow_img = image::load_from_memory(&narrow_png)
+            .expect("narrow png")
+            .into_rgba8();
+        assert_eq!(narrow_img.dimensions(), (658, 720));
     }
 }
