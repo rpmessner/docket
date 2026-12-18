@@ -305,7 +305,7 @@ impl Shell {
         let root = if self.search.is_some() {
             root
         } else {
-            // Reclaim focus when the document dock (and its focused button) disappears.
+            // Reclaim focus when the document header (and its focused button) disappears.
             let key = if self.screen.document() {
                 "document-focus"
             } else {
