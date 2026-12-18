@@ -70,7 +70,10 @@ fn sized_fixture(width: f32, height: f32) -> Session {
                 by: "coordinator".into(),
                 at: String::new(),
                 approved_at: String::new(),
+                recheck: None,
                 ask_text: None,
+                owner: None,
+                clearable: None,
             },
         );
         let step = docket_core::steps::Steps::open(&root)

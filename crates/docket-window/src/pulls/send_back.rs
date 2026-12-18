@@ -17,14 +17,16 @@ impl Notice {
             Self::Approval(watched, _) | Self::Fix { watched, .. } => *watched,
         }
     }
-    pub(super) fn send(
+    pub(super) fn send_result(
         &self,
         address: &docket_core::coordinator::Route,
         url: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), delivery::DeliveryError> {
         match self {
-            Self::Approval(..) => delivery::watched_pull(address, url),
-            Self::Fix { record, .. } => delivery::sent_back(address, record),
+            Self::Approval(..) => {
+                delivery::watched_pull(address, url).map_err(delivery::DeliveryError::Uncertain)
+            }
+            Self::Fix { record, .. } => delivery::sent_back_result(address, record),
         }
     }
     pub(super) fn finish(self, receipt: &Receipt) -> Option<(Record, bool)> {
@@ -91,7 +93,7 @@ impl Pull {
 }
 
 impl super::Feed {
-    pub(super) fn finish_fix(&mut self, record: Record, saved: bool) {
+    pub(crate) fn finish_fix(&mut self, record: Record, saved: bool) {
         let key = (record.pull.clone(), record.head.clone());
         self.sending.remove(&key);
         if !saved {
@@ -160,10 +162,19 @@ impl Shell {
             let dir = root.clone();
             let saved = cx
                 .background_spawn(async move {
-                    Attempt::publish(&dir, &record, previous.as_ref()).map(|attempt| Notice::Fix {
-                        record: Box::new(record),
-                        attempt,
-                        watched,
+                    Attempt::publish(&dir, &record, previous.as_ref()).map(|attempt| {
+                        if !watched {
+                            let _cleanup = docket_core::Repository::retire_pull_holds(
+                                &dir,
+                                &record.pull,
+                                std::time::SystemTime::now(),
+                            );
+                        }
+                        Notice::Fix {
+                            record: Box::new(record),
+                            attempt,
+                            watched,
+                        }
                     })
                 })
                 .await;

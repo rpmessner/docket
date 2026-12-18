@@ -28,6 +28,9 @@ mod tests {
             (None, None, true, WaitingOnYou),
             (None, None, false, InReview),
             (Some("owner"), Some("pending"), false, WaitingOnYou),
+            (Some("condition:auth"), Some("pending"), false, Held),
+            (Some("condition:quota"), None, true, Held),
+            (Some("condition:harness"), None, false, Held),
             (Some(""), Some("pending"), false, Held),
         ] {
             assert_eq!(dispatch(None, false, wait, design, ask, true), expected);

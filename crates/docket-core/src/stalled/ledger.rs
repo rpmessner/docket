@@ -114,7 +114,7 @@ impl Evidence<'_> {
                 )
             }
             Some(Accounted::InReview { pull }) => Row::Owner(Target::Pull(*pull)),
-            Some(Accounted::Held { reason }) => Row::InHand(
+            Some(Accounted::Held { reason, .. }) => Row::InHand(
                 if design.is_some() {
                     "Mockups being prepared"
                 } else {

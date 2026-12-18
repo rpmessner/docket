@@ -26,7 +26,10 @@ mod tests {
                 "test-1".into(),
                 Hold {
                     reason: "Check layout".into(),
+                    recheck: None,
                     ask_text: None,
+                    owner: None,
+                    clearable: None,
                     waits_on: target.into(),
                     by: "t1".into(),
                     at: "2026-12-13T02:00:00Z".into(),
@@ -251,6 +254,7 @@ mod tests {
                             worktree: Some("/home/u/dev/docket-a56".into()),
                         },
                     }),
+                    usage_limit: None,
                 },
             )])),
             ..Evidence::default()
@@ -354,6 +358,7 @@ mod tests {
                             worktree: Some("/home/u/dev/docket-a56".into()),
                         },
                     }),
+                    usage_limit: None,
                 },
             )])),
             ..Evidence::default()
