@@ -155,6 +155,19 @@ pub(super) fn io_reason(error: &std::io::Error) -> String {
 #[derive(Clone, Default)]
 pub(super) struct InitiativeIds(std::sync::Arc<BTreeMap<PathBuf, Vec<String>>>);
 
+#[derive(Clone, Default)]
+pub(super) struct Claimed(std::sync::Arc<[(PathBuf, Vec<String>)]>);
+
+impl Claimed {
+    pub(super) fn observe(&self, snapshot: &mut std::io::Result<docket_core::herdr::Snapshot>) {
+        if let Ok(observed) = snapshot {
+            for (root, ids) in self.0.iter() {
+                observed.observe_claimed(root, ids.iter().map(String::as_str));
+            }
+        }
+    }
+}
+
 type InitiativeLinks = BTreeMap<PathBuf, BTreeMap<String, docket_core::coordinator::link::Link>>;
 
 impl InitiativeIds {
@@ -206,6 +219,7 @@ pub(super) struct Model {
     pub routing: docket_core::coordinator::Config,
     pub routes: BTreeMap<PathBuf, docket_core::coordinator::link::Link>,
     pub initiative_ids: InitiativeIds,
+    pub claimed: Claimed,
     pub initiatives: InitiativeLinks,
     pub scopes: BTreeMap<PathBuf, BTreeMap<String, docket_core::coordinator::Route>>,
     pub global: docket_core::coordinator::global::Global,
@@ -268,7 +282,22 @@ impl Model {
         })
     }
     pub(super) fn refresh_routes(&mut self) -> std::io::Result<docket_core::herdr::Snapshot> {
-        let snapshot = docket_core::herdr::window_snapshot();
+        let mut snapshot = docket_core::herdr::window_snapshot();
+        self.claimed = Claimed(
+            self.repos
+                .iter()
+                .filter_map(|checkout| {
+                    let repo = checkout.readable()?;
+                    let ids: Vec<_> = repo
+                        .list(Some("in_progress"), None)
+                        .into_iter()
+                        .map(|ticket| ticket.id.clone())
+                        .collect();
+                    (!ids.is_empty()).then(|| (repo.root.clone(), ids))
+                })
+                .collect(),
+        );
+        self.claimed.observe(&mut snapshot);
         self.global = self.routing.global(&snapshot);
         self.routes = self.routing.links(&snapshot);
         self.initiative_ids = InitiativeIds(std::sync::Arc::new(

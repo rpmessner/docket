@@ -155,7 +155,7 @@ impl Repository {
                 Self::limit_locked(store, *limit)?;
                 return Ok((confirmed(version), None));
             }
-            let Ok(live) = herdr::live_tickets() else {
+            let Ok(live) = herdr::live_tickets_for(&repo) else {
                 return Ok((refused("Build state unknown. Retry."), None));
             };
             if repo
