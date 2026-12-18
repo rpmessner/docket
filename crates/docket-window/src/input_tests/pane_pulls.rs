@@ -92,6 +92,10 @@ fn decision_places_survive_reload_and_hidden_panes() {
             assert_eq!(shell.scroll.pull_card.offset().y, px(-60.));
         });
         s.hit("Close");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.scroll.pulls.scroll_to_bottom();
+        });
+        s.draw();
         s.hit("Approve");
         s.draw();
         assert_approved(&store, ALPHA_PULL, HEAD);

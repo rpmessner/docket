@@ -168,36 +168,41 @@ impl Shell {
         let target = id.to_owned();
         let root = root.to_owned();
         let lock: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 16" fill="none" stroke="black" stroke-width="1.5"><rect x="1" y="7" width="12" height="8" rx="2"/><path d="M4 7V4a3 3 0 0 1 6 0v3"/></svg>"#;
-        t.button_frame(SharedString::from(format!("{id}-{label}")), false)
-            .focusable()
-            .tab_stop(true)
-            .focus_visible(|s| s.border_color(rgb(t.accent)))
-            .bg(rgb(t.background))
-            .text_color(rgb(t.needs_you))
-            .gap_2()
-            .child(
-                gpui::svg()
-                    .data(lock)
-                    .size(px(14.))
-                    .flex_none()
-                    .text_color(rgb(t.needs_you)),
-            )
-            .child(label)
-            .map(crate::hit!(label))
-            .map(crate::hit!(format!("backlog {label} {id}")))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                cx.stop_propagation();
-                // A locked click must never turn into approval after a refresh.
-                let problem = s
-                    .ticket_repos()
-                    .into_iter()
-                    .find(|repo| repo.root == root)
-                    .and_then(|repo| repo.get(&target))
-                    .filter(|ticket| ticket.is_backlogged())
-                    .and_then(docket_core::work_approval::incomplete);
-                if let Some(problem) = problem {
-                    s.request_proposal(&root, problem, event, cx);
-                }
-            }))
+        crate::kit::control(
+            t,
+            SharedString::from(format!("{id}-{label}")),
+            label.into(),
+            crate::kit::Kind::Secondary,
+            t.needs_you,
+            crate::kit::State::Rest,
+        )
+        .w_full()
+        .px(px(10.))
+        .flex_row_reverse()
+        .bg(rgb(t.background))
+        .border_color(rgb(t.needs_you))
+        .text_color(rgb(t.needs_you))
+        .child(
+            gpui::svg()
+                .data(lock)
+                .size(px(14.))
+                .flex_none()
+                .text_color(rgb(t.needs_you)),
+        )
+        .map(crate::hit!(format!("backlog {label} {id}")))
+        .on_click(cx.listener(move |s, _, _, cx| {
+            cx.stop_propagation();
+            // A locked click must never turn into approval after a refresh.
+            let problem = s
+                .ticket_repos()
+                .into_iter()
+                .find(|repo| repo.root == root)
+                .and_then(|repo| repo.get(&target))
+                .filter(|ticket| ticket.is_backlogged())
+                .and_then(docket_core::work_approval::incomplete);
+            if let Some(problem) = problem {
+                s.request_proposal(&root, problem, event, cx);
+            }
+        }))
     }
 }

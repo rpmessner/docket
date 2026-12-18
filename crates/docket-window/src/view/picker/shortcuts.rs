@@ -128,8 +128,12 @@ impl Shell {
     }
     fn machine_row(&self, t: Theme, cx: &Context<Self>) -> Div {
         let machines = self.machine_bar(t, cx);
+        let left = match self.update_pill(t, cx) {
+            Some(pill) => row().min_w_0().max_w_full().child(machines).child(pill),
+            None => machines,
+        };
         let Some(requests) = self.request_strip(t, cx) else {
-            return machines;
+            return left;
         };
         let empty_repos = self.model.as_ref().is_none_or(|m| m.repos.is_empty());
         if self.picker.wrapped || empty_repos {
@@ -137,10 +141,10 @@ impl Shell {
                 .w_full()
                 .min_w_0()
                 .justify_between()
-                .child(machines)
+                .child(left)
                 .child(requests)
         } else {
-            machines
+            left
         }
     }
     pub(crate) fn project_room(
@@ -191,7 +195,9 @@ impl Shell {
         if model.repos.len() > 5 || !model.requests.is_empty() {
             return true;
         }
-        let mut line = row().child(self.machine_bar(t, cx));
+        let mut line = row()
+            .child(self.machine_bar(t, cx))
+            .children(self.update_pill(t, cx));
         let mut tabs = kit::group(t);
         if self.all_projects() {
             tabs = tabs.children(self.project_tab(model, None, t, cx));
