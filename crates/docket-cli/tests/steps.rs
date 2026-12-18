@@ -137,7 +137,7 @@ esac
         crate::executable::install(&gh, "#!/bin/sh\necho called >> calls\ncat reply\n", 0o700);
         let reply = |state: &str| {
             writeln!(fs::File::create(root.join("reply")).unwrap(),
-                r#"{{"url":"{PULL}","state":"{state}","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#).unwrap();
+                r#"{{"url":"{PULL}","state":"{state}","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseRefName":"main"}}"#).unwrap();
         };
         for state in ["MERGED", "CLOSED"] {
             run(&[

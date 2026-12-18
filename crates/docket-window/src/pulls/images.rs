@@ -40,6 +40,7 @@ docket_fsm::machine! {
 #[derive(Debug)]
 pub(super) enum Failure {
     Replace(&'static str, String),
+    LocalMissing(String),
     Setup(&'static str),
     Download(&'static str),
 }
@@ -48,6 +49,7 @@ impl Failure {
     fn viewer_message(self) -> &'static str {
         match self {
             Self::Replace(message, _) | Self::Setup(message) | Self::Download(message) => message,
+            Self::LocalMissing(_) => "Missing on this machine",
         }
     }
     fn replace(message: &'static str, reason: &str) -> Self {
@@ -158,6 +160,32 @@ fn decode_picture(bytes: &[u8]) -> Result<Arc<RenderImage>, Failure> {
     Ok(Arc::new(RenderImage::new([image::Frame::new(data)])))
 }
 
+pub(super) fn read_local_picture(root: &Path, relative: &str) -> Result<Arc<RenderImage>, Failure> {
+    let missing = |_error: std::io::Error| Failure::LocalMissing(relative.to_owned());
+    let file = docket_core::evidence::open_local(root, relative).map_err(missing)?;
+    let meta = file.metadata().map_err(missing)?;
+    if !meta.is_file() {
+        return Err(Failure::LocalMissing(relative.to_owned()));
+    }
+    if meta.len() > LIMIT {
+        return Err(Failure::Replace(
+            "Image too large",
+            "File too large. Must be under 8 MiB (8,388,608 bytes).".into(),
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(missing)?;
+    if u64::try_from(bytes.len()).is_ok_and(|len| len > LIMIT) {
+        return Err(Failure::Replace(
+            "Image too large",
+            "File too large. Must be under 8 MiB (8,388,608 bytes).".into(),
+        ));
+    }
+    decode_picture(&bytes)
+}
+
 pub(crate) fn load(
     dir: &Path,
     url: &str,
@@ -266,6 +294,7 @@ pub(crate) use queue::{Visibility, prioritize};
 #[derive(Default, Clone)]
 pub(crate) struct Description {
     source: Arc<str>,
+    local_root: Option<PathBuf>,
     pub(super) blocks: Arc<[Block]>,
     pictures: Vec<(String, Option<Arc<RenderImage>>)>,
     pending: std::collections::BTreeMap<usize, Visibility>,
@@ -295,13 +324,25 @@ impl Description {
 }
 
 pub(crate) fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
+    screenshot_urls_for(blocks, docket_core::evidence::Source::PrAssets)
+}
+
+pub(crate) fn screenshot_urls_for(
+    blocks: &[Block],
+    source: docket_core::evidence::Source,
+) -> Vec<String> {
     let mut urls = Vec::new();
     for block in blocks {
         let mut collect = |span: &markdown::Span| {
             if urls.len() < COUNT
                 && span.image
                 && let Some(url) = &span.style.link
-                && endpoint(url).is_some()
+                && match source {
+                    docket_core::evidence::Source::PrAssets => endpoint(url).is_some(),
+                    docket_core::evidence::Source::Local => {
+                        docket_core::evidence::valid_local_path(url)
+                    }
+                }
                 && !urls.contains(url)
             {
                 urls.push(url.clone());
@@ -317,6 +358,10 @@ pub(crate) fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
 
 pub(super) fn screenshot_count(source: &str) -> usize {
     screenshot_urls(&markdown::parse(source)).len()
+}
+
+pub(super) fn screenshot_count_for(body: &str, source: docket_core::evidence::Source) -> usize {
+    screenshot_urls_for(&markdown::parse(body), source).len()
 }
 
 impl Description {
@@ -363,7 +408,12 @@ impl Description {
         } else {
             0
         };
-        let count = p.screenshots.saturating_sub(failed);
+        let missing_local = if p.review.source.is_local() && state == State::Idle {
+            p.evidence.pictures().len()
+        } else {
+            0
+        };
+        let count = p.screenshots.saturating_sub(failed.max(missing_local));
         let noun = if count == 1 {
             "screenshot"
         } else {
@@ -395,7 +445,12 @@ impl Shell {
             .filter_map(|(u, p)| Some((u.clone(), Arc::clone(p.as_ref()?))))
             .collect();
         let entries = crate::paired::entries(&self.pulls.description.source);
-        match crate::viewer::Viewer::screenshots(loaded, name, entries) {
+        match crate::viewer::Viewer::screenshots_with_root(
+            loaded,
+            name,
+            entries,
+            self.pulls.description.local_root.clone(),
+        ) {
             Ok(viewer) => {
                 self.desk.image_question = None;
                 self.viewer = Some(viewer);
@@ -602,9 +657,17 @@ impl Shell {
         cx: &Context<Self>,
     ) {
         let blocks: Arc<[Block]> = markdown::parse(&source).into();
-        let urls = screenshot_urls(&blocks);
+        let root = self.decision_root().map(Path::to_owned);
+        let evidence_source = root
+            .as_deref()
+            .map_or(docket_core::evidence::Source::PrAssets, |r| {
+                self.evidence_source(r)
+            });
+        let local_root = evidence_source.is_local().then(|| root.clone()).flatten();
+        let urls = screenshot_urls_for(&blocks, evidence_source);
         self.pulls.description = Description {
             source,
+            local_root: local_root.clone(),
             blocks: Arc::clone(&blocks),
             pictures: urls.iter().map(|url| (url.clone(), None)).collect(),
             pending: std::collections::BTreeMap::new(),
@@ -614,7 +677,7 @@ impl Shell {
         if urls.is_empty() {
             return;
         }
-        let loader = self.picture_loader();
+        let loader = self.picture_loader_for(local_root);
         let clicked = self.pulls.description.card.is_some();
         for (i, url) in urls.into_iter().enumerate() {
             let loader = Arc::clone(&loader);

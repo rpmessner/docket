@@ -722,7 +722,15 @@ sys.exit(2)
 
     def test_cli_entrypoint_headless_trigger_offline_and_incompatible(self):
         script = Path(__file__).with_name('updater_schedule.py')
-        cmd = [sys.executable, str(script), '--trigger', 'timer',
+        # Run the entry point as Linux, like the in-process tests (setUp patches
+        # sys.platform); on the Mac it would otherwise build Docket.app, which the
+        # fake cargo cannot.
+        linux = (
+            "import os, runpy, sys; sys.platform = 'linux'; sys.argv = sys.argv[1:]; "
+            "sys.path.insert(0, os.path.dirname(sys.argv[0])); "
+            "runpy.run_path(sys.argv[0], run_name='__main__')"
+        )
+        cmd = [sys.executable, '-c', linux, str(script), '--trigger', 'timer',
                '--cli', os.environ['DOCKET_TEST_CLI'],
                '--source', str(self.source),
                '--hc', str(self.hc)]

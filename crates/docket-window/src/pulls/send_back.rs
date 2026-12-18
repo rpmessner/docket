@@ -50,7 +50,7 @@ impl Notice {
 pub(super) fn restore(mut rows: Vec<Pull>) -> super::forge::Listing {
     for row in &mut rows {
         if matches!(
-            row.decision(false),
+            row.decision(false, false),
             decision::State::Failing
                 | decision::State::Conflicts
                 | decision::State::MissingEvidence
@@ -129,17 +129,17 @@ impl Shell {
         {
             return;
         }
-        let Some(current) = self
-            .pulls
-            .listings
-            .get(root)
-            .and_then(|c| c.rows.as_ref())
-            .and_then(|rows| rows.iter().find(|row| row.same_inputs(p)))
-        else {
+        let Some((cache, current)) = self.pulls.listings.get(root).and_then(|c| {
+            c.rows
+                .as_ref()?
+                .iter()
+                .find(|row| row.same_inputs(p))
+                .map(|row| (c, row))
+        }) else {
             return;
         };
         let previous = current.sent_back.as_ref();
-        let state = current.decision(false);
+        let state = current.decision(false, cache.off_target(current));
         if decision::action(state, previous) != Some(event)
             || !decision::step(state, event)
                 .is_ok_and(|next| next.effects.contains(&decision::Effect::RequestFix))
