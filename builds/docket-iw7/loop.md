@@ -1,0 +1,21 @@
+# Loop: docket-iw7
+
+- Build name: docket-chatfocus
+- Tickets: docket-iw7
+- Worktree: ~/dev/utils/docket-chatfocus
+- Branch: fix/docket-iw7-chat-focus
+- Base SHA: cd47da014d6aa7a38597e48350d48cbed828b033
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-iw7/brief.md
+- Report: ~/dev/utils/docket/builds/docket-iw7/report.md
+- Fix rounds: 0
+- Model policy: default
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t2vx
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Reviewed: ~/dev/utils/docket/builds/docket-iw7/report.md at 2026-12-18T22:39:08Z
