@@ -148,3 +148,149 @@ fn linked_header() {
         }
     }
 }
+
+#[test]
+fn off_target_pulls_grouped_and_refused() {
+    let mut s = super::project(1198, 790., "photo-kit", |root| setup(root, "working"));
+    let root = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, cx| {
+        super::buttons::linked_target_branch(
+            &mut shell.pulls,
+            &root,
+            cx.background_executor().now(),
+        );
+    });
+    s.draw();
+    assert!(s.visible("Code repo ./darkroom · Work branch develop"));
+    assert!(s.visible("Other target branches · 1"));
+    assert!(s.visible("You merge and deploy this one yourself."));
+    assert!(s.visible("Approve"));
+    // Actionable PR #12 sits above the muted heading; off-target PR #11 sits below it.
+    assert!(s.bounds("Pull alpha #12").origin.y < s.bounds("Other target branches · 1").origin.y);
+    assert!(s.bounds("Other target branches · 1").origin.y < s.bounds("Pull alpha #11").origin.y);
+    assert_eq!(
+        s.shell
+            .update(&mut s.app, |shell, _| shell.pull_count(shell.repo)),
+        Some(1)
+    );
+
+    // Window refuses to approve an off-target PR directly.
+    s.shell.update(&mut s.app, |shell, cx| {
+        super::buttons::try_approve(shell, &root, 0, cx);
+    });
+    assert_eq!(
+        s.shell.update(&mut s.app, |shell, _| {
+            super::buttons::approvals(&shell.pulls, &root)
+        }),
+        (0, 0, false)
+    );
+
+    // An already-approved PR whose target changes on the forge stops being approved.
+    s.shell.update(&mut s.app, |shell, _| {
+        super::buttons::record_receipt(&mut shell.pulls, &root, 1);
+    });
+    s.draw();
+    assert_eq!(
+        s.shell
+            .update(&mut s.app, |shell, _| shell.pull_count(shell.repo)),
+        Some(0)
+    );
+    assert!(!s.visible("Approve"));
+    assert!(s.visible("Other target branches · 1"));
+
+    s.shell.update(&mut s.app, |shell, _| {
+        super::buttons::set_base_ref(&mut shell.pulls, &root, 1, "main");
+        assert_eq!(
+            super::buttons::row_state(&shell.pulls, &root, 1),
+            (false, false)
+        );
+    });
+    s.draw();
+    assert_eq!(
+        s.shell
+            .update(&mut s.app, |shell, _| shell.pull_count(shell.repo)),
+        Some(0)
+    );
+    assert!(s.visible("Other target branches · 2"));
+    assert!(!s.visible("Approve"));
+    assert!(s.bounds("Other target branches · 2").origin.y < s.bounds("Pull alpha #12").origin.y);
+
+    // Expanded card view also shows the off-target note and no Approve button.
+    s.hit("Pull alpha #11");
+    s.draw();
+    assert!(s.visible("You merge and deploy this one yourself."));
+    assert!(!s.visible("Approve"));
+}
+
+#[test]
+fn unlinked_repo_keeps_approving_any_target_branch() {
+    let mut s = super::project(1198, 790., "photo-kit", |_| {});
+    let root = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, cx| {
+        super::buttons::seed(
+            &mut shell.pulls,
+            &root,
+            &["ready"],
+            false,
+            cx.background_executor().now(),
+        );
+        super::buttons::set_base_ref(&mut shell.pulls, &root, 0, "release/2.4");
+    });
+    s.draw();
+    assert_eq!(
+        s.shell
+            .update(&mut s.app, |shell, _| shell.pull_count(shell.repo)),
+        Some(1)
+    );
+    assert!(!s.visible("Other target branches · 1"));
+    assert!(!s.visible("You merge and deploy this one yourself."));
+    assert!(s.visible("Approve"));
+}
+
+#[test]
+fn capture_target_branch() {
+    let out = std::env::var_os("TARGET_BRANCH_SHOTS");
+    for (width, tone) in [
+        (658, "dark"),
+        (658, "light"),
+        (1198, "dark"),
+        (1198, "light"),
+    ] {
+        let mut s = super::project(width, 790., "photo-kit", |root| setup(root, "working"));
+        let root = s.dir.path().join("alpha");
+        s.shell.update(&mut s.app, |shell, cx| {
+            super::buttons::linked_target_branch(
+                &mut shell.pulls,
+                &root,
+                cx.background_executor().now(),
+            );
+            shell.model.as_mut().unwrap().theme =
+                Theme::default().resolve(Some(if tone == "light" {
+                    docket_platform::Appearance::Light
+                } else {
+                    docket_platform::Appearance::Dark
+                }));
+        });
+        s.draw();
+        assert!(s.visible("Code repo ./darkroom · Work branch develop"));
+        assert!(s.visible("Other target branches · 1"));
+        assert!(s.visible("You merge and deploy this one yourself."));
+        assert!(s.visible("Pull alpha #11"));
+        assert!(s.visible("Pull alpha #12"));
+        let Some(folder) = &out else {
+            continue;
+        };
+        let bytes = s.shell.update(&mut s.app, |shell, cx| {
+            shell.scale = 1.;
+            shell.graph.capture_motion = Some(cx.reduce_motion());
+            let (reply, bytes) = shell.request(docket_wire::Request::Shot);
+            assert!(!bytes.is_empty(), "{reply:?}");
+            bytes
+        });
+        docket_platform::save_capture(
+            &Path::new(folder).join(format!("{tone}-{width}.png")),
+            &bytes,
+        )
+        .unwrap();
+    }
+}

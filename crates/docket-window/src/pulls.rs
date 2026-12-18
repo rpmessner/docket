@@ -237,18 +237,14 @@ impl Feed {
     ) -> Option<impl Iterator<Item = (&'a str, u64, &'a str, String)>> {
         let cache = self.listings.get(root)?;
         let rows = cache.rows.as_ref()?;
-        Some(
-            rows.iter()
-                .filter(|p| p.waiting(cache.approved(p)))
-                .map(|p| {
-                    // Notify once per invalidated approval, not on every subsequent push.
-                    let key = match cache.stale(p, questions) {
-                        Some(approval::Earlier::Known(old)) => format!("{}@{}", p.url, old.from),
-                        _ => p.url.clone(),
-                    };
-                    (p.url.as_str(), p.number, p.title.as_str(), key)
-                }),
-        )
+        Some(rows.iter().filter(|p| cache.waiting(p)).map(|p| {
+            // Notify once per invalidated approval, not on every subsequent push.
+            let key = match cache.stale(p, questions) {
+                Some(approval::Earlier::Known(old)) => format!("{}@{}", p.url, old.from),
+                _ => p.url.clone(),
+            };
+            (p.url.as_str(), p.number, p.title.as_str(), key)
+        }))
     }
     pub(super) fn numbers(&self) -> BTreeMap<PathBuf, Vec<u64>> {
         self.listings
@@ -634,18 +630,19 @@ impl Shell {
             || !self.desk.decision.pulls()
             || matches!(self.pulls.receipts.get(&p.url), Some(Receipt::Saving))
             || !self.pull_target(root, &p.url)
-            || !self
-                .pulls
-                .listings
-                .get(root)
-                .and_then(|cache| cache.rows.as_ref())
-                .is_some_and(|rows| {
+            || !self.pulls.listings.get(root).is_some_and(|cache| {
+                cache.rows.as_ref().is_some_and(|rows| {
                     rows.iter().any(|row| {
                         row.same_inputs(p)
                             && p.evidence.available()
-                            && decision::step(row.decision(false), decision::Event::Approve).is_ok()
+                            && decision::step(
+                                row.decision(false, cache.off_target(row)),
+                                decision::Event::Approve,
+                            )
+                            .is_ok()
                     })
                 })
+            })
         {
             return;
         }
@@ -673,6 +670,11 @@ impl Shell {
                         .and_then(|store| {
                             store
                                 .publish_checked(&displayed, || {
+                                    if !store.allows_target(&pull.base_ref_name) {
+                                        return Err(std::io::Error::other(
+                                            "Target branch is not the linked work branch",
+                                        ));
+                                    }
                                     if watched {
                                         return Ok(());
                                     }

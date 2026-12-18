@@ -59,6 +59,7 @@ impl Pull {
             && self.head_ref_oid == other.head_ref_oid
             && self.base_ref_oid == other.base_ref_oid
             && self.head_ref_name == other.head_ref_name
+            && self.base_ref_name == other.base_ref_name
             && self.body == other.body
             && self.review == other.review
     }
@@ -100,6 +101,13 @@ impl Pull {
     ) -> io::Result<()> {
         let changed = || io::Error::other("Pull or design changed. Review it again.");
         let designs = Designs::load(root).map_err(io::Error::other)?;
+        let link = docket_core::Repository::code_link(root);
+        if link
+            .as_ref()
+            .is_some_and(|link| link.branch != self.base_ref_name)
+        {
+            return Err(changed());
+        }
         // With no marked tickets there is no possible design association, even
         // after a body edit. Preserve the ordinary local click and follow-up read.
         if designs.is_empty() && self.evidence == Evidence::Unmarked {
@@ -112,6 +120,9 @@ impl Pull {
             .into_iter()
             .find(|row| row.url == self.url)
             .ok_or_else(changed)?;
+        let off_target = link
+            .as_ref()
+            .is_some_and(|link| link.branch != live.base_ref_name);
         live.review_design(&designs, repo);
         if !self.same_inputs(&live) || !live.review.gaps.is_empty() || !self.evidence.available() {
             return Err(changed());
@@ -119,7 +130,7 @@ impl Pull {
         if live.evidence == Evidence::Checking {
             live.evidence = validate(&live.review, &live.body, dir, path);
         }
-        if decision::step(live.decision(false), decision::Event::Approve).is_err() {
+        if decision::step(live.decision(false, off_target), decision::Event::Approve).is_err() {
             return Err(changed());
         }
         Ok(())
@@ -307,6 +318,6 @@ mod tests {
             Evidence::Failed("missing image".into())
         ));
         assert!(!complete(&mut rows, &current, Evidence::Checked));
-        assert!(decision::step(rows[0].decision(false), decision::Event::Approve).is_err());
+        assert!(decision::step(rows[0].decision(false, false), decision::Event::Approve).is_err());
     }
 }
