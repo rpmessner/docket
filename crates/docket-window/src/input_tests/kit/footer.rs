@@ -251,8 +251,8 @@ fn footer_tab_order() {
     s.app
         .update_window(s.handle.into(), |_, w, cx| w.focus_prev(cx))
         .unwrap();
-    // From Build limit, walk back through Focus and Projects to the selected tab.
-    for _ in 0..3 {
+    // From Build limit, walk back through Check-ins, Focus and Projects to the selected tab.
+    for _ in 0..4 {
         super::key(&mut s, "shift-tab");
     }
     let project = s
@@ -263,7 +263,7 @@ fn footer_tab_order() {
             .update_window(s.handle.into(), |_, w, _| project.is_focused(w))
             .unwrap()
     );
-    for _ in 0..3 {
+    for _ in 0..4 {
         super::key(&mut s, "tab");
     }
     super::key(&mut s, "enter");

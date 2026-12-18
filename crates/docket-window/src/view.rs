@@ -61,14 +61,6 @@ pub(crate) fn elapsed_label(seconds: u64) -> String {
     }
 }
 impl Theme {
-    pub(crate) fn read_only_note(self, name: &str) -> Div {
-        let text = format!("Read only on {name}");
-        div()
-            .text_sm()
-            .text_color(rgb(self.muted))
-            .map(crate::hit!(text.clone()))
-            .child(text)
-    }
     pub(crate) fn dot(self, label: String) -> Div {
         self.pill(self.needs_you).px(px(5.)).child(label)
     }
@@ -395,8 +387,11 @@ impl Shell {
     ) -> Div {
         if let Some(indicator) = self.build_indicator(t, cx) {
             footer = Self::stalled_chip(footer, stalled(), self.compact_footer(), t)
-                .child(div().flex_grow(1.))
-                .child(indicator.when(scoped, Styled::flex_none));
+                .child(div().flex_grow(1.));
+            if let Some(trigger) = self.checkins_footer_trigger(t, cx) {
+                footer = footer.child(trigger);
+            }
+            footer = footer.child(indicator.when(scoped, Styled::flex_none));
         }
         if !scoped
             && self.machines.selected.is_none()
@@ -498,6 +493,7 @@ impl Render for Shell {
         self.picker.wrapped = self.wrap_bar(t, window, cx);
         self.selection.frame(t.border);
         if let Some(name) = self.machines.selected.clone() {
+            self.checkins.close();
             window.set_window_title(&format!("docket · {name}"));
             return self
                 .machine_screen(&name, t, window, cx)
@@ -507,15 +503,7 @@ impl Render for Shell {
                 .font_family(ui_font);
         }
         window.set_window_title("docket");
-        self.prepare();
-        self.finish_visit();
-        self.prepare_graph(start, window, cx);
-        self.prepare_editors(t, window, cx);
-        self.prepare_search(t, window, cx);
-        self.prepare_divider(window, cx);
-        self.prepare_timeline(window, cx);
-        self.refresh_pulls(cx);
-        self.check_start(cx);
+        self.prepare_local(start, t, window, cx);
         let mut header = self.top_bar(t, cx);
         let mut body = self.panes(t, window, cx);
         #[cfg(test)]
@@ -572,13 +560,37 @@ impl Render for Shell {
             .child(notices)
             .child(body)
             .children(self.footer(t, cx))
-            .children(self.limit_controls(t, cx))
+            .children(self.bottom_panels(t, cx))
             .child(monitor)
             .children(self.project_menu(t, cx))
             .children(self.context_menu(t, cx))
     }
 }
 impl Shell {
+    fn prepare_local(
+        &mut self,
+        start: std::time::Instant,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare();
+        self.finish_visit();
+        self.prepare_graph(start, window, cx);
+        self.prepare_editors(t, window, cx);
+        self.prepare_search(t, window, cx);
+        self.prepare_divider(window, cx);
+        self.prepare_timeline(window, cx);
+        self.prepare_checkins(cx);
+        self.refresh_pulls(cx);
+        self.check_start(cx);
+    }
+    fn bottom_panels(&self, t: Theme, cx: &Context<Self>) -> Vec<Div> {
+        let mut panels = Vec::new();
+        panels.extend(self.limit_controls(t, cx));
+        panels.extend(self.checkins_footer_popover(t, cx));
+        panels
+    }
     fn monitor(this: gpui::Entity<Self>, start: std::time::Instant) -> impl IntoElement {
         gpui::canvas(
             |_, _, _| (),
@@ -593,6 +605,10 @@ impl Shell {
                         pressing.update(cx, |s, cx| {
                             if s.menu_press(e, w, cx) {
                                 return;
+                            }
+                            if !remote && s.checkins.open() && !s.checkins.inside(e.position) {
+                                s.checkins.close();
+                                cx.notify();
                             }
                             // The picker and divider can occlude the root hitbox.
                             if let gpui::MouseButton::Navigate(direction) = e.button {
@@ -708,6 +724,7 @@ impl Shell {
         if self.popup.open() || self.machine_form_focused(window, cx) {
             return root;
         }
+        let root = root.capture_key_down(cx.listener(Self::checkins_key));
         let root = root.capture_key_down(cx.listener(Self::text_key));
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))

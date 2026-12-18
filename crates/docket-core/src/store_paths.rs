@@ -31,5 +31,6 @@ stores! {
         REMOTE = "remote",
         REQUESTS = "requests.json",
         SENT_BACK = "sent-back",
+        SIGNED_APPROVAL = "signed-approval",
     }
 }

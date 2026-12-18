@@ -3,6 +3,7 @@ pub mod ages;
 pub mod backlog;
 pub mod capacity;
 pub mod check;
+pub mod checkins;
 mod codec;
 mod config;
 pub mod coordinator;
