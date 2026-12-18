@@ -45,11 +45,19 @@ fn row_status(
 fn ticket_text(
     row: &Row,
     repo: Option<&docket_core::Repository>,
+    status: (&'static str, u32),
+    approval: Option<String>,
     t: Theme,
     index: usize,
     cx: &Context<Shell>,
-    cell: impl Fn(usize, String) -> gpui::AnyElement,
 ) -> Div {
+    let cell = |column, text| {
+        crate::selection::Pane::List.list_cell(
+            cx,
+            index.saturating_mul(6).saturating_add(column),
+            text,
+        )
+    };
     let parent = row
         .epic
         .as_deref()
@@ -57,6 +65,7 @@ fn ticket_text(
         .filter(|_| !row.is_epic);
     let fallback = if row.is_epic { "Epic" } else { "No epic" };
     let epic = parent.map_or(fallback, |e| e.title.as_str());
+    let (status_label, color) = status;
     let full = format!("{} · {epic}", row.id);
     let id_len = row.id.len();
     let tail_len = full.len().saturating_sub(id_len);
@@ -76,24 +85,55 @@ fn ticket_text(
     ];
     let meta = crate::selection::Pane::List.list_cell_runs(
         cx,
-        index.saturating_mul(6).saturating_add(1),
+        index.saturating_mul(6).saturating_add(2),
         full,
         runs,
     );
+    let mark = if color == t.color(row.state) {
+        t.state_mark_sized(row.state, 11.)
+    } else {
+        Theme::spot(color)
+    };
     div()
         .flex_1()
         .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
         .child(div().truncate().child(cell(0, row.title.clone())))
         .child(
             div()
-                .truncate()
-                .text_xs()
-                .font_family(crate::theme::mono(cx))
-                .text_color(rgb(t.muted))
-                .child(meta)
-                .when_some(parent, |line, parent| {
-                    crate::number::list_overlay(line, &row.id, parent, t)
-                }),
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .min_w_0()
+                .child(
+                    t.pill(color)
+                        .gap(px(4.))
+                        .child(mark)
+                        .child(cell(1, status_label.to_owned())),
+                )
+                .when_some(approval, |line, label| {
+                    line.child(ApprovalSign {
+                        label,
+                        theme: t,
+                        #[cfg(test)]
+                        id: row.id.clone(),
+                    })
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .font_family(crate::theme::mono(cx))
+                        .text_color(rgb(t.muted))
+                        .child(meta)
+                        .when_some(parent, |line, parent| {
+                            crate::number::list_overlay(line, &row.id, parent, t)
+                        }),
+                ),
         )
 }
 
@@ -104,18 +144,19 @@ struct ApprovalTip {
 }
 
 impl Render for ApprovalTip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sign = *self.sign.read(cx);
         let tip = cx.new(|_| crate::connection::Tip(self.label.clone(), self.theme));
+        let available = u32::from(w.viewport_size().width)
+            .saturating_sub(u32::from(sign.right()))
+            .saturating_sub(24);
         gpui::anchored()
-            .anchor(gpui::Anchor::RightCenter)
-            .position(sign.left_center())
-            .offset(gpui::point(px(-6.), px(0.)))
+            .anchor(gpui::Anchor::LeftCenter)
+            .position(sign.right_center())
+            .offset(gpui::point(px(6.), px(0.)))
             .child(
                 div()
-                    .max_w(gpui::Pixels::from(f64::from(
-                        u32::from(sign.left()).saturating_sub(24),
-                    )))
+                    .max_w(gpui::Pixels::from(f64::from(available)))
                     .child(tip),
             )
     }
@@ -136,6 +177,9 @@ impl RenderOnce for ApprovalSign {
         let bounds = w.use_state(cx, |_, _| gpui::Bounds::default());
         let measured = bounds.clone();
         let sign = div()
+            .flex_none()
+            .flex()
+            .items_center()
             .on_children_prepainted(move |children, _, cx| {
                 if let Some(icon) = children.first() {
                     measured.update(cx, |bounds, _| *bounds = *icon);
@@ -144,7 +188,7 @@ impl RenderOnce for ApprovalSign {
             .id("approval")
             .role(gpui::Role::Image)
             .aria_label(label.clone())
-            .child(Icon::Approved.draw(15., t.color(State::Ready)));
+            .child(Icon::Approved.draw(14., t.color(State::Ready)));
         #[cfg(test)]
         {
             let mut node = gpui::accesskit::Node::new(sign.a11y_role().expect("approval role"));
@@ -467,7 +511,8 @@ impl Shell {
                             Some(match entries.get(i)? {
                                 Entry::Section(root, count) => div()
                                     .w_full()
-                                    .h(px(44.))
+                                    .max_w(px(920.))
+                                    .h(px(48.))
                                     .flex()
                                     .flex_col()
                                     .justify_end()
@@ -526,56 +571,47 @@ impl Shell {
             )
             .flex()
             .items_center()
-            .gap_3()
+            .gap(px(12.))
             .w_full()
-            .h(px(44.))
+            .max_w(px(920.))
+            .h(px(48.))
             .px(px(8.))
-            .rounded(px(7.))
-            .child(if color == t.color(r.state) {
-                t.state_mark(r.state)
-            } else {
-                Theme::spot(color)
-            })
+            .border_b_1()
+            .border_color(gpui::Hsla::from(rgb(t.border)).opacity(0.45))
             .cursor_pointer()
             .text_size(px(13.))
             .when(self.selected.as_ref() == Some(&id), |d| {
                 d.bg(rgb(t.surface))
             })
             .hover(|d| d.bg(rgb(t.surface)))
-            .child(ticket_text(r, repo, t, index, cx, cell))
+            .child(ticket_text(
+                r,
+                repo,
+                (status, color),
+                approval,
+                t,
+                index,
+                cx,
+            ))
             .child(
                 div()
                     .flex_none()
-                    .flex()
-                    .items_center()
-                    .w(px(15.))
-                    .when_some(approval, |slot, label| {
-                        slot.child(ApprovalSign {
-                            label,
-                            theme: t,
-                            #[cfg(test)]
-                            id: id.clone(),
-                        })
-                    }),
-            )
-            .child(
-                div()
+                    .w(px(22.))
                     .text_xs()
-                    .flex_none()
-                    .w(px(72.))
-                    .text_color(rgb(color))
-                    .child(cell(2, status.to_owned())),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(18.))
+                    .text_color(rgb(if r.priority <= 1 {
+                        t.foreground
+                    } else {
+                        t.muted
+                    }))
                     .child(cell(3, format!("P{}", r.priority))),
             )
             .child(
                 div()
                     .flex_none()
-                    .w(px(128.))
+                    .w(px(98.))
+                    .flex()
+                    .flex_col()
+                    .items_end()
                     .text_xs()
                     .text_color(rgb(t.muted))
                     .child(div().child(cell(4, format!("Age {}d", r.age))))

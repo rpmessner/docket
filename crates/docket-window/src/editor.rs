@@ -1,13 +1,85 @@
 use crate::theme::Theme;
 use docket_platform::Shortcut;
 use gpui::{
-    Bounds, ElementInputHandler, EntityInputHandler, FocusHandle, KeyDownEvent, MouseButton,
-    Pixels, Point, StyledText, TextLayout, UTF16Selection, Window, canvas, div, prelude::*, px,
-    rgb, size,
+    App, Bounds, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, KeyDownEvent,
+    MouseButton, Pixels, Point, StyledText, TextLayout, UTF16Selection, Window, WindowId, canvas,
+    div, prelude::*, px, rgb, size,
 };
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
-pub(super) struct Editor {
+type Spot = (Bounds<Pixels>, Entity<Editor>);
+
+#[derive(Default)]
+struct EditorSpots(HashMap<WindowId, Vec<Spot>>);
+impl gpui::Global for EditorSpots {}
+
+pub(crate) fn clear_spots(window: &Window, cx: &mut App) {
+    if cx.has_global::<EditorSpots>()
+        && let Some(list) = cx
+            .global_mut::<EditorSpots>()
+            .0
+            .get_mut(&window.window_handle().window_id())
+    {
+        list.clear();
+    }
+}
+
+pub(crate) fn spot_at(window: &Window, point: Point<Pixels>, cx: &App) -> Option<Entity<Editor>> {
+    cx.try_global::<EditorSpots>()?
+        .0
+        .get(&window.window_handle().window_id())?
+        .iter()
+        .rev()
+        .find(|(b, _)| b.contains(&point))
+        .map(|(_, e)| e.clone())
+}
+
+pub(crate) fn has_spot(window: &Window, editor: &Entity<Editor>, cx: &App) -> bool {
+    cx.try_global::<EditorSpots>()
+        .and_then(|s| s.0.get(&window.window_handle().window_id()))
+        .is_some_and(|list| list.iter().any(|(_, e)| e == editor))
+}
+
+#[cfg(test)]
+pub(crate) fn spot_bounds(
+    window: &Window,
+    editor: &Entity<Editor>,
+    cx: &App,
+) -> Option<Bounds<Pixels>> {
+    cx.try_global::<EditorSpots>()?
+        .0
+        .get(&window.window_handle().window_id())?
+        .iter()
+        .find(|(_, e)| e == editor)
+        .map(|(b, _)| *b)
+}
+
+#[cfg(test)]
+pub(crate) fn first_spot(window: &Window, cx: &App) -> Option<Entity<Editor>> {
+    cx.try_global::<EditorSpots>()?
+        .0
+        .get(&window.window_handle().window_id())?
+        .first()
+        .map(|(_, e)| e.clone())
+}
+
+pub(crate) fn focused_spot(window: &Window, cx: &App) -> Option<(Bounds<Pixels>, Entity<Editor>)> {
+    cx.try_global::<EditorSpots>()?
+        .0
+        .get(&window.window_handle().window_id())?
+        .iter()
+        .find(|(_, e)| e.read(cx).focus.is_focused(window))
+        .cloned()
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct EditorSnapshot {
+    pub(crate) text: String,
+    pub(crate) selection: Range<usize>,
+    pub(crate) focused: bool,
+}
+
+pub(crate) struct Editor {
     pub(super) focus: FocusHandle,
     search: bool,
     reason: bool,
@@ -17,6 +89,7 @@ pub(super) struct Editor {
     layout: Option<TextLayout>,
     theme: Theme,
     background: Background,
+    snapshot_focused: bool,
 }
 enum Background {
     Plain,
@@ -44,6 +117,60 @@ impl Editor {
             layout: None,
             theme,
             background: Background::Plain,
+            snapshot_focused: false,
+        }
+    }
+    pub(crate) fn snapshot(&self, window: &Window) -> EditorSnapshot {
+        EditorSnapshot {
+            text: self.text.clone(),
+            selection: self.selection.clone(),
+            focused: self.focus.is_focused(window) || self.snapshot_focused,
+        }
+    }
+    pub(crate) fn restored(theme: Theme, snapshot: EditorSnapshot, cx: &mut Context<Self>) -> Self {
+        let end = snapshot.text.len();
+        let start = snapshot.selection.start.min(end);
+        let sel_end = snapshot.selection.end.min(end).max(start);
+        Self {
+            text: snapshot.text,
+            selection: start..sel_end,
+            snapshot_focused: snapshot.focused,
+            ..Self::new(theme, cx)
+        }
+    }
+    pub(crate) fn has_selection(&self) -> bool {
+        !self.selection.is_empty()
+    }
+    pub(crate) fn has_text(&self) -> bool {
+        !self.text.is_empty()
+    }
+    pub(crate) fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.selection = 0..self.text.len();
+        cx.notify();
+    }
+    pub(crate) fn copy_selection(&self, cx: &App) -> bool {
+        if let Some(s) = self
+            .text
+            .get(self.selection.clone())
+            .filter(|s| !s.is_empty())
+        {
+            docket_platform::copy_text(cx, s);
+            true
+        } else {
+            false
+        }
+    }
+    pub(crate) fn cut_selection(&mut self, cx: &mut Context<Self>) {
+        if self.copy_selection(cx) {
+            self.insert(None, "", cx);
+        }
+    }
+    pub(crate) fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = docket_platform::paste_item(cx)
+            .and_then(|item| item.text())
+            .filter(|s| !s.is_empty())
+        {
+            self.insert(None, &text, cx);
         }
     }
     pub(super) fn draft(theme: Theme, text: String, cx: &mut Context<Self>) -> Self {
@@ -134,23 +261,17 @@ impl Editor {
                 self.selection.end.saturating_add(c.len_utf8())
             });
         match (docket_platform::shortcut(cx, k), k.key.as_str()) {
-            (Some(Shortcut::SelectAll), _) => self.selection = 0..self.text.len(),
+            (Some(Shortcut::SelectAll), _) => self.select_all(cx),
             (Some(Shortcut::Paste), _) => {
                 if let Some(item) = docket_platform::paste_item(cx) {
                     self.paste(item, w, cx);
                 }
             }
-            (Some(action @ (Shortcut::Copy | Shortcut::Cut)), _) => {
-                if let Some(s) = self
-                    .text
-                    .get(self.selection.clone())
-                    .filter(|s| !s.is_empty())
-                {
-                    docket_platform::copy_text(cx, s);
-                    if action == Shortcut::Cut {
-                        self.insert(None, "", cx);
-                    }
-                }
+            (Some(Shortcut::Copy), _) => {
+                self.copy_selection(cx);
+            }
+            (Some(Shortcut::Cut), _) => {
+                self.cut_selection(cx);
             }
             (_, "enter") if !self.search => {
                 self.insert(None, "\n", cx);
@@ -283,6 +404,7 @@ impl Render for Editor {
         }
         let layout = text.layout().clone();
         let caret = self.selection.end;
+        let focused = focus.is_focused(w) || self.snapshot_focused;
         div()
             .relative()
             .track_focus(&focus)
@@ -307,7 +429,7 @@ impl Render for Editor {
             .p_2()
             .rounded_md()
             .border_1()
-            .border_color(rgb(if focus.is_focused(w) {
+            .border_color(rgb(if focused {
                 t.accent
             } else {
                 t.control_border()
@@ -319,14 +441,20 @@ impl Render for Editor {
                 canvas(
                     |_, _, _| (),
                     move |bounds, (), w, cx| {
+                        let visible = bounds.intersect(&w.content_mask().bounds);
+                        if !visible.is_empty() {
+                            cx.default_global::<EditorSpots>()
+                                .0
+                                .entry(w.window_handle().window_id())
+                                .or_default()
+                                .push((visible, entity.clone()));
+                        }
                         w.handle_input(
                             &focus,
                             ElementInputHandler::new(bounds, entity.clone()),
                             cx,
                         );
-                        if focus.is_focused(w)
-                            && let Some(p) = layout.position_for_index(caret)
-                        {
+                        if focused && let Some(p) = layout.position_for_index(caret) {
                             w.paint_quad(gpui::fill(
                                 Bounds::new(p, size(px(1.), layout.line_height())),
                                 rgb(t.accent),

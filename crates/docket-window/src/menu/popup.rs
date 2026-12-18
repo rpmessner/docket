@@ -1,11 +1,12 @@
 use super::{Action, Input, Menu, Target, items};
 use crate::{
     Shell,
+    editor::Editor,
     theme::{Icon, Theme},
 };
 use gpui::{
-    Bounds, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent, ScrollHandle,
-    Window, anchored, canvas, div, prelude::*, px, rgb,
+    App, Bounds, Entity, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent,
+    ScrollHandle, Window, anchored, canvas, div, prelude::*, px, rgb,
 };
 use std::path::PathBuf;
 
@@ -20,6 +21,7 @@ pub(crate) enum Subject {
     Question(PathBuf, String),
     Step(PathBuf, String),
     Selection,
+    Editor(Entity<Editor>),
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -42,12 +44,31 @@ enum Content {
 }
 
 impl Action {
-    fn row(self, t: Theme, label: String, selected: bool) -> gpui::Div {
-        let shortcut = if self == Self::CopySelection {
-            Some("Ctrl+C")
-        } else {
-            selected.then_some("Enter")
-        };
+    fn shortcut(self, selected: bool, cx: &App) -> Option<String> {
+        use docket_platform::Shortcut;
+        match self {
+            Self::CopySelection | Self::Copy => docket_platform::shortcut_hint(cx, Shortcut::Copy),
+            Self::Cut => docket_platform::shortcut_hint(cx, Shortcut::Cut),
+            Self::Paste => docket_platform::shortcut_hint(cx, Shortcut::Paste),
+            Self::SelectAll => docket_platform::shortcut_hint(cx, Shortcut::SelectAll),
+            Self::OpenTicket
+            | Self::OpenQuestion
+            | Self::OpenPull
+            | Self::OpenGithub
+            | Self::ViewScreenshots
+            | Self::SendBack
+            | Self::SendAgain
+            | Self::Inspect(_)
+            | Self::CopyCommand
+            | Self::PreviewTicket
+            | Self::SelectTab
+            | Self::SelectProject
+            | Self::Pin
+            | Self::Unpin => selected.then(|| "Enter".to_owned()),
+        }
+    }
+
+    fn row(self, t: Theme, label: String, selected: bool, shortcut: Option<&str>) -> gpui::Div {
         crate::kit::menu_row(t, self.icon(), label, selected, shortcut)
     }
 
@@ -60,11 +81,14 @@ impl Action {
             Self::ViewScreenshots => Icon::Monitor,
             Self::SendBack => Icon::Left,
             Self::SendAgain => Icon::Refresh,
-            Self::CopyCommand | Self::CopySelection => Icon::Files,
+            Self::CopyCommand | Self::CopySelection | Self::Copy => Icon::Files,
             Self::SelectTab => Icon::Right,
             Self::SelectProject => Icon::Layers,
             Self::Pin => Icon::Pin,
             Self::Unpin => Icon::PinOff,
+            Self::Cut => Icon::Scissors,
+            Self::Paste => Icon::Clipboard,
+            Self::SelectAll => Icon::Scan,
         }
     }
 }
@@ -101,16 +125,23 @@ mod tests {
                 fix: Some(Fix::Retry),
             },
             Target::Selection,
+            Target::Editor {
+                has_selection: true,
+                has_clipboard: true,
+                has_text: true,
+            },
         ];
         let mut menu = Menu::default();
         for (key, target) in targets.into_iter().enumerate() {
-            for (index, action) in items(target).into_iter().enumerate() {
+            for (index, item) in items(target).into_iter().enumerate() {
                 assert_eq!(menu.handle(Input::Open(key, target)), None);
                 assert_eq!(menu.handle(Input::Hover(index)), None);
-                assert_eq!(menu.highlight(), Some(action));
-                let mut row = action.row(Theme::default(), format!("{action:?}"), true);
+                assert_eq!(menu.highlight(), Some(item.action));
+                let mut row =
+                    item.action
+                        .row(Theme::default(), format!("{:?}", item.action), true, None);
                 assert_eq!(row.style().size.height, Some(px(32.).into()));
-                assert_eq!(menu.handle(Input::Activate), Some((key, action)));
+                assert_eq!(menu.handle(Input::Activate), Some((key, item.action)));
                 assert_eq!(menu.handle(Input::Activate), None);
             }
         }
@@ -156,7 +187,10 @@ impl Binding {
             }
             Action::Pin => "Pin project".into(),
             Action::Unpin => "Unpin project".into(),
-            Action::CopySelection => "Copy".into(),
+            Action::CopySelection | Action::Copy => "Copy".into(),
+            Action::Cut => "Cut".into(),
+            Action::Paste => "Paste".into(),
+            Action::SelectAll => "Select All".into(),
         }
     }
 }
@@ -170,6 +204,7 @@ pub(crate) struct Popup {
     focus: Option<Subject>,
     invoker: Option<gpui::FocusHandle>,
     spots: Vec<(Bounds<Pixels>, Subject)>,
+    snapshot: bool,
 }
 
 /// Paint-time geometry respects clipping, scrolling and virtualized rows.
@@ -193,15 +228,17 @@ impl Popup {
         Self {
             menu: self.menu.clone(),
             anchor: self.anchor,
+            snapshot: true,
             ..Self::default()
         }
     }
-    pub(crate) fn frame(&mut self, window: &Window) {
+    pub(crate) fn frame(&mut self, window: &Window, cx: &mut App) {
         // Check before prepare_divider restores root focus on a blur.
-        if self.invoker.as_ref().is_some_and(|h| !h.is_focused(window)) {
+        if !self.snapshot && self.invoker.as_ref().is_some_and(|h| !h.is_focused(window)) {
             self.dismiss();
         }
         self.spots.clear();
+        crate::editor::clear_spots(window, cx);
         self.bounds = None;
     }
     pub(crate) fn open(&self) -> bool {
@@ -228,7 +265,7 @@ impl Popup {
 }
 
 impl Shell {
-    fn binding(&self, subject: &Subject) -> Option<(Binding, Target)> {
+    fn binding(&self, subject: &Subject, cx: &App) -> Option<(Binding, Target)> {
         let mut key = Binding {
             subject: subject.clone(),
             content: Content::Plain,
@@ -291,6 +328,17 @@ impl Shell {
                 key.content = Content::Selected(self.selection.text()?);
                 Target::Selection
             }
+            Subject::Editor(editor) => {
+                let state = editor.read(cx);
+                let has_clipboard = docket_platform::paste_item(cx)
+                    .and_then(|item| item.text())
+                    .is_some_and(|text| !text.is_empty());
+                Target::Editor {
+                    has_selection: state.has_selection(),
+                    has_clipboard,
+                    has_text: state.has_text(),
+                }
+            }
         };
         Some((key, target))
     }
@@ -302,7 +350,7 @@ impl Shell {
         w: &Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((key, target)) = self.binding(subject) {
+        if let Some((key, target)) = self.binding(subject, cx) {
             self.popup.anchor = anchor;
             self.popup.scroll = ScrollHandle::new();
             self.popup.change(Input::Open(key, target));
@@ -314,39 +362,47 @@ impl Shell {
         cx.notify();
     }
 
-    fn current_menu(&self) -> bool {
+    fn current_menu(&self, w: &Window, cx: &Context<Self>) -> bool {
         let Menu::Open { key, rows, .. } = &self.popup.menu else {
             return false;
         };
-        let visible = if key.subject == Subject::Selection {
-            self.selection.menu_anchor(None).is_some()
-        } else {
-            self.popup
-                .spots
-                .iter()
-                .any(|(_, subject)| *subject == key.subject)
+        let visible = match &key.subject {
+            Subject::Selection => self.selection.menu_anchor(None).is_some(),
+            Subject::Editor(editor) => crate::editor::has_spot(w, editor, cx),
+            subject @ (Subject::Board(..)
+            | Subject::List(..)
+            | Subject::Pane(..)
+            | Subject::Tab(..)
+            | Subject::Project(_)
+            | Subject::Pull(..)
+            | Subject::Question(..)
+            | Subject::Step(..)) => self.popup.spots.iter().any(|(_, s)| s == subject),
         };
         visible
             && !self.picker.open()
             && self.viewer.is_none()
+            && self.machines.viewing_design().is_none()
             && self
-                .binding(&key.subject)
+                .binding(&key.subject, cx)
                 .is_some_and(|(live, target)| live == *key && items(target) == *rows)
     }
 
-    pub(crate) fn validate_menu(&mut self, cx: &mut Context<Self>) {
-        if self.popup.open() && !self.current_menu() {
+    pub(crate) fn validate_menu(&mut self, w: &Window, cx: &mut Context<Self>) {
+        if self.popup.snapshot {
+            return;
+        }
+        if self.popup.open() && !self.current_menu(w, cx) {
             self.popup.dismiss();
             cx.notify();
         }
     }
 
-    fn invoke_menu(&mut self, cx: &mut Context<Self>) {
-        self.validate_menu(cx);
-        self.popup.invoker = None;
+    fn invoke_menu(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.validate_menu(w, cx);
         let Some((key, action)) = self.popup.menu.handle(Input::Activate) else {
             return;
         };
+        self.popup.invoker = None;
         match key.subject {
             Subject::Board(root, id) | Subject::List(root, id) => {
                 if action == Action::OpenQuestion
@@ -394,6 +450,34 @@ impl Shell {
                     docket_platform::copy_text(cx, &text);
                 }
             }
+            Subject::Editor(editor) => {
+                editor.update(cx, |e, cx| match action {
+                    Action::Cut => e.cut_selection(cx),
+                    Action::Copy => {
+                        e.copy_selection(cx);
+                    }
+                    Action::Paste => e.paste_clipboard(cx),
+                    Action::SelectAll => e.select_all(cx),
+                    Action::OpenTicket
+                    | Action::OpenQuestion
+                    | Action::OpenPull
+                    | Action::OpenGithub
+                    | Action::ViewScreenshots
+                    | Action::SendBack
+                    | Action::SendAgain
+                    | Action::Inspect(_)
+                    | Action::CopyCommand
+                    | Action::PreviewTicket
+                    | Action::SelectTab
+                    | Action::SelectProject
+                    | Action::Pin
+                    | Action::Unpin
+                    | Action::CopySelection => {}
+                });
+                if !editor.read(cx).focus.is_focused(w) {
+                    editor.read(cx).focus.clone().focus(w, cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -407,15 +491,28 @@ impl Shell {
         if self.popup.open() && self.popup.inside(e.position) {
             return true;
         }
-        if self.picker.open() || self.viewer.is_some() || self.divider.dragging() {
+        if self.picker.open()
+            || self.viewer.is_some()
+            || self.machines.viewing_design().is_some()
+            || self.divider.dragging()
+        {
             return false;
         }
-        let subject = if e.button == MouseButton::Right
-            && self.selection.menu_anchor(Some((e.position, w))).is_some()
-        {
-            Some(Subject::Selection)
-        } else {
+        let remote = self.machines.selected.is_some();
+        let subject = if e.button == MouseButton::Right {
+            if let Some(editor) = crate::editor::spot_at(w, e.position, cx) {
+                Some(Subject::Editor(editor))
+            } else if !remote && self.selection.menu_anchor(Some((e.position, w))).is_some() {
+                Some(Subject::Selection)
+            } else if !remote {
+                self.popup.at(e.position).cloned()
+            } else {
+                None
+            }
+        } else if !remote {
             self.popup.at(e.position).cloned()
+        } else {
+            None
         };
         if e.button == MouseButton::Right
             && let Some(subject) = subject
@@ -453,22 +550,32 @@ impl Shell {
                 "up" => self.popup.change(Input::Previous),
                 "down" => self.popup.change(Input::Next),
                 "escape" => self.popup.dismiss(),
-                "enter" if !e.is_held => self.invoke_menu(cx),
-                "c" if e.keystroke.modifiers.control
+                "enter" if !e.is_held => self.invoke_menu(w, cx),
+                _ if docket_platform::shortcut(cx, &e.keystroke)
+                    == Some(docket_platform::Shortcut::Copy)
                     && self.popup.menu.highlight() == Some(Action::CopySelection) =>
                 {
-                    self.invoke_menu(cx);
+                    self.invoke_menu(w, cx);
                 }
                 _ => {}
             }
-            if let Menu::Open { at, .. } = &self.popup.menu {
+            if let Menu::Open { at: Some(at), .. } = &self.popup.menu {
                 self.popup.scroll.scroll_to_item(*at);
             }
             cx.notify();
         } else if (key == "menu" || (key == "f10" && e.keystroke.modifiers.shift))
             && self.viewer.is_none()
+            && self.machines.viewing_design().is_none()
             && !self.divider.dragging()
         {
+            if let Some((bounds, editor)) = crate::editor::focused_spot(w, cx) {
+                self.start_menu(&Subject::Editor(editor), bounds.bottom_left(), w, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if self.machines.selected.is_some() {
+                return;
+            }
             if let Some(anchor) = self.selection.menu_anchor(None) {
                 self.start_menu(&Subject::Selection, anchor, w, cx);
                 cx.stop_propagation();
@@ -493,7 +600,8 @@ impl Shell {
                         Subject::Tab(..)
                         | Subject::Pane(..)
                         | Subject::Project(_)
-                        | Subject::Selection => false,
+                        | Subject::Selection
+                        | Subject::Editor(_) => false,
                     })
                 })
                 .or_else(|| {
@@ -551,31 +659,42 @@ impl Shell {
             .overflow_y_scroll()
             .track_scroll(&self.popup.scroll)
             .min_h_0();
-        for (i, action) in rows.iter().enumerate() {
-            let label = key.label(*action);
-            if matches!(action, Action::SendBack | Action::SendAgain) {
+        for (i, item) in rows.iter().enumerate() {
+            let action = item.action;
+            let label = key.label(action);
+            if matches!(
+                action,
+                Action::SendBack | Action::SendAgain | Action::SelectAll
+            ) {
                 list = list.child(div().mx(px(7.)).my(px(4.)).h(px(1.)).bg(rgb(t.border)));
             }
-            let selected = self.popup.menu.highlight() == Some(*action);
-            let row = action
-                .row(t, label.clone(), selected)
+            let selected = item.enabled && self.popup.menu.highlight() == Some(action);
+            let shortcut = action.shortcut(selected, cx);
+            let base = if item.enabled {
+                action.row(t, label.clone(), selected, shortcut.as_deref())
+            } else {
+                crate::kit::menu_row_disabled(t, action.icon(), label.clone(), shortcut.as_deref())
+            };
+            let row = base
                 .id(("menu-action", i))
                 .when(label.len() > 22, |d| {
                     d.tooltip(move |_, cx| {
                         cx.new(|_| crate::connection::Tip(label.clone(), t)).into()
                     })
                 })
-                .on_mouse_move(cx.listener(move |s, _, _, cx| {
-                    if !matches!(s.popup.menu, Menu::Open { at, .. } if at == i) {
+                .when(item.enabled, |d| {
+                    d.on_mouse_move(cx.listener(move |s, _, _, cx| {
+                        if !matches!(s.popup.menu, Menu::Open { at: Some(at), .. } if at == i) {
+                            s.popup.change(Input::Hover(i));
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        cx.stop_propagation();
                         s.popup.change(Input::Hover(i));
-                        cx.notify();
-                    }
-                }))
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    cx.stop_propagation();
-                    s.popup.change(Input::Hover(i));
-                    s.invoke_menu(cx);
-                }));
+                        s.invoke_menu(w, cx);
+                    }))
+                });
             list = list.child(row);
         }
         let panel = self.menu_panel(key, t, cx).child(list);

@@ -752,6 +752,177 @@ sys.exit(2)
         self.assertIn('incompatible updater', run3.stderr)
         self.assertEqual(self.installed_target(), Target(1, self.rev1))
 
+    def test_staged_status_preserves_ready_since_and_relaunch_handoff(self):
+        clock = [1_700_000_000]
+        self.poller.now = lambda: clock[0]
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+
+        # Open window stages rev2 and writes ready_since + candidate into schedule-status.json.
+        self.window = 'Open'
+        self.set_desktop(receipt=dict(version=1, generation=2, source_sha=self.rev2))
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        self.assertEqual(self.poller.worker.state, 'Ready')
+        self.assertEqual(self.starts, [])
+        status_path = update_root() / 'schedule-status.json'
+        status1 = json.loads(status_path.read_text())
+        self.assertEqual(status1['status'], 'ready')
+        self.assertEqual(status1['revision'], self.rev2)
+        self.assertEqual(status1['generation'], 2)
+        self.assertEqual(status1['ready_since'], 1_700_000_000)
+        self.assertTrue(status1['candidate'].startswith('build-'))
+        builds_after_stage = len(self.builds)
+
+        # A fresh scheduled poller 5 days later reuses the staged build and preserves ready_since.
+        clock[0] += 5 * 86_400
+        # A transient offline poll must not wipe the staged ready status or reset ready_since.
+        self.set_desktop(state='disconnected', receipt=dict(version=1, generation=2, source_sha=self.rev2))
+        offline_poller = SchedulePoller(
+            Path(os.environ['DOCKET_TEST_CLI']), update_root(), self.source, self, self,
+            hc=str(self.hc), integration_refs=('refs/heads/integration',),
+            platform='linux', os_runner=self.os_cmds.append, now=lambda: clock[0],
+        )
+        self.assertEqual(offline_poller.trigger('Timer'), 'Offline')
+        status_offline = json.loads(status_path.read_text())
+        self.assertEqual(status_offline['status'], 'ready')
+        self.assertEqual(status_offline['ready_since'], 1_700_000_000)
+        self.set_desktop(state='connected', receipt=dict(version=1, generation=2, source_sha=self.rev2))
+
+        poller2 = SchedulePoller(
+            Path(os.environ['DOCKET_TEST_CLI']), update_root(), self.source, self, self,
+            hc=str(self.hc), integration_refs=('refs/heads/integration',),
+            platform='linux', os_runner=self.os_cmds.append, now=lambda: clock[0],
+        )
+        self.assertEqual(poller2.trigger('Timer'), 'Scheduled')
+        self.assertEqual(len(self.builds), builds_after_stage)
+        status2 = json.loads(status_path.read_text())
+        self.assertEqual(status2['status'], 'ready')
+        self.assertEqual(status2['ready_since'], 1_700_000_000)
+        self.assertEqual(status2['candidate'], status1['candidate'])
+
+        # A fresh relaunch handoff loads the staged candidate and activates on click.
+        relauncher = SchedulePoller(
+            Path(os.environ['DOCKET_TEST_CLI']), update_root(), self.source, self, self,
+            hc=str(self.hc), integration_refs=('refs/heads/integration',),
+            platform='linux', os_runner=self.os_cmds.append, now=lambda: clock[0],
+        )
+        self.assertEqual(relauncher.relaunch(), 'Current')
+        self.assertEqual(len(self.starts), 1)
+        self.assertEqual(self.installed_target(), Target(2, self.rev2))
+        status3 = json.loads(status_path.read_text())
+        self.assertEqual(status3['status'], 'current')
+        self.assertNotIn('candidate', status3)
+        self.assertNotIn('ready_since', status3)
+
+    def test_failed_build_writes_failure_stage_and_relaunch_refuses(self):
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+        self.window = 'Open'
+        self.set_desktop(receipt=dict(version=1, generation=2, source_sha=self.rev2))
+        with patch.object(self, 'stage', side_effect=RuntimeError('compile failed')):
+            self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        status = json.loads((update_root() / 'schedule-status.json').read_text())
+        self.assertEqual(status['status'], 'retry')
+        self.assertEqual(status['failure_stage'], 'build')
+        self.assertNotIn('candidate', status)
+
+        relauncher = SchedulePoller(
+            Path(os.environ['DOCKET_TEST_CLI']), update_root(), self.source, self, self,
+            hc=str(self.hc), integration_refs=('refs/heads/integration',),
+            platform='linux', os_runner=self.os_cmds.append,
+        )
+        self.assertEqual(relauncher.relaunch(), 'Retry')
+        self.assertEqual(self.starts, [])
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+
+    def test_cli_relaunch_handoff_closes_old_window_and_verifies_new_revision(self):
+        # Extend the fake built binary so `ui` records running_sha and `ui state` reports it.
+        (self.tools / 'cargo').write_text('''#!/bin/sh
+set -eu
+test "$1 $2 $3 $4 $5 $7" = 'install --path crates/docket-cli --locked --root --force'
+test "$(git rev-parse HEAD)" = "$DOCKET_SOURCE_SHA"
+test "$(cat source)" != dirty
+cat > "$6/bin/docket" <<EOF
+#!/bin/sh
+if [ "\\$1" = ui ] && [ "\\${2:-}" = install-launcher ]; then
+    mkdir -p "\\$XDG_DATA_HOME/applications"
+    echo "Exec=\\$HOME/.cargo/bin/docket ui" > "\\$XDG_DATA_HOME/applications/docket.desktop"
+    exit
+fi
+if [ "\\$1" = ui ] && [ "\\${2:-}" = state ]; then
+    sha="\\$(cat "\\$XDG_RUNTIME_DIR/docket/running-sha" 2>/dev/null || true)"
+    [ -n "\\$sha" ] || exit 1
+    printf '{"source_sha":"%s"}\\n' "\\$sha"
+    exit
+fi
+if [ "\\$1" = ui ]; then
+    mkdir -p "\\$XDG_RUNTIME_DIR/docket"
+    printf '%s' "$DOCKET_SOURCE_SHA" > "\\$XDG_RUNTIME_DIR/docket/running-sha"
+    exit
+fi
+echo '{"version":1,"window":true,"revision":"$DOCKET_SOURCE_SHA","build":"$DOCKET_UPDATE_BUILD"}'
+EOF
+chmod +x "$6/bin/docket"
+''')
+        (self.tools / 'cargo').chmod(0o755)
+
+        script = Path(__file__).with_name('updater_schedule.py')
+        base_cmd = [sys.executable, str(script),
+                    '--cli', os.environ['DOCKET_TEST_CLI'],
+                    '--source', str(self.source),
+                    '--hc', str(self.hc)]
+
+        # First trigger installs rev1 while window is closed.
+        run1 = subprocess.run([*base_cmd, '--trigger', 'timer'], text=True, capture_output=True)
+        self.assertEqual(run1.returncode, 0, run1.stderr)
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+
+        # Start a fake open window holding the same directory lock as `docket_platform::launcher::claim`.
+        lock_dir = Path(os.environ['XDG_RUNTIME_DIR']) / 'docket'
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        holder = subprocess.Popen(
+            [sys.executable, '-c',
+             'import fcntl, os, signal, sys, time; '
+             'fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW); '
+             'fcntl.flock(fd, fcntl.LOCK_EX); '
+             'print("ready", flush=True); '
+             'signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); '
+             'time.sleep(30)',
+             str(lock_dir)],
+            stdout=subprocess.PIPE, text=True,
+        )
+        def cleanup_holder():
+            if holder.stdout is not None:
+                holder.stdout.close()
+            if holder.poll() is None:
+                holder.kill()
+                holder.wait()
+        self.addCleanup(cleanup_holder)
+        self.assertEqual(holder.stdout.readline().strip(), 'ready')
+
+        # Second trigger stages rev2 without relaunching the open window.
+        self.set_desktop(receipt=dict(version=1, generation=2, source_sha=self.rev2))
+        run2 = subprocess.run([*base_cmd, '--trigger', 'timer'], text=True, capture_output=True)
+        self.assertEqual(run2.returncode, 0, run2.stderr)
+        self.assertIsNone(holder.poll())
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+        status_ready = json.loads((update_root() / 'schedule-status.json').read_text())
+        self.assertEqual(status_ready['status'], 'ready')
+        self.assertEqual(status_ready['revision'], self.rev2)
+
+        # Clicking the pill runs `--relaunch --wait-pid`: closes holder, swaps, relaunches, verifies.
+        run3 = subprocess.run(
+            [*base_cmd, '--relaunch', '--wait-pid', str(holder.pid)],
+            text=True, capture_output=True,
+        )
+        self.assertEqual(run3.returncode, 0, run3.stderr)
+        self.assertEqual(holder.wait(timeout=5), 0)
+        self.assertEqual(self.installed_target(), Target(2, self.rev2))
+        self.assertEqual((lock_dir / 'running-sha').read_text(), self.rev2)
+        status_done = json.loads((update_root() / 'schedule-status.json').read_text())
+        self.assertEqual(status_done['status'], 'current')
+        self.assertNotIn('candidate', status_done)
+
 
 class PairedRollout(Fixture):
     def setUp(self):

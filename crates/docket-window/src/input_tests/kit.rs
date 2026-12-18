@@ -245,7 +245,7 @@ pub(super) fn key(s: &mut Session, k: &'static str) {
 }
 #[test]
 fn rail_keyboard() {
-    let mut s = sample(658, 717., LONG);
+    let mut s = sample(658, 760., LONG);
     open(&mut s, "list");
     s.hit("Blocked");
     key(&mut s, "right");
@@ -395,22 +395,24 @@ fn rail_measure_list() {
         let layouts = s
             .shell
             .update(&mut s.app, |shell, _| shell.selection.list_layouts());
-        let [title, meta, status, priority, age, changed] = layouts
+        let [title, status, meta, priority, age, changed] = layouts
             .as_chunks::<6>()
             .0
             .iter()
-            .find(|cells| cells[1].text().starts_with(ID))
+            .find(|cells| cells[2].text().starts_with(ID))
             .unwrap();
         assert!(
             title.text().ends_with('…') && LONG.starts_with(title.text().trim_end_matches('…'))
         );
+        assert!(title.bounds().bottom() <= status.bounds().top());
         assert!(title.bounds().bottom() <= meta.bounds().top());
+        assert!(status.bounds().right() < meta.bounds().left());
         assert!(age.bounds().bottom() <= changed.bounds().top());
-        let limit = status.bounds().left() - px(27.);
+        let limit = priority.bounds().left();
         for (cell, right) in [
             (title, limit),
+            (status, meta.bounds().left()),
             (meta, limit),
-            (status, priority.bounds().left()),
             (priority, age.bounds().left()),
             (age, end),
             (changed, end),

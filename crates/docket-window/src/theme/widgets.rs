@@ -21,6 +21,7 @@ pub(crate) fn ui_font(cx: &App) -> &'static str {
 }
 
 pub(crate) fn font(cx: &mut App) -> &'static str {
+    let _: &str = mono(cx);
     if !cx.has_global::<UiFont>() {
         let loaded = docket_platform::bundled_ui_font().filter(|_| {
             cx.text_system()
@@ -71,6 +72,7 @@ icons! {
     PanelRightClose => "panel-right-close", PanelRightOpen => "panel-right-open",
     Pen => "square-pen", Terminal => "terminal", Error => "x",
     Plus => "plus", Minus => "minus",
+    Clipboard => "clipboard", Scissors => "scissors",
 }
 
 impl Theme {
@@ -172,10 +174,14 @@ impl Theme {
         if count > 0 {
             self.pill(self.needs_you).child(format!("{count} {label}"))
         } else {
-            div()
-                .text_xs()
-                .text_color(rgb(self.muted))
-                .child(format!("0 {label}"))
+            self.waiting_count_zero(&format!("0 {label}"))
         }
+    }
+
+    pub(crate) fn waiting_count_zero(self, label: &str) -> Div {
+        div()
+            .text_xs()
+            .text_color(rgb(self.muted))
+            .child(label.to_owned())
     }
 }
