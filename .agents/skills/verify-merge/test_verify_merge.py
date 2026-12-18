@@ -7,10 +7,19 @@ import unittest
 
 class Verdicts(unittest.TestCase):
     def setUp(self):
-        self.report = runpy.run_path(str(Path(__file__).with_name('verify-merge.py')))['report']
+        mod = runpy.run_path(str(Path(__file__).with_name('verify-merge.py')))
+        self.report = mod['report']
+        self.parse_linked_model = mod['parse_linked_model']
         self.results = {Path('none'): 'deny', Path('first'): 'allow'}
         self.cases = [(repo, 'literal', verdict == 'allow') for repo, verdict in self.results.items()]
         self.sides = {name: [False, True] for name in ('python', 'wrapper', 'pi')}
+
+    def test_linked_model_summary_requires_exact_counts(self):
+        self.assertEqual(self.parse_linked_model('running 3 tests\nlinked-model 336 30\n'), (336, 30))
+        for bad in ('', 'linked-model 336 31\n', 'linked-model 100 30\n'):
+            with self.subTest(bad=bad):
+                with self.assertRaises(RuntimeError):
+                    self.parse_linked_model(bad)
 
     def test_constant_side_is_a_fault_not_discrepancies(self):
         for side in self.sides:

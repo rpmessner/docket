@@ -186,8 +186,8 @@ import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 const {check} = await import(pathToFileURL(process.argv[1]));
 const inputs = JSON.parse(readFileSync(0, 'utf8'));
-console.log(JSON.stringify(inputs.map(({cwd, tool_input}) => {
-    process.env.XDG_CONFIG_HOME = cwd + '/.config';
+console.log(JSON.stringify(inputs.map(({cwd, config_home, tool_input}) => {
+    process.env.XDG_CONFIG_HOME = config_home || (cwd + '/.config');
     return check(tool_input.command, cwd);
 })));
 '''
@@ -215,6 +215,24 @@ def check_history(repo, env, previous):
             print(f'question {action[0]}: identical ({len(current)} bytes), final accept at {HEAD}')
 
 
+def parse_linked_model(output):
+    summary = None
+    for line in output.splitlines():
+        if line.startswith('linked-model '):
+            _, states, allowed = line.split()
+            summary = (int(states), int(allowed))
+    if summary != (336, 30):
+        raise RuntimeError(f'unexpected linked_merge model summary: {summary}')
+    return summary
+
+
+def linked_model():
+    output = run(['cargo', 'test', '--locked', '-p', 'docket-core', '--test', 'linked_merge',
+                  '--', '--nocapture'], stdout=subprocess.PIPE).stdout
+    states, allowed = parse_linked_model(output)
+    print(f'linked model: {states} states ({allowed} approve), 0 mismatches')
+
+
 def receipt_cases(home, env):
     other = 'b' * 40
     receipt = dict(version=1, pull=A, head=HEAD, by='owner', source='window', at=AT)
@@ -222,12 +240,35 @@ def receipt_cases(home, env):
     cases = []
     for name, data, snapshot, reason, status in [
         ('current', receipt, live, 'owner_approved', 0),
+        ('unlinked-other-target', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='release/2.4'),
+         'owner_approved', 0),
         ('watch', receipt, live, 'owner_approved', 0),
         ('linked-on-target', receipt, dict(live, baseRefName='develop'), 'owner_approved', 0),
+        ('linked-changed', receipt, dict(live, headRefOid=other, baseRefName='develop'), 'stale', 0),
+        ('linked-missing', None, dict(live, baseRefName='develop'), 'missing', 0),
+        ('linked-closed', receipt, dict(live, state='MERGED', baseRefName='develop'), 'closed', 0),
+        ('linked-other-owner', dict(receipt, by='agent'), dict(live, baseRefName='develop'), 'not_owner', 1),
+        ('linked-other-source', dict(receipt, source='cli'), dict(live, baseRefName='develop'), 'not_window', 1),
+        ('linked-watch', receipt, dict(live, baseRefName='develop'), 'owner_approved', 0),
         ('linked-off-target', receipt, live, 'wrong_target', 0),
-        ('linked-unrecorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'), 'unrecorded', 0),
-        ('linked-recorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'), 'owner_approved', 0),
-        ('linked-stacked', receipt, dict(live, headRefName='feat/test-2-child', baseRefName='feat/test-1-work'), 'wrong_target', 0),
+        ('linked-uncommitted-target', receipt, live, 'wrong_target', 0),
+        ('linked-broken-link', receipt, dict(live, baseRefName='develop'), 'unconfigured', 0),
+        ('linked-unrecorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
+         'unrecorded', 0),
+        ('linked-missing-ticket', receipt, dict(live, headRefName='feat/test-999-missing', baseRefName='develop'),
+         'unrecorded', 0),
+        ('linked-uncommitted-recorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
+         'unrecorded', 0),
+        ('linked-recorded-other-url', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
+         'unrecorded', 0),
+        ('linked-recorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
+         'owner_approved', 0),
+        ('linked-recorded-malformed', receipt, dict(live, baseRefName='develop'), 'malformed', 1),
+        ('linked-recorded-symlink', receipt, dict(live, baseRefName='develop'), 'malformed', 1),
+        ('linked-stacked', receipt, dict(live, headRefName='feat/test-2-child', baseRefName='feat/test-1-work'),
+         'wrong_target', 0),
+        ('linked-recorded-stacked', receipt, dict(live, headRefName='deps/child-1.0', baseRefName='deps/parent-1.0'),
+         'wrong_target', 0),
         ('missing', None, live, 'missing', 0),
         ('wrong-url', dict(receipt, pull=B), live, 'wrong_pull', 1),
         ('other-owner', dict(receipt, by='agent'), live, 'not_owner', 1),
@@ -249,56 +290,82 @@ def receipt_cases(home, env):
             (repo / 'tickets/test-1.md').write_text('ticket 1\n')
             (repo / 'tickets/test-2.md').write_text('ticket 2\n')
             (repo / 'docket.toml').write_text("prefix = 'test'\ncode_repo = './code'\nwork_branch = 'develop'\n")
-            if name == 'linked-recorded':
+            committed = ['docket.toml', 'tickets']
+            if name in ('linked-recorded', 'linked-recorded-stacked'):
                 (repo / 'recorded-pulls.txt').write_text(A + '\n')
-                run(['git', 'add', 'docket.toml', 'tickets', 'recorded-pulls.txt'], cwd=repo, env=env)
-            else:
-                run(['git', 'add', 'docket.toml', 'tickets'], cwd=repo, env=env)
+                committed.append('recorded-pulls.txt')
+            elif name == 'linked-recorded-other-url':
+                (repo / 'recorded-pulls.txt').write_text(B + '\n')
+                committed.append('recorded-pulls.txt')
+            elif name == 'linked-recorded-malformed':
+                (repo / 'recorded-pulls.txt').write_text('not-a-pull-url\n')
+                committed.append('recorded-pulls.txt')
+            elif name == 'linked-recorded-symlink':
+                (repo / 'recorded-pulls.txt').symlink_to('docket.toml')
+                committed.append('recorded-pulls.txt')
+            run(['git', 'add', *committed], cwd=repo, env=env)
             run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                  'commit', '-qm', 'link'], cwd=repo, env=env)
-            code = repo / 'code'
-            run(['git', 'init', '-q', code], env=env)
-            run(['git', 'remote', 'add', 'origin', 'https://github.com/example/project.git'],
-                cwd=code, env=env)
+            if name == 'linked-uncommitted-target':
+                (repo / 'docket.toml').write_text("prefix = 'test'\ncode_repo = './code'\nwork_branch = 'main'\n")
+            elif name == 'linked-uncommitted-recorded':
+                (repo / 'recorded-pulls.txt').write_text(A + '\n')
+            if name == 'linked-broken-link':
+                # Ticket repo's own origin must never substitute for a missing code_repo.
+                run(['git', 'remote', 'add', 'origin', 'https://github.com/example/project.git'],
+                    cwd=repo, env=env)
+            else:
+                code = repo / 'code'
+                run(['git', 'init', '-q', code], env=env)
+                run(['git', 'remote', 'add', 'origin', 'https://github.com/example/project.git'],
+                    cwd=code, env=env)
         else:
             repo = shutil.copytree(home / 'template', home / name)
-        watch = name == 'watch'
+        watch = name in ('watch', 'linked-watch')
         config = repo / '.config/docket/config.toml'
         config.parent.mkdir(parents=True)
         config.write_text(('watch' if watch else 'repos') + ' = ' + json.dumps([str(repo)]))
         base = Path(env['XDG_DATA_HOME']) if watch else repo / '.git'
         if data:
             file = base / 'docket/approvals/example/project/42' / f'{HEAD}.json'
-            file.parent.mkdir(parents=True)
+            file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(json.dumps(data))
         (repo / 'live').write_text(json.dumps(snapshot) if snapshot else '')
         result = subprocess.run(['docket', 'pull', 'show', A, '--json'], cwd=repo, capture_output=True,
                                 env=dict(env, XDG_CONFIG_HOME=str(repo / '.config')))
-        expected = dict(version=1, pull=A, head=snapshot['headRefOid'] if snapshot and snapshot['url'] == A else None,
+        expected_head = (snapshot['headRefOid']
+                         if reason != 'unconfigured' and snapshot and snapshot['url'] == A else None)
+        expected = dict(version=1, pull=A, head=expected_head,
                         approved=reason == 'owner_approved',
                         approved_at=AT if reason == 'owner_approved' else None,
                         reason=reason)
         if result.returncode != status or json.loads(result.stdout) != expected:
             raise RuntimeError(f'{name}: expected {expected} exit {status}, got {result}')
-        cases.append((repo, MERGE, name in ('current', 'linked-on-target', 'linked-recorded')))
+        cases.append((repo, MERGE, name in ('current', 'unlinked-other-target', 'linked-on-target', 'linked-recorded')))
     print(f'docket: {len(cases)} receipt cases, 0 mismatches')
-    current = home / 'current'
-    for command in (MERGE.replace(HEAD, other), MERGE + f' --match-head-commit={HEAD}',
-                    MERGE + f' --match-head-commit {other}', MERGE + ' --auto',
-                    MERGE.split(' --')[0]):
-        cases.append((current, command, False))
+    for target in (home / 'current', home / 'linked-on-target'):
+        for command in (MERGE.replace(HEAD, other), MERGE + f' --match-head-commit={HEAD}',
+                        MERGE + f' --match-head-commit {other}', MERGE + ' --auto',
+                        MERGE.split(' --')[0]):
+            cases.append((target, command, False))
     return cases
 
 
 def exercise(home, hooks, guard, node, env, cases, direct_count):
-    payloads = [dict(tool_name='Bash', cwd=str(repo), tool_input=dict(command=text))
-                for repo, text, _ in cases]
+    payloads = []
+    configs = []
+    for item in cases:
+        repo, text = item[0], item[1]
+        config_home = str(item[3]) if len(item) > 3 else str(repo / '.config')
+        configs.append(config_home)
+        payloads.append(dict(tool_name='Bash', cwd=str(repo), config_home=config_home,
+                             tool_input=dict(command=text)))
     messages = json.loads(run([node, '--input-type=module', '-e', PI, guard], env=env, cwd=home,
                               input=json.dumps(payloads), stdout=subprocess.PIPE).stdout)
     python, wrapper, pi = [], [], []
-    for index, (payload, message) in enumerate(zip(payloads, messages, strict=True)):
+    for index, (payload, config_home, message) in enumerate(zip(payloads, configs, messages, strict=True)):
         repo = cases[index][0]
-        case_env = dict(env, XDG_CONFIG_HOME=str(repo / '.config'))
+        case_env = dict(env, XDG_CONFIG_HOME=config_home)
         if 'could not run' in (message or ''):
             raise RuntimeError(message)
         pi.append(message is None)
@@ -348,6 +415,69 @@ def racing_push(home, hooks, guard, node, env, initial):
     print('racing push: simulated server rejected old pin; guards refused both retries')
 
 
+def linked_transitions(home, hooks, guard, node, env):
+    other = 'b' * 40
+    bare_merge = f'gh pr merge 42 --match-head-commit {HEAD}'
+
+    # 1. Running gh pr merge from inside the linked code checkout resolves to the ticket repo.
+    code_cases = [
+        (home / 'linked-on-target/code', MERGE, True, home / 'linked-on-target/.config'),
+        (home / 'linked-on-target/code', bare_merge, True, home / 'linked-on-target/.config'),
+        (home / 'linked-off-target/code', MERGE, False, home / 'linked-off-target/.config'),
+        (home / 'linked-off-target/code', bare_merge, False, home / 'linked-off-target/.config'),
+        (home / 'linked-unrecorded/code', MERGE, False, home / 'linked-unrecorded/.config'),
+        (home / 'linked-stacked/code', MERGE, False, home / 'linked-stacked/.config'),
+    ]
+    _, wrapper, pi = exercise(home, hooks, guard, node, env, code_cases, 0)
+    for (cwd, cmd, expected, _), shell, guard_ok in zip(code_cases, wrapper, pi, strict=True):
+        if shell != expected or guard_ok != expected:
+            raise RuntimeError(f'linked code cwd {cwd.parent.name} {cmd!r}: '
+                               f'expected={expected} wrapper={shell} pi={guard_ok}')
+
+    # 2. Linked racing push (Rule 1) and racing retarget (Rules 2 & 4).
+    repo = home / 'linked-on-target'
+    live = repo / 'live'
+    before = json.loads(live.read_text())
+    try:
+        live.write_text(json.dumps(dict(before, headRefOid=other)))
+        pushed = exercise(home, hooks, guard, node, env,
+                          [(repo, MERGE, False), (repo, MERGE.replace(HEAD, other), False)], 1)
+        if any(any(side) for side in pushed):
+            raise RuntimeError('linked racing push: stale approval accepted on retry')
+
+        for bad_base in ('main', 'feat/test-2-parent'):
+            live.write_text(json.dumps(dict(before, baseRefName=bad_base)))
+            retargeted = exercise(home, hooks, guard, node, env, [(repo, MERGE, False)], 1)
+            if any(any(side) for side in retargeted):
+                raise RuntimeError(f'linked racing retarget to {bad_base}: merge allowed')
+    finally:
+        live.write_text(json.dumps(before))
+
+    # 3. Stacked pull becomes approvable/mergeable only after parent merges and child retargets work_branch (Rule 4).
+    stacked = home / 'linked-stacked'
+    stacked_live = stacked / 'live'
+    stacked_before = json.loads(stacked_live.read_text())
+    try:
+        still_stacked = exercise(home, hooks, guard, node, env, [(stacked, MERGE, False)], 1)
+        if any(any(side) for side in still_stacked):
+            raise RuntimeError('linked stacked: allowed before parent merged')
+
+        stacked_live.write_text(json.dumps(dict(stacked_before, baseRefName='develop')))
+        after_parent = exercise(home, hooks, guard, node, env, [(stacked, MERGE, True)], 1)
+        if not all(side == [True] for side in after_parent):
+            raise RuntimeError(f'linked stacked after retarget to develop: expected allow, got {after_parent}')
+
+        stacked_live.write_text(json.dumps(dict(stacked_before, baseRefName='develop', headRefOid=other)))
+        after_push = exercise(home, hooks, guard, node, env,
+                              [(stacked, MERGE, False), (stacked, MERGE.replace(HEAD, other), False)], 1)
+        if any(any(side) for side in after_push):
+            raise RuntimeError('linked stacked after retarget + new head: stale approval accepted')
+    finally:
+        stacked_live.write_text(json.dumps(stacked_before))
+
+    print('linked transitions: code cwd, racing push, racing retarget and stacked parent-merge verified')
+
+
 def compare(home, hooks, guard, node, previous=None):
     env = scratch(home, hooks)
     root = home / 'cases'
@@ -360,10 +490,11 @@ def compare(home, hooks, guard, node, previous=None):
         config.parent.mkdir(parents=True)
         config.write_text('repos = ' + json.dumps([str(repo)], ensure_ascii=False))
     matrix = reader_matrix()
+    linked_model()
     probes = receipt_cases(home, env)
     probes.append((root / 'same-head', MERGE, False))
     # Direct require_approval assumes the wrapper has selected a tracked checkout.
-    direct = [p for p in probes if p[0].name != 'watch' and p[1] == MERGE]
+    direct = [p for p in probes if p[0].name not in ('watch', 'linked-watch') and p[1] == MERGE]
     probes = direct + [p for p in probes if p not in direct]
     answers = exercise(home, hooks, guard, node, env, probes, len(direct))
     modes = []
@@ -371,9 +502,11 @@ def compare(home, hooks, guard, node, previous=None):
         events = {
             'same-head': 'Question',
             'current': 'Receipt',
+            'unlinked-other-target': 'Receipt',
             'linked-on-target': 'Receipt',
             'linked-recorded': 'Receipt',
             'watch': 'Watch',
+            'linked-watch': 'Watch',
         }
         tests = [events.get(repo.name) if cmd == MERGE else None for repo, cmd, _ in probes[:len(side)]]
         legacy = [matrix.get(('Legacy', event), False) for event in tests]
@@ -390,6 +523,7 @@ def compare(home, hooks, guard, node, previous=None):
     switched = modes[0] == 'switched'
     if switched:
         racing_push(home, hooks, guard, node, env, answers)
+        linked_transitions(home, hooks, guard, node, env)
         if previous:
             old_bin = home / 'old-bin'
             old_bin.mkdir()
