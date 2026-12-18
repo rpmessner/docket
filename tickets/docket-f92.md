@@ -2,7 +2,7 @@
 id: docket-f92
 title: "Linked repo: only recorded pull requests can be approved"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: ["docket-v2x"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 351."
 ---
 
 ## For you
