@@ -519,6 +519,15 @@ connection without switching machines. It won’t install anything or ask for
 credentials. If Herdr keeps a disconnected machine, it stays in the list.
 For a login prompt, run `hc machine login NAME` in a terminal.
 
+### Another machine's tab
+
+A machine's tab works like **Local**: the same Board, List and Graph, selectable text,
+pictures with the picker and viewer in visual approvals, and **Chat about this**, which
+starts a missing chat session on that machine. A green bar names the machine; actions
+there apply to it only. On a pull request recorded by another machine, **Approve on
+NAME** stays off and the card reads **Pair both windows to approve here**: approve in
+that machine's own window until signed approval is set up.
+
 ### Coordinators on another machine
 
 Select the machine, then a project. **Start** runs its coordinator there, without
