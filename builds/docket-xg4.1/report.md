@@ -23,9 +23,9 @@ Commits: 94a1ca41 (pi build), d27fdd03 (review fixes), 86c6b52f (merge of integr
 The owner picked "Hide labels when zoomed out" in docket-q-98240eae5a86b93f: on cards narrower than 155px, "in review" and approval labels are hidden. The alternative was "Keep labels". An in-review card keeps its accent-colored border when its label is hidden. At 100% the labels show after the ID.
 
 ## Evidence
-Captured: 6424850ba2a0b2bfa6d5fd8642c4fd55a492d6a7 86c6b52f08878025c351ebd75a0e371b680f23b9
+Captured: 6424850ba2a0b2bfa6d5fd8642c4fd55a492d6a7 0d337347cd5f63356c64592dfe018f0e40ebb6d7
 
-Published comparison, 658 wide, fitted (33%): `~/dev/utils/docket/builds/docket-xg4.1/evidence/fitted-graph-before.png` (at 6424850b) and `fitted-graph-after.png` (at 86c6b52f).
+Published comparison, 658 wide, fitted (33%): `~/dev/utils/docket/builds/docket-xg4.1/evidence/fitted-graph-before.png` (at 6424850b) and `fitted-graph-after.png` (at 0d337347).
 
 Earlier captures, against base d879aed5 and d27fdd03, use `Request::Shot` and made-up "harbour" data, in `~/dev/utils/docket/builds/docket-xg4.1/captures/`:
 - Fitted zoom, before (labels where IDs should be) and after (IDs):

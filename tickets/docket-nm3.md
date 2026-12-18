@@ -26,3 +26,4 @@ No
 
 ## Notes
 - 2026-12-17 docket: Backlog: Created without an approved epic
+- 2026-12-17 user: work_mac check docket-nm3-check at 6c2a96af (merged as 339): scripts/mac/check.sh PASS (5 steps) and --full PASS (8 steps, no failing tests). Manual Cmd-Q/W/H/M steps pending the owner's OK on the Mac to build and drive a disposable Docket.app.

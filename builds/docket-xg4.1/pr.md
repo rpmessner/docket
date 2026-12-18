@@ -23,7 +23,7 @@ Open Graph on an epic whose children were approved through the epic, at the fitt
 
 ## Evidence
 
-Captured: 6424850ba2a0b2bfa6d5fd8642c4fd55a492d6a7 86c6b52f08878025c351ebd75a0e371b680f23b9
+Captured: 6424850ba2a0b2bfa6d5fd8642c4fd55a492d6a7 0d337347cd5f63356c64592dfe018f0e40ebb6d7
 
 Pictures: made-up data, 658 wide, fitted (33%).
 
