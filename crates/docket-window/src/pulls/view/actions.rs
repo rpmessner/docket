@@ -130,6 +130,8 @@ impl Shell {
                 )
             } else if state == State::Failing {
                 "Checks must pass before approval".into()
+            } else if p.review.source.is_local() && !p.evidence.pictures().is_empty() {
+                "Missing local picture blocks approval".into()
             } else {
                 "Design evidence is missing".into()
             };
@@ -383,6 +385,7 @@ impl Shell {
                     .text_size(px(12.))
                     .text_color(rgb(color))
                     .map(crate::hit!("pull reason"))
+                    .map(crate::hit!(reason.clone()))
                     .child(reason),
             )
     }
