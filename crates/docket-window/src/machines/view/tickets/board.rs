@@ -282,7 +282,7 @@ impl View<'_> {
             let section = if many(&items) {
                 map.group_rows(
                     &items,
-                    |item| (item.content(t, None), self.standalone(p, item)),
+                    |item, selected| (item.content(t, None, selected), self.standalone(p, item)),
                     TileSource::Far(&p.key),
                     None,
                     t,

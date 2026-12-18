@@ -144,9 +144,16 @@ impl Shell {
                     .children(self.epic_message(repo, t, cx))
                     .child(map.group_tiles(
                         &tiles,
-                        |p| {
+                        |p, selected| {
                             div()
-                                .child(graph_tile(&p.summary, p.id(), p.title.clone(), 100, t))
+                                .child(graph_tile(
+                                    &p.summary,
+                                    p.id(),
+                                    p.title.clone(),
+                                    100,
+                                    selected,
+                                    t,
+                                ))
                                 .children(self.finished_action(repo, p.id(), t, cx))
                         },
                         &repo.root,
@@ -272,8 +279,15 @@ impl Item for Diagram {
     fn group(&self) -> EpicGroup {
         self.summary.group
     }
-    fn content(&self, t: Theme, _: Option<Div>) -> Div {
-        graph_tile(&self.summary, &self.id, self.title.clone(), self.light, t)
+    fn content(&self, t: Theme, _: Option<Div>, selected: bool) -> Div {
+        graph_tile(
+            &self.summary,
+            &self.id,
+            self.title.clone(),
+            self.light,
+            selected,
+            t,
+        )
     }
 }
 fn graph_tile(
@@ -281,6 +295,7 @@ fn graph_tile(
     id: &str,
     title: String,
     light: u64,
+    selected: bool,
     t: Theme,
 ) -> Div {
     let finished = summary.group == EpicGroup::Finished;
@@ -314,7 +329,7 @@ fn graph_tile(
         .gap_1()
         .text_xs()
         .child(t.ticket_id_cached(div(), true).child(id.to_owned()))
-        .child(crate::number::tile_copy(id, t));
+        .child(crate::number::tile_copy(id, selected, t));
     if finished {
         div()
             .flex()

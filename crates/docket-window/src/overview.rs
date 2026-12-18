@@ -66,7 +66,7 @@ pub(crate) trait Item {
     const BOARD: bool = false;
     fn id(&self) -> &str;
     fn group(&self) -> EpicGroup;
-    fn content(&self, t: Theme, badge: Option<Div>) -> Div;
+    fn content(&self, t: Theme, badge: Option<Div>, selected: bool) -> Div;
 }
 
 // Pick in map order without changing the order of the arrow buttons.
@@ -359,7 +359,14 @@ impl Overview {
                 for d in chunk {
                     let (badge, links, below) = extras(d);
                     let summary = self
-                        .tile(*d, source, d.content(t, badge), I::BOARD, t, cx)
+                        .tile(
+                            *d,
+                            source,
+                            d.content(t, badge, self.selected(d.id())),
+                            I::BOARD,
+                            t,
+                            cx,
+                        )
                         .when_some(links, |tile, needs| tile.gap_1().child(needs));
                     line = line.child(summary).children(below);
                 }
@@ -372,7 +379,7 @@ impl Overview {
     pub(crate) fn group_tiles(
         &self,
         items: &[crate::board::Project],
-        content: impl Fn(&crate::board::Project) -> Div,
+        content: impl Fn(&crate::board::Project, bool) -> Div,
         root: &std::path::Path,
         width: u32,
         t: Theme,
@@ -380,7 +387,7 @@ impl Overview {
     ) -> Div {
         self.group_rows(
             items,
-            |item| (content(item), None),
+            |item, selected| (content(item, selected), None),
             TileSource::Local(Some(root)),
             Some(width),
             t,
@@ -391,7 +398,7 @@ impl Overview {
     pub(crate) fn group_rows(
         &self,
         items: &[crate::board::Project],
-        content: impl Fn(&crate::board::Project) -> (Div, Option<Div>),
+        content: impl Fn(&crate::board::Project, bool) -> (Div, Option<Div>),
         source: TileSource<'_>,
         graph_width: Option<u32>,
         t: Theme,
@@ -414,7 +421,7 @@ impl Overview {
                         .grid_cols(u16::try_from(columns).unwrap_or(1))
                         .gap_2()
                         .children(chunk.iter().map(|d| {
-                            let (body, below) = content(d);
+                            let (body, below) = content(d, self.selected(d.id()));
                             let mut tile = self.tile(*d, source, body, board, t, cx);
                             for blocker in &d.summary.blockers {
                                 let prefix = blocker
@@ -444,6 +451,12 @@ impl Overview {
             }
         }
         grid
+    }
+    // A card shows its copy control while it is highlighted, hovered or focused.
+    pub(crate) fn selected(&self, id: &str) -> bool {
+        [&self.highlight, &self.hovered, &self.focused]
+            .iter()
+            .any(|v| v.as_deref() == Some(id))
     }
     fn tile<I: Item>(
         &self,
@@ -561,6 +574,21 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn copy_reveal_follows_highlight_hover_and_focus() {
+        let mut overview = Overview::default();
+        assert!(!overview.selected("harb-1"));
+        overview.highlight = Some("harb-1".into());
+        assert!(overview.selected("harb-1"));
+        assert!(!overview.selected("harb-2"));
+        overview.highlight = None;
+        overview.hovered = Some("harb-1".into());
+        assert!(overview.selected("harb-1"));
+        overview.hovered = None;
+        overview.focused = Some("harb-1".into());
+        assert!(overview.selected("harb-1"));
+    }
+
     #[test]
     fn graph_first_uses_map_order_not_arrow_order() {
         use EpicGroup::{Active, CrossBlocked, Finished, Idle};
