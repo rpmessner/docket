@@ -91,19 +91,56 @@ impl Theme {
             .text_color(rgb(color))
     }
 
+    pub(crate) fn monogram(name: &str) -> String {
+        let mut parts = name
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|part| !part.is_empty());
+        let Some(first) = parts.next() else {
+            return String::new();
+        };
+        let mut chars = first.chars();
+        let Some(lead) = chars.next() else {
+            return String::new();
+        };
+        let second = if let Some(next_part) = parts.next() {
+            next_part.chars().next()
+        } else {
+            let tail: Vec<char> = chars.collect();
+            tail.iter()
+                .copied()
+                .find(|c| c.is_uppercase())
+                .or_else(|| {
+                    tail.iter()
+                        .copied()
+                        .find(|c| !matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u'))
+                })
+                .or_else(|| tail.first().copied())
+        };
+        let mut out = String::new();
+        out.push(lead.to_ascii_uppercase());
+        if let Some(ch) = second {
+            out.push(ch.to_ascii_uppercase());
+        }
+        out
+    }
+
     pub(crate) fn mark(self, name: &str) -> Div {
+        let (fill, edge, ink) = self.badge_tinted(self.badge_hue(name));
         div()
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(18.))
+            .w(px(22.))
+            .h(px(18.))
             .rounded(px(5.))
-            .bg(rgb(self.identity))
-            .text_color(rgb(self.on(self.identity)))
-            .text_size(px(10.5))
+            .border_1()
+            .border_color(rgb(edge))
+            .bg(rgb(fill))
+            .text_color(rgb(ink))
+            .text_size(px(9.5))
             .font_weight(FontWeight::BOLD)
-            .child(name.chars().take(1).collect::<String>())
+            .child(Self::monogram(name))
     }
 
     pub(crate) fn spot(color: u32) -> Div {

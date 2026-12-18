@@ -1,7 +1,9 @@
 pub(crate) mod messages;
 pub(crate) mod panes;
 mod picker;
-pub(super) use picker::{Picker, adjacent, fit_tabs, more, projects_button};
+pub(super) use picker::{
+    Picker, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button,
+};
 mod requests;
 mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};
@@ -208,10 +210,10 @@ impl Shell {
             self.picker.project_focus.as_ref().filter(|_| active),
             InteractiveElement::track_focus,
         )
-        .max_w(px(if n == 0 { 124. } else { 180. }))
+        .max_w(self.repo_tab_max_w(n > 0))
         .child(t.mark(&label).map(crate::hit!(format!(
             "project mark {label} {}",
-            label.chars().next().unwrap_or_default()
+            Theme::monogram(&label)
         ))))
         .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
         .relative()
