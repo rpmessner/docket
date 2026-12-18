@@ -494,7 +494,7 @@ fn editor_menu_full_edit_captures() {
         let root = s.dir.path().join("alpha");
         s.shell.update(&mut s.app, |shell, cx| {
             let model = shell.model.as_mut().expect("model");
-            model.theme = Theme::default().resolve(Some(appearance));
+            model.theme = Theme::default().resolve(Some(appearance)).pinned();
             if let Some(q) = model
                 .questions
                 .get_mut(&root)
