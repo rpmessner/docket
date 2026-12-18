@@ -89,5 +89,81 @@ impl Peer for Unavailable {
     }
 }
 
+/// Memory-only ceremony state for the sheet. Nothing here is persisted before both
+/// confirmations verify, and it is discarded on cancel, timeout, or close.
+#[derive(Clone)]
+pub(crate) struct Sheet {
+    pub(crate) state: State,
+    pub(crate) approving: String,
+    pub(crate) recording: String,
+    pub(crate) projects: Vec<String>,
+    pub(crate) code: Option<String>,
+    pub(crate) error: Option<String>,
+    pub(crate) peer_confirmed: bool,
+    pub(crate) peer: std::sync::Arc<dyn Peer + Send + Sync>,
+}
+
+impl Default for Sheet {
+    fn default() -> Self {
+        Self {
+            state: State::Closed,
+            approving: "this window".into(),
+            recording: String::new(),
+            projects: Vec::new(),
+            code: None,
+            error: None,
+            peer_confirmed: false,
+            peer: std::sync::Arc::new(Unavailable),
+        }
+    }
+}
+
+impl Sheet {
+    pub(crate) fn open(&self) -> bool {
+        self.state != State::Closed
+    }
+
+    /// Apply one event through the table, then run its effects.
+    pub(crate) fn fire(&mut self, event: Event) -> Result<(), Refused> {
+        let next = step(self.state, event)?;
+        self.state = next.to;
+        for effect in next.effects {
+            self.effect(*effect);
+        }
+        Ok(())
+    }
+
+    fn effect(&mut self, effect: Effect) {
+        match effect {
+            Effect::Exchange => match self.peer.begin(&self.projects) {
+                Ok(code) => {
+                    self.code = Some(code);
+                    self.error = None;
+                    let _ = self.fire(Event::Ready);
+                }
+                Err(e) => {
+                    self.error = Some(e.to_string());
+                    let _ = self.fire(Event::Unreachable);
+                }
+            },
+            Effect::SendConfirmation => {
+                if let Err(e) = self.peer.confirm() {
+                    self.error = Some(e.to_string());
+                }
+            }
+            Effect::Discard => {
+                self.code = None;
+                self.peer_confirmed = false;
+            }
+            // Pinning the verified transcript and destroying keys need the exchange
+            // (`docket-6sw`); the table records them so they cannot be skipped.
+            Effect::PinConfirmedPair
+            | Effect::RevokeAndDestroy
+            | Effect::DisableSigningAndDestroyKey => {}
+        }
+    }
+}
+
+pub(crate) mod sheet;
 #[cfg(test)]
 mod tests;

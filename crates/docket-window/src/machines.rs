@@ -393,6 +393,11 @@ pub(super) struct Machines {
 }
 
 impl Machines {
+    /// Whether the Rule 1 gate is verified; pairing never opens while it is closed.
+    pub(crate) fn signed_gate_enabled(&self) -> bool {
+        self.signed_approvals.gate.is_enabled()
+    }
+
     const FILE: &'static str = "machine-views.json";
     pub(super) fn snapshot(&self) -> Self {
         let mut copy = self.clone();

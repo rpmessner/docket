@@ -25,6 +25,7 @@ mod list_header;
 mod local_evidence;
 mod menu;
 mod messages;
+mod pairing;
 mod pane_pulls;
 mod projects;
 mod scroll_cue;

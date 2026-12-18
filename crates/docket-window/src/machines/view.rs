@@ -749,6 +749,7 @@ impl Shell {
             .gap_0()
             .track_focus(focus)
             .capture_key_down(Self::window_key)
+            .capture_key_down(cx.listener(Self::pairing_key))
             .capture_key_down(cx.listener(Self::menu_key))
             .when(!adding && !self.popup.open(), |root| {
                 root.capture_key_down(cx.listener(Self::text_key))
@@ -878,6 +879,18 @@ impl Shell {
                     .text_color(rgb(t.identity)),
             )
             .child(status.min_w_0().justify_end())
+            .child(
+                kit::secondary(t, "pair-machine", "Pair…".into(), kit::State::Rest)
+                    .on_key_down(kit::tab_key)
+                    .map(crate::hit!("Pair…"))
+                    .on_click(cx.listener({
+                        let recording = name.to_owned();
+                        move |shell, _, _, cx| {
+                            shell.pairing_open(&recording, Vec::new());
+                            cx.notify();
+                        }
+                    })),
+            )
             .when(state != State::Refreshing, |d| {
                 d.child(
                     kit::secondary(t, "retry", retry.into(), kit::State::Rest)

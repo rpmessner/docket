@@ -298,7 +298,10 @@ impl Shell {
             if e.keystroke.key == "escape" && !s.divider.dragging() {
                 cx.stop_propagation();
                 window.prevent_default();
-                if s.go.menu.take().is_some() {
+                if s.pairing.open() {
+                    s.pairing_cancel();
+                    cx.notify();
+                } else if s.go.menu.take().is_some() {
                     cx.notify();
                 } else {
                     s.navigate(Event::Close, cx);
@@ -493,6 +496,7 @@ impl Render for Shell {
             return self
                 .machine_screen(&name, t, window, cx)
                 .child(Self::monitor(cx.entity(), start))
+                .children(self.pairing_sheet(t, cx))
                 .children(self.context_menu(t, cx))
                 .on_scroll(cx.listener(Self::history_swipe))
                 .font_family(ui_font);
@@ -556,6 +560,7 @@ impl Render for Shell {
             .child(body)
             .children(self.footer(t, cx))
             .children(self.bottom_panels(t, cx))
+            .children(self.pairing_sheet(t, cx))
             .child(monitor)
             .children(self.project_menu(t, cx))
             .children(self.context_menu(t, cx))
