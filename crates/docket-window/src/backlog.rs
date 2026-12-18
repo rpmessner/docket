@@ -71,6 +71,24 @@ mod tests {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ActionTier {
+    Primary,
+    Secondary,
+    DestructiveSecondary,
+    QuietLink,
+}
+
+const ACTION_COLUMN_WIDTH: f32 = 156.;
+
+pub(crate) fn action_column() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .w(px(ACTION_COLUMN_WIDTH))
+        .gap(px(6.))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Place {
     Epic,
@@ -435,8 +453,7 @@ impl Shell {
             t.button(
                 button_id,
                 label.into(),
-                matches!(label, "Park" | "Use epic approval")
-                    || (place.1 == Place::Epic && event != Event::Cancel),
+                label == "Park" || (place.1 == Place::Epic && event != Event::Cancel),
             )
         };
         button
@@ -444,12 +461,62 @@ impl Shell {
                 b.focusable()
                     .tab_stop(true)
                     .flex_none()
-                    .when(matches!(label, "Approve" | "Close as stale"), |b| {
-                        b.border_color(rgb(t.muted))
-                            .map(crate::hit!(format!("{label} {id}")))
-                    })
-                    .when(label == "Approve", |b| b.text_color(rgb(t.accent)))
                     .focus_visible(|s| s.border_color(rgb(t.accent)))
+            })
+            .map(crate::hit!(format!("{id} {label}")))
+            .map(crate::hit!(format!("backlog {label} {id}")))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                cx.stop_propagation();
+                s.park_event(key.clone(), &target, event, cx);
+            }))
+    }
+    fn backlog_button(
+        place: (&std::path::Path, Place),
+        id: &str,
+        label: &'static str,
+        event: Event,
+        tier: ActionTier,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let target = id.to_owned();
+        let key = (place.0.to_owned(), place.1);
+        let button_id = SharedString::from(format!("{id}-{label}"));
+        let button = match tier {
+            ActionTier::Primary => {
+                crate::kit::primary(t, button_id, label.into(), crate::kit::State::Rest)
+            }
+            ActionTier::Secondary => {
+                crate::kit::secondary(t, button_id, label.into(), crate::kit::State::Rest)
+            }
+            ActionTier::DestructiveSecondary => crate::kit::control(
+                t,
+                button_id,
+                label.into(),
+                crate::kit::Kind::Secondary,
+                t.colors[2],
+                crate::kit::State::Rest,
+            )
+            .border_color(rgb(t.colors[2]))
+            .text_color(rgb(t.colors[2])),
+            ActionTier::QuietLink => crate::kit::control(
+                t,
+                button_id,
+                label.into(),
+                crate::kit::Kind::Link,
+                t.colors[2],
+                crate::kit::State::Rest,
+            )
+            .h(px(26.))
+            .mt(px(2.))
+            .bg(gpui::transparent_black())
+            .border_color(gpui::transparent_black())
+            .text_color(rgb(t.muted)),
+        };
+        button
+            .w_full()
+            .when(matches!(label, "Approve" | "Close as stale"), |b| {
+                b.map(crate::hit!(format!("{label} {id}")))
             })
             .map(crate::hit!(format!("{id} {label}")))
             .map(crate::hit!(format!("backlog {label} {id}")))
@@ -819,7 +886,7 @@ impl Shell {
             .child(
                 div()
                     .flex()
-                    .items_center()
+                    .items_start()
                     .gap_4()
                     .child(detail)
                     .child(actions.flex_none()),
@@ -840,33 +907,48 @@ impl Shell {
         let id = &ticket.id;
         let inherit = repo.can_use_epic_approval(ticket);
         let problem = docket_core::work_approval::incomplete(ticket);
-        let button = |label, event| Self::row_button(key, id, label, event, false, t, cx);
-        let actions = div()
-            .flex()
-            .gap_2()
-            .items_center()
-            .when(inherit, Styled::flex_col);
+        let button = |label, event, tier| Self::backlog_button(key, id, label, event, tier, t, cx);
+        let actions = action_column();
         if self
             .parked_row(key)
             .is_some_and(|r| r.id == *id && r.state == State::Confirming)
         {
             actions
-                .child(button("Cancel", Event::Cancel))
-                .child(button("Confirm close", Event::Confirm))
+                .child(button("Cancel", Event::Cancel, ActionTier::Secondary))
+                .child(button(
+                    "Confirm close",
+                    Event::Confirm,
+                    ActionTier::DestructiveSecondary,
+                ))
         } else {
-            let approval = |label, event| {
+            let approval = |label, event, tier| {
                 if problem.is_some() {
                     Self::locked_button(&repo.root, id, label, event, t, cx).into_any_element()
                 } else {
-                    button(label, event).into_any_element()
+                    button(label, event, tier).into_any_element()
                 }
             };
             actions
                 .when(inherit, |a| {
-                    a.child(approval("Use epic approval", Event::BringBack))
+                    a.child(approval(
+                        "Use epic approval",
+                        Event::BringBack,
+                        ActionTier::Primary,
+                    ))
+                    .child(approval(
+                        "Approve",
+                        Event::MarkGo,
+                        ActionTier::Secondary,
+                    ))
                 })
-                .child(approval("Approve", Event::MarkGo))
-                .child(button("Close as stale", Event::Close))
+                .when(!inherit, |a| {
+                    a.child(approval("Approve", Event::MarkGo, ActionTier::Primary))
+                })
+                .child(button(
+                    "Close as stale",
+                    Event::Close,
+                    ActionTier::QuietLink,
+                ))
         }
     }
 }

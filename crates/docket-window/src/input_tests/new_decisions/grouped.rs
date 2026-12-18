@@ -394,7 +394,13 @@ fn grouped_measures() {
             assert!(bottom <= row.top() && row.top() <= meta.top() && meta.bottom() <= title.top());
             assert!(title.bottom() <= row.bottom() && title.size.height > px(40.));
             assert!(title.right() + px(16.) <= a.left() && meta.right() + px(16.) <= a.left());
-            assert!(a.right() < b.left() && a.top() == b.top() && b.right() < px(width));
+            assert!(
+                a.left() == b.left()
+                    && a.right() == b.right()
+                    && a.bottom() < b.top()
+                    && b.right() < px(width)
+                    && b.bottom() <= row.bottom()
+            );
             s.app.update(|cx| {
                 let texts = &cx.global::<crate::input_tests::TextTargets>().0;
                 for (value, cell) in [(stress_title(id), title), (id.clone(), meta)] {
