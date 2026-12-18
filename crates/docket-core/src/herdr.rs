@@ -202,7 +202,9 @@ fn self_build_coordinator(
     let Ok(record) = crate::doc::read_loop_in(main, id) else {
         return None;
     };
-    let coordinator = record.self_build_coordinator()?;
+    let coordinator = record
+        .self_build_coordinator()
+        .or_else(|| record.takeover_coordinator())?;
     terminals
         .get(coordinator)
         .is_some_and(Terminal::live)
@@ -347,6 +349,18 @@ impl Snapshot {
                 self.finished_usage_limits.insert(id, (addr, limit));
             }
         }
+    }
+
+    /// True when `address` is a live terminal labelled as a coordinator.
+    #[must_use]
+    pub fn is_live_coordinator(&self, address: &str) -> bool {
+        self.terminals.get(address).is_some_and(|terminal| {
+            terminal.live()
+                && terminal
+                    .labels
+                    .as_ref()
+                    .is_some_and(|l| l.role.as_deref() == Some("coordinator"))
+        })
     }
 
     /// Display name of a live terminal, never a routing address.

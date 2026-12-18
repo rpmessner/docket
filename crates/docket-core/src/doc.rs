@@ -1,6 +1,6 @@
 mod loop_record;
 pub(crate) use loop_record::read_loop_in;
-pub use loop_record::{LoopRecord, read_loop};
+pub use loop_record::{LoopRecord, read_loop, take_over};
 
 use crate::{
     RepositoryError,
