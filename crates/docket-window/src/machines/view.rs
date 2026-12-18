@@ -191,6 +191,7 @@ impl Shell {
             s.pane(crate::desk::Event::Narrow);
         }
         self.picker.dismiss();
+        self.popup.dismiss();
         self.machines.menu = false;
         self.selection.clear();
         self.machines.selected = name;

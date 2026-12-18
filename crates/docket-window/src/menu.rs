@@ -147,20 +147,23 @@ pub(super) fn items(target: Target) -> Vec<Item> {
 }
 
 docket_fsm::machine! {
-    states { Closed, Open }
-    events { Show, Move, Activate, Dismiss }
+    states { Closed, OpenDisabled, Open }
+    events { Show, ShowDisabled, Move, Activate, Dismiss }
     effects { Replace, Highlight, Invoke }
-    refusals { NotOpen }
+    refusals { NotOpen, NoEnabledItem }
     transitions {
-        Closed | Open + Show => Open / [Replace];
+        Closed | OpenDisabled | Open + Show => Open / [Replace];
+        Closed | OpenDisabled | Open + ShowDisabled => OpenDisabled / [Replace];
         Open + Move => Open / [Highlight];
         Open + Activate => Closed / [Invoke];
-        Open + Dismiss => Closed;
+        OpenDisabled | Open + Dismiss => Closed;
     }
     refuse {
         Closed + Move => NotOpen;
         Closed + Activate => NotOpen;
         Closed + Dismiss => NotOpen;
+        OpenDisabled + Move => NoEnabledItem;
+        OpenDisabled + Activate => NoEnabledItem;
     }
 }
 
@@ -191,19 +194,13 @@ fn first_enabled(rows: &[Item]) -> Option<usize> {
     rows.iter().position(|r| r.enabled)
 }
 
-fn next_enabled(rows: &[Item], at: Option<usize>) -> Option<usize> {
-    let Some(i) = at else {
-        return first_enabled(rows);
-    };
+fn next_enabled(rows: &[Item], i: usize) -> Option<usize> {
     (i.saturating_add(1)..rows.len())
         .chain(0..=i)
         .find(|&idx| rows.get(idx).is_some_and(|r| r.enabled))
 }
 
-fn prev_enabled(rows: &[Item], at: Option<usize>) -> Option<usize> {
-    let Some(i) = at else {
-        return rows.iter().rposition(|r| r.enabled);
-    };
+fn prev_enabled(rows: &[Item], i: usize) -> Option<usize> {
     (0..i)
         .rev()
         .chain((i..rows.len()).rev())
@@ -224,22 +221,22 @@ impl<K> Menu<K> {
     pub(super) fn handle(&mut self, input: Input<K>) -> Option<(K, Action)> {
         let (state, cursor) = match self {
             Self::Closed => (State::Closed, None),
-            Self::Open { rows, at, .. } => {
-                if matches!(input, Input::Activate)
-                    && at.and_then(|i| rows.get(i)).is_none_or(|r| !r.enabled)
-                {
-                    return None;
-                }
+            Self::Open {
+                rows, at: Some(i), ..
+            } => {
                 let cursor = match &input {
-                    Input::Next => next_enabled(rows, *at),
-                    Input::Previous => prev_enabled(rows, *at),
+                    Input::Next => next_enabled(rows, *i),
+                    Input::Previous => prev_enabled(rows, *i),
                     Input::Hover(index) if rows.get(*index).is_some_and(|r| r.enabled) => {
                         Some(*index)
                     }
-                    Input::Hover(_) | Input::Open(_, _) | Input::Activate | Input::Dismiss => *at,
+                    Input::Hover(_) | Input::Open(_, _) | Input::Activate | Input::Dismiss => {
+                        Some(*i)
+                    }
                 };
                 (State::Open, cursor)
             }
+            Self::Open { at: None, .. } => (State::OpenDisabled, None),
         };
         let mut replacement = Self::Closed;
         let event = match input {
@@ -249,8 +246,13 @@ impl<K> Menu<K> {
                     Event::Dismiss
                 } else {
                     let at = first_enabled(&rows);
+                    let event = if at.is_some() {
+                        Event::Show
+                    } else {
+                        Event::ShowDisabled
+                    };
                     replacement = Self::Open { key, rows, at };
-                    Event::Show
+                    event
                 }
             }
             Input::Next | Input::Previous | Input::Hover(_) => Event::Move,
@@ -507,6 +509,14 @@ mod tests {
                 );
             }
         }
+        assert_eq!(
+            step(State::OpenDisabled, Event::Activate),
+            Err(Refused::NoEnabledItem)
+        );
+        assert_eq!(
+            step(State::OpenDisabled, Event::Move),
+            Err(Refused::NoEnabledItem)
+        );
     }
 
     #[test]

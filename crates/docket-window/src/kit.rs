@@ -400,6 +400,63 @@ pub(crate) fn menu_panel(t: Theme) -> Div {
         .text_size(px(12.8))
 }
 
+fn menu_row_view(
+    t: Theme,
+    icon: Icon,
+    label: String,
+    selected: bool,
+    disabled: bool,
+    shortcut: Option<&str>,
+) -> Div {
+    let icon_color = if selected && !disabled {
+        t.accent
+    } else {
+        t.muted
+    };
+    let hint_color = if selected && !disabled {
+        t.foreground
+    } else {
+        t.muted
+    };
+    div()
+        .map(crate::hit!(format!("menu {label}")))
+        .flex()
+        .items_center()
+        .h(px(32.))
+        .px(px(8.))
+        .gap(px(9.))
+        .rounded(px(5.))
+        .when(disabled, |d| {
+            d.cursor_default()
+                .opacity(0.45)
+                .text_color(rgb(t.foreground))
+        })
+        .when(!disabled, |d| {
+            d.cursor_pointer().when(selected, |d| {
+                d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))
+            })
+        })
+        .child(icon.draw(16., icon_color))
+        .child(
+            div()
+                .map(crate::hit!(format!("menu label {label}")))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(label),
+        )
+        .when_some(shortcut, |d, hint| {
+            d.child(
+                div()
+                    .map(crate::hit!(format!("menu hint {hint}")))
+                    .flex_none()
+                    .text_size(px(11.))
+                    .text_color(rgb(hint_color))
+                    .child(hint.to_owned()),
+            )
+        })
+}
+
 // The invoking control retains focus. Pointer and keyboard share one highlight.
 pub(crate) fn menu_row(
     t: Theme,
@@ -408,37 +465,7 @@ pub(crate) fn menu_row(
     selected: bool,
     shortcut: Option<&str>,
 ) -> Div {
-    div()
-        .map(crate::hit!(format!("menu {label}")))
-        .flex()
-        .items_center()
-        .h(px(32.))
-        .px(px(8.))
-        .gap(px(9.))
-        .rounded(px(5.))
-        .cursor_pointer()
-        .when(selected, |d| {
-            d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))
-        })
-        .child(icon.draw(16., if selected { t.accent } else { t.muted }))
-        .child(
-            div()
-                .map(crate::hit!(format!("menu label {label}")))
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(label),
-        )
-        .when_some(shortcut, |d, hint| {
-            d.child(
-                div()
-                    .map(crate::hit!(format!("menu hint {hint}")))
-                    .flex_none()
-                    .text_size(px(11.))
-                    .text_color(rgb(if selected { t.foreground } else { t.muted }))
-                    .child(hint.to_owned()),
-            )
-        })
+    menu_row_view(t, icon, label, selected, false, shortcut)
 }
 
 pub(crate) fn menu_row_disabled(
@@ -447,36 +474,7 @@ pub(crate) fn menu_row_disabled(
     label: String,
     shortcut: Option<&str>,
 ) -> Div {
-    div()
-        .map(crate::hit!(format!("menu {label}")))
-        .flex()
-        .items_center()
-        .h(px(32.))
-        .px(px(8.))
-        .gap(px(9.))
-        .rounded(px(5.))
-        .cursor_default()
-        .opacity(0.45)
-        .text_color(rgb(t.foreground))
-        .child(icon.draw(16., t.muted))
-        .child(
-            div()
-                .map(crate::hit!(format!("menu label {label}")))
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(label),
-        )
-        .when_some(shortcut, |d, hint| {
-            d.child(
-                div()
-                    .map(crate::hit!(format!("menu hint {hint}")))
-                    .flex_none()
-                    .text_size(px(11.))
-                    .text_color(rgb(t.muted))
-                    .child(hint.to_owned()),
-            )
-        })
+    menu_row_view(t, icon, label, false, true, shortcut)
 }
 
 fn menu(button: Button, t: Theme, state: State) -> Button {

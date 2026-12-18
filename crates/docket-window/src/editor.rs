@@ -54,6 +54,15 @@ pub(crate) fn spot_bounds(
         .map(|(b, _)| *b)
 }
 
+#[cfg(test)]
+pub(crate) fn first_spot(window: &Window, cx: &App) -> Option<Entity<Editor>> {
+    cx.try_global::<EditorSpots>()?
+        .0
+        .get(&window.window_handle().window_id())?
+        .first()
+        .map(|(_, e)| e.clone())
+}
+
 pub(crate) fn focused_spot(window: &Window, cx: &App) -> Option<(Bounds<Pixels>, Entity<Editor>)> {
     cx.try_global::<EditorSpots>()?
         .0

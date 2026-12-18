@@ -381,6 +381,7 @@ impl Shell {
         visible
             && !self.picker.open()
             && self.viewer.is_none()
+            && self.machines.viewing_design().is_none()
             && self
                 .binding(&key.subject, cx)
                 .is_some_and(|(live, target)| live == *key && items(target) == *rows)
@@ -490,7 +491,11 @@ impl Shell {
         if self.popup.open() && self.popup.inside(e.position) {
             return true;
         }
-        if self.picker.open() || self.viewer.is_some() || self.divider.dragging() {
+        if self.picker.open()
+            || self.viewer.is_some()
+            || self.machines.viewing_design().is_some()
+            || self.divider.dragging()
+        {
             return false;
         }
         let remote = self.machines.selected.is_some();
@@ -560,6 +565,7 @@ impl Shell {
             cx.notify();
         } else if (key == "menu" || (key == "f10" && e.keystroke.modifiers.shift))
             && self.viewer.is_none()
+            && self.machines.viewing_design().is_none()
             && !self.divider.dragging()
         {
             if let Some((bounds, editor)) = crate::editor::focused_spot(w, cx) {
@@ -662,44 +668,33 @@ impl Shell {
             ) {
                 list = list.child(div().mx(px(7.)).my(px(4.)).h(px(1.)).bg(rgb(t.border)));
             }
-            if !item.enabled {
-                let shortcut = action.shortcut(false, cx);
-                let row = crate::kit::menu_row_disabled(
-                    t,
-                    action.icon(),
-                    label.clone(),
-                    shortcut.as_deref(),
-                )
-                .id(("menu-action", i))
-                .when(label.len() > 22, |d| {
-                    d.tooltip(move |_, cx| {
-                        cx.new(|_| crate::connection::Tip(label.clone(), t)).into()
-                    })
-                });
-                list = list.child(row);
-                continue;
-            }
-            let selected = self.popup.menu.highlight() == Some(action);
+            let selected = item.enabled && self.popup.menu.highlight() == Some(action);
             let shortcut = action.shortcut(selected, cx);
-            let row = action
-                .row(t, label.clone(), selected, shortcut.as_deref())
+            let base = if item.enabled {
+                action.row(t, label.clone(), selected, shortcut.as_deref())
+            } else {
+                crate::kit::menu_row_disabled(t, action.icon(), label.clone(), shortcut.as_deref())
+            };
+            let row = base
                 .id(("menu-action", i))
                 .when(label.len() > 22, |d| {
                     d.tooltip(move |_, cx| {
                         cx.new(|_| crate::connection::Tip(label.clone(), t)).into()
                     })
                 })
-                .on_mouse_move(cx.listener(move |s, _, _, cx| {
-                    if !matches!(s.popup.menu, Menu::Open { at: Some(at), .. } if at == i) {
+                .when(item.enabled, |d| {
+                    d.on_mouse_move(cx.listener(move |s, _, _, cx| {
+                        if !matches!(s.popup.menu, Menu::Open { at: Some(at), .. } if at == i) {
+                            s.popup.change(Input::Hover(i));
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        cx.stop_propagation();
                         s.popup.change(Input::Hover(i));
-                        cx.notify();
-                    }
-                }))
-                .on_click(cx.listener(move |s, _, w, cx| {
-                    cx.stop_propagation();
-                    s.popup.change(Input::Hover(i));
-                    s.invoke_menu(w, cx);
-                }));
+                        s.invoke_menu(w, cx);
+                    }))
+                });
             list = list.child(row);
         }
         let panel = self.menu_panel(key, t, cx).child(list);

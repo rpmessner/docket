@@ -268,7 +268,7 @@ fn editor_menu_opens_on_search_and_machine_editors() {
         paste_via_menu(&mut s, &editor, "snapshots");
     }
 
-    // 6. Machine add form editors (name & address)
+    // 6. Machine add form editors (name & address), plus Escape only closes menu
     {
         let mut s = Session::sized(1198., 720.);
         s.shell.update(&mut s.app, |shell, _| {
@@ -282,8 +282,108 @@ fn editor_menu_opens_on_search_and_machine_editors() {
         let addr_ed = s
             .shell
             .update(&mut s.app, |shell, _| shell.add_editor(true));
+        let pos = editor_center(&mut s, &name_ed);
+        s.right_at(pos);
+        assert!(s.visible("menu Paste"));
+        s.list_key("escape");
+        assert!(!s.visible("menu Paste"));
+        assert!(s.visible("Cancel"));
         paste_via_menu(&mut s, &name_ed, "studio");
         paste_via_menu(&mut s, &addr_ed, "studio.local");
+    }
+}
+
+#[test]
+fn editor_menu_click_outside_keyboard_unfocused_and_remote_machine() {
+    // Click outside dismisses without pasting; keyboard Enter/Shift+F10 and unfocused paste work.
+    {
+        let mut s = Session::sized(1198., 720.);
+        let (_, id) = s.ask(None);
+        s.draw();
+        let editor = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
+        s.app.update(|cx| docket_platform::copy_text(cx, "hello"));
+
+        // Right-click while unfocused, then click outside: dismisses without pasting.
+        let pos = editor_center(&mut s, &editor);
+        s.right_at(pos);
+        assert!(s.visible("menu Paste"));
+        let outside = s.bounds("ask text").center();
+        s.dispatch(PlatformInput::MouseDown(MouseDownEvent {
+            position: outside,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }));
+        s.dispatch(PlatformInput::MouseUp(MouseUpEvent {
+            position: outside,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }));
+        s.draw();
+        assert!(!s.visible("menu Paste"));
+        assert_eq!(s.app.update(|cx| editor.read(cx).text.clone()), "");
+
+        // Right-click while unfocused and choose Paste: pastes and focuses the editor.
+        s.right_at(pos);
+        s.hit("menu Paste");
+        s.app
+            .update_window(s.handle.into(), |_, w, cx| {
+                assert!(editor.read(cx).focus.is_focused(w));
+                assert_eq!(editor.read(cx).text, "hello");
+            })
+            .unwrap();
+
+        // Shift+F10 opens the menu on the focused editor, and Enter activates highlighted Paste.
+        s.app.update(|cx| docket_platform::copy_text(cx, " world"));
+        s.list_key("shift-f10");
+        assert!(s.visible("menu Paste"));
+        s.list_key("enter");
+        assert!(!s.visible("menu Paste"));
+        assert_eq!(
+            s.app.update(|cx| editor.read(cx).text.clone()),
+            "hello world"
+        );
+    }
+
+    // Remote machine screen: editor menu works, non-editor right-click stays quiet, switch dismisses.
+    {
+        let mut s = Session::sized(1198., 920.);
+        let (store, id) = s.ask(None);
+        let mut q = store.show(&id).unwrap();
+        q.ask = "Restore the last project?".into();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.selected = Some("work_mac".into());
+            shell.machines.fixture("connected", vec![q]);
+        });
+        s.draw();
+        let editor = s
+            .app
+            .update_window(s.handle.into(), |_, w, cx| {
+                crate::editor::first_spot(w, cx).expect("remote answer editor")
+            })
+            .expect("window");
+
+        // Right-click outside any editor on a remote screen does not open local menus.
+        let outside = s.bounds("machine strip").center();
+        s.right_at(outside);
+        assert!(!s.visible("menu Paste"));
+        assert!(!s.visible("menu Copy"));
+
+        // Right-click inside the remote answer editor opens Full edit and pastes.
+        paste_via_menu(&mut s, &editor, "remote paste");
+
+        // Open the menu again, then click outside on Local: first click dismisses the menu
+        // without switching; second click switches back to Local cleanly.
+        let pos = editor_center(&mut s, &editor);
+        s.right_at(pos);
+        assert!(s.visible("menu Paste"));
+        s.hit("Local machine");
+        assert!(!s.visible("menu Paste"));
+        s.hit("Local machine");
+        assert!(!s.visible("machine strip"));
     }
 }
 
