@@ -179,9 +179,6 @@ impl Theme {
     }
 
     pub(crate) fn waiting_count_zero(self, label: &str) -> Div {
-        div()
-            .text_xs()
-            .text_color(rgb(self.muted))
-            .child(label.to_owned())
+        div().text_color(rgb(self.muted)).child(label.to_owned())
     }
 }
