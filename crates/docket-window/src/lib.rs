@@ -446,36 +446,38 @@ impl Shell {
         })
     }
     fn set_builds(&mut self, snapshot: io::Result<docket_core::herdr::Snapshot>) -> bool {
-        let terminals = match &snapshot {
-            Ok(observed) => observed.ticket_terminals(),
-            Err(_) => std::collections::BTreeMap::new(),
+        let chat_changed = self.chats.observe(snapshot.iter().next());
+        let (terminals, live, labels) = match snapshot {
+            Ok(observed) => (
+                observed.ticket_terminals(),
+                Some(observed.building_ids()),
+                Some(observed.builds),
+            ),
+            Err(_) => (std::collections::BTreeMap::new(), None, None),
         };
-        let changed = self.chats.observe(snapshot.iter().next()) || self.terminals != terminals;
+        let builds_changed = self.live != live || self.builds != labels;
+        let changed = chat_changed || self.terminals != terminals || builds_changed;
         self.terminals = terminals;
-        match snapshot.map(|s| s.builds) {
-            Ok(labels) if self.builds.as_ref() != Some(&labels) => {
-                self.live = Some(docket_core::herdr::building_ids(&labels));
-                self.builds = Some(labels);
-            }
-            Err(_) if self.live.is_some() => {
-                self.live = None;
-                self.builds = None;
-            }
-            Ok(_) | Err(_) => return changed,
+        self.live = live;
+        self.builds = labels;
+        if builds_changed {
+            self.graph.invalidate();
         }
-        self.graph.invalidate();
-        true
+        changed
     }
     fn poll(cx: &Context<Self>) -> gpui::Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let started = Instant::now();
-                let (config, ids) = match this.update(cx, |shell, _| {
-                    shell
-                        .model
-                        .as_ref()
-                        .map(|m| (m.routing.clone(), m.initiative_ids.clone()))
+                let (config, ids, claimed) = match this.update(cx, |shell, _| {
+                    shell.model.as_ref().map(|m| {
+                        (
+                            m.routing.clone(),
+                            m.initiative_ids.clone(),
+                            m.claimed.clone(),
+                        )
+                    })
                 }) {
                     Ok(Some(config)) => config,
                     Ok(None) => continue,
@@ -483,7 +485,8 @@ impl Shell {
                 };
                 let (global, routes, initiatives, scopes, watched_contacts, builds) = cx
                     .background_spawn(async move {
-                        let snapshot = docket_core::herdr::window_snapshot();
+                        let mut snapshot = docket_core::herdr::window_snapshot();
+                        claimed.observe(&mut snapshot);
                         (
                             config.global(&snapshot),
                             config.links(&snapshot),
