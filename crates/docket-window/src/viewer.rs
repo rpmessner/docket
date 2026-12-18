@@ -79,7 +79,7 @@ impl Viewer {
         let index = images
             .iter()
             .position(|(name, _)| name == url)
-            .ok_or("Missing screenshot.")?;
+            .ok_or("Missing picture.")?;
         let (paths, pictures) = images.into_iter().unzip();
         let mut viewer = Self::start(
             Gallery::Screenshots {
@@ -220,7 +220,7 @@ impl Shell {
             ),
             Gallery::Screenshots { images, .. } => {
                 let Some(image) = images.get(index) else {
-                    return div().id("missing").child("Missing screenshot.");
+                    return div().id("missing").child("Missing picture.");
                 };
                 (img(Arc::clone(image)), Some(image.size(0)))
             }

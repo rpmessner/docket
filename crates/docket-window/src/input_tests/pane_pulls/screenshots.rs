@@ -69,7 +69,7 @@ fn paired_pull_changes() {
     );
     for width in [658_u16, 1198] {
         let mut s = chart_list(width, &body);
-        s.hit("View 3 screenshots");
+        s.hit("View 3 pictures");
         s.draw();
         assert_eq!(
             s.state().viewer.as_deref(),
@@ -111,7 +111,7 @@ fn paired_pull_changes() {
         assert_eq!(s.state().recorded_open.as_deref(), Some(third.as_str()));
         assert!(s.state().viewer.is_some());
         s.list_key("escape");
-        s.hit("View 3 screenshots");
+        s.hit("View 3 pictures");
         s.draw();
         assert!(s.visible("Before"));
         s.list_key("left");
@@ -130,7 +130,7 @@ fn paired_preference_survives_single_fallback() {
         s.shell.update(&mut s.app, |shell, _| {
             shell.screenshot_mode = mode::State::Paired;
         });
-        s.hit("View 2 screenshots");
+        s.hit("View 2 pictures");
         s.draw();
         assert_eq!(
             s.state().viewer.as_deref(),
@@ -138,7 +138,7 @@ fn paired_preference_survives_single_fallback() {
             "{width}: open chart"
         );
         capture(&mut s, width.into(), "pull-fallback");
-        assert!(s.visible("No complete Before / After rows. Showing single screenshots."));
+        assert!(s.visible("No complete Before / After rows. Showing single pictures."));
         s.hit("Paired");
         s.list_key("right");
         assert_eq!(s.state().viewer.as_deref(), Some(SECOND));
@@ -157,7 +157,7 @@ fn resting_screenshots() {
         let s = &mut list(width, &body);
         capture(s, width.into(), "resting");
         let mut plain = list(width, "![skip](https://example.org/picture.png)");
-        assert!(!plain.visible("View 1 screenshot"));
+        assert!(!plain.visible("View 1 picture"));
         assert_eq!(
             s.bounds("pull row").size.height,
             plain.bounds("pull row").size.height
@@ -171,7 +171,7 @@ fn resting_screenshots() {
         let (store, _) = s.ask(None);
         let requests = s.dir.path().join("requests");
         assert!(!requests.exists());
-        let label = "View 2 screenshots";
+        let label = "View 2 pictures";
         let button = s.bounds(label);
         assert!(button.size.height >= px(24.));
         s.hit(label);
@@ -200,11 +200,11 @@ fn resting_screenshots() {
 fn resting_screenshots_skip_unavailable_image() {
     let missing = FIRST.replace("123", "404");
     let mut s = list(658, &format!("![missing]({missing})\n\n![after]({SECOND})"));
-    s.hit("View 2 screenshots");
+    s.hit("View 2 pictures");
     s.draw();
     assert_eq!(s.state().viewer.as_deref(), Some(SECOND));
     s.list_key("escape");
-    assert!(s.visible("View 1 screenshot"));
+    assert!(s.visible("View 1 picture"));
 }
 
 #[test]
@@ -212,15 +212,15 @@ fn menu_screenshot_retry_uses_the_same_slideshow() {
     let mut s = list(1198, &format!("![one]({FIRST})"));
     let fixture = s.dir.path().join("fixture.png");
     fs::File::create(&fixture).expect("truncate fixture");
-    s.right("View 1 screenshot");
-    s.hit("menu View screenshots");
+    s.right("View 1 picture");
+    s.hit("menu View pictures");
     s.draw();
     assert!(s.state().viewer.is_none());
-    s.right("Retry screenshot");
+    s.right("Retry picture");
     image::RgbImage::new(100, 50)
         .save(fixture)
         .expect("restore");
-    s.hit("menu Retry screenshot");
+    s.hit("menu Retry picture");
     s.draw();
     assert_eq!(s.state().viewer.as_deref(), Some(FIRST));
     assert_eq!(s.state().decisions, "Pulls");
@@ -232,7 +232,7 @@ fn resting_screenshots_retry_without_opening_reader() {
     let fixture = s.dir.path().join("fixture.png");
     fs::File::create(&fixture).expect("truncate fixture");
     let row = s.bounds("pull row");
-    s.hit("View 1 screenshot");
+    s.hit("View 1 picture");
     s.draw();
     assert_eq!(s.state().decisions, "Pulls");
     assert!(s.state().viewer.is_none());
@@ -240,7 +240,7 @@ fn resting_screenshots_retry_without_opening_reader() {
     image::RgbImage::new(100, 50)
         .save(fixture)
         .expect("restore");
-    s.hit("Retry screenshot");
+    s.hit("Retry picture");
     s.draw();
     assert_eq!(s.state().viewer.as_deref(), Some(FIRST));
     assert_eq!(s.state().decisions, "Pulls");

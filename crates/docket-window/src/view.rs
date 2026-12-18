@@ -70,60 +70,12 @@ impl Theme {
         label: String,
         active: bool,
     ) -> gpui::Stateful<Div> {
-        self.button_frame(id, active)
-            .map(crate::hit!(label.clone()))
-            .child(label)
-    }
-    pub(crate) fn button_frame(
-        self,
-        id: impl Into<gpui::ElementId>,
-        active: bool,
-    ) -> gpui::Stateful<Div> {
-        div()
-            .id(id)
-            .rounded(px(8.))
-            .h(px(32.))
-            .px(px(14.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(12.5))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .cursor_pointer()
-            .whitespace_nowrap()
-            .bg(rgb(if active {
-                self.accent
-            } else {
-                self.wash(self.foreground, 6)
-            }))
-            .border_1()
-            .border_color(rgb(if active { self.accent } else { self.border }))
-            .text_color(rgb(if active {
-                self.on(self.accent)
-            } else {
-                self.foreground
-            }))
-            .hover(|s| {
-                if active {
-                    // Keep the selection visible until the pointer moves away.
-                    s.underline().shadow(vec![
-                        gpui::BoxShadow::new(px(0.), px(0.), rgb(self.background).into())
-                            .spread_radius(px(2.))
-                            .inset(),
-                    ])
-                } else {
-                    s.bg(rgb(self.foreground)).text_color(rgb(self.background))
-                }
-            })
-            .active(|s| {
-                s.bg(rgb(self.background))
-                    .text_color(rgb(self.foreground))
-                    .shadow(vec![
-                        gpui::BoxShadow::new(px(0.), px(0.), rgb(self.accent).into())
-                            .spread_radius(px(2.))
-                            .inset(),
-                    ])
-            })
+        let btn = if active {
+            crate::kit::primary(self, id, label, crate::kit::State::Rest)
+        } else {
+            crate::kit::secondary(self, id, label, crate::kit::State::Rest)
+        };
+        btn.tab_stop(false)
     }
 }
 
@@ -152,7 +104,7 @@ impl Shell {
                 div()
                     .text_sm()
                     .text_color(rgb(t.muted))
-                    .child(count.to_string()),
+                    .child(Theme::count_bracket(count)),
             )
     }
     fn body(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {

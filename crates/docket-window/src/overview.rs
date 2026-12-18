@@ -87,7 +87,7 @@ fn group_title(name: &str, items: &[&impl Item]) -> String {
     {
         name.to_owned()
     } else {
-        format!("{name} · {}", items.len())
+        format!("{name} {}", Theme::count_bracket(items.len()))
     }
 }
 

@@ -13,26 +13,23 @@ pub(super) use jump::Jump;
 fn counts(t: Theme, d: &Diagram, compact: bool) -> Div {
     let [building, ready, blocked] = t.colors;
     let mut chips = div().flex().flex_none().items_center().gap_2().text_xs();
-    for (state, label, icon, color) in [
-        (Status::Building, "Building", Icon::Working, building),
-        (Status::Ready, "Ready", Icon::Check, ready),
-        (Status::Blocked, "Blocked", Icon::Conflict, blocked),
+    for (state, label, color) in [
+        (Status::Blocked, "Blocked", blocked),
+        (Status::Ready, "Ready", ready),
+        (Status::Building, "Building", building),
     ] {
         let count = d.cards.iter().filter(|c| c.state == state).count();
-        let text = format!("{count} {label}");
+        let bracket = Theme::count_bracket(count);
+        let text = format!("{label} {bracket}");
         let chip = t
             .pill(color)
             .text_xs()
             .px_1()
+            .gap(px(4.))
             .id(label)
-            .aria_label(text.clone());
-        let chip = if compact {
-            chip.gap(px(3.))
-                .child(icon.draw(13., color))
-                .child(count.to_string())
-        } else {
-            chip.child(text.clone())
-        };
+            .aria_label(text.clone())
+            .child(t.state_mark_sized(state, 11.))
+            .child(if compact { bracket } else { text.clone() });
         chips = chips.child(chip.tooltip(move |_, cx| cx.new(|_| Tip(text.clone(), t)).into()));
     }
     chips

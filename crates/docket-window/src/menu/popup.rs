@@ -159,7 +159,7 @@ impl Binding {
                 if let Content::Retry(label) = &self.content {
                     return label.clone();
                 }
-                "View screenshots".into()
+                "View pictures".into()
             }
             Action::SendBack => "Send back for a fix".into(),
             Action::SendAgain => "Send again".into(),

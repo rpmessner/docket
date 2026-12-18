@@ -56,16 +56,16 @@ fn grouped_recorded_stacked_and_unrecorded_pulls() {
     assert!(s.visible("Pull alpha #14"));
     assert!(s.visible("Pull alpha #9"));
     assert!(s.visible("Waiting for the one below it."));
-    assert!(s.visible("Managed on GitHub · 1"));
+    assert!(s.visible("Managed on GitHub (1)"));
     assert!(s.visible("Not from Docket. Managed on GitHub."));
     assert!(s.visible("Approve"));
     assert!(!s.visible("Record in Docket"));
-    assert!(!s.visible("Other target branches · 1"));
+    assert!(!s.visible("Other target branches (1)"));
 
     // Stacked child #15 sits above its parent #14; Managed on GitHub rule and #9 sit below #14.
     assert!(s.bounds("Pull alpha #15").origin.y < s.bounds("Pull alpha #14").origin.y);
-    assert!(s.bounds("Pull alpha #14").origin.y < s.bounds("Managed on GitHub · 1").origin.y);
-    assert!(s.bounds("Managed on GitHub · 1").origin.y < s.bounds("Pull alpha #9").origin.y);
+    assert!(s.bounds("Pull alpha #14").origin.y < s.bounds("Managed on GitHub (1)").origin.y);
+    assert!(s.bounds("Managed on GitHub (1)").origin.y < s.bounds("Pull alpha #9").origin.y);
 
     // Direct approval attempts for unrecorded (#9, index 0) and stacked (#15, index 2) are refused.
     s.shell.update(&mut s.app, |shell, cx| {
@@ -121,11 +121,11 @@ fn all_projects_combined_groups_unrecorded_and_stacks() {
     assert!(s.visible("Pull alpha #14"));
     assert!(s.visible("Pull alpha #9"));
     assert!(s.visible("Waiting for the one below it."));
-    assert!(s.visible("Managed on GitHub · 1"));
+    assert!(s.visible("Managed on GitHub (1)"));
     assert!(s.visible("Not from Docket. Managed on GitHub."));
     assert!(s.bounds("Pull alpha #15").origin.y < s.bounds("Pull alpha #14").origin.y);
-    assert!(s.bounds("Pull alpha #14").origin.y < s.bounds("Managed on GitHub · 1").origin.y);
-    assert!(s.bounds("Managed on GitHub · 1").origin.y < s.bounds("Pull alpha #9").origin.y);
+    assert!(s.bounds("Pull alpha #14").origin.y < s.bounds("Managed on GitHub (1)").origin.y);
+    assert!(s.bounds("Managed on GitHub (1)").origin.y < s.bounds("Pull alpha #9").origin.y);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn unlinked_repo_ignores_recorded_pulls() {
             .update(&mut s.app, |shell, _| shell.pull_count(shell.repo)),
         Some(2)
     );
-    assert!(!s.visible("Managed on GitHub · 1"));
+    assert!(!s.visible("Managed on GitHub (1)"));
     assert!(!s.visible("Not from Docket. Managed on GitHub."));
     assert!(!s.visible("Waiting for the one below it."));
     assert!(s.visible("Approve"));
@@ -199,7 +199,7 @@ fn recording_an_unrecorded_pull_commits_and_makes_it_approvable() {
         Some(1)
     );
     assert!(s.visible("Waiting for the one below it."));
-    assert!(s.visible("Managed on GitHub · 1"));
+    assert!(s.visible("Managed on GitHub (1)"));
 
     // Open #9 and click Record in Docket.
     s.hit("Pull alpha #9");
@@ -226,7 +226,7 @@ fn recording_an_unrecorded_pull_commits_and_makes_it_approvable() {
     // Closing #9 shows 2 waiting (#9 and #14) and no Managed on GitHub section.
     s.hit("Close");
     s.draw();
-    assert!(!s.visible("Managed on GitHub · 1"));
+    assert!(!s.visible("Managed on GitHub (1)"));
     assert_eq!(
         s.shell
             .update(&mut s.app, |shell, _| shell.pull_count(shell.repo)),
@@ -251,7 +251,7 @@ fn target_build_branch_without_open_parent_still_shows_stacked() {
     assert!(s.visible("Pull alpha #15"));
     assert!(s.visible("Waiting for the one below it."));
     assert!(!s.visible("You merge and deploy this one yourself."));
-    assert!(!s.visible("Other target branches · 1"));
+    assert!(!s.visible("Other target branches (1)"));
     assert_eq!(
         s.shell
             .update(&mut s.app, |shell, _| shell.pull_count(shell.repo)),

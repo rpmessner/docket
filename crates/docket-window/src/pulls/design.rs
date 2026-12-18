@@ -189,7 +189,7 @@ fn load(
             images::read_local_picture(root, url).map(drop)
         }
         docket_core::evidence::Source::PrAssets => {
-            let dir = dir.ok_or(images::Failure::Setup("No screenshot cache"))?;
+            let dir = dir.ok_or(images::Failure::Setup("No picture cache"))?;
             images::read_picture(dir, url, path, &[]).map(drop)
         }
     }
@@ -208,7 +208,7 @@ fn validate(
         let result = if urls.contains(&capture.url) {
             load(&capture.url, review.source, Some(root), dir, path)
         } else {
-            Err(images::Failure::Replace("Outside viewer", "Outside the screenshot viewer. The coordinator must move it into the first 16 pictures.".into()))
+            Err(images::Failure::Replace("Outside viewer", "Outside the picture viewer. The coordinator must move it into the first 16 pictures.".into()))
         };
         let picture = Picture::check(capture, result);
         if picture.state != State::Passed {

@@ -164,13 +164,13 @@ fn check_reveal(
         assert!(!s.visible(&reveal));
     }
     let epic_start = meta
-        .position_for_index(format!("{CHILD}  ·  ").len())
+        .position_for_index(format!("{CHILD} · ").len())
         .unwrap()
         .x;
     hover(
         s,
         gpui::point(
-            meta.position_for_index(format!("{CHILD}  ·  K").len())
+            meta.position_for_index(format!("{CHILD} · K").len())
                 .unwrap()
                 .x,
             meta.bounds().center().y,
@@ -288,7 +288,7 @@ fn list_row_drag_selection() {
             .update(&mut s.app, |shell, _| shell.selected.clone()),
         None
     );
-    s.check_selectable(&format!("{CHILD}  ·  {EPIC}"), CHILD);
+    s.check_selectable(&format!("{CHILD} · {EPIC}"), CHILD);
     assert_eq!(
         s.shell
             .update(&mut s.app, |shell, _| shell.selected.clone()),

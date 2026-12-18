@@ -115,10 +115,10 @@ fn face(t: Theme, kind: Kind, hue: u32, state: State) -> Div {
     let compact = matches!(kind, Kind::Status | Kind::Sort);
     let primary = kind == Kind::Primary;
     let edge = match kind {
-        Kind::Secondary => t.muted,
+        Kind::Secondary | Kind::Menu => t.control_border(),
         Kind::Primary => hue,
         Kind::Check => t.needs_you,
-        Kind::Status | Kind::Sort | Kind::Tool | Kind::Link | Kind::Menu | Kind::Tab => t.surface,
+        Kind::Status | Kind::Sort | Kind::Tool | Kind::Link | Kind::Tab => t.surface,
     };
     let ink = if primary {
         t.on(hue)
@@ -233,6 +233,25 @@ pub(crate) fn primary(t: Theme, id: impl Into<ElementId>, label: String, state: 
 pub(crate) fn secondary(t: Theme, id: impl Into<ElementId>, label: String, state: State) -> Button {
     control(t, id, label, Kind::Secondary, t.accent, state)
 }
+pub(crate) fn status_receipt(t: Theme, label: String, color: u32, icon: Option<Icon>) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(5.))
+        .h(px(28.))
+        .px(px(10.))
+        .rounded_full()
+        .cursor_default()
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .bg(rgb(t.wash(color, 15)))
+        .text_color(rgb(color))
+        .when_some(icon, |d, glyph| d.child(glyph.draw(14., color)))
+        .child(label)
+}
 pub(crate) fn secondary_with_icon(
     t: Theme,
     id: impl Into<ElementId>,
@@ -324,17 +343,21 @@ pub(crate) fn status(
     last: bool,
 ) -> Button {
     let on = state == State::On;
+    let state_kind = match label {
+        "Blocked" => Some(docket_core::graph::State::Blocked),
+        "Ready" => Some(docket_core::graph::State::Ready),
+        "Building" => Some(docket_core::graph::State::Building),
+        "Done" => Some(docket_core::graph::State::Closed),
+        _ => None,
+    };
+    let mark = if let Some(kind) = state_kind {
+        t.state_mark_sized(kind, 11.).when(!on, |s| s.opacity(0.65))
+    } else {
+        Theme::spot(hue)
+    };
     let d = control(t, label, label.into(), Kind::Status, hue, state)
         .aria_toggled(if on { Toggled::True } else { Toggled::False })
-        .child(Theme::spot(hue).when(!on, |s| {
-            s.bg(if state == State::Disabled {
-                rgb(t.surface).into()
-            } else {
-                gpui::transparent_black()
-            })
-            .border_1()
-            .border_color(rgb(t.muted))
-        }))
+        .child(mark)
         .child(label);
     arrows(d, first, last)
 }
@@ -707,5 +730,63 @@ pub(crate) fn icon_button(
         state,
         icon,
         icon_size: 16.,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secondary_and_menu_controls_use_high_contrast_border() {
+        let t = Theme::default();
+        let mut sec = secondary(t, "sec", "Refresh".into(), State::Rest);
+        assert_eq!(
+            sec.style().border_color,
+            Some(rgb(t.control_border()).into())
+        );
+        let mut menu_btn = control(
+            t,
+            "menu",
+            "Approval".into(),
+            Kind::Menu,
+            t.accent,
+            State::Rest,
+        );
+        assert_eq!(
+            menu_btn.style().border_color,
+            Some(rgb(t.control_border()).into())
+        );
+    }
+
+    #[test]
+    fn status_receipt_is_rounded_non_interactive_pill() {
+        let t = Theme::default();
+        let mut pill = status_receipt(t, "Sent back".into(), t.colors[2], None);
+        assert_eq!(pill.style().mouse_cursor, Some(gpui::CursorStyle::Arrow));
+        assert_eq!(pill.style().border_color, None);
+        assert_eq!(
+            pill.style().background,
+            Some(gpui::Fill::Color(rgb(t.wash(t.colors[2], 15)).into()))
+        );
+        assert_eq!(pill.style().corner_radii.top_left, Some(px(9999.).into()));
+        assert!(pill.interactivity().element_id.is_none());
+        assert!(pill.a11y_role().is_none());
+    }
+
+    #[test]
+    fn waiting_count_tints_only_above_zero_and_brackets_plain_totals() {
+        let t = Theme::default();
+        assert_eq!(Theme::count_bracket(0), "(0)");
+        assert_eq!(Theme::count_bracket(7), "(7)");
+        let mut zero = t.waiting_count(0, "waiting");
+        assert_eq!(zero.style().background, None);
+        assert_eq!(zero.style().text.color, Some(rgb(t.muted).into()));
+        let mut waiting = t.waiting_count(2, "waiting");
+        assert_eq!(
+            waiting.style().background,
+            Some(gpui::Fill::Color(rgb(t.wash(t.needs_you, 15)).into()))
+        );
+        assert_eq!(waiting.style().text.color, Some(rgb(t.needs_you).into()));
     }
 }

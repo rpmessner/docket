@@ -106,7 +106,7 @@ fn dock_design_without_pairs() {
             .app
             .simulate_window_scale_factor_change(card.s.handle.into(), 1.);
         card.click("View 12 images");
-        let reason = "No complete Before / After rows. Showing single screenshots.";
+        let reason = "No complete Before / After rows. Showing single pictures.";
         let dock = card.s.bounds("viewer dock");
         for item in ["Toolbar", "Dock", "1 of 6", "Paired", reason, "Close"] {
             let b = card.s.bounds(item);
