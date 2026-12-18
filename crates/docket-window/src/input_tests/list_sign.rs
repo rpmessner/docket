@@ -133,14 +133,13 @@ fn list_sign_geometry() {
                 );
             }
             assert!(age.bounds().bottom() <= changed.bounds().top());
-            // Right-aligned dates sit near the row's right edge.
             assert!((age.bounds().right() - changed.bounds().right()).abs() <= px(2.));
             assert_eq!(title.bounds().left(), row.left() + px(8.));
             if id == CHILD {
                 assert!(title.text().ends_with('…'));
                 assert_eq!(state.text(), "Building");
                 assert_eq!(changed.text(), "Changed 12d ago");
-                check_reveal(&mut s, title, meta, priority_x, width);
+                check_reveal(&mut s, title, meta, priority_x);
             }
         }
         s.copy_number(PARENT);
@@ -152,7 +151,6 @@ fn check_reveal(
     title: &gpui::TextLayout,
     meta: &gpui::TextLayout,
     right_limit: gpui::Pixels,
-    _width: f32,
 ) {
     let reveal = format!("Number area {PARENT}");
     for position in [
