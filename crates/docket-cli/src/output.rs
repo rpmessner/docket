@@ -50,6 +50,29 @@ pub(crate) fn updater_schedule_table() -> io::Result<()> {
     json(&Policy { version: 1, steps })
 }
 
+/// Export only legal check-in reconciliation steps. Missing pairs are refusals.
+pub(crate) fn updater_checkin_table() -> io::Result<()> {
+    use docket_core::checkins::{TABLE, step};
+    #[derive(Serialize)]
+    struct Policy {
+        version: u8,
+        steps: std::collections::BTreeMap<String, (String, Vec<String>)>,
+    }
+    let mut steps = std::collections::BTreeMap::new();
+    for row in TABLE {
+        for &from in row.from {
+            if let Ok(next) = step(from, row.event) {
+                let effects: Vec<_> = next.effects.iter().map(|fx| format!("{fx:?}")).collect();
+                steps.insert(
+                    format!("{from:?}.{:?}", row.event),
+                    (format!("{:?}", next.to), effects),
+                );
+            }
+        }
+    }
+    json(&Policy { version: 1, steps })
+}
+
 pub(crate) fn updater_identity() -> io::Result<()> {
     #[derive(Serialize)]
     struct Identity {

@@ -229,6 +229,35 @@ pub struct InstallReceipt {
     pub source_sha: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MachineView {
+    pub alias: String,
+    pub status: EffectiveStatus,
+    pub stage: Stage,
+    pub generation: u64,
+    pub target_sha: String,
+    pub running_sha: String,
+    pub observed_at: String,
+    pub age: String,
+    pub window_open: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<ErrorCode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late_failure_note: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Snapshot {
+    pub version: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<InstallReceipt>,
+    pub machines: Vec<MachineView>,
+}
+
 fn valid_sha(sha: &str) -> bool {
     sha.len() == 40
         && sha != "0000000000000000000000000000000000000000"
@@ -673,6 +702,38 @@ impl Registry {
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
         write_private_json(dir, &path, &registry)?;
         Ok(result)
+    }
+
+    #[must_use]
+    pub fn snapshot_at(&self, now: Timestamp, desktop: Option<InstallReceipt>) -> Snapshot {
+        let machines = self
+            .machines
+            .values()
+            .map(|entry| MachineView {
+                alias: entry.alias.clone(),
+                status: entry.effective_status(now),
+                stage: entry.stage,
+                generation: entry.generation,
+                target_sha: entry.target_sha.clone(),
+                running_sha: entry.running_sha.clone(),
+                observed_at: entry.observed_at.clone(),
+                age: format_age(&entry.observed_at, now),
+                window_open: entry.window_open,
+                error_code: entry.error_code,
+                detail: entry.detail_message(now),
+                late_failure_note: entry.late_failure_note(now),
+            })
+            .collect();
+        Snapshot {
+            version: 1,
+            desktop,
+            machines,
+        }
+    }
+
+    #[must_use]
+    pub fn snapshot_now(&self, desktop: Option<InstallReceipt>) -> Snapshot {
+        self.snapshot_at(Timestamp::now(), desktop)
     }
 }
 

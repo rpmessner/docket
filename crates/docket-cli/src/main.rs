@@ -3,6 +3,7 @@ mod args;
 mod capacity;
 mod catalog;
 mod check;
+mod checkins;
 mod doc;
 mod graph;
 mod guard;
@@ -65,7 +66,10 @@ fn updater_command(input: &[String]) -> io::Result<bool> {
     match verb.as_str() {
         "table" => output::updater_table()?,
         "schedule-table" => output::updater_schedule_table()?,
+        "check-in-table" => output::updater_checkin_table()?,
         "identity" => output::updater_identity()?,
+        "check-in" => checkins::record()?,
+        "check-ins" => checkins::list()?,
         _ => return Ok(false),
     }
     Ok(true)
