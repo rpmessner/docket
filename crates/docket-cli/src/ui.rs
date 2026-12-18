@@ -219,8 +219,9 @@ fn selected_pid() -> io::Result<Option<u32>> {
         .transpose()
 }
 
-pub(super) fn running_sha() -> io::Result<Option<String>> {
-    Ok(answering_window(selected_pid()?)?.and_then(|state| state.source_sha))
+/// `None` when no window answers; `Some(None)` when a window answers without a build SHA.
+pub(super) fn running_sha() -> io::Result<Option<Option<String>>> {
+    Ok(answering_window(selected_pid()?)?.map(|state| state.source_sha))
 }
 
 fn answering_window(selected: Option<u32>) -> io::Result<Option<Box<docket_wire::WindowState>>> {

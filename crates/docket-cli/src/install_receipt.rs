@@ -54,7 +54,7 @@ fn publish(dir: &Path, path: &Path, sha: &str) -> io::Result<Receipt> {
         .write(true)
         .open(dir.join("install-receipt.lock"))?;
     lock.lock()?;
-    if super::ui::running_sha()?.as_deref() != Some(sha) {
+    if super::ui::running_sha()?.flatten().as_deref() != Some(sha) {
         return Err(io::Error::other(
             "running window did not confirm the installed revision",
         ));
