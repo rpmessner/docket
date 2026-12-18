@@ -96,9 +96,9 @@ fn columns(width: u32, board: bool) -> usize {
         return 1;
     }
     match width {
-        0..=499 => 1,
-        500..=749 => 2,
-        750..=999 => 3,
+        0..=599 => 1,
+        600..=899 => 2,
+        900..=1199 => 3,
         _ => 4,
     }
 }
@@ -539,16 +539,8 @@ impl Overview {
                 }
                 cx.notify();
             }))
-            .when(!board, |row| {
-                crate::number::reveal(
-                    row,
-                    d.id(),
-                    [&self.highlight, &self.hovered, &self.focused]
-                        .iter()
-                        .any(|id| id.as_deref() == Some(d.id())),
-                    t,
-                )
-            })
+            // Graph cards draw their own ID and copy control; the group reveals the copy icon.
+            .when(!board, |tile| tile.group("ticket-number"))
     }
 }
 

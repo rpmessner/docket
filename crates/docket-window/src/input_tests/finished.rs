@@ -213,3 +213,48 @@ fn finished_epic_close_and_undo() {
     assert_eq!(Repository::load(&root).unwrap().new_tickets().len(), 0);
     assert!(!root.join(".git/docket/go/test-1").exists());
 }
+
+fn inside(outer: gpui::Bounds<gpui::Pixels>, inner: gpui::Bounds<gpui::Pixels>) -> bool {
+    inner.left() >= outer.left()
+        && inner.right() <= outer.right()
+        && inner.top() >= outer.top()
+        && inner.bottom() <= outer.bottom()
+}
+
+// The Graph card is the bounds rule: confirmation and long Finished titles stay inside it.
+#[test]
+fn graph_card_text_stays_inside_card_in_narrow_panes() {
+    let single = crate::theme::Theme::SINGLE_TRIM as f32;
+    for pane in [536., 658., 767.] {
+        let mut s = open(pane + single, 2);
+        let root = s.dir.path().join("alpha");
+        Repository::write(&root, |repo| {
+            let mut epic = repo.get("test-1").unwrap().clone();
+            epic.title =
+                "Navigation and views: structure the window around what the owner is doing".into();
+            Ok(epic)
+        })
+        .unwrap();
+        reload(&mut s);
+        s.hit("Graph");
+        s.hit("Epic map");
+        s.draw();
+        let card = s.bounds("tile-test-1");
+        assert!(s.visible("tile title test-1"), "{pane}");
+        assert!(
+            inside(card, s.bounds("tile title test-1")),
+            "{pane} title {:?} card {card:?}",
+            s.bounds("tile title test-1")
+        );
+        s.hit("test-1 Close epic");
+        s.draw();
+        // The card grows while confirming, so measure it after the click.
+        let card = s.bounds("tile-test-1");
+        let text = s.bounds("close confirmation test-1");
+        assert!(inside(card, text), "{pane} text {text:?} card {card:?}");
+        for button in ["test-1 Confirm", "test-1 Cancel"] {
+            let b = s.bounds(button);
+            assert!(inside(card, b), "{pane} {button} {b:?} card {card:?}");
+        }
+    }
+}

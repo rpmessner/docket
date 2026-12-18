@@ -178,6 +178,7 @@ pub(super) fn board_copy(id: &str, theme: Theme) -> impl IntoElement + use<> {
 
 enum Presentation {
     Board,
+    Tile,
     Inline {
         selected: bool,
     },
@@ -195,6 +196,15 @@ pub(crate) fn list_overlay(line: Div, id: &str, parent: &docket_core::Ticket, th
         parent: parent.id.clone(),
         theme,
     })
+}
+
+// The copy icon for a Graph card; the caller draws the ID beside it.
+pub(crate) fn tile_copy(id: &str, theme: Theme) -> impl IntoElement + use<> {
+    Number {
+        id: id.to_owned(),
+        presentation: Presentation::Tile,
+        theme,
+    }
 }
 
 pub(crate) fn reveal(row: Stateful<Div>, id: &str, selected: bool, theme: Theme) -> Stateful<Div> {
@@ -225,6 +235,10 @@ impl Presentation {
                 .focusable()
                 .opacity(0.)
                 .group_hover("board-number", |d| d.opacity(1.)),
+            Self::Tile => d
+                .focusable()
+                .opacity(0.)
+                .group_hover("ticket-number", |d| d.opacity(1.)),
             Self::Inline { selected } => d.focusable().when(!selected, |d| {
                 d.opacity(0.)
                     .group_hover("ticket-number", |d| d.opacity(1.))
@@ -266,7 +280,9 @@ impl RenderOnce for Number {
         let key = copy.clone();
         let compact = matches!(
             self.presentation,
-            Presentation::Board | Presentation::ListOverlay { compact: true, .. }
+            Presentation::Board
+                | Presentation::Tile
+                | Presentation::ListOverlay { compact: true, .. }
         );
         div()
             .id(SharedString::from(format!("copy-number-{id}")))
@@ -284,20 +300,23 @@ impl RenderOnce for Number {
             .tab_stop(true)
             .tab_index(1)
             .focus(|d| d.opacity(1.).text_color(rgb(t.accent)))
-            .when(!matches!(self.presentation, Presentation::Board), |row| {
-                row.child(
-                    div()
-                        .map(|d| {
-                            if matches!(self.presentation, Presentation::ListOverlay { .. }) {
-                                d.flex_none().whitespace_nowrap()
-                            } else {
-                                d.min_w_0().truncate()
-                            }
-                        })
-                        .map(crate::hit!(format!("Parent ID {id}")))
-                        .child(id),
-                )
-            })
+            .when(
+                !matches!(self.presentation, Presentation::Board | Presentation::Tile),
+                |row| {
+                    row.child(
+                        div()
+                            .map(|d| {
+                                if matches!(self.presentation, Presentation::ListOverlay { .. }) {
+                                    d.flex_none().whitespace_nowrap()
+                                } else {
+                                    d.min_w_0().truncate()
+                                }
+                            })
+                            .map(crate::hit!(format!("Parent ID {id}")))
+                            .child(id),
+                    )
+                },
+            )
             .child(
                 div()
                     .id("copy-ticket")
