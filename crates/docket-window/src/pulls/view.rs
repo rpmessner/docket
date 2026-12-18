@@ -9,6 +9,8 @@ use crate::{kit, model::Checkout};
 mod actions;
 use gpui::{Div, div, prelude::*, rgb};
 
+const HEADER_HELP: &str = "Approve records your assent in docket; Send back asks the coordinator for a fix. Neither merges or changes the pull request.";
+
 fn pull_color(t: Theme, state: State) -> u32 {
     match state {
         State::Approved => t.closed,
@@ -346,6 +348,13 @@ impl Shell {
                 if rows.len() == forge::MAX_ROWS {
                     list = list.child("Showing the newest 1,000 pull requests only. Counts exclude older requests.");
                 }
+                list = list.child(
+                    div()
+                        .text_size(gpui::px(12.))
+                        .text_color(rgb(t.muted))
+                        .map(crate::hit!(HEADER_HELP))
+                        .child(HEADER_HELP),
+                );
                 list = list.when_some(
                     self.pulls.order.focus.as_ref(),
                     InteractiveElement::track_focus,
@@ -353,15 +362,7 @@ impl Shell {
                 for (_, p, _) in self.ordered_pulls() {
                     list = list.child(self.listed_pull(repo, p, t, cx));
                 }
-                let help = if rows
-                    .iter()
-                    .any(|p| matches!(p.status().0, State::Failing | State::Conflicts))
-                {
-                    "Send back asks the coordinator for a fix. It doesn’t change the pull request or revoke approval."
-                } else {
-                    "Approve records your assent in docket. It does not merge or submit a review."
-                };
-                list.child(div().text_sm().text_color(rgb(t.muted)).child(help))
+                list
             }
         }
     }
