@@ -402,14 +402,13 @@ impl Machines {
     pub(crate) fn far_tracked_projects(&self) -> Vec<String> {
         self.session()
             .and_then(|s| s.data.as_ref())
-            .map(|o| {
+            .map_or_else(Vec::new, |o| {
                 o.projects
                     .iter()
                     .filter(|p| p.kind == docket_core::remote::Kind::Repos)
                     .map(|p| p.name.clone())
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     const FILE: &'static str = "machine-views.json";

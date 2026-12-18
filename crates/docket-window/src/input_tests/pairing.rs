@@ -155,13 +155,13 @@ fn themed_far_session(width: f32, appearance: docket_platform::Appearance) -> Se
 /// Set `DOCKET_6WR_SHOTS` to a folder; `DOCKET_6WR_SUFFIX` picks `before` or `after`.
 #[test]
 fn capture_pairing_evidence() {
+    use docket_platform::Appearance::{Dark, Light};
     let Some(dir) = std::env::var_os("DOCKET_6WR_SHOTS") else {
         return;
     };
     let suffix = std::env::var("DOCKET_6WR_SUFFIX").unwrap_or_else(|_| "after".into());
     let dir = std::path::Path::new(&dir);
     std::fs::create_dir_all(dir).unwrap();
-    use docket_platform::Appearance::{Dark, Light};
     let views: [(&str, f32, docket_platform::Appearance, &str); 6] = [
         ("start-1198-dark", 1198., Dark, "start"),
         ("compare-approving-1198-dark", 1198., Dark, "compare"),
@@ -209,7 +209,7 @@ fn capture_pairing_evidence() {
                     shell.pairing.state = state;
                 });
             }
-            _ => unreachable!("unknown capture step"),
+            _ => panic!("unknown capture step {step}"),
         }
         s.draw();
         let png = s.shell.update(&mut s.app, |shell, _| {
@@ -217,6 +217,7 @@ fn capture_pairing_evidence() {
             assert!(!bytes.is_empty(), "{reply:?}");
             bytes
         });
-        std::fs::write(dir.join(format!("{suffix}-{view}.png")), png).unwrap();
+        docket_platform::write_private_atomic(dir, &dir.join(format!("{suffix}-{view}.png")), &png)
+            .unwrap();
     }
 }

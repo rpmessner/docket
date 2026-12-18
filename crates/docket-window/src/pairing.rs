@@ -113,7 +113,7 @@ pub(crate) struct Sheet {
     pub(crate) error: Option<String>,
     pub(crate) peer_confirmed: bool,
     pub(crate) deadline: Option<Instant>,
-    /// Transcript and epoch of the pairing shown in Paired, UnpairConfirm or RevocationPending.
+    /// Transcript and epoch of the pairing shown in `Paired`, `UnpairConfirm` or `RevocationPending`.
     pub(crate) pair: Option<(String, u64)>,
     /// Trust store root; `None` is the protected default location.
     pub(crate) root: Option<PathBuf>,
@@ -159,18 +159,19 @@ impl Sheet {
             .collect()
     }
 
-    pub(crate) fn store(&self) -> Option<TrustStore> {
+    /// The trust store for this sheet, or the reason it cannot be opened.
+    pub(crate) fn store(&self) -> io::Result<TrustStore> {
         match &self.root {
-            Some(root) => Some(TrustStore::new(root.clone())),
-            None => TrustStore::default_location().ok(),
+            Some(root) => Ok(TrustStore::new(root.clone())),
+            None => TrustStore::default_location(),
         }
     }
 
-    /// Current pairing records; an unreadable store reads as no records.
+    /// Current pairing records; a store that cannot be read shows as no records.
     pub(crate) fn records(&self) -> Vec<PairingRecord> {
         self.store()
-            .and_then(|store| store.list().ok())
-            .unwrap_or_default()
+            .and_then(|store| store.list())
+            .unwrap_or_else(|_| Vec::new())
     }
 
     /// Seconds left in the confirmation window, or `None` before the code is shown.
@@ -206,7 +207,7 @@ impl Sheet {
                 Ok(code) => {
                     self.code = Some(code);
                     self.error = None;
-                    self.deadline = Some(Instant::now() + CONFIRM_WINDOW);
+                    self.deadline = Instant::now().checked_add(CONFIRM_WINDOW);
                     self.fire(Event::Ready);
                 }
                 Err(e) => {
