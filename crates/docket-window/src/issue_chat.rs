@@ -108,11 +108,14 @@ fn focus_until(
     pause: Duration,
     mut attempt: impl FnMut() -> Attempt,
 ) -> Result<(), String> {
-    let deadline = Instant::now() + wait;
+    // An unrepresentable deadline gives up at once rather than retrying forever.
+    let deadline = Instant::now().checked_add(wait);
     loop {
         match attempt() {
             Attempt::Focused => return Ok(()),
-            Attempt::NotAdopted if Instant::now() < deadline => thread::sleep(pause),
+            Attempt::NotAdopted if deadline.is_some_and(|d| Instant::now() < d) => {
+                thread::sleep(pause);
+            }
             Attempt::NotAdopted | Attempt::Failed => return Err(FOCUS_FAILED.into()),
         }
     }
@@ -260,44 +263,42 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
-
     #[test]
     fn focus_waits_for_a_fresh_terminal_to_be_adopted() {
         // Herdr adopts a new terminal a few hundred ms after hc starts it.
-        let tries = Cell::new(0);
+        let mut tries = Vec::new();
         let result = focus_until(Duration::from_secs(5), Duration::from_millis(1), || {
-            tries.set(tries.get() + 1);
-            if tries.get() <= 3 {
+            tries.push(());
+            if tries.len() <= 3 {
                 Attempt::NotAdopted
             } else {
                 Attempt::Focused
             }
         });
         assert_eq!(result, Ok(()));
-        assert_eq!(tries.get(), 4);
+        assert_eq!(tries.len(), 4);
     }
 
     #[test]
     fn focus_gives_up_after_the_bounded_wait() {
-        let tries = Cell::new(0);
+        let mut tries = Vec::new();
         let result = focus_until(Duration::from_millis(30), Duration::from_millis(1), || {
-            tries.set(tries.get() + 1);
+            tries.push(());
             Attempt::NotAdopted
         });
         assert_eq!(result, Err(FOCUS_FAILED.into()));
-        assert!(tries.get() > 1);
+        assert!(tries.len() > 1);
     }
 
     #[test]
     fn focus_does_not_retry_a_real_failure() {
-        let tries = Cell::new(0);
+        let mut tries = Vec::new();
         let result = focus_until(Duration::from_secs(5), Duration::from_millis(1), || {
-            tries.set(tries.get() + 1);
+            tries.push(());
             Attempt::Failed
         });
         assert_eq!(result, Err(FOCUS_FAILED.into()));
-        assert_eq!(tries.get(), 1);
+        assert_eq!(tries.len(), 1);
     }
 
     #[test]
