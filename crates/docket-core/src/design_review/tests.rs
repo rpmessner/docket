@@ -302,30 +302,42 @@ fn picture_fixture() -> Designs {
 // Seven changes give fourteen required captures. `extras` pictures precede the Evidence table
 // when `extras_first`, and follow it otherwise.
 fn picture_body(extras: usize, extras_first: bool) -> String {
-    let mut text = format!("## Summary\nTickets: {ID}\nDesign: {ID} {PICK}\n");
-    for i in 1..=7 {
-        text.push_str(&format!("Visual change: {ID}/step{i}: Change step {i}\n"));
-    }
-    let extra: String = (1..=extras)
+    let mut summary = vec![
+        "## Summary".to_owned(),
+        format!("Tickets: {ID}"),
+        format!("Design: {ID} {PICK}"),
+    ];
+    summary.extend((1..=7).map(|i| format!("Visual change: {ID}/step{i}: Change step {i}")));
+    let extra: Vec<String> = (1..=extras)
         .map(|i| {
             let url = fixture_image("demo/alpha", ID, "extra", &format!("shot{i}"));
-            format!("![extra]({url}) ")
+            format!("![extra]({url})")
         })
         .collect();
-    let rows: String = (1..=7)
+    let rows: Vec<String> = (1..=7)
         .map(|i| {
             let before = fixture_image("demo/alpha", ID, &format!("step{i}"), "before");
             let after = fixture_image("demo/alpha", ID, &format!("step{i}"), "after");
-            format!("{ID}/step{i} | ![base]({before}) | ![head]({after})\n")
+            format!("{ID}/step{i} | ![base]({before}) | ![head]({after})")
         })
         .collect();
-    let evidence = format!(
-        "## Evidence\nCaptured: {BASE} {HEAD}\n\nChange | Before | After\n---|---|---\n{rows}"
-    );
+    let evidence = [
+        "## Evidence".to_owned(),
+        format!("Captured: {BASE} {HEAD}"),
+        String::new(),
+        "Change | Before | After".to_owned(),
+        "---|---|---".to_owned(),
+    ]
+    .into_iter()
+    .chain(rows)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let context = format!("## Context\n{}", extra.join(" "));
+    let head = summary.join("\n");
     if extras_first {
-        format!("{text}\n## Context\n{extra}\n\n{evidence}")
+        format!("{head}\n\n{context}\n\n{evidence}\n")
     } else {
-        format!("{text}\n{evidence}\n## Context\n{extra}\n")
+        format!("{head}\n\n{evidence}\n\n{context}\n")
     }
 }
 
