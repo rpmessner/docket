@@ -128,6 +128,49 @@ fn other_target_section(t: Theme, count: usize, compact: bool) -> Div {
         )
 }
 
+fn waiting_header(t: Theme, count: usize, detail: Option<String>, compact: bool) -> Div {
+    let status = if count > 0 {
+        let label = format!("{count} waiting");
+        t.pill(t.needs_you)
+            .map(crate::hit!(label.clone()))
+            .child(label)
+    } else {
+        div()
+            .flex_none()
+            .text_color(rgb(t.muted))
+            .map(crate::hit!("Nothing waiting"))
+            .child("Nothing waiting")
+    };
+    let mut row = div()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .gap_1()
+        .text_sm()
+        .when(compact, Styled::text_xs)
+        .map(crate::hit!("pulls waiting header"))
+        .child(status);
+    if let Some(detail) = detail {
+        row = row
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(t.muted))
+                    .map(crate::hit!("pulls waiting separator"))
+                    .child("·"),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(t.muted))
+                    .map(crate::hit!(detail.clone()))
+                    .child(detail),
+            );
+    }
+    row
+}
+
 impl Shell {
     fn pull_click(&mut self, hit: &str) {
         self.flush_wheel();
@@ -280,7 +323,12 @@ impl Shell {
                 )));
             }
         }
-        list = list.child(format!("{} waiting · Oldest first", self.queue_count(true)));
+        list = list.child(waiting_header(
+            t,
+            self.queue_count(true),
+            Some("Oldest first".into()),
+            false,
+        ));
         let mut on_target = Vec::new();
         let mut off_target = Vec::new();
         for item @ (_, p, cache) in self.ordered_pulls() {
@@ -346,24 +394,8 @@ impl Shell {
                     .child(format!("Stale · {reason}")),
             );
         } else if let Some(count) = self.pull_count(self.repo) {
-            header = header.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(t.needs_you))
-                    .text_xs()
-                    .child(format!("{count} waiting")),
-            );
-            if let Some(age) = cache.and_then(|c| c.age(cx.background_executor().now())) {
-                header = header.child(
-                    div()
-                        .text_sm()
-                        .min_w_0()
-                        .truncate()
-                        .when(compact, Styled::text_xs)
-                        .text_color(rgb(t.muted))
-                        .child(age),
-                );
-            }
+            let age = cache.and_then(|c| c.age(cx.background_executor().now()));
+            header = header.child(waiting_header(t, count, age, compact));
         }
         header = header.child(div().flex_1());
         header = if cache.is_some_and(|c| c.remote.repo().is_none()) {
