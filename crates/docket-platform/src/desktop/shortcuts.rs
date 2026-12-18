@@ -29,6 +29,15 @@ pub enum Shortcut {
     History(gpui::NavigationDirection),
     Close,
     Quit,
+    Hide,
+    Minimize,
+}
+
+impl Shortcut {
+    #[must_use]
+    pub const fn is_window(self) -> bool {
+        matches!(self, Self::Close | Self::Quit | Self::Hide | Self::Minimize)
+    }
 }
 
 const BINDINGS: &[(KeyMap, &str, Shortcut)] = &[
@@ -46,6 +55,8 @@ const BINDINGS: &[(KeyMap, &str, Shortcut)] = &[
     (KeyMap::Command, "]", Shortcut::History(Forward)),
     (KeyMap::Command, "w", Shortcut::Close),
     (KeyMap::Command, "q", Shortcut::Quit),
+    (KeyMap::Command, "h", Shortcut::Hide),
+    (KeyMap::Command, "m", Shortcut::Minimize),
 ];
 
 #[must_use]
@@ -120,6 +131,8 @@ mod tests {
             assert_eq!(action("cmd-]"), Some(Shortcut::History(Forward)));
             assert_eq!(action("cmd-w"), Some(Shortcut::Close));
             assert_eq!(action("cmd-q"), Some(Shortcut::Quit));
+            assert_eq!(action("cmd-h"), Some(Shortcut::Hide));
+            assert_eq!(action("cmd-m"), Some(Shortcut::Minimize));
             assert_eq!(action("ctrl-c"), None);
             assert_eq!(action("alt-left"), None);
             crate::copy_text(cx, "🦀");
@@ -144,6 +157,8 @@ mod tests {
             assert_eq!(action("alt-shift-left"), None);
             assert_eq!(action("cmd-w"), None);
             assert_eq!(action("cmd-q"), None);
+            assert_eq!(action("cmd-h"), None);
+            assert_eq!(action("cmd-m"), None);
         });
     }
 

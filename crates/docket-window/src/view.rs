@@ -11,6 +11,33 @@ pub(super) use strip::Strip;
 
 pub(super) const STALLED_TIP: &str = "See Decisions → Work approvals → Stuck.";
 
+#[derive(Clone, Copy)]
+pub(crate) struct WindowOps {
+    pub(crate) close: fn(&mut Window),
+    pub(crate) quit: fn(&gpui::App),
+    pub(crate) hide: fn(&gpui::App),
+    pub(crate) minimize: fn(&Window),
+}
+
+impl gpui::Global for WindowOps {}
+
+impl Default for WindowOps {
+    fn default() -> Self {
+        Self {
+            close: Window::remove_window,
+            quit: gpui::App::quit,
+            hide: gpui::App::hide,
+            minimize: Window::minimize_window,
+        }
+    }
+}
+
+impl WindowOps {
+    fn current(cx: &gpui::App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+}
+
 fn row() -> Div {
     div().flex().items_center().gap_2()
 }
@@ -672,14 +699,35 @@ impl Shell {
         )
         .absolute()
     }
+    /// Window shortcuts (Close, Quit, Hide, Minimize) act before key dispatch, so they work
+    /// whatever holds focus. GPUI dispatches a key only along the focused element's path; when
+    /// the focused handle was not painted in the last frame that path is the window root alone,
+    /// and no listener on the shell, `window_key` included, sees the key.
+    pub(crate) fn bind_shortcuts(cx: &mut gpui::App) {
+        cx.intercept_keystrokes(|e, w, cx| {
+            let ops = WindowOps::current(cx);
+            match docket_platform::shortcut(cx, &e.keystroke) {
+                Some(docket_platform::Shortcut::Close) => (ops.close)(w),
+                Some(docket_platform::Shortcut::Quit) => (ops.quit)(cx),
+                Some(docket_platform::Shortcut::Hide) => (ops.hide)(cx),
+                Some(docket_platform::Shortcut::Minimize) => (ops.minimize)(w),
+                _ => return,
+            }
+            cx.stop_propagation();
+            w.prevent_default();
+        })
+        .detach();
+    }
+
+    /// GPUI still hands an intercepted key to the first listener on the focus path; keep it
+    /// from reaching the shell's own key handlers.
     pub(crate) fn window_key(e: &gpui::KeyDownEvent, w: &mut Window, cx: &mut gpui::App) {
-        match docket_platform::shortcut(cx, &e.keystroke) {
-            Some(docket_platform::Shortcut::Close) => w.remove_window(),
-            Some(docket_platform::Shortcut::Quit) => cx.quit(),
-            _ => return,
+        if docket_platform::shortcut(cx, &e.keystroke)
+            .is_some_and(docket_platform::Shortcut::is_window)
+        {
+            cx.stop_propagation();
+            w.prevent_default();
         }
-        cx.stop_propagation();
-        w.prevent_default();
     }
 
     fn rail_decision(&self) -> bool {
