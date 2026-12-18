@@ -85,6 +85,74 @@ fn board_filters_survive_install_and_more_opens_all_closed_children() {
     s.hit("test-1.7");
     assert_eq!(s.state().selection.as_deref(), Some("test-1.7"));
 }
+impl Session {
+    fn window_key(&mut self, key: &'static str) -> gpui::DispatchEventResult {
+        self.app
+            .update_window(self.handle.into(), |_, w, cx| {
+                w.dispatch_event(
+                    PlatformInput::KeyDown(KeyDownEvent {
+                        keystroke: Keystroke::parse(key).expect("key"),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                )
+            })
+            .expect("event")
+    }
+}
+
+#[test]
+fn command_window_shortcuts_work_when_the_focused_element_is_gone() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static QUIT: AtomicUsize = AtomicUsize::new(0);
+    static HID: AtomicUsize = AtomicUsize::new(0);
+    static MINIMIZED: AtomicUsize = AtomicUsize::new(0);
+
+    let mut s = Session::open();
+    // Opening a project's queue from its badge leaves focus on a handle the next frame no longer
+    // paints, so GPUI's dispatch path is the window root and the shell's key listeners never run.
+    s.hit("needs you beta");
+    let unpainted = s
+        .app
+        .update_window(s.handle.into(), |_, w, cx| {
+            w.focused(cx).is_some_and(|h| !h.is_rendered(w))
+        })
+        .expect("focus");
+    assert!(
+        unpainted,
+        "the regression needs focus on an unpainted handle"
+    );
+    // GPUI's test platform ignores quit and leaves hide and minimize unimplemented.
+    s.app.update(|cx| {
+        cx.set_global(docket_platform::KeyMap::Command);
+        cx.set_global(crate::view::WindowOps {
+            quit: |_| _ = QUIT.fetch_add(1, Ordering::SeqCst),
+            hide: |_| _ = HID.fetch_add(1, Ordering::SeqCst),
+            minimize: |_| _ = MINIMIZED.fetch_add(1, Ordering::SeqCst),
+            ..crate::view::WindowOps::default()
+        });
+    });
+    for key in ["cmd-h", "cmd-m", "cmd-q", "cmd-w"] {
+        let result = s.window_key(key);
+        assert!(!result.propagate, "{key}");
+        assert!(result.default_prevented, "{key}");
+    }
+    assert_eq!(QUIT.load(Ordering::SeqCst), 1);
+    assert_eq!(HID.load(Ordering::SeqCst), 1);
+    assert_eq!(MINIMIZED.load(Ordering::SeqCst), 1);
+    assert!(s.app.update(|cx| cx.windows().is_empty()));
+}
+
+#[test]
+fn control_keys_do_not_close_or_quit() {
+    let mut s = Session::open();
+    for key in ["ctrl-q", "ctrl-w", "ctrl-h", "ctrl-m"] {
+        assert!(!s.window_key(key).default_prevented, "{key}");
+    }
+    assert!(s.app.update(|cx| !cx.windows().is_empty()));
+}
+
 #[test]
 fn command_close_and_quit_reach_the_window_from_search() {
     let mut s = Session::open();
