@@ -50,6 +50,8 @@ pub(crate) struct Terminal {
     state: State,
     pub(crate) labels: Option<Labels>,
     pub(crate) cwd: Option<PathBuf>,
+    #[serde(default)]
+    pub(crate) pid: Option<u32>,
     pub(crate) status: Option<Status>,
     pub(crate) foreground: Option<Program>,
 }
@@ -57,6 +59,8 @@ pub(crate) struct Terminal {
 pub(crate) struct Program {
     pub(crate) name: String,
     pub(crate) cwd: Option<PathBuf>,
+    #[serde(default)]
+    pub(crate) pid: Option<u32>,
 }
 #[derive(Debug, Deserialize)]
 pub(crate) struct Status {
@@ -107,9 +111,15 @@ pub enum Turn {
 pub struct Build {
     pub terminal: String,
     pub turn: Turn,
+    pub gate: Option<crate::stalled::GateActivity>,
 }
 
 impl Terminal {
+    pub(crate) fn root_pid(&self) -> Option<u32> {
+        self.pid
+            .or_else(|| self.foreground.as_ref().and_then(|p| p.pid))
+    }
+
     pub(crate) fn issue_chat(&self) -> bool {
         self.labels.as_ref().and_then(|l| l.role.as_deref()) == Some("issue-chat")
     }
@@ -164,6 +174,7 @@ pub struct Snapshot {
     pub(crate) terminals: BTreeMap<String, Terminal>,
     pub(crate) finished: BTreeMap<String, Terminal>,
     self_builds: BTreeMap<String, String>,
+    gate_activities: BTreeMap<String, crate::stalled::GateActivity>,
 }
 
 fn loop_root(root: &Path) -> Option<PathBuf> {
@@ -230,6 +241,7 @@ impl Snapshot {
                         Build {
                             terminal: address.clone(),
                             turn,
+                            gate: self.gate_activities.get(address).cloned(),
                         },
                     );
                 }
@@ -244,6 +256,7 @@ impl Snapshot {
                     Build {
                         terminal: coordinator.clone(),
                         turn: Turn::Building,
+                        gate: self.gate_activities.get(coordinator).cloned(),
                     },
                 );
             }
@@ -291,11 +304,13 @@ impl Snapshot {
             .filter(|id| !result.contains_key(*id))
             .collect();
         visit_self_builds(&self.terminals, &repo.root, pending, |id, coordinator| {
+            let gate = self.gate_activities.get(&coordinator).cloned();
             result.insert(
                 id.to_owned(),
                 Build {
                     terminal: coordinator,
                     turn: Turn::Building,
+                    gate,
                 },
             );
         });
@@ -514,6 +529,31 @@ fn live_snapshot(hc: &Client) -> io::Result<Snapshot> {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
                 result.terminals.insert(entry.address, terminal);
+            }
+        }
+    }
+    let pid_targets: Vec<(String, u32)> = result
+        .terminals
+        .iter()
+        .filter(|(_, terminal)| {
+            let labels = terminal.labels.as_ref();
+            let scratch = labels.is_some_and(|l| l.scratch.as_deref() == Some("1"));
+            !scratch
+                && !terminal.issue_chat()
+                && (terminal.build().is_some()
+                    || labels.is_some_and(|l| l.role.as_deref() == Some("coordinator")))
+        })
+        .filter_map(|(address, terminal)| Some((address.clone(), terminal.root_pid()?)))
+        .collect();
+    if !pid_targets.is_empty() {
+        let root_pids: Vec<u32> = pid_targets.iter().map(|(_, pid)| *pid).collect();
+        let observed = docket_platform::gate_locks::inspect(&root_pids);
+        for (address, pid) in pid_targets {
+            if let Some(activity) = observed.get(&pid).cloned() {
+                result.gate_activities.insert(
+                    address,
+                    crate::stalled::GateActivity::from_platform(activity),
+                );
             }
         }
     }
@@ -979,6 +1019,7 @@ printf true
             Some(&super::Build {
                 terminal: "t2j6".into(),
                 turn: super::Turn::Building,
+                gate: None,
             })
         );
         let live_ids = live_snap.building_ids_for(&repo);
@@ -1018,6 +1059,7 @@ printf true
             Some(&super::Build {
                 terminal: "t2j6".into(),
                 turn: super::Turn::Building,
+                gate: None,
             })
         );
         assert!(observed.building_ids().contains("ex-1"));
@@ -1090,6 +1132,7 @@ printf true
             Some(&super::Build {
                 terminal: "t5".into(),
                 turn: super::Turn::Building,
+                gate: None,
             })
         );
         let live = snap.building_ids_for(&repo);
@@ -1156,6 +1199,7 @@ printf true
             Some(&super::Build {
                 terminal: "t2j6".into(),
                 turn: super::Turn::Building,
+                gate: None,
             })
         );
     }

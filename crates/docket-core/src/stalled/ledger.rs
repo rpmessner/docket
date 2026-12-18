@@ -39,6 +39,7 @@ impl Evidence<'_> {
         };
         if let Some((_, why)) = account.and_then(|state| state.problem_with_live(id, live)) {
             return Row::Stuck(match design {
+                _ if matches!(account, Some(Accounted::GateStalled { .. })) => why,
                 Some(_) if why == super::IDLE => "No mockup round is running.".into(),
                 Some(_) => format!("No mockup round is running. {why}"),
                 None => why,

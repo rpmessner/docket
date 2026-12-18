@@ -4533,6 +4533,7 @@ fn coordinator_self_build_clears_stale_claim_and_stalled() {
             Some(&docket_core::herdr::Build {
                 terminal: "t99".into(),
                 turn: docket_core::herdr::Turn::Building,
+                gate: None,
             })
         );
     });
