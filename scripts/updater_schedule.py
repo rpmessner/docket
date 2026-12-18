@@ -21,6 +21,7 @@ import time
 from enrollment import SOURCE, consent_lock, grant, read, registration, update_root, valid_desktop, validate, write
 from removal import closed_window
 import schedule_os
+import signal
 from updater import RollbackFailed, Target, Updater
 from updater_checkins import (
     PendingReports, build_report, classify_worker_outcome,
@@ -229,6 +230,7 @@ class SchedulePoller:
                  receipt_reader=None,
                  platform=None,
                  os_runner=None,
+                 now=None,
                  checkin_alias=None,
                  checkin_sender=None):
         policy = json.loads(subprocess.check_output([policy_cli, 'updater', 'schedule-table', '--json']))
@@ -246,6 +248,7 @@ class SchedulePoller:
         self.receipt_reader = receipt_reader
         self.platform = platform
         self.os_runner = os_runner
+        self.now = time.time if now is None else now
         self.checkin_alias = checkin_alias
         self.checkin_sender = checkin_sender
         self.pending_reports = PendingReports(self.root)
@@ -308,6 +311,16 @@ class SchedulePoller:
         save_high_water(self.root, reg['desktop'], candidate)
         return candidate
 
+    def _read_status(self):
+        path = self.root / 'schedule-status.json'
+        if path.is_symlink() or not path.is_file():
+            return None
+        try:
+            data = read(path)
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
     def _write_status(self):
         if not self.root.exists():
             return
@@ -316,8 +329,42 @@ class SchedulePoller:
             path = self.root / 'schedule-status.json'
             if path.is_symlink():
                 return
-            write(path, dict(version=1, state=self.state, status=self.status))
-        except (OSError, ValueError):
+            payload = dict(version=1, state=self.state, status=self.status)
+            previous = self._read_status()
+            if (self.status == 'offline'
+                    and previous
+                    and previous.get('status') == 'ready'
+                    and isinstance(previous.get('candidate'), str)
+                    and (self.root / previous['candidate'] / 'receipt.json').is_file()):
+                return
+            if self.worker is not None:
+                if self.worker.state == 'Ready' and self.worker.candidate is not None:
+                    receipt = read(self.worker.candidate / 'receipt.json')
+                    target = receipt['target']
+                    if (previous
+                            and previous.get('status') == 'ready'
+                            and previous.get('revision') == target['revision']
+                            and type(previous.get('ready_since')) is int):
+                        ready_since = previous['ready_since']
+                    else:
+                        ready_since = int(self.now())
+                    payload.update(
+                        candidate=self.worker.candidate.name,
+                        generation=target['generation'],
+                        revision=target['revision'],
+                        ready_since=ready_since,
+                    )
+                elif self.worker.state == 'Retry' and self.worker.failure is not None:
+                    stage = self.worker.failure[0]
+                    stage_map = {
+                        'Building': 'build',
+                        'Checking': 'check',
+                        'Activating': 'activation',
+                        'Ready': 'relaunch',
+                    }
+                    payload['failure_stage'] = stage_map.get(stage, stage.lower())
+            write(path, payload)
+        except (OSError, ValueError, KeyError, TypeError):
             pass
 
     def sync(self):
@@ -388,6 +435,10 @@ class SchedulePoller:
             save_high_water(self.root, reg['desktop'], candidate)
             effects = self.step(outcome)
             if 'HandOff' in effects:
+                if self.worker.candidate is None:
+                    previous = self._read_status()
+                    if previous and previous.get('status') == 'ready':
+                        self.worker.load_staged(previous.get('candidate'))
                 self._pending_target = candidate
                 try:
                     worker_state = self.worker.poll()
@@ -441,6 +492,40 @@ class SchedulePoller:
         sender = self.checkin_sender or (lambda d, r: send_desktop_checkin(d, r, hc=self.hc))
         self.pending_reports.deliver(desktop, report, sender)
 
+    def relaunch(self):
+        reg = registration(self.root)
+        if reg is None:
+            self.step('Revoke')
+            self.status = 'not enrolled'
+            self._write_status()
+            return 'NotEnrolled'
+        if self.state == 'Unscheduled':
+            self.token = reg['token']
+            self.step('Register')
+        elif reg['token'] != self.token:
+            self.token = reg['token']
+            self.step('TokenChanged')
+        if self.worker.candidate is None:
+            previous = self._read_status()
+            candidate_name = previous.get('candidate') if previous and previous.get('status') == 'ready' else None
+            if not self.worker.load_staged(candidate_name):
+                if self.worker.state == 'NotEnrolled':
+                    self.worker.step('Consent')
+                elif self.worker.state in ('Current', 'Retry', 'Waiting'):
+                    self.worker.step('Poll')
+                self.worker.failure = ('Ready', ValueError('no verified candidate'))
+                self.worker.step('Failed')
+                self.status = self.worker.state.lower()
+                self._write_status()
+                return self.worker.state
+        worker_state = self.worker.click()
+        if worker_state == 'NotEnrolled' and grant(self.root) is None:
+            self.step('Revoke')
+            self.status = 'not enrolled'
+        else:
+            self.status = worker_state.lower()
+        self._write_status()
+        return worker_state
 
 def classify_watch_line(source, line):
     if source == 'sleep' and 'PrepareForSleep' in line and 'false' in line.lower():
@@ -523,12 +608,84 @@ class HeadlessWindow:
             raise ValueError('missing generation')
 
 
+class InteractiveWindow:
+    """Relaunches the running managed window after an owner click."""
+
+    def __init__(self, wait_pid=None, *, close_timeout=5.0, launch_timeout=10.0):
+        self.wait_pid = wait_pid
+        self.close_timeout = close_timeout
+        self.launch_timeout = launch_timeout
+        self._launched_proc = None
+
+    def observe(self):
+        return 'Open'
+
+    def _stop_pid(self, pid):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+    def relaunch(self, folder):
+        stop = self._launched_proc.pid if self._launched_proc is not None and self._launched_proc.poll() is None else self.wait_pid
+        if stop is not None:
+            self._stop_pid(stop)
+            deadline = time.monotonic() + self.close_timeout
+            while time.monotonic() < deadline:
+                try:
+                    with closed_window():
+                        break
+                except BlockingIOError:
+                    time.sleep(0.05)
+            else:
+                raise RuntimeError('existing window did not close before relaunch')
+        if sys.platform == 'darwin':
+            app = (folder / 'Docket.app') if folder is not None else (Path.home() / 'Applications/Docket.app')
+            self._launched_proc = subprocess.Popen(
+                ['/usr/bin/open', '-n', str(app)],
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        else:
+            binary = (folder / 'bin/docket') if folder is not None else (Path.home() / '.cargo/bin/docket')
+            self._launched_proc = subprocess.Popen(
+                [str(binary), 'ui'],
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+    def running(self, folder):
+        expected_sha = None
+        if folder is not None:
+            expected_sha = read(folder / 'receipt.json')['target']['revision']
+            cli = folder / 'bin/docket'
+        else:
+            cli = Path.home() / '.cargo/bin/docket'
+        deadline = time.monotonic() + self.launch_timeout
+        while time.monotonic() < deadline:
+            try:
+                out = subprocess.check_output([str(cli), 'ui', 'state'], text=True, stderr=subprocess.DEVNULL)
+                state = json.loads(out)
+                if expected_sha is None or state.get('source_sha') == expected_sha:
+                    return
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                pass
+            time.sleep(0.1)
+        raise RuntimeError('relaunched window did not confirm the staged revision')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--trigger', choices=sorted(TRIGGERS.keys()))
     mode.add_argument('--sync', action='store_true')
     mode.add_argument('--watch', action='store_true')
+    mode.add_argument('--relaunch', action='store_true')
+    parser.add_argument('--wait-pid', type=int, help='PID of the open window to close during --relaunch')
     parser.add_argument('--cli', help='Path to docket CLI for policy table')
     parser.add_argument('--source', help='Path to locally pinned git mirror/source')
     parser.add_argument('--hc', default='hc', help='Path to hc executable')
@@ -546,10 +703,14 @@ def main(argv=None):
     cli = args.cli or os.getenv('DOCKET_UPDATER_CLI') or shutil.which('docket') or str(Path.home() / '.cargo/bin/docket')
     source = args.source or os.getenv('DOCKET_UPDATER_SOURCE') or str(root / 'source.git')
     refs = tuple(args.refs) if args.refs else ('refs/heads/main', 'refs/heads/integration')
+    window = InteractiveWindow(wait_pid=args.wait_pid) if args.relaunch else HeadlessWindow()
     poller = SchedulePoller(
-        Path(cli), root, Path(source), NoopComponents(), HeadlessWindow(),
+        Path(cli), root, Path(source), NoopComponents(), window,
         hc=args.hc, integration_refs=refs, fetch_remote=args.fetch_remote,
     )
+    if args.relaunch:
+        result = poller.relaunch()
+        return 0 if result == 'Current' else 1
     if args.watch:
         return watch_linux(poller.trigger, root)
     poller.trigger(args.trigger)

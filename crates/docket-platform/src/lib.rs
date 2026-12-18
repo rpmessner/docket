@@ -91,6 +91,9 @@ pub fn data_dir() -> io::Result<PathBuf> {
         .join("docket"))
 }
 
+mod updater;
+pub use updater::{run_updater_relaunch, updater_dir};
+
 #[must_use]
 pub fn expand_home(path: PathBuf) -> PathBuf {
     if let Ok(relative) = path.strip_prefix("~")

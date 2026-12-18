@@ -191,6 +191,7 @@ impl Shell {
             s.pane(crate::desk::Event::Narrow);
         }
         self.picker.dismiss();
+        self.popup.dismiss();
         self.machines.menu = false;
         self.selection.clear();
         self.machines.selected = name;
@@ -748,7 +749,8 @@ impl Shell {
             .gap_0()
             .track_focus(focus)
             .capture_key_down(Self::window_key)
-            .when(!adding, |root| {
+            .capture_key_down(cx.listener(Self::menu_key))
+            .when(!adding && !self.popup.open(), |root| {
                 root.capture_key_down(cx.listener(Self::text_key))
                     .capture_key_down(cx.listener(Self::divider_key))
                     .capture_key_down(cx.listener(Self::machine_key))

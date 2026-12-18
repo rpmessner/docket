@@ -157,6 +157,9 @@ pub(super) struct Panel {
     selected_result: Option<(PathBuf, String)>,
 }
 impl Panel {
+    pub(crate) fn has_pending_write(&self) -> bool {
+        !self.pending.is_empty()
+    }
     pub(super) fn focus(&mut self, id: Option<String>) {
         self.focus = id;
         self.scroll = ScrollHandle::default();

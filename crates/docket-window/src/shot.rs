@@ -68,6 +68,7 @@ impl Shell {
             limit_error: self.limit_error.clone(),
             checkins: self.checkins.snapshot(),
             scroll: self.scroll.copy(),
+            update: self.update.snapshot(),
             ..Self::empty(None)
         };
         docket_platform::capture_with_renderer(
