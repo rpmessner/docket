@@ -203,7 +203,7 @@ pub fn pull_tickets(branch: &str, title: &str, body: &str) -> Vec<String> {
         .lines()
         .filter_map(|line| {
             line.trim()
-                .trim_start_matches(|c: char| matches!(c, '-' | '*' | '>' | ' '))
+                .trim_start_matches(['-', '*', '>', ' '])
                 .strip_prefix("Tickets:")
         })
         .collect();
