@@ -148,6 +148,100 @@ esac"#,
     }
 
     #[test]
+    fn coordinator_self_build_is_building_until_coordinator_is_gone() {
+        #[derive(Deserialize, Debug)]
+        struct Ready {
+            id: String,
+            #[serde(default)]
+            stale_claim: bool,
+        }
+        #[derive(Deserialize, Debug)]
+        struct StalledReport {
+            tickets: Vec<StalledRow>,
+        }
+        #[derive(Deserialize, Debug, Eq, PartialEq)]
+        struct Accounted {
+            kind: String,
+            terminal: Option<String>,
+        }
+        #[derive(Deserialize, Debug)]
+        struct StalledRow {
+            id: String,
+            accounted: Accounted,
+        }
+        let repo = Fixture::new("self-build");
+        repo.run(&["build-limit", "1", "--owner"]);
+        fs::File::create(repo.0.join("builds/x-a.1/loop.md"))
+            .unwrap()
+            .write_all(
+                b"# Loop: x-a.1\n\n- Build name: x-self\n- Tickets: x-a.1\n- Worktree: /work/x-self\n- Branch: feat/x-a.1\n- Base SHA: 866e108aaea2865ea736562e48ab9b2b19b5f1df\n- Coordinator: t2j6\n- Author: coordinator\n",
+            )
+            .unwrap();
+        // Live coordinator terminal (idle, no ticket= label).
+        repo.fake_hc(
+            r#"case "$1" in
+ls) echo '{"terminals":[{"address":"t2j6","state":"live"}]}' ;;
+get) echo '{"address":"t2j6","state":"live","labels":{"role":"coordinator"},"status":{"state":"idle","app":"claude-code"}}' ;;
+esac"#,
+        );
+        // Even while unmarked, an in_progress self-build is not a stale claim.
+        let unmarked: Vec<Ready> =
+            serde_json::from_slice(&repo.run(&["ready", "--unmarked", "--json"])).unwrap();
+        assert!(
+            !unmarked
+                .iter()
+                .find(|r| r.id == "x-a.1")
+                .unwrap()
+                .stale_claim
+        );
+
+        repo.run(&["go", "x-a.1", "--owner"]);
+        for args in [&["ready", "--json"][..], &["ready", "--go", "--json"]] {
+            let rows: Vec<Ready> = serde_json::from_slice(&repo.run(args)).unwrap();
+            assert!(
+                rows.iter().all(|r| r.id != "x-a.1" || !r.stale_claim),
+                "{args:?}: {rows:?}"
+            );
+            assert!(rows.is_empty(), "{args:?}: {rows:?}");
+        }
+        let check = String::from_utf8(repo.run(&["check", "--json"])).unwrap();
+        assert!(!check.contains("claimed, nothing running"), "{check}");
+        assert_eq!(repo.graph(&["graph"]).epics[0].nodes[0].state, "building");
+        let stalled: StalledReport =
+            serde_json::from_slice(&repo.run(&["stalled", "--json"])).unwrap();
+        let row = stalled.tickets.iter().find(|r| r.id == "x-a.1").unwrap();
+        assert_eq!(
+            row.accounted,
+            Accounted {
+                kind: "building".into(),
+                terminal: Some("t2j6".into()),
+            }
+        );
+
+        // When the coordinator terminal is gone, both ready and check report it stalled.
+        repo.fake_hc(r#"echo '{"terminals":[]}'"#);
+        for args in [&["ready", "--json"][..], &["ready", "--go", "--json"]] {
+            let rows: Vec<Ready> = serde_json::from_slice(&repo.run(args)).unwrap();
+            assert_eq!(rows.len(), 1, "{args:?}: {rows:?}");
+            assert_eq!(rows[0].id, "x-a.1");
+            assert!(rows[0].stale_claim, "{args:?}: {rows:?}");
+        }
+        let check = String::from_utf8(repo.run(&["check", "--json"])).unwrap();
+        assert!(check.contains("x-a.1: claimed, nothing running"), "{check}");
+        let stalled: StalledReport =
+            serde_json::from_slice(&repo.run(&["stalled", "--json"])).unwrap();
+        let row = stalled.tickets.iter().find(|r| r.id == "x-a.1").unwrap();
+        assert_eq!(row.accounted.kind, "stalled");
+        assert_eq!(row.accounted.terminal, None);
+
+        // With Herdr unavailable, behaviour stays unchanged.
+        repo.fake_hc("exit 1");
+        assert_eq!(repo.run(&["ready", "--go", "--json"]), b"[]\n");
+        let check = String::from_utf8(repo.run(&["check", "--json"])).unwrap();
+        assert!(check.contains("Herdr unavailable"), "{check}");
+    }
+
+    #[test]
     fn one_terminal_can_build_multiple_tickets() {
         #[derive(Deserialize)]
         struct Capacity {
