@@ -1139,7 +1139,7 @@ mod tests {
         assert_eq!(parse_auxv_clktck(&auxv), Some(250));
         assert_eq!(parse_auxv_clktck(&[]), None);
         assert_eq!(
-            parse_cmdline(b"flock\0/tmp/gate.lock\0sleep\05\0"),
+            parse_cmdline(b"flock\0/tmp/gate.lock\0sleep\x005\0"),
             vec!["flock", "/tmp/gate.lock", "sleep", "5"]
         );
         assert_eq!(parse_cmdline(b"bad\xffarg\0"), vec!["bad\u{FFFD}arg"]);
