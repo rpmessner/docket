@@ -93,3 +93,11 @@ fn production_peer_starts_nothing() {
     assert!(peer.confirm().is_err());
     assert!(peer.revoke("t", 1).is_err());
 }
+
+#[test]
+fn incoming_request_opens_compare_on_the_recording_side_only_from_closed() {
+    assert_eq!(to(State::Closed, Event::Receive), State::Compare);
+    for from in [State::Start, State::Compare, State::Paired, State::Expired] {
+        assert_eq!(step(from, Event::Receive), Err(Refused::AlreadyOpen));
+    }
+}

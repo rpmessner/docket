@@ -1,8 +1,10 @@
 //! Centered pairing sheet over a dimmed window (`docket-6wr`, "Centered sheet").
 //! Copy is as approved in the design pack; changing a word is a question first.
-use super::{Event, SCRIM, State};
+use super::{APPROVING_FALLBACK, Event, RECORDING_FALLBACK, SCRIM, State};
 use crate::{Shell, kit, theme::Theme};
-use docket_core::pull::signed::{Direction, PairStatus, PairingRecord, UnavailableKeyProvider};
+use docket_core::pull::signed::{
+    ApprovalJournal, Direction, PairStatus, PairingRecord, UnavailableKeyProvider,
+};
 use gpui::{Div, KeyDownEvent, ParentElement as _, Styled as _, Window, div, prelude::*, px, rgb};
 use std::{sync::Arc, time::Duration, time::Instant};
 
@@ -99,6 +101,8 @@ impl Shell {
     /// Open the sheet from the far strip or a Setup card. The sheet opens on the pairing
     /// already on disk when there is one; a new pairing starts only with the Rule 1 gate on.
     pub(crate) fn pairing_open(&mut self, recording: &str) {
+        self.pairing.role = Direction::Approving;
+        APPROVING_FALLBACK.clone_into(&mut self.pairing.approving);
         recording.clone_into(&mut self.pairing.recording);
         self.pairing.error = None;
         let records = self.pairing.records();
@@ -159,27 +163,107 @@ impl Shell {
         let Some((transcript, epoch)) = self.pairing.pair.clone() else {
             return;
         };
+        let event = match self.pairing.role {
+            Direction::Approving => Some(self.unpair_approving(&transcript, epoch)),
+            Direction::Recording => self.unpair_recording(&transcript, epoch),
+        };
+        if let Some(event) = event {
+            self.pairing.fire(event);
+        }
+    }
+
+    /// Approving side: ask the far window to revoke, then record the local stop.
+    fn unpair_approving(&mut self, transcript: &str, epoch: u64) -> Event {
         let peer = Arc::clone(&self.pairing.peer);
-        let acknowledged = peer.revoke(&transcript, epoch).is_ok();
+        let acknowledged = peer.revoke(transcript, epoch).is_ok();
         let at = jiff::Timestamp::now();
         let recorded = self.pairing.store().and_then(|store| {
-            store.revoke_approving(
-                &transcript,
-                epoch,
-                &UnavailableKeyProvider,
-                acknowledged,
-                at,
-            )
+            store.revoke_approving(transcript, epoch, &UnavailableKeyProvider, acknowledged, at)
         });
         if let Err(e) = recorded {
             self.pairing.error = Some(e.to_string());
         }
-        let event = if acknowledged {
+        if acknowledged {
             Event::ConfirmUnpair
         } else {
             Event::ConfirmUnpairOffline
+        }
+    }
+
+    /// Recording side: revoke locally at the protected lock and retire the epoch, as
+    /// `docket pull unpair` does. A failure stays in Unpair confirm with the reason shown.
+    fn unpair_recording(&mut self, transcript: &str, epoch: u64) -> Option<Event> {
+        let recorded = self.pairing.store().and_then(|trust| {
+            let journal = ApprovalJournal::new(trust.root().to_path_buf());
+            let now = docket_core::pull::signed::Timestamp::now();
+            trust.with_lock(|lock| {
+                lock.revoke_recording(transcript, epoch, Direction::Recording, now)?;
+                journal.retire_epoch(transcript, epoch)?;
+                Ok(())
+            })
+        });
+        match recorded {
+            Ok(()) => Some(Event::ConfirmUnpair),
+            Err(e) => {
+                self.pairing.error = Some(e.to_string());
+                None
+            }
+        }
+    }
+
+    /// Pairing button on the local screen: an active recording pairing opens Paired; an
+    /// incoming request from an approving window opens the comparison.
+    pub(crate) fn pairing_open_local(&mut self) {
+        let records = self.pairing.records();
+        let paired = records.iter().find(|r| {
+            r.local_role == Direction::Recording && matches!(r.status, PairStatus::Active)
+        });
+        if let Some(r) = paired {
+            self.pairing.role = Direction::Recording;
+            r.approving_name.clone_into(&mut self.pairing.approving);
+            RECORDING_FALLBACK.clone_into(&mut self.pairing.recording);
+            self.pairing.pair = Some((r.transcript_id.clone(), r.epoch));
+            self.pairing.state = State::Paired;
+            return;
+        }
+        if let Some(incoming) = self.pairing.peer.incoming() {
+            self.pairing.pair = None;
+            self.pairing.receive(incoming);
+        }
+    }
+
+    /// The Pairing button on the local top bar, with a waiting badge for an incoming request
+    /// and a count of this machine's recording pairings.
+    pub(crate) fn pairing_button(&self, bar: Div, t: Theme, cx: &Context<Self>) -> Div {
+        if self.machines.selected.is_some() {
+            return bar;
+        }
+        let label = if self.pairing.peer.incoming().is_some() {
+            "Pairing 1".to_owned()
+        } else {
+            let paired = self
+                .pairing
+                .records()
+                .iter()
+                .filter(|r| {
+                    r.local_role == Direction::Recording && matches!(r.status, PairStatus::Active)
+                })
+                .count();
+            if paired == 0 {
+                "Pairing".to_owned()
+            } else {
+                format!("Pairing ({paired})")
+            }
         };
-        self.pairing.fire(event);
+        bar.child(
+            kit::secondary(t, "pairing-local", label, kit::State::Rest)
+                .aria_label("Pairing")
+                .map(crate::hit!("Pairing"))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.pairing_open_local();
+                    cx.notify();
+                })),
+        )
     }
 
     /// Check desktop: close only once the pairing is no longer pending on disk.
@@ -368,10 +452,17 @@ impl Shell {
                 "Confirmed here · waiting for the other screen to confirm.".into(),
             ));
         } else if s.peer_confirmed {
-            body.push(Line::Text(format!(
-                "{} confirmed · check both screens, then confirm here.",
-                s.recording
-            )));
+            body.push(Line::Text(if s.role == Direction::Recording {
+                format!(
+                    "{} confirmed · check both screens, then confirm on this machine.",
+                    s.approving
+                )
+            } else {
+                format!(
+                    "{} confirmed · check both screens, then confirm here.",
+                    s.recording
+                )
+            }));
         } else {
             body.push(Line::Callout(
                         "Compare this code on both screens in person — never over chat. Both windows must confirm within 2 minutes.".into(),
@@ -446,10 +537,17 @@ impl Shell {
     /// Copy for the current state. `now` drives the countdown.
     fn pairing_copy(&self, now: Instant) -> Option<Copy> {
         let s = &self.pairing;
-        let direction = format!(
-            "{} (Approving · this window) → {} (Recording)",
-            s.approving, s.recording
-        );
+        let direction = if s.role == Direction::Recording {
+            format!(
+                "{} (Approving) → {} (Recording · this machine)",
+                s.approving, s.recording
+            )
+        } else {
+            format!(
+                "{} (Approving · this window) → {} (Recording)",
+                s.approving, s.recording
+            )
+        };
         let selected = s.selected();
         let scope = format!(
             "Tracked projects ({}) · {}",

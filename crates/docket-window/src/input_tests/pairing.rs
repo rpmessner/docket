@@ -21,6 +21,10 @@ impl Peer for Fake {
     fn revoke(&self, _transcript_id: &str, _epoch: u64) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::TimedOut, "offline"))
     }
+
+    fn incoming(&self) -> Option<crate::pairing::Incoming> {
+        None
+    }
 }
 
 fn far_session(width: f32) -> Session {
@@ -220,4 +224,77 @@ fn capture_pairing_evidence() {
         docket_platform::write_private_atomic(dir, &dir.join(format!("{suffix}-{view}.png")), &png)
             .unwrap();
     }
+}
+
+/// Peer that has a pairing request waiting from an approving window.
+struct Inbox;
+
+impl Peer for Inbox {
+    fn begin(&self, _projects: &[String]) -> io::Result<String> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "not used"))
+    }
+
+    fn confirm(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn revoke(&self, _transcript_id: &str, _epoch: u64) -> io::Result<()> {
+        Err(io::Error::new(io::ErrorKind::TimedOut, "offline"))
+    }
+
+    fn incoming(&self) -> Option<crate::pairing::Incoming> {
+        Some(crate::pairing::Incoming {
+            approving: "my_mac".into(),
+            projects: vec!["docket".into(), "skills".into(), "dotfiles".into()],
+            code: "7F3A-9C14-2B8E-4D01 A5E2-6C90-18FB-3D4A".into(),
+        })
+    }
+}
+
+#[test]
+fn pairing_button_on_local_opens_the_recording_comparison_and_escape_cancels() {
+    let mut s = Session::sized(658., 1040.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pairing.root = Some(s.dir.path().join("trust"));
+        shell.pairing.peer = Arc::new(Inbox);
+    });
+    s.draw();
+    assert!(s.visible("Pairing"));
+    s.hit("Pairing");
+    s.draw();
+    assert_eq!(state(&mut s), crate::pairing::State::Compare);
+    assert!(s.visible("Confirm match"));
+    let role = s.shell.update(&mut s.app, |shell, _| shell.pairing.role);
+    assert_eq!(role, docket_core::pull::signed::Direction::Recording);
+    s.list_key("escape");
+    s.draw();
+    assert_eq!(state(&mut s), crate::pairing::State::Closed);
+}
+
+#[test]
+fn pairing_button_without_a_request_or_pairing_opens_nothing() {
+    let mut s = Session::sized(658., 1040.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pairing.root = Some(s.dir.path().join("trust"));
+    });
+    s.draw();
+    s.hit("Pairing");
+    s.draw();
+    assert_eq!(state(&mut s), crate::pairing::State::Closed);
+}
+
+#[test]
+fn compare_recording_capture_fixture_uses_the_recording_direction_copy() {
+    // The approved recording picture: "Recording · this machine" and "confirm on this machine".
+    let mut s = Session::sized(658., 1040.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pairing.root = Some(s.dir.path().join("trust"));
+        shell.pairing.peer = Arc::new(Inbox);
+    });
+    s.hit("Pairing");
+    s.draw();
+    let text = s.shell.update(&mut s.app, |shell, _| {
+        shell.pairing.approving.clone() + " / " + &shell.pairing.recording
+    });
+    assert_eq!(text, "my_mac / this machine");
 }

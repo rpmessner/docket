@@ -738,7 +738,8 @@ impl Shell {
             .clone();
         let root = stack()
             .track_focus(&focus)
-            .capture_key_down(Self::window_key);
+            .capture_key_down(Self::window_key)
+            .capture_key_down(cx.listener(Self::pairing_key));
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
         }

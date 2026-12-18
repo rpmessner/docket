@@ -4,7 +4,7 @@
 //! The exchange with the other window is behind [`Peer`]; production wires
 //! [`Unavailable`], so nothing is started until `docket-6sw` supplies a transport.
 
-use docket_core::pull::signed::{PairingRecord, TrustStore};
+use docket_core::pull::signed::{Direction, PairingRecord, TrustStore};
 use std::{
     collections::BTreeSet,
     io,
@@ -15,11 +15,12 @@ use std::{
 
 docket_fsm::machine! {
     states { Closed, Start, Connecting, Compare, Waiting, Paired, UnpairConfirm, RevocationPending, Expired, Failed }
-    events { Open, Begin, Ready, Unreachable, Confirm, ConfirmAfterPeer, PeerConfirmed, Timeout, Cancel, ClickUnpair, ConfirmUnpair, ConfirmUnpairOffline, Retry }
+    events { Open, Receive, Begin, Ready, Unreachable, Confirm, ConfirmAfterPeer, PeerConfirmed, Timeout, Cancel, ClickUnpair, ConfirmUnpair, ConfirmUnpairOffline, Retry }
     effects { Exchange, Discard, SendConfirmation, PinConfirmedPair, RevokeAndDestroy, DisableSigningAndDestroyKey }
     refusals { AlreadyOpen, Inactive }
     transitions {
         Closed + Open => Start;
+        Closed + Receive => Compare;
         Start + Begin => Connecting / [Exchange];
         Connecting + Ready => Compare;
         Connecting + Unreachable => Failed / [Discard];
@@ -38,6 +39,7 @@ docket_fsm::machine! {
     }
     refuse {
         Start | Connecting | Compare | Waiting | Paired | UnpairConfirm | RevocationPending | Expired | Failed + Open => AlreadyOpen;
+        Start | Connecting | Compare | Waiting | Paired | UnpairConfirm | RevocationPending | Expired | Failed + Receive => AlreadyOpen;
         Closed | Connecting | Compare | Waiting | Paired | UnpairConfirm | RevocationPending | Expired | Failed + Begin => Inactive;
         Closed | Start | Compare | Waiting | Paired | UnpairConfirm | RevocationPending | Expired | Failed + Ready => Inactive;
         Closed | Start | Compare | Waiting | Paired | UnpairConfirm | RevocationPending | Expired | Failed + Unreachable => Inactive;
@@ -74,6 +76,18 @@ pub(crate) trait Peer {
     /// # Errors
     /// Fails when the far window does not acknowledge the revocation.
     fn revoke(&self, transcript_id: &str, epoch: u64) -> io::Result<()>;
+
+    /// A pairing request from an approving window waiting for this machine to compare.
+    /// Read-only and cheap; the badge on Pairing reads it on each frame.
+    fn incoming(&self) -> Option<Incoming>;
+}
+
+/// A pairing request received by the recording machine (`docket-6sw` fills this in).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Incoming {
+    pub(crate) approving: String,
+    pub(crate) projects: Vec<String>,
+    pub(crate) code: String,
 }
 
 /// Production peer while the transport is absent: refuses every exchange.
@@ -94,6 +108,10 @@ impl Peer for Unavailable {
     fn revoke(&self, _transcript_id: &str, _epoch: u64) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, UNAVAILABLE))
     }
+
+    fn incoming(&self) -> Option<Incoming> {
+        None
+    }
 }
 
 /// Window-side ceremony window after both screens show the code (`PAIR_CONFIRM_WINDOW_SECS`).
@@ -107,6 +125,8 @@ pub(crate) struct Sheet {
     /// This window's name. Herdr exposes no name for this machine, so it falls back.
     pub(crate) approving: String,
     pub(crate) recording: String,
+    /// Which end of the pairing this window plays.
+    pub(crate) role: Direction,
     pub(crate) projects: Vec<String>,
     pub(crate) excluded: BTreeSet<String>,
     pub(crate) code: Option<String>,
@@ -126,6 +146,7 @@ impl Default for Sheet {
             state: State::Closed,
             approving: APPROVING_FALLBACK.into(),
             recording: String::new(),
+            role: Direction::Approving,
             projects: Vec::new(),
             excluded: BTreeSet::new(),
             code: None,
@@ -141,6 +162,9 @@ impl Default for Sheet {
 
 /// Shown for this window until Herdr exposes this machine's own name.
 pub(crate) const APPROVING_FALLBACK: &str = "this window";
+
+/// Shown for the recording machine until Herdr exposes its own name (see `APPROVING_FALLBACK`).
+pub(crate) const RECORDING_FALLBACK: &str = "this machine";
 
 /// Scrim over the window: black at alpha 0x87, matched to the approved pictures (about 0.47 of the baseline).
 pub(crate) const SCRIM: u32 = 0x0000_0087;
@@ -172,6 +196,23 @@ impl Sheet {
         self.store()
             .and_then(|store| store.list())
             .unwrap_or_else(|_| Vec::new())
+    }
+
+    /// Recording side: an incoming request moves Closed to Compare with the code to compare.
+    pub(crate) fn receive(&mut self, incoming: Incoming) {
+        if self.state != State::Closed {
+            return;
+        }
+        self.role = Direction::Recording;
+        incoming.approving.clone_into(&mut self.approving);
+        RECORDING_FALLBACK.clone_into(&mut self.recording);
+        self.projects = incoming.projects;
+        self.excluded.clear();
+        self.code = Some(incoming.code);
+        self.error = None;
+        self.peer_confirmed = false;
+        self.deadline = Instant::now().checked_add(CONFIRM_WINDOW);
+        self.fire(Event::Receive);
     }
 
     /// Seconds left in the confirmation window, or `None` before the code is shown.

@@ -263,7 +263,7 @@ impl Shell {
         let grouped = self.machine_grouped();
         let mut bar = self.local_machine(t, grouped, cx);
         if !grouped {
-            return self.add_button(kit::group(t).child(bar), t, cx);
+            return self.pairing_button(self.add_button(kit::group(t).child(bar), t, cx), t, cx);
         }
         // Keep keyboard traversal stable even as the strip promotes the
         // current machine to the front of its scroll viewport.
@@ -352,7 +352,11 @@ impl Shell {
                     cx.stop_propagation();
                 }
             }));
-        self.add_button(kit::group(t).flex_none().child(tabs), t, cx)
+        self.pairing_button(
+            self.add_button(kit::group(t).flex_none().child(tabs), t, cx),
+            t,
+            cx,
+        )
     }
     pub(crate) fn far_work_link(
         target: &docket_core::stalled::ledger::Target,
