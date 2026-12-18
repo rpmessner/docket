@@ -447,6 +447,6 @@ fn checkins_captures() {
     ] {
         let mut s = capture_session(width, appearance);
         configure_checkins(&mut s, Ok(registry), open);
-        save_shot(&mut s, &out.join(change).join(format!("{stage}.png")));
+        save_shot(&mut s, &out.join(format!("{change}-{stage}.png")));
     }
 }
