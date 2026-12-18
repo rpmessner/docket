@@ -3,6 +3,7 @@ mod args;
 mod capacity;
 mod catalog;
 mod check;
+mod checkins;
 mod doc;
 mod graph;
 mod guard;
@@ -65,7 +66,10 @@ fn updater_command(input: &[String]) -> io::Result<bool> {
     match verb.as_str() {
         "table" => output::updater_table()?,
         "schedule-table" => output::updater_schedule_table()?,
+        "check-in-table" => output::updater_checkin_table()?,
         "identity" => output::updater_identity()?,
+        "check-in" => checkins::record()?,
+        "check-ins" => checkins::list()?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -204,6 +208,9 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
                 writeln!(out, "Copied {} records.", copied.len()).map_err(CliError::Stdout)?;
             }
         }
+        Job::Write if args.cmd.path == "pull unpair" => {
+            pull::unpair(&args)?;
+        }
         Job::Write if args.cmd.path == "triage" => {
             ages::triage(&checkout()?, &args)?;
         }
@@ -223,6 +230,9 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         }
         Job::Read if matches!(args.cmd.path, "pull verify-design" | "pull check-body") => {
             return pull::verify(&args.words, json);
+        }
+        Job::Read if args.cmd.path == "pull pair" => {
+            return pull::pair(&args);
         }
         Job::Read if args.cmd.path == "pull show" => {
             let url = args
