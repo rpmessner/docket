@@ -21,7 +21,7 @@ The "Review <repo>" request button leaves the machine group, where it looked lik
 
 ## Evidence
 
-Captured: 20a275bb2f500a0759ac8e7eacf4417d186e349e d4d25f91cb48fea9da3e513c7ecb35ea9b71b1fb
+Captured: c3af265c3f3115478a220ae0919232c088c568b7 e242a0edd3696666898af89c6e7e23d3f2a9787f
 
 Made-up data, 658 and 1198, dark and light (captures at 2x).
 
