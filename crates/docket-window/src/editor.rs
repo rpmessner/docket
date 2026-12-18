@@ -500,6 +500,7 @@ impl Render for Editor {
                 }),
             )
             .w_full()
+            .map(crate::hit!("editor field"))
             .when(!self.search, |d| d.min_h(px(52.)))
             .when(self.search, |d| d.max_h(px(80.)).overflow_hidden())
             .p_2()
@@ -536,7 +537,7 @@ impl Render for Editor {
                 },
             )
             .absolute()
-            .size_full(),
+            .inset_0(),
         )
     }
 }
