@@ -401,6 +401,7 @@ impl Shell {
             div()
                 .flex()
                 .flex_col()
+                .pb_4()
                 .child(
                     div()
                         .text_color(rgb(t.foreground))

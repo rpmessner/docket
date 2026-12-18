@@ -120,6 +120,7 @@ impl Shell {
         let blocks = crate::markdown::parse(&text.body);
         let content = stack()
             .gap(px(10.))
+            .pb_4()
             .flex_none()
             .child(Self::mail_header(root, m, t, cx))
             .child(

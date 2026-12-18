@@ -2,7 +2,7 @@
 id: docket-lqi.32
 title: "Mac: colour sampling tests miss e6e9ef; two wake tests flaky under load"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-lqi
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 335."
 ---
 
 ## For you
@@ -38,3 +38,4 @@ No
 
 ## Notes
 - 2026-12-17 user: Confirmed on work_mac at 6705c784: input_tests::colours::zero_count_has_a_neutral_tile and input_tests::pull_buttons::check_fill_continues_through_view_run, both 'missing e6e9ef' at colours.rs:41; nothing else fails.
+- 2026-12-17 user: work_mac check docket-lqi.32-check2 at 1f70a7e4 (pull request 335): updater test passes alone; check.sh --full passes all 8 steps with no failing tests.
