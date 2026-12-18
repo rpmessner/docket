@@ -68,7 +68,7 @@ impl Editor {
         }
     }
     fn palette(&self, appearance: Option<docket_platform::Appearance>) -> Theme {
-        let mut theme = self.theme.resolve(appearance);
+        let mut theme = self.theme.for_appearance(appearance);
         if matches!(self.background, Background::Well) {
             theme.background = theme.well;
         }

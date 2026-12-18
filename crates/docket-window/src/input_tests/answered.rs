@@ -48,8 +48,9 @@ fn answered_tab_shows_a_muted_count_without_attention_badge() {
     for appearance in [Dark, Light] {
         let mut s = Session::sized(1198., 720.);
         s.shell.update(&mut s.app, |shell, cx| {
-            shell.model.as_mut().unwrap().theme =
-                crate::theme::Theme::default().resolve(Some(appearance));
+            shell.model.as_mut().unwrap().theme = crate::theme::Theme::default()
+                .resolve(Some(appearance))
+                .pinned();
             cx.notify();
         });
         s.draw();
@@ -67,8 +68,9 @@ fn answered_tab_shows_a_muted_count_without_attention_badge() {
         let repo_root = s.dir.path().join("alpha");
         s.shell.update(&mut s.app, |shell, cx| {
             crate::pulls::tests::seed_reviews(&mut shell.pulls, &repo_root, &["test-1"]);
-            shell.model.as_mut().unwrap().theme =
-                crate::theme::Theme::default().resolve(Some(appearance));
+            shell.model.as_mut().unwrap().theme = crate::theme::Theme::default()
+                .resolve(Some(appearance))
+                .pinned();
             cx.notify();
         });
         s.draw();
@@ -233,7 +235,9 @@ fn answered_tab_count_captures() {
             let mut model = Model::default();
             model.add_repo(repo);
             model.questions.insert(repo_root.clone(), questions);
-            model.theme = crate::theme::Theme::default().resolve(Some(appearance));
+            model.theme = crate::theme::Theme::default()
+                .resolve(Some(appearance))
+                .pinned();
 
             s.shell.update(&mut s.app, |shell, cx| {
                 crate::pulls::tests::seed_reviews(

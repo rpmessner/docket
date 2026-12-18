@@ -59,7 +59,7 @@ mod tests {
         crate::executable::install(
             &root.join("gh"),
             &format!(
-                "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid' ] || exit 1\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\"}}'\n"
+                "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,baseRefName' ] || exit 1\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"baseRefName\":\"main\"}}'\n"
             ),
             0o755,
         );
@@ -353,5 +353,97 @@ mod tests {
         let response = show(root, true);
         assert!(!response.approved);
         assert_eq!(response.reason, "missing");
+    }
+
+    #[test]
+    fn linked_repo_only_approves_its_work_branch() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        fs::create_dir(root.join("tickets")).expect("tickets");
+        put(
+            &root.join("docket.toml"),
+            "prefix = 'demo'\ncode_repo = './code'\nwork_branch = 'develop'\n",
+        );
+        git(root, &["add", "docket.toml"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "link",
+            ],
+        );
+        let code = root.join("code");
+        fs::create_dir(&code).expect("code");
+        checkout(&code);
+        put(
+            &root.join("docket/config.toml"),
+            &format!("repos = [{root:?}]"),
+        );
+        let set_base = |base: &str| {
+            crate::executable::install(
+                &root.join("gh"),
+                &format!(
+                    "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,baseRefName' ] || exit 1\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"baseRefName\":\"{base}\"}}'\n"
+                ),
+                0o755,
+            );
+        };
+        // Publish a real owner receipt into the ticket checkout while targeting develop.
+        docket_core::pull::receipt::Store::local(URL, root, false)
+            .expect("store")
+            .publish(HEAD)
+            .expect("publish");
+        assert!(
+            !code.join(".git/docket").exists(),
+            "nothing is written to the code repo"
+        );
+        set_base("develop");
+        let approved = show(root, true);
+        assert!(approved.approved);
+        assert_eq!(approved.reason, "owner_approved");
+        assert!(approved.approved_at.is_some());
+        assert_eq!(approved.head.as_deref(), Some(HEAD));
+
+        // When the pull request's target changes on the forge, the earlier receipt no longer approves.
+        set_base("main");
+        let rejected = show(root, true);
+        assert!(!rejected.approved);
+        assert_eq!(rejected.reason, "wrong_target");
+        assert_eq!(rejected.approved_at, None);
+        assert_eq!(rejected.head.as_deref(), Some(HEAD));
+
+        // A broken code link never falls back to the ticket repo's own origin.
+        git(
+            root,
+            &["remote", "add", "origin", "git@github.com:demo/app.git"],
+        );
+        fs::remove_dir_all(&code).expect("remove code");
+        set_base("develop");
+        let broken = show(root, true);
+        assert!(!broken.approved);
+        assert_eq!(broken.reason, "unconfigured");
+        assert_eq!(broken.approved_at, None);
+    }
+
+    #[test]
+    fn unlinked_repo_approves_any_target_branch() {
+        let dir = setup("repos");
+        let root = dir.path();
+        docket_core::pull::receipt::Store::local(URL, root, false)
+            .expect("store")
+            .publish(HEAD)
+            .expect("publish");
+        let gh = root.join("gh");
+        let script = fs::read_to_string(&gh).expect("script");
+        crate::executable::install(&gh, &script.replace("\"main\"", "\"release/2.4\""), 0o755);
+        let approved = show(root, true);
+        assert!(approved.approved);
+        assert_eq!(approved.reason, "owner_approved");
     }
 }
