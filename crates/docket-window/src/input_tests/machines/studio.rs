@@ -589,3 +589,108 @@ fn studio_views() {
         );
     }
 }
+
+#[test]
+fn signed_far_approval_destination_shots() {
+    let dir = std::env::var_os("DOCKET_SIGNED_SHOTS").map(PathBuf::from);
+    if let Some(root) = &dir {
+        fs::create_dir_all(root).unwrap();
+    }
+    let shot = |s: &mut Session, name: &str, width: u16| {
+        if let Some(root) = &dir {
+            capture(s, &root.join(format!("after-{name}-{width}.png")));
+        }
+    };
+    for width in [1198_u16, 658] {
+        let mut s = Session::sized(f32::from(width), 1000.);
+        fixture(&mut s, "pulls");
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.rename_selected_machine("desktop");
+            shell.machines.populate_pull(false);
+            cx.notify();
+        });
+        s.draw();
+        assert!(s.visible("Pair both windows to approve here. You can still approve on desktop."));
+        shot(&mut s, "setup", width);
+
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.attach_signed_review("desktop", "my_mac");
+            cx.notify();
+        });
+        s.draw();
+        assert!(s.visible("Approve on desktop") && s.visible("Paired with desktop"));
+        shot(&mut s, "ready", width);
+
+        s.hit("Approve on desktop");
+        assert!(s.visible("Approving…") && s.visible("Checking a41bc27…"));
+        shot(&mut s, "busy", width);
+
+        if width == 1198 {
+            s.shell.update(&mut s.app, |shell, cx| {
+                shell.machines.signed_pull_disconnect();
+                cx.notify();
+            });
+            s.draw();
+            assert!(s.visible("Checking whether desktop saved your approval…"));
+            shot(&mut s, "unknown", width);
+        }
+
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell
+                .machines
+                .signed_pull_outcome(docket_core::remote::Outcome::Confirmed {
+                    address: None,
+                    at: "2026-12-17T14:32:00Z".into(),
+                    version: "rev-1".into(),
+                    notice: docket_core::remote::Notice::None,
+                });
+            cx.notify();
+        });
+        s.draw();
+        assert!(s.visible("Approved from my_mac · a41bc27 · 14:32 UTC"));
+        shot(&mut s, "receipt", width);
+
+        if width == 1198 {
+            capture_signed_refusals(&mut s, width, dir.as_deref());
+        }
+    }
+}
+
+fn capture_signed_refusals(s: &mut Session, width: u16, dir: Option<&std::path::Path>) {
+    for (name, outcome) in [
+        (
+            "stale",
+            docket_core::remote::Outcome::Changed {
+                reason: "Version changed".into(),
+            },
+        ),
+        (
+            "expired",
+            docket_core::remote::Outcome::Refused {
+                reason: "Request expired. Refresh and approve again.".into(),
+            },
+        ),
+        (
+            "unpaired",
+            docket_core::remote::Outcome::Refused {
+                reason: "Pairing ended.".into(),
+            },
+        ),
+    ] {
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.signed_pull_reset();
+            shell.machines.attach_signed_review("desktop", "my_mac");
+            cx.notify();
+        });
+        s.draw();
+        s.hit("Approve on desktop");
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.signed_pull_outcome(outcome);
+            cx.notify();
+        });
+        s.draw();
+        if let Some(root) = dir {
+            capture(s, &root.join(format!("after-{name}-{width}.png")));
+        }
+    }
+}

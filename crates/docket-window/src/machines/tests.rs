@@ -94,22 +94,34 @@ impl Machines {
         self.signed_approvals.attempts.clear();
     }
 
+    pub(crate) fn rename_selected_machine(&mut self, name: &str) {
+        self.routes.first_mut().unwrap().name = name.into();
+        self.selected = Some(name.into());
+    }
+
     pub(crate) fn signed_pull_fixture(&mut self, recording_name: &str, approving_name: &str) {
+        self.selected = Some("work_mac".into());
+        self.pull_fixture(false);
+        self.routes.first_mut().unwrap().name = recording_name.into();
+        self.selected = Some(recording_name.into());
+        let data = self.session_mut().unwrap().data.as_mut().unwrap();
+        let project = data.projects.first_mut().unwrap();
+        project.name = "docket".into();
+        self.attach_signed_review(recording_name, approving_name);
+    }
+
+    pub(crate) fn attach_signed_review(&mut self, recording_name: &str, approving_name: &str) {
         use docket_core::pull::signed::{
             DeploymentGate, Direction, MemoryKeyProvider, PairTranscript, PullLifecycle,
             ReviewSnapshot, SignedReview,
             pair::{build_record, new_contribution},
         };
-        self.selected = Some("work_mac".into());
-        self.pull_fixture(false);
-        self.routes.first_mut().unwrap().name = recording_name.into();
-        self.selected = Some(recording_name.into());
         let machine_id = self.current().unwrap().clone();
         let data = self.session_mut().unwrap().data.as_mut().unwrap();
         data.signed_approval_version = Some(1);
         let store = data.store.clone();
         let project = data.projects.first_mut().unwrap();
-        project.name = "docket".into();
+        let project_name = project.name.clone();
         let pull = project
             .sections
             .pulls
@@ -129,7 +141,7 @@ impl Machines {
             "ep-app",
             "k-app",
             &store,
-            vec!["docket".into()],
+            vec![project_name.clone()],
             &app_keys,
         )
         .unwrap();
@@ -139,7 +151,7 @@ impl Machines {
             "ep-rec",
             "k-rec",
             &store,
-            vec!["docket".into()],
+            vec![project_name.clone()],
             &rec_keys,
         )
         .unwrap();
@@ -165,7 +177,7 @@ impl Machines {
         let rec_pair = build_record(&transcript, Direction::Recording, "k-rec", ac, rc).unwrap();
         let snapshot = ReviewSnapshot {
             store: store.clone(),
-            project: "docket".into(),
+            project: project_name,
             target: pull.url.clone(),
             head: pull.oid.clone(),
             base_ref: pull.base.clone(),
@@ -212,6 +224,10 @@ impl Machines {
 
     pub(crate) fn pull_fixture(&mut self, conflict: bool) {
         self.fixture("connected", vec![]);
+        self.populate_pull(conflict);
+    }
+
+    pub(crate) fn populate_pull(&mut self, conflict: bool) {
         let data = self.session_mut().unwrap().data.as_mut().unwrap();
         let p = data
             .projects
