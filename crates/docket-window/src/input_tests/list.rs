@@ -110,19 +110,9 @@ fn command_window_shortcuts_work_when_the_focused_element_is_gone() {
     static MINIMIZED: AtomicUsize = AtomicUsize::new(0);
 
     let mut s = Session::open();
-    // Opening a project's queue from its badge leaves focus on a handle the next frame no longer
-    // paints, so GPUI's dispatch path is the window root and the shell's key listeners never run.
-    s.hit("needs you beta");
-    let unpainted = s
-        .app
-        .update_window(s.handle.into(), |_, w, cx| {
-            w.focused(cx).is_some_and(|h| !h.is_rendered(w))
-        })
-        .expect("focus");
-    assert!(
-        unpainted,
-        "the regression needs focus on an unpainted handle"
-    );
+    // Focus a handle that is never painted so GPUI's dispatch path is the window root alone and
+    // no listener on the shell runs; bind_shortcuts must still intercept window shortcuts.
+    let detached = s.app.update(|cx| cx.focus_handle());
     // GPUI's test platform ignores quit and leaves hide and minimize unimplemented.
     s.app.update(|cx| {
         cx.set_global(docket_platform::KeyMap::Command);
@@ -134,6 +124,17 @@ fn command_window_shortcuts_work_when_the_focused_element_is_gone() {
         });
     });
     for key in ["cmd-h", "cmd-m", "cmd-q", "cmd-w"] {
+        let unpainted = s
+            .app
+            .update_window(s.handle.into(), |_, w, cx| {
+                detached.focus(w, cx);
+                w.focused(cx).is_some_and(|h| !h.is_rendered(w))
+            })
+            .expect("focus");
+        assert!(
+            unpainted,
+            "the regression needs focus on an unpainted handle ({key})"
+        );
         let result = s.window_key(key);
         assert!(!result.propagate, "{key}");
         assert!(result.default_prevented, "{key}");
