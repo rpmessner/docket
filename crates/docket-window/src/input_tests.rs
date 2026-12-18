@@ -614,6 +614,7 @@ mod pull_buttons;
 mod reader_park;
 mod requests;
 mod scope_card;
+mod scroll_padding;
 
 const COMPLETE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
 
@@ -719,6 +720,7 @@ impl Session {
             crate::theme::pin_input_font(cx);
         });
         let shell = app.new(|_| shell);
+        app.update(Shell::bind_shortcuts);
         let handle = app
             .open_window(size(px(width), px(height)), |_, _| shell.clone())
             .expect("window");
