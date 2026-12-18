@@ -667,6 +667,8 @@ fn arrows_traverse_pinned_all_projects_tab() {
     assert_eq!(s.state().repo.as_deref(), Some("form-bench"));
 }
 
+const AGREED_SHA: &str = "c7e4a920b14d9f6e208a31c74e55f0921a8b0002";
+
 #[test]
 fn remote_machine_pins_all_projects_chip_with_divider() {
     for width in [1198_u16, 658] {
@@ -675,6 +677,22 @@ fn remote_machine_pins_all_projects_chip_with_divider() {
         s.shell.update(&mut s.app, |shell, _| {
             shell.machines.selected = Some("work_mac".into());
             shell.machines.ticket_fixture(&repo, false);
+            // This test is about the chips, not revisions: the far build agrees with this one.
+            let agreed = docket_core::remote::PeerRevision {
+                running_sha: Some(AGREED_SHA.into()),
+                window_open: true,
+                installed_sha: Some(AGREED_SHA.into()),
+                updater: docket_core::remote::Updater::Current,
+                failure_stage: None,
+            };
+            shell.machines.revision_fixture(
+                "work_mac",
+                Some(AGREED_SHA),
+                Some(&agreed),
+                false,
+                false,
+                std::time::Duration::ZERO,
+            );
         });
         s.draw();
         if width == 658 {
