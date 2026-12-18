@@ -363,6 +363,6 @@ impl Shell {
             .on_key_down(cx.listener(Self::approval_tab))
             .children(self.connection_panel(&repo.root, t, cx))
             .children(self.limit_notice(repo, &self.approved(repo), t))
-            .child(self.waiting_list(sections))
+            .child(self.waiting_list(sections, t))
     }
 }

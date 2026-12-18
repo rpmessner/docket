@@ -162,13 +162,14 @@ fn face(t: Theme, kind: Kind, hue: u32, state: State) -> Div {
         State::Focus => ring(d, t),
     }
 }
-pub(crate) fn control(
+fn control_body(
     t: Theme,
     id: impl Into<ElementId>,
     label: String,
     kind: Kind,
     hue: u32,
     state: State,
+    content: impl FnOnce(Button, String) -> Button,
 ) -> Button {
     let role = match kind {
         Kind::Check => Role::CheckBox,
@@ -184,7 +185,7 @@ pub(crate) fn control(
     } else {
         label
     };
-    face(t, kind, hue, state)
+    let button = face(t, kind, hue, state)
         .id(id)
         .role(role)
         .when(matches!(state, State::Busy(_)), |d| {
@@ -193,33 +194,64 @@ pub(crate) fn control(
                 .child(div().absolute().inset(px(-1.)).block_mouse_except_scroll())
         })
         .when(enabled, |d| d.map(crate::hit!(label.clone())))
-        .aria_label(label.clone())
-        .when(kind == Kind::Link, |d| link(d, t, state))
-        .when(!matches!(kind, Kind::Check | Kind::Status), |d| {
-            d.child(label)
-        })
-        .when(kind == Kind::Menu, |d| menu(d, t, state))
-        .when(kind == Kind::Tab, |d| tab(d, state))
-        .when(enabled, |d| {
-            d.focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .hover(|s| {
-                    if state == State::On {
-                        s.underline()
-                    } else {
-                        hover(s, t, kind, hue)
-                    }
-                })
-                .active(|s| pressed(s, t, kind, hue))
-                .focus_visible(|s| ring(s, t))
-        })
+        .aria_label(label.clone());
+    content(button, label).when(enabled, |d| {
+        d.focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .hover(|s| {
+                if state == State::On {
+                    s.underline()
+                } else {
+                    hover(s, t, kind, hue)
+                }
+            })
+            .active(|s| pressed(s, t, kind, hue))
+            .focus_visible(|s| ring(s, t))
+    })
+}
+pub(crate) fn control(
+    t: Theme,
+    id: impl Into<ElementId>,
+    label: String,
+    kind: Kind,
+    hue: u32,
+    state: State,
+) -> Button {
+    control_body(t, id, label, kind, hue, state, |d, label| {
+        d.when(kind == Kind::Link, |d| link(d, t, state))
+            .when(!matches!(kind, Kind::Check | Kind::Status), |d| {
+                d.child(label)
+            })
+            .when(kind == Kind::Menu, |d| menu(d, t, state))
+            .when(kind == Kind::Tab, |d| tab(d, state))
+    })
 }
 pub(crate) fn primary(t: Theme, id: impl Into<ElementId>, label: String, state: State) -> Button {
     control(t, id, label, Kind::Primary, t.accent, state)
 }
 pub(crate) fn secondary(t: Theme, id: impl Into<ElementId>, label: String, state: State) -> Button {
     control(t, id, label, Kind::Secondary, t.accent, state)
+}
+pub(crate) fn secondary_with_icon(
+    t: Theme,
+    id: impl Into<ElementId>,
+    icon: Icon,
+    label: String,
+    state: State,
+) -> Button {
+    control_body(
+        t,
+        id,
+        label,
+        Kind::Secondary,
+        t.accent,
+        state,
+        |d, label| {
+            d.child(icon.draw(13., t.muted))
+                .child(div().min_w_0().truncate().child(label))
+        },
+    )
 }
 pub(crate) fn named_link(t: Theme, id: impl Into<ElementId>, label: String, icon: Icon) -> Button {
     div()
