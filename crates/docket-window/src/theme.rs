@@ -165,9 +165,14 @@ impl Theme {
         }
     }
 
+    /// Whether this palette has a light background relative to its foreground.
+    pub(crate) fn is_light(self) -> bool {
+        light(self.background) > light(self.foreground)
+    }
+
     /// Neutral inset on a card. In light mode chrome nearly matches the card surface.
     pub(crate) fn inset_fill(self) -> u32 {
-        if light(self.background) > light(self.foreground) {
+        if self.is_light() {
             self.background
         } else {
             self.chrome

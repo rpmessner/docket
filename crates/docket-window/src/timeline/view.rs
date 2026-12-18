@@ -85,7 +85,7 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .child(calendar.header(open.len(), false, t, cx))
-            .child(
+            .child(crate::scroll_cue::wrap(
                 div()
                     .id("far-timeline")
                     .track_scroll(scroll)
@@ -96,7 +96,10 @@ impl Shell {
                     .children(open.into_iter().map(|item| {
                         Timeline::from_remote(item).view(&calendar, t, self, Lane::Far(item), cx)
                     })),
-            )
+                scroll,
+                t.background,
+                t,
+            ))
     }
     pub(crate) fn timeline_view(&self, t: Theme, cx: &Context<Self>) -> Div {
         let groups: Vec<_> = self
@@ -152,7 +155,10 @@ impl Shell {
             .when_some(self.triage.focus.as_ref(), InteractiveElement::track_focus)
             .on_key_down(cx.listener(super::triage::tab))
             .child(header)
-            .child(list)
+            .child(
+                crate::scroll_cue::wrap(list, &self.scroll.timeline, t.background, t)
+                    .map(crate::hit!("timeline viewport")),
+            )
     }
 }
 impl Axis {
