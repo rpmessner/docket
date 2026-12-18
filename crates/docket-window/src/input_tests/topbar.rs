@@ -313,6 +313,35 @@ fn pending_request(root: &std::path::Path) -> docket_core::onboarding::Request {
     serde_json::from_str(&raw).unwrap()
 }
 
+fn assert_leading_icon(
+    s: &mut Session,
+    button: gpui::Bounds<gpui::Pixels>,
+    frame: &image::RgbaImage,
+    color: u32,
+    context: &str,
+) {
+    let window_width = s
+        .shell
+        .update(&mut s.app, |shell, _| u32::from(shell.size.width));
+    let scale = |p: u32| {
+        p.saturating_mul(frame.width())
+            .checked_div(window_width)
+            .unwrap()
+    };
+    let [_, mr, mg, mb] = color.to_be_bytes();
+    let left = u32::from(button.left());
+    let cols = scale(left.saturating_add(14))..scale(left.saturating_add(28));
+    let mut rows = scale(u32::from(button.top()).saturating_add(6))
+        ..scale(u32::from(button.bottom()).saturating_sub(6));
+    assert!(
+        rows.any(|y| {
+            cols.clone()
+                .any(|x| frame.get_pixel(x, y).0[..3] == [mr, mg, mb])
+        }),
+        "expected leading + icon in {context}"
+    );
+}
+
 #[test]
 fn request_button_uses_project_side_and_secondary_style() {
     use crate::theme::Theme;
@@ -372,26 +401,12 @@ fn request_button_uses_project_side_and_secondary_style() {
             s.assert_frame_no_ink("Review atlas-web", &frame, theme.accent);
             s.assert_frame_ink("Review atlas-web", &frame, theme.surface);
             s.assert_frame_ink("Review atlas-web", &frame, theme.muted);
-
-            // Confirm the leading + icon renders in the left interior (away from the 1px border and text).
-            let window_width = s
-                .shell
-                .update(&mut s.app, |shell, _| u32::from(shell.size.width));
-            let scale_px = |p: gpui::Pixels| {
-                u32::from(p)
-                    .saturating_mul(frame.width())
-                    .checked_div(window_width)
-                    .unwrap()
-            };
-            let [_, mr, mg, mb] = theme.muted.to_be_bytes();
-            let cols = scale_px(review.left() + px(14.))..scale_px(review.left() + px(28.));
-            let mut rows = scale_px(review.top() + px(6.))..scale_px(review.bottom() - px(6.));
-            assert!(
-                rows.any(|y| {
-                    cols.clone()
-                        .any(|x| frame.get_pixel(x, y).0[..3] == [mr, mg, mb])
-                }),
-                "expected leading + icon in {appearance:?} at {width}"
+            assert_leading_icon(
+                &mut s,
+                review,
+                &frame,
+                theme.muted,
+                &format!("{appearance:?} at {width}"),
             );
 
             s.hit("Review atlas-web");
@@ -503,7 +518,6 @@ fn request_button_fits_with_many_projects_and_opens_by_keyboard() {
         "project_room must account for request cluster: {picker:?}"
     );
 
-    // Tab from Local machine -> Add machine -> Review button, then activate with Enter.
     s.hit("Local machine");
     s.draw();
     for key in ["tab", "tab"] {
