@@ -124,12 +124,13 @@ fn linked_header() {
                 continue;
             };
             s.shell.update(&mut s.app, |shell, _| {
-                shell.model.as_mut().unwrap().theme =
-                    Theme::default().resolve(Some(if tone == "light" {
+                shell.model.as_mut().unwrap().theme = Theme::default()
+                    .resolve(Some(if tone == "light" {
                         docket_platform::Appearance::Light
                     } else {
                         docket_platform::Appearance::Dark
-                    }));
+                    }))
+                    .pinned();
             });
             s.draw();
             let bytes = s.shell.update(&mut s.app, |shell, cx| {

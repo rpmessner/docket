@@ -76,7 +76,8 @@ fn zero_count_has_a_neutral_tile() {
     for appearance in [Light, Dark] {
         let mut s = Session::sized(1198., 720.);
         s.shell.update(&mut s.app, |shell, _| {
-            shell.model.as_mut().unwrap().theme = Theme::default().resolve(Some(appearance));
+            shell.model.as_mut().unwrap().theme =
+                Theme::default().resolve(Some(appearance)).pinned();
         });
         s.hit("Epic map");
         s.draw();
