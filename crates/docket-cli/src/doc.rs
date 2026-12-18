@@ -1,6 +1,6 @@
 use crate::{CliError, output, usage};
 use docket_core::doc::{build_path, note_path};
-use std::env;
+use std::{env, io::Write as _};
 
 pub(super) fn show(words: &[&str]) -> Result<(), CliError> {
     let ["loop", ticket] = words else {
@@ -8,6 +8,33 @@ pub(super) fn show(words: &[&str]) -> Result<(), CliError> {
     };
     let record = docket_core::doc::read_loop(&env::current_dir()?, ticket)?;
     output::json(&record).map_err(CliError::Stdout)
+}
+
+pub(super) fn takeover(root: &std::path::Path, words: &[&str]) -> Result<(), CliError> {
+    let [ticket] = words else {
+        return Err(usage("expected doc takeover <ticket-id>").into());
+    };
+    let address = env::var("HC_TERMINAL_ID")
+        .ok()
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| {
+            usage("doc takeover requires HC_TERMINAL_ID: run it in the coordinator terminal")
+        })?;
+    let snapshot = docket_core::herdr::snapshot()?;
+    if !snapshot.is_live_coordinator(&address) {
+        return Err(usage("doc takeover must run in a live coordinator terminal").into());
+    }
+    let main = docket_core::Repository::main_checkout(root)?;
+    let repo = docket_core::Repository::load(&main)?;
+    if repo
+        .get(ticket)
+        .is_none_or(|t| t.status() != docket_core::Status::InProgress)
+    {
+        return Err(usage("doc takeover needs an in_progress ticket").into());
+    }
+    docket_core::doc::take_over(&main, ticket, &address)?;
+    writeln!(std::io::stdout().lock(), "Took over {ticket}")?;
+    Ok(())
 }
 
 pub(super) fn run(words: &[&str], next: bool, json: bool) -> Result<(), CliError> {

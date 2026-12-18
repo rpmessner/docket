@@ -215,6 +215,7 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             ages::triage(&checkout()?, &args)?;
         }
         Job::Write if args.cmd.path == "build-limit" => capacity::set(&args)?,
+        Job::Write if args.cmd.path == "doc takeover" => doc::takeover(&checkout()?, &args.words)?,
         Job::Write if args.cmd.path == "repo add" => return check::run(&checkout()?, &args),
         Job::Write => write::run(&checkout()?, args)?,
         Job::Read if args.cmd.path == "pull sent-back" => {

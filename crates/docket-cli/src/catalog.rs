@@ -767,6 +767,16 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "doc takeover",
+        "Record that this coordinator took over a ticket's build loop.",
+        "<ticket-id>",
+        "Run in the live coordinator terminal (HC_TERMINAL_ID) for an in_progress ticket whose build has gone. Appends\n'- Taken over: <time> by coordinator <terminal>' to builds/<ticket-id>/loop.md in the main checkout.\nWhile this terminal is live, the ticket reads as the coordinator's own build, not a stale claim.\nRefuses a missing loop or one already taken over.",
+        &[],
+        ["doc takeover app-1", "doc takeover app-2"],
+        "Confirmation line."
+    ),
+    command!(
+        Write,
         "message",
         "Send an answer or finding to the owner's Inbox.",
         "<command>",
