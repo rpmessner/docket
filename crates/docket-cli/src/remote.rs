@@ -97,12 +97,15 @@ fn document(store: String, request: &remote::DocumentRequest) -> io::Result<Vec<
 
 /// The peer's running window and installed CLI, and its updater's status.
 fn revision() -> remote::PeerRevision {
-    let running = super::ui::running_sha().ok().flatten();
+    let (window_open, running) = match super::ui::running_sha() {
+        Ok(super::ui::Window::Open(sha)) => (true, sha),
+        _ => (false, None),
+    };
     let updater = docket_platform::updater_dir()
         .map_or((remote::Updater::Unverified, None), |root| {
             remote::read_updater(&root)
         });
-    remote::observe_peer(running, docket_wire::SOURCE_SHA, updater)
+    remote::observe_peer(window_open, running, docket_wire::SOURCE_SHA, updater)
 }
 
 fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Overview {

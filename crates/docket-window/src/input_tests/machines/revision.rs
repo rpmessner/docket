@@ -2,7 +2,6 @@
 use super::studio::{self, fixture};
 use crate::input_tests::Session;
 use docket_core::remote::{PeerRevision, Updater};
-use docket_platform::Appearance::{Dark, Light};
 use std::{fs, path::PathBuf, time::Duration};
 
 const HERE: &str = "c7e4a920b14d9f6e208a31c74e55f0921a8b0002";
@@ -130,7 +129,7 @@ fn offline_peer_keeps_last_known_revision_and_waits_for_reconnect() {
         Some(&updating),
         true,
         false,
-        Duration::from_secs(14 * 60),
+        Duration::from_mins(14),
     );
     assert!(s.visible("Waiting for reconnect"));
     assert!(s.visible("cedar_mac 8f3c2a1 (last known 14m ago)"));
@@ -177,8 +176,183 @@ fn relaunch_pending_shows_ready_to_relaunch_for_an_older_window() {
 
 fn capture(s: &mut Session, path: &std::path::Path) {
     // `save_capture` refuses to overwrite, so a re-run replaces the previous image.
-    let _ = fs::remove_file(path);
+    if path.exists() {
+        fs::remove_file(path).unwrap();
+    }
     studio::capture(s, path);
+}
+
+/// One far-tab view to capture: a made-up peer in one width, theme and state.
+struct Shot {
+    name: &'static str,
+    width: f32,
+    appearance: docket_platform::Appearance,
+    machine: &'static str,
+    peer: Option<PeerRevision>,
+    lost: bool,
+    details: bool,
+    age: Duration,
+}
+
+fn shot(
+    name: &'static str,
+    width: f32,
+    appearance: docket_platform::Appearance,
+    machine: &'static str,
+    peer: Option<PeerRevision>,
+) -> Shot {
+    Shot {
+        name,
+        width,
+        appearance,
+        machine,
+        peer,
+        lost: false,
+        details: false,
+        age: Duration::ZERO,
+    }
+}
+
+/// The seven approved views, named as the pictures on docket-2ht.7.
+fn pictured() -> Vec<Shot> {
+    use docket_platform::Appearance::{Dark, Light};
+    vec![
+        Shot {
+            details: true,
+            ..shot(
+                "updating-details-1198-dark",
+                1198.,
+                Dark,
+                "cedar_mac",
+                Some(peer(Some(OLD), Some(OLD), Updater::Updating)),
+            )
+        },
+        shot(
+            "ready-658-light",
+            658.,
+            Light,
+            "cedar_mac",
+            Some(peer(Some(OLD), Some(OLD), Updater::Ready)),
+        ),
+        Shot {
+            details: true,
+            ..shot(
+                "retrying-cli-1198-light",
+                1198.,
+                Light,
+                "cedar_mac",
+                Some(PeerRevision {
+                    failure_stage: Some("build".into()),
+                    ..peer(None, Some(OLD), Updater::Retrying)
+                }),
+            )
+        },
+        shot(
+            "waiting-hook-1198-dark",
+            1198.,
+            Dark,
+            "maple_mac",
+            Some(peer(Some(OLD), Some(OLD), Updater::WaitingHook)),
+        ),
+        shot(
+            "not-enabled-658-light",
+            658.,
+            Light,
+            "maple_mac",
+            Some(peer(Some(OLD), Some(OLD), Updater::NotEnabled)),
+        ),
+        Shot {
+            lost: true,
+            details: true,
+            ..shot("version-unknown-658-dark", 658., Dark, "cedar_mac", None)
+        },
+        Shot {
+            lost: true,
+            age: Duration::from_mins(14),
+            ..shot(
+                "waiting-reconnect-658-dark",
+                658.,
+                Dark,
+                "cedar_mac",
+                Some(peer(Some(OLD), Some(OLD), Updater::Updating)),
+            )
+        },
+    ]
+}
+
+/// States the coordinator chose to follow the pick, plus the agreement case.
+fn not_pictured() -> Vec<Shot> {
+    use docket_platform::Appearance::{Dark, Light};
+    vec![
+        Shot {
+            details: true,
+            ..shot(
+                "ready-older-window-1198-dark",
+                1198.,
+                Dark,
+                "cedar_mac",
+                Some(peer(Some(OLD), Some(NEW), Updater::Current)),
+            )
+        },
+        Shot {
+            details: true,
+            ..shot(
+                "closed-current-1198-light",
+                1198.,
+                Light,
+                "cedar_mac",
+                Some(peer(None, Some(OLD), Updater::Current)),
+            )
+        },
+        shot(
+            "offline-updater-658-dark",
+            658.,
+            Dark,
+            "cedar_mac",
+            Some(peer(Some(OLD), Some(OLD), Updater::Offline)),
+        ),
+        Shot {
+            details: true,
+            ..shot(
+                "unverified-658-light",
+                658.,
+                Light,
+                "cedar_mac",
+                Some(peer(Some(OLD), Some(OLD), Updater::Unverified)),
+            )
+        },
+        shot(
+            "retrying-no-stage-658-dark",
+            658.,
+            Dark,
+            "cedar_mac",
+            Some(peer(None, Some(OLD), Updater::Retrying)),
+        ),
+        shot(
+            "agree-1198-dark",
+            1198.,
+            Dark,
+            "cedar_mac",
+            Some(peer(Some(HERE), Some(HERE), Updater::Current)),
+        ),
+    ]
+}
+
+fn render(dir: &std::path::Path, list: Vec<Shot>) {
+    for item in list {
+        let mut s = Session::sized(item.width, 810.);
+        far(
+            &mut s,
+            item.machine,
+            item.peer.as_ref(),
+            item.lost,
+            item.details,
+            item.age,
+        );
+        light_or_dark(&mut s, item.appearance);
+        s.draw();
+        capture(&mut s, &dir.join(format!("{}.png", item.name)));
+    }
 }
 
 /// Real whole-window captures of the far revision line. Set `DOCKET_REVISION_SHOTS` to a folder.
@@ -187,162 +361,7 @@ fn far_revision_captures() {
     let Some(dir) = std::env::var_os("DOCKET_REVISION_SHOTS").map(PathBuf::from) else {
         return;
     };
-    fs::create_dir_all(&dir).unwrap();
     fs::create_dir_all(dir.join("not-pictured")).unwrap();
-    let shoot = |name: &str,
-                 width: f32,
-                 appearance: docket_platform::Appearance,
-                 machine: &str,
-                 peer_state: Option<PeerRevision>,
-                 lost: bool,
-                 details: bool,
-                 age: Duration| {
-        let mut s = Session::sized(width, 810.);
-        far(&mut s, machine, peer_state.as_ref(), lost, details, age);
-        light_or_dark(&mut s, appearance);
-        s.draw();
-        capture(&mut s, &dir.join(format!("{name}.png")));
-    };
-    let updating = peer(Some(OLD), Some(OLD), Updater::Updating);
-    let ready = peer(Some(OLD), Some(OLD), Updater::Ready);
-    let retry = PeerRevision {
-        failure_stage: Some("build".into()),
-        ..peer(None, Some(OLD), Updater::Retrying)
-    };
-    let hook = peer(Some(OLD), Some(OLD), Updater::WaitingHook);
-    let off = peer(Some(OLD), Some(OLD), Updater::NotEnabled);
-    let reject = peer(Some(OLD), Some(OLD), Updater::Unverified);
-    let older_window = peer(Some(OLD), Some(NEW), Updater::Current);
-    let closed_current = peer(None, Some(OLD), Updater::Current);
-    let fourteen = Duration::from_secs(14 * 60);
-    shoot(
-        "updating-details-1198-dark",
-        1198.,
-        Dark,
-        "cedar_mac",
-        Some(updating),
-        false,
-        true,
-        Duration::ZERO,
-    );
-    shoot(
-        "ready-658-light",
-        658.,
-        Light,
-        "cedar_mac",
-        Some(ready),
-        false,
-        false,
-        Duration::ZERO,
-    );
-    shoot(
-        "retrying-cli-1198-light",
-        1198.,
-        Light,
-        "cedar_mac",
-        Some(retry),
-        false,
-        true,
-        Duration::ZERO,
-    );
-    shoot(
-        "waiting-hook-1198-dark",
-        1198.,
-        Dark,
-        "maple_mac",
-        Some(hook),
-        false,
-        false,
-        Duration::ZERO,
-    );
-    shoot(
-        "not-enabled-658-light",
-        658.,
-        Light,
-        "maple_mac",
-        Some(off),
-        false,
-        false,
-        Duration::ZERO,
-    );
-    shoot(
-        "version-unknown-658-dark",
-        658.,
-        Dark,
-        "cedar_mac",
-        None,
-        true,
-        true,
-        Duration::ZERO,
-    );
-    shoot(
-        "waiting-reconnect-658-dark",
-        658.,
-        Dark,
-        "cedar_mac",
-        Some(peer(Some(OLD), Some(OLD), Updater::Updating)),
-        true,
-        false,
-        fourteen,
-    );
-    shoot(
-        "not-pictured/ready-older-window-1198-dark",
-        1198.,
-        Dark,
-        "cedar_mac",
-        Some(older_window),
-        false,
-        true,
-        Duration::ZERO,
-    );
-    shoot(
-        "not-pictured/closed-current-1198-light",
-        1198.,
-        Light,
-        "cedar_mac",
-        Some(closed_current),
-        false,
-        true,
-        Duration::ZERO,
-    );
-    shoot(
-        "not-pictured/offline-updater-658-dark",
-        658.,
-        Dark,
-        "cedar_mac",
-        Some(peer(Some(OLD), Some(OLD), Updater::Offline)),
-        false,
-        false,
-        Duration::ZERO,
-    );
-    shoot(
-        "not-pictured/unverified-658-light",
-        658.,
-        Light,
-        "cedar_mac",
-        Some(reject),
-        false,
-        true,
-        Duration::ZERO,
-    );
-    shoot(
-        "not-pictured/retrying-no-stage-658-dark",
-        658.,
-        Dark,
-        "cedar_mac",
-        Some(peer(None, Some(OLD), Updater::Retrying)),
-        false,
-        false,
-        Duration::ZERO,
-    );
-    shoot(
-        "not-pictured/agree-1198-dark",
-        1198.,
-        Dark,
-        "cedar_mac",
-        Some(peer(Some(HERE), Some(HERE), Updater::Current)),
-        false,
-        false,
-        Duration::ZERO,
-    );
+    render(&dir, pictured());
+    render(&dir.join("not-pictured"), not_pictured());
 }

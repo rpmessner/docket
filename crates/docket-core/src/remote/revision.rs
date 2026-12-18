@@ -77,8 +77,8 @@ fn valid_sha(sha: &str) -> bool {
 #[derive(serde::Deserialize)]
 struct Status {
     version: u8,
-    #[serde(default)]
-    status: Option<String>,
+    #[serde(default, rename = "status")]
+    state: Option<String>,
     #[serde(default)]
     blocker: Option<String>,
     #[serde(default)]
@@ -110,7 +110,7 @@ pub fn read_updater(root: &Path) -> (Updater, Option<String>) {
     let stage = status
         .failure_stage
         .filter(|s| !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_lowercase()));
-    let updater = match status.status.as_deref() {
+    let updater = match status.state.as_deref() {
         Some("current") => Updater::Current,
         Some("checking" | "building" | "activating") => Updater::Updating,
         Some("ready") => Updater::Ready,
@@ -130,14 +130,14 @@ pub fn read_updater(root: &Path) -> (Updater, Option<String>) {
 /// Build the peer's view from what the far machine can see locally.
 #[must_use]
 pub fn observe(
-    running: Option<Option<String>>,
+    window_open: bool,
+    running: Option<String>,
     installed: Option<&str>,
     updater: (Updater, Option<String>),
 ) -> PeerRevision {
-    let window_open = running.is_some();
     let valid = |sha: String| valid_sha(&sha).then_some(sha);
     PeerRevision {
-        running_sha: running.flatten().and_then(valid),
+        running_sha: running.and_then(valid),
         window_open,
         installed_sha: installed.map(str::to_owned).and_then(valid),
         updater: updater.0,
@@ -251,7 +251,11 @@ mod tests {
 
     fn status(json: &str) -> (Updater, Option<String>) {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("schedule-status.json"), json).unwrap();
+        std::io::Write::write_all(
+            &mut std::fs::File::create(dir.path().join("schedule-status.json")).unwrap(),
+            json.as_bytes(),
+        )
+        .unwrap();
         super::read_updater(dir.path())
     }
 

@@ -9,7 +9,7 @@ use docket_core::remote::{
     AgreementEffect, AgreementEvent, AgreementState, PeerRevision, Updater, agreement_step,
     fresh_event,
 };
-use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
+use gpui::{Div, FontWeight, Stateful, div, prelude::*, px, rgb};
 use std::time::{Duration, SystemTime};
 
 /// The agreement state, the last revisions the peer reported, and the Details toggle.
@@ -36,7 +36,7 @@ impl Track {
     /// A connected snapshot arrived. `peer` is `None` when it carried no revision.
     pub(crate) fn observe(&mut self, peer: Option<&PeerRevision>, now: SystemTime) {
         let event = fresh_event(self.here.as_deref(), peer);
-        self.step(event, peer.cloned(), now);
+        self.step(event, peer, now);
     }
 
     /// The link to the peer dropped or a read failed.
@@ -44,14 +44,14 @@ impl Track {
         self.step(AgreementEvent::Lost, None, SystemTime::now());
     }
 
-    fn step(&mut self, event: AgreementEvent, peer: Option<PeerRevision>, now: SystemTime) {
+    fn step(&mut self, event: AgreementEvent, peer: Option<&PeerRevision>, now: SystemTime) {
         let Ok(change) = agreement_step(self.state, event);
         self.state = change.to;
         for effect in change.effects {
             match effect {
                 AgreementEffect::Remember => {
-                    if let Some(peer) = peer.clone() {
-                        self.peer = Some((peer, now));
+                    if let Some(peer) = peer {
+                        self.peer = Some((peer.clone(), now));
                     }
                 }
                 AgreementEffect::Forget | AgreementEffect::Clear => self.peer = None,
@@ -86,7 +86,7 @@ impl Track {
         let seen = SystemTime::now()
             .checked_sub(age)
             .unwrap_or(SystemTime::UNIX_EPOCH);
-        self.step(fresh_event(self.here.as_deref(), peer), peer.cloned(), seen);
+        self.step(fresh_event(self.here.as_deref(), peer), peer, seen);
         if lost {
             self.lost();
         }
@@ -149,12 +149,13 @@ fn meta(phrase: Option<Phrase>, t: Theme) -> (&'static str, u32, Option<Icon>) {
 fn short_pair(here: Option<&str>, peer: Option<&str>) -> (Option<String>, Option<String>) {
     match (here, peer) {
         (Some(h), Some(p)) => {
-            let mut len = 7_usize;
-            let max = h.len().min(p.len());
-            while len < max && h.as_bytes()[..len] == p.as_bytes()[..len] {
-                len = len.saturating_add(1);
-            }
-            (Some(h[..len].to_owned()), Some(p[..len].to_owned()))
+            // The first character where they differ, so each prefix stays distinct.
+            let common = h.chars().zip(p.chars()).take_while(|(a, b)| a == b).count();
+            let len = common.saturating_add(1).max(7);
+            (
+                Some(h.chars().take(len).collect()),
+                Some(p.chars().take(len).collect()),
+            )
         }
         (h, p) => (
             h.map(|s| s.chars().take(7).collect()),
@@ -211,7 +212,7 @@ fn peer_label(name: &str, view: &View<'_>, short: Option<&str>) -> String {
     let Some(peer) = view.peer else {
         return name.to_owned();
     };
-    let short = short.map(|s| format!(" {s}")).unwrap_or_default();
+    let short = short.map_or_else(String::new, |s| format!(" {s}"));
     if let Some(elapsed) = view.last_known {
         let kind = if peer.window_open { "" } else { " CLI" };
         return format!("{name}{kind}{short} (last known {})", ago(elapsed));
@@ -229,16 +230,18 @@ fn detail_note(name: &str, view: &View<'_>, here: Option<&str>, t: Theme) -> Opt
     let note = match phrase {
         Phrase::Updating => format!(
             "Building {} in the background on {name}. Clears after fresh agreement; compatible actions stay available.",
-            here.map(short_of).unwrap_or_default()
+            here.map_or_else(String::new, short_of)
         ),
         Phrase::Ready => match peer {
             Some(p) if p.relaunch_pending() => format!(
                 "Update {} is installed on {name}. Click 'Relaunch to update' there to switch.",
-                p.installed_sha.as_deref().map(short_of).unwrap_or_default()
+                p.installed_sha
+                    .as_deref()
+                    .map_or_else(String::new, short_of)
             ),
             _ => format!(
                 "Update {} is staged and verified on {name}. Click 'Relaunch to update' there to switch.",
-                here.map(short_of).unwrap_or_default()
+                here.map_or_else(String::new, short_of)
             ),
         },
         Phrase::Retrying => {
@@ -246,11 +249,11 @@ fn detail_note(name: &str, view: &View<'_>, here: Option<&str>, t: Theme) -> Opt
                 .and_then(|p| p.failure_stage.as_deref())
                 .map_or_else(|| "update".to_owned(), str::to_owned);
             let closed = match peer {
-                Some(p) if !p.window_open => p
-                    .installed_sha
-                    .as_deref()
-                    .map(|sha| format!(" (window closed; installed CLI is {})", short_of(sha)))
-                    .unwrap_or_default(),
+                Some(p) if !p.window_open => {
+                    p.installed_sha.as_deref().map_or_else(String::new, |sha| {
+                        format!(" (window closed; installed CLI is {})", short_of(sha))
+                    })
+                }
                 _ => String::new(),
             };
             format!(
@@ -300,7 +303,6 @@ fn short_of(sha: &str) -> String {
 }
 
 fn detail_row(label: String, sha: Option<&str>, t: Theme, mono_font: &'static str) -> Div {
-    let hit = sha.map_or_else(|| "No revision reported yet".to_owned(), str::to_owned);
     div()
         .flex()
         .flex_wrap()
@@ -321,12 +323,12 @@ fn detail_row(label: String, sha: Option<&str>, t: Theme, mono_font: &'static st
                 .font_family(mono_font)
                 .text_size(px(11.5))
                 .text_color(rgb(t.foreground))
-                .map(crate::hit!(hit))
+                .map(crate::hit!(full.to_owned()))
                 .child(full.to_owned()),
             None => div()
                 .text_size(px(11.5))
                 .text_color(rgb(t.muted))
-                .map(crate::hit!(hit))
+                .map(crate::hit!("No revision reported yet"))
                 .child("No revision reported yet"),
         })
 }
@@ -351,7 +353,7 @@ fn detail_rows(name: &str, view: &View<'_>, t: Theme, mono_font: &'static str) -
         .last_known
         .map(|elapsed| format!(" (last known {})", ago(elapsed)));
     if peer.window_open {
-        let label = last.clone().unwrap_or_else(|| " (running window)".into());
+        let label = last.unwrap_or_else(|| " (running window)".into());
         rows.push(detail_row(
             format!("{name}{label}"),
             peer.running_sha.as_deref(),
@@ -384,82 +386,8 @@ impl Shell {
         let session: &Session = self.machines.session()?;
         let view = session.revision.view(SystemTime::now())?;
         let mono_font = mono(cx);
-        let (here_short, peer_short) =
-            short_pair(view.here, view.peer.and_then(PeerRevision::shown));
-        let (label, color, icon) = meta(view.phrase, t);
+        let (_, color, _) = meta(view.phrase, t);
         let open = view.details;
-        let text_size = px(12.);
-
-        let mut segments = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x(px(6.))
-            .gap_y(px(3.))
-            .text_size(text_size)
-            .child(mark(icon, color, 13.))
-            .child(div().text_color(rgb(t.muted)).child("Here"))
-            .child(
-                div()
-                    .font_family(mono_font)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(t.foreground))
-                    .child(here_short.unwrap_or_else(|| "unknown".into())),
-            )
-            .child(div().text_color(rgb(t.muted)).child("·"))
-            .child({
-                let peer = peer_label(name, &view, peer_short.as_deref());
-                div()
-                    .text_color(rgb(t.muted))
-                    .map(crate::hit!(peer.clone()))
-                    .child(peer)
-            });
-        if view.phrase.is_some() {
-            let text = match (
-                view.phrase,
-                view.peer.and_then(|p| p.failure_stage.as_deref()),
-            ) {
-                (Some(Phrase::Retrying), Some(stage)) => format!("Retrying: {stage}"),
-                _ => label.to_owned(),
-            };
-            segments = segments
-                .child(div().text_color(rgb(t.muted)).child("·"))
-                .child(t.pill(color).map(crate::hit!(text.clone())).child(text));
-        }
-
-        let toggle = kit::disclosure(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(4.))
-                .h(px(22.))
-                .px(px(7.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(rgb(if open { t.accent } else { t.control_border() }))
-                .bg(rgb(if open {
-                    t.wash(t.accent, 15)
-                } else {
-                    t.inset_fill()
-                }))
-                .text_size(px(11.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(if open { t.accent } else { t.foreground }))
-                .child("Details")
-                .child(Icon::Down.draw(12., if open { t.accent } else { t.muted }))
-                .map(crate::hit!("revision details")),
-            "revision details",
-            "Details",
-            open,
-        )
-        .on_key_down(kit::tab_key)
-        .on_click(cx.listener(|shell, _, _, cx| {
-            if let Some(s) = shell.machines.session_mut() {
-                s.revision.toggle();
-            }
-            cx.notify();
-        }));
 
         let bar = div()
             .relative()
@@ -477,38 +405,122 @@ impl Shell {
             .border_color(rgb(t.border))
             .map(crate::hit!("revision line"))
             .child(accent(color))
-            .child(segments.flex_1().min_w_0())
-            .child(toggle);
+            .child(segments(&view, name, t, mono_font).flex_1().min_w_0())
+            .child(toggle(open, t, cx));
 
         let mut container = div().flex().flex_col().mx(Theme::inset()).child(bar);
         if open {
-            let mut panel = div()
-                .relative()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .px(px(12.))
-                .py(px(8.))
-                .bg(rgb(t.inset_fill()))
-                .border_b_1()
-                .border_color(rgb(t.border))
-                .child(accent(color));
-            for row in detail_rows(name, &view, t, mono_font) {
-                panel = panel.child(row);
-            }
-            if let Some((note, note_color)) = detail_note(name, &view, view.here, t) {
-                panel = panel.child(
-                    div()
-                        .pt(px(2.))
-                        .text_size(px(11.5))
-                        .text_color(rgb(note_color))
-                        .child(note),
-                );
-            }
-            container = container.child(panel);
+            container = container.child(panel(name, &view, color, t, mono_font));
         }
         Some(container)
     }
+}
+
+/// The phrase line: the mark, both short revisions and the status pill.
+fn segments(view: &View<'_>, name: &str, t: Theme, mono_font: &'static str) -> Div {
+    let (here_short, peer_short) = short_pair(view.here, view.peer.and_then(PeerRevision::shown));
+    let (label, color, icon) = meta(view.phrase, t);
+    let mut line = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(6.))
+        .gap_y(px(3.))
+        .text_size(px(12.))
+        .child(mark(icon, color, 13.))
+        .child(div().text_color(rgb(t.muted)).child("Here"))
+        .child(
+            div()
+                .font_family(mono_font)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(t.foreground))
+                .child(here_short.unwrap_or_else(|| "unknown".into())),
+        )
+        .child(div().text_color(rgb(t.muted)).child("·"));
+    let peer = peer_label(name, view, peer_short.as_deref());
+    line = line.child(
+        div()
+            .text_color(rgb(t.muted))
+            .map(crate::hit!(peer.clone()))
+            .child(peer),
+    );
+    if view.phrase.is_some() {
+        let text = match (
+            view.phrase,
+            view.peer.and_then(|p| p.failure_stage.as_deref()),
+        ) {
+            (Some(Phrase::Retrying), Some(stage)) => format!("Retrying: {stage}"),
+            _ => label.to_owned(),
+        };
+        line = line
+            .child(div().text_color(rgb(t.muted)).child("·"))
+            .child(t.pill(color).map(crate::hit!(text.clone())).child(text));
+    }
+    line
+}
+
+fn toggle(open: bool, t: Theme, cx: &Context<Shell>) -> Stateful<Div> {
+    kit::disclosure(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .h(px(22.))
+            .px(px(7.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(rgb(if open { t.accent } else { t.control_border() }))
+            .bg(rgb(if open {
+                t.wash(t.accent, 15)
+            } else {
+                t.inset_fill()
+            }))
+            .text_size(px(11.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(if open { t.accent } else { t.foreground }))
+            .child("Details")
+            .child(Icon::Down.draw(12., if open { t.accent } else { t.muted }))
+            .map(crate::hit!("revision details")),
+        "revision details",
+        "Details",
+        open,
+    )
+    .on_key_down(kit::tab_key)
+    .on_click(cx.listener(|shell, _, _, cx| {
+        if let Some(s) = shell.machines.session_mut() {
+            s.revision.toggle();
+        }
+        cx.notify();
+    }))
+}
+
+/// The expanded full-revision panel under the line.
+fn panel(name: &str, view: &View<'_>, color: u32, t: Theme, mono_font: &'static str) -> Div {
+    let mut panel = div()
+        .relative()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .px(px(12.))
+        .py(px(8.))
+        .bg(rgb(t.inset_fill()))
+        .border_b_1()
+        .border_color(rgb(t.border))
+        .child(accent(color));
+    for row in detail_rows(name, view, t, mono_font) {
+        panel = panel.child(row);
+    }
+    if let Some((note, note_color)) = detail_note(name, view, view.here, t) {
+        panel = panel.child(
+            div()
+                .pt(px(2.))
+                .text_size(px(11.5))
+                .text_color(rgb(note_color))
+                .child(note),
+        );
+    }
+    panel
 }
 
 fn accent(color: u32) -> Div {
