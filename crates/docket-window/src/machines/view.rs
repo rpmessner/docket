@@ -1023,10 +1023,20 @@ impl Shell {
         if selected.is_some() && project.is_none() {
             return root
                 .child(format!("Unavailable on {name}. Choose another project."))
-                .child(list);
+                .child(crate::scroll_cue::wrap(
+                    list,
+                    &s.decision_scroll,
+                    t.background,
+                    t,
+                ));
         }
         if selected.is_none() && matches!(s.prefs.page.tab, Tab::Go | Tab::Steps) {
-            return root.child(list.child(line(format!("Choose a project on {name}"))));
+            return root.child(crate::scroll_cue::wrap(
+                list.child(line(format!("Choose a project on {name}"))),
+                &s.decision_scroll,
+                t.background,
+                t,
+            ));
         }
         for p in projects
             .into_iter()
@@ -1034,7 +1044,12 @@ impl Shell {
         {
             list = list.child(section(self, s, p, name, t, cx));
         }
-        root.child(list)
+        root.child(crate::scroll_cue::wrap(
+            list,
+            &s.decision_scroll,
+            t.background,
+            t,
+        ))
     }
     fn machine_status(&self, name: &str, now: SystemTime) -> Div {
         let session = self.machines.session();
