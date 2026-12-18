@@ -363,7 +363,7 @@ fn advisory_rollup() {
         )
         .unwrap();
         let pull = rows.first().unwrap();
-        let state = pull.decision(false, false);
+        let state = pull.decision(false, super::decision::Scope::Allowed);
         assert_eq!(state, expected);
         assert_eq!(
             action(state, None),
@@ -837,4 +837,71 @@ fn gh_failures_are_bounded_and_redacted() {
     // Keep the pipes open past a nonzero budget, without a descendant holding them.
     stub(root, "exec /bin/sleep 10");
     assert_eq!(run(Duration::from_millis(100)), Some("GitHub timed out"));
+}
+
+#[test]
+fn linked_cache_classifies_unrecorded_stacked_and_other_target() {
+    use super::decision::{Scope, State};
+    use super::refresh::Cache;
+    let now = super::Instant::now();
+    let remote = super::Remote::parse("https://github.com/silverleaf/darkroom.git");
+    let link = docket_core::CodeLink {
+        configured: "./darkroom".into(),
+        branch: "develop".into(),
+        prefix: Some("photo".into()),
+        checkout: Ok(std::path::PathBuf::from("/tmp/darkroom")),
+        remote: Some(remote.clone()),
+    };
+    let make = |n: u64, head: &str, base: &str| {
+        let mut p = parse(SAMPLE.as_bytes()).unwrap().pop().unwrap();
+        p.number = n;
+        p.url = format!("https://github.com/silverleaf/darkroom/pull/{n}");
+        p.head_ref_name = head.into();
+        p.base_ref_name = base.into();
+        p
+    };
+    let mut cache = Cache::new(now);
+    cache.retarget(&remote, false, Some(&link));
+    let rows = vec![
+        make(9, "deps/decoder", "develop"), // unrecorded on develop
+        make(10, "feat/unrec-child", "deps/decoder"), // recorded targeting unrecorded -> OtherTarget
+        make(14, "feat/album", "develop"),            // recorded on develop -> Allowed
+        make(15, "feat/export", "feat/album"),        // recorded stacked on #14 -> Stacked
+        make(16, "feat/print", "feat/export"),        // recorded stacked on #15 -> Stacked
+        make(17, "release/2.4", "main"),              // recorded off-target -> OtherTarget
+        make(20, "cycle/a", "cycle/b"),               // recorded cycle -> OtherTarget
+        make(21, "cycle/b", "cycle/a"),               // recorded cycle -> OtherTarget
+    ];
+    for n in [10, 14, 15, 16, 17, 20, 21] {
+        cache
+            .recorded
+            .insert_url(&format!("https://github.com/silverleaf/darkroom/pull/{n}"));
+    }
+    cache.rows = Some(rows);
+    let rows = cache.rows.as_ref().unwrap();
+    assert_eq!(cache.scope(&rows[0]), Scope::Unrecorded);
+    assert_eq!(cache.decision(&rows[0]), State::Unrecorded);
+    assert!(!cache.waiting(&rows[0]));
+
+    assert_eq!(cache.scope(&rows[1]), Scope::OtherTarget);
+    assert_eq!(cache.scope(&rows[2]), Scope::Allowed);
+    assert!(cache.waiting(&rows[2]));
+
+    assert_eq!(cache.scope(&rows[3]), Scope::Stacked);
+    assert_eq!(cache.decision(&rows[3]), State::Stacked);
+    assert!(!cache.waiting(&rows[3]));
+
+    assert_eq!(cache.scope(&rows[4]), Scope::Stacked);
+    assert_eq!(cache.scope(&rows[5]), Scope::OtherTarget);
+    assert_eq!(cache.scope(&rows[6]), Scope::OtherTarget);
+    assert_eq!(cache.scope(&rows[7]), Scope::OtherTarget);
+
+    // Unlinked repos ignore recorded and target branch.
+    let mut unlinked = Cache::new(now);
+    unlinked.retarget(&remote, false, None);
+    unlinked.rows = cache.rows.clone();
+    for p in unlinked.rows.as_ref().unwrap() {
+        assert_eq!(unlinked.scope(p), Scope::Allowed);
+        assert!(unlinked.waiting(p));
+    }
 }

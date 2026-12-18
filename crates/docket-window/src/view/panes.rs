@@ -190,7 +190,7 @@ impl Shell {
                 .child(div().flex_1())
                 .child(self.decisions_toggle(t, cx));
         }
-        tabs
+        tabs.on_key_down(crate::kit::tab_key)
     }
     pub(super) fn decision_items(&self) -> Vec<super::strip::Item> {
         let far = self.machines.decision_data();

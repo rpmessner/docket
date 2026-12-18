@@ -3,7 +3,7 @@ use super::Pull;
 use docket_core::pull::sent_back::{Delivery, Record};
 
 docket_fsm::machine! {
-    states { Mergeable, Pending, Draft, Failing, Conflicts, MissingEvidence, Checking, SentBack, Approved, OtherTarget }
+    states { Mergeable, Pending, Draft, Failing, Conflicts, MissingEvidence, Checking, SentBack, Approved, OtherTarget, Unrecorded, Stacked }
     events { Approve, SendBack, Retry }
     effects { SaveApproval, RequestFix }
     refusals { Unavailable }
@@ -13,16 +13,28 @@ docket_fsm::machine! {
         SentBack + Retry => SentBack / [RequestFix];
     }
     refuse {
-        Failing | Conflicts | MissingEvidence | Checking | SentBack | Approved | OtherTarget + Approve => Unavailable;
-        Mergeable | Pending | Draft | Checking | SentBack | Approved | OtherTarget + SendBack => Unavailable;
-        Mergeable | Pending | Draft | Failing | Conflicts | MissingEvidence | Checking | Approved | OtherTarget + Retry => Unavailable;
+        Failing | Conflicts | MissingEvidence | Checking | SentBack | Approved | OtherTarget | Unrecorded | Stacked + Approve => Unavailable;
+        Mergeable | Pending | Draft | Checking | SentBack | Approved | OtherTarget | Unrecorded | Stacked + SendBack => Unavailable;
+        Mergeable | Pending | Draft | Failing | Conflicts | MissingEvidence | Checking | Approved | OtherTarget | Unrecorded | Stacked + Retry => Unavailable;
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Scope {
+    #[default]
+    Allowed,
+    Unrecorded,
+    Stacked,
+    OtherTarget,
+}
+
 impl Pull {
-    pub(super) fn decision(&self, approved: bool, off_target: bool) -> State {
-        if off_target {
-            return State::OtherTarget;
+    pub(super) fn decision(&self, approved: bool, scope: Scope) -> State {
+        match scope {
+            Scope::Unrecorded => return State::Unrecorded,
+            Scope::Stacked => return State::Stacked,
+            Scope::OtherTarget => return State::OtherTarget,
+            Scope::Allowed => {}
         }
         let mut status = self.status().0;
         if !approved && !matches!(status, State::Failing | State::Conflicts) {
@@ -57,8 +69,8 @@ impl Pull {
         }
     }
 
-    pub(super) fn waiting(&self, approved: bool, off_target: bool) -> bool {
-        let state = self.decision(approved, off_target);
+    pub(super) fn waiting(&self, approved: bool, scope: Scope) -> bool {
+        let state = self.decision(approved, scope);
         state == State::Checking || action(state, self.sent_back.as_ref()).is_some()
     }
 }
@@ -75,7 +87,7 @@ pub(super) fn action(state: State, record: Option<&Record>) -> Option<Event> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Event, State, TABLE, step};
+    use super::{Event, Scope, State, TABLE, step};
     #[test]
     fn only_blockers_can_request_a_fix() {
         for row in TABLE {
@@ -102,17 +114,37 @@ mod tests {
             .unwrap()
             .pop()
             .unwrap();
-        assert_eq!(pull.decision(false, false), State::Mergeable);
-        assert_eq!(pull.decision(true, false), State::Approved);
-        assert!(pull.waiting(false, false));
-        assert!(!pull.waiting(true, false));
+        assert_eq!(pull.decision(false, Scope::Allowed), State::Mergeable);
+        assert_eq!(pull.decision(true, Scope::Allowed), State::Approved);
+        assert!(pull.waiting(false, Scope::Allowed));
+        assert!(!pull.waiting(true, Scope::Allowed));
 
-        assert_eq!(pull.decision(false, true), State::OtherTarget);
-        assert_eq!(pull.decision(true, true), State::OtherTarget);
-        assert!(!pull.waiting(false, true));
-        assert!(!pull.waiting(true, true));
+        assert_eq!(pull.decision(false, Scope::OtherTarget), State::OtherTarget);
+        assert_eq!(pull.decision(true, Scope::OtherTarget), State::OtherTarget);
+        assert!(!pull.waiting(false, Scope::OtherTarget));
+        assert!(!pull.waiting(true, Scope::OtherTarget));
         assert!(step(State::OtherTarget, Event::Approve).is_err());
         assert!(step(State::OtherTarget, Event::SendBack).is_err());
         assert!(step(State::OtherTarget, Event::Retry).is_err());
+    }
+
+    #[test]
+    fn unrecorded_and_stacked_override_approval_and_waiting() {
+        let pull = super::super::forge::parse(super::super::tests::SAMPLE.as_bytes())
+            .unwrap()
+            .pop()
+            .unwrap();
+        for (scope, expected) in [
+            (Scope::Unrecorded, State::Unrecorded),
+            (Scope::Stacked, State::Stacked),
+        ] {
+            assert_eq!(pull.decision(false, scope), expected);
+            assert_eq!(pull.decision(true, scope), expected);
+            assert!(!pull.waiting(false, scope));
+            assert!(!pull.waiting(true, scope));
+            assert!(step(expected, Event::Approve).is_err());
+            assert!(step(expected, Event::SendBack).is_err());
+            assert!(step(expected, Event::Retry).is_err());
+        }
     }
 }

@@ -49,6 +49,7 @@ pub(super) struct Cache {
     link: Option<docket_core::CodeLink>,
     pub(super) generation: Arc<()>,
     pub(super) approvals: std::collections::BTreeMap<String, super::approval::Saved>,
+    pub(super) recorded: docket_core::pull::recorded::Recorded,
     state: State,
     pub(super) manual: bool,
     started: Instant,
@@ -75,6 +76,7 @@ impl Cache {
             link: None,
             generation: Arc::new(()),
             approvals: std::collections::BTreeMap::new(),
+            recorded: docket_core::pull::recorded::Recorded::default(),
             state: State::Idle,
             manual: false,
             started: now,
@@ -126,15 +128,60 @@ impl Cache {
             .as_ref()
             .is_some_and(|link| link.branch != p.base_ref_name)
     }
+    pub(super) fn is_recorded(&self, p: &Pull) -> bool {
+        !self.linked() || self.recorded.recognizes_pull(&p.url, &p.head_ref_name)
+    }
+    fn direct_parent<'a>(&'a self, p: &Pull) -> Option<&'a Pull> {
+        if !self.linked() || !self.is_recorded(p) || !self.off_target(p) {
+            return None;
+        }
+        self.rows.as_ref()?.iter().find(|q| {
+            q.number != p.number && self.is_recorded(q) && q.head_ref_name == p.base_ref_name
+        })
+    }
+    pub(super) fn stacked_parent<'a>(&'a self, p: &Pull) -> Option<&'a Pull> {
+        let parent = self.direct_parent(p)?;
+        let mut seen = std::collections::BTreeSet::from([p.number]);
+        let mut current = parent;
+        while seen.insert(current.number) {
+            let Some(next) = self.direct_parent(current) else {
+                return Some(parent);
+            };
+            current = next;
+        }
+        None
+    }
+    pub(super) fn is_stacked(&self, p: &Pull) -> bool {
+        self.stacked_parent(p).is_some()
+            || (self.linked()
+                && self.is_recorded(p)
+                && self.off_target(p)
+                && self.recorded.recognizes_target(&p.base_ref_name))
+    }
+    pub(super) fn scope(&self, p: &Pull) -> super::decision::Scope {
+        if !self.linked() {
+            return super::decision::Scope::Allowed;
+        }
+        if !self.is_recorded(p) {
+            return super::decision::Scope::Unrecorded;
+        }
+        if self.is_stacked(p) {
+            return super::decision::Scope::Stacked;
+        }
+        if self.off_target(p) {
+            return super::decision::Scope::OtherTarget;
+        }
+        super::decision::Scope::Allowed
+    }
     pub(super) fn approved(&self, p: &Pull) -> bool {
-        !self.off_target(p)
+        self.scope(p) == super::decision::Scope::Allowed
             && matches!(self.approvals.get(&p.url), Some(super::approval::Saved::Receipt(head)) if *head == p.head_ref_oid)
     }
     pub(super) fn decision(&self, p: &Pull) -> super::decision::State {
-        p.decision(self.approved(p), self.off_target(p))
+        p.decision(self.approved(p), self.scope(p))
     }
     pub(super) fn waiting(&self, p: &Pull) -> bool {
-        p.waiting(self.approved(p), self.off_target(p))
+        p.waiting(self.approved(p), self.scope(p))
     }
     pub(super) fn discard(&mut self, now: Instant) -> bool {
         self.advance(Event::Superseded, now);

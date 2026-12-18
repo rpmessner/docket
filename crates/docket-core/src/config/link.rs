@@ -11,6 +11,7 @@ use std::{
 pub struct CodeLink {
     pub configured: String,
     pub branch: String,
+    pub prefix: Option<String>,
     pub checkout: Result<PathBuf, LinkError>,
     pub remote: Option<Remote>,
 }
@@ -114,10 +115,16 @@ impl Repository {
             }
             Err(_) => None,
         };
+        let prefix = config
+            .get("prefix")
+            .and_then(toml::Value::as_str)
+            .filter(|p| crate::valid_id(&format!("{p}-1")))
+            .map(str::to_owned);
         Some(CodeLink {
             remote,
             configured: configured.into(),
             branch: branch.into(),
+            prefix,
             checkout,
         })
     }

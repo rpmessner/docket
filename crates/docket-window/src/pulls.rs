@@ -132,6 +132,8 @@ pub(super) struct Feed {
     sending: BTreeMap<(String, String), Receipt>,
     fix_errors: BTreeMap<(String, String), String>,
     fixes: BTreeMap<(String, String), docket_core::pull::sent_back::Record>,
+    recording: std::collections::BTreeSet<String>,
+    record_errors: BTreeMap<String, String>,
     // Preserve the matching holder if the merge check beats the approval paste.
     merged: BTreeMap<String, Option<String>>,
     // Reserve before dispatch; only a confirmed paste earns the card's receipt.
@@ -479,20 +481,58 @@ impl Shell {
             .map(|p| (p.url.clone(), p.number))
             .collect()
     }
+    fn load_recorded(
+        dir: &Path,
+        linked: bool,
+    ) -> Result<Option<docket_core::pull::recorded::Recorded>, &'static str> {
+        if !linked {
+            return Ok(None);
+        }
+        docket_core::pull::recorded::Recorded::load(dir)
+            .map(Some)
+            .map_err(|_error| "Cannot read recorded pull requests")
+    }
+    fn apply_outcomes(
+        &mut self,
+        root: &Path,
+        outcomes: Vec<(String, String, u64, Result<forge::Outcome, &'static str>)>,
+        tickets: Option<&Repository>,
+        cx: &Context<Self>,
+    ) {
+        for (repo, url, n, state) in outcomes {
+            let notice = match state {
+                Ok(forge::Outcome::Open) => continue,
+                Ok(forge::Outcome::Merged) => {
+                    self.confirmed_merge(root, url, tickets, cx);
+                    continue;
+                }
+                Ok(forge::Outcome::Closed) => delivery::Wake::Closed(repo, n),
+                Err(reason) => {
+                    self.wake_failed(root, format!("#{n}"), reason.into());
+                    continue;
+                }
+            };
+            let address = self.model.as_ref().and_then(|m| m.pull_coordinator(root));
+            let ticket = self.listed_ticket(root, &url);
+            Self::wake_pull(root, address, notice, PullSubject::new(ticket), cx);
+        }
+    }
     fn read_pulls(root: PathBuf, cache: &Cache, path: Option<OsString>, cx: &Context<Self>) {
         let Some(repo) = cache.remote.repo().cloned() else {
             return;
         };
         let watched = cache.watched;
+        let linked = cache.linked();
         let limit = Arc::clone(&cache.limit);
         let generation = Arc::clone(&cache.generation);
         let manual = cache.manual;
         let previous = Self::previous_pulls(cache);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
-            let (result, outcomes, approvals, tickets) = cx
+            let (result, outcomes, approvals, recorded, tickets) = cx
                 .background_spawn(async move {
                     let mut approvals = None;
+                    let mut recorded = None;
                     let timeout = Duration::from_secs(12);
                     let budget = Some((&*limit, manual));
                     let result = forge::list(&repo, &dir, path.as_deref(), timeout, budget)
@@ -500,6 +540,7 @@ impl Shell {
                         .and_then(send_back::restore)
                         .and_then(|rows| {
                             approvals = Some(Self::saved_approvals(&dir, watched, &repo, &rows)?);
+                            recorded = Self::load_recorded(&dir, linked)?;
                             Ok(rows)
                         });
                     let mut outcomes = Vec::new();
@@ -519,7 +560,7 @@ impl Shell {
                         .iter()
                         .any(|(_, _, _, state)| matches!(state, Ok(forge::Outcome::Merged)));
                     let tickets = Self::notice_tickets(&dir, watched, &result, merged);
-                    (result, outcomes, approvals, tickets)
+                    (result, outcomes, approvals, recorded, tickets)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
@@ -545,23 +586,7 @@ impl Shell {
                 if let Ok(rows) = &result {
                     shell.warn_advisory(&root, rows, cx);
                 }
-                for (repo, url, n, state) in outcomes {
-                    let notice = match state {
-                        Ok(forge::Outcome::Open) => continue,
-                        Ok(forge::Outcome::Merged) => {
-                            shell.confirmed_merge(&root, url, tickets.as_ref(), cx);
-                            continue;
-                        }
-                        Ok(forge::Outcome::Closed) => delivery::Wake::Closed(repo, n),
-                        Err(reason) => {
-                            shell.wake_failed(&root, format!("#{n}"), reason.into());
-                            continue;
-                        }
-                    };
-                    let address = shell.model.as_ref().and_then(|m| m.pull_coordinator(&root));
-                    let ticket = shell.listed_ticket(&root, &url);
-                    Self::wake_pull(&root, address, notice, PullSubject::new(ticket), cx);
-                }
+                shell.apply_outcomes(&root, outcomes, tickets.as_ref(), cx);
                 if let Some(cache) = shell.pulls.listings.get_mut(&root) {
                     if let Ok(rows) = &result {
                         cache.holders = Self::listing_holders(rows, tickets.as_ref());
@@ -571,6 +596,9 @@ impl Shell {
                         Self::read_pulls(root.clone(), cache, shell.pulls.path.clone(), cx);
                     } else if let Some(approvals) = approvals {
                         cache.approvals = approvals;
+                        if let Some(recorded) = recorded {
+                            cache.recorded = recorded;
+                        }
                     }
                     shell.check_captures(&root, cx);
                     shell.compare_approvals(&root, cx);
@@ -635,11 +663,7 @@ impl Shell {
                     rows.iter().any(|row| {
                         row.same_inputs(p)
                             && p.evidence.available()
-                            && decision::step(
-                                row.decision(false, cache.off_target(row)),
-                                decision::Event::Approve,
-                            )
-                            .is_ok()
+                            && decision::step(cache.decision(row), decision::Event::Approve).is_ok()
                     })
                 })
             })
@@ -670,10 +694,17 @@ impl Shell {
                         .and_then(|store| {
                             store
                                 .publish_checked(&displayed, || {
-                                    if !store.allows_target(&pull.base_ref_name) {
-                                        return Err(std::io::Error::other(
-                                            "Target branch is not the linked work branch",
-                                        ));
+                                    if let Err(reason) =
+                                        store.allows_pull(&pull.head_ref_name, &pull.base_ref_name)
+                                    {
+                                        let message = if reason
+                                            == docket_core::pull::receipt::Verdict::Unrecorded
+                                        {
+                                            "Pull request is not recorded in Docket"
+                                        } else {
+                                            "Target branch is not the linked work branch"
+                                        };
+                                        return Err(std::io::Error::other(message));
                                     }
                                     if watched {
                                         return Ok(());
@@ -699,6 +730,61 @@ impl Shell {
                         }
                     }
                 }
+            }));
+        })
+        .detach();
+    }
+
+    fn record_pull(&mut self, root: &Path, p: &Pull, cx: &mut Context<Self>) {
+        if !self.decisions_visible()
+            || !self.desk.decision.pulls()
+            || self.pulls.recording.contains(&p.url)
+            || !self.pull_target(root, &p.url)
+            || !self.pulls.listings.get(root).is_some_and(|cache| {
+                cache.linked()
+                    && cache.rows.as_ref().is_some_and(|rows| {
+                        rows.iter().any(|row| {
+                            row.same_inputs(p) && cache.scope(row) == decision::Scope::Unrecorded
+                        })
+                    })
+            })
+        {
+            return;
+        }
+        let root = root.to_owned();
+        let url = p.url.clone();
+        self.pulls.recording.insert(url.clone());
+        self.pulls.record_errors.remove(&url);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let dir = root.clone();
+            let target = url.clone();
+            let saved = cx
+                .background_spawn(async move {
+                    docket_core::pull::recorded::record_pull(&dir, &target)
+                        .map_err(|e| crate::model::cause(&e))?;
+                    docket_core::pull::recorded::Recorded::load(&dir)
+                        .map_err(|_error| String::from("Cannot read recorded pull requests"))
+                })
+                .await;
+            drop(this.update(cx, |shell, cx| {
+                shell.pulls.recording.remove(&url);
+                match saved {
+                    Ok(recorded) => {
+                        shell.last_write = Some(Instant::now());
+                        if let Some(cache) = shell.pulls.listings.get_mut(&root) {
+                            cache.recorded = recorded;
+                        }
+                        shell.check_alerts(cx);
+                    }
+                    Err(error) => {
+                        shell
+                            .pulls
+                            .record_errors
+                            .insert(url, format!("Not recorded. {error}"));
+                    }
+                }
+                cx.notify();
             }));
         })
         .detach();
