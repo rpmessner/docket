@@ -2,7 +2,7 @@
 id: docket-v2x
 title: "Linked repo: only the permitted target branch can be approved"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: ["docket-uh3"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 336."
 ---
 
 ## For you
@@ -39,3 +39,4 @@ Yes
 
 ## Notes
 - 2026-12-17 docket: Backlog: Created without an approved epic
+- 2026-12-17 user: work_mac check docket-v2x-check at 73d6b6b4: v2x tests pass (5 window, 14 receipt). check.sh --full fails only on the updater CLI test (docket-lqi.33) and the two colour tests (docket-lqi.32), both fixed in pull request 335.
