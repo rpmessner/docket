@@ -2,7 +2,7 @@
 id: docket-3tw
 title: "Linked repo: keep picture evidence on the machine"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: ["docket-uh3"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 337."
 ---
 
 ## For you
@@ -40,3 +40,4 @@ Yes
 ## Notes
 - 2026-12-17 docket: Backlog: Created without an approved epic
 - 2026-12-17 user: 2026-12-17 on close: message mac/t2d (work_mac skills coordinator); it releases sk-rsl and sk-w5j (relayed by mac/t28).
+- 2026-12-17 user: work_mac check docket-3tw-check2 at 39c13b27: local_evidence passes (3); check.sh --full fails only on the updater test and two colour tests fixed by pull request 335. Later commits da02f31d (format) and 0b9b5847 (publish documents) change no code.
