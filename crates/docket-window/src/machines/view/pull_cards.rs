@@ -96,6 +96,29 @@ fn destination_copy(
     }
 }
 
+fn pull_for_header<'a>(p: &'a Pull, card_face: &CardFace) -> std::borrow::Cow<'a, Pull> {
+    match card_face {
+        CardFace::Receipt { .. } if p.approved != Some(true) => {
+            let mut copy = p.clone();
+            copy.approved = Some(true);
+            std::borrow::Cow::Owned(copy)
+        }
+        CardFace::Stale if p.approved.is_some() => {
+            let mut copy = p.clone();
+            copy.approved = None;
+            std::borrow::Cow::Owned(copy)
+        }
+        CardFace::Setup
+        | CardFace::Ready
+        | CardFace::Busy
+        | CardFace::Unknown
+        | CardFace::Stale
+        | CardFace::Expired
+        | CardFace::Unpaired
+        | CardFace::Receipt { .. } => std::borrow::Cow::Borrowed(p),
+    }
+}
+
 impl Shell {
     fn activate_signed_far_approval(
         &mut self,
@@ -179,7 +202,8 @@ impl Shell {
         let (note_text, note_color, button_face, inline) =
             destination_copy(&card_face, name, short_head, t);
         let note = text_line(Pane::Pulls, cx, note_text).text_color(rgb(note_color));
-        let card = Shell::read_only_pull(t, &source, name, p, cx).child(details);
+        let display_pull = pull_for_header(p, &card_face);
+        let card = Shell::read_only_pull(t, &source, name, &display_pull, cx).child(details);
 
         if matches!(card_face, CardFace::Receipt { .. }) {
             let has_aux = chat.is_some() || fix.is_some();

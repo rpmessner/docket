@@ -789,6 +789,16 @@ impl ApprovalJournal {
                     "Pairing epoch is retired",
                 ));
             }
+            if file
+                .entries
+                .iter()
+                .any(|e| e.id == signed.challenge.id || e.nonce == signed.challenge.nonce)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "Challenge ID or nonce was already used",
+                ));
+            }
             let deadline = now
                 .checked_add(Duration::from_secs(CHALLENGE_TTL_SECS))
                 .ok_or_else(|| io::Error::other("Monotonic deadline overflow"))?;
@@ -796,6 +806,16 @@ impl ApprovalJournal {
                 .live
                 .lock()
                 .map_err(|_error| io::Error::other("Journal lock poisoned"))?;
+            if live.contains_key(&signed.challenge.id)
+                || live
+                    .values()
+                    .any(|c| c.signed.challenge.nonce == signed.challenge.nonce)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "Active challenge already exists for this ID or nonce",
+                ));
+            }
             let _prev = live.insert(
                 signed.challenge.id.clone(),
                 LiveChallenge { signed, deadline },

@@ -587,7 +587,7 @@ impl Book {
                     &signed_req.version,
                 )
                 .map_err(io::Error::other)?;
-                if context.now_mono > attempt.deadline {
+                if std::time::Instant::now().max(context.now_mono) > attempt.deadline {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
                         "Request expired. Refresh and approve again.",
