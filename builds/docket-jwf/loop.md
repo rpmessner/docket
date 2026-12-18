@@ -1,0 +1,24 @@
+# Loop: docket-jwf
+
+- Build name: docket-fieldmenu
+- Tickets: docket-jwf
+- Worktree: ~/dev/utils/docket-fieldmenu
+- Branch: fix/docket-jwf-field-menu
+- Base SHA: cd47da014d6aa7a38597e48350d48cbed828b033
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-jwf/brief.md
+- Report: ~/dev/utils/docket/builds/docket-jwf/report.md
+- Fix rounds: 0
+- Model policy: default
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Previous terminal: t2vw
+- Terminal: t2w6
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Reviewed: ~/dev/utils/docket/builds/docket-jwf/report.md at 2026-12-18T21:32:26Z

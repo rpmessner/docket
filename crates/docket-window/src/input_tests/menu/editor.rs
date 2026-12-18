@@ -541,3 +541,47 @@ fn editor_menu_full_edit_captures() {
         assert_ne!(before, after, "{change} before and after must differ");
     }
 }
+
+#[test]
+fn editor_menu_opens_from_the_drawn_field_edges() {
+    // The spot must match the drawn field: a right-click 2px inside its top or bottom edge
+    // opens the field menu, not the card's evidence menu.
+    let mut s = Session::sized(1600., 1000.);
+    s.app
+        .simulate_window_scale_factor_change(s.handle.into(), 1.);
+    let (_, id) = s.ask(None);
+    s.draw();
+    let editor = s
+        .shell
+        .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
+    let field = s.bounds("editor field");
+    for y in [field.top() + px(2.), field.bottom() - px(2.)] {
+        let p = point(field.center().x, y);
+        s.right_at(p);
+        s.assert_menu_stays_open("menu Paste");
+        assert!(!s.visible("menu Open test-1.1"), "evidence menu at {p:?}");
+        s.list_key("escape");
+    }
+    assert_eq!(s.app.update(|cx| editor.read(cx).text.clone()), "");
+
+    // The card's evidence menu still opens outside the field.
+    let outside = s.bounds("ask text").center();
+    s.right_at(outside);
+    assert!(s.visible("menu Open test-1.1"));
+    s.list_key("escape");
+
+    // The list search field has the same drawn-edge geometry.
+    let mut s = Session::sized(1198., 720.);
+    s.hit("List");
+    s.list_key("/");
+    let search = s.shell.update(&mut s.app, |shell, _| {
+        shell.search.as_ref().expect("search").editor.clone()
+    });
+    let field = s.bounds("editor field");
+    let p = point(field.center().x, field.top() + px(2.));
+    s.right_at(p);
+    s.assert_menu_stays_open("menu Paste");
+    assert!(!s.visible("menu Open test-1.1"));
+    s.list_key("escape");
+    assert_eq!(s.app.update(|cx| search.read(cx).text.clone()), "");
+}
