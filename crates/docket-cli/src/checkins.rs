@@ -20,7 +20,11 @@ pub(super) fn record() -> io::Result<()> {
     let mut bytes = Vec::new();
     io::stdin()
         .lock()
-        .take(u64::try_from(MAX_REPORT_BYTES).unwrap_or(16_384).saturating_add(1))
+        .take(
+            u64::try_from(MAX_REPORT_BYTES)
+                .unwrap_or(16_384)
+                .saturating_add(1),
+        )
         .read_to_end(&mut bytes)?;
     if bytes.len() > MAX_REPORT_BYTES {
         return Err(super::usage("check-in payload too large"));
