@@ -433,6 +433,9 @@ impl Shell {
             .when(opened.is_none(), Styled::flex_1)
             .map(crate::hit!("message list"))
             .children(rows.iter().map(|(_, m)| self.message_row(m, t, cx)));
+        let list = crate::scroll_cue::wrap_fitted(list, &panel.list, t.background, t)
+            .when(opened.is_some(), Styled::flex_none)
+            .when(opened.is_none(), Styled::flex_1);
         body.child(list).when_some(opened, |d, (root, m)| {
             d.child(self.message_reader(root, m, t, cx))
         })

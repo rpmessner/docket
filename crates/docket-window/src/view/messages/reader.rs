@@ -194,13 +194,19 @@ impl Shell {
             .min_h_0()
             .flex_shrink(1.)
             .child(
-                div()
-                    .id("message-reader")
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&panel.reader)
-                    .map(crate::hit!("message reader"))
-                    .child(content),
+                crate::scroll_cue::wrap_fitted(
+                    div()
+                        .id("message-reader")
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&panel.reader)
+                        .map(crate::hit!("message reader"))
+                        .child(content),
+                    &panel.reader,
+                    t.background,
+                    t,
+                )
+                .flex_shrink(1.),
             )
             .child(Self::mail_actions(root, m, t, cx))
     }

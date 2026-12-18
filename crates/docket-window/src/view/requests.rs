@@ -1,6 +1,18 @@
 use super::{Shell, Theme, model, row, stack};
+use crate::{kit, theme::Icon};
 use docket_core::onboarding::{self, Request};
 use gpui::{Div, div, prelude::*, px, rgb};
+
+pub(super) fn top_bar_divider(t: Theme) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .w(px(1.))
+        .h(px(20.))
+        .mx(px(6.))
+        .bg(rgb(t.border))
+        .map(crate::hit!("request divider"))
+}
 
 impl Shell {
     pub(super) fn request_button(
@@ -10,22 +22,15 @@ impl Shell {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let shown = request.clone();
-        t.button(
-            ("request", index),
-            format!("Review {}", model::name(&request.root)),
-            false,
-        )
-        .border_1()
-        .border_color(rgb(t.accent))
-        .text_color(rgb(t.accent))
-        .max_w(px(210.))
-        .truncate()
-        .flex_none()
-        .on_click(cx.listener(move |shell, _, _, cx| {
-            shell.review = Some(shown.clone());
-            shell.review_error = None;
-            cx.notify();
-        }))
+        let label = format!("Review {}", model::name(&request.root));
+        kit::secondary_with_icon(t, ("request", index), Icon::Plus, label, kit::State::Rest)
+            .max_w(px(210.))
+            .flex_none()
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.review = Some(shown.clone());
+                shell.review_error = None;
+                cx.notify();
+            }))
     }
 
     pub(super) fn request_detail(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
