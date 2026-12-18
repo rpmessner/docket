@@ -193,6 +193,55 @@ impl Theme {
         }
     }
 
+    pub(crate) fn badge_hue(self, name: &str) -> u32 {
+        const DARK_HUES: [u32; 6] = [
+            0x0094_e2d5, // teal
+            0x00cb_a6f7, // mauve
+            0x00e5_c890, // ochre
+            0x00a6_e3a1, // sage
+            0x00f5_c2e7, // orchid
+            0x0074_c7ec, // sky
+        ];
+        const LIGHT_HUES: [u32; 6] = [
+            0x000e_7490, // deep teal
+            0x006d_28d9, // deep purple
+            0x0092_400e, // deep ochre
+            0x0015_803d, // deep forest
+            0x00a2_1caf, // deep plum
+            0x0003_69a1, // deep cobalt
+        ];
+        let hash = name.bytes().fold(5381_u32, |h, b| {
+            h.wrapping_mul(33).wrapping_add(u32::from(b))
+        });
+        let slot = usize::try_from(hash % 6).unwrap_or(0);
+        let hues = if self.is_light() {
+            &LIGHT_HUES
+        } else {
+            &DARK_HUES
+        };
+        hues.get(slot).copied().unwrap_or(self.identity)
+    }
+
+    pub(crate) fn badge_tinted(self, hue: u32) -> (u32, u32, u32) {
+        let ink = (0..=100)
+            .map(|p| blend(hue, self.foreground, p))
+            .find(|&c| {
+                let bg = blend(self.surface, c, 18);
+                contrast(c, self.surface, 4.5)
+                    && contrast(c, bg, 4.5)
+                    && contrast(c, self.wash(self.accent, 14), 4.5)
+            })
+            .unwrap_or(self.foreground);
+        let tint = blend(self.surface, ink, 18);
+        let fill = if contrast(ink, tint, 4.5) {
+            tint
+        } else {
+            self.surface
+        };
+        let edge = blend(self.surface, ink, 45);
+        (fill, edge, ink)
+    }
+
     fn with_hierarchy(mut self) -> Self {
         let ink = if contrast(self.foreground, self.background, 4.5) {
             self.foreground
@@ -559,6 +608,114 @@ mod tests {
                     contrast(t.accent, bg, 3.0),
                     "{name}: active tab marker {:06x} failed 3:1 on {bg:06x}",
                     t.accent
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn repo_monograms_distinguish_shared_prefix_names() {
+        for (name, expected) in [
+            ("docket", "DC"),
+            ("dotfiles", "DT"),
+            ("dockyard", "DC"),
+            ("dotcraft", "DT"),
+            ("skyline", "SK"),
+            ("herald", "HR"),
+            ("form-bench", "FB"),
+            ("skills", "SK"),
+            ("herdr", "HR"),
+            ("docForge", "DF"),
+            ("app_api", "AA"),
+            ("oa", "OA"),
+            ("a", "A"),
+            ("", ""),
+            ("--", ""),
+        ] {
+            assert_eq!(Theme::monogram(name), expected, "monogram for {name:?}");
+        }
+    }
+
+    #[test]
+    fn repo_badge_hues_are_deterministic_and_meet_aa_contrast() {
+        use gpui::Styled;
+        let themes = [
+            ("default-dark", Theme::default()),
+            (
+                "default-light",
+                Theme::default().resolve(Some(docket_platform::Appearance::Light)),
+            ),
+            (
+                "low-contrast-grey",
+                Theme::parse("background='#777777'\nforeground='#888888'\naccent='#000000'"),
+            ),
+            (
+                "low-contrast-slate",
+                Theme::parse("background='#282a36'\nforeground='#7b8098'\naccent='#5c74a8'"),
+            ),
+        ];
+        for (theme_name, t) in themes {
+            assert_ne!(
+                t.badge_hue("docket"),
+                t.badge_hue("dotfiles"),
+                "{theme_name}: docket and dotfiles must not share a badge hue"
+            );
+            assert_ne!(
+                t.badge_hue("dockyard"),
+                t.badge_hue("dotcraft"),
+                "{theme_name}: dockyard and dotcraft must not share a badge hue"
+            );
+            for repo in [
+                "docket",
+                "dotfiles",
+                "dockyard",
+                "dotcraft",
+                "skyline",
+                "herald",
+                "form-bench",
+                "skills",
+                "herdr",
+            ] {
+                let hue = t.badge_hue(repo);
+                assert_eq!(hue, t.badge_hue(repo), "{theme_name}: deterministic hue");
+                let (fill, edge, ink) = t.badge_tinted(hue);
+                assert_ne!(
+                    fill, edge,
+                    "{theme_name} {repo}: tinted fill and edge differ"
+                );
+                assert!(
+                    contrast(ink, fill, 4.5),
+                    "{theme_name} {repo}: ink {ink:06x} on fill {fill:06x}"
+                );
+                assert!(
+                    contrast(ink, t.surface, 4.5),
+                    "{theme_name} {repo}: ink {ink:06x} on surface {:06x}",
+                    t.surface
+                );
+                assert!(
+                    contrast(ink, t.wash(t.accent, 14), 4.5),
+                    "{theme_name} {repo}: ink {ink:06x} on active wash"
+                );
+                let mut mark = t.mark(repo);
+                assert_eq!(
+                    mark.style().background,
+                    Some(gpui::Fill::Color(gpui::rgb(fill).into())),
+                    "{theme_name} {repo}: mark uses tinted fill"
+                );
+                assert_eq!(
+                    mark.style().border_color,
+                    Some(gpui::rgb(edge).into()),
+                    "{theme_name} {repo}: mark uses tinted edge"
+                );
+                assert_eq!(
+                    mark.style().text.color,
+                    Some(gpui::rgb(ink).into()),
+                    "{theme_name} {repo}: mark uses AA ink"
+                );
+                assert_eq!(
+                    mark.style().size.width,
+                    Some(gpui::px(22.).into()),
+                    "{theme_name} {repo}: mark width is 22px"
                 );
             }
         }

@@ -1,5 +1,6 @@
 use super::*;
 
+mod chips_evidence;
 mod request_evidence;
 
 fn tickets(dir: &std::path::Path) {
@@ -147,14 +148,17 @@ fn arrows_change_project_and_tab_reaches_picker() {
         s.list_key(key);
         s.draw();
     }
-    s.list_key("right");
-    s.draw();
-    assert_eq!(s.state().repo.as_deref(), Some("form-engine-next"));
     s.list_key("left");
     s.draw();
-    assert_eq!(s.state().repo.as_deref(), Some("docket"));
-    s.list_key("tab");
+    assert_eq!(s.state().repo.as_deref(), Some("herdr"));
+    s.list_key("right");
     s.draw();
+    assert_eq!(s.state().repo.as_deref(), Some("docket"));
+    // Step past "+2 more need you" to the Projects menu trigger.
+    for key in ["tab", "tab"] {
+        s.list_key(key);
+        s.draw();
+    }
     s.list_key("enter");
     s.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
@@ -247,7 +251,7 @@ fn six_waiting_projects_keep_the_last_selection() {
             shown.ends_with('…') && current.starts_with(shown.trim_end_matches('…')),
             "{shown}"
         );
-        let others = usize::from(width >= 600.);
+        let others = usize::from(width >= 1000.);
         for (i, name) in names.iter().take(5).enumerate() {
             assert_eq!(s.visible(name), i < others, "{width} {i}");
         }
@@ -267,12 +271,17 @@ fn selected_in_place() {
         let local = s.bounds("Local machine");
         // Hit targets measure inside the two-pixel underline.
         assert_eq!(local.size.height, px(30.));
-        let mut edge = px(0.);
+        let mut edge = s.bounds("All projects tab").right();
         let picker = s.bounds("Project picker");
         assert_eq!(picker.top() > local.bottom(), width == 658);
         let board = s.bounds(if width == 658 { "Tickets" } else { "Board" });
         assert_eq!(board.top(), if width == 658 { px(107.) } else { px(63.) });
-        for name in ["skills", "herdr", "docket", "form-engine-next", "jazz"] {
+        let visible_repos: &[&str] = if width == 658 {
+            &["skills", "herdr", "docket"]
+        } else {
+            &["skills", "herdr", "docket", "form-engine-next", "jazz"]
+        };
+        for &name in visible_repos {
             let tab = s.bounds(&format!("repo frame {name}"));
             assert!(tab.left() >= edge && tab.right() <= picker.left());
             assert_eq!(
@@ -284,6 +293,9 @@ fn selected_in_place() {
                 }
             );
             edge = tab.right();
+        }
+        if width == 658 {
+            assert!(s.visible("+2 more need you"));
         }
         assert!(picker.right() <= px(f32::from(width)));
         s.bounds("Unreachable");
@@ -530,4 +542,182 @@ fn request_button_fits_with_many_projects_and_opens_by_keyboard() {
     }));
     s.draw();
     assert!(s.visible("Add") && s.visible("Decline") && s.visible("Not now"));
+}
+
+#[test]
+fn all_projects_chip_is_pinned_first_with_divider_and_stable_coordinates() {
+    use crate::theme::Theme;
+    use docket_platform::Appearance::{Dark, Light};
+
+    let mut wide_all_width = px(0.);
+    for appearance in [Dark, Light] {
+        for width in [1198_u16, 658] {
+            let (shell, dir) = chips_evidence::fixture_shell();
+            let mut s = Session::with_shell(shell, dir, f32::from(width), 720.);
+            s.shell.update(&mut s.app, |shell, cx| {
+                shell.model.as_mut().unwrap().theme =
+                    Theme::default().resolve(Some(appearance)).pinned();
+                cx.notify();
+            });
+            s.draw();
+
+            let all_before = s.bounds("All projects tab");
+            let divider = s.bounds("all projects divider");
+            let dockyard_before = s.bounds("repo frame dockyard");
+            let picker = s.bounds("Project picker");
+
+            assert!(
+                all_before.right() < divider.left() && divider.right() < dockyard_before.left(),
+                "{appearance:?} at {width}: expected All -> divider -> dockyard: all={all_before:?} divider={divider:?} dockyard={dockyard_before:?}"
+            );
+            assert!(
+                picker.right() <= px(f32::from(width)),
+                "{appearance:?} at {width}: picker overflowed: {picker:?}"
+            );
+            if width == 1198 {
+                wide_all_width = all_before.size.width;
+            } else {
+                assert!(
+                    all_before.size.width < wide_all_width,
+                    "{appearance:?}: compact All chip ({:?}) should be narrower than wide All projects ({wide_all_width:?})",
+                    all_before.size.width
+                );
+                assert!(s.visible("repo frame dockyard"));
+                assert!(s.visible("repo frame dotcraft"));
+                assert!(s.visible("repo frame skyline"));
+                assert!(s.visible("+2 more need you"));
+            }
+
+            let dockyard_mark = s.bounds("project mark dockyard DC");
+            let dotcraft_mark = s.bounds("project mark dotcraft DT");
+            // Hit targets measure inside the 1px border of the 22x18 badge.
+            assert_eq!(dockyard_mark.size.width, px(20.));
+            assert_eq!(dotcraft_mark.size.width, px(20.));
+
+            let theme = s.window_theme();
+            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+            let frame = image::load_from_memory(&png).unwrap().into_rgba8();
+            let (_, _, dockyard_ink) = theme.badge_tinted(theme.badge_hue("dockyard"));
+            let (_, _, dotcraft_ink) = theme.badge_tinted(theme.badge_hue("dotcraft"));
+            assert_ne!(dockyard_ink, dotcraft_ink);
+            s.assert_frame_ink("project mark dockyard DC", &frame, dockyard_ink);
+            s.assert_frame_ink("project mark dotcraft DT", &frame, dotcraft_ink);
+
+            s.hit("All projects tab");
+            s.draw();
+            assert!(
+                s.state().all_projects,
+                "{appearance:?} at {width}: clicking All projects tab should switch scope"
+            );
+            let all_after = s.bounds("All projects tab");
+            let dockyard_after = s.bounds("repo frame dockyard");
+            assert!(
+                (all_before.left() - all_after.left()).abs() <= px(2.),
+                "{appearance:?} at {width}: All projects shifted: {all_before:?} -> {all_after:?}"
+            );
+            assert!(
+                (all_before.size.width - all_after.size.width).abs() <= px(2.),
+                "{appearance:?} at {width}: All projects changed width: {all_before:?} -> {all_after:?}"
+            );
+            assert!(
+                (dockyard_before.left() - dockyard_after.left()).abs() <= px(2.),
+                "{appearance:?} at {width}: dockyard shifted: {dockyard_before:?} -> {dockyard_after:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn arrows_traverse_pinned_all_projects_tab() {
+    let (shell, dir) = chips_evidence::fixture_shell();
+    let mut s = Session::with_shell(shell, dir, 1198., 720.);
+    s.draw();
+
+    s.hit("dockyard");
+    s.draw();
+    assert!(!s.state().all_projects);
+    assert_eq!(s.state().repo.as_deref(), Some("dockyard"));
+
+    // Focus the active project tab via keyboard from Local machine.
+    s.hit("Local machine");
+    s.draw();
+    for key in ["tab", "tab"] {
+        s.list_key(key);
+        s.draw();
+    }
+
+    s.list_key("left");
+    s.draw();
+    assert!(
+        s.state().all_projects,
+        "Left from first repo should activate pinned All projects"
+    );
+
+    s.list_key("right");
+    s.draw();
+    assert!(!s.state().all_projects);
+    assert_eq!(s.state().repo.as_deref(), Some("dockyard"));
+
+    s.list_key("left");
+    s.draw();
+    assert!(s.state().all_projects);
+    s.list_key("left");
+    s.draw();
+    assert!(!s.state().all_projects);
+    assert_eq!(s.state().repo.as_deref(), Some("form-bench"));
+}
+
+#[test]
+fn remote_machine_pins_all_projects_chip_with_divider() {
+    for width in [1198_u16, 658] {
+        let mut s = Session::sized(f32::from(width), 820.);
+        let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.selected = Some("work_mac".into());
+            shell.machines.ticket_fixture(&repo, false);
+        });
+        s.draw();
+        if width == 658 {
+            s.hit("Tickets");
+            s.draw();
+        }
+
+        // Switch from All projects to single remote project alpha.
+        s.hit("Project shortcut alpha");
+        s.draw();
+        assert!(s.visible("Ticket scope alpha"));
+
+        let all_before = s.bounds("All projects tab");
+        let divider = s.bounds("all projects divider");
+        let alpha_before = s.bounds("Project shortcut alpha");
+        let picker = s.bounds("Project picker");
+        assert!(
+            all_before.right() < divider.left() && divider.right() < alpha_before.left(),
+            "remote at {width}: expected All -> divider -> alpha"
+        );
+        assert!(picker.right() <= px(f32::from(width)));
+
+        s.hit("All projects tab");
+        s.draw();
+        assert!(s.visible("Ticket scope All projects"));
+        let alpha_after = s.bounds("Project shortcut alpha");
+        assert!(
+            (alpha_before.left() - alpha_after.left()).abs() <= px(2.),
+            "remote at {width}: alpha shifted: {alpha_before:?} -> {alpha_after:?}"
+        );
+
+        // Arrow keys traverse from pinned All projects to the first remote repo and back.
+        s.hit("work_mac");
+        s.draw();
+        for key in ["tab", "tab"] {
+            s.list_key(key);
+            s.draw();
+        }
+        s.list_key("right");
+        s.draw();
+        assert!(s.visible("Ticket scope alpha"));
+        s.list_key("left");
+        s.draw();
+        assert!(s.visible("Ticket scope All projects"));
+    }
 }
