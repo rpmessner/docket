@@ -186,8 +186,15 @@ impl Recorded {
     }
 }
 
+fn git_non_interactive(main: &Path) -> std::process::Command {
+    let mut cmd = Repository::checkout_git(main);
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null());
+    cmd
+}
+
 fn has_git_config(main: &Path, key: &str) -> bool {
-    Repository::checkout_git(main)
+    git_non_interactive(main)
         .args(["config", "--get", key])
         .output()
         .is_ok_and(|out| out.status.success() && !out.stdout.is_empty())
@@ -203,7 +210,7 @@ fn write_atomic(main: &Path, file: &Path, bytes: &[u8]) -> Result<(), Repository
 
 fn rollback(main: &Path, file: &Path, committed: Option<&[u8]>) {
     drop(
-        Repository::checkout_git(main)
+        git_non_interactive(main)
             .args(["reset", "-q", "HEAD", "--", FILE])
             .output(),
     );
@@ -269,7 +276,7 @@ pub fn record_pull(root: &Path, url: &str) -> Result<(), RepositoryError> {
         if disk != committed {
             return Err(invalid(&file, "recorded-pulls.txt has uncommitted changes"));
         }
-        let staged = Repository::checkout_git(&main)
+        let staged = git_non_interactive(&main)
             .args(["diff", "--cached", "--quiet", "--", FILE])
             .status()
             .map_err(|e| repo_io(&file, e))?;
@@ -285,7 +292,7 @@ pub fn record_pull(root: &Path, url: &str) -> Result<(), RepositoryError> {
         next.push(b'\n');
         write_atomic(&main, &file, &next)?;
 
-        let added = Repository::checkout_git(&main)
+        let added = git_non_interactive(&main)
             .args(["add", "--", FILE])
             .output()
             .map_err(|e| {
@@ -297,7 +304,7 @@ pub fn record_pull(root: &Path, url: &str) -> Result<(), RepositoryError> {
             return Err(invalid(&file, "Could not stage recorded-pulls.txt"));
         }
 
-        let mut commit = Repository::checkout_git(&main);
+        let mut commit = git_non_interactive(&main);
         if !has_git_config(&main, "user.name") {
             commit.args(["-c", "user.name=Docket"]);
         }

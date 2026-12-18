@@ -307,8 +307,10 @@ impl Shell {
             .map(crate::hit!("Record in Docket"))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
-                shell.pull_click(&format!("Record #{}", pull.number));
-                shell.record_pull(&root, &pull, cx);
+                if !busy {
+                    shell.pull_click(&format!("Record #{}", pull.number));
+                    shell.record_pull(&root, &pull, cx);
+                }
             }));
         let (reason, color) = if let Some(error) = self.pulls.record_errors.get(&p.url) {
             (error.clone(), t.colors[2])

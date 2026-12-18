@@ -238,32 +238,6 @@ impl<'a> Store<'a> {
         self.approved_at(head)
     }
 
-    /// Check both the linked repository's permitted target branch and the exact head receipt.
-    #[must_use]
-    pub fn check_target(&self, head: &str, base_ref_name: &str) -> Verdict {
-        self.approved_at_target(head, base_ref_name)
-            .map_or_else(|reason| reason, |_| Verdict::OwnerApproved)
-    }
-
-    /// Return the validated approval time for this exact head, refusing off-target
-    /// pull requests in linked repositories even when an earlier receipt exists.
-    /// # Errors
-    /// Returns `Verdict::WrongTarget` when a linked repo's `work_branch` differs
-    /// from `base_ref_name`, or the same refusal as `approved_at`.
-    pub fn approved_at_target(
-        &self,
-        head: &str,
-        base_ref_name: &str,
-    ) -> Result<jiff::Timestamp, Verdict> {
-        if !valid_head(head) {
-            return Err(Verdict::Unavailable);
-        }
-        if !self.allows_target(base_ref_name) {
-            return Err(Verdict::WrongTarget);
-        }
-        self.approved_at(head)
-    }
-
     /// Return the validated approval time for this exact head.
     /// # Errors
     /// Returns the same refusal as `check` if the head is not approved.
