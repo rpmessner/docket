@@ -27,19 +27,36 @@ impl Questions {
     pub(super) fn validate_chains(&self, rows: &[Question]) -> Result<(), RepositoryError> {
         let mut edges = BTreeMap::new();
         let mut tickets = BTreeSet::new();
+        let source = crate::evidence::Source::for_repo(&self.root);
         let mut origin = None;
         for q in rows.iter().filter(|q| q.header.kind == Kind::Design) {
             let h = &q.header;
-            let home = match &origin {
-                Some(home) => home,
-                None => origin.insert(Self::origin(&self.root)?),
-            };
-            if !h
-                .design_options
-                .as_ref()
-                .is_some_and(|mapping| mapping.same_repo(home))
-            {
-                return Err(invalid(&self.root, "design images must match origin"));
+            match source {
+                crate::evidence::Source::Local => {
+                    if !h
+                        .design_options
+                        .as_ref()
+                        .is_some_and(DesignOptions::all_local)
+                    {
+                        return Err(invalid(
+                            &self.root,
+                            "linked repo design images must be local paths",
+                        ));
+                    }
+                }
+                crate::evidence::Source::PrAssets => {
+                    let home = match &origin {
+                        Some(home) => home,
+                        None => origin.insert(Self::origin(&self.root)?),
+                    };
+                    if !h
+                        .design_options
+                        .as_ref()
+                        .is_some_and(|mapping| mapping.same_repo(home))
+                    {
+                        return Err(invalid(&self.root, "design images must match origin"));
+                    }
+                }
             }
             let ticket = h.ticket.as_deref();
             tickets.insert(ticket);

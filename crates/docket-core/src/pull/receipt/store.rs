@@ -21,6 +21,7 @@ pub struct Store<'a> {
     checkout: PathBuf,
     base: PathBuf,
     watched: bool,
+    target_branch: Option<String>,
     url: &'a str,
     slug: &'a str,
     number: u64,
@@ -28,9 +29,16 @@ pub struct Store<'a> {
 }
 
 fn matches_origin(path: &Path, slug: &str) -> Result<bool, Verdict> {
-    let mut git = Repository::checkout_git(path);
+    let target = match Repository::code_link(path) {
+        Some(link) => match link.checkout {
+            Ok(code) => code,
+            Err(_) => return Ok(false),
+        },
+        None => path.to_path_buf(),
+    };
+    let mut git = Repository::checkout_git(&target);
     git.args(["remote", "get-url", "--all", "origin"]);
-    let output = checkout::run(path, None, Duration::from_secs(3), 65536, git)
+    let output = checkout::run(&target, None, Duration::from_secs(3), 65536, git)
         .map_err(|_error| Verdict::Unavailable)?;
     if output.status.code() == Some(2) {
         return Ok(false); // No origin configured.
@@ -128,10 +136,12 @@ impl<'a> Store<'a> {
                 .map_err(|_error| Verdict::Unavailable)?
                 .join(crate::store_paths::ROOT)
         };
+        let target_branch = Repository::code_link(&checkout).map(|link| link.branch);
         Ok(Self {
             checkout,
             base,
             watched,
+            target_branch,
             url,
             slug,
             number,
@@ -160,6 +170,15 @@ impl<'a> Store<'a> {
     #[must_use]
     pub fn checkout(&self) -> &Path {
         &self.checkout
+    }
+
+    /// Return whether a pull request targeting `base_ref_name` may be approved
+    /// in this checkout. Unlinked checkouts permit any target branch.
+    #[must_use]
+    pub fn allows_target(&self, base_ref_name: &str) -> bool {
+        self.target_branch
+            .as_deref()
+            .is_none_or(|branch| branch == base_ref_name)
     }
 
     /// Watch-only receipts can be displayed but do not identify a merge target.
@@ -204,6 +223,45 @@ impl<'a> Store<'a> {
     pub fn check(&self, head: &str) -> Verdict {
         self.approved_at(head)
             .map_or_else(|reason| reason, |_| Verdict::OwnerApproved)
+    }
+
+    /// Check both the linked repository's permitted target branch and the exact head receipt.
+    #[must_use]
+    pub fn check_target(&self, head: &str, base_ref_name: &str) -> Verdict {
+        self.approved_at_target(head, base_ref_name)
+            .map_or_else(|reason| reason, |_| Verdict::OwnerApproved)
+    }
+
+    /// Return the validated approval time for this exact head, refusing off-target
+    /// pull requests in linked repositories even when an earlier receipt exists.
+    /// # Errors
+    /// Returns `Verdict::WrongTarget` when a linked repo's `work_branch` differs
+    /// from `base_ref_name`, or the same refusal as `approved_at`.
+    pub fn approved_at_target(
+        &self,
+        head: &str,
+        base_ref_name: &str,
+    ) -> Result<jiff::Timestamp, Verdict> {
+        self.provenance_target(head, base_ref_name).map(|p| p.at())
+    }
+
+    /// Return the validated approval provenance for this exact head, refusing off-target
+    /// pull requests in linked repositories even when an earlier receipt exists.
+    /// # Errors
+    /// Returns `Verdict::WrongTarget` when a linked repo's `work_branch` differs
+    /// from `base_ref_name`, or the same refusal as `provenance`.
+    pub fn provenance_target(
+        &self,
+        head: &str,
+        base_ref_name: &str,
+    ) -> Result<Provenance, Verdict> {
+        if !valid_head(head) {
+            return Err(Verdict::Unavailable);
+        }
+        if !self.allows_target(base_ref_name) {
+            return Err(Verdict::WrongTarget);
+        }
+        self.provenance(head)
     }
 
     /// Return the validated approval time for this exact head.

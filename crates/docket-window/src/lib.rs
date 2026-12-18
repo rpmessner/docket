@@ -29,6 +29,14 @@ mod graph;
 mod history;
 #[cfg(test)]
 mod input_tests;
+
+pub(crate) fn local_evidence_pill(t: theme::Theme) -> gpui::Div {
+    t.pill(t.accent)
+        .gap_1()
+        .map(crate::hit!("On this machine"))
+        .child(theme::Icon::Monitor.draw(11., t.accent))
+        .child("On this machine")
+}
 mod journal;
 mod kit;
 mod list;
@@ -76,6 +84,7 @@ struct Shell {
     scroll: control::Scroll,
     size: gpui::Size<gpui::Pixels>,
     scale: f32,
+    appearance: Option<docket_platform::Appearance>,
     handled_release: bool,
     wheel: Option<wheel::Burst>,
     source: &'static str,
@@ -249,6 +258,7 @@ impl Shell {
             scroll: control::Scroll::default(),
             size: gpui::Size::default(),
             scale: 1.,
+            appearance: None,
             handled_release: false,
             wheel: None,
             source: "window",
@@ -549,6 +559,7 @@ pub fn run_on(initial: Option<String>) -> io::Result<()> {
         docket_platform::prepare_notifications(cx);
         let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
+        Shell::bind_shortcuts(cx);
         let options = docket_platform::window_options(WindowBounds::Windowed(bounds));
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {

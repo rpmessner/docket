@@ -1296,76 +1296,79 @@ fn signed_far_approval_destination_card_flows_and_copy() {
         assert!(s.visible("Approved from my_mac · a41bc27 · 14:32 UTC"));
         assert!(!s.visible("Approve on desktop"));
         assert!(!s.visible("Approving…"));
+        assert_signed_refusals_and_keyboard(&mut s, width);
+    }
+}
 
-        // Test refusal copy: Stale, Expired, Unpaired.
-        let refusals = [
-            (
-                docket_core::remote::Outcome::Changed {
-                    reason: "Version changed".into(),
-                },
-                "Version changed on desktop. Refresh and review the new version.",
-            ),
-            (
-                docket_core::remote::Outcome::Refused {
-                    reason: "Request expired. Refresh and approve again.".into(),
-                },
-                "Request expired. Refresh and approve again.",
-            ),
-            (
-                docket_core::remote::Outcome::Refused {
-                    reason: "Pairing ended.".into(),
-                },
-                "Pairing ended. Pair both windows again or approve on desktop.",
-            ),
-        ];
-        for (outcome, expected) in refusals {
-            s.shell.update(&mut s.app, |shell, cx| {
-                shell.machines.signed_pull_reset();
-                shell.machines.signed_pull_fixture("desktop", "my_mac");
-                cx.notify();
-            });
-            s.draw();
-            s.hit("Approve on desktop");
-            s.shell.update(&mut s.app, |shell, cx| {
-                shell.machines.signed_pull_outcome(outcome);
-                cx.notify();
-            });
-            s.draw();
-            assert!(
-                s.visible(expected) && !s.visible("Approve on desktop"),
-                "missing: {expected}"
-            );
-        }
-
-        // Verify keyboard Tab reaches the Ready Destination button and Enter activates it.
+fn assert_signed_refusals_and_keyboard(s: &mut Session, width: u16) {
+    // Test refusal copy: Stale, Expired, Unpaired.
+    let refusals = [
+        (
+            docket_core::remote::Outcome::Changed {
+                reason: "Version changed".into(),
+            },
+            "Version changed on desktop. Refresh and review the new version.",
+        ),
+        (
+            docket_core::remote::Outcome::Refused {
+                reason: "Request expired. Refresh and approve again.".into(),
+            },
+            "Request expired. Refresh and approve again.",
+        ),
+        (
+            docket_core::remote::Outcome::Refused {
+                reason: "Pairing ended.".into(),
+            },
+            "Pairing ended. Pair both windows again or approve on desktop.",
+        ),
+    ];
+    for (outcome, expected) in refusals {
         s.shell.update(&mut s.app, |shell, cx| {
             shell.machines.signed_pull_reset();
             shell.machines.signed_pull_fixture("desktop", "my_mac");
             cx.notify();
         });
         s.draw();
-        let mut focused = false;
-        for _ in 0..40 {
-            s.list_key("tab");
-            s.draw();
-            if s.app
-                .update_window(s.handle.into(), |_, w, _| {
-                    w.context_stack().iter().any(|c| c.contains("FarApprove"))
-                })
-                .unwrap()
-            {
-                focused = true;
-                break;
-            }
-        }
+        s.hit("Approve on desktop");
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.signed_pull_outcome(outcome);
+            cx.notify();
+        });
+        s.draw();
         assert!(
-            focused,
-            "keyboard Tab must focus Approve on desktop at width {width}"
-        );
-        super::kit::key(&mut s, "enter");
-        assert!(
-            s.visible("Approving…"),
-            "Enter must activate Approve on desktop at width {width}"
+            s.visible(expected) && !s.visible("Approve on desktop"),
+            "missing: {expected}"
         );
     }
+
+    // Verify keyboard Tab reaches the Ready Destination button and Enter activates it.
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.machines.signed_pull_reset();
+        shell.machines.signed_pull_fixture("desktop", "my_mac");
+        cx.notify();
+    });
+    s.draw();
+    let mut focused = false;
+    for _ in 0..40 {
+        s.list_key("tab");
+        s.draw();
+        if s.app
+            .update_window(s.handle.into(), |_, w, _| {
+                w.context_stack().iter().any(|c| c.contains("FarApprove"))
+            })
+            .unwrap()
+        {
+            focused = true;
+            break;
+        }
+    }
+    assert!(
+        focused,
+        "keyboard Tab must focus Approve on desktop at width {width}"
+    );
+    super::kit::key(s, "enter");
+    assert!(
+        s.visible("Approving…"),
+        "Enter must activate Approve on desktop at width {width}"
+    );
 }

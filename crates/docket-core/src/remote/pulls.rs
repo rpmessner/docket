@@ -37,7 +37,7 @@ pub fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
         p.details.image_version = Some(p.image_version().map_err(|_error| "Cannot version pull")?);
         p.details.approval_version = Some(1);
         let provenance = Store::local(&p.url, root, kind == Kind::Watch)
-            .and_then(|store| store.provenance(&p.oid));
+            .and_then(|store| store.provenance_target(&p.oid, &p.base));
         p.details.approved_from = None;
         p.details.approved_at = None;
         p.approved = match provenance {
@@ -46,7 +46,7 @@ pub fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
                 p.details.approved_at = Some(prov.at().to_string());
                 Some(true)
             }
-            Err(Verdict::Missing | Verdict::Stale) => Some(false),
+            Err(Verdict::Missing | Verdict::Stale | Verdict::WrongTarget) => Some(false),
             Err(
                 Verdict::OwnerApproved
                 | Verdict::Malformed

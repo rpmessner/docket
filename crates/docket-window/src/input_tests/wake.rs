@@ -2055,7 +2055,7 @@ fn type_hierarchy() {
                 }
                 s.hit(view);
                 s.shell.update(&mut s.app, |shell, cx| {
-                    shell.model.as_mut().unwrap().theme = theme;
+                    shell.model.as_mut().unwrap().theme = theme.pinned();
                     cx.notify();
                 });
                 s.draw();

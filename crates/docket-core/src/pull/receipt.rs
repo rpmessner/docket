@@ -20,6 +20,7 @@ pub enum Verdict {
     Malformed,
     UnsupportedVersion,
     WrongPull,
+    WrongTarget,
     NotOwner,
     NotWindow,
     Stale,

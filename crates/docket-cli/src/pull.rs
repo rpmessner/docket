@@ -21,6 +21,7 @@ struct Live {
     url: String,
     state: String,
     head_ref_oid: String,
+    base_ref_name: String,
 }
 
 fn resolve(url: &str) -> Result<Store<'_>, Verdict> {
@@ -70,7 +71,13 @@ fn notify_finished(url: &str) {
 
 fn lookup(url: &str) -> Result<(String, Verdict, Option<String>), Verdict> {
     let store = resolve(url)?;
-    let command = forge::command(&["pr", "view", url, "--json", "url,state,headRefOid"]);
+    let command = forge::command(&[
+        "pr",
+        "view",
+        url,
+        "--json",
+        "url,state,headRefOid,baseRefName",
+    ]);
     let started = std::time::SystemTime::now();
     let bytes = forge::response(docket_platform::checkout::run(
         store.checkout(),
@@ -88,7 +95,7 @@ fn lookup(url: &str) -> Result<(String, Verdict, Option<String>), Verdict> {
         return Err(Verdict::WrongPull);
     }
     let (reason, approved_at) = match live.state.as_str() {
-        "OPEN" => match store.approved_at(&live.head_ref_oid) {
+        "OPEN" => match store.approved_at_target(&live.head_ref_oid, &live.base_ref_name) {
             Ok(at) => (Verdict::OwnerApproved, Some(at.to_string())),
             Err(reason) => (reason, None),
         },
@@ -151,6 +158,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
             Verdict::OwnerApproved
                 | Verdict::Missing
                 | Verdict::Stale
+                | Verdict::WrongTarget
                 | Verdict::Closed
                 | Verdict::Unconfigured
         ) {
@@ -379,6 +387,7 @@ fn message(reason: Verdict) -> &'static str {
         Verdict::Malformed => "invalid approval record",
         Verdict::UnsupportedVersion => "unsupported approval version",
         Verdict::WrongPull => "pull request URL does not match",
+        Verdict::WrongTarget => "target branch does not match the linked work branch",
         Verdict::NotOwner => "not approved by the owner",
         Verdict::NotWindow => "approval did not come from the window",
         Verdict::Ambiguous => "conflicting checkouts or approval records",
