@@ -73,9 +73,9 @@ fn revision_line_shows_the_pinned_phrase_and_short_revisions() {
         Duration::ZERO,
     );
     assert!(s.visible("revision line"));
-    assert!(s.visible("Waiting for hook update"));
-    assert!(s.visible("maple_mac 8f3c2a1"));
-    assert!(!s.visible("Here (running window)"));
+    assert!(s.visible("revision status Waiting for hook update"));
+    assert!(s.visible("revision peer maple_mac 8f3c2a1"));
+    assert!(!s.visible("revision row Here (running window)"));
 }
 
 #[test]
@@ -90,13 +90,13 @@ fn details_expands_the_full_revisions_in_place() {
         false,
         Duration::ZERO,
     );
-    assert!(!s.visible("Here (running window)"));
+    assert!(!s.visible("revision row Here (running window)"));
     s.hit("revision details");
     s.draw();
-    assert!(s.visible("Here (running window)"));
-    assert!(s.visible("cedar_mac (running window)"));
-    assert!(s.visible(HERE));
-    assert!(s.visible(OLD));
+    assert!(s.visible("revision row Here (running window)"));
+    assert!(s.visible("revision row cedar_mac (running window)"));
+    assert!(s.visible(&format!("revision sha {HERE}")));
+    assert!(s.visible(&format!("revision sha {OLD}")));
 }
 
 #[test]
@@ -114,9 +114,9 @@ fn closed_window_is_labelled_as_its_installed_cli() {
         true,
         Duration::ZERO,
     );
-    assert!(s.visible("cedar_mac CLI 8f3c2a1"));
-    assert!(s.visible("Retrying: build"));
-    assert!(s.visible("cedar_mac (installed CLI · window closed)"));
+    assert!(s.visible("revision peer cedar_mac CLI 8f3c2a1"));
+    assert!(s.visible("revision status Retrying: build"));
+    assert!(s.visible("revision row cedar_mac (installed CLI · window closed)"));
 }
 
 #[test]
@@ -131,16 +131,16 @@ fn offline_peer_keeps_last_known_revision_and_waits_for_reconnect() {
         false,
         Duration::from_mins(14),
     );
-    assert!(s.visible("Waiting for reconnect"));
-    assert!(s.visible("cedar_mac 8f3c2a1 (last known 14m ago)"));
+    assert!(s.visible("revision status Waiting for reconnect"));
+    assert!(s.visible("revision peer cedar_mac 8f3c2a1 (last known 14m ago)"));
 }
 
 #[test]
 fn unreported_peer_is_version_unknown() {
     let mut s = Session::sized(658., 810.);
     far(&mut s, "cedar_mac", None, true, true, Duration::ZERO);
-    assert!(s.visible("Version unknown"));
-    assert!(s.visible("No revision reported yet"));
+    assert!(s.visible("revision status Version unknown"));
+    assert!(s.visible("revision sha missing"));
 }
 
 #[test]
@@ -155,7 +155,7 @@ fn updater_not_enabled_is_muted_copy() {
         false,
         Duration::ZERO,
     );
-    assert!(s.visible("Automatic updates not enabled"));
+    assert!(s.visible("revision status Automatic updates not enabled"));
 }
 
 #[test]
@@ -170,8 +170,8 @@ fn relaunch_pending_shows_ready_to_relaunch_for_an_older_window() {
         true,
         Duration::ZERO,
     );
-    assert!(s.visible("Ready to relaunch"));
-    assert!(s.visible("cedar_mac (installed CLI)"));
+    assert!(s.visible("revision status Ready to relaunch"));
+    assert!(s.visible("revision row cedar_mac (installed CLI)"));
 }
 
 fn capture(s: &mut Session, path: &std::path::Path) {

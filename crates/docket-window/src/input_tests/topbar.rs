@@ -667,8 +667,6 @@ fn arrows_traverse_pinned_all_projects_tab() {
     assert_eq!(s.state().repo.as_deref(), Some("form-bench"));
 }
 
-const AGREED_SHA: &str = "c7e4a920b14d9f6e208a31c74e55f0921a8b0002";
-
 #[test]
 fn remote_machine_pins_all_projects_chip_with_divider() {
     for width in [1198_u16, 658] {
@@ -677,22 +675,6 @@ fn remote_machine_pins_all_projects_chip_with_divider() {
         s.shell.update(&mut s.app, |shell, _| {
             shell.machines.selected = Some("work_mac".into());
             shell.machines.ticket_fixture(&repo, false);
-            // This test is about the chips, not revisions: the far build agrees with this one.
-            let agreed = docket_core::remote::PeerRevision {
-                running_sha: Some(AGREED_SHA.into()),
-                window_open: true,
-                installed_sha: Some(AGREED_SHA.into()),
-                updater: docket_core::remote::Updater::Current,
-                failure_stage: None,
-            };
-            shell.machines.revision_fixture(
-                "work_mac",
-                Some(AGREED_SHA),
-                Some(&agreed),
-                false,
-                false,
-                Duration::ZERO,
-            );
         });
         s.draw();
         if width == 658 {
@@ -737,5 +719,41 @@ fn remote_machine_pins_all_projects_chip_with_divider() {
         s.list_key("left");
         s.draw();
         assert!(s.visible("Ticket scope All projects"));
+    }
+}
+
+/// With the far revision line shown, a chip click switches projects in the frame it is drawn.
+/// Labels are namespaced in the line, so `hit("work_mac")` still reaches the chip.
+#[test]
+fn remote_chip_click_switches_in_one_frame_with_revision_line() {
+    for width in [1198_u16, 658] {
+        let mut s = Session::sized(f32::from(width), 820.);
+        let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.selected = Some("work_mac".into());
+            shell.machines.ticket_fixture(&repo, false);
+            // No revision reported: the line shows "Version unknown".
+            shell.machines.revision_fixture(
+                "work_mac",
+                None,
+                None,
+                false,
+                false,
+                std::time::Duration::ZERO,
+            );
+        });
+        s.draw();
+        assert!(s.visible("revision line"), "line at {width}");
+        // The machine chip, not the line's peer name, owns the "work_mac" label.
+        assert!(s.bounds("work_mac").top() < s.bounds("revision line").top());
+        if width == 658 {
+            s.hit("Tickets");
+            s.draw();
+        }
+        s.hit("Project shortcut alpha");
+        s.draw();
+        assert!(!s.state().all_projects, "one-frame switch at {width}");
+        assert!(s.visible("Ticket scope alpha"), "scope at {width}");
+        assert!(s.visible("revision line"), "line stays at {width}");
     }
 }

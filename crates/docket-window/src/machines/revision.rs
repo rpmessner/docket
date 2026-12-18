@@ -315,7 +315,7 @@ fn detail_row(label: String, sha: Option<&str>, t: Theme, mono_font: &'static st
                 .flex_none()
                 .text_size(px(11.5))
                 .text_color(rgb(t.muted))
-                .map(crate::hit!(label.clone()))
+                .map(crate::hit!(format!("revision row {label}")))
                 .child(label),
         )
         .child(match sha {
@@ -323,12 +323,12 @@ fn detail_row(label: String, sha: Option<&str>, t: Theme, mono_font: &'static st
                 .font_family(mono_font)
                 .text_size(px(11.5))
                 .text_color(rgb(t.foreground))
-                .map(crate::hit!(full.to_owned()))
+                .map(crate::hit!(format!("revision sha {full}")))
                 .child(full.to_owned()),
             None => div()
                 .text_size(px(11.5))
                 .text_color(rgb(t.muted))
-                .map(crate::hit!("No revision reported yet"))
+                .map(crate::hit!("revision sha missing"))
                 .child("No revision reported yet"),
         })
 }
@@ -441,7 +441,7 @@ fn segments(view: &View<'_>, name: &str, t: Theme, mono_font: &'static str) -> D
     line = line.child(
         div()
             .text_color(rgb(t.muted))
-            .map(crate::hit!(peer.clone()))
+            .map(crate::hit!(format!("revision peer {peer}")))
             .child(peer),
     );
     if view.phrase.is_some() {
@@ -452,9 +452,11 @@ fn segments(view: &View<'_>, name: &str, t: Theme, mono_font: &'static str) -> D
             (Some(Phrase::Retrying), Some(stage)) => format!("Retrying: {stage}"),
             _ => label.to_owned(),
         };
-        line = line
-            .child(div().text_color(rgb(t.muted)).child("·"))
-            .child(t.pill(color).map(crate::hit!(text.clone())).child(text));
+        line = line.child(div().text_color(rgb(t.muted)).child("·")).child(
+            t.pill(color)
+                .map(crate::hit!(format!("revision status {text}")))
+                .child(text),
+        );
     }
     line
 }
