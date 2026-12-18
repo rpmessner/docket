@@ -509,6 +509,7 @@ impl Render for Shell {
         }
         self.scale = window.scale_factor();
         self.picker.prepare_tabs(cx);
+        self.sync_update_saving(cx);
         let t = self
             .model
             .as_ref()
