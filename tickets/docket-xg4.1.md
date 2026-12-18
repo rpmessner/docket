@@ -2,7 +2,7 @@
 id: docket-xg4.1
 title: "Graph nodes show \"Approved vi...\" instead of the ticket ID"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-xg4
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 340."
 ---
 
 ## For you

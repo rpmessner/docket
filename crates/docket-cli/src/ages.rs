@@ -25,7 +25,7 @@ pub(super) fn run(repo: &Repository, args: &Args<'_>) -> Result<(), CliError> {
             &today,
             args.options.get("--status").copied(),
             args.options.get("--type").copied(),
-            output::live_labels()?.as_ref(),
+            output::live_labels(repo)?.as_ref(),
         )
         .map_err(|error| usage(&error.to_string()))?;
     if let Some(limit) = over {
@@ -60,7 +60,7 @@ pub(super) fn triage(root: &std::path::Path, args: &Args<'_>) -> Result<(), CliE
         let repo = Repository::load(root)?;
         let today = status::today();
         let mut ages = repo
-            .ages_with_live(&today, None, None, output::live_labels()?.as_ref())
+            .ages_with_live(&today, None, None, output::live_labels(&repo)?.as_ref())
             .map_err(|error| usage(&error.to_string()))?;
         docket_core::ages::triage_order(&today, &mut ages);
         return output::json(&ages).map_err(CliError::Stdout);
