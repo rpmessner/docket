@@ -25,6 +25,8 @@ struct Pull {
     number: u64,
     url: String,
     head_ref_name: String,
+    #[serde(default)]
+    head_ref_oid: String,
     title: String,
     body: String,
 }
@@ -60,9 +62,16 @@ fn pull_index(root: &Path) -> Option<PullIndex> {
         if pull_identity(&p.url)?.1 != p.number || !seen.insert(p.number) {
             return None;
         }
-        for text in [&p.head_ref_name, &p.title, &p.body] {
-            for id in mentions(text) {
-                reviews.insert(id, p.number);
+        let sent_back = !p.head_ref_oid.is_empty()
+            && matches!(
+                docket_core::pull::sent_back::read(&p.url, &p.head_ref_oid),
+                Ok(Some(_))
+            );
+        if !sent_back {
+            for text in [&p.head_ref_name, &p.title, &p.body] {
+                for id in mentions(text) {
+                    reviews.insert(id, p.number);
+                }
             }
         }
         if let Some(names) = &mut branches {
@@ -152,6 +161,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
     let (terminals, capacity, live, owns) = match herdr::snapshot() {
         Ok(mut snapshot) => {
             snapshot.observe_repo(repo);
+            snapshot.inspect_usage_limits(repo);
             let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
             let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&snapshot.builds));
             (
@@ -329,6 +339,7 @@ mod tests {
                             worktree: Some("/tmp/holder-wt".into()),
                         },
                     }),
+                    usage_limit: None,
                 },
             )])),
             ..Evidence::default()
@@ -434,6 +445,7 @@ mod tests {
                     terminal: "t8".into(),
                     turn: Turn::Building,
                     gate: Some(activity),
+                    usage_limit: None,
                 },
             )])),
             ..Evidence::default()

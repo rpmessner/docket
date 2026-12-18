@@ -53,6 +53,7 @@ fn stalled_matches_work_approvals_across_pickup_states() {
                     terminal: format!("t{id}"),
                     turn,
                     gate: None,
+                    usage_limit: None,
                 },
             );
         }
@@ -124,6 +125,7 @@ fn gate_stalled_live_build_appears_in_window_stalled_chip_and_stuck_ledger() {
                         worktree: Some("/home/u/dev/docket-a56".into()),
                     },
                 }),
+                usage_limit: None,
             },
         );
         shell.terminals.insert(
@@ -140,6 +142,7 @@ fn gate_stalled_live_build_appears_in_window_stalled_chip_and_stuck_ledger() {
                         worktree: Some("/home/u/dev/docket-a56".into()),
                     },
                 }),
+                usage_limit: None,
             },
         );
         let model = shell.model.as_mut().unwrap();

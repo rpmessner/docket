@@ -446,8 +446,20 @@ impl Facts {
                 .filter(|h| docket_core::pickup::ask_id(&h.waits_on))
         })
     }
+    fn condition_hold<'a>(
+        &'a self,
+        ticket: &Ticket,
+    ) -> Option<(
+        docket_core::pickup::ConditionKind,
+        &'a docket_core::pickup::Hold,
+    )> {
+        let hold = self.holds.get(&ticket.id)?;
+        Some((hold.condition()?, hold))
+    }
     pub(super) fn available_offline(&self, repo: &Repository, ticket: &Ticket) -> bool {
-        !docket_core::graph::building(ticket, None) || self.owner_wait(repo, ticket, None).is_some()
+        !docket_core::graph::building(ticket, None)
+            || self.owner_wait(repo, ticket, None).is_some()
+            || self.condition_hold(ticket).is_some()
     }
     pub(super) fn observed(
         repo: &Repository,
@@ -645,6 +657,34 @@ pub(super) fn queue_filter<'a>(
     })
 }
 
+fn write_ticket_status(
+    out: &mut impl Write,
+    repo: &Repository,
+    facts: &Facts,
+    ticket: &Ticket,
+    live: Option<&std::collections::BTreeSet<String>>,
+) -> io::Result<()> {
+    summary(out, ticket, "")?;
+    if let Some(hold) = facts.owner_wait(repo, ticket, live) {
+        writeln!(out, "  waiting on you: {}", hold.instruction())?;
+    } else if let Some((kind, hold)) = facts.condition_hold(ticket) {
+        let suffix = if hold.clearable == Some(true) {
+            ", clearable"
+        } else {
+            ""
+        };
+        writeln!(
+            out,
+            "  held by coordinator ({}{suffix}): {}",
+            kind.as_str(),
+            hold.instruction()
+        )?;
+    } else if docket_core::graph::stale_claim(ticket, live) {
+        writeln!(out, "  claimed, nothing running")?;
+    }
+    Ok(())
+}
+
 pub(crate) fn tickets(
     repo: &Repository,
     status: Option<&str>,
@@ -712,7 +752,8 @@ pub(crate) fn tickets(
                 .map(|ticket| Ready {
                     ticket,
                     stale_claim: docket_core::graph::stale_claim(ticket, live)
-                        && facts.owner_wait(repo, ticket, live).is_none(),
+                        && facts.owner_wait(repo, ticket, live).is_none()
+                        && facts.condition_hold(ticket).is_none(),
                     pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
                     why: facts.why(ticket),
                     hold: facts.holds.get(&ticket.id),
@@ -727,12 +768,7 @@ pub(crate) fn tickets(
         return nothing(&mut out, repo, status, kind, list, live);
     }
     for ticket in tickets {
-        summary(&mut out, ticket, "")?;
-        if let Some(hold) = facts.owner_wait(repo, ticket, live) {
-            writeln!(out, "  waiting on you: {}", hold.instruction())?;
-        } else if docket_core::graph::stale_claim(ticket, live) {
-            writeln!(out, "  claimed, nothing running")?;
-        }
+        write_ticket_status(&mut out, repo, &facts, ticket, live)?;
     }
     for line in omitted {
         writeln!(out, "{line}")?;
