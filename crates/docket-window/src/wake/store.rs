@@ -57,7 +57,7 @@ pub(super) fn confirmed(
     let (Ok(book), Ok(repo)) = (load(root), Repository::load(root)) else {
         return false;
     };
-    let live = docket_core::herdr::building_ids(&snapshot.builds);
+    let live = snapshot.building_ids_for(&repo);
     let ready = repo.ready_go_with_live(None, None, Some(&live));
     ids.iter().all(|id| {
         ready.iter().any(|t| t.id == *id)
