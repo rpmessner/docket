@@ -19,6 +19,7 @@ mod graph_input;
 mod history;
 pub(crate) mod kit;
 mod list;
+mod local_evidence;
 mod menu;
 mod messages;
 mod pane_pulls;
@@ -440,6 +441,7 @@ fn narrow_remembers_ticket() {
         assert_eq!(state["tickets"], "Timeline");
     });
 }
+mod step_results;
 mod wake;
 pub(crate) use wake::isolated_case as isolated_herdr_case;
 
@@ -611,6 +613,7 @@ mod pull_buttons;
 mod reader_park;
 mod requests;
 mod scope_card;
+mod scroll_padding;
 
 const COMPLETE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
 

@@ -308,13 +308,14 @@ pub(crate) fn status(
 }
 pub(crate) fn choice(
     t: Theme,
+    id: impl Into<ElementId>,
     label: &'static str,
     state: State,
     first: bool,
     last: bool,
 ) -> Button {
     arrows(
-        control(t, label, label.into(), Kind::Sort, t.accent, state)
+        control(t, id, label.into(), Kind::Sort, t.accent, state)
             .role(Role::RadioButton)
             .aria_toggled(if state == State::On {
                 Toggled::True

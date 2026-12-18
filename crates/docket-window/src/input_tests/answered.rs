@@ -43,16 +43,237 @@ impl Session {
 }
 
 #[test]
-fn answered_tab_shows_a_count_pill() {
-    let mut s = Session::sized(1198., 720.);
-    let (store, id) = s.ask(None);
-    let answer = store
-        .respond(&store.show(&id).unwrap(), Action::Accept)
-        .unwrap()
-        .question;
-    s.reload_answers(&[answer]);
-    s.reveal("Answered", "›");
-    s.assert_ink("Answered", |t| t.wash(t.needs_you, 15));
+fn answered_tab_shows_a_muted_count_without_attention_badge() {
+    use docket_platform::Appearance::{Dark, Light};
+    for appearance in [Dark, Light] {
+        let mut s = Session::sized(1198., 720.);
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.model.as_mut().unwrap().theme = crate::theme::Theme::default()
+                .resolve(Some(appearance))
+                .pinned();
+            cx.notify();
+        });
+        s.draw();
+        s.reveal("Answered", "›");
+        assert!(!s.visible("Answered count 0"));
+
+        let (store, open_id) = s.ask(None);
+        let (_, answered_id) = s.ask(None);
+        let open = store.show(&open_id).unwrap();
+        let answer = store
+            .respond(&store.show(&answered_id).unwrap(), Action::Accept)
+            .unwrap()
+            .question;
+        s.reload_answers(&[open, answer]);
+        let repo_root = s.dir.path().join("alpha");
+        s.shell.update(&mut s.app, |shell, cx| {
+            crate::pulls::tests::seed_reviews(&mut shell.pulls, &repo_root, &["test-1"]);
+            shell.model.as_mut().unwrap().theme = crate::theme::Theme::default()
+                .resolve(Some(appearance))
+                .pinned();
+            cx.notify();
+        });
+        s.draw();
+        s.reveal("Questions", "‹");
+        s.assert_ink("Questions badge 1", |t| t.wash(t.needs_you, 15));
+        s.reveal("Pull requests", "›");
+        s.assert_ink("Pull requests badge 1", |t| t.wash(t.needs_you, 15));
+        s.reveal("Work approvals", "›");
+        s.assert_ink("Work approvals badge 1", |t| t.wash(t.needs_you, 15));
+        s.reveal("Answered", "›");
+        s.assert_ink("Answered count 1", |t| t.muted);
+        s.assert_no_ink("Answered", |t| t.wash(t.needs_you, 15));
+
+        s.hit("Answered");
+        s.draw();
+        s.assert_ink("Answered count 1", |t| t.muted);
+        s.assert_no_ink("Answered", |t| t.wash(t.needs_you, 15));
+    }
+}
+
+fn seed_harbour_repo(repo_root: &std::path::Path) -> docket_core::Repository {
+    use docket_core::Role;
+    let tickets = repo_root.join("tickets");
+    fs::create_dir_all(&tickets).unwrap();
+    let url = "git@github.com:demo/harbour.git";
+    for args in [vec!["init", "-q"], vec!["remote", "add", "origin", url]] {
+        assert!(
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(repo_root)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let put = |path, text: &str| {
+        fs::File::create_new(path)
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    };
+    put(repo_root.join("docket.toml"), "prefix='harbour'\n");
+    let epic = COMPLETE
+        .replace("test-1", "harbour-1")
+        .replace("Read me", "Evening timetable updates")
+        .replace("type: task", "type: epic");
+    put(tickets.join("harbour-1.md"), &epic);
+
+    for (id, title, status, parent) in [
+        (
+            "harbour-1.1",
+            "Refresh pier departures on reconnect",
+            "in_progress",
+            Some("harbour-1"),
+        ),
+        (
+            "harbour-1.2",
+            "Keep evening ferry departures on the board",
+            "open",
+            Some("harbour-1"),
+        ),
+        (
+            "harbour-2.1",
+            "Show platform changes in station alerts",
+            "open",
+            Some("harbour-1"),
+        ),
+        ("harbour-3", "Archive seasonal timetables", "deferred", None),
+        (
+            "harbour-4",
+            "Export weekly punctuality summary",
+            "deferred",
+            None,
+        ),
+    ] {
+        let mut text = COMPLETE
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace("status: open", &format!("status: {status}"));
+        if let Some(p) = parent {
+            text = text.replace("parent: null", &format!("parent: {p}"));
+        }
+        put(tickets.join(format!("{id}.md")), &text);
+    }
+
+    let go = repo_root.join(".git/docket/go");
+    fs::create_dir_all(go.join("history")).unwrap();
+    for id in ["harbour-1", "harbour-1.1", "harbour-1.2", "harbour-2.1"] {
+        put(go.join(id), r#"{"by":"owner","at":"2026-12-15T12:00:00Z"}"#);
+    }
+
+    let mut repo = docket_core::Repository::load(repo_root).unwrap();
+    for id in ["harbour-3", "harbour-4"] {
+        repo.keep_backlog(id, Some(Role::Owner)).unwrap();
+    }
+    repo
+}
+
+fn seed_harbour_questions(repo_root: &std::path::Path) -> Vec<docket_core::question::Question> {
+    use docket_core::question::{Draft, Kind, Questions};
+    let store = Questions::open(repo_root).unwrap();
+    let waiting = store
+        .create(Draft {
+            ticket: Some("harbour-1.1".into()),
+            pull: None,
+            kind: Kind::Choice,
+            title: "Retry cadence after pier feed drops".into(),
+            ask: "How often should the departures board retry when the pier feed disconnects?"
+                .into(),
+            recommendation: Some("Every 15 seconds with backoff".into()),
+            options: vec![
+                "Every 15 seconds with backoff".into(),
+                "Manual refresh only".into(),
+            ],
+            evidence: vec!["harbour-1.1".into()],
+            asked_by: None,
+        })
+        .unwrap();
+    let template_q = store
+        .create(Draft {
+            ticket: Some("harbour-1.2".into()),
+            pull: None,
+            kind: Kind::Confirm,
+            title: "Confirm night ferry cutoff".into(),
+            ask: "Keep the 23:30 cutoff for weekday ferries?".into(),
+            recommendation: Some("Yes".into()),
+            options: Vec::new(),
+            evidence: vec!["harbour-1.2".into()],
+            asked_by: None,
+        })
+        .unwrap();
+    let answered_base = store.respond(&template_q, Action::Accept).unwrap().question;
+
+    let mut questions = Vec::with_capacity(110);
+    questions.push(waiting);
+    for i in 0..109_usize {
+        let mut q = answered_base.clone();
+        q.header.id = format!("harbour-q-{i:016}");
+        questions.push(q);
+    }
+    questions
+}
+
+#[test]
+fn answered_tab_count_captures() {
+    use docket_platform::Appearance::{Dark, Light};
+
+    let Some(dir) = std::env::var_os("DOCKET_ANSWERED_COUNT_SHOTS") else {
+        return;
+    };
+    let prefix = std::env::var("DOCKET_ANSWERED_COUNT_PREFIX").unwrap_or_else(|_| "after".into());
+    let root = std::path::PathBuf::from(dir);
+    fs::create_dir_all(&root).unwrap();
+
+    for width in [658., 1198.] {
+        for (theme_name, appearance) in [("dark", Dark), ("light", Light)] {
+            let mut s = Session::sized(width, 780.);
+            let repo_root = s.dir.path().join("harbour");
+            let repo = seed_harbour_repo(&repo_root);
+            let questions = seed_harbour_questions(&repo_root);
+
+            let mut model = Model::default();
+            model.add_repo(repo);
+            model.questions.insert(repo_root.clone(), questions);
+            model.theme = crate::theme::Theme::default()
+                .resolve(Some(appearance))
+                .pinned();
+
+            s.shell.update(&mut s.app, |shell, cx| {
+                crate::pulls::tests::seed_reviews(
+                    &mut shell.pulls,
+                    &repo_root,
+                    &["harbour-1.2", "harbour-2.1"],
+                );
+                shell.model = Some(model);
+                cx.notify();
+            });
+            s.app.run_until_parked();
+            s.draw();
+            s.shell.update(&mut s.app, |shell, _| {
+                assert_eq!(shell.answered_count(), 109);
+            });
+            if width < 800. {
+                s.hit("Decisions");
+                s.draw();
+            }
+            s.reveal("Answered", "›");
+            s.draw();
+            s.bounds("Pull requests badge 2");
+            s.bounds("Answered");
+
+            let bytes = s.shell.update(&mut s.app, |shell, cx| {
+                shell.scale = 1.;
+                shell.graph.capture_motion = Some(cx.reduce_motion());
+                let (reply, bytes) = shell.request(Request::Shot);
+                shell.graph.capture_motion = None;
+                assert!(!bytes.is_empty(), "{reply:?}");
+                bytes
+            });
+            let path = root.join(format!("{prefix}-{width:.0}-{theme_name}.png"));
+            docket_platform::save_capture(&path, &bytes).unwrap();
+        }
+    }
 }
 
 #[test]

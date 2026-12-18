@@ -4,13 +4,13 @@ mod body;
 mod tests;
 mod verify;
 use crate::{
-    Repository, RepositoryError, forge,
+    Repository, RepositoryError, evidence, forge,
     question::{Kind, Questions},
 };
 use body::Body;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,6 +28,8 @@ pub struct Designs {
     known: BTreeSet<String>,
     specified: BTreeMap<String, String>,
     origin: Option<forge::Repo>,
+    source: evidence::Source,
+    root: Option<PathBuf>,
     unreadable: bool,
 }
 
@@ -58,6 +60,7 @@ impl std::fmt::Display for Gap {
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Review {
+    pub source: evidence::Source,
     pub tickets: Vec<String>,
     pub unreadable: bool,
     pub changes: Vec<Change>,
@@ -86,6 +89,11 @@ fn branch_ids(branch: &str) -> BTreeSet<String> {
 
 impl Designs {
     #[must_use]
+    pub const fn source(&self) -> evidence::Source {
+        self.source
+    }
+
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.marked.is_empty() && self.specified.is_empty()
     }
@@ -100,7 +108,11 @@ impl Designs {
     pub fn load(root: &Path) -> Result<Self, RepositoryError> {
         let main = Repository::main_checkout(&Repository::discover(root)?)?;
         let repo = Repository::load(&main)?;
-        let mut designs = Self::default();
+        let mut designs = Self {
+            source: evidence::Source::for_repo(&main),
+            root: Some(main.clone()),
+            ..Self::default()
+        };
         for t in repo.list(None, None) {
             designs.known.insert(t.id.clone());
             if t.labels.iter().any(|l| l == "design") {
@@ -112,7 +124,8 @@ impl Designs {
             }
         }
         // An unavailable origin must block specified evidence, not unrelated pulls.
-        if !designs.specified.is_empty()
+        if designs.source == evidence::Source::PrAssets
+            && !designs.specified.is_empty()
             && let Ok(origin) = Questions::origin(&main)
         {
             designs.origin = Some(origin);
@@ -178,7 +191,10 @@ impl Designs {
         base: &str,
         head: &str,
     ) -> Review {
-        let mut result = Review::default();
+        let mut result = Review {
+            source: self.source,
+            ..Review::default()
+        };
         let listed: BTreeSet<_> = body.tickets.iter().flatten().cloned().collect();
         ids.extend(listed.iter().cloned());
         let marked: Vec<_> = ids.iter().filter(|id| self.requires_review(id)).collect();
@@ -234,10 +250,11 @@ impl Designs {
             }
             if let Some(quote) = self.specified.get(id) {
                 result.identities.push((quote.clone(), None));
-                if self
-                    .origin
-                    .as_ref()
-                    .is_none_or(|repo| !repo.slug().eq_ignore_ascii_case(slug))
+                if self.source == evidence::Source::PrAssets
+                    && self
+                        .origin
+                        .as_ref()
+                        .is_none_or(|repo| !repo.slug().eq_ignore_ascii_case(slug))
                 {
                     result.gap(id, "Design", "missing or mismatched GitHub origin for");
                 }
@@ -276,11 +293,6 @@ impl Designs {
         result
     }
 }
-// GitHub ignores case in the repository slug. The pinned path is case-sensitive.
-fn asset_key(url: &str) -> &str {
-    url.split_once("/blob/").map_or(url, |(_, path)| path)
-}
-
 impl Review {
     fn gap(&mut self, subject: &str, item: &'static str, reason: &str) {
         self.gaps.push(Gap {
@@ -368,23 +380,18 @@ impl Review {
         };
         for (index, row) in rows.iter().enumerate() {
             for (side, cell) in ["Before", "After"].into_iter().zip(row) {
+                let source = self.source;
                 let reason = match cell.images.as_slice() {
                     [] => "missing",
+                    [url] if !source.valid_review_image(url, id, name, slug) => "invalid",
                     [url]
-                        if !crate::question::design::image(url, id, name)
-                            || !forge::design_asset(url)
-                                .is_some_and(|(repo, _)| repo.eq_ignore_ascii_case(slug)) =>
-                    {
-                        "invalid"
-                    }
-                    [url]
-                        if proposal_images
-                            .iter()
-                            .any(|proposal| asset_key(proposal) == asset_key(url)) =>
+                        if proposal_images.iter().any(|proposal| {
+                            source.canonical_key(proposal) == source.canonical_key(url)
+                        }) =>
                     {
                         "proposal image reused for"
                     }
-                    [url] if !seen.insert(asset_key(url).to_owned()) => "duplicate",
+                    [url] if !seen.insert(source.canonical_key(url).to_owned()) => "duplicate",
                     [url] => {
                         self.images.push(Capture {
                             key: key.clone(),

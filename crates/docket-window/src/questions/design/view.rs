@@ -141,6 +141,58 @@ impl Shell {
         )
     }
 
+    fn review_trigger(
+        key: String,
+        source: Option<crate::machines::Source>,
+        count: usize,
+        failed: usize,
+        local: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let label = if local && failed == 0 {
+            if count == 1 {
+                "View local image".into()
+            } else {
+                format!("View {count} local images")
+            }
+        } else {
+            image_label(count, failed)
+        };
+        let trigger = crate::kit::control(
+            t,
+            "design-images",
+            label,
+            crate::kit::Kind::Link,
+            t.accent,
+            crate::kit::State::Rest,
+        )
+        .px_2()
+        .h(px(28.))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |s, _, _, cx| {
+            cx.stop_propagation();
+            if let Some(source) = &source {
+                if failed == count {
+                    s.machines.retry_images(source, None);
+                } else {
+                    s.open_far_image(source, None);
+                }
+            } else {
+                s.load_design(&key, true, None, cx);
+            }
+            cx.notify();
+        }));
+        if local {
+            row()
+                .flex_wrap()
+                .child(trigger)
+                .child(crate::local_evidence_pill(t))
+        } else {
+            row().child(trigger)
+        }
+    }
+
     pub(crate) fn review_body(
         &self,
         review: &Review,
@@ -176,33 +228,14 @@ impl Shell {
                 .text_color(rgb(t.colors[0]))
                 .child(format!("Loading proposal · {count} images"));
         } else {
-            let label = image_label(count, failed);
-            header = header.child(
-                crate::kit::control(
-                    t,
-                    "design-images",
-                    label,
-                    crate::kit::Kind::Link,
-                    t.accent,
-                    crate::kit::State::Rest,
-                )
-                .px_2()
-                .h(px(28.))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    cx.stop_propagation();
-                    if let Some(source) = &source {
-                        if failed == count {
-                            s.machines.retry_images(source, None);
-                        } else {
-                            s.open_far_image(source, None);
-                        }
-                    } else {
-                        s.load_design(&key, true, None, cx);
-                    }
-                    cx.notify();
-                })),
-            );
+            let local = review.local_root.is_some()
+                || (source.is_none()
+                    && self
+                        .inbox_root()
+                        .is_some_and(|r| self.evidence_source(r).is_local()));
+            header = header.child(Self::review_trigger(
+                key, source, count, failed, local, t, cx,
+            ));
         }
         if expanded {
             header = header.child(
