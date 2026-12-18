@@ -2,7 +2,7 @@
 id: docket-2ht.6
 title: "Desktop lists each enrolled machine's last update check-in"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-2ht
 blocked_by: ["docket-2ht.3"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 353."
 ---
 
 ## For you
