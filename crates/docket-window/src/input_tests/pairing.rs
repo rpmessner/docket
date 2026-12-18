@@ -139,3 +139,84 @@ fn start_needs_at_least_one_checked_project() {
     s.draw();
     assert_eq!(state(&mut s), crate::pairing::State::Compare);
 }
+
+fn themed_far_session(width: f32, appearance: docket_platform::Appearance) -> Session {
+    let mut s = far_session(width);
+    s.shell.update(&mut s.app, |shell, _| {
+        if let Some(model) = shell.model.as_mut() {
+            model.theme = crate::theme::Theme::default().resolve(Some(appearance));
+        }
+    });
+    s.draw();
+    s
+}
+
+/// Whole-window `Request::Shot` captures for the approved views (`docket-6wr`).
+/// Set `DOCKET_6WR_SHOTS` to a folder; `DOCKET_6WR_SUFFIX` picks `before` or `after`.
+#[test]
+fn capture_pairing_evidence() {
+    let Some(dir) = std::env::var_os("DOCKET_6WR_SHOTS") else {
+        return;
+    };
+    let suffix = std::env::var("DOCKET_6WR_SUFFIX").unwrap_or_else(|_| "after".into());
+    let dir = std::path::Path::new(&dir);
+    std::fs::create_dir_all(dir).unwrap();
+    use docket_platform::Appearance::{Dark, Light};
+    let views: [(&str, f32, docket_platform::Appearance, &str); 6] = [
+        ("start-1198-dark", 1198., Dark, "start"),
+        ("compare-approving-1198-dark", 1198., Dark, "compare"),
+        ("expired-658-light", 658., Light, "expired"),
+        ("paired-1198-dark", 1198., Dark, "paired"),
+        ("revocation-pending-658-dark", 658., Dark, "revocation"),
+        ("unpair-confirm-1198-light", 1198., Light, "unpair"),
+    ];
+    for (view, width, appearance, step) in views {
+        let mut s = themed_far_session(width, appearance);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.signed_gate_open_for_test();
+            shell.pairing.approving = "my_mac".into();
+            shell.pairing.peer = Arc::new(Fake {
+                code: Some("7F3A-9C14-2B8E-4D01 A5E2-6C90-18FB-3D4A".into()),
+            });
+        });
+        s.draw();
+        match step {
+            "start" => {
+                s.hit("Pair…");
+            }
+            "compare" => {
+                s.hit("Pair…");
+                s.hit("Start pairing");
+            }
+            "expired" => {
+                s.hit("Pair…");
+                s.hit("Start pairing");
+                s.shell.update(&mut s.app, |shell, _| {
+                    shell
+                        .pairing
+                        .tick(std::time::Instant::now() + std::time::Duration::from_secs(121));
+                });
+            }
+            "paired" | "unpair" | "revocation" => {
+                let state = match step {
+                    "paired" => crate::pairing::State::Paired,
+                    "unpair" => crate::pairing::State::UnpairConfirm,
+                    _ => crate::pairing::State::RevocationPending,
+                };
+                s.shell.update(&mut s.app, |shell, _| {
+                    shell.pairing.recording = "desktop".into();
+                    shell.pairing.pair = Some(("transcript-6wr".into(), 1));
+                    shell.pairing.state = state;
+                });
+            }
+            _ => unreachable!("unknown capture step"),
+        }
+        s.draw();
+        let png = s.shell.update(&mut s.app, |shell, _| {
+            let (reply, bytes) = shell.request(docket_wire::Request::Shot);
+            assert!(!bytes.is_empty(), "{reply:?}");
+            bytes
+        });
+        std::fs::write(dir.join(format!("{suffix}-{view}.png")), png).unwrap();
+    }
+}
