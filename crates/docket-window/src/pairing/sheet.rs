@@ -51,6 +51,8 @@ enum Tone {
 
 enum Line {
     Text(String),
+    /// The boxed direction card from the picture: who approves what, on which machine.
+    Card(String),
     Code(String, String),
     Callout(String, Tone),
 }
@@ -239,7 +241,7 @@ impl Shell {
             return bar;
         }
         let label = if self.pairing.peer.incoming().is_some() {
-            "Pairing 1".to_owned()
+            "Pairing".to_owned()
         } else {
             let paired = self
                 .pairing
@@ -255,14 +257,32 @@ impl Shell {
                 format!("Pairing ({paired})")
             }
         };
+        let waiting = self.pairing.peer.incoming().is_some();
+        let button = kit::secondary(t, "pairing-local", label, kit::State::Rest)
+            .aria_label("Pairing")
+            .map(crate::hit!("Pairing"))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.pairing_open_local();
+                cx.notify();
+            }));
+        // The waiting badge sits beside the button, as pictured.
         bar.child(
-            kit::secondary(t, "pairing-local", label, kit::State::Rest)
-                .aria_label("Pairing")
-                .map(crate::hit!("Pairing"))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.pairing_open_local();
-                    cx.notify();
-                })),
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(button)
+                .when(waiting, |d| {
+                    d.child(
+                        div()
+                            .px_1p5()
+                            .rounded_full()
+                            .bg(rgb(t.needs_you))
+                            .text_size(px(11.))
+                            .text_color(rgb(t.background))
+                            .child("1"),
+                    )
+                }),
         )
     }
 
@@ -320,6 +340,12 @@ impl Shell {
         let body = self.pairing_body(t, cx, copy.body, copy.checkboxes);
         let (primary_label, primary_action, primary_enabled) = copy.primary;
         let (secondary_label, secondary_action) = copy.secondary;
+        // The spinner marks a comparison or a connection still in progress, as pictured.
+        let icon = matches!(
+            self.pairing.state,
+            State::Compare | State::Waiting | State::Connecting
+        )
+        .then_some(crate::theme::Icon::Working);
         let header = div()
             .flex()
             .justify_between()
@@ -329,7 +355,7 @@ impl Shell {
                 t,
                 copy.pill,
                 tone_color(t, copy.tone),
-                None,
+                icon,
             ));
         let actions = div()
             .flex()
@@ -397,6 +423,14 @@ impl Shell {
         for line in lines {
             body = body.child(match line {
                 Line::Text(text) => div().text_color(rgb(t.muted)).child(text),
+                Line::Card(text) => div()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(t.border))
+                    .bg(rgb(t.well))
+                    .text_color(rgb(t.foreground))
+                    .child(text),
                 Line::Code(first, second) => div()
                     .flex()
                     .flex_col()
@@ -465,7 +499,7 @@ impl Shell {
         let code = s.code.clone().unwrap_or_default();
         let (first, second) = code.split_once(' ').unwrap_or((code.as_str(), ""));
         let mut body = vec![
-            Line::Text(direction),
+            Line::Card(direction),
             Line::Text(scope),
             Line::Code(first.to_owned(), second.to_owned()),
         ];
@@ -511,7 +545,7 @@ impl Shell {
                 pill: "Revocation pending".into(),
                 tone: Tone::Warn,
                 body: vec![
-                    Line::Text(direction),
+                    Line::Card(direction),
                     Line::Callout(format!(
                         "Signing stopped on {}, but {} was unreachable. An approval already in flight cannot be recalled. Finish unpairing on {}, then check status here.",
                         s.approving, s.recording, s.recording
@@ -526,7 +560,7 @@ impl Shell {
                 pill: "Timed out".into(),
                 tone: Tone::Bad,
                 body: vec![
-                    Line::Text(direction),
+                    Line::Card(direction),
                     Line::Text(scope),
                     Line::Callout("Pairing timed out after 2 minutes. Provisional keys were discarded and nothing was paired.".into(), Tone::Bad),
                 ],
@@ -580,7 +614,7 @@ impl Shell {
                 pill: "One-way".into(),
                 tone: Tone::Accent,
                 body: vec![
-                    Line::Text(direction),
+                    Line::Card(direction),
                     Line::Text(format!(
                         "Allowed projects ({}) · Watch-only repos are excluded",
                         selected.len()
@@ -612,7 +646,7 @@ impl Shell {
                 pill: "Paired".into(),
                 tone: Tone::Ok,
                 body: vec![
-                    Line::Text(direction),
+                    Line::Card(direction),
                     Line::Text(scope),
                     Line::Text("Approve pull requests on desktop with one click. Unpairing stops new approvals without removing saved ones.".into()),
                 ],
@@ -625,7 +659,7 @@ impl Shell {
                 pill: "Irreversible".into(),
                 tone: Tone::Bad,
                 body: vec![
-                    Line::Text(direction),
+                    Line::Card(direction),
                     Line::Text(scope),
                     Line::Callout(format!(
                         "Stop new approvals from {}? Approvals already saved stay valid. Pairing again requires confirming on both screens.",

@@ -752,3 +752,57 @@ fn remote_chip_click_switches_in_one_frame_with_revision_line() {
         assert!(s.visible("revision line"), "line stays at {width}");
     }
 }
+
+/// Design round 2 (docket-6wr): the many-projects fixture with one waiting request, at
+/// 1198 dark and 658 light. `DOCKET_6WR_DESIGN` names the folder, `DOCKET_6WR_OPTION` the
+/// option (`before`, `A`, `B`).
+#[test]
+fn design_r2_bar_capture() {
+    let Some(dir) = std::env::var_os("DOCKET_6WR_DESIGN") else {
+        return;
+    };
+    let option = std::env::var("DOCKET_6WR_OPTION").unwrap_or_else(|_| "before".into());
+    let dir = std::path::Path::new(&dir);
+    for (width, appearance, view) in [
+        (1198_f32, docket_platform::Appearance::Dark, "bar-1198-dark"),
+        (658_f32, docket_platform::Appearance::Light, "bar-658-light"),
+    ] {
+        let mut s = Session::sized(width, 826.);
+        s.ask(None);
+        let names: Vec<_> = (0..6).map(|i| format!("{i:0>40}")).collect();
+        let long_request = pending_request(
+            &s.dir
+                .path()
+                .join("very-long-repository-name-that-must-truncate-cleanly"),
+        );
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.strip_fixture(&["studio", "mini"]);
+            let model = shell.model.as_mut().unwrap();
+            model.theme = crate::theme::Theme::default().resolve(Some(appearance));
+            let q = model.questions.remove(&s.dir.path().join("alpha")).unwrap();
+            model.repos.clear();
+            for name in &names {
+                let root = s.dir.path().join(name);
+                fs::create_dir_all(root.join("tickets")).unwrap();
+                model.add_repo(docket_core::Repository::load(&root).unwrap());
+                model.questions.insert(root, q.clone());
+            }
+            shell.repo = 5;
+            model.requests = vec![long_request];
+            cx.notify();
+        });
+        s.draw();
+        // Open the waiting request so its Add, Decline and Not now actions are on screen.
+        s.hit("Review very-long-repository-name-that-must-truncate-cleanly");
+        s.draw();
+        let png = s.shell.update(&mut s.app, |shell, _| {
+            let (reply, bytes) = shell.request(Request::Shot);
+            assert!(!bytes.is_empty(), "{reply:?}");
+            bytes
+        });
+        let folder = dir.join(view);
+        fs::create_dir_all(&folder).unwrap();
+        docket_platform::write_private_atomic(&folder, &folder.join(format!("{option}.png")), &png)
+            .unwrap();
+    }
+}
