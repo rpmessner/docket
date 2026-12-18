@@ -691,7 +691,7 @@ fn remote_machine_pins_all_projects_chip_with_divider() {
                 Some(&agreed),
                 false,
                 false,
-                std::time::Duration::ZERO,
+                Duration::ZERO,
             );
         });
         s.draw();
