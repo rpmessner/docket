@@ -848,6 +848,48 @@ impl Camera {
         let right = self.project(sum(origin, point(WIDTH, 0))).x;
         (top, point(right, top.y.saturating_add(height)))
     }
+    fn card_secondary(self, t: Theme, card: &diagram::Card, closed: bool) -> Option<Div> {
+        let unit = |n| pixels(self.length(n));
+        // Below this card width the ID needs the whole row, so the secondary
+        // labels drop out together, as "unblocks" always has.
+        if unit(WIDTH) < px(155.) {
+            return None;
+        }
+        let show_unblocks = !card.in_review && !closed && card.unblocks > 0;
+        if !(card.in_review || card.go.is_some() || show_unblocks) {
+            return None;
+        }
+        Some(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(unit(6))
+                .when(card.in_review, |m| {
+                    m.child(
+                        div()
+                            .map(crate::hit!(format!("node {} in review", card.id)))
+                            .child("in review"),
+                    )
+                })
+                .when_some(card.go.as_ref(), |m, label| {
+                    m.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(rgb(t.muted))
+                            .map(crate::hit!(format!("node {} {label}", card.id)))
+                            .child(label.clone()),
+                    )
+                })
+                .when(show_unblocks, |m| {
+                    m.child(format!("unblocks {}", card.unblocks))
+                }),
+        )
+    }
     fn card(self, t: Theme, card: &diagram::Card, chosen: bool, faded: bool, badge: bool) -> Div {
         let color = if card.finished {
             t.closed
@@ -876,6 +918,7 @@ impl Camera {
             .line_height(unit(16).max(px(9.)))
             .child(
                 div()
+                    .flex_none()
                     .relative()
                     .size(unit(8))
                     .rounded_full()
@@ -895,28 +938,14 @@ impl Camera {
                         )
                     }),
             )
-            .child(div().flex_1().min_w_0().truncate().child(card.id.clone()))
-            .when(card.in_review, |s| {
-                s.child(
-                    div()
-                        .map(crate::hit!(format!("node {} in review", card.id)))
-                        .child("in review"),
-                )
-            })
-            .when_some(card.go.as_ref(), |s, label| {
-                s.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(rgb(t.muted))
-                        .map(crate::hit!(format!("node {} {label}", card.id)))
-                        .child(label.clone()),
-                )
-            })
-            .when(
-                !card.in_review && unit(WIDTH) >= px(155.) && !closed && card.unblocks > 0,
-                |s| s.child(format!("unblocks {}", card.unblocks)),
-            );
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .map(crate::hit!(format!("node {} id", card.id)))
+                    .child(card.id.clone()),
+            )
+            .children(self.card_secondary(t, card, closed));
         div()
             .absolute()
             .left(p.x)
