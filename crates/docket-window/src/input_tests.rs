@@ -19,6 +19,7 @@ mod graph_input;
 mod history;
 pub(crate) mod kit;
 mod list;
+mod local_evidence;
 mod menu;
 mod messages;
 mod pane_pulls;

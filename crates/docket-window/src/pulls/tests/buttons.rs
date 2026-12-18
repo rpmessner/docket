@@ -161,6 +161,78 @@ pub(crate) fn linked(feed: &mut Feed, root: &std::path::Path, now: crate::pulls:
     row.url = cache.remote.repo().unwrap().pull(3);
 }
 
+pub(crate) fn linked_target_branch(
+    feed: &mut Feed,
+    root: &std::path::Path,
+    now: crate::pulls::Instant,
+) {
+    use jiff::ToSpan;
+    seed_rows(
+        feed,
+        root,
+        [(Some(11), "ready"), (Some(12), "ready")].into_iter(),
+        false,
+        now,
+        "photo-kit",
+    );
+    let today = docket_core::status::today()
+        .parse::<jiff::civil::Date>()
+        .unwrap();
+    let four_days_ago = today.checked_sub(4.days()).unwrap();
+    let one_day_ago = today.checked_sub(1.days()).unwrap();
+    let cache = feed.listings.get_mut(root).unwrap();
+    let remote = cache.remote.repo().unwrap().clone();
+    let rows = cache.rows.as_mut().unwrap();
+    let off = &mut rows[0];
+    off.number = 11;
+    off.url = remote.pull(11);
+    off.title = "Release 2.4: publish darkroom presets".into();
+    off.head_ref_name = "release/2.4-presets".into();
+    off.base_ref_name = "main".into();
+    off.created_at = format!("{four_days_ago}T09:15:00Z");
+    Arc::get_mut(&mut off.sources).unwrap().ordered = Default::default();
+    off.review = Arc::default();
+    off.evidence = Evidence::Unmarked;
+    let on = &mut rows[1];
+    on.number = 12;
+    on.url = remote.pull(12);
+    on.title = "Restore the selected album when switching displays".into();
+    on.head_ref_name = "feat/photo-kit-album".into();
+    on.base_ref_name = "develop".into();
+    on.created_at = format!("{one_day_ago}T14:20:00Z");
+    on.review = Arc::default();
+    on.evidence = Evidence::Unmarked;
+}
+
+pub(crate) fn set_base_ref(feed: &mut Feed, root: &std::path::Path, index: usize, base: &str) {
+    let cache = feed.listings.get_mut(root).unwrap();
+    cache.rows.as_mut().unwrap()[index].base_ref_name = base.into();
+}
+
+pub(crate) fn record_receipt(feed: &mut Feed, root: &std::path::Path, index: usize) {
+    let cache = feed.listings.get_mut(root).unwrap();
+    let row = &cache.rows.as_ref().unwrap()[index];
+    cache
+        .approvals
+        .insert(row.url.clone(), Saved::Receipt(row.head_ref_oid.clone()));
+}
+
+pub(crate) fn row_state(feed: &Feed, root: &std::path::Path, index: usize) -> (bool, bool) {
+    let cache = &feed.listings[root];
+    let row = &cache.rows.as_ref().unwrap()[index];
+    (cache.approved(row), cache.waiting(row))
+}
+
+pub(crate) fn try_approve(
+    shell: &mut crate::Shell,
+    root: &std::path::Path,
+    index: usize,
+    cx: &mut gpui::Context<crate::Shell>,
+) {
+    let row = shell.pulls.listings[root].rows.as_ref().unwrap()[index].clone();
+    shell.approve(root, &row, cx);
+}
+
 pub(crate) fn focused(feed: &Feed, w: &gpui::Window, cx: &gpui::App) -> bool {
     feed.order
         .focus

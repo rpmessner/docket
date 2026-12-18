@@ -3,23 +3,25 @@ use docket_core::design_review::Capture;
 use std::sync::Arc;
 
 docket_fsm::machine! {
-    states { Checking, Replace, Retry, Trying, Passed, Setup }
-    events { Loaded, Invalid, DownloadFailed, SetupFailed, Click }
+    states { Checking, Replace, Retry, Missing, Trying, Passed, Setup }
+    events { Loaded, Invalid, DownloadFailed, LocalMissing, SetupFailed, Click }
     effects { Fetch }
     refusals { Stale, Disabled }
     transitions {
         Checking | Trying + Loaded => Passed / [];
         Checking | Trying + Invalid => Replace / [];
         Checking | Trying + DownloadFailed => Retry / [];
+        Checking | Trying + LocalMissing => Missing / [];
         Checking | Trying + SetupFailed => Setup / [];
-        Retry + Click => Trying / [Fetch];
+        Retry | Missing + Click => Trying / [Fetch];
     }
     refuse {
         Checking | Trying | Passed | Replace | Setup + Click => Disabled;
-        Replace | Retry | Passed | Setup + Loaded => Stale;
-        Replace | Retry | Passed | Setup + Invalid => Stale;
-        Replace | Retry | Passed | Setup + DownloadFailed => Stale;
-        Replace | Retry | Passed | Setup + SetupFailed => Stale;
+        Replace | Retry | Missing | Passed | Setup + Loaded => Stale;
+        Replace | Retry | Missing | Passed | Setup + Invalid => Stale;
+        Replace | Retry | Missing | Passed | Setup + DownloadFailed => Stale;
+        Replace | Retry | Missing | Passed | Setup + LocalMissing => Stale;
+        Replace | Retry | Missing | Passed | Setup + SetupFailed => Stale;
     }
 }
 
@@ -62,6 +64,12 @@ impl Picture {
         let (event, reason) = match result {
             Ok(()) => (Event::Loaded, String::new()),
             Err(Failure::Download(_)) => (Event::DownloadFailed, "Download failed.".into()),
+            Err(Failure::LocalMissing(path)) => (
+                Event::LocalMissing,
+                format!(
+                    "Missing on this machine: {path}. Local pictures are never uploaded — recapture or restore the file, then check again."
+                ),
+            ),
             Err(Failure::Setup(message)) => (Event::SetupFailed, format!("{message}.")),
             Err(Failure::Replace(_, reason)) => (Event::Invalid, reason),
         };
@@ -83,7 +91,7 @@ mod tests {
             for &state in row.from {
                 assert_eq!(
                     step(state, row.event).is_ok_and(|s| s.effects.contains(&Effect::Fetch)),
-                    state == State::Retry && row.event == Event::Click
+                    matches!(state, State::Retry | State::Missing) && row.event == Event::Click
                 );
             }
         }

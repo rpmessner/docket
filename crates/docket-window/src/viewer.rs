@@ -35,7 +35,10 @@ use std::{path::PathBuf, sync::Arc};
 #[derive(Clone)]
 enum Gallery {
     Files(PathBuf, Arc<gpui::Image>),
-    Screenshots(Vec<Arc<gpui::RenderImage>>),
+    Screenshots {
+        images: Vec<Arc<gpui::RenderImage>>,
+        local_root: Option<PathBuf>,
+    },
 }
 #[derive(Clone)]
 pub(super) struct Viewer {
@@ -65,14 +68,38 @@ impl Viewer {
         url: &str,
         entries: Vec<paired::Entry>,
     ) -> Result<Self, String> {
+        Self::screenshots_with_root(images, url, entries, None)
+    }
+    pub(super) fn screenshots_with_root(
+        images: Vec<(String, Arc<gpui::RenderImage>)>,
+        url: &str,
+        entries: Vec<paired::Entry>,
+        local_root: Option<PathBuf>,
+    ) -> Result<Self, String> {
         let index = images
             .iter()
             .position(|(name, _)| name == url)
             .ok_or("Missing screenshot.")?;
         let (paths, pictures) = images.into_iter().unzip();
-        let mut viewer = Self::start(Gallery::Screenshots(pictures), paths, index)?;
+        let mut viewer = Self::start(
+            Gallery::Screenshots {
+                images: pictures,
+                local_root,
+            },
+            paths,
+            index,
+        )?;
         viewer.changes = paired::loaded(&viewer.paths, entries);
         Ok(viewer)
+    }
+    pub(super) fn is_local(&self) -> bool {
+        matches!(
+            self.gallery,
+            Gallery::Screenshots {
+                local_root: Some(_),
+                ..
+            }
+        )
     }
     fn start(gallery: Gallery, paths: Vec<String>, index: usize) -> Result<Self, String> {
         let next = step(State::Closed, Event::Open).map_err(|e| format!("{e:?}"))?;
@@ -115,7 +142,7 @@ impl Shell {
             || self
                 .viewer
                 .as_ref()
-                .is_some_and(|v| matches!(v.gallery, Gallery::Screenshots(_)))
+                .is_some_and(|v| matches!(v.gallery, Gallery::Screenshots { .. }))
     }
     pub(super) fn viewer_event(
         &mut self,
@@ -191,7 +218,7 @@ impl Shell {
                     .use_render_image(w, cx)
                     .map(|image| image.size(0)),
             ),
-            Gallery::Screenshots(images) => {
+            Gallery::Screenshots { images, .. } => {
                 let Some(image) = images.get(index) else {
                     return div().id("missing").child("Missing screenshot.");
                 };
