@@ -496,7 +496,10 @@ mod tests {
             pull_tickets("feat/demo-a1", "", "Tickets: demo-a1, demo-a1"),
             ["demo-a1"]
         );
-        assert!(pull_tickets("feat/misc", "demo-c3", "Tickets: none\n").is_empty());
+        assert_eq!(
+            pull_tickets("feat/misc", "demo-c3", "Tickets: none\n"),
+            Vec::<String>::new()
+        );
         assert_eq!(
             pull_tickets("feat/misc", "Ship demo-c3", "See demo-d4."),
             ["demo-c3", "demo-d4"]
