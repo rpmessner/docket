@@ -570,7 +570,19 @@ mod tests {
             crate::executable::install(
                 &root.join("gh"),
                 &format!(
-                    "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName' ] || exit 1\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"headRefName\":\"feat/demo-1-work\",\"baseRefName\":\"{base}\"}}'\n"
+                    concat!(
+                        "#!/bin/sh\n",
+                        "case \"$*\" in\n",
+                        "  'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName,statusCheckRollup')\n",
+                        "    echo '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"headRefName\":\"feat/demo-1-work\",\"baseRefName\":\"{base}\",\"statusCheckRollup\":[{{\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}}]}}' ;;\n",
+                        "  'api repos/demo/app/compare/develop...{HEAD} --hostname github.com --jq {{status,behind_by,base_sha:.base_commit.sha,merge_base_sha:.merge_base_commit.sha}}')\n",
+                        "    echo '{{\"status\":\"ahead\",\"behind_by\":0,\"base_sha\":\"1111111111111111111111111111111111111111\",\"merge_base_sha\":\"1111111111111111111111111111111111111111\"}}' ;;\n",
+                        "  *) exit 1 ;;\n",
+                        "esac\n"
+                    ),
+                    URL = URL,
+                    HEAD = HEAD,
+                    base = base,
                 ),
                 0o755,
             );
@@ -669,7 +681,20 @@ mod tests {
             crate::executable::install(
                 &root.join("gh"),
                 &format!(
-                    "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName' ] || exit 1\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"headRefName\":\"{head_branch}\",\"baseRefName\":\"{base}\"}}'\n"
+                    concat!(
+                        "#!/bin/sh\n",
+                        "case \"$*\" in\n",
+                        "  'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName,statusCheckRollup')\n",
+                        "    echo '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"headRefName\":\"{head_branch}\",\"baseRefName\":\"{base}\",\"statusCheckRollup\":[{{\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}}]}}' ;;\n",
+                        "  'api repos/demo/app/compare/develop...{HEAD} --hostname github.com --jq {{status,behind_by,base_sha:.base_commit.sha,merge_base_sha:.merge_base_commit.sha}}')\n",
+                        "    echo '{{\"status\":\"ahead\",\"behind_by\":0,\"base_sha\":\"1111111111111111111111111111111111111111\",\"merge_base_sha\":\"1111111111111111111111111111111111111111\"}}' ;;\n",
+                        "  *) exit 1 ;;\n",
+                        "esac\n"
+                    ),
+                    URL = URL,
+                    HEAD = HEAD,
+                    head_branch = head_branch,
+                    base = base,
                 ),
                 0o755,
             );
@@ -709,5 +734,119 @@ mod tests {
         let recorded = show(root, true);
         assert!(recorded.approved);
         assert_eq!(recorded.reason, "owner_approved");
+    }
+
+    fn install_linked_rule5_gh(root: &Path, checks_json: &str, compare_json: Option<&str>) {
+        let compare_branch = compare_json.map_or_else(
+            || "exit 1".to_owned(),
+            |body| format!("printf '%s\\n' '{body}'"),
+        );
+        crate::executable::install(
+            &root.join("gh"),
+            &format!(
+                concat!(
+                    "#!/bin/sh\n",
+                    "case \"$*\" in\n",
+                    "  'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName,statusCheckRollup')\n",
+                    "    printf '%s\\n' '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"headRefName\":\"feat/demo-1-work\",\"baseRefName\":\"feat/work-branch\",\"statusCheckRollup\":{checks_json}}}' ;;\n",
+                    "  'api repos/demo/app/compare/feat%2Fwork-branch...{HEAD} --hostname github.com --jq {{status,behind_by,base_sha:.base_commit.sha,merge_base_sha:.merge_base_commit.sha}}')\n",
+                    "    {compare_branch} ;;\n",
+                    "  *) exit 1 ;;\n",
+                    "esac\n"
+                ),
+                URL = URL,
+                HEAD = HEAD,
+                checks_json = checks_json,
+                compare_branch = compare_branch,
+            ),
+            0o755,
+        );
+    }
+
+    #[test]
+    fn linked_repo_requires_passing_checks_and_latest_work_branch() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        fs::create_dir(root.join("tickets")).expect("tickets");
+        put(&root.join(".gitignore"), "code/\n");
+        put(&root.join("tickets/demo-1.md"), "ticket 1\n");
+        put(
+            &root.join("docket.toml"),
+            "prefix = 'demo'\ncode_repo = './code'\nwork_branch = 'feat/work-branch'\n",
+        );
+        git(root, &["add", ".gitignore", "docket.toml", "tickets"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "link",
+            ],
+        );
+        let code = root.join("code");
+        fs::create_dir(&code).expect("code");
+        checkout(&code);
+        put(
+            &root.join("docket/config.toml"),
+            &format!("repos = [{root:?}]"),
+        );
+        docket_core::pull::receipt::Store::local(URL, root, false)
+            .expect("store")
+            .publish(HEAD)
+            .expect("publish");
+
+        let latest = "1111111111111111111111111111111111111111";
+        let older = "2222222222222222222222222222222222222222";
+        let passing = r#"[{"status":"COMPLETED","conclusion":"SUCCESS"},{"state":"SUCCESS"}]"#;
+        let up_to_date = format!(
+            r#"{{"status":"ahead","behind_by":0,"base_sha":"{latest}","merge_base_sha":"{latest}"}}"#
+        );
+        let behind = format!(
+            r#"{{"status":"diverged","behind_by":1,"base_sha":"{latest}","merge_base_sha":"{older}"}}"#
+        );
+
+        install_linked_rule5_gh(root, passing, Some(&up_to_date));
+        let ok = show(root, true);
+        assert!(ok.approved);
+        assert_eq!(ok.reason, "owner_approved");
+
+        for empty in ["[]", "null"] {
+            install_linked_rule5_gh(root, empty, Some(&up_to_date));
+            refused(root, true, "checks_missing");
+        }
+        for pending in [
+            r#"[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS","conclusion":null}]"#,
+            r#"[{"state":"PENDING"}]"#,
+        ] {
+            install_linked_rule5_gh(root, pending, Some(&up_to_date));
+            refused(root, true, "checks_pending");
+        }
+        for failed in [
+            r#"[{"status":"COMPLETED","conclusion":"FAILURE"}]"#,
+            r#"[{"status":"COMPLETED","conclusion":"SKIPPED"}]"#,
+            r#"[{"status":"COMPLETED","conclusion":"NEUTRAL"}]"#,
+            r#"[{"status":"IN_PROGRESS"},{"state":"FAILURE"}]"#,
+        ] {
+            install_linked_rule5_gh(root, failed, Some(&up_to_date));
+            refused(root, true, "checks_failed");
+        }
+        install_linked_rule5_gh(root, passing, Some(&behind));
+        refused(root, true, "base_behind");
+
+        install_linked_rule5_gh(root, passing, None);
+        refused(root, false, "unavailable");
+        install_linked_rule5_gh(
+            root,
+            passing,
+            Some(
+                r#"{"status":"ahead","behind_by":1,"base_sha":"1111111111111111111111111111111111111111","merge_base_sha":"2222222222222222222222222222222222222222"}"#,
+            ),
+        );
+        refused(root, false, "unavailable");
     }
 }

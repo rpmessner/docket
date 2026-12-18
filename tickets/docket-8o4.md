@@ -2,7 +2,7 @@
 id: docket-8o4
 title: "Unparking does not wake the coordinator, and a build stuck on the gate shows as building"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 357."
 ---
 
 ## For you

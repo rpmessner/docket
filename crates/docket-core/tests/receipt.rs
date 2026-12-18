@@ -291,4 +291,131 @@ mod tests {
             .with_trust_root(trust_root);
         assert!(watched.tracked_checkout().is_none());
     }
+
+    #[test]
+    fn evaluate_checks_requires_non_empty_all_success() {
+        use docket_core::pull::receipt::{CheckRollup, CheckStatus, evaluate_checks};
+
+        let check_run = |status: &str, conclusion: Option<&str>| CheckRollup {
+            status: Some(status.into()),
+            conclusion: conclusion.map(Into::into),
+            state: None,
+        };
+        let status_ctx = |state: &str| CheckRollup {
+            status: None,
+            conclusion: None,
+            state: Some(state.into()),
+        };
+
+        assert_eq!(evaluate_checks(&[]), CheckStatus::Missing);
+        assert_eq!(
+            evaluate_checks(&[
+                check_run("COMPLETED", Some("SUCCESS")),
+                status_ctx("SUCCESS"),
+            ]),
+            CheckStatus::Passed
+        );
+        for pending in [
+            check_run("IN_PROGRESS", None),
+            check_run("QUEUED", None),
+            check_run("COMPLETED", None),
+            check_run("COMPLETED", Some("")),
+            status_ctx("PENDING"),
+            status_ctx("EXPECTED"),
+        ] {
+            assert_eq!(
+                evaluate_checks(&[check_run("COMPLETED", Some("SUCCESS")), pending]),
+                CheckStatus::Pending
+            );
+        }
+        for failing in [
+            check_run("COMPLETED", Some("FAILURE")),
+            check_run("COMPLETED", Some("ERROR")),
+            check_run("COMPLETED", Some("TIMED_OUT")),
+            check_run("COMPLETED", Some("CANCELLED")),
+            check_run("COMPLETED", Some("NEUTRAL")),
+            check_run("COMPLETED", Some("SKIPPED")),
+            status_ctx("FAILURE"),
+            status_ctx("ERROR"),
+        ] {
+            assert_eq!(
+                evaluate_checks(&[
+                    check_run("COMPLETED", Some("SUCCESS")),
+                    check_run("IN_PROGRESS", None),
+                    failing,
+                ]),
+                CheckStatus::Failed
+            );
+        }
+    }
+
+    #[test]
+    fn evaluate_base_comparison_requires_latest_work_branch_ancestry() {
+        use docket_core::pull::receipt::{BaseFreshness, evaluate_base_comparison};
+
+        let base = "1111111111111111111111111111111111111111";
+        let older = "2222222222222222222222222222222222222222";
+
+        assert_eq!(
+            evaluate_base_comparison("ahead", 0, base, base),
+            BaseFreshness::ContainsLatest
+        );
+        assert_eq!(
+            evaluate_base_comparison("identical", 0, base, base),
+            BaseFreshness::ContainsLatest
+        );
+        assert_eq!(
+            evaluate_base_comparison("behind", 1, base, older),
+            BaseFreshness::Behind
+        );
+        assert_eq!(
+            evaluate_base_comparison("diverged", 3, base, older),
+            BaseFreshness::Behind
+        );
+        for bad in [
+            ("ahead", 1, base, older),
+            ("ahead", 0, base, older),
+            ("behind", 0, base, base),
+            ("diverged", 0, base, base),
+            ("ahead", 0, "short", base),
+            ("ahead", 0, &HEAD.to_uppercase(), HEAD),
+            ("unknown", 0, base, base),
+        ] {
+            assert_eq!(
+                evaluate_base_comparison(bad.0, bad.1, bad.2, bad.3),
+                BaseFreshness::Unavailable,
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn compare_endpoint_encodes_work_branch_and_rejects_invalid_inputs() {
+        use docket_core::forge::compare_endpoint;
+
+        assert_eq!(
+            compare_endpoint("demo/app", "develop", HEAD).as_deref(),
+            Some("repos/demo/app/compare/develop...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        );
+        assert_eq!(
+            compare_endpoint("demo/app", "feat/docket-dnc.37.3-split-desk", HEAD).as_deref(),
+            Some(
+                "repos/demo/app/compare/feat%2Fdocket-dnc.37.3-split-desk...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            )
+        );
+        for (slug, branch, head) in [
+            ("bad", "develop", HEAD),
+            ("demo/app", "", HEAD),
+            ("demo/app", "bad branch", HEAD),
+            ("demo/app", "a..b", HEAD),
+            ("demo/app", "develop", "short"),
+            ("demo/app", "develop", &HEAD.to_uppercase()),
+        ] {
+            assert_eq!(
+                compare_endpoint(slug, branch, head),
+                None,
+                "({slug}, {branch}, {head})"
+            );
+        }
+    }
 }
