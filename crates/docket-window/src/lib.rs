@@ -49,6 +49,7 @@ mod navigation;
 mod number;
 mod overview;
 mod paired;
+mod pairing;
 mod prose;
 mod pulls;
 mod questions;
