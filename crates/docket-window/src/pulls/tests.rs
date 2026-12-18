@@ -18,6 +18,116 @@ pub(crate) fn seed_reviews(feed: &mut super::Feed, root: &Path, ids: &[&str]) {
     feed.listings.insert(root.to_owned(), cache);
 }
 
+pub(crate) fn seed_harbour_pulls(
+    feed: &mut super::Feed,
+    root: &Path,
+    now: super::Instant,
+    one_waiting: bool,
+) {
+    let json = format!(
+        r#"[
+            {{
+                "number": 14,
+                "body": "",
+                "files": [],
+                "title": "Keep evening ferry departures on the board",
+                "headRefName": "feat/harbour-1.2-ferry-board",
+                "headRefOid": "{HEAD}",
+                "baseRefName": "main",
+                "url": "https://github.com/demo/harbour/pull/14",
+                "createdAt": "2026-12-16T09:15:00Z",
+                "isDraft": false,
+                "mergeable": "MERGEABLE",
+                "statusCheckRollup": [
+                    {{"__typename": "CheckRun", "name": "Tests", "detailsUrl": "https://example.org/tests", "conclusion": "SUCCESS", "status": "COMPLETED"}}
+                ]
+            }},
+            {{
+                "number": 15,
+                "body": "",
+                "files": [],
+                "title": "Show platform changes in station alerts",
+                "headRefName": "feat/harbour-2.1-station-alerts",
+                "headRefOid": "{HEAD}",
+                "baseRefName": "main",
+                "url": "https://github.com/demo/harbour/pull/15",
+                "createdAt": "2026-12-17T08:40:00Z",
+                "isDraft": false,
+                "mergeable": "MERGEABLE",
+                "statusCheckRollup": [
+                    {{"__typename": "CheckRun", "name": "Tests", "detailsUrl": "https://example.org/tests", "conclusion": "SUCCESS", "status": "COMPLETED"}}
+                ]
+            }}
+        ]"#
+    );
+    let rows = parse(json.as_bytes()).unwrap();
+    let read_at = now.checked_sub(Duration::from_secs(12)).unwrap_or(now);
+    let mut cache = super::Cache::new(read_at);
+    cache.remote = docket_core::forge::Remote::parse("git@github.com:demo/harbour.git");
+    assert!(cache.request(super::Trigger::Manual, read_at));
+    assert!(!cache.finish(Ok(rows), read_at));
+    cache.approvals.insert(
+        "https://github.com/demo/harbour/pull/14".into(),
+        super::approval::Saved::Receipt(HEAD.into()),
+    );
+    if !one_waiting {
+        cache.approvals.insert(
+            "https://github.com/demo/harbour/pull/15".into(),
+            super::approval::Saved::Receipt(HEAD.into()),
+        );
+    }
+    feed.requested = None;
+    feed.listings.insert(root.to_owned(), cache);
+}
+
+pub(crate) fn seed_empty_pulls(feed: &mut super::Feed, root: &Path, now: super::Instant) {
+    let read_at = now.checked_sub(Duration::from_secs(12)).unwrap_or(now);
+    let mut cache = super::Cache::new(read_at);
+    cache.remote = docket_core::forge::Remote::parse("git@github.com:demo/harbour.git");
+    assert!(cache.request(super::Trigger::Manual, read_at));
+    assert!(!cache.finish(Ok(Vec::new()), read_at));
+    feed.requested = None;
+    feed.listings.insert(root.to_owned(), cache);
+}
+
+pub(crate) fn seed_stale_pulls(
+    feed: &mut super::Feed,
+    root: &Path,
+    now: super::Instant,
+    reason: &'static str,
+) {
+    let mut cache = super::Cache::new(now);
+    cache.remote = docket_core::forge::Remote::parse("git@github.com:demo/harbour.git");
+    assert!(cache.request(super::Trigger::Manual, now));
+    assert!(!cache.finish(Err(reason), now));
+    feed.requested = None;
+    feed.listings.insert(root.to_owned(), cache);
+}
+
+pub(crate) fn seed_repo_pull(
+    feed: &mut super::Feed,
+    root: &Path,
+    project: &str,
+    now: super::Instant,
+    waiting: bool,
+) {
+    let json = SAMPLE.replace("alpha", project);
+    let rows = parse(json.as_bytes()).unwrap();
+    let read_at = now.checked_sub(Duration::from_secs(12)).unwrap_or(now);
+    let mut cache = super::Cache::new(read_at);
+    cache.remote = docket_core::forge::Remote::parse(&format!("git@github.com:demo/{project}.git"));
+    assert!(cache.request(super::Trigger::Manual, read_at));
+    assert!(!cache.finish(Ok(rows), read_at));
+    if !waiting {
+        cache.approvals.insert(
+            fixture_url(project, 7),
+            super::approval::Saved::Receipt(HEAD.into()),
+        );
+    }
+    feed.requested = None;
+    feed.listings.insert(root.to_owned(), cache);
+}
+
 pub(crate) const SAMPLE: &str = r#"[{"number":7,"body":"","files":[],"title":"Rebuild index","headRefName":"feat/test-1.1-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Tests","detailsUrl":"https://example.org/tests","conclusion":"SUCCESS","status":"COMPLETED"}]}]"#;
 
 #[test]

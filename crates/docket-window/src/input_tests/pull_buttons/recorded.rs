@@ -7,7 +7,7 @@ fn linked_session(width: u16) -> Session {
 }
 
 fn linked_session_toned(width: u16, tone: Option<&str>) -> Session {
-    let mut s = super::project(width, 790., "photo-kit", |root| setup(root, "working"));
+    let mut s = super::project(width, 920., "photo-kit", |root| setup(root, "working"));
     let root = s.dir.path().join("alpha");
     s.shell.update(&mut s.app, |shell, cx| {
         super::buttons::linked_recorded(&mut shell.pulls, &root, cx.background_executor().now());
@@ -115,7 +115,8 @@ fn all_projects_combined_groups_unrecorded_and_stacks() {
         super::buttons::linked_recorded(&mut shell.pulls, &root, cx.background_executor().now());
     });
     s.draw();
-    assert!(s.visible("1 waiting · Oldest first"));
+    assert!(s.visible("1 waiting"));
+    assert!(s.visible("Oldest first"));
     assert!(s.visible("Pull alpha #15"));
     assert!(s.visible("Pull alpha #14"));
     assert!(s.visible("Pull alpha #9"));

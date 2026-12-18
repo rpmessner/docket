@@ -196,89 +196,74 @@ impl Shell {
         let epic = ticket.ticket_type == TicketType::Epic;
         let (label, approve, note, included) = self.proposal_action(source, ticket);
         let eligible = docket_core::work_approval::incomplete(ticket).is_none();
-        let actions = div()
-            .flex()
-            .gap_2()
-            .items_center()
-            .when(!backlog, |d| d.mt(px(2.)).flex_wrap())
-            .children(
-                [
-                    (label, approve, true),
-                    ("Keep in Backlog".into(), Action::Keep(id.clone()), false),
-                ]
-                .into_iter()
-                .filter(|(_, _, primary)| !primary || eligible)
-                .map(|(label, action, primary)| {
-                    let root = match source {
-                        super::Source::Local(repo) => Some(repo.root.clone()),
-                        super::Source::Far(_) => None,
-                    };
-                    let remote = self.machines.work_control(id);
-                    let disabled =
-                        root.is_none() && (!primary || remote.as_ref().is_none_or(|w| !w.enabled));
-                    let state = if disabled {
-                        kit::State::Disabled
-                    } else {
-                        kit::State::Rest
-                    };
-                    let active = primary && (!backlog || epic);
-                    let key = SharedString::from(format!("{label}-{id}"));
-                    let accessible = format!("{label} {id}");
-                    #[cfg(test)]
-                    let hit = label.clone();
-                    let button = if backlog {
-                        t.button_frame(key, active).child(label)
-                    } else if active {
-                        kit::primary(t, key, label, state)
-                    } else {
-                        kit::secondary(t, key, label, state)
-                    };
-                    if disabled {
-                        return button;
-                    }
-                    button
-                        .when(primary && epic, |b| {
-                            b.map(crate::hit!(format!("Approve {id}")))
-                        })
-                        .map(crate::hit!(hit))
-                        .map(crate::hit!(accessible.clone()))
-                        .aria_label(accessible)
-                        .when(backlog, |b| {
-                            b.flex_none()
-                                .focusable()
-                                .tab_stop(true)
-                                .focus_visible(|s| s.border_color(rgb(t.accent)))
-                                .when(!active, |b| b.border_color(rgb(t.muted)))
-                                .when(primary && !epic, |b| b.text_color(rgb(t.accent)))
-                        })
-                        .when(!backlog, |button| {
-                            let keyboard = action.clone();
-                            let path = root.clone();
-                            let target = remote.clone();
-                            button
-                                .key_context(if primary { "NewApprove" } else { "NewKeep" })
-                                .on_key_down(cx.listener(
-                                    move |s, e: &gpui::KeyDownEvent, _, cx| {
-                                        if super::approved::activate(e) {
-                                            if let Some(path) = &path {
-                                                s.new_action_at(path, &keyboard, false, cx);
-                                            } else if target.is_some() {
-                                                s.routed_go(target.as_ref(), &keyboard, cx);
-                                            }
-                                            cx.stop_propagation();
-                                        }
-                                    },
-                                ))
-                        })
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if let Some(root) = &root {
-                                s.new_action_at(root, &action, backlog, cx);
-                            } else if remote.is_some() {
-                                s.routed_go(remote.as_ref(), &action, cx);
-                            }
-                        }))
-                }),
-            );
+        let container = if backlog {
+            crate::backlog::action_column()
+        } else {
+            div().flex().gap_2().items_center().mt(px(2.)).flex_wrap()
+        };
+        let actions = container.children(
+            [
+                (label, approve, true),
+                ("Keep in Backlog".into(), Action::Keep(id.clone()), false),
+            ]
+            .into_iter()
+            .filter(|(_, _, primary)| !primary || eligible)
+            .map(|(label, action, primary)| {
+                let root = match source {
+                    super::Source::Local(repo) => Some(repo.root.clone()),
+                    super::Source::Far(_) => None,
+                };
+                let remote = self.machines.work_control(id);
+                let disabled =
+                    root.is_none() && (!primary || remote.as_ref().is_none_or(|w| !w.enabled));
+                let state = if disabled {
+                    kit::State::Disabled
+                } else {
+                    kit::State::Rest
+                };
+                let key = SharedString::from(format!("{label}-{id}"));
+                let accessible = format!("{label} {id}");
+                let button = if primary {
+                    kit::primary(t, key, label, state)
+                } else {
+                    kit::secondary(t, key, label, state)
+                }
+                .when(backlog, Styled::w_full);
+                if disabled {
+                    return button;
+                }
+                button
+                    .when(primary && epic, |b| {
+                        b.map(crate::hit!(format!("Approve {id}")))
+                    })
+                    .map(crate::hit!(accessible.clone()))
+                    .aria_label(accessible)
+                    .when(!backlog, |button| {
+                        let keyboard = action.clone();
+                        let path = root.clone();
+                        let target = remote.clone();
+                        button
+                            .key_context(if primary { "NewApprove" } else { "NewKeep" })
+                            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
+                                if super::approved::activate(e) {
+                                    if let Some(path) = &path {
+                                        s.new_action_at(path, &keyboard, false, cx);
+                                    } else if target.is_some() {
+                                        s.routed_go(target.as_ref(), &keyboard, cx);
+                                    }
+                                    cx.stop_propagation();
+                                }
+                            }))
+                    })
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if let Some(root) = &root {
+                            s.new_action_at(root, &action, backlog, cx);
+                        } else if remote.is_some() {
+                            s.routed_go(remote.as_ref(), &action, cx);
+                        }
+                    }))
+            }),
+        );
         (actions, note, included)
     }
 

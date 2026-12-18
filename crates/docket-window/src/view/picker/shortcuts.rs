@@ -106,12 +106,16 @@ pub(crate) fn fit_tabs(
 impl Shell {
     fn machine_row(&self, t: Theme, cx: &Context<Self>) -> Div {
         let machines = self.machine_bar(t, cx);
+        let pill = self.update_pill(t, cx);
         let Some(model) = self
             .model
             .as_ref()
             .filter(|m| self.machines.selected.is_none() && !m.requests.is_empty())
         else {
-            return machines;
+            return match pill {
+                Some(pill) => row().min_w_0().max_w_full().child(machines).child(pill),
+                None => machines,
+            };
         };
         let requests = row()
             .id("repos")
@@ -127,7 +131,12 @@ impl Shell {
                     .enumerate()
                     .map(|(i, r)| Self::request_button(t, i, r, cx)),
             );
-        row().min_w_0().max_w_full().child(machines).child(requests)
+        row()
+            .min_w_0()
+            .max_w_full()
+            .child(machines)
+            .children(pill)
+            .child(requests)
     }
     pub(crate) fn project_room(
         &self,
@@ -171,7 +180,9 @@ impl Shell {
         if model.repos.len() > 5 || !model.requests.is_empty() {
             return true;
         }
-        let mut line = row().child(self.machine_bar(t, cx));
+        let mut line = row()
+            .child(self.machine_bar(t, cx))
+            .children(self.update_pill(t, cx));
         let mut tabs = kit::group(t);
         if self.all_projects() {
             tabs = tabs.children(self.project_tab(model, None, t, cx));

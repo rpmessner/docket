@@ -400,14 +400,24 @@ pub(crate) fn menu_panel(t: Theme) -> Div {
         .text_size(px(12.8))
 }
 
-// The invoking control retains focus. Pointer and keyboard share one highlight.
-pub(crate) fn menu_row(
+fn menu_row_view(
     t: Theme,
     icon: Icon,
     label: String,
     selected: bool,
-    shortcut: Option<&'static str>,
+    disabled: bool,
+    shortcut: Option<&str>,
 ) -> Div {
+    let icon_color = if selected && !disabled {
+        t.accent
+    } else {
+        t.muted
+    };
+    let hint_color = if selected && !disabled {
+        t.foreground
+    } else {
+        t.muted
+    };
     div()
         .map(crate::hit!(format!("menu {label}")))
         .flex()
@@ -416,11 +426,17 @@ pub(crate) fn menu_row(
         .px(px(8.))
         .gap(px(9.))
         .rounded(px(5.))
-        .cursor_pointer()
-        .when(selected, |d| {
-            d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))
+        .when(disabled, |d| {
+            d.cursor_default()
+                .opacity(0.45)
+                .text_color(rgb(t.foreground))
         })
-        .child(icon.draw(16., if selected { t.accent } else { t.muted }))
+        .when(!disabled, |d| {
+            d.cursor_pointer().when(selected, |d| {
+                d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))
+            })
+        })
+        .child(icon.draw(16., icon_color))
         .child(
             div()
                 .map(crate::hit!(format!("menu label {label}")))
@@ -435,10 +451,30 @@ pub(crate) fn menu_row(
                     .map(crate::hit!(format!("menu hint {hint}")))
                     .flex_none()
                     .text_size(px(11.))
-                    .text_color(rgb(if selected { t.foreground } else { t.muted }))
-                    .child(hint),
+                    .text_color(rgb(hint_color))
+                    .child(hint.to_owned()),
             )
         })
+}
+
+// The invoking control retains focus. Pointer and keyboard share one highlight.
+pub(crate) fn menu_row(
+    t: Theme,
+    icon: Icon,
+    label: String,
+    selected: bool,
+    shortcut: Option<&str>,
+) -> Div {
+    menu_row_view(t, icon, label, selected, false, shortcut)
+}
+
+pub(crate) fn menu_row_disabled(
+    t: Theme,
+    icon: Icon,
+    label: String,
+    shortcut: Option<&str>,
+) -> Div {
+    menu_row_view(t, icon, label, false, true, shortcut)
 }
 
 fn menu(button: Button, t: Theme, state: State) -> Button {

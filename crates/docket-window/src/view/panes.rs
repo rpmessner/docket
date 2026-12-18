@@ -505,7 +505,7 @@ impl Shell {
             None
         };
         let wide_pair = self.split_visible() && self.showing_pairs();
-        let bookends = layout.reading() && !self.screen.document() && self.repo().is_some();
+        let bookends = layout.reading() && self.repo().is_some();
         if self.tickets_visible() {
             let mut left = self
                 .pane_frame(t, !right_active, true)
