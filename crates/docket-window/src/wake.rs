@@ -753,14 +753,17 @@ impl Shell {
                 .timer(Duration::from_secs(delay))
                 .await;
             let started = Instant::now();
-            let Ok(Some(config)) =
-                this.update(cx, |s, _| s.model.as_ref().map(|m| m.routing.clone()))
-            else {
+            let Ok(Some((config, claimed))) = this.update(cx, |s, _| {
+                s.model
+                    .as_ref()
+                    .map(|m| (m.routing.clone(), m.claimed.clone()))
+            }) else {
                 return;
             };
             let (global, routes, scopes, builds) = cx
                 .background_spawn(async move {
-                    let snapshot = docket_core::herdr::window_snapshot();
+                    let mut snapshot = docket_core::herdr::window_snapshot();
+                    claimed.observe(&mut snapshot);
                     (
                         config.global(&snapshot),
                         config.links(&snapshot),
