@@ -800,7 +800,7 @@ impl Shell {
     }
 }
 fn legend(t: Theme) -> Div {
-    let [building, ready, blocked] = t.colors;
+    let [_, _, blocked] = t.colors;
     let mut row = div()
         .flex()
         .flex_wrap()
@@ -809,28 +809,45 @@ fn legend(t: Theme) -> Div {
         .py_2()
         .text_xs()
         .text_color(rgb(t.muted));
-    for (label, color, line) in [
-        ("Done", t.closed, false),
-        ("Building", building, false),
-        ("Ready", ready, false),
-        ("Blocked", blocked, false),
-        ("Open blocker", blocked, true),
-        ("Closed blocker", t.muted, true),
+    for (label, state) in [
+        ("Blocked", Status::Blocked),
+        ("Ready", Status::Ready),
+        ("Building", Status::Building),
+        ("Done", Status::Closed),
     ] {
-        let mark = if line {
-            div().w(px(20.)).h(px(2.))
-        } else {
-            div().size(px(8.)).rounded_full()
-        };
         row = row.child(
             div()
                 .flex()
                 .gap_1()
                 .items_center()
-                .child(mark.bg(rgb(color)))
+                .child(t.state_mark_sized(state, 11.))
                 .child(label),
         );
     }
+    row = row.child(
+        div()
+            .flex()
+            .gap_1()
+            .items_center()
+            .child(div().w(px(20.)).h(px(2.)).bg(rgb(blocked)))
+            .child("Open blocker"),
+    );
+    let dashed = div()
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .w(px(20.))
+        .child(div().w(px(5.)).h(px(2.)).bg(rgb(t.muted)))
+        .child(div().w(px(5.)).h(px(2.)).bg(rgb(t.muted)))
+        .child(div().w(px(5.)).h(px(2.)).bg(rgb(t.muted)));
+    row = row.child(
+        div()
+            .flex()
+            .gap_1()
+            .items_center()
+            .child(dashed)
+            .child("Closed blocker"),
+    );
     row.child(div().flex_1()).child(match graph_input::NATIVE {
         graph_input::Controls::Trackpad => "Scroll or drag to pan · Pinch or wheel to zoom",
         graph_input::Controls::Wheel => "Drag to pan · Scroll to zoom",
@@ -907,11 +924,33 @@ impl Camera {
         let dimensions = difference(max, min).map(pixels);
         let unit = |n| pixels(self.length(n));
         let compact = dimensions.y < px(27.);
+        let pulse_pad: u16 = 3;
+        let pulse_offset = f32::from(i16::try_from(pulse_pad).unwrap_or(3).saturating_neg());
+        let mark_len = u16::try_from(self.length(12).clamp(10, 16)).unwrap_or(12);
+        let ring_len = mark_len.saturating_add(pulse_pad.saturating_mul(2));
+        let mark = Theme::state_mark_colored(card.state, color, f32::from(mark_len))
+            .relative()
+            .map(crate::hit!(format!("node {} mark", card.id)))
+            .when(card.sample.light > 0, |dot| {
+                let opacity = std::time::Duration::from_millis(card.sample.light)
+                    .div_duration_f32(std::time::Duration::from_millis(100));
+                dot.child(
+                    div()
+                        .absolute()
+                        .top(px(pulse_offset))
+                        .left(px(pulse_offset))
+                        .size(px(f32::from(ring_len)))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(color).opacity(opacity))
+                        .map(crate::hit!(format!("node {} pulse", card.id))),
+                )
+            });
         let meta = div()
             .when(badge, Styled::pr_3)
             .flex()
             .items_center()
-            .gap(unit(6))
+            .gap(unit(6).max(px(f32::from(pulse_pad.saturating_add(2)))))
             .text_color(rgb(t.muted))
             .text_size(unit(11).max(if unit(WIDTH) < px(75.) {
                 px(8.)
@@ -919,32 +958,13 @@ impl Camera {
                 px(9.)
             }))
             .line_height(unit(16).max(px(9.)))
-            .child(
-                div()
-                    .flex_none()
-                    .relative()
-                    .size(unit(8))
-                    .rounded_full()
-                    .bg(rgb(color))
-                    .when(card.sample.light > 0, |dot| {
-                        let opacity = std::time::Duration::from_millis(card.sample.light)
-                            .div_duration_f32(std::time::Duration::from_millis(100));
-                        dot.child(
-                            div()
-                                .absolute()
-                                .top(pixels(self.length(3).saturating_neg()))
-                                .left(pixels(self.length(3).saturating_neg()))
-                                .size(unit(14))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(rgb(color).opacity(opacity)),
-                        )
-                    }),
-            )
+            .child(mark)
             .child(
                 div()
                     .min_w_0()
                     .truncate()
+                    .font_family(crate::theme::mono_cached())
+                    .text_color(rgb(t.accent))
                     .map(crate::hit!(format!("node {} id", card.id)))
                     .child(card.id.clone()),
             )

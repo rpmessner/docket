@@ -5,6 +5,7 @@ use gpui::{
 
 #[derive(IntoElement)]
 pub(super) struct Reveal {
+    pub id_len: usize,
     pub prefix: String,
     pub name: String,
     pub parent: String,
@@ -13,15 +14,36 @@ pub(super) struct Reveal {
 
 // Measure in the metadata line's font. The selectable line stays a single text
 // run; the hover target starts immediately after the ticket number and dot.
-fn width(w: &Window, text: &str) -> u32 {
+fn width(w: &Window, cx: &App, text: &str) -> u32 {
     let text = text.lines().next().unwrap_or_default();
-    let style = w.text_style();
+    let mut style = w.text_style();
+    style.font_family = crate::theme::ui_font(cx).into();
     u32::from(
         w.text_system()
             .shape_line(
                 text.to_owned().into(),
                 style.font_size.to_pixels(w.rem_size()),
                 &[style.to_run(text.len())],
+                None,
+            )
+            .width
+            .ceil(),
+    )
+}
+
+fn prefix_width(w: &Window, cx: &App, prefix: &str, id_len: usize) -> u32 {
+    let mut ui_style = w.text_style();
+    ui_style.font_family = crate::theme::ui_font(cx).into();
+    let mut id_style = ui_style.clone();
+    id_style.font_family = crate::theme::mono(cx).into();
+    let tail_len = prefix.len().saturating_sub(id_len);
+    let runs = [id_style.to_run(id_len), ui_style.to_run(tail_len)];
+    u32::from(
+        w.text_system()
+            .shape_line(
+                prefix.to_owned().into(),
+                ui_style.font_size.to_pixels(w.rem_size()),
+                &runs,
                 None,
             )
             .width
@@ -38,15 +60,18 @@ impl RenderOnce for Reveal {
             .clone();
         canvas(
             move |bounds, w, cx| {
-                let prefix = width(w, &self.prefix);
+                let prefix = prefix_width(w, cx, &self.prefix, self.id_len);
                 let available = u32::from(bounds.size.width);
                 let suffix = available.saturating_sub(prefix);
-                let mut area = div().id("list-epic").h(bounds.size.height);
+                let mut area = div()
+                    .id("list-epic")
+                    .font_family(crate::theme::ui_font(cx))
+                    .h(bounds.size.height);
                 let (left, span) = if *hovered.read(cx) || focus.is_focused(w) {
-                    let parent = width(w, &self.parent);
+                    let parent = width(w, cx, &self.parent);
                     // Full: 8 gap + 8 padding + 2 border. Compact: 4 gap + 14 icon + 4 padding + 2 border.
                     let compact = parent
-                        .saturating_add(width(w, "Copy number"))
+                        .saturating_add(width(w, cx, "Copy number"))
                         .saturating_add(18)
                         > suffix;
                     let whole = compact && parent.saturating_add(24) > suffix;
@@ -67,7 +92,7 @@ impl RenderOnce for Reveal {
                         .tab_index(1)
                         .focus(|d| d.opacity(1.))
                         .map(crate::hit!(format!("Epic name {}", self.parent)));
-                    (prefix, suffix.min(width(w, &self.name)))
+                    (prefix, suffix.min(width(w, cx, &self.name)))
                 };
                 let span = Pixels::from(f64::from(span));
                 let x = u32::from(bounds.left()).saturating_add(left);

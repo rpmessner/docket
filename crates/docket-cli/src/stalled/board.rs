@@ -149,28 +149,56 @@ pub(super) fn observe<'a>(
     main: &std::path::Path,
     evidence: &Evidence<'_>,
     live: Option<&BTreeSet<String>>,
-    branches: Option<&BTreeSet<String>>,
-    skip: Option<&'static str>,
+    pulls: (Option<&BTreeSet<String>>, Option<&'static str>),
     owns: &dyn Fn(&str) -> bool,
 ) -> Result<(BTreeMap<String, Accounted>, Board<'a>), CliError> {
-    let (states, mut stale_holds) = board_account(repo, evidence);
+    observe_with(
+        repo,
+        main,
+        evidence,
+        live,
+        pulls,
+        owns,
+        board_account(repo, evidence),
+    )
+}
+
+#[cfg(test)]
+pub(super) fn observe_at_secs<'a>(
+    repo: &'a Repository,
+    main: &std::path::Path,
+    evidence: &Evidence<'_>,
+    live: Option<&BTreeSet<String>>,
+    pulls: (Option<&BTreeSet<String>>, Option<&'static str>),
+    owns: &dyn Fn(&str) -> bool,
+    now_secs: i64,
+) -> Result<(BTreeMap<String, Accounted>, Board<'a>), CliError> {
+    observe_with(
+        repo,
+        main,
+        evidence,
+        live,
+        pulls,
+        owns,
+        docket_core::stalled::board_account_at_secs(repo, evidence, now_secs),
+    )
+}
+
+fn observe_with<'a>(
+    repo: &'a Repository,
+    main: &std::path::Path,
+    evidence: &Evidence<'_>,
+    live: Option<&BTreeSet<String>>,
+    (branches, skip): (Option<&BTreeSet<String>>, Option<&'static str>),
+    owns: &dyn Fn(&str) -> bool,
+    (states, mut stale_holds): (BTreeMap<String, Accounted>, Vec<StaleHold>),
+) -> Result<(BTreeMap<String, Accounted>, Board<'a>), CliError> {
     stale_holds.retain(|hold| owns(&hold.id));
     let mut board = Board {
         stale_holds,
         ..Board::default()
     };
-    for (id, state) in &states {
-        if owns(id)
-            && matches!(
-                state,
-                Accounted::TurnEnded { .. }
-                    | Accounted::BuildBlocked { .. }
-                    | Accounted::BuildError { .. }
-            )
-        {
-            board.stopped_build(id, state, skip);
-        }
-    }
+    record_attention(&mut board, &states, skip, owns);
     match unreported(repo, main, evidence, branches, &board.skipped_builds, owns) {
         Ok(rows) => board.unreported = Some(rows),
         Err(reason) => board.unreported_reason = Some(reason),
@@ -250,4 +278,32 @@ pub(super) fn observe<'a>(
         });
     }
     Ok((states, board))
+}
+
+fn record_attention(
+    board: &mut Board<'_>,
+    states: &BTreeMap<String, Accounted>,
+    skip: Option<&'static str>,
+    owns: &dyn Fn(&str) -> bool,
+) {
+    for (id, state) in states {
+        if !owns(id) {
+            continue;
+        }
+        match state {
+            Accounted::TurnEnded { .. }
+            | Accounted::BuildBlocked { .. }
+            | Accounted::BuildError { .. } => board.stopped_build(id, state, skip),
+            // A live build stuck on the gate cannot be explained away by an unread PR.
+            Accounted::GateStalled { .. } => board.stopped_build(id, state, None),
+            Accounted::Building { .. }
+            | Accounted::Asked { .. }
+            | Accounted::Held { .. }
+            | Accounted::InReview { .. }
+            | Accounted::WaitingForSlot { .. }
+            | Accounted::WaitingForUndo
+            | Accounted::BlockedBy { .. }
+            | Accounted::Stalled { .. } => {}
+        }
+    }
 }

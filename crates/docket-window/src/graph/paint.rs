@@ -31,6 +31,46 @@ fn marker(points: &[Pos], elapsed: u64) -> Option<Pos> {
     None
 }
 
+fn dashed_route(points: &[Pos], camera: Camera, hot: bool) -> PathBuilder {
+    const DASH: i64 = 7;
+    const GAP: i64 = 5;
+    let period = DASH.saturating_add(GAP);
+    let mut path = PathBuilder::stroke(if hot { px(2.5) } else { px(1.5) });
+    let mut cursor = 0_i64;
+    for pair in points.windows(2) {
+        let &[a, b] = pair else { continue };
+        let start = camera.project(a);
+        let end = camera.project(b);
+        let delta = difference(end, start);
+        let len = delta.x.abs().saturating_add(delta.y.abs());
+        if len == 0 {
+            continue;
+        }
+        let step = delta.map(i64::signum);
+        let mut pos = 0_i64;
+        while pos < len {
+            let phase = cursor.rem_euclid(period);
+            if phase < DASH {
+                let run = DASH.saturating_sub(phase).min(len.saturating_sub(pos));
+                let p0 = sum(start, step.map(|s| s.saturating_mul(pos)));
+                let p1 = sum(
+                    start,
+                    step.map(|s| s.saturating_mul(pos.saturating_add(run))),
+                );
+                path.move_to(p0.map(pixels));
+                path.line_to(p1.map(pixels));
+                pos = pos.saturating_add(run);
+                cursor = cursor.saturating_add(run);
+            } else {
+                let skip = period.saturating_sub(phase).min(len.saturating_sub(pos));
+                pos = pos.saturating_add(skip);
+                cursor = cursor.saturating_add(skip);
+            }
+        }
+    }
+    path
+}
+
 // Each pair of bends is separated by at least a row. Even in the tightest
 // gutter the six-pixel fillets clear the card and arrowhead.
 fn route(points: &[Pos], camera: Camera, hot: bool) -> PathBuilder {
@@ -95,7 +135,12 @@ impl Diagram {
             }
         };
         for (priority, line) in strokes {
-            draw(route(&line.points, camera, priority.0), priority);
+            let path = if line.closed {
+                dashed_route(&line.points, camera, priority.0)
+            } else {
+                route(&line.points, camera, priority.0)
+            };
+            draw(path, priority);
             if let Some(&end) = line.points.last() {
                 arrows.insert(&line.to, (end, priority));
             }

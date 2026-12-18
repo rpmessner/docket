@@ -194,4 +194,188 @@ mod tests {
             matches!(&rows["test-5"], Accounted::Stalled { why, .. } if why == "blocked by test-4, which has no Go")
         );
     }
+
+    fn gate_repo(entries: &[(&str, String)]) -> (tempfile::TempDir, Repository) {
+        let dir = tempfile::tempdir().unwrap();
+        let tickets = dir.path().join("tickets");
+        fs::create_dir(&tickets).unwrap();
+        for (id, text) in entries {
+            fs::File::create_new(tickets.join(format!("{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        let repo = Repository::load_with(dir.path(), Some(&[])).unwrap();
+        (dir, repo)
+    }
+
+    #[test]
+    fn gate_blocked_build_stalls_only_after_limit_and_surfaces_holder() {
+        use docket_core::{
+            herdr::{Build, Turn},
+            stalled::{
+                GATE_STALL_LIMIT_SECS, GateActivity, GateHolder, GateStallKind, account_at,
+                ledger::Row,
+            },
+        };
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let base = include_str!("fixtures/canonical.ticket").replace(
+            "close_reason: null",
+            "close_reason: null\ngo: {by: owner, at: '2026-12-18T01:00:00Z'}",
+        );
+        let (_dir, repo) = gate_repo(&[
+            (
+                "test-1",
+                base.replace("status: open", "status: in_progress"),
+            ),
+            (
+                "test-2",
+                base.replace("id: test-1", "id: test-2")
+                    .replace("blocked_by: []", "blocked_by: [test-1]"),
+            ),
+        ]);
+        let started: jiff::Timestamp = "2026-12-18T10:00:00Z".parse().unwrap();
+        let evidence = Evidence {
+            terminals: Some(BTreeMap::from([(
+                "test-1".into(),
+                Build {
+                    terminal: "t8".into(),
+                    turn: Turn::Building,
+                    gate: Some(GateActivity {
+                        kind: GateStallKind::BlockedOnLock,
+                        started_at_secs: started.as_second(),
+                        holder: GateHolder {
+                            pid: 98765,
+                            command: "docket_window-deadbeef --nocapture".into(),
+                            worktree: Some("/home/u/dev/docket-a56".into()),
+                        },
+                    }),
+                },
+            )])),
+            ..Evidence::default()
+        };
+        let live = BTreeSet::from(["test-1".into()]);
+
+        let at_limit = started
+            .checked_add(jiff::SignedDuration::from_secs(GATE_STALL_LIMIT_SECS))
+            .unwrap();
+        let rows = account_at(&repo, &evidence, at_limit);
+        assert!(matches!(rows["test-1"], Accounted::Building { .. }));
+        assert!(
+            rows["test-1"]
+                .problem_with_live("test-1", Some(&live))
+                .is_none()
+        );
+
+        let past_limit = at_limit
+            .checked_add(jiff::SignedDuration::from_secs(60))
+            .unwrap();
+        let rows = account_at(&repo, &evidence, past_limit);
+        assert!(matches!(
+            &rows["test-1"],
+            Accounted::GateStalled {
+                terminal,
+                stall: GateStallKind::BlockedOnLock,
+                elapsed_minutes: 46,
+                holder,
+            } if terminal == "t8"
+                && holder.pid == 98765
+                && holder.command.contains("docket_window-deadbeef")
+                && holder.worktree.as_deref() == Some("/home/u/dev/docket-a56")
+        ));
+        let (root, why) = rows["test-1"]
+            .problem_with_live("test-1", Some(&live))
+            .unwrap();
+        assert_eq!(root, "test-1");
+        for needle in [
+            "t8",
+            "46m",
+            "98765",
+            "docket_window-deadbeef",
+            "/home/u/dev/docket-a56",
+        ] {
+            assert!(why.contains(needle), "missing {needle} in {why}");
+        }
+        assert!(matches!(
+            &rows["test-2"],
+            Accounted::BlockedBy { ticket, reason } if ticket == "test-1" && reason.contains("stalled")
+        ));
+        assert_eq!(
+            evidence.ledger_row(
+                repo.get("test-1").unwrap(),
+                rows.get("test-1"),
+                Some(&live),
+                false
+            ),
+            Row::Stuck(why)
+        );
+    }
+
+    #[test]
+    fn running_gate_over_limit_stalls_design_build_without_mockup_prefix() {
+        use docket_core::{
+            herdr::{Build, Turn},
+            stalled::{
+                GATE_STALL_LIMIT_SECS, GateActivity, GateHolder, GateStallKind, account_at,
+                ledger::Row,
+            },
+        };
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let dir = tempfile::tempdir().unwrap();
+        let tickets = dir.path().join("tickets");
+        fs::create_dir(&tickets).unwrap();
+        let text = include_str!("fixtures/canonical.ticket")
+            .replace("status: open", "status: in_progress")
+            .replace("labels: []", "labels: [design]")
+            .replace(
+                "close_reason: null",
+                "close_reason: null\ngo: {by: owner, at: '2026-12-18T01:00:00Z'}",
+            );
+        fs::File::create_new(tickets.join("test-1.md"))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        let repo = Repository::load_with(dir.path(), Some(&[])).unwrap();
+        let started: jiff::Timestamp = "2026-12-18T10:00:00Z".parse().unwrap();
+        let evidence = Evidence {
+            terminals: Some(BTreeMap::from([(
+                "test-1".into(),
+                Build {
+                    terminal: "t9".into(),
+                    turn: Turn::Building,
+                    gate: Some(GateActivity {
+                        kind: GateStallKind::RunningGate,
+                        started_at_secs: started.as_second(),
+                        holder: GateHolder {
+                            pid: 4242,
+                            command: "docket_window-abc".into(),
+                            worktree: Some("/home/u/dev/docket-a56".into()),
+                        },
+                    }),
+                },
+            )])),
+            ..Evidence::default()
+        };
+        let live = BTreeSet::from(["test-1".into()]);
+        let later = started
+            .checked_add(jiff::SignedDuration::from_secs(GATE_STALL_LIMIT_SECS))
+            .unwrap()
+            .checked_add(jiff::SignedDuration::from_hours(10))
+            .unwrap();
+        let rows = account_at(&repo, &evidence, later);
+        let Row::Stuck(why) = evidence.ledger_row(
+            repo.get("test-1").unwrap(),
+            rows.get("test-1"),
+            Some(&live),
+            false,
+        ) else {
+            panic!("expected Stuck row for gate-stalled design build");
+        };
+        assert!(!why.contains("No mockup round"), "{why}");
+        assert!(why.contains("t9"), "{why}");
+        assert!(why.contains("10h 45m"), "{why}");
+        assert!(why.contains("4242"), "{why}");
+    }
 }

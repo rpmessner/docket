@@ -257,6 +257,22 @@ impl Pane {
             std::convert::identity,
         )
     }
+    pub(super) fn list_cell_runs(
+        self,
+        cx: &Context<Shell>,
+        index: usize,
+        text: String,
+        runs: Vec<TextRun>,
+    ) -> AnyElement {
+        self.at(
+            cx,
+            Some(index),
+            false,
+            text.into(),
+            Some(runs),
+            std::convert::identity,
+        )
+    }
     fn at<E: Element>(
         self,
         cx: &Context<Shell>,

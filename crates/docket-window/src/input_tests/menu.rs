@@ -126,7 +126,7 @@ fn menu_pairs_at_both_widths() {
         s.draw();
         s.pair(width, "disabled", "pull row", "Send back for a fix");
         s.right("pull row");
-        assert!(!s.visible("menu View screenshots"));
+        assert!(!s.visible("menu View pictures"));
         assert!(!s.visible("menu Approve"));
     }
 }

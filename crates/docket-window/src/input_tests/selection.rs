@@ -138,7 +138,7 @@ fn releasing_over_the_divider_finishes_the_drag() {
 fn list_id_selects_without_opening() {
     let mut s = Session::sized(1198., 720.);
     s.hit("List");
-    let pos = s.text_at("test-1.1  ·  Read me", 3);
+    let pos = s.text_at("test-1.1 · Read me", 3);
     s.multi(pos, 2, false);
     assert_eq!(s.state().screen, "List");
     assert_eq!(s.copied().as_deref(), Some("test-1.1"));

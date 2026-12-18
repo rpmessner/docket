@@ -414,18 +414,14 @@ impl Description {
             0
         };
         let count = p.screenshots.saturating_sub(failed.max(missing_local));
-        let noun = if count == 1 {
-            "screenshot"
-        } else {
-            "screenshots"
-        };
+        let noun = if count == 1 { "picture" } else { "pictures" };
         let label = if loading {
             format!("Loading {count} {noun}…")
         } else if state == State::Failed {
             if failed == 1 {
-                "Retry screenshot"
+                "Retry picture"
             } else {
-                "Retry screenshots"
+                "Retry pictures"
             }
             .into()
         } else {

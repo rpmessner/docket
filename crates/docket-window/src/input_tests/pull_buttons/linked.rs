@@ -162,12 +162,12 @@ fn off_target_pulls_grouped_and_refused() {
     });
     s.draw();
     assert!(s.visible("Code repo ./darkroom · Work branch develop"));
-    assert!(s.visible("Other target branches · 1"));
+    assert!(s.visible("Other target branches (1)"));
     assert!(s.visible("You merge and deploy this one yourself."));
     assert!(s.visible("Approve"));
     // Actionable PR #12 sits above the muted heading; off-target PR #11 sits below it.
-    assert!(s.bounds("Pull alpha #12").origin.y < s.bounds("Other target branches · 1").origin.y);
-    assert!(s.bounds("Other target branches · 1").origin.y < s.bounds("Pull alpha #11").origin.y);
+    assert!(s.bounds("Pull alpha #12").origin.y < s.bounds("Other target branches (1)").origin.y);
+    assert!(s.bounds("Other target branches (1)").origin.y < s.bounds("Pull alpha #11").origin.y);
     assert_eq!(
         s.shell
             .update(&mut s.app, |shell, _| shell.pull_count(shell.repo)),
@@ -196,7 +196,7 @@ fn off_target_pulls_grouped_and_refused() {
         Some(0)
     );
     assert!(!s.visible("Approve"));
-    assert!(s.visible("Other target branches · 1"));
+    assert!(s.visible("Other target branches (1)"));
 
     s.shell.update(&mut s.app, |shell, _| {
         super::buttons::set_base_ref(&mut shell.pulls, &root, 1, "main");
@@ -211,9 +211,9 @@ fn off_target_pulls_grouped_and_refused() {
             .update(&mut s.app, |shell, _| shell.pull_count(shell.repo)),
         Some(0)
     );
-    assert!(s.visible("Other target branches · 2"));
+    assert!(s.visible("Other target branches (2)"));
     assert!(!s.visible("Approve"));
-    assert!(s.bounds("Other target branches · 2").origin.y < s.bounds("Pull alpha #12").origin.y);
+    assert!(s.bounds("Other target branches (2)").origin.y < s.bounds("Pull alpha #12").origin.y);
 
     // Expanded card view also shows the off-target note and no Approve button.
     s.hit("Pull alpha #11");
@@ -242,7 +242,7 @@ fn unlinked_repo_keeps_approving_any_target_branch() {
             .update(&mut s.app, |shell, _| shell.pull_count(shell.repo)),
         Some(1)
     );
-    assert!(!s.visible("Other target branches · 1"));
+    assert!(!s.visible("Other target branches (1)"));
     assert!(!s.visible("You merge and deploy this one yourself."));
     assert!(s.visible("Approve"));
 }
@@ -273,7 +273,7 @@ fn capture_target_branch() {
         });
         s.draw();
         assert!(s.visible("Code repo ./darkroom · Work branch develop"));
-        assert!(s.visible("Other target branches · 1"));
+        assert!(s.visible("Other target branches (1)"));
         assert!(s.visible("You merge and deploy this one yourself."));
         assert!(s.visible("Pull alpha #11"));
         assert!(s.visible("Pull alpha #12"));

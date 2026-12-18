@@ -1127,4 +1127,52 @@ esac"#,
         assert_eq!(pulls.skipped.len(), 1);
         assert!(pulls.tickets.iter().any(|r| r.accounted.pull == Some(7)));
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fresh_flock_waiter_stays_building_until_gate_limit_and_works_without_lock() {
+        use std::{thread, time::Duration};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        let lock = root.join("gate.lock");
+        let mut holder = Command::new("flock")
+            .arg(&lock)
+            .args(["sleep", "5"])
+            .current_dir(root)
+            .spawn()
+            .unwrap();
+        thread::sleep(Duration::from_millis(150));
+        let mut waiter = Command::new("flock")
+            .arg(&lock)
+            .args(["true"])
+            .current_dir(root)
+            .spawn()
+            .unwrap();
+        thread::sleep(Duration::from_millis(150));
+
+        let hc = format!(
+            "#!/bin/sh\ncase \"$1\" in\nls) echo '{{\"terminals\":[{{\"address\":\"t8\",\"state\":\"live\"}}]}}' ;;\nget) echo '{{\"address\":\"t8\",\"state\":\"live\",\"pid\":{},\"labels\":{{\"ticket\":\"{}\"}},\"status\":{{\"state\":\"working\"}}}}' ;;\n*) exit 1 ;;\nesac\n",
+            waiter.id(),
+            ROOT
+        );
+        crate::executable::install(&root.join("hc"), &hc, 0o700);
+        let result = report(root, "building");
+        assert!(
+            result
+                .tickets
+                .iter()
+                .any(|r| r.id == ROOT && r.accounted.kind == "building")
+        );
+
+        drop(waiter.kill());
+        drop(holder.kill());
+        drop(waiter.wait());
+        drop(holder.wait());
+        drop(fs::remove_file(&lock));
+
+        // Still works cleanly with no lock file present.
+        report(root, "building");
+    }
 }

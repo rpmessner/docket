@@ -6,20 +6,150 @@ pub mod ledger;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GateStallKind {
+    BlockedOnLock,
+    RunningGate,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct GateHolder {
+    pub pid: u32,
+    pub command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GateActivity {
+    pub kind: GateStallKind,
+    pub started_at_secs: i64,
+    pub holder: GateHolder,
+}
+
+/// Limit in seconds after which a build blocked on the gate lock or running a gate
+/// command is reported as needing attention (45 minutes).
+pub const GATE_STALL_LIMIT_SECS: i64 = 45 * 60;
+
+impl GateActivity {
+    #[must_use]
+    pub fn from_platform(activity: docket_platform::gate_locks::GateActivity) -> Self {
+        let kind = match activity.kind {
+            docket_platform::gate_locks::GateKind::BlockedOnLock => GateStallKind::BlockedOnLock,
+            docket_platform::gate_locks::GateKind::RunningGate => GateStallKind::RunningGate,
+        };
+        let worktree = activity
+            .holder
+            .worktree
+            .map(|path| path.display().to_string());
+        Self {
+            kind,
+            started_at_secs: activity.started_at_secs,
+            holder: GateHolder {
+                pid: activity.holder.pid,
+                command: activity.holder.command,
+                worktree,
+            },
+        }
+    }
+
+    #[must_use]
+    pub fn stalled_minutes(&self, now_secs: i64) -> Option<i64> {
+        let elapsed = now_secs.saturating_sub(self.started_at_secs);
+        (elapsed > GATE_STALL_LIMIT_SECS).then(|| elapsed.div_euclid(60))
+    }
+
+    #[must_use]
+    pub fn stalled_minutes_now(&self) -> Option<i64> {
+        self.stalled_minutes(jiff::Timestamp::now().as_second())
+    }
+
+    #[must_use]
+    pub fn stalled(&self, terminal: String, now_secs: i64) -> Option<Accounted> {
+        let elapsed_minutes = self.stalled_minutes(now_secs)?;
+        Some(Accounted::GateStalled {
+            terminal,
+            stall: self.kind,
+            elapsed_minutes,
+            holder: self.holder.clone(),
+        })
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Accounted {
-    Building { terminal: String },
-    TurnEnded { terminal: String },
-    BuildBlocked { terminal: String },
-    BuildError { terminal: String },
-    Asked { id: String },
-    Held { reason: String },
-    InReview { pull: u64 },
-    WaitingForSlot { why: crate::capacity::SlotWait },
+    Building {
+        terminal: String,
+    },
+    TurnEnded {
+        terminal: String,
+    },
+    BuildBlocked {
+        terminal: String,
+    },
+    BuildError {
+        terminal: String,
+    },
+    GateStalled {
+        terminal: String,
+        stall: GateStallKind,
+        elapsed_minutes: i64,
+        holder: GateHolder,
+    },
+    Asked {
+        id: String,
+    },
+    Held {
+        reason: String,
+    },
+    InReview {
+        pull: u64,
+    },
+    WaitingForSlot {
+        why: crate::capacity::SlotWait,
+    },
     WaitingForUndo,
-    BlockedBy { ticket: String, reason: String },
-    Stalled { root: String, why: String },
+    BlockedBy {
+        ticket: String,
+        reason: String,
+    },
+    Stalled {
+        root: String,
+        why: String,
+    },
+}
+
+fn format_elapsed(minutes: i64) -> String {
+    let mins = minutes.max(0);
+    let hours = mins.div_euclid(60);
+    let rem = mins.rem_euclid(60);
+    if hours == 0 {
+        format!("{mins}m")
+    } else if rem == 0 {
+        format!("{hours}h")
+    } else {
+        format!("{hours}h {rem}m")
+    }
+}
+
+fn format_holder(holder: &GateHolder) -> String {
+    let mut out = if holder.pid > 0 {
+        format!("pid {}", holder.pid)
+    } else {
+        "unknown pid".into()
+    };
+    if !holder.command.is_empty() {
+        out.push_str(" (");
+        out.push_str(&holder.command);
+        out.push(')');
+    }
+    if let Some(worktree) = &holder.worktree {
+        out.push_str(" in ");
+        out.push_str(worktree);
+    }
+    out
 }
 
 impl Accounted {
@@ -31,6 +161,23 @@ impl Accounted {
             Self::TurnEnded { terminal } => format!("{terminal} finished its turn, not closed out"),
             Self::BuildBlocked { terminal } => format!("build blocked in {terminal}"),
             Self::BuildError { terminal } => format!("build error in {terminal}"),
+            Self::GateStalled {
+                terminal,
+                stall,
+                elapsed_minutes,
+                holder,
+            } => {
+                let dur = format_elapsed(*elapsed_minutes);
+                let who = format_holder(holder);
+                match stall {
+                    GateStallKind::BlockedOnLock => {
+                        format!("{terminal} blocked on gate lock for {dur}; held by {who}")
+                    }
+                    GateStallKind::RunningGate => {
+                        format!("{terminal} gate command running for {dur}; {who}")
+                    }
+                }
+            }
             Self::Building { .. }
             | Self::Asked { .. }
             | Self::Held { .. }
@@ -50,6 +197,9 @@ impl Accounted {
         id: &'a str,
         live: Option<&BTreeSet<String>>,
     ) -> Option<(&'a str, String)> {
+        if matches!(self, Self::GateStalled { .. }) {
+            return self.problem(id);
+        }
         self.problem(id)
             .filter(|(root, _)| !live.is_some_and(|ids| ids.contains(id) || ids.contains(*root)))
     }
@@ -92,7 +242,27 @@ pub fn board_account(
     repo: &Repository,
     evidence: &Evidence<'_>,
 ) -> (BTreeMap<String, Accounted>, Vec<StaleHold>) {
-    let now = jiff::Timestamp::now();
+    board_account_at(repo, evidence, jiff::Timestamp::now())
+}
+
+/// Account and date hold diagnostics at a caller-supplied Unix timestamp (seconds).
+#[must_use]
+pub fn board_account_at_secs(
+    repo: &Repository,
+    evidence: &Evidence<'_>,
+    now_secs: i64,
+) -> (BTreeMap<String, Accounted>, Vec<StaleHold>) {
+    let now = jiff::Timestamp::from_second(now_secs).unwrap_or_else(|_| jiff::Timestamp::now());
+    board_account_at(repo, evidence, now)
+}
+
+/// Account and date hold diagnostics at a caller-supplied observation time.
+#[must_use]
+pub fn board_account_at(
+    repo: &Repository,
+    evidence: &Evidence<'_>,
+    now: jiff::Timestamp,
+) -> (BTreeMap<String, Accounted>, Vec<StaleHold>) {
     let states = account_at(repo, evidence, now);
     let mut stale = Vec::new();
     let Some(holds) = evidence.holds else {
@@ -145,13 +315,20 @@ impl Evidence<'_> {
             .map(|b| {
                 let terminal = b.terminal.clone();
                 match b.turn {
-                    Turn::Building => Accounted::Building { terminal },
+                    Turn::Building => b
+                        .gate
+                        .as_ref()
+                        .and_then(|gate| gate.stalled(terminal.clone(), now.as_second()))
+                        .unwrap_or(Accounted::Building { terminal }),
                     Turn::Ended => Accounted::TurnEnded { terminal },
                     Turn::Blocked => Accounted::BuildBlocked { terminal },
                     Turn::Error => Accounted::BuildError { terminal },
                 }
             });
-        if matches!(build, Some(Accounted::Building { .. })) {
+        if matches!(
+            build,
+            Some(Accounted::Building { .. } | Accounted::GateStalled { .. })
+        ) {
             return build;
         }
         if let Some(question) = crate::pickup::open_question(self.questions, id) {
@@ -214,7 +391,8 @@ fn waiting(
                 Stalled { .. }
                 | Accounted::TurnEnded { .. }
                 | Accounted::BuildBlocked { .. }
-                | Accounted::BuildError { .. },
+                | Accounted::BuildError { .. }
+                | Accounted::GateStalled { .. },
             ) => {
                 // Epics are removed from the report, so their problems cannot stand alone.
                 if repo

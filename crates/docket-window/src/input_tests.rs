@@ -30,6 +30,7 @@ mod scroll_cue;
 mod selection;
 mod topbar;
 mod update_pill;
+mod visual_system;
 
 pub(super) fn isolate_herdr() {
     use std::env;

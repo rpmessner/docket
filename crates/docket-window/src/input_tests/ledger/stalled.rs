@@ -52,6 +52,7 @@ fn stalled_matches_work_approvals_across_pickup_states() {
                 Build {
                     terminal: format!("t{id}"),
                     turn,
+                    gate: None,
                 },
             );
         }
@@ -93,4 +94,76 @@ fn stalled_matches_work_approvals_across_pickup_states() {
         crate::view::STALLED_TIP,
         "See Decisions → Work approvals → Stuck."
     );
+}
+
+#[test]
+fn gate_stalled_live_build_appears_in_window_stalled_chip_and_stuck_ledger() {
+    use docket_core::stalled::{GATE_STALL_LIMIT_SECS, GateActivity, GateHolder, GateStallKind};
+
+    let mut s = fixture::window(1758., 1650., 1000);
+    let root = s.dir.path().join("docket");
+    let now_secs = jiff::Timestamp::now().as_second();
+    let stalled_id = WORK[0].0;
+    let fresh_id = WORK[1].0;
+    s.shell.update(&mut s.app, |shell, cx| {
+        let running = [stalled_id, fresh_id];
+        let mut snapshot = Snapshot::default();
+        snapshot.builds = running.map(String::from).into();
+        shell.set_builds(Ok(snapshot));
+        shell.terminals.insert(
+            stalled_id.into(),
+            Build {
+                terminal: "t8".into(),
+                turn: Turn::Building,
+                gate: Some(GateActivity {
+                    kind: GateStallKind::BlockedOnLock,
+                    started_at_secs: now_secs.saturating_sub(GATE_STALL_LIMIT_SECS + 180),
+                    holder: GateHolder {
+                        pid: 54321,
+                        command: "docket_window-stuck".into(),
+                        worktree: Some("/home/u/dev/docket-a56".into()),
+                    },
+                }),
+            },
+        );
+        shell.terminals.insert(
+            fresh_id.into(),
+            Build {
+                terminal: "t9".into(),
+                turn: Turn::Building,
+                gate: Some(GateActivity {
+                    kind: GateStallKind::BlockedOnLock,
+                    started_at_secs: now_secs.saturating_sub(60),
+                    holder: GateHolder {
+                        pid: 54321,
+                        command: "docket_window-stuck".into(),
+                        worktree: Some("/home/u/dev/docket-a56".into()),
+                    },
+                }),
+            },
+        );
+        let model = shell.model.as_mut().unwrap();
+        model.limits.global = Some(4);
+        model.holds.get_mut(&root).unwrap().remove(stalled_id);
+        model.holds.get_mut(&root).unwrap().remove(fresh_id);
+        cx.notify();
+    });
+    s.draw();
+    let state = s.state();
+    let stalled = &state.stalled[&root];
+    let row = stalled
+        .iter()
+        .find(|row| row.id == stalled_id)
+        .expect("gate-stalled build should appear in window stalled list");
+    assert!(row.why.contains("t8"), "{}", row.why);
+    assert!(row.why.contains("54321"), "{}", row.why);
+    assert!(row.why.contains("docket_window-stuck"), "{}", row.why);
+    assert!(row.why.contains("/home/u/dev/docket-a56"), "{}", row.why);
+    assert!(
+        !stalled.iter().any(|row| row.id == fresh_id),
+        "fresh lock wait under the limit must stay building"
+    );
+    s.bounds(&format!("{} stalled", stalled.len()));
+    s.bounds(&format!("reason {stalled_id}"));
+    s.bounds(&format!("Building {fresh_id}"));
 }

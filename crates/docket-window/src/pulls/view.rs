@@ -132,6 +132,59 @@ fn pull_section(t: Theme, heading: String, compact: bool) -> Div {
         )
 }
 
+fn combined_pull_header(
+    t: Theme,
+    name: &str,
+    number: u64,
+    target: &str,
+    state: State,
+    status: &str,
+) -> Div {
+    let color = pull_color(t, state);
+    let icon = match state {
+        State::Approved => Some(Icon::Approved),
+        State::Conflicts => Some(Icon::Conflict),
+        State::Failing => Some(Icon::Error),
+        State::Mergeable
+        | State::Pending
+        | State::Draft
+        | State::MissingEvidence
+        | State::Checking
+        | State::SentBack
+        | State::OtherTarget
+        | State::Unrecorded
+        | State::Stacked => None,
+    };
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .pb_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .text_size(gpui::px(11.5))
+                .text_color(rgb(t.muted))
+                .child(t.mark(name))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(format!("Local · {name} · GitHub · #{number}{target}")),
+                ),
+        )
+        .child(
+            kit::status_receipt(t, status.into(), color, icon)
+                .h(gpui::px(22.))
+                .px(gpui::px(8.))
+                .text_size(gpui::px(11.)),
+        )
+}
+
 fn push_stack<'a>(
     mut list: Div,
     parent: &'a Pull,
@@ -185,19 +238,15 @@ fn push_stack<'a>(
     }
     list.child(render(parent))
 }
-
 fn waiting_header(t: Theme, count: usize, detail: Option<String>, compact: bool) -> Div {
     let status = if count > 0 {
+        #[cfg(test)]
         let label = format!("{count} waiting");
-        t.pill(t.needs_you)
-            .map(crate::hit!(label.clone()))
-            .child(label)
+        t.waiting_count(count, "waiting").map(crate::hit!(label))
     } else {
-        div()
+        t.waiting_count_zero("Nothing waiting")
             .flex_none()
-            .text_color(rgb(t.muted))
             .map(crate::hit!("Nothing waiting"))
-            .child("Nothing waiting")
     };
     let mut row = div()
         .flex()
@@ -311,6 +360,7 @@ impl Shell {
         } else {
             String::new()
         };
+        let color = pull_color(t, state);
         div()
             .id(gpui::SharedString::from(format!(
                 "combined-pull-{}-{}",
@@ -321,17 +371,16 @@ impl Shell {
                 crate::number::reveal(row, id, false, t)
             })
             .border_l(gpui::px(3.))
-            .border_color(rgb(pull_color(t, state)))
+            .border_color(rgb(color))
             .p_3()
             .rounded_md()
             .bg(rgb(t.surface))
             .cursor_pointer()
             .hover(|d| d.bg(rgb(t.border)))
             .map(crate::hit!(format!("Pull {name} #{}", p.number)))
-            .child(div().text_color(rgb(t.accent)).child(format!(
-                "Local · {name} · GitHub · #{} · {status}{target}",
-                p.number
-            )))
+            .child(combined_pull_header(
+                t, &name, p.number, &target, state, status,
+            ))
             .children(self.check_lines(p, t, false, cx))
             .child(div().line_clamp(2).text_ellipsis().child(p.title.clone()))
             .children(self.evidence_panel(p, t, cx))
@@ -436,7 +485,10 @@ impl Shell {
         if !other_target.is_empty() {
             let mut section = pull_section(
                 t,
-                format!("Other target branches · {}", other_target.len()),
+                format!(
+                    "Other target branches {}",
+                    Theme::count_bracket(other_target.len())
+                ),
                 true,
             );
             for (repo, p, cache) in other_target {
@@ -448,8 +500,14 @@ impl Shell {
             list = list.child(section);
         }
         if !unrecorded.is_empty() {
-            let mut section =
-                pull_section(t, format!("Managed on GitHub · {}", unrecorded.len()), true);
+            let mut section = pull_section(
+                t,
+                format!(
+                    "Managed on GitHub {}",
+                    Theme::count_bracket(unrecorded.len())
+                ),
+                true,
+            );
             for (repo, p, cache) in unrecorded {
                 section = section.child(self.combined_pull_card(repo, p, cache, t, cx));
             }
@@ -595,7 +653,10 @@ impl Shell {
         if !other_target.is_empty() {
             let mut section = pull_section(
                 t,
-                format!("Other target branches · {}", other_target.len()),
+                format!(
+                    "Other target branches {}",
+                    Theme::count_bracket(other_target.len())
+                ),
                 false,
             );
             for p in other_target {
@@ -606,7 +667,10 @@ impl Shell {
         if !unrecorded.is_empty() {
             let mut section = pull_section(
                 t,
-                format!("Managed on GitHub · {}", unrecorded.len()),
+                format!(
+                    "Managed on GitHub {}",
+                    Theme::count_bracket(unrecorded.len())
+                ),
                 false,
             );
             for p in unrecorded {
@@ -917,25 +981,37 @@ impl Shell {
             label = format!("{label} · {n} {}", if n == 1 { "pair" } else { "pairs" });
         }
         let url = p.url.clone();
-        let button = kit::named_link(t, ("screenshots", p.number), label, Icon::Layers)
-            .when(loading, |d| {
-                d.tab_stop(false).cursor_default().text_color(rgb(t.muted))
-            })
+        let state = if loading {
+            kit::State::Disabled
+        } else {
+            kit::State::Rest
+        };
+        #[cfg(test)]
+        let hit = label.clone();
+        let button = kit::secondary(t, ("screenshots", p.number), label, state)
+            .when(loading, |d| d.map(crate::hit!(hit)))
+            .h(gpui::px(28.))
+            .px(gpui::px(10.))
+            .text_size(gpui::px(12.))
+            .flex_row_reverse()
+            .child(Icon::Layers.draw(14., t.foreground))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
                 shell.card_screenshots(&url, cx);
             }));
         // Borrow space from the card padding and gap without moving the title.
-        kit::group(t)
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
             .min_w_0()
             .max_w(gpui::relative(0.78))
-            .my(gpui::px(-8.))
-            .text_sm()
-            .text_color(rgb(t.muted))
+            .my(gpui::px(-4.))
             .child(button)
             .when(failed > 0, |d| {
                 d.child(
                     div()
+                        .text_xs()
                         .text_color(rgb(t.needs_you))
                         .truncate()
                         .child(format!("{failed} unavailable")),
@@ -1096,10 +1172,7 @@ impl Shell {
         if let Some(id) = repo.readable().and_then(|r| p.ticket_hint(r)) {
             row = row
                 .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(t.accent))
-                        .text_size(gpui::px(11.5))
+                    t.ticket_id_style(div().flex().items_center().gap_1(), false, cx)
                         .map(crate::hit!("pull ticket"))
                         .child(pane.plain(cx, format!("→ {id}"))),
                 )

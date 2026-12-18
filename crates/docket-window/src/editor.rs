@@ -429,7 +429,11 @@ impl Render for Editor {
             .p_2()
             .rounded_md()
             .border_1()
-            .border_color(rgb(if focused { t.accent } else { t.border }))
+            .border_color(rgb(if focused {
+                t.accent
+            } else {
+                t.control_border()
+            }))
             .bg(rgb(t.background))
             .cursor_text()
             .child(text)

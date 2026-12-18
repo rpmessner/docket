@@ -258,10 +258,8 @@ impl Shell {
             t.accent,
             open.into(),
         )
-        .text_color(rgb(t.accent))
         .w(px(132.))
         .justify_between()
-        .border_color(rgb(t.accent))
         .on_click(cx.listener(move |s, _, _, cx| {
             if remote {
                 s.machines.set_reader_menu((!open).then(|| menu_id.clone()));
@@ -323,6 +321,8 @@ impl Shell {
             lock,
             ..
         } = panel;
+        #[cfg(test)]
+        let hit = format!("reader {label}");
         div()
             .flex_none()
             .flex()
@@ -345,16 +345,7 @@ impl Shell {
                     .child(
                         div()
                             .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .text_color(rgb(color))
-                                    .map(crate::hit!(format!("reader {label}")))
-                                    .when_some(sign, |row, icon| row.child(icon.draw(14., color)))
-                                    .child(label),
-                            )
+                            .child(kit::status_receipt(t, label, color, sign).map(crate::hit!(hit)))
                             .when_some(lock, |d, reason| {
                                 d.child(
                                     div()

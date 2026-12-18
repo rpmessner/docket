@@ -189,7 +189,8 @@ enum Presentation {
 
 pub(crate) fn list_overlay(line: Div, id: &str, parent: &docket_core::Ticket, theme: Theme) -> Div {
     line.relative().child(epic::Reveal {
-        prefix: format!("{id}  ·  "),
+        id_len: id.len(),
+        prefix: format!("{id} · "),
         name: parent.title.clone(),
         parent: parent.id.clone(),
         theme,
