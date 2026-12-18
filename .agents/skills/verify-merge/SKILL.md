@@ -29,7 +29,7 @@ Tested with Rust 1.100.1 and Cargo.lock, Python 3.14.10, Node 26.13.1 (native Ty
 
 ## Review and maintain
 
-Sync: docket `6caa4c6f`; hooks `a89237c27793f1c8417608f82f68846a6ef2e449`; guard `4f8724c8b33551a6ec74d45a51ca65ed79dd0a66`.
+Sync: docket `dc9e5ebee32816ec985fcbf153622c075e82fd60`; hooks `a89237c27793f1c8417608f82f68846a6ef2e449`; guard `4f8724c8b33551a6ec74d45a51ca65ed79dd0a66`.
 
 1. Diff from those commits. Check `crates/docket-fsm/src/lib.rs` (`TABLE`, `step`), `crates/docket-core/src/question.rs` (machine, `accepted`), `question/record.rs` (`event`, `create`, `apply`, `validate`, `decode`, `approves`), `forge.rs` (`pull_identity`, `compare_endpoint`), `pull/receipt.rs` (`Verdict`, `evaluate_checks`, `evaluate_base_comparison`), `pull/receipt/store.rs` (`allows_target`, `is_recorded`, `allows_pull`, `allows_freshness`, `approved_at_pull`, `provenance_pull`), `pull/recorded.rs` (`Recorded::load`, `recognizes_pull`, `recognizes_target`), `crates/docket-cli/src/pull.rs` (`lookup`, `read_base_freshness`, `show`), `question/store.rs` (list, publication and owner entry points), `crates/docket-cli/src/question.rs` and `question/{answer,ls,reopen}.rs`. Check external `merge-approval.py` (checkout, target, checker, require_approval), `block-dangerous-shell.sh` dispatch and guard `index.ts` (`check`). Look for new writers too.
 2. A panic or discrepancy is a failure. Replay the named history or file case as data. Check the stated transition, argv and repository assumptions first. If reachable, report the bug; do not bless current failures. An invalid setup or unrun comparison is blocked, not a pass.
