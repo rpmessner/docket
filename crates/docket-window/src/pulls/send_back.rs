@@ -50,7 +50,7 @@ impl Notice {
 pub(super) fn restore(mut rows: Vec<Pull>) -> super::forge::Listing {
     for row in &mut rows {
         if matches!(
-            row.decision(false, false),
+            row.decision(false, decision::Scope::Allowed),
             decision::State::Failing
                 | decision::State::Conflicts
                 | decision::State::MissingEvidence
@@ -139,7 +139,7 @@ impl Shell {
             return;
         };
         let previous = current.sent_back.as_ref();
-        let state = current.decision(false, cache.off_target(current));
+        let state = cache.decision(current);
         if decision::action(state, previous) != Some(event)
             || !decision::step(state, event)
                 .is_ok_and(|next| next.effects.contains(&decision::Effect::RequestFix))

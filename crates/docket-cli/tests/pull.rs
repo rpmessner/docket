@@ -74,7 +74,7 @@ mod tests {
         crate::executable::install(
             &gh,
             &format!(
-                "#!/bin/sh\ntouch queried\necho '{{\"url\":\"{url}\",\"state\":\"MERGED\",\"headRefOid\":\"{head}\",\"baseRefName\":\"main\"}}'\n"
+                "#!/bin/sh\ntouch queried\necho '{{\"url\":\"{url}\",\"state\":\"MERGED\",\"headRefOid\":\"{head}\",\"headRefName\":\"feat/test-1\",\"baseRefName\":\"main\"}}'\n"
             ),
             0o755,
         );
