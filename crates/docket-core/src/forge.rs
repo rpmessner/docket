@@ -374,6 +374,23 @@ pub fn compare_endpoint(slug: &str, branch: &str, head: &str) -> Option<String> 
     Some(format!("repos/{slug}/compare/{encoded}...{head}"))
 }
 
+const COMPARE_JQ: &str =
+    "{status,behind_by,base_sha:.base_commit.sha,merge_base_sha:.merge_base_commit.sha}";
+
+/// Build the `gh api` command that compares the live `<branch>` tip with `<head>`.
+#[must_use]
+pub fn compare_command(slug: &str, branch: &str, head: &str) -> Option<Command> {
+    let endpoint = compare_endpoint(slug, branch, head)?;
+    Some(command(&[
+        "api",
+        &endpoint,
+        "--hostname",
+        "github.com",
+        "--jq",
+        COMPARE_JQ,
+    ]))
+}
+
 /// Accept only the canonical spelling stored in approval evidence.
 #[must_use]
 pub fn pull_identity(url: &str) -> Option<(&str, u64)> {

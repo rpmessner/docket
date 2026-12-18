@@ -39,24 +39,13 @@ struct BaseComparison {
     merge_base_sha: String,
 }
 
-const COMPARE_JQ: &str =
-    "{status,behind_by,base_sha:.base_commit.sha,merge_base_sha:.merge_base_commit.sha}";
-
 fn read_base_freshness(store: &Store<'_>, head: &str) -> BaseFreshness {
     let Some(branch) = store.target_branch() else {
         return BaseFreshness::ContainsLatest;
     };
-    let Some(endpoint) = forge::compare_endpoint(store.slug(), branch, head) else {
+    let Some(command) = forge::compare_command(store.slug(), branch, head) else {
         return BaseFreshness::Unavailable;
     };
-    let command = forge::command(&[
-        "api",
-        &endpoint,
-        "--hostname",
-        "github.com",
-        "--jq",
-        COMPARE_JQ,
-    ]);
     let Ok(bytes) = forge::response(docket_platform::checkout::run(
         store.checkout(),
         None,
