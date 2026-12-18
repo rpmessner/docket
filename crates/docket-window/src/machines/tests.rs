@@ -980,3 +980,21 @@ fn replacement_cannot_inherit_a_session_or_install_an_old_reply() {
     machines.observe(Some(vec![old]));
     assert!(machines.session().unwrap().prefs.pins.is_empty());
 }
+
+impl Machines {
+    /// Show the far tab's revision line for a peer with the given revisions.
+    pub(crate) fn revision_fixture(
+        &mut self,
+        name: &str,
+        here: Option<&str>,
+        peer: Option<&remote::PeerRevision>,
+        lost: bool,
+        details: bool,
+        age: Duration,
+    ) {
+        self.routes.first_mut().unwrap().name = name.into();
+        self.selected = Some(name.into());
+        let s = self.session_mut().unwrap();
+        s.revision.fixture(here, peer, lost, details, age);
+    }
+}

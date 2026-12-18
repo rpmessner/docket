@@ -1,5 +1,6 @@
 use super::Session;
 
+mod revision;
 mod selection;
 pub(super) mod studio;
 fn type_machine(s: &mut Session, address: bool, text: &str) {

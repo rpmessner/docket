@@ -5,8 +5,11 @@ mod pulls;
 mod revision;
 mod tickets;
 pub use actions::*;
+pub use revision::{
+    Effect as AgreementEffect, Event as AgreementEvent, State as AgreementState,
+    step as agreement_step,
+};
 pub use revision::{PeerRevision, Updater, fresh_event, observe as observe_peer, read_updater};
-pub use revision::{Event as AgreementEvent, State as AgreementState, Effect as AgreementEffect, step as agreement_step};
 mod notify;
 mod outcomes;
 pub use coordinators::*;

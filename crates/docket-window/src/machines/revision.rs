@@ -72,6 +72,27 @@ impl Track {
         )
     }
 
+    /// Seed the track as if the snapshots had arrived `age` ago.
+    #[cfg(test)]
+    pub(crate) fn fixture(
+        &mut self,
+        here: Option<&str>,
+        peer: Option<&PeerRevision>,
+        lost: bool,
+        details: bool,
+        age: Duration,
+    ) {
+        self.here = here.map(str::to_owned);
+        let seen = SystemTime::now()
+            .checked_sub(age)
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        self.step(fresh_event(self.here.as_deref(), peer), peer.cloned(), seen);
+        if lost {
+            self.lost();
+        }
+        self.details = details;
+    }
+
     fn toggle(&mut self) {
         self.details = !self.details;
     }
@@ -117,11 +138,7 @@ fn meta(phrase: Option<Phrase>, t: Theme) -> (&'static str, u32, Option<Icon>) {
         Some(Phrase::Retrying) => ("Retrying", t.colors[2], Some(Icon::Error)),
         Some(Phrase::WaitingReconnect) => ("Waiting for reconnect", t.needs_you, None),
         Some(Phrase::WaitingFork) => ("Waiting for fork", t.needs_you, Some(Icon::Conflict)),
-        Some(Phrase::WaitingHook) => (
-            "Waiting for hook update",
-            t.needs_you,
-            Some(Icon::Conflict),
-        ),
+        Some(Phrase::WaitingHook) => ("Waiting for hook update", t.needs_you, Some(Icon::Conflict)),
         Some(Phrase::NotEnabled) => ("Automatic updates not enabled", t.muted, Some(Icon::Server)),
         Some(Phrase::VersionUnknown) => ("Version unknown", t.needs_you, None),
         None => ("", t.muted, Some(Icon::Server)),
@@ -283,6 +300,7 @@ fn short_of(sha: &str) -> String {
 }
 
 fn detail_row(label: String, sha: Option<&str>, t: Theme, mono_font: &'static str) -> Div {
+    let hit = sha.map_or_else(|| "No revision reported yet".to_owned(), str::to_owned);
     div()
         .flex()
         .flex_wrap()
@@ -295,6 +313,7 @@ fn detail_row(label: String, sha: Option<&str>, t: Theme, mono_font: &'static st
                 .flex_none()
                 .text_size(px(11.5))
                 .text_color(rgb(t.muted))
+                .map(crate::hit!(label.clone()))
                 .child(label),
         )
         .child(match sha {
@@ -302,10 +321,12 @@ fn detail_row(label: String, sha: Option<&str>, t: Theme, mono_font: &'static st
                 .font_family(mono_font)
                 .text_size(px(11.5))
                 .text_color(rgb(t.foreground))
+                .map(crate::hit!(hit))
                 .child(full.to_owned()),
             None => div()
                 .text_size(px(11.5))
                 .text_color(rgb(t.muted))
+                .map(crate::hit!(hit))
                 .child("No revision reported yet"),
         })
 }
@@ -363,7 +384,8 @@ impl Shell {
         let session: &Session = self.machines.session()?;
         let view = session.revision.view(SystemTime::now())?;
         let mono_font = mono(cx);
-        let (here_short, peer_short) = short_pair(view.here, view.peer.and_then(PeerRevision::shown));
+        let (here_short, peer_short) =
+            short_pair(view.here, view.peer.and_then(PeerRevision::shown));
         let (label, color, icon) = meta(view.phrase, t);
         let open = view.details;
         let text_size = px(12.);
@@ -385,19 +407,24 @@ impl Shell {
                     .child(here_short.unwrap_or_else(|| "unknown".into())),
             )
             .child(div().text_color(rgb(t.muted)).child("·"))
-            .child(
+            .child({
+                let peer = peer_label(name, &view, peer_short.as_deref());
                 div()
                     .text_color(rgb(t.muted))
-                    .child(peer_label(name, &view, peer_short.as_deref())),
-            );
+                    .map(crate::hit!(peer.clone()))
+                    .child(peer)
+            });
         if view.phrase.is_some() {
-            let text = match (view.phrase, view.peer.and_then(|p| p.failure_stage.as_deref())) {
+            let text = match (
+                view.phrase,
+                view.peer.and_then(|p| p.failure_stage.as_deref()),
+            ) {
                 (Some(Phrase::Retrying), Some(stage)) => format!("Retrying: {stage}"),
                 _ => label.to_owned(),
             };
             segments = segments
                 .child(div().text_color(rgb(t.muted)).child("·"))
-                .child(t.pill(color).child(text));
+                .child(t.pill(color).map(crate::hit!(text.clone())).child(text));
         }
 
         let toggle = kit::disclosure(
@@ -411,7 +438,11 @@ impl Shell {
                 .rounded(px(5.))
                 .border_1()
                 .border_color(rgb(if open { t.accent } else { t.control_border() }))
-                .bg(rgb(if open { t.wash(t.accent, 15) } else { t.inset_fill() }))
+                .bg(rgb(if open {
+                    t.wash(t.accent, 15)
+                } else {
+                    t.inset_fill()
+                }))
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(if open { t.accent } else { t.foreground }))

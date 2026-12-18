@@ -91,7 +91,9 @@ struct Status {
 pub fn read_updater(root: &Path) -> (Updater, Option<String>) {
     let path = root.join(STATUS_FILE);
     match path.symlink_metadata() {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return (Updater::NotEnabled, None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return (Updater::NotEnabled, None);
+        }
         Ok(meta) if meta.is_file() => {}
         _ => return (Updater::Unverified, None),
     }
@@ -247,14 +249,76 @@ mod tests {
         assert!(lost.effects.contains(&Effect::Retain));
     }
 
+    fn status(json: &str) -> (Updater, Option<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("schedule-status.json"), json).unwrap();
+        super::read_updater(dir.path())
+    }
+
+    #[test]
+    fn updater_status_maps_to_the_far_vocabulary() {
+        let read = |state: &str| status(&format!(r#"{{"version":1,"status":"{state}"}}"#)).0;
+        assert_eq!(read("current"), Updater::Current);
+        assert_eq!(read("building"), Updater::Updating);
+        assert_eq!(read("ready"), Updater::Ready);
+        assert_eq!(read("not enrolled"), Updater::NotEnabled);
+        assert_eq!(read("offline"), Updater::Offline);
+        assert_eq!(read("rejected"), Updater::Unverified);
+        assert_eq!(read("incompatible updater"), Updater::Unverified);
+        assert_eq!(
+            status(r#"{"version":1,"status":"waiting","blocker":"fork"}"#).0,
+            Updater::WaitingFork
+        );
+        assert_eq!(
+            status(r#"{"version":1,"status":"waiting","blocker":"hook"}"#).0,
+            Updater::WaitingHook
+        );
+        assert_eq!(
+            status(r#"{"version":1,"status":"waiting"}"#).0,
+            Updater::Unverified
+        );
+        assert_eq!(
+            status(r#"{"version":1,"status":"retry","failure_stage":"build"}"#),
+            (Updater::Retrying, Some("build".into()))
+        );
+        assert_eq!(
+            status(r#"{"version":2,"status":"current"}"#).0,
+            Updater::Unverified
+        );
+    }
+
+    #[test]
+    fn missing_status_file_means_updates_were_never_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(super::read_updater(dir.path()).0, Updater::NotEnabled);
+    }
+
     #[test]
     fn fresh_event_compares_full_shas_and_pending_relaunch() {
-        assert_eq!(fresh_event(Some(HERE), Some(&peer(Some(HERE), Some(HERE)))), Event::FreshMatch);
-        assert_eq!(fresh_event(Some(HERE), Some(&peer(Some(OLD), Some(OLD)))), Event::FreshDiff);
-        assert_eq!(fresh_event(Some(HERE), Some(&peer(Some(HERE), Some(OLD)))), Event::FreshDiff);
-        assert_eq!(fresh_event(Some(HERE), Some(&peer(None, Some(OLD)))), Event::FreshDiff);
-        assert_eq!(fresh_event(Some(HERE), Some(&peer(None, None))), Event::FreshNoRevision);
-        assert_eq!(fresh_event(None, Some(&peer(Some(OLD), None))), Event::FreshNoRevision);
+        assert_eq!(
+            fresh_event(Some(HERE), Some(&peer(Some(HERE), Some(HERE)))),
+            Event::FreshMatch
+        );
+        assert_eq!(
+            fresh_event(Some(HERE), Some(&peer(Some(OLD), Some(OLD)))),
+            Event::FreshDiff
+        );
+        assert_eq!(
+            fresh_event(Some(HERE), Some(&peer(Some(HERE), Some(OLD)))),
+            Event::FreshDiff
+        );
+        assert_eq!(
+            fresh_event(Some(HERE), Some(&peer(None, Some(OLD)))),
+            Event::FreshDiff
+        );
+        assert_eq!(
+            fresh_event(Some(HERE), Some(&peer(None, None))),
+            Event::FreshNoRevision
+        );
+        assert_eq!(
+            fresh_event(None, Some(&peer(Some(OLD), None))),
+            Event::FreshNoRevision
+        );
         assert_eq!(fresh_event(Some(HERE), None), Event::FreshNoRevision);
     }
 }
