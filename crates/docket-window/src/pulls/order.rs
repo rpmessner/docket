@@ -66,7 +66,7 @@ impl Shell {
             for (j, p) in cache.rows.iter().flatten().enumerate() {
                 let id = (repo.root.clone(), p.number);
                 let rank = ranks.get(&id).copied().unwrap_or(usize::MAX);
-                let group = self.pull_group(repo, p, p.decision(cache.approved(p)));
+                let group = self.pull_group(repo, p, cache.decision(p));
                 let slot = Slot {
                     id,
                     repo: i,

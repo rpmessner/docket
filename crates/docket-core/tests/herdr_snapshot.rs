@@ -30,8 +30,9 @@ case "$1:$2" in
  ls:--all) echo '{"terminals":[{"address":"t99","state":"finished"}]}' ;;
  ls:--json) read -r row < listing; echo "$row" ;;
  get:t99) echo '{"address":"t99","state":"finished"}' ;;
- get:t12) echo '{"address":"t12","state":"live","name":"desk","labels":{"role":"coordinator"}}' ;;
+ get:t12) echo '{"address":"t12","state":"live","name":"desk","labels":{"role":"coordinator"},"foreground":{"name":"pi"},"status":{"app":"pi","state":"working"}}' ;;
  get:*) printf '{"address":"%s","state":"live","labels":{"ticket":"app-%s"}}' "$2" "${2#t}" ;;
+ send:--json) echo '{}' ;;
  *) exit 1 ;;
 esac
 "#;
@@ -149,5 +150,11 @@ esac
             fs::read_to_string(&calls).unwrap(),
             "server status --json\nls --all --json\n"
         );
+
+        // Two slow Mac hc calls (preflight + get) exceed the old 500 ms get budget.
+        scenario(root, "slow 0.30", 0);
+        docket_core::question::delivery::Wake::Ready(vec!["test-1.1".into()])
+            .send("t12".into())
+            .unwrap();
     }
 }

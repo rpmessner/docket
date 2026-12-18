@@ -253,7 +253,7 @@ fn advisory_rollup() {
         )
         .unwrap();
         let pull = rows.first().unwrap();
-        let state = pull.decision(false);
+        let state = pull.decision(false, false);
         assert_eq!(state, expected);
         assert_eq!(
             action(state, None),

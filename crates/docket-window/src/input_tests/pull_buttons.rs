@@ -87,8 +87,9 @@ fn check_fill_continues_through_view_run() {
     for appearance in [Dark, Light] {
         let mut s = fixture(658, 820.);
         s.shell.update(&mut s.app, |shell, _| {
-            shell.model.as_mut().unwrap().theme =
-                crate::theme::Theme::default().resolve(Some(appearance));
+            shell.model.as_mut().unwrap().theme = crate::theme::Theme::default()
+                .resolve(Some(appearance))
+                .pinned();
         });
         show(&mut s, &["failed"], false);
         let t = s.window_theme();

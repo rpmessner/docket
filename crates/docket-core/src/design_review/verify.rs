@@ -91,6 +91,19 @@ impl Designs {
             result.gap(id, "Design", "unexpected");
         }
         result.check_rows(&body);
+        if self.source.is_local()
+            && let Some(root) = &self.root
+        {
+            let missing: Vec<_> = result
+                .images
+                .iter()
+                .filter(|capture| crate::evidence::open_local(root, &capture.url).is_err())
+                .map(|capture| (capture.key.clone(), capture.side))
+                .collect();
+            for (key, side) in missing {
+                result.gap(&key, side, "missing on this machine");
+            }
+        }
         result
     }
 }

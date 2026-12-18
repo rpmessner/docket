@@ -118,8 +118,23 @@ impl Cache {
             .flatten()
             .chain(self.retired.iter().map(|(row, _)| row))
     }
+    pub(super) fn linked(&self) -> bool {
+        self.link.is_some()
+    }
+    pub(super) fn off_target(&self, p: &Pull) -> bool {
+        self.link
+            .as_ref()
+            .is_some_and(|link| link.branch != p.base_ref_name)
+    }
     pub(super) fn approved(&self, p: &Pull) -> bool {
-        matches!(self.approvals.get(&p.url), Some(super::approval::Saved::Receipt(head)) if *head == p.head_ref_oid)
+        !self.off_target(p)
+            && matches!(self.approvals.get(&p.url), Some(super::approval::Saved::Receipt(head)) if *head == p.head_ref_oid)
+    }
+    pub(super) fn decision(&self, p: &Pull) -> super::decision::State {
+        p.decision(self.approved(p), self.off_target(p))
+    }
+    pub(super) fn waiting(&self, p: &Pull) -> bool {
+        p.waiting(self.approved(p), self.off_target(p))
     }
     pub(super) fn discard(&mut self, now: Instant) -> bool {
         self.advance(Event::Superseded, now);
