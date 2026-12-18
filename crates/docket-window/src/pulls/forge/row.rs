@@ -56,6 +56,11 @@ impl Check {
     }
 }
 impl Pull {
+    pub(in crate::pulls) fn is_sent_back_at_head(&self) -> bool {
+        self.sent_back
+            .as_ref()
+            .is_some_and(|r| r.pull == self.url && r.head == self.head_ref_oid)
+    }
     pub(super) fn classify(&mut self, names: &std::collections::BTreeSet<String>) {
         for check in self.status_check_rollup.iter_mut().flatten() {
             check.advisory = check

@@ -178,4 +178,215 @@ mod tests {
         assert!(!rows[0].pulls_checked);
         assert!(!root.join(".git/docket/hold").join(id).exists());
     }
+
+    #[derive(Deserialize)]
+    struct ReadyFull {
+        id: String,
+        pickup: String,
+        #[serde(default)]
+        stale_claim: bool,
+        hold: Option<docket_core::pickup::Hold>,
+    }
+
+    #[derive(Deserialize)]
+    struct StaleRow {
+        id: String,
+        clearable: Option<bool>,
+        condition: Option<String>,
+        reset_at: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct TicketAccount {
+        id: String,
+        accounted: AccountedHeld,
+    }
+
+    #[derive(Deserialize)]
+    struct AccountedHeld {
+        kind: String,
+        clearable: Option<bool>,
+    }
+
+    #[derive(Deserialize)]
+    struct StalledReport {
+        board: String,
+        stale_holds: Vec<StaleRow>,
+        tickets: Vec<TicketAccount>,
+    }
+
+    fn init_repo(root: &Path) {
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        run(root, &["init", "--prefix", "apple"]);
+    }
+
+    #[test]
+    fn machine_condition_hold_validates_recheck_and_belongs_to_coordinator() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_repo(root);
+        let id_auth = create(root);
+        run(root, &["go", &id_auth, "--owner"]);
+
+        for bad_args in [
+            vec![
+                "hold",
+                &id_auth,
+                "--reason",
+                "GitHub sign-in expired",
+                "--waits-on",
+                "condition:auth",
+            ],
+            vec![
+                "hold",
+                &id_auth,
+                "--reason",
+                "Split the task",
+                "--recheck",
+                "gh auth status",
+            ],
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .current_dir(root)
+                .envs(super::support::sandbox(root))
+                .env("HC_TERMINAL_ID", "t42")
+                .args(&bad_args)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(2), "{bad_args:?}");
+        }
+
+        let created: docket_core::pickup::Hold = serde_json::from_slice(&run(
+            root,
+            &[
+                "hold",
+                &id_auth,
+                "--reason",
+                "GitHub sign-in expired",
+                "--waits-on",
+                "condition:auth",
+                "--recheck",
+                "gh auth status",
+            ],
+        ))
+        .unwrap();
+        assert_eq!(created.waits_on, "condition:auth");
+        assert_eq!(
+            created.owner,
+            Some(docket_core::pickup::HoldOwner::Coordinator)
+        );
+        assert_eq!(created.clearable, Some(false));
+        assert_eq!(
+            created.recheck.as_ref().and_then(|r| r.command.as_deref()),
+            Some("gh auth status")
+        );
+
+        run(root, &["update", &id_auth, "--status", "in_progress"]);
+        let rows: Vec<ReadyFull> = serde_json::from_slice(&run(root, &["ready", "--go"])).unwrap();
+        let auth_row = rows.iter().find(|r| r.id == id_auth).unwrap();
+        assert_eq!(auth_row.pickup, "held");
+        assert!(!auth_row.stale_claim);
+        let hold = auth_row.hold.as_ref().unwrap();
+        assert_eq!(
+            hold.owner,
+            Some(docket_core::pickup::HoldOwner::Coordinator)
+        );
+        assert_eq!(hold.clearable, Some(false));
+
+        #[cfg(target_os = "linux")]
+        {
+            let human = Command::new("script")
+                .current_dir(root)
+                .env("DOCKET_BIN", env!("CARGO_BIN_EXE_docket"))
+                .envs(super::support::sandbox(root))
+                .env("SHELL", "/bin/sh")
+                .args(["-qec", "\"$DOCKET_BIN\" ready --go", "/dev/null"])
+                .output()
+                .unwrap();
+            assert!(human.status.success());
+            let text = String::from_utf8(human.stdout).unwrap();
+            assert!(!text.contains("waiting on you"), "{text}");
+            assert!(text.contains("held by coordinator (auth)"), "{text}");
+        }
+
+        let steps: Vec<Created> = serde_json::from_slice(&run(root, &["step", "list"])).unwrap();
+        assert!(steps.is_empty());
+    }
+
+    #[test]
+    fn machine_condition_hold_reports_clearable_after_reset_and_releases() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_repo(root);
+        let id_quota = create(root);
+        run(root, &["go", &id_quota, "--owner"]);
+
+        run(
+            root,
+            &[
+                "hold",
+                &id_quota,
+                "--reason",
+                "Neon usage limit reached",
+                "--waits-on",
+                "condition:quota",
+                "--reset-at",
+                "2099-01-01T00:00:00Z",
+            ],
+        );
+        let listed_future: std::collections::BTreeMap<String, docket_core::pickup::Hold> =
+            serde_json::from_slice(&run(root, &["hold", "--list"])).unwrap();
+        assert_eq!(
+            listed_future[&id_quota].owner,
+            Some(docket_core::pickup::HoldOwner::Coordinator)
+        );
+        assert_eq!(listed_future[&id_quota].clearable, Some(false));
+
+        run(
+            root,
+            &[
+                "hold",
+                &id_quota,
+                "--reason",
+                "Neon usage limit reached",
+                "--waits-on",
+                "condition:quota",
+                "--reset-at",
+                "2000-01-01T00:00:00Z",
+            ],
+        );
+        let listed_past: std::collections::BTreeMap<String, docket_core::pickup::Hold> =
+            serde_json::from_slice(&run(root, &["hold", "--list"])).unwrap();
+        assert_eq!(listed_past[&id_quota].clearable, Some(true));
+
+        let ready_past: Vec<ReadyFull> =
+            serde_json::from_slice(&run(root, &["ready", "--go"])).unwrap();
+        let quota_row = ready_past.iter().find(|r| r.id == id_quota).unwrap();
+        assert_eq!(quota_row.pickup, "held");
+        assert_eq!(quota_row.hold.as_ref().unwrap().clearable, Some(true));
+
+        let stalled: StalledReport = serde_json::from_slice(&run(root, &["stalled"])).unwrap();
+        assert_eq!(stalled.board, "work");
+        assert!(stalled.stale_holds.iter().any(|h| {
+            h.id == id_quota
+                && h.clearable == Some(true)
+                && h.condition.as_deref() == Some("quota")
+                && h.reset_at.as_deref() == Some("2000-01-01T00:00:00Z")
+        }));
+        assert!(stalled.tickets.iter().any(|t| {
+            t.id == id_quota && t.accounted.kind == "held" && t.accounted.clearable == Some(true)
+        }));
+
+        run(root, &["release", &id_quota]);
+        let after: Vec<ReadyFull> =
+            serde_json::from_slice(&run(root, &["ready", "--go", "--unclaimed"])).unwrap();
+        assert!(after.iter().any(|r| r.id == id_quota));
+    }
 }

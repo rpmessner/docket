@@ -235,7 +235,9 @@ impl Shell {
                                 .holds
                                 .get(&repo.root)
                                 .and_then(|rows| rows.get(id))
-                                .is_some_and(|h| docket_core::pickup::ask_id(&h.waits_on))),
+                                .is_some_and(|h| {
+                                    h.kind().is_some_and(|k| !k.preserves_claim_fallback())
+                                })),
                     self.terminals.get(id),
                 );
                 if let Some(why) = waits.get(id) {

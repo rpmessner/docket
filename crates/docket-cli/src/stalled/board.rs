@@ -194,7 +194,13 @@ fn observe_with<'a>(
     (states, mut stale_holds): (BTreeMap<String, Accounted>, Vec<StaleHold>),
 ) -> Result<(BTreeMap<String, Accounted>, Board<'a>), CliError> {
     stale_holds.retain(|hold| owns(&hold.id));
+    let has_clearable = stale_holds.iter().any(|hold| hold.clearable == Some(true));
     let mut board = Board {
+        availability: if has_clearable {
+            Availability::Work
+        } else {
+            Availability::Empty
+        },
         stale_holds,
         ..Board::default()
     };
@@ -294,8 +300,10 @@ fn record_attention(
             Accounted::TurnEnded { .. }
             | Accounted::BuildBlocked { .. }
             | Accounted::BuildError { .. } => board.stopped_build(id, state, skip),
-            // A live build stuck on the gate cannot be explained away by an unread PR.
-            Accounted::GateStalled { .. } => board.stopped_build(id, state, None),
+            // A live build stuck on the gate or stopped on a usage limit cannot be explained away by an unread PR.
+            Accounted::GateStalled { .. } | Accounted::UsageLimit { .. } => {
+                board.stopped_build(id, state, None);
+            }
             Accounted::Building { .. }
             | Accounted::Asked { .. }
             | Accounted::Held { .. }
