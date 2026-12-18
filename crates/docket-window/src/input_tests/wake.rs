@@ -4491,6 +4491,78 @@ fn stale_claim_go() {
     );
 }
 
+#[test]
+fn coordinator_self_build_clears_stale_claim_and_stalled() {
+    if !isolated("coordinator_self_build_clears_stale_claim_and_stalled") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let path = root.join("tickets/test-1.1.md");
+    let text = fs::read_to_string(&path)
+        .unwrap()
+        .replace("status: open", "status: in_progress");
+    fs::File::create(&path)
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+    let mut repo = docket_core::Repository::load(&root).unwrap();
+    repo.edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    let loop_dir = root.join("builds/test-1.1");
+    fs::create_dir_all(&loop_dir).unwrap();
+    fs::File::create(loop_dir.join("loop.md"))
+        .unwrap()
+        .write_all(
+            b"# Loop: test-1.1\n\n- Build name: self\n- Tickets: test-1.1\n- Worktree: /work/self\n- Branch: feat/self\n- Base SHA: 866e108aaea2865ea736562e48ab9b2b19b5f1df\n- Coordinator: t99\n- Author: coordinator\n",
+        )
+        .unwrap();
+
+    // Coordinator t99 is live: self-build is building, not stale_claim, not stalled.
+    reload(&mut s, Some("t99"));
+    s.shell.update(&mut s.app, |shell, _| {
+        let repo = shell.repo().unwrap();
+        let ticket = repo.get("test-1.1").unwrap();
+        assert!(!docket_core::graph::stale_claim(
+            ticket,
+            shell.live.as_ref()
+        ));
+        assert_eq!(
+            shell.terminals.get("test-1.1"),
+            Some(&docket_core::herdr::Build {
+                terminal: "t99".into(),
+                turn: docket_core::herdr::Turn::Building,
+            })
+        );
+    });
+    assert!(
+        !s.state().stalled[&root]
+            .iter()
+            .any(|row| row.id == "test-1.1")
+    );
+
+    // Coordinator t99 finishes ($TMPDIR/root makes t99 finished and t42 live): stalled again.
+    writeln!(
+        fs::File::create(env::temp_dir().join("root")).unwrap(),
+        "{}",
+        root.display()
+    )
+    .unwrap();
+    reload(&mut s, Some("t99"));
+    s.shell.update(&mut s.app, |shell, _| {
+        let repo = shell.repo().unwrap();
+        let ticket = repo.get("test-1.1").unwrap();
+        assert!(docket_core::graph::stale_claim(ticket, shell.live.as_ref()));
+        assert_eq!(shell.terminals.get("test-1.1"), None);
+    });
+    assert!(
+        s.state().stalled[&root]
+            .iter()
+            .any(|row| row.id == "test-1.1")
+    );
+}
+
 fn busy_queue() -> Session {
     let mut s = Session::open();
     stub(s.dir.path(), "echo '[]'");
