@@ -2,7 +2,7 @@
 id: docket-xg4.32
 title: "Scroll edge cue test fails on macOS: fitting Questions list shows a bottom handle"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-xg4
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: docket-xg4.5
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 356; Mac check running on work_mac."
 ---
 
 ## For you
