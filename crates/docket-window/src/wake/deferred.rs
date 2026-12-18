@@ -26,7 +26,13 @@ enum Subject {
 pub(super) struct Record {
     subject: Subject,
     outcome: Outcome,
+    // Resends after an uncertain approval paste; absent in books written before the cap.
+    #[serde(default)]
+    resends: u8,
 }
+
+// An uncertain approval is resent on refresh this many times, then reported undelivered.
+const MAX_RESENDS: u8 = 3;
 
 impl Subject {
     fn ticket(&self) -> Option<&str> {
@@ -133,6 +139,7 @@ pub(super) fn queue_sent_back(
             book.other.push(Record {
                 subject,
                 outcome: Outcome::Waiting,
+                resends: 0,
             });
             return true;
         }
@@ -145,45 +152,62 @@ fn is_approval(row: &Record, url: &str, head: &str, watched: bool) -> bool {
     matches!(&row.subject, Subject::Approval(u, h, w) if u == url && h == head && *w == watched)
 }
 
-/// Keep a failed approval until a paste is confirmed. A confirmed paste drops any kept
-/// copy, and a clean approval never touches local state.
+/// Keep a failed approval until a paste is confirmed. Refused and uncertain sends
+/// wait for the next refresh; an uncertain send gives up after `MAX_RESENDS`.
+/// Returns true when that cap is reached. A confirmed paste drops any kept copy,
+/// and a clean approval never touches local state.
 pub(super) fn record_approval(
     root: &Path,
     url: &str,
     head: &str,
     watched: bool,
     result: &Result<(), DeliveryError>,
-) -> io::Result<()> {
-    let outcome = match result {
-        Ok(()) => None,
-        Err(DeliveryError::Refused(_)) => Some(Outcome::Waiting),
-        Err(DeliveryError::Uncertain(_)) => Some(Outcome::Uncertain),
-        Err(DeliveryError::Invalid(reason)) => Some(Outcome::Dropped(reason.clone())),
-    };
-    let saved = store::load(root)?
+) -> io::Result<bool> {
+    let book = store::load(root)?;
+    let prior = book
         .other
         .iter()
-        .any(|r| is_approval(r, url, head, watched));
-    match outcome {
-        None if !saved => Ok(()),
+        .find(|r| is_approval(r, url, head, watched))
+        .map(|r| r.resends);
+    let (next, resends, exhausted) = match result {
+        Ok(()) => (None, 0, false),
+        Err(DeliveryError::Refused(_)) => (Some(Outcome::Waiting), prior.unwrap_or(0), false),
+        Err(DeliveryError::Uncertain(_)) => match prior.unwrap_or(0) {
+            resends if resends < MAX_RESENDS => {
+                (Some(Outcome::Waiting), resends.saturating_add(1), false)
+            }
+            resends => (Some(Outcome::Uncertain), resends, true),
+        },
+        Err(DeliveryError::Invalid(reason)) => (
+            Some(Outcome::Dropped(reason.clone())),
+            prior.unwrap_or(0),
+            false,
+        ),
+    };
+    let stored = prior.is_some();
+    match next {
+        None if !stored => {}
         None => store::update(root, |book| {
             book.other.retain(|r| !is_approval(r, url, head, watched));
-        }),
-        Some(next) => store::update(root, |book| {
+        })?,
+        Some(outcome) => store::update(root, |book| {
             if let Some(row) = book
                 .other
                 .iter_mut()
                 .find(|r| is_approval(r, url, head, watched))
             {
-                row.outcome = next;
+                row.outcome = outcome;
+                row.resends = resends;
             } else {
                 book.other.push(Record {
                     subject: Subject::Approval(url.to_owned(), head.to_owned(), watched),
-                    outcome: next,
+                    outcome,
+                    resends,
                 });
             }
-        }),
+        })?,
     }
+    Ok(exhausted)
 }
 
 pub(super) fn attempt(
@@ -208,6 +232,7 @@ pub(super) fn attempt(
                             book.other.push(Record {
                                 subject,
                                 outcome: Outcome::Waiting,
+                                resends: 0,
                             });
                         }
                     }
@@ -285,6 +310,22 @@ impl Record {
         }
         let result = notice.attempt(route);
         self.apply(root, Receipt::Sending, super::response(&result, true))?;
+        let result = if let Subject::Approval(url, head, watched) = &self.subject {
+            {
+                let exhausted = record_approval(root, url, head, *watched, &result)
+                    .map_err(|e| DeliveryError::Invalid(format!("Could not save notice: {e}")))?;
+                match result {
+                    Err(DeliveryError::Uncertain(reason)) if exhausted => {
+                        Err(DeliveryError::Uncertain(format!(
+                            "undelivered after {MAX_RESENDS} resends: {reason}"
+                        )))
+                    }
+                    other => other,
+                }
+            }
+        } else {
+            result
+        };
         if result.is_ok()
             && let Wake::SentBack(record) = &mut notice
             && let Some(address) = route.address()
@@ -519,12 +560,23 @@ mod tests {
         record_approval(root, url, head, true, &uncertain).unwrap();
         assert_eq!(
             store::load(root).unwrap().other[0].outcome,
+            Outcome::Waiting
+        );
+        assert_eq!(store::load(root).unwrap().other[0].resends, 1);
+        for _ in 0..2 {
+            record_approval(root, url, head, true, &uncertain).unwrap();
+        }
+        assert!(record_approval(root, url, head, true, &uncertain).unwrap());
+        assert_eq!(
+            store::load(root).unwrap().other[0].outcome,
             Outcome::Uncertain
         );
-        record_approval(root, url, head, false, &Ok(())).unwrap();
-        assert_eq!(store::load(root).unwrap().other.len(), 1);
+        assert_eq!(store::load(root).unwrap().other[0].resends, 3);
         record_approval(root, url, head, true, &Ok(())).unwrap();
         assert!(store::load(root).unwrap().other.is_empty());
+        // A fresh approval after a confirmed one starts its resend count again.
+        assert!(!record_approval(root, url, head, true, &uncertain).unwrap());
+        assert_eq!(store::load(root).unwrap().other[0].resends, 1);
     }
 
     #[test]
@@ -549,6 +601,7 @@ mod tests {
         let mut first = Record {
             subject: Subject::Decision("test-1".into()),
             outcome: Outcome::Waiting,
+            resends: 0,
         };
         store::update(root, |book| book.other.push(first.clone())).unwrap();
         let mut second = first.clone();

@@ -26,6 +26,7 @@ impl Notice {
         match self {
             Self::Approval(watched, (_, head)) => {
                 crate::wake::record_approval(root, url, head, *watched, result)
+                    .map(|_| ())
                     .map_err(|e| format!("Could not save notice: {e}"))
             }
             Self::Fix { .. } => Ok(()),

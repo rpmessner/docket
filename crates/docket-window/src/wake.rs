@@ -247,7 +247,7 @@ pub(super) fn record_approval(
     head: &str,
     watched: bool,
     result: &Result<(), DeliveryError>,
-) -> std::io::Result<()> {
+) -> std::io::Result<bool> {
     deferred::record_approval(root, url, head, watched, result)
 }
 
