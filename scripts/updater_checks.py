@@ -19,6 +19,16 @@ from updater import RollbackFailed, Target, Updater, Waiting
 from updater_schedule import SchedulePoller
 
 
+
+# Run updater_schedule.py's entry point as Linux, like the in-process tests (setUp
+# patches sys.platform). On a Mac it would otherwise build and codesign a real
+# Docket.app and open it through LaunchServices, which a test must never do.
+AS_LINUX = (
+    "import os, runpy, sys; sys.platform = 'linux'; sys.argv = sys.argv[1:]; "
+    "sys.path.insert(0, os.path.dirname(sys.argv[0])); "
+    "runpy.run_path(sys.argv[0], run_name='__main__')"
+)
+
 class Fixture(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix='update home ')
@@ -722,15 +732,7 @@ sys.exit(2)
 
     def test_cli_entrypoint_headless_trigger_offline_and_incompatible(self):
         script = Path(__file__).with_name('updater_schedule.py')
-        # Run the entry point as Linux, like the in-process tests (setUp patches
-        # sys.platform); on the Mac it would otherwise build Docket.app, which the
-        # fake cargo cannot.
-        linux = (
-            "import os, runpy, sys; sys.platform = 'linux'; sys.argv = sys.argv[1:]; "
-            "sys.path.insert(0, os.path.dirname(sys.argv[0])); "
-            "runpy.run_path(sys.argv[0], run_name='__main__')"
-        )
-        cmd = [sys.executable, '-c', linux, str(script), '--trigger', 'timer',
+        cmd = [sys.executable, '-c', AS_LINUX, str(script), '--trigger', 'timer',
                '--cli', os.environ['DOCKET_TEST_CLI'],
                '--source', str(self.source),
                '--hc', str(self.hc)]
@@ -867,7 +869,7 @@ chmod +x "$6/bin/docket"
         (self.tools / 'cargo').chmod(0o755)
 
         script = Path(__file__).with_name('updater_schedule.py')
-        base_cmd = [sys.executable, str(script),
+        base_cmd = [sys.executable, '-c', AS_LINUX, str(script),
                     '--cli', os.environ['DOCKET_TEST_CLI'],
                     '--source', str(self.source),
                     '--hc', str(self.hc)]
