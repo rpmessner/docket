@@ -18,7 +18,7 @@ overlay paints only: it never takes clicks or scroll
 
 ## Evidence
 
-Captured: 20a275bb2f500a0759ac8e7eacf4417d186e349e ec393aa586da05bab5adef5b8a2042f50c40aca6
+Captured: c3af265c3f3115478a220ae0919232c088c568b7 19b2ac484a8258ee89ebeae8c967dcfd6eba7586
 
 Made-up data (acme, beacon), 658 and 1198, dark and light.
 
