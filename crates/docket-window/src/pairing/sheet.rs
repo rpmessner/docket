@@ -51,7 +51,7 @@ enum Tone {
 
 enum Line {
     Text(String),
-    Code(String),
+    Code(String, String),
     Callout(String, Tone),
 }
 
@@ -397,10 +397,34 @@ impl Shell {
         for line in lines {
             body = body.child(match line {
                 Line::Text(text) => div().text_color(rgb(t.muted)).child(text),
-                Line::Code(code) => div()
-                    .font_family(crate::theme::mono(cx))
-                    .text_color(rgb(t.foreground))
-                    .child(code),
+                Line::Code(first, second) => div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(t.well))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(t.muted))
+                            .child("Verification code · Epoch 1"),
+                    )
+                    .child(
+                        div()
+                            .font_family(crate::theme::mono(cx))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.foreground))
+                            .child(first),
+                    )
+                    .child(
+                        div()
+                            .font_family(crate::theme::mono(cx))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.foreground))
+                            .child(second),
+                    ),
                 Line::Callout(text, tone) => div()
                     .p_2()
                     .rounded_md()
@@ -443,9 +467,7 @@ impl Shell {
         let mut body = vec![
             Line::Text(direction),
             Line::Text(scope),
-            Line::Text("Verification code · Epoch 1".into()),
-            Line::Code(first.to_owned()),
-            Line::Code(second.to_owned()),
+            Line::Code(first.to_owned(), second.to_owned()),
         ];
         if s.state == State::Waiting {
             body.push(Line::Text(
@@ -472,7 +494,7 @@ impl Shell {
         Copy {
             title: "Confirm pairing on both screens",
             pill: left,
-            tone: Tone::Accent,
+            tone: Tone::Warn,
             body,
             primary: ("Confirm match".into(), Action::Confirm, true),
             secondary: ("Cancel".into(), Action::Cancel),
@@ -538,10 +560,7 @@ impl Shell {
     fn pairing_copy(&self, now: Instant) -> Option<Copy> {
         let s = &self.pairing;
         let direction = if s.role == Direction::Recording {
-            format!(
-                "{} (Approving) → {} (Recording · this machine)",
-                s.approving, s.recording
-            )
+            format!("{} (Approving) → {} (Recording)", s.approving, s.recording)
         } else {
             format!(
                 "{} (Approving · this window) → {} (Recording)",

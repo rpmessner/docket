@@ -298,3 +298,40 @@ fn compare_recording_capture_fixture_uses_the_recording_direction_copy() {
     });
     assert_eq!(text, "my_mac / this machine");
 }
+
+/// Whole-window capture for the recording side (`compare-recording-658-light`).
+/// Set `DOCKET_6WR_SHOTS` to a folder; `DOCKET_6WR_SUFFIX` picks `before` or `after`.
+#[test]
+fn capture_pairing_recording_evidence() {
+    let Some(dir) = std::env::var_os("DOCKET_6WR_SHOTS") else {
+        return;
+    };
+    let suffix = std::env::var("DOCKET_6WR_SUFFIX").unwrap_or_else(|_| "after".into());
+    let dir = std::path::Path::new(&dir);
+    std::fs::create_dir_all(dir).unwrap();
+    let mut s = Session::sized(658., 1040.);
+    s.shell.update(&mut s.app, |shell, _| {
+        if let Some(model) = shell.model.as_mut() {
+            model.theme =
+                crate::theme::Theme::default().resolve(Some(docket_platform::Appearance::Light));
+        }
+        shell.pairing.root = Some(s.dir.path().join("trust"));
+        shell.pairing.peer = Arc::new(Inbox);
+    });
+    s.hit("Pairing");
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pairing.fire(crate::pairing::Event::PeerConfirmed);
+    });
+    s.draw();
+    let png = s.shell.update(&mut s.app, |shell, _| {
+        let (reply, bytes) = shell.request(docket_wire::Request::Shot);
+        assert!(!bytes.is_empty(), "{reply:?}");
+        bytes
+    });
+    docket_platform::write_private_atomic(
+        dir,
+        &dir.join(format!("{suffix}-compare-recording-658-light.png")),
+        &png,
+    )
+    .unwrap();
+}

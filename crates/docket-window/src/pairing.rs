@@ -237,6 +237,9 @@ impl Sheet {
             return;
         };
         self.state = next.to;
+        if event == Event::PeerConfirmed {
+            self.peer_confirmed = true;
+        }
         for effect in next.effects {
             self.effect(*effect);
         }
