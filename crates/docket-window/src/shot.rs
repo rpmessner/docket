@@ -66,6 +66,7 @@ impl Shell {
             connections: std::mem::take(&mut self.connections),
             limits: self.limits,
             limit_error: self.limit_error.clone(),
+            checkins: self.checkins.snapshot(),
             scroll: self.scroll.copy(),
             update: self.update.snapshot(),
             ..Self::empty(None)
