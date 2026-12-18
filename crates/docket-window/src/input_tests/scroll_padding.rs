@@ -180,6 +180,8 @@ fn reader_and_document_scroll_clear_fixed_bottom_bars() {
         s.draw();
         let dock = s.bounds("document dock");
         let doc_body = s.bounds("reader body");
+        // The scroll container's recorded origin moves with its offset, so add the
+        // offset back to get the fixed viewport bottom.
         let doc_vp_bot = doc_body.origin.y + max_doc.y + doc_body.size.height;
         let last_doc = text_bottom(&mut s, LAST_DOC_LINE);
         save_shot(&mut s, &format!("doc-{width}"));
