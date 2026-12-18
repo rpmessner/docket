@@ -50,6 +50,9 @@ pub(super) struct Inbox {
     pub(super) answers: answered::Panel,
 }
 impl Inbox {
+    pub(crate) fn has_pending_write(&self) -> bool {
+        self.pending.is_some()
+    }
     pub(super) fn finish_receipt(&mut self, id: &str) {
         // A click in Answered may beat the waiting card's collapse timer.
         // The timer checks this map before touching the selected question.
