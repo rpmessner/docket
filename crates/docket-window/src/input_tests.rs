@@ -614,6 +614,7 @@ mod reader_park;
 mod requests;
 mod scope_card;
 mod scroll_padding;
+mod zero_waiting;
 
 const COMPLETE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
 
