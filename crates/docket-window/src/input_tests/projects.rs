@@ -518,7 +518,8 @@ fn one_needs_you_count_opens_the_breakdown() {
                 if mode == "light" {
                     model.theme = crate::theme::Theme::parse(
                         "background='#ffffff'\nforeground='#202030'\nlighter_background='#eeeeff'\nselection='#ddddee'\nlight_foreground='#454555'\naccent='#2154aa'\nyellow='#865000'\nred='#ad2350'\ngreen='#006644'\nblue='#334488'",
-                    );
+                    )
+                    .pinned();
                 }
                 shell.start_pulls(cx);
             });
