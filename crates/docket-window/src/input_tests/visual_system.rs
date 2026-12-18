@@ -319,7 +319,7 @@ fn graph_nodes_use_accent_ids_and_shaped_marks() {
 }
 
 #[test]
-fn graph_node_marks_clear_ids_and_have_no_overlapping_halo() {
+fn graph_node_marks_clear_ids_and_pulse_ring_is_concentric() {
     let (mut s, harbor, beacon) = harbor_fixture(1198., 920., Appearance::Light);
     go_action(&mut s, Action::Graph(Some("harb-1".into())));
     go_action(&mut s, Action::Pulls);
@@ -338,25 +338,60 @@ fn graph_node_marks_clear_ids_and_have_no_overlapping_halo() {
         let px = frame.get_pixel(x, y).0;
         px[0].abs_diff(sr) <= 3 && px[1].abs_diff(sg) <= 3 && px[2].abs_diff(sb) <= 3
     };
-    for id in [
-        "harb-1.1", "harb-1.2", "harb-1.3", "harb-1.4", "harb-1.5", "harb-1.6",
-    ] {
+    // With light = 0 (Closed and Blocked nodes), no pulse ring renders and nothing bleeds outside mark.
+    for id in ["harb-1.1", "harb-1.4", "harb-1.5"] {
+        assert!(
+            !s.visible(&format!("node {id} pulse")),
+            "{id}: light=0 node should not render a pulse ring"
+        );
         let mark = s.bounds(&format!("node {id} mark"));
         let id_box = s.bounds(&format!("node {id} id"));
         assert!(
             mark.right() < id_box.left(),
             "{id}: mark {mark:?} overlaps or touches id {id_box:?}"
         );
-        // The old dot halo drew at (-unit(3), -unit(3)) outside the mark box; verify that
-        // area stays clean card surface on active/approved nodes too.
         let halo_x = u32::from(mark.left()).saturating_sub(2);
         let halo_y = u32::from(mark.top()).saturating_sub(2);
         assert!(
             near_surface(halo_x, halo_y),
-            "{id}: unexpected ink at ({halo_x},{halo_y}) outside mark {mark:?}"
+            "{id}: unexpected ink at ({halo_x},{halo_y}) outside light=0 mark {mark:?}"
         );
     }
-    // Ready nodes render a clean hollow ring (surface color at the center pixel).
+    // With light > 0 (Building and approved Ready nodes), the pulse ring is concentric around
+    // mark with equal margins, clears the ticket ID, and never covers Ready's hollow center.
+    for id in ["harb-1.2", "harb-1.3", "harb-1.6"] {
+        assert!(
+            s.visible(&format!("node {id} pulse")),
+            "{id}: light>0 node should render a pulse ring"
+        );
+        let card = s.bounds(id);
+        let mark = s.bounds(&format!("node {id} mark"));
+        let pulse = s.bounds(&format!("node {id} pulse"));
+        let id_box = s.bounds(&format!("node {id} id"));
+        let left_margin = mark.left() - pulse.left();
+        let right_margin = pulse.right() - mark.right();
+        let top_margin = mark.top() - pulse.top();
+        let bottom_margin = pulse.bottom() - mark.bottom();
+        assert!(
+            left_margin >= gpui::px(2.) && top_margin >= gpui::px(2.),
+            "{id}: pulse {pulse:?} does not ring outside mark {mark:?}"
+        );
+        assert!(
+            (left_margin - right_margin).abs() <= gpui::px(0.5)
+                && (top_margin - bottom_margin).abs() <= gpui::px(0.5)
+                && (left_margin - top_margin).abs() <= gpui::px(0.5),
+            "{id}: pulse {pulse:?} is not concentric with mark {mark:?} (margins l={left_margin:?} r={right_margin:?} t={top_margin:?} b={bottom_margin:?})"
+        );
+        assert!(
+            pulse.left() >= card.left() && pulse.top() >= card.top(),
+            "{id}: pulse {pulse:?} clipped outside card {card:?}"
+        );
+        assert!(
+            pulse.right() < id_box.left(),
+            "{id}: pulse {pulse:?} touches or overlaps id {id_box:?}"
+        );
+    }
+    // Ready nodes keep a clean hollow center inside both the ring mark and the outer pulse ring.
     for id in ["harb-1.3", "harb-1.6"] {
         let mark = s.bounds(&format!("node {id} mark"));
         let cx = u32::from(mark.left()).saturating_add(u32::from(mark.size.width) / 2);
@@ -717,5 +752,14 @@ fn visual_system_captures() {
     ];
     for scene in &scenes {
         capture_scene(&out, &side, scene);
+    }
+    if side == "after" {
+        let (mut s, _, _) = harbor_fixture(1198., 920., Appearance::Light);
+        go_action(&mut s, Action::Graph(Some("harb-1".into())));
+        if s.visible("Hide decisions") {
+            s.hit("Hide decisions");
+            s.draw();
+        }
+        capture(&mut s, Some(&out), "graph-pulse-1198-light", "after", false);
     }
 }

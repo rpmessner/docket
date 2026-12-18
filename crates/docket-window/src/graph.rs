@@ -924,14 +924,33 @@ impl Camera {
         let dimensions = difference(max, min).map(pixels);
         let unit = |n| pixels(self.length(n));
         let compact = dimensions.y < px(27.);
-        let mark_px = f32::from(u16::try_from(self.length(12).clamp(10, 16)).unwrap_or(12));
-        let mark = Theme::state_mark_colored(card.state, color, mark_px)
-            .map(crate::hit!(format!("node {} mark", card.id)));
+        let pulse_pad: u16 = 3;
+        let pulse_offset = f32::from(i16::try_from(pulse_pad).unwrap_or(3).saturating_neg());
+        let mark_len = u16::try_from(self.length(12).clamp(10, 16)).unwrap_or(12);
+        let ring_len = mark_len.saturating_add(pulse_pad.saturating_mul(2));
+        let mark = Theme::state_mark_colored(card.state, color, f32::from(mark_len))
+            .relative()
+            .map(crate::hit!(format!("node {} mark", card.id)))
+            .when(card.sample.light > 0, |dot| {
+                let opacity = std::time::Duration::from_millis(card.sample.light)
+                    .div_duration_f32(std::time::Duration::from_millis(100));
+                dot.child(
+                    div()
+                        .absolute()
+                        .top(px(pulse_offset))
+                        .left(px(pulse_offset))
+                        .size(px(f32::from(ring_len)))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(color).opacity(opacity))
+                        .map(crate::hit!(format!("node {} pulse", card.id))),
+                )
+            });
         let meta = div()
             .when(badge, Styled::pr_3)
             .flex()
             .items_center()
-            .gap(unit(6))
+            .gap(unit(6).max(px(f32::from(pulse_pad.saturating_add(2)))))
             .text_color(rgb(t.muted))
             .text_size(unit(11).max(if unit(WIDTH) < px(75.) {
                 px(8.)
