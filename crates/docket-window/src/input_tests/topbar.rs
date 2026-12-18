@@ -1,5 +1,7 @@
 use super::*;
 
+mod request_evidence;
+
 fn tickets(dir: &std::path::Path) {
     let write = |id: &str, text: String| {
         fs::File::create_new(dir.join(format!("{id}.md")))
@@ -288,4 +290,244 @@ fn selected_in_place() {
         s.hit("work_mac");
         assert_eq!(s.state().machine, "Local");
     }
+}
+
+#[derive(serde::Serialize)]
+struct SeedRequest<'a> {
+    root: &'a std::path::Path,
+    prefix: &'a str,
+    tickets: usize,
+    requester: &'a str,
+    state: &'a str,
+}
+
+fn pending_request(root: &std::path::Path) -> docket_core::onboarding::Request {
+    let raw = serde_json::to_string(&SeedRequest {
+        root,
+        prefix: "atl",
+        tickets: 4,
+        requester: "atlas-web",
+        state: "Requested",
+    })
+    .unwrap();
+    serde_json::from_str(&raw).unwrap()
+}
+
+fn assert_leading_icon(
+    s: &mut Session,
+    button: gpui::Bounds<gpui::Pixels>,
+    frame: &image::RgbaImage,
+    color: u32,
+    context: &str,
+) {
+    let window_width = s
+        .shell
+        .update(&mut s.app, |shell, _| u32::from(shell.size.width));
+    let scale = |p: u32| {
+        p.saturating_mul(frame.width())
+            .checked_div(window_width)
+            .unwrap()
+    };
+    let [_, mr, mg, mb] = color.to_be_bytes();
+    let left = u32::from(button.left());
+    let cols = scale(left.saturating_add(14))..scale(left.saturating_add(28));
+    let mut rows = scale(u32::from(button.top()).saturating_add(6))
+        ..scale(u32::from(button.bottom()).saturating_sub(6));
+    assert!(
+        rows.any(|y| {
+            cols.clone()
+                .any(|x| frame.get_pixel(x, y).0[..3] == [mr, mg, mb])
+        }),
+        "expected leading + icon in {context}"
+    );
+}
+
+#[test]
+fn request_button_uses_project_side_and_secondary_style() {
+    use crate::theme::Theme;
+    use docket_platform::Appearance::{Dark, Light};
+
+    for appearance in [Dark, Light] {
+        for width in [658_u16, 1198] {
+            let mut s = sample(f32::from(width));
+            let request = pending_request(&s.dir.path().join("atlas-web"));
+            s.shell.update(&mut s.app, |shell, cx| {
+                let model = shell.model.as_mut().unwrap();
+                model.theme = Theme::default().resolve(Some(appearance)).pinned();
+                model.requests = vec![request];
+                cx.notify();
+            });
+            s.draw();
+
+            let add_machine = s.bounds("Add machine");
+            let review = s.bounds("Review atlas-web");
+            let picker = s.bounds("Project picker");
+            let projects = s.bounds("Project scroller");
+
+            assert_eq!(review.top(), add_machine.top(), "{width} {appearance:?}");
+            assert!(
+                review.left() > add_machine.right() + px(20.),
+                "expected Review atlas-web away from machine group at {width}: add={add_machine:?} review={review:?}"
+            );
+            assert!(
+                picker.right() <= px(f32::from(width)),
+                "picker overflowed at {width}: {picker:?}"
+            );
+
+            if width == 1198 {
+                let divider = s.bounds("request divider");
+                assert!(
+                    review.right() < divider.left() && divider.right() < projects.left(),
+                    "expected request -> divider -> projects at 1198: review={review:?} divider={divider:?} projects={projects:?}"
+                );
+            } else {
+                assert!(
+                    !s.visible("request divider"),
+                    "wrapped narrow bar should not render a divider"
+                );
+                assert!(
+                    review.bottom() <= projects.top(),
+                    "wrapped narrow bar should place request on row 1 above projects: review={review:?} projects={projects:?}"
+                );
+                assert!(
+                    review.right() >= px(f32::from(width)) - px(24.),
+                    "wrapped narrow bar should pin request flush right: review={review:?}"
+                );
+            }
+
+            let theme = s.window_theme();
+            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+            let frame = image::load_from_memory(&png).unwrap().into_rgba8();
+            s.assert_frame_no_ink("Review atlas-web", &frame, theme.accent);
+            s.assert_frame_ink("Review atlas-web", &frame, theme.surface);
+            s.assert_frame_ink("Review atlas-web", &frame, theme.muted);
+            assert_leading_icon(
+                &mut s,
+                review,
+                &frame,
+                theme.muted,
+                &format!("{appearance:?} at {width}"),
+            );
+
+            s.hit("Review atlas-web");
+            s.draw();
+            assert!(s.visible("Add") && s.visible("Decline") && s.visible("Not now"));
+            assert_eq!(s.state().repo.as_deref(), Some("docket"));
+            assert_eq!(s.state().machine, "Local");
+        }
+    }
+}
+
+#[test]
+fn request_button_renders_without_repos_or_divider() {
+    for width in [658_u16, 1198] {
+        let mut s = sample(f32::from(width));
+        let request = pending_request(&s.dir.path().join("atlas-web"));
+        s.shell.update(&mut s.app, |shell, cx| {
+            let model = shell.model.as_mut().unwrap();
+            model.repos.clear();
+            model.requests = vec![request];
+            cx.notify();
+        });
+        s.draw();
+
+        let add_machine = s.bounds("Add machine");
+        let review = s.bounds("Review atlas-web");
+        assert_eq!(review.top(), add_machine.top(), "{width}");
+        assert!(
+            review.left() > add_machine.right() + px(20.),
+            "expected Review atlas-web opposite machines when repos are empty at {width}"
+        );
+        assert!(
+            review.right() >= px(f32::from(width)) - px(24.),
+            "expected Review atlas-web flush right when repos are empty at {width}: {review:?}"
+        );
+        assert!(
+            !s.visible("request divider"),
+            "empty repos should not show a dead divider at {width}"
+        );
+
+        s.hit("Review atlas-web");
+        s.draw();
+        assert!(s.visible("Add") && s.visible("Decline") && s.visible("Not now"));
+    }
+}
+
+#[test]
+fn request_divider_hides_without_local_requests() {
+    let mut s = sample(1198.);
+    assert!(!s.visible("request divider"));
+
+    let request = pending_request(&s.dir.path().join("atlas-web"));
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.machines.strip_fixture(&["studio"]);
+        shell.model.as_mut().unwrap().requests = vec![request];
+        cx.notify();
+    });
+    s.draw();
+    assert!(s.visible("Review atlas-web") && s.visible("request divider"));
+
+    s.hit("studio");
+    s.draw();
+    assert_eq!(s.state().machine, "studio");
+    assert!(!s.visible("Review atlas-web"));
+    assert!(!s.visible("request divider"));
+}
+
+#[test]
+fn request_button_fits_with_many_projects_and_opens_by_keyboard() {
+    let mut s = Session::sized(1198., 826.);
+    s.ask(None);
+    let names: Vec<_> = (0..6).map(|i| format!("{i:0>40}")).collect();
+    let long_request = pending_request(
+        &s.dir
+            .path()
+            .join("very-long-repository-name-that-must-truncate-cleanly"),
+    );
+    let review_label = "Review very-long-repository-name-that-must-truncate-cleanly";
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.machines.strip_fixture(&["studio", "mini"]);
+        let model = shell.model.as_mut().unwrap();
+        let q = model.questions.remove(&s.dir.path().join("alpha")).unwrap();
+        model.repos.clear();
+        for name in &names {
+            let root = s.dir.path().join(name);
+            fs::create_dir_all(root.join("tickets")).unwrap();
+            model.add_repo(docket_core::Repository::load(&root).unwrap());
+            model.questions.insert(root, q.clone());
+        }
+        shell.repo = 5;
+        model.requests = vec![long_request];
+        cx.notify();
+    });
+    s.draw();
+
+    let review = s.bounds(review_label);
+    let divider = s.bounds("request divider");
+    let picker = s.bounds("Project picker");
+    let current = s.bounds(names.last().unwrap());
+    assert!(
+        review.size.width <= px(210.),
+        "long request button should respect max_w(210): {review:?}"
+    );
+    assert!(review.right() < divider.left());
+    assert!(divider.right() < current.left());
+    assert!(current.right() < picker.left());
+    assert!(
+        picker.right() <= px(1198.),
+        "project_room must account for request cluster: {picker:?}"
+    );
+
+    s.hit("Local machine");
+    s.draw();
+    for key in ["tab", "tab"] {
+        s.list_key(key);
+        s.draw();
+    }
+    s.list_key("enter");
+    s.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    }));
+    s.draw();
+    assert!(s.visible("Add") && s.visible("Decline") && s.visible("Not now"));
 }

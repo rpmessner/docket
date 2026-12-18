@@ -366,7 +366,8 @@ impl Overview {
                 list = list.child(line);
             }
         }
-        div().flex().flex_col().flex_1().min_h_0().child(list)
+        crate::scroll_cue::wrap(list, &self.scroll, t.background, t)
+            .map(crate::hit!("overview viewport"))
     }
     pub(crate) fn group_tiles(
         &self,

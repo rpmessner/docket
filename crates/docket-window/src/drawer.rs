@@ -328,7 +328,13 @@ impl Shell {
                     .my_3()
                     .overflow_hidden()
                     .map(crate::hit!("reader viewport"))
-                    .child(content),
+                    .when(document, |d| d.map(crate::hit!("document viewport")))
+                    .child(crate::scroll_cue::wrap(
+                        content,
+                        &self.scroll.drawer,
+                        t.chrome,
+                        t,
+                    )),
             )
             .children(
                 ticket

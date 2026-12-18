@@ -262,7 +262,8 @@ impl Shell {
     fn grouped_board(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut list = div()
             .id("all-boards")
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .track_scroll(&self.scroll.board)
             .overflow_y_scroll()
             .px_4();
@@ -332,7 +333,12 @@ impl Shell {
                     .pb_2()
                     .child(t.board_heading(mode, done, false, cx)),
             )
-            .child(list.when(empty, |d| d.child("No matching tickets.")));
+            .child(crate::scroll_cue::wrap(
+                list.when(empty, |d| d.child("No matching tickets.")),
+                &self.scroll.board,
+                t.background,
+                t,
+            ));
         self.graph.map_keys(content, cx)
     }
 }
@@ -643,7 +649,14 @@ impl Theme {
                     .map(|row| self.project(row, repo, shell, cx)),
             );
         }
-        board_view.child(headings).child(rows)
+        let body = if inline {
+            rows.into_any_element()
+        } else {
+            crate::scroll_cue::wrap(rows, &scroll.board, self.background, self)
+                .map(crate::hit!("board viewport"))
+                .into_any_element()
+        };
+        board_view.child(headings).child(body)
     }
 
     fn lanes(

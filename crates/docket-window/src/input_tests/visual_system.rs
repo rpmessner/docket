@@ -1,5 +1,5 @@
 use super::{Model, Session, Shell};
-use crate::{pulls::tests::buttons::visual_system_fixture, theme::Theme};
+use crate::{pulls::tests::visual_system_fixture, theme::Theme};
 use docket_platform::Appearance;
 use docket_wire::{Action, Reply, Request};
 use std::{

@@ -502,33 +502,39 @@ impl Shell {
             return view.child(div().py_3().child(filters.empty(total)));
         }
         view = view.child(
-            uniform_list(
-                "tickets",
-                entries.len(),
-                cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
-                    range
-                        .filter_map(|i| {
-                            Some(match entries.get(i)? {
-                                Entry::Section(root, count) => div()
-                                    .w_full()
-                                    .max_w(px(920.))
-                                    .h(px(48.))
-                                    .flex()
-                                    .flex_col()
-                                    .justify_end()
-                                    .child(Self::section(root, *count, t))
-                                    .into_any_element(),
-                                Entry::Ticket(root, row) => {
-                                    s.list_row(i, root, row, t, cx).into_any_element()
-                                }
+            crate::scroll_cue::wrap_list(
+                uniform_list(
+                    "tickets",
+                    entries.len(),
+                    cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .filter_map(|i| {
+                                Some(match entries.get(i)? {
+                                    Entry::Section(root, count) => div()
+                                        .w_full()
+                                        .max_w(px(920.))
+                                        .h(px(48.))
+                                        .flex()
+                                        .flex_col()
+                                        .justify_end()
+                                        .child(Self::section(root, *count, t))
+                                        .into_any_element(),
+                                    Entry::Ticket(root, row) => {
+                                        s.list_row(i, root, row, t, cx).into_any_element()
+                                    }
+                                })
                             })
-                        })
-                        .collect()
-                }),
+                            .collect()
+                    }),
+                )
+                .track_scroll(&self.list_scroll)
+                .flex_1()
+                .min_h_0(),
+                &self.list_scroll,
+                t.background,
+                t,
             )
-            .track_scroll(&self.list_scroll)
-            .flex_1()
-            .min_h_0(),
+            .map(crate::hit!("list viewport")),
         );
         view
     }

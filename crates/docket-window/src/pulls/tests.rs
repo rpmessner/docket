@@ -838,3 +838,126 @@ fn gh_failures_are_bounded_and_redacted() {
     stub(root, "exec /bin/sleep 10");
     assert_eq!(run(Duration::from_millis(100)), Some("GitHub timed out"));
 }
+
+struct VisualPullSpec<'a> {
+    repo: &'a str,
+    number: u64,
+    title: &'a str,
+    branch: &'a str,
+    ticket: &'a str,
+    mergeable: &'a str,
+    screenshots: usize,
+    sent_back: bool,
+}
+
+fn visual_system_pull(spec: &VisualPullSpec<'_>) -> super::Pull {
+    use super::design::Evidence;
+    use docket_core::{
+        design_review::{Capture, Change},
+        pull::sent_back::Delivery,
+    };
+    use std::sync::Arc;
+
+    let data = SAMPLE
+        .replace("\"number\":7", &format!("\"number\":{}", spec.number))
+        .replace("Rebuild index", spec.title)
+        .replace("feat/test-1.1-index", spec.branch)
+        .replace(
+            "https://github.com/demo/alpha/pull/7",
+            &format!("https://github.com/demo/{}/pull/{}", spec.repo, spec.number),
+        )
+        .replace("MERGEABLE", spec.mergeable);
+    let mut p = parse(data.as_bytes()).unwrap().pop().unwrap();
+    p.screenshots = spec.screenshots;
+    if spec.screenshots > 0 {
+        let r = Arc::make_mut(&mut p.review);
+        r.tickets.push(spec.ticket.into());
+        r.changes.push(Change {
+            key: "delta".into(),
+            description: Some("Sync status strip".into()),
+        });
+        for i in 0..(spec.screenshots / 2) {
+            for side in ["Before", "After"] {
+                r.images.push(Capture {
+                    key: format!("change-{i}"),
+                    side,
+                    url: format!("https://example.org/{side}-{i}.png"),
+                });
+            }
+        }
+        p.evidence = Evidence::Checked;
+    }
+    if spec.sent_back {
+        let mut record = p.request_fix();
+        record.delivery = Delivery::Sent("t2j6".into());
+        p.sent_back = Some(record);
+    }
+    p
+}
+
+pub(crate) fn visual_system_fixture(
+    feed: &mut super::Feed,
+    harbor: &Path,
+    beacon: &Path,
+    now: super::Instant,
+) {
+    use super::{Receipt, Trigger, approval::Saved};
+
+    let mut h_cache = super::Cache::new(now);
+    h_cache.remote = docket_core::forge::Remote::parse("git@github.com:demo/harbor.git");
+    assert!(h_cache.request(Trigger::Startup, now));
+    let p42 = visual_system_pull(&VisualPullSpec {
+        repo: "harbor",
+        number: 42,
+        title: "Stream delta snapshots over TLS",
+        branch: "feat/harb-1.2-delta",
+        ticket: "harb-1.2",
+        mergeable: "MERGEABLE",
+        screenshots: 4,
+        sent_back: false,
+    });
+    let p41 = visual_system_pull(&VisualPullSpec {
+        repo: "harbor",
+        number: 41,
+        title: "Verify resume tokens after sleep",
+        branch: "feat/harb-1.3-resume",
+        ticket: "harb-1.3",
+        mergeable: "MERGEABLE",
+        screenshots: 0,
+        sent_back: false,
+    });
+    let p40 = visual_system_pull(&VisualPullSpec {
+        repo: "harbor",
+        number: 40,
+        title: "Compact stale mirror segments",
+        branch: "fix/harb-1.4-compact",
+        ticket: "harb-1.4",
+        mergeable: "CONFLICTING",
+        screenshots: 0,
+        sent_back: true,
+    });
+    let p41_url = p41.url.clone();
+    let p41_head = p41.head_ref_oid.clone();
+    assert!(!h_cache.finish(Ok(vec![p42, p41, p40]), now));
+    h_cache
+        .approvals
+        .insert(p41_url.clone(), Saved::Receipt(p41_head));
+    feed.receipts.insert(p41_url, Receipt::Sent("t2j6".into()));
+    feed.listings.insert(harbor.to_owned(), h_cache);
+
+    let mut b_cache = super::Cache::new(now);
+    b_cache.remote = docket_core::forge::Remote::parse("git@github.com:demo/beacon.git");
+    assert!(b_cache.request(Trigger::Startup, now));
+    let p18 = visual_system_pull(&VisualPullSpec {
+        repo: "beacon",
+        number: 18,
+        title: "Group quiet-hour notifications",
+        branch: "feat/beac-1.1-digest",
+        ticket: "beac-1.1",
+        mergeable: "MERGEABLE",
+        screenshots: 0,
+        sent_back: false,
+    });
+    assert!(!b_cache.finish(Ok(vec![p18]), now));
+    feed.listings.insert(beacon.to_owned(), b_cache);
+}

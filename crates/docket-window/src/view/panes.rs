@@ -293,7 +293,7 @@ impl Shell {
         let body = stack().flex_1().min_h_0();
         if self.desk.decision == State::Pulls {
             return Some(
-                body.child(
+                body.child(crate::scroll_cue::wrap(
                     div()
                         .id("combined-pulls")
                         .on_key_down(crate::kit::tab_key)
@@ -302,19 +302,22 @@ impl Shell {
                         .flex_1()
                         .overflow_y_scroll()
                         .child(self.combined_pulls(t, cx)),
-                ),
+                    &self.scroll.pulls,
+                    t.background,
+                    t,
+                )),
             );
         }
         if self.desk.decision == State::Questions {
             return Some(
                 body.child(
-                    div()
-                        .id("combined-questions")
-                        .track_scroll(&self.scroll.questions)
-                        .min_h_0()
-                        .flex_1()
-                        .overflow_y_scroll()
-                        .child(self.question_cards(t, cx)),
+                    Self::scroll_pane(
+                        "combined-questions",
+                        &self.scroll.questions,
+                        self.question_cards(t, cx),
+                        t,
+                    )
+                    .map(crate::hit!("questions viewport")),
                 ),
             );
         }
@@ -337,6 +340,25 @@ impl Shell {
                     }
                 }),
             ))
+    }
+    fn scroll_pane(
+        id: &'static str,
+        handle: &gpui::ScrollHandle,
+        body: impl IntoElement,
+        t: Theme,
+    ) -> Div {
+        crate::scroll_cue::wrap(
+            div()
+                .id(id)
+                .track_scroll(handle)
+                .min_h_0()
+                .flex_1()
+                .overflow_y_scroll()
+                .child(body),
+            handle,
+            t.background,
+            t,
+        )
     }
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
         if self.desk.mail.active {
@@ -364,26 +386,23 @@ impl Shell {
             return self.go_panel(repo, t, cx);
         }
         if self.desk.decision == State::PullReading {
-            return body.p_3().child(self.pull_toolbar(t, cx)).child(
-                div()
-                    .id("pull-card")
-                    .track_scroll(&self.scroll.pull_card)
-                    .min_h_0()
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .child(self.pull_description(repo, t, cx)),
-            );
+            return body
+                .p_3()
+                .child(self.pull_toolbar(t, cx))
+                .child(Self::scroll_pane(
+                    "pull-card",
+                    &self.scroll.pull_card,
+                    self.pull_description(repo, t, cx),
+                    t,
+                ));
         }
         if self.desk.decision == State::Pulls {
-            return body.child(
-                div()
-                    .id("pull-list")
-                    .track_scroll(&self.scroll.pulls)
-                    .min_h_0()
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .child(self.pull_cards(repo, t, cx)),
-            );
+            return body.child(Self::scroll_pane(
+                "pull-list",
+                &self.scroll.pulls,
+                self.pull_cards(repo, t, cx),
+                t,
+            ));
         }
         if self.desk.decision == State::Evidence {
             return body
@@ -398,7 +417,7 @@ impl Shell {
                             })),
                     ),
                 )
-                .child(
+                .child(crate::scroll_cue::wrap(
                     div()
                         .id("preview")
                         .track_scroll(&self.scroll.preview)
@@ -406,33 +425,33 @@ impl Shell {
                         .min_h_0()
                         .overflow_y_scroll()
                         .children(self.preview_view(t, cx)),
-                );
+                    &self.scroll.preview,
+                    t.background,
+                    t,
+                ));
         }
         if self.desk.decision == State::Steps {
             if self.desk.layout.narrow() && self.desk.step_preview.is_open() {
                 return body.child(self.step_document(t, cx));
             }
-            return body.child(
-                div()
-                    .id("steps")
-                    .track_scroll(&self.steps.scroll)
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(self.step_list(t, cx)),
-            );
+            return body.child(Self::scroll_pane(
+                "steps",
+                &self.steps.scroll,
+                self.step_list(t, cx),
+                t,
+            ));
         }
         if self.desk.answers != crate::answered::State::Waiting {
             return self.answered_view(t, cx);
         }
         body.child(
-            div()
-                .id("questions")
-                .track_scroll(&self.scroll.questions)
-                .min_h_0()
-                .flex_1()
-                .overflow_y_scroll()
-                .child(self.question_cards(t, cx)),
+            Self::scroll_pane(
+                "questions",
+                &self.scroll.questions,
+                self.question_cards(t, cx),
+                t,
+            )
+            .map(crate::hit!("questions viewport")),
         )
     }
     fn outage(&self, t: Theme) -> Option<Div> {
