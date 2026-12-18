@@ -549,15 +549,14 @@ pub fn run_on(initial: Option<String>) -> io::Result<()> {
         docket_platform::prepare_notifications(cx);
         let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
+        Shell::bind_shortcuts(cx);
         let options = docket_platform::window_options(WindowBounds::Windowed(bounds));
         let opening = cx.open_window(options, move |window, cx| {
-            let shell = cx.new(|cx| {
+            cx.new(|cx| {
                 let mut shell = Shell::new(path, window, cx);
                 shell.start_machines(initial, cx);
                 shell
-            });
-            Shell::bind_shortcuts(shell.downgrade(), cx);
-            shell
+            })
         });
         cx.spawn(async move |cx| {
             if let Err(e) = opening.await {

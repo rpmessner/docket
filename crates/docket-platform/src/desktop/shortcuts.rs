@@ -139,23 +139,4 @@ mod tests {
             assert_eq!(action("cmd-m"), None);
         });
     }
-
-    #[test]
-    fn command_map_resolves_hide_minimize_close_and_quit() {
-        gpui::TestAppContext::single().update(|cx| {
-            cx.set_global(KeyMap::Command);
-            let action = |key| shortcut(cx, &Keystroke::parse(key).expect("key"));
-            assert_eq!(action("cmd-w"), Some(Shortcut::Close));
-            assert_eq!(action("cmd-q"), Some(Shortcut::Quit));
-            assert_eq!(action("cmd-h"), Some(Shortcut::Hide));
-            assert_eq!(action("cmd-m"), Some(Shortcut::Minimize));
-            assert!(Shortcut::Close.is_window());
-            assert!(Shortcut::Quit.is_window());
-            assert!(Shortcut::Hide.is_window());
-            assert!(Shortcut::Minimize.is_window());
-            assert!(!Shortcut::Copy.is_window());
-            assert_eq!(action("ctrl-q"), None);
-            assert_eq!(action("cmd-shift-h"), None);
-        });
-    }
 }

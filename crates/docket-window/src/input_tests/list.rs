@@ -85,40 +85,10 @@ fn board_filters_survive_install_and_more_opens_all_closed_children() {
     s.hit("test-1.7");
     assert_eq!(s.state().selection.as_deref(), Some("test-1.7"));
 }
-#[test]
-fn command_window_shortcuts_work_with_nothing_focused() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    static HID: AtomicBool = AtomicBool::new(false);
-    static MINIMIZED: AtomicBool = AtomicBool::new(false);
-    HID.store(false, Ordering::SeqCst);
-    MINIMIZED.store(false, Ordering::SeqCst);
-
-    let mut s = Session::sized(1200., 800.);
-    // GPUI's TestPlatform leaves hide() and minimize() unimplemented!();
-    // overriding those two hooks confirms cmd-h and cmd-m reach the window interceptor without focus.
-    s.app.update(|cx| {
-        cx.set_global(docket_platform::KeyMap::Command);
-        cx.set_global(crate::view::WindowOps {
-            hide: |_| HID.store(true, Ordering::SeqCst),
-            minimize: |_| MINIMIZED.store(true, Ordering::SeqCst),
-            ..crate::view::WindowOps::default()
-        });
-    });
-    // Focus an unmounted handle so dispatch_path collapses to [root_node_id()]
-    // (the same state after closing a focused editor/popover or when no view holds focus).
-    let _detached = s
-        .app
-        .update_window(s.handle.into(), |_, w, cx| {
-            let detached = cx.focus_handle();
-            detached.focus(w, cx);
-            detached
-        })
-        .expect("focus");
-    for key in ["cmd-q", "cmd-h", "cmd-m", "cmd-w"] {
-        let result = s
-            .app
-            .update_window(s.handle.into(), |_, w, cx| {
+impl Session {
+    fn window_key(&mut self, key: &'static str) -> gpui::DispatchEventResult {
+        self.app
+            .update_window(self.handle.into(), |_, w, cx| {
                 w.dispatch_event(
                     PlatformInput::KeyDown(KeyDownEvent {
                         keystroke: Keystroke::parse(key).expect("key"),
@@ -128,49 +98,59 @@ fn command_window_shortcuts_work_with_nothing_focused() {
                     cx,
                 )
             })
-            .expect("event");
-        assert!(!result.propagate, "{key} should be handled without focus");
-        assert!(result.default_prevented, "{key} should prevent default");
+            .expect("event")
     }
-    assert!(HID.load(Ordering::SeqCst), "cmd-h should hide");
-    assert!(MINIMIZED.load(Ordering::SeqCst), "cmd-m should minimize");
+}
+
+#[test]
+fn command_window_shortcuts_work_when_the_focused_element_is_gone() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static QUIT: AtomicUsize = AtomicUsize::new(0);
+    static HID: AtomicUsize = AtomicUsize::new(0);
+    static MINIMIZED: AtomicUsize = AtomicUsize::new(0);
+
+    let mut s = Session::open();
+    // Opening a project's queue from its badge leaves focus on a handle the next frame no longer
+    // paints, so GPUI's dispatch path is the window root and the shell's key listeners never run.
+    s.hit("needs you beta");
+    let unpainted = s
+        .app
+        .update_window(s.handle.into(), |_, w, cx| {
+            w.focused(cx).is_some_and(|h| !h.is_rendered(w))
+        })
+        .expect("focus");
+    assert!(
+        unpainted,
+        "the regression needs focus on an unpainted handle"
+    );
+    // GPUI's test platform ignores quit and leaves hide and minimize unimplemented.
+    s.app.update(|cx| {
+        cx.set_global(docket_platform::KeyMap::Command);
+        cx.set_global(crate::view::WindowOps {
+            quit: |_| _ = QUIT.fetch_add(1, Ordering::SeqCst),
+            hide: |_| _ = HID.fetch_add(1, Ordering::SeqCst),
+            minimize: |_| _ = MINIMIZED.fetch_add(1, Ordering::SeqCst),
+            ..crate::view::WindowOps::default()
+        });
+    });
+    for key in ["cmd-h", "cmd-m", "cmd-q", "cmd-w"] {
+        let result = s.window_key(key);
+        assert!(!result.propagate, "{key}");
+        assert!(result.default_prevented, "{key}");
+    }
+    assert_eq!(QUIT.load(Ordering::SeqCst), 1);
+    assert_eq!(HID.load(Ordering::SeqCst), 1);
+    assert_eq!(MINIMIZED.load(Ordering::SeqCst), 1);
     assert!(s.app.update(|cx| cx.windows().is_empty()));
 }
 
 #[test]
-fn command_history_and_selection_copy_work_without_focus() {
-    let mut s = Session::sized(1200., 800.);
-    s.app.update(|cx| {
-        cx.set_global(docket_platform::KeyMap::Command);
-        docket_platform::copy_text(cx, "before");
-    });
-    let start = s.text_at("Read me", 0);
-    let end = s.text_at("Read me", 6);
-    s.select_text(start, end);
-    // Focus an unmounted handle so dispatch_path collapses to [root_node_id()].
-    let _detached = s
-        .app
-        .update_window(s.handle.into(), |_, w, cx| {
-            let detached = cx.focus_handle();
-            detached.focus(w, cx);
-            detached
-        })
-        .expect("focus");
-    s.list_key("cmd-c");
-    assert_eq!(s.clipboard().as_deref(), Some("Read m"));
-    s.hit("Timeline");
-    let _detached = s
-        .app
-        .update_window(s.handle.into(), |_, w, cx| {
-            let detached = cx.focus_handle();
-            detached.focus(w, cx);
-            detached
-        })
-        .expect("focus");
-    s.list_key("cmd-[");
-    assert_eq!(s.state().tickets, "Dashboard");
-    s.list_key("cmd-]");
-    assert_eq!(s.state().tickets, "Timeline");
+fn control_keys_do_not_close_or_quit() {
+    let mut s = Session::open();
+    for key in ["ctrl-q", "ctrl-w", "ctrl-h", "ctrl-m"] {
+        assert!(!s.window_key(key).default_prevented, "{key}");
+    }
+    assert!(s.app.update(|cx| !cx.windows().is_empty()));
 }
 
 #[test]

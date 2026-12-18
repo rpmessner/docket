@@ -698,64 +698,28 @@ impl Shell {
         )
         .absolute()
     }
-    pub(crate) fn bind_shortcuts(shell: gpui::WeakEntity<Self>, cx: &mut gpui::App) {
+    /// Window shortcuts (Close, Quit, Hide, Minimize) act before key dispatch, so they work
+    /// whatever holds focus. GPUI dispatches a key only along the focused element's path; when
+    /// the focused handle was not painted in the last frame that path is the window root alone,
+    /// and no listener on the shell, `window_key` included, sees the key.
+    pub(crate) fn bind_shortcuts(cx: &mut gpui::App) {
         cx.intercept_keystrokes(|e, w, cx| {
-            let Some(shortcut) = docket_platform::shortcut(cx, &e.keystroke) else {
-                return;
-            };
             let ops = WindowOps::current(cx);
-            match shortcut {
-                docket_platform::Shortcut::Close => (ops.close)(w),
-                docket_platform::Shortcut::Quit => (ops.quit)(cx),
-                docket_platform::Shortcut::Hide => (ops.hide)(cx),
-                docket_platform::Shortcut::Minimize => (ops.minimize)(w),
-                docket_platform::Shortcut::SelectAll
-                | docket_platform::Shortcut::Copy
-                | docket_platform::Shortcut::Cut
-                | docket_platform::Shortcut::Paste
-                | docket_platform::Shortcut::History(_) => return,
+            match docket_platform::shortcut(cx, &e.keystroke) {
+                Some(docket_platform::Shortcut::Close) => (ops.close)(w),
+                Some(docket_platform::Shortcut::Quit) => (ops.quit)(cx),
+                Some(docket_platform::Shortcut::Hide) => (ops.hide)(cx),
+                Some(docket_platform::Shortcut::Minimize) => (ops.minimize)(w),
+                _ => return,
             }
             cx.stop_propagation();
             w.prevent_default();
         })
         .detach();
-        cx.observe_keystrokes(move |e, w, cx| {
-            if docket_platform::KeyMap::current(cx) != docket_platform::KeyMap::Command {
-                return;
-            }
-            let handled = shell
-                .update(cx, |s, cx| {
-                    let shortcut = if s.machines.selected.is_some() {
-                        docket_platform::remote_shortcut(cx, &e.keystroke)
-                    } else {
-                        docket_platform::shortcut(cx, &e.keystroke)
-                    };
-                    match shortcut {
-                        Some(docket_platform::Shortcut::Copy) => s.copy_selection_action(cx),
-                        Some(docket_platform::Shortcut::History(direction)) => {
-                            s.history_action(direction, cx)
-                        }
-                        Some(
-                            docket_platform::Shortcut::SelectAll
-                            | docket_platform::Shortcut::Cut
-                            | docket_platform::Shortcut::Paste
-                            | docket_platform::Shortcut::Close
-                            | docket_platform::Shortcut::Quit
-                            | docket_platform::Shortcut::Hide
-                            | docket_platform::Shortcut::Minimize,
-                        )
-                        | None => false,
-                    }
-                })
-                .unwrap_or(false);
-            if handled {
-                cx.stop_propagation();
-                w.prevent_default();
-            }
-        })
-        .detach();
     }
 
+    /// GPUI still hands an intercepted key to the first listener on the focus path; keep it
+    /// from reaching the shell's own key handlers.
     pub(crate) fn window_key(e: &gpui::KeyDownEvent, w: &mut Window, cx: &mut gpui::App) {
         if docket_platform::shortcut(cx, &e.keystroke)
             .is_some_and(docket_platform::Shortcut::is_window)
