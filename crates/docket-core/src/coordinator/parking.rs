@@ -199,6 +199,27 @@ mod tests {
     }
 
     #[test]
+    fn change_refuses_a_config_lock_held_past_the_bound() {
+        use super::{Event, change};
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, _worktree, config_path) = fixture(dir.path());
+        // A competing writer that outlasts the bound: the lock is held for the whole call.
+        let holder = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.path().join("config.lock"))
+            .unwrap();
+        holder.lock().unwrap();
+        let error = change(&config_path, &repo, Event::Park).unwrap_err();
+        assert!(format!("{error:?}").contains("WouldBlock"), "{error:?}");
+        drop(holder);
+        assert!(change(&config_path, &repo, Event::Park).is_ok());
+    }
+
+    #[test]
     fn change_reports_unparked_only_on_parked_to_active() {
         use super::{Event, change};
 
