@@ -283,6 +283,7 @@ pub enum Wake {
     NewTickets(Vec<String>),
     Merged(String, u64),
     Closed(String, u64),
+    Unparked(String),
     Advisory {
         pull: String,
         head: String,
@@ -327,6 +328,13 @@ pub(crate) fn pull_outcome(
         &line,
         &line,
     )
+}
+
+fn valid_repo(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
 }
 
 impl Wake {
@@ -392,11 +400,7 @@ impl Wake {
                 )
             }
             Self::Merged(repo, number) | Self::Closed(repo, number)
-                if *number > 0
-                    && !matches!(repo.as_str(), "" | "." | "..")
-                    && repo
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_')) =>
+                if *number > 0 && valid_repo(repo) =>
             {
                 let verb = if matches!(self, Self::Merged(..)) {
                     "is merged."
@@ -405,6 +409,9 @@ impl Wake {
                 };
                 format!("[docket] {repo} #{number} {verb}")
             }
+            Self::Unparked(project) if valid_repo(project) => {
+                format!("[docket] unparked: {project}")
+            }
             Self::Triage(..)
             | Self::RemovedGo(_)
             | Self::Proposal(_)
@@ -412,7 +419,8 @@ impl Wake {
             | Self::NewTickets(_)
             | Self::Merged(..)
             | Self::Advisory { .. }
-            | Self::Closed(..) => {
+            | Self::Closed(..)
+            | Self::Unparked(_) => {
                 return Err(DeliveryError::Invalid("invalid wake identifier".into()));
             }
         };
@@ -491,6 +499,11 @@ mod tests {
         for notice in [
             Wake::Ready(vec!["test-1\nnext".into()]),
             Wake::Closed("alpha; next".into(), 1),
+            Wake::Unparked(String::new()),
+            Wake::Unparked(".".into()),
+            Wake::Unparked("..".into()),
+            Wake::Unparked("alpha; next".into()),
+            Wake::Unparked("alpha\nnext".into()),
             Wake::Advisory {
                 pull: "https://github.com/demo/alpha/pull/7".into(),
                 head: "a".repeat(40),
@@ -504,6 +517,10 @@ mod tests {
         }
         assert_eq!(
             Wake::Ready(vec!["test-1".into(); 600]).send(String::new()),
+            Err("wake exceeds 4096 bytes".into())
+        );
+        assert_eq!(
+            Wake::Unparked("a".repeat(4100)).send(String::new()),
             Err("wake exceeds 4096 bytes".into())
         );
     }

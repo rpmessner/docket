@@ -54,6 +54,10 @@ pub fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
                 | Verdict::Malformed
                 | Verdict::UnsupportedVersion
                 | Verdict::WrongPull
+                | Verdict::ChecksMissing
+                | Verdict::ChecksPending
+                | Verdict::ChecksFailed
+                | Verdict::BaseBehind
                 | Verdict::NotOwner
                 | Verdict::NotWindow
                 | Verdict::Ambiguous

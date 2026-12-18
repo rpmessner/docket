@@ -3280,6 +3280,7 @@ fn unlisted_repo_has_no_wake_target() {
             Wake::Merged("alpha".into(), 7),
             Wake::Closed("alpha".into(), 7),
             Wake::Triage("test-1".into(), None),
+            Wake::Unparked("alpha".into()),
         ] {
             crate::Shell::wake(&root, model.coordinator(&root), wake, cx);
         }
@@ -4987,4 +4988,89 @@ fn queue() {
         failures.first().expect("no address"),
         "no reachable coordinator"
     );
+}
+
+#[test]
+fn window_unpark_sends_notice_once_and_skips_already_active() {
+    if !isolated("window_unpark_sends_notice_once_and_skips_already_active") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha").canonicalize().expect("alpha");
+    let beta = s.dir.path().join("beta").canonicalize().expect("beta");
+    let path = s.dir.path().join("config.toml");
+    writeln!(
+        fs::File::create_new(&path).expect("config"),
+        "repos=[{root:?},{beta:?}]"
+    )
+    .expect("write");
+    coordinator_at(&root);
+    install(&mut s, Model::read(&path));
+    s.app.run_until_parked();
+    assert_eq!(messages(), "");
+
+    s.hit("Project picker");
+    s.draw();
+    s.hit("Park alpha");
+    s.draw();
+    s.app.run_until_parked();
+    assert_eq!(messages(), "");
+    assert!(s.visible("Bring back alpha"));
+
+    s.hit("Bring back alpha");
+    s.draw();
+    s.app.run_until_parked();
+    let expected = "send --json t42 [docket] unparked: alpha\n";
+    assert_eq!(messages(), expected);
+
+    // Park again, then unpark on disk before clicking the stale Bring back button.
+    s.hit("Park alpha");
+    s.draw();
+    s.app.run_until_parked();
+    assert!(s.visible("Bring back alpha"));
+    let external = docket_core::coordinator::parking::change(
+        &path,
+        &root,
+        docket_core::coordinator::parking::Event::BringBack,
+    )
+    .expect("external unpark");
+    assert!(external.unparked);
+
+    s.hit("Bring back alpha");
+    s.draw();
+    s.app.run_until_parked();
+    assert!(!s.visible("Parked"));
+    assert_eq!(messages(), expected);
+}
+
+#[test]
+fn window_unpark_succeeds_and_sends_nothing_when_herdr_unavailable() {
+    if !isolated("window_unpark_succeeds_and_sends_nothing_when_herdr_unavailable") {
+        return;
+    }
+    let mut s = Session::open();
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha").canonicalize().expect("alpha");
+    let beta = s.dir.path().join("beta").canonicalize().expect("beta");
+    let path = s.dir.path().join("config.toml");
+    writeln!(
+        fs::File::create_new(&path).expect("config"),
+        "repos=[{root:?},{beta:?}]\nparked=[{root:?}]"
+    )
+    .expect("write");
+    fs::File::create_new(env::temp_dir().join("offline")).expect("offline");
+    install(&mut s, Model::read(&path));
+    s.app.run_until_parked();
+
+    s.hit("Project picker");
+    s.draw();
+    assert!(s.visible("Bring back alpha"));
+    s.hit("Bring back alpha");
+    s.draw();
+    s.app.run_until_parked();
+    assert!(!s.visible("Parked"));
+    let saved = fs::read_to_string(&path).expect("saved config");
+    assert!(saved.contains("parked = []"), "{saved}");
+    assert_eq!(messages(), "");
 }
