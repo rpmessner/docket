@@ -514,7 +514,7 @@ impl Repository {
                 {
                     return Err(io::Error::other("Close open children first."));
                 }
-                match crate::herdr::live_tickets() {
+                match crate::herdr::live_tickets_for(self) {
                     Ok(ids) if crate::graph::building(&ticket, Some(&ids)) => {
                         return Err(io::Error::other("Build active. Wait for it to finish."));
                     }

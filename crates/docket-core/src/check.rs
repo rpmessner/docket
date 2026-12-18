@@ -381,9 +381,7 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
     if claims && let Some(repo) = &repo {
         let claimed = repo.list(Some("in_progress"), None);
         let snapshot = crate::herdr::snapshot();
-        let ids = snapshot
-            .as_ref()
-            .map(|s| crate::herdr::building_ids(&s.builds));
+        let ids = snapshot.as_ref().map(|s| s.building_ids_for(repo));
         let marks = match &ids {
             Ok(live) => repo.ready_go_with_live(None, None, Some(live)).len(),
             Err(_) => repo.ready_go(None, None).len(),
