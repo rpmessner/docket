@@ -239,9 +239,11 @@ impl DesignOptions {
                 }
             }
         }
-        // Match the pull viewer's COUNT without depending on the window.
-        if !(1..=16).contains(&seen.len()) {
-            return Err(Error::other("design requires 1 to 16 images"));
+        if !(1..=crate::evidence::PICTURE_LIMIT).contains(&seen.len()) {
+            return Err(Error::other(format!(
+                "design requires 1 to {} images",
+                crate::evidence::PICTURE_LIMIT
+            )));
         }
         Ok(seen.len())
     }

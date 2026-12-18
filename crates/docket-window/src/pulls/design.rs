@@ -208,7 +208,13 @@ fn validate(
         let result = if urls.contains(&capture.url) {
             load(&capture.url, review.source, Some(root), dir, path)
         } else {
-            Err(images::Failure::Replace("Outside viewer", "Outside the picture viewer. The coordinator must move it into the first 16 pictures.".into()))
+            Err(images::Failure::Replace(
+                "Outside viewer",
+                format!(
+                    "Outside the picture viewer. The coordinator must move it into the first {} pictures.",
+                    images::COUNT
+                ),
+            ))
         };
         let picture = Picture::check(capture, result);
         if picture.state != State::Passed {
