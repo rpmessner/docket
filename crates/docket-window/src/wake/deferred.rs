@@ -102,7 +102,8 @@ fn subjects(notice: &Wake, ticket: Option<&str>) -> Vec<Subject> {
             ticket.map(str::to_owned),
         ),
         // Ready has its own receipts. A merger replacement is never owed a copy.
-        Wake::Ready(_) | Wake::Merged(..) => return Vec::new(),
+        // Unparked is best-effort only.
+        Wake::Ready(_) | Wake::Merged(..) | Wake::Unparked(_) => return Vec::new(),
     }]
 }
 

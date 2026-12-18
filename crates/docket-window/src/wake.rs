@@ -192,6 +192,7 @@ fn subjects(notice: &Wake) -> String {
         Wake::Proposal(problem) => problem.id.clone(),
         Wake::Ready(ids) | Wake::NewTickets(ids) => ids.join(" "),
         Wake::Merged(_, n) | Wake::Closed(_, n) => format!("#{n}"),
+        Wake::Unparked(project) => project.clone(),
     }
 }
 
@@ -666,6 +667,9 @@ impl Shell {
             Wake::Closed(..) | Wake::Advisory { .. } | Wake::SentBack(_) => routes.ticket(ticket),
             Wake::Triage(id, _) | Wake::RemovedGo(id) => routes.ticket(Some(id)),
             Wake::Proposal(problem) => routes.ticket(Some(&problem.id)),
+            Wake::Unparked(_) => {
+                return routes.repo.address().map(|_| notice.attempt(&routes.repo));
+            }
         };
         deferred::attempt(checkout, notice, address, live, ticket)
     }

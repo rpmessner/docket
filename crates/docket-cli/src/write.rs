@@ -73,11 +73,15 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
             );
         }
         let park = args.cmd.path == "park";
-        parking::change(
+        let change = parking::change(
             &docket_platform::window_config()?,
             root,
             if park { Event::Park } else { Event::BringBack },
         )?;
+        if change.unparked {
+            let route = change.config.resolve(root, &docket_core::herdr::snapshot());
+            drop(docket_core::question::delivery::Wake::Unparked(change.project()).attempt(&route));
+        }
         return if args.json {
             output::json(&park)
         } else if park {

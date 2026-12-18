@@ -156,5 +156,32 @@ esac
         docket_core::question::delivery::Wake::Ready(vec!["test-1.1".into()])
             .send("t12".into())
             .unwrap();
+
+        scenario(root, "slow 0", 0);
+        docket_core::question::delivery::Wake::Unparked("alpha".into())
+            .attempt(&docket_core::coordinator::Route::Label {
+                address: "t12".into(),
+            })
+            .unwrap();
+        let log = fs::read_to_string(&calls).unwrap();
+        assert!(
+            log.contains("send --json --if working t12 [docket] unparked: alpha\n"),
+            "{log}"
+        );
+
+        scenario(root, "slow 0", 0);
+        docket_core::question::delivery::Wake::Unparked("alpha".into())
+            .attempt(&docket_core::coordinator::Route::Covered {
+                global_address: "t12".into(),
+                warning: None,
+            })
+            .unwrap();
+        let log = fs::read_to_string(&calls).unwrap();
+        assert!(
+            log.contains(
+                "send --json --if working t12 [docket] unparked: alpha This repo has no coordinator.\n"
+            ),
+            "{log}"
+        );
     }
 }
