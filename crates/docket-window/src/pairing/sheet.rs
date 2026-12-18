@@ -13,19 +13,19 @@ impl Shell {
         if !self.machines.signed_gate_enabled() {
             return;
         }
-        self.pairing.recording = recording.to_owned();
+        recording.clone_into(&mut self.pairing.recording);
         self.pairing.projects = projects;
         self.pairing.error = None;
-        let _ = self.pairing.fire(Event::Open);
+        self.pairing.fire(Event::Open);
     }
 
     /// Escape and Cancel. Ceremony states discard provisional state; a pairing stays.
     pub(crate) fn pairing_cancel(&mut self) {
-        let _ = self.pairing.fire(Event::Cancel);
+        self.pairing.fire(Event::Cancel);
     }
 
     pub(crate) fn pairing_begin(&mut self) {
-        let _ = self.pairing.fire(Event::Begin);
+        self.pairing.fire(Event::Begin);
     }
 
     pub(crate) fn pairing_confirm(&mut self) {
@@ -34,11 +34,11 @@ impl Shell {
         } else {
             Event::Confirm
         };
-        let _ = self.pairing.fire(event);
+        self.pairing.fire(event);
     }
 
     pub(crate) fn pairing_unpair(&mut self) {
-        let _ = self.pairing.fire(Event::ClickUnpair);
+        self.pairing.fire(Event::ClickUnpair);
     }
 
     /// Ask the peer to revoke; an acknowledged revocation closes, otherwise it stays pending.
@@ -49,11 +49,11 @@ impl Shell {
         } else {
             Event::ConfirmUnpairOffline
         };
-        let _ = self.pairing.fire(event);
+        self.pairing.fire(event);
     }
 
     pub(crate) fn pairing_retry(&mut self) {
-        let _ = self.pairing.fire(Event::Retry);
+        self.pairing.fire(Event::Retry);
     }
 
     /// Render the sheet, or nothing when closed. The scrim occludes the window, so
@@ -66,90 +66,8 @@ impl Shell {
         if !self.pairing.open() {
             return None;
         }
+        let (title, pill, mut body, primary, secondary) = self.pairing_copy()?;
         let s = &self.pairing;
-        let direction = format!(
-            "{} (Approving · this window) → {} (Recording)",
-            s.approving, s.recording
-        );
-        let scope = format!(
-            "Tracked projects ({}) · {}",
-            s.projects.len(),
-            s.projects.join(" · ")
-        );
-        let (title, pill, mut body, primary, secondary): (
-            &str,
-            &str,
-            Vec<String>,
-            (String, Event),
-            (String, Event),
-        ) = match s.state {
-            State::Start => (
-                "Pair windows for far approval",
-                "One-way",
-                vec![
-                    direction,
-                    format!("Allowed projects ({}) · Watch-only repos are excluded", s.projects.len()),
-                    format!("One-way only: {} can approve pull requests recorded on {}. Reverse direction needs its own pairing.", s.approving, s.recording),
-                ],
-                ("Start pairing".into(), Event::Begin),
-                ("Cancel".into(), Event::Cancel),
-            ),
-            State::Connecting => (
-                "Pair windows for far approval",
-                "Connecting…",
-                vec![format!("Exchanging pairing commitments with {}…", s.recording)],
-                ("Starting…".into(), Event::Begin),
-                ("Cancel".into(), Event::Cancel),
-            ),
-            State::Compare | State::Waiting => {
-                let code = s.code.clone().unwrap_or_default();
-                let mut lines = vec![direction, scope, code];
-                if s.state == State::Waiting {
-                    lines.push("Confirmed here · waiting for the other screen to confirm.".into());
-                } else if s.peer_confirmed {
-                    lines.push(format!("{} confirmed · check both screens, then confirm here.", s.recording));
-                } else {
-                    lines.push("Compare this code on both screens in person — never over chat. Both windows must confirm within 2 minutes.".into());
-                }
-                ("Confirm pairing on both screens", "2:00 left", lines, ("Confirm match".into(), Event::Confirm), ("Cancel".into(), Event::Cancel))
-            }
-            State::Paired => (
-                "Paired",
-                "Paired",
-                vec![direction, scope, "Approve pull requests on desktop with one click. Unpairing stops new approvals without removing saved ones.".into()],
-                ("Close".into(), Event::Cancel),
-                ("Unpair".into(), Event::ClickUnpair),
-            ),
-            State::UnpairConfirm => (
-                "Unpair this window",
-                "Irreversible",
-                vec![direction, scope, format!("Stop new approvals from {}? Approvals already saved stay valid. Pairing again requires confirming on both screens.", s.approving)],
-                (format!("Unpair {}", s.approving), Event::ConfirmUnpair),
-                ("Keep paired".into(), Event::Cancel),
-            ),
-            State::RevocationPending => (
-                "Revocation pending",
-                "Revocation pending",
-                vec![direction, format!("Signing stopped on {}, but {} was unreachable. An approval already in flight cannot be recalled. Finish unpairing on {}, then check status here.", s.approving, s.recording, s.recording)],
-                ("Check desktop".into(), Event::Cancel),
-                ("Close".into(), Event::Cancel),
-            ),
-            State::Expired => (
-                "Pairing timed out",
-                "Timed out",
-                vec![direction, scope, "Pairing timed out after 2 minutes. Provisional keys were discarded and nothing was paired.".into()],
-                ("Start again".into(), Event::Retry),
-                ("Close".into(), Event::Cancel),
-            ),
-            State::Failed => (
-                "Pair windows for far approval",
-                "Offline",
-                vec![format!("Could not reach {} to start pairing. Check the Herdr connection and try again.", s.recording)],
-                ("Try again".into(), Event::Retry),
-                ("Close".into(), Event::Cancel),
-            ),
-            State::Closed => return None,
-        };
         if let Some(error) = &s.error {
             body.push(error.clone());
         }
@@ -231,8 +149,107 @@ impl Shell {
             Event::ClickUnpair => self.pairing_unpair(),
             Event::ConfirmUnpair => self.pairing_confirm_unpair(),
             Event::Retry => self.pairing_retry(),
-            _ => self.pairing_cancel(),
+            Event::Cancel => self.pairing_cancel(),
+            Event::Open
+            | Event::Ready
+            | Event::Unreachable
+            | Event::ConfirmAfterPeer
+            | Event::PeerConfirmed
+            | Event::Timeout
+            | Event::ConfirmUnpairOffline => {}
         }
         cx.notify();
+    }
+}
+
+/// Copy for one sheet state: title, status pill, body lines, and the two actions.
+type Copy = (
+    &'static str,
+    &'static str,
+    Vec<String>,
+    (String, Event),
+    (String, Event),
+);
+
+impl Shell {
+    fn pairing_copy(&self) -> Option<Copy> {
+        let s = &self.pairing;
+        let direction = format!(
+            "{} (Approving · this window) → {} (Recording)",
+            s.approving, s.recording
+        );
+        let scope = format!(
+            "Tracked projects ({}) · {}",
+            s.projects.len(),
+            s.projects.join(" · ")
+        );
+        Some(match s.state {
+            State::Start => (
+                "Pair windows for far approval",
+                "One-way",
+                vec![
+                    direction,
+                    format!("Allowed projects ({}) · Watch-only repos are excluded", s.projects.len()),
+                    format!("One-way only: {} can approve pull requests recorded on {}. Reverse direction needs its own pairing.", s.approving, s.recording),
+                ],
+                ("Start pairing".into(), Event::Begin),
+                ("Cancel".into(), Event::Cancel),
+            ),
+            State::Connecting => (
+                "Pair windows for far approval",
+                "Connecting…",
+                vec![format!("Exchanging pairing commitments with {}…", s.recording)],
+                ("Starting…".into(), Event::Begin),
+                ("Cancel".into(), Event::Cancel),
+            ),
+            State::Compare | State::Waiting => {
+                let code = s.code.clone().unwrap_or_default();
+                let mut lines = vec![direction, scope, code];
+                if s.state == State::Waiting {
+                    lines.push("Confirmed here · waiting for the other screen to confirm.".into());
+                } else if s.peer_confirmed {
+                    lines.push(format!("{} confirmed · check both screens, then confirm here.", s.recording));
+                } else {
+                    lines.push("Compare this code on both screens in person — never over chat. Both windows must confirm within 2 minutes.".into());
+                }
+                ("Confirm pairing on both screens", "2:00 left", lines, ("Confirm match".into(), Event::Confirm), ("Cancel".into(), Event::Cancel))
+            }
+            State::Paired => (
+                "Paired",
+                "Paired",
+                vec![direction, scope, "Approve pull requests on desktop with one click. Unpairing stops new approvals without removing saved ones.".into()],
+                ("Close".into(), Event::Cancel),
+                ("Unpair".into(), Event::ClickUnpair),
+            ),
+            State::UnpairConfirm => (
+                "Unpair this window",
+                "Irreversible",
+                vec![direction, scope, format!("Stop new approvals from {}? Approvals already saved stay valid. Pairing again requires confirming on both screens.", s.approving)],
+                (format!("Unpair {}", s.approving), Event::ConfirmUnpair),
+                ("Keep paired".into(), Event::Cancel),
+            ),
+            State::RevocationPending => (
+                "Revocation pending",
+                "Revocation pending",
+                vec![direction, format!("Signing stopped on {}, but {} was unreachable. An approval already in flight cannot be recalled. Finish unpairing on {}, then check status here.", s.approving, s.recording, s.recording)],
+                ("Check desktop".into(), Event::Cancel),
+                ("Close".into(), Event::Cancel),
+            ),
+            State::Expired => (
+                "Pairing timed out",
+                "Timed out",
+                vec![direction, scope, "Pairing timed out after 2 minutes. Provisional keys were discarded and nothing was paired.".into()],
+                ("Start again".into(), Event::Retry),
+                ("Close".into(), Event::Cancel),
+            ),
+            State::Failed => (
+                "Pair windows for far approval",
+                "Offline",
+                vec![format!("Could not reach {} to start pairing. Check the Herdr connection and try again.", s.recording)],
+                ("Try again".into(), Event::Retry),
+                ("Close".into(), Event::Cancel),
+            ),
+            State::Closed => return None,
+        })
     }
 }

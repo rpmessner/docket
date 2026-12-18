@@ -123,14 +123,17 @@ impl Sheet {
         self.state != State::Closed
     }
 
-    /// Apply one event through the table, then run its effects.
-    pub(crate) fn fire(&mut self, event: Event) -> Result<(), Refused> {
-        let next = step(self.state, event)?;
+    /// Apply one event through the table, then run its effects. A refused event is a
+    /// no-op: the table decides which events a state accepts, and the sheet only shows
+    /// buttons for accepted events.
+    pub(crate) fn fire(&mut self, event: Event) {
+        let Ok(next) = step(self.state, event) else {
+            return;
+        };
         self.state = next.to;
         for effect in next.effects {
             self.effect(*effect);
         }
-        Ok(())
     }
 
     fn effect(&mut self, effect: Effect) {
@@ -139,11 +142,11 @@ impl Sheet {
                 Ok(code) => {
                     self.code = Some(code);
                     self.error = None;
-                    let _ = self.fire(Event::Ready);
+                    self.fire(Event::Ready);
                 }
                 Err(e) => {
                     self.error = Some(e.to_string());
-                    let _ = self.fire(Event::Unreachable);
+                    self.fire(Event::Unreachable);
                 }
             },
             Effect::SendConfirmation => {

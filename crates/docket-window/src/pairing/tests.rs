@@ -64,7 +64,7 @@ fn escape_in_unpair_confirm_keeps_the_pairing() {
     assert_eq!(to(State::Paired, Event::ClickUnpair), State::UnpairConfirm);
     let kept = step(State::UnpairConfirm, Event::Cancel).expect("keep");
     assert_eq!(kept.to, State::Paired);
-    assert!(kept.effects.is_empty());
+    assert_eq!(kept.effects, &[]);
 }
 
 #[test]
