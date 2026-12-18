@@ -300,16 +300,10 @@ impl Shell {
         if self.desk.decision == State::Questions {
             return Some(
                 body.child(
-                    crate::scroll_cue::wrap(
-                        div()
-                            .id("combined-questions")
-                            .track_scroll(&self.scroll.questions)
-                            .min_h_0()
-                            .flex_1()
-                            .overflow_y_scroll()
-                            .child(self.question_cards(t, cx)),
+                    Self::scroll_pane(
+                        "combined-questions",
                         &self.scroll.questions,
-                        t.background,
+                        self.question_cards(t, cx),
                         t,
                     )
                     .map(crate::hit!("questions viewport")),
