@@ -126,7 +126,7 @@ fn other_target_section(t: Theme, count: usize, compact: bool) -> Div {
         )
 }
 
-fn waiting_header(count: usize, detail: Option<String>, compact: bool, t: Theme) -> Div {
+fn waiting_header(t: Theme, count: usize, detail: Option<String>, compact: bool) -> Div {
     let status = if count > 0 {
         let label = format!("{count} waiting");
         t.pill(t.needs_you)
@@ -322,10 +322,10 @@ impl Shell {
             }
         }
         list = list.child(waiting_header(
+            t,
             self.queue_count(true),
             Some("Oldest first".into()),
             false,
-            t,
         ));
         let mut on_target = Vec::new();
         let mut off_target = Vec::new();
@@ -393,7 +393,7 @@ impl Shell {
             );
         } else if let Some(count) = self.pull_count(self.repo) {
             let age = cache.and_then(|c| c.age(cx.background_executor().now()));
-            header = header.child(waiting_header(count, age, compact, t));
+            header = header.child(waiting_header(t, count, age, compact));
         }
         header = header.child(div().flex_1());
         header = if cache.is_some_and(|c| c.remote.repo().is_none()) {
