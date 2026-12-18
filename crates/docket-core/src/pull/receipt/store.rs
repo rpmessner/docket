@@ -225,42 +225,67 @@ impl<'a> Store<'a> {
             .map_or_else(|reason| reason, |_| Verdict::OwnerApproved)
     }
 
-    /// Check both the linked repository's permitted target branch and the exact head receipt.
+    /// Return whether a pull request in this checkout is recorded (either by its
+    /// build branch pattern naming an existing ticket or by committed `recorded-pulls.txt`).
+    /// Unlinked checkouts permit all pull requests.
+    /// # Errors
+    /// Fails closed on malformed/symlinked `HEAD:recorded-pulls.txt` or unreadable git/tickets.
+    pub fn is_recorded(&self, head_ref_name: &str) -> Result<bool, Verdict> {
+        if self.target_branch.is_none() {
+            return Ok(true);
+        }
+        let recorded = super::super::recorded::Recorded::load(&self.checkout)?;
+        Ok(recorded.recognizes_pull(self.url, head_ref_name))
+    }
+
+    /// Check both recorded status and target branch for this checkout.
+    /// # Errors
+    /// Returns `Verdict::Unrecorded`, `Verdict::WrongTarget`, or a store read error.
+    pub fn allows_pull(&self, head_ref_name: &str, base_ref_name: &str) -> Result<(), Verdict> {
+        if !self.is_recorded(head_ref_name)? {
+            return Err(Verdict::Unrecorded);
+        }
+        if !self.allows_target(base_ref_name) {
+            return Err(Verdict::WrongTarget);
+        }
+        Ok(())
+    }
+
+    /// Check recorded status, permitted target branch, and exact head receipt.
     #[must_use]
-    pub fn check_target(&self, head: &str, base_ref_name: &str) -> Verdict {
-        self.approved_at_target(head, base_ref_name)
+    pub fn check_pull(&self, head: &str, head_ref_name: &str, base_ref_name: &str) -> Verdict {
+        self.approved_at_pull(head, head_ref_name, base_ref_name)
             .map_or_else(|reason| reason, |_| Verdict::OwnerApproved)
     }
 
-    /// Return the validated approval time for this exact head, refusing off-target
-    /// pull requests in linked repositories even when an earlier receipt exists.
+    /// Return the validated approval time for this exact head, refusing unrecorded or
+    /// off-target pull requests in linked repositories even when a receipt exists.
     /// # Errors
-    /// Returns `Verdict::WrongTarget` when a linked repo's `work_branch` differs
-    /// from `base_ref_name`, or the same refusal as `approved_at`.
-    pub fn approved_at_target(
+    /// Returns `Verdict::Unrecorded`, `Verdict::WrongTarget`, or the same refusal as `approved_at`.
+    pub fn approved_at_pull(
         &self,
         head: &str,
+        head_ref_name: &str,
         base_ref_name: &str,
     ) -> Result<jiff::Timestamp, Verdict> {
-        self.provenance_target(head, base_ref_name).map(|p| p.at())
+        self.provenance_pull(head, head_ref_name, base_ref_name)
+            .map(|p| p.at())
     }
 
-    /// Return the validated approval provenance for this exact head, refusing off-target
-    /// pull requests in linked repositories even when an earlier receipt exists.
+    /// Return the validated approval provenance for this exact head, refusing unrecorded or
+    /// off-target pull requests in linked repositories even when a receipt exists.
     /// # Errors
-    /// Returns `Verdict::WrongTarget` when a linked repo's `work_branch` differs
-    /// from `base_ref_name`, or the same refusal as `provenance`.
-    pub fn provenance_target(
+    /// Returns `Verdict::Unrecorded`, `Verdict::WrongTarget`, or the same refusal as `provenance`.
+    pub fn provenance_pull(
         &self,
         head: &str,
+        head_ref_name: &str,
         base_ref_name: &str,
     ) -> Result<Provenance, Verdict> {
         if !valid_head(head) {
             return Err(Verdict::Unavailable);
         }
-        if !self.allows_target(base_ref_name) {
-            return Err(Verdict::WrongTarget);
-        }
+        self.allows_pull(head_ref_name, base_ref_name)?;
         self.provenance(head)
     }
 
