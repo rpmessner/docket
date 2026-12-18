@@ -28,6 +28,7 @@ fn far_session(width: f32) -> Session {
     s.shell.update(&mut s.app, |shell, _| {
         shell.machines.restart_answers(s.dir.path());
         shell.machines.signed_pull_setup("desktop");
+        shell.pairing.root = Some(s.dir.path().join("trust"));
     });
     s.draw();
     s
@@ -85,4 +86,56 @@ fn unreachable_peer_reports_offline_and_retries_from_start() {
 
 fn state(s: &mut Session) -> crate::pairing::State {
     s.shell.update(&mut s.app, |shell, _| shell.pairing.state)
+}
+
+#[test]
+fn compare_times_out_at_the_confirmation_window() {
+    let mut s = far_session(1198.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.signed_gate_open_for_test();
+        shell.pairing.peer = Arc::new(Fake {
+            code: Some("7F3A-9C14-2B8E-4D01 A5E2-6C90-18FB-3D4A".into()),
+        });
+    });
+    s.hit("Pair…");
+    s.hit("Start pairing");
+    s.draw();
+    assert_eq!(state(&mut s), crate::pairing::State::Compare);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell
+            .pairing
+            .tick(std::time::Instant::now() + std::time::Duration::from_secs(121));
+    });
+    s.draw();
+    assert_eq!(state(&mut s), crate::pairing::State::Expired);
+    assert!(s.visible("Start again"));
+}
+
+#[test]
+fn start_needs_at_least_one_checked_project() {
+    let mut s = far_session(1198.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.signed_gate_open_for_test();
+        shell.pairing.peer = Arc::new(Fake {
+            code: Some("7F3A-9C14-2B8E-4D01 A5E2-6C90-18FB-3D4A".into()),
+        });
+    });
+    s.hit("Pair…");
+    s.draw();
+    let projects = s
+        .shell
+        .update(&mut s.app, |shell, _| shell.pairing.projects.clone());
+    assert!(!projects.is_empty(), "far fixture has tracked projects");
+    for project in &projects {
+        s.hit(&format!("Project {project}"));
+    }
+    s.draw();
+    s.hit("Start pairing");
+    s.draw();
+    assert_eq!(state(&mut s), crate::pairing::State::Start);
+    s.hit(&format!("Project {}", projects[0]));
+    s.draw();
+    s.hit("Start pairing");
+    s.draw();
+    assert_eq!(state(&mut s), crate::pairing::State::Compare);
 }

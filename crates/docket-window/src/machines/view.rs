@@ -879,18 +879,19 @@ impl Shell {
                     .text_color(rgb(t.identity)),
             )
             .child(status.min_w_0().justify_end())
-            .child(
-                kit::secondary(t, "pair-machine", "Pair…".into(), kit::State::Rest)
+            .child({
+                let label = self.pairing_label(name);
+                kit::secondary(t, "pair-machine", label.into(), kit::State::Rest)
                     .on_key_down(kit::tab_key)
-                    .map(crate::hit!("Pair…"))
+                    .map(crate::hit!(label))
                     .on_click(cx.listener({
                         let recording = name.to_owned();
                         move |shell, _, _, cx| {
-                            shell.pairing_open(&recording, Vec::new());
+                            shell.pairing_open(&recording);
                             cx.notify();
                         }
-                    })),
-            )
+                    }))
+            })
             .when(state != State::Refreshing, |d| {
                 d.child(
                     kit::secondary(t, "retry", retry.into(), kit::State::Rest)

@@ -4,7 +4,14 @@
 //! The exchange with the other window is behind [`Peer`]; production wires
 //! [`Unavailable`], so nothing is started until `docket-6sw` supplies a transport.
 
-use std::io;
+use docket_core::pull::signed::{PairingRecord, TrustStore};
+use std::{
+    collections::BTreeSet,
+    io,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 docket_fsm::machine! {
     states { Closed, Start, Connecting, Compare, Waiting, Paired, UnpairConfirm, RevocationPending, Expired, Failed }
@@ -89,38 +96,95 @@ impl Peer for Unavailable {
     }
 }
 
+/// Window-side ceremony window after both screens show the code (`PAIR_CONFIRM_WINDOW_SECS`).
+const CONFIRM_WINDOW: Duration = Duration::from_secs(120);
+
 /// Memory-only ceremony state for the sheet. Nothing here is persisted before both
 /// confirmations verify, and it is discarded on cancel, timeout, or close.
 #[derive(Clone)]
 pub(crate) struct Sheet {
     pub(crate) state: State,
+    /// This window's name. Herdr exposes no name for this machine, so it falls back.
     pub(crate) approving: String,
     pub(crate) recording: String,
     pub(crate) projects: Vec<String>,
+    pub(crate) excluded: BTreeSet<String>,
     pub(crate) code: Option<String>,
     pub(crate) error: Option<String>,
     pub(crate) peer_confirmed: bool,
-    pub(crate) peer: std::sync::Arc<dyn Peer + Send + Sync>,
+    pub(crate) deadline: Option<Instant>,
+    /// Transcript and epoch of the pairing shown in Paired, UnpairConfirm or RevocationPending.
+    pub(crate) pair: Option<(String, u64)>,
+    /// Trust store root; `None` is the protected default location.
+    pub(crate) root: Option<PathBuf>,
+    pub(crate) peer: Arc<dyn Peer + Send + Sync>,
 }
 
 impl Default for Sheet {
     fn default() -> Self {
         Self {
             state: State::Closed,
-            approving: "this window".into(),
+            approving: APPROVING_FALLBACK.into(),
             recording: String::new(),
             projects: Vec::new(),
+            excluded: BTreeSet::new(),
             code: None,
             error: None,
             peer_confirmed: false,
-            peer: std::sync::Arc::new(Unavailable),
+            deadline: None,
+            pair: None,
+            root: None,
+            peer: Arc::new(Unavailable),
         }
     }
 }
 
+/// Shown for this window until Herdr exposes this machine's own name.
+pub(crate) const APPROVING_FALLBACK: &str = "this window";
+
+/// Scrim over the window: black at alpha 0x87, matched to the approved pictures (about 0.47 of the baseline).
+pub(crate) const SCRIM: u32 = 0x0000_0087;
+
 impl Sheet {
     pub(crate) fn open(&self) -> bool {
         self.state != State::Closed
+    }
+
+    /// Tracked projects the owner has left checked for this pairing.
+    pub(crate) fn selected(&self) -> Vec<String> {
+        self.projects
+            .iter()
+            .filter(|p| !self.excluded.contains(*p))
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn store(&self) -> Option<TrustStore> {
+        match &self.root {
+            Some(root) => Some(TrustStore::new(root.clone())),
+            None => TrustStore::default_location().ok(),
+        }
+    }
+
+    /// Current pairing records; an unreadable store reads as no records.
+    pub(crate) fn records(&self) -> Vec<PairingRecord> {
+        self.store()
+            .and_then(|store| store.list().ok())
+            .unwrap_or_default()
+    }
+
+    /// Seconds left in the confirmation window, or `None` before the code is shown.
+    pub(crate) fn remaining(&self, now: Instant) -> Option<Duration> {
+        self.deadline.map(|d| d.saturating_duration_since(now))
+    }
+
+    /// Time out a Compare or Waiting ceremony once its window has passed.
+    pub(crate) fn tick(&mut self, now: Instant) {
+        if matches!(self.state, State::Compare | State::Waiting)
+            && self.remaining(now) == Some(Duration::ZERO)
+        {
+            self.fire(Event::Timeout);
+        }
     }
 
     /// Apply one event through the table, then run its effects. A refused event is a
@@ -138,10 +202,11 @@ impl Sheet {
 
     fn effect(&mut self, effect: Effect) {
         match effect {
-            Effect::Exchange => match self.peer.begin(&self.projects) {
+            Effect::Exchange => match self.peer.begin(&self.selected()) {
                 Ok(code) => {
                     self.code = Some(code);
                     self.error = None;
+                    self.deadline = Some(Instant::now() + CONFIRM_WINDOW);
                     self.fire(Event::Ready);
                 }
                 Err(e) => {
@@ -156,6 +221,7 @@ impl Sheet {
             }
             Effect::Discard => {
                 self.code = None;
+                self.deadline = None;
                 self.peer_confirmed = false;
             }
             // Pinning the verified transcript and destroying keys need the exchange

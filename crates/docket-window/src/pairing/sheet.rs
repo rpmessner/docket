@@ -1,21 +1,109 @@
 //! Centered pairing sheet over a dimmed window (`docket-6wr`, "Centered sheet").
 //! Copy is as approved in the design pack; changing a word is a question first.
-use super::{Event, State};
+use super::{Event, SCRIM, State};
 use crate::{Shell, kit, theme::Theme};
-use gpui::{Div, ParentElement as _, Styled as _, div, prelude::*, px, rgb};
-use std::sync::Arc;
+use docket_core::pull::signed::{Direction, PairStatus, PairingRecord, UnavailableKeyProvider};
+use gpui::{Div, KeyDownEvent, ParentElement as _, Styled as _, Window, div, prelude::*, px, rgb};
+use std::{sync::Arc, time::Duration, time::Instant};
+
+/// What a sheet button does. Effects run in `Shell`, outside the table.
+#[derive(Clone, Debug)]
+pub(crate) enum Action {
+    Begin,
+    Confirm,
+    Cancel,
+    Unpair,
+    ConfirmUnpair,
+    Retry,
+    Check,
+}
+
+#[derive(Clone, Copy)]
+enum Tone {
+    Accent,
+    Warn,
+    Bad,
+    Ok,
+}
+
+enum Line {
+    Text(String),
+    Code(String),
+    Callout(String, Tone),
+}
+
+struct Copy {
+    title: &'static str,
+    pill: String,
+    tone: Tone,
+    body: Vec<Line>,
+    primary: (String, Action, bool),
+    secondary: (String, Action),
+    checkboxes: bool,
+}
+
+fn tone_color(t: Theme, tone: Tone) -> u32 {
+    match tone {
+        Tone::Accent => t.accent,
+        Tone::Warn => t.needs_you,
+        Tone::Bad => t.colors[2],
+        Tone::Ok => t.colors[1],
+    }
+}
+
+/// `m:ss left` for the confirmation window.
+fn countdown(left: Duration) -> String {
+    let secs = left.as_secs();
+    format!("{}:{:02} left", secs / 60, secs % 60)
+}
 
 impl Shell {
-    /// Open the sheet from the far machine strip or a Setup card. Starts nothing
-    /// unless the Rule 1 gate is verified: with the gate closed the button only
-    /// shows the existing Setup state.
-    pub(crate) fn pairing_open(&mut self, recording: &str, projects: Vec<String>) {
+    /// Label for the far machine strip button, from the pairing records on disk.
+    pub(crate) fn pairing_label(&self, recording: &str) -> &'static str {
+        match self.pairing_record(recording) {
+            Some(PairStatus::Active) => "Paired",
+            Some(PairStatus::RevocationPending { .. }) => "Unpair pending",
+            _ => "Pair…",
+        }
+    }
+
+    fn pairing_record(&self, recording: &str) -> Option<PairStatus> {
+        self.pairing
+            .records()
+            .into_iter()
+            .find(|r| r.recording_name == recording && r.local_role == Direction::Approving)
+            .map(|r| r.status)
+    }
+
+    /// Open the sheet from the far strip or a Setup card. The sheet opens on the pairing
+    /// already on disk when there is one; a new pairing starts only with the Rule 1 gate on.
+    pub(crate) fn pairing_open(&mut self, recording: &str) {
+        self.pairing.recording = recording.to_owned();
+        self.pairing.error = None;
+        let records = self.pairing.records();
+        let mine: Vec<&PairingRecord> = records
+            .iter()
+            .filter(|r| r.recording_name == recording && r.local_role == Direction::Approving)
+            .collect();
+        if let Some(r) = mine.iter().find(|r| matches!(r.status, PairStatus::Active)) {
+            self.pairing.pair = Some((r.transcript_id.clone(), r.epoch));
+            self.pairing.state = State::Paired;
+            return;
+        }
+        if let Some(r) = mine
+            .iter()
+            .find(|r| matches!(r.status, PairStatus::RevocationPending { .. }))
+        {
+            self.pairing.pair = Some((r.transcript_id.clone(), r.epoch));
+            self.pairing.state = State::RevocationPending;
+            return;
+        }
         if !self.machines.signed_gate_enabled() {
             return;
         }
-        recording.clone_into(&mut self.pairing.recording);
-        self.pairing.projects = projects;
-        self.pairing.error = None;
+        self.pairing.pair = None;
+        self.pairing.projects = self.machines.far_tracked_projects();
+        self.pairing.excluded.clear();
         self.pairing.fire(Event::Open);
     }
 
@@ -25,6 +113,9 @@ impl Shell {
     }
 
     pub(crate) fn pairing_begin(&mut self) {
+        if self.pairing.selected().is_empty() {
+            return;
+        }
         self.pairing.fire(Event::Begin);
     }
 
@@ -41,10 +132,27 @@ impl Shell {
         self.pairing.fire(Event::ClickUnpair);
     }
 
-    /// Ask the peer to revoke; an acknowledged revocation closes, otherwise it stays pending.
+    /// Ask the far window to revoke, then record the local stop. Acknowledged closes the
+    /// sheet; offline leaves Revocation pending on disk until the recording machine finishes.
     pub(crate) fn pairing_confirm_unpair(&mut self) {
+        let Some((transcript, epoch)) = self.pairing.pair.clone() else {
+            return;
+        };
         let peer = Arc::clone(&self.pairing.peer);
-        let event = if peer.revoke(&self.pairing.recording, 1).is_ok() {
+        let acknowledged = peer.revoke(&transcript, epoch).is_ok();
+        if let Some(store) = self.pairing.store() {
+            let at = jiff::Timestamp::now();
+            if let Err(e) = store.revoke_approving(
+                &transcript,
+                epoch,
+                &UnavailableKeyProvider,
+                acknowledged,
+                at,
+            ) {
+                self.pairing.error = Some(e.to_string());
+            }
+        }
+        let event = if acknowledged {
             Event::ConfirmUnpair
         } else {
             Event::ConfirmUnpairOffline
@@ -52,86 +160,36 @@ impl Shell {
         self.pairing.fire(event);
     }
 
-    pub(crate) fn pairing_retry(&mut self) {
-        self.pairing.fire(Event::Retry);
+    /// Check desktop: close only once the pairing is no longer pending on disk.
+    pub(crate) fn pairing_check(&mut self) {
+        let Some((transcript, epoch)) = self.pairing.pair.clone() else {
+            return;
+        };
+        let still_pending = self.pairing.records().iter().any(|r| {
+            r.transcript_id == transcript
+                && r.epoch == epoch
+                && matches!(r.status, PairStatus::RevocationPending { .. })
+        });
+        if still_pending {
+            self.pairing.error = Some(format!(
+                "{} has not finished unpairing yet. Finish it there, then check again.",
+                self.pairing.recording
+            ));
+        } else {
+            self.pairing.pair = None;
+            self.pairing.fire(Event::Cancel);
+        }
     }
 
-    /// Render the sheet, or nothing when closed. The scrim occludes the window, so
-    /// nothing behind the sheet can be clicked during the ceremony.
-    pub(crate) fn pairing_sheet(
-        &self,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<gpui::Stateful<Div>> {
-        if !self.pairing.open() {
-            return None;
-        }
-        let (title, pill, mut body, primary, secondary) = self.pairing_copy()?;
-        let s = &self.pairing;
-        if let Some(error) = &s.error {
-            body.push(error.clone());
-        }
-        let panel = kit::menu_panel(t)
-            .flex_none()
-            .gap_2()
-            .w(px(520.))
-            .p_4()
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .child(title)
-                    .child(div().text_color(rgb(t.muted)).child(pill)),
-            )
-            .children(
-                body.into_iter()
-                    .map(|line| div().text_color(rgb(t.muted)).child(line)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        kit::secondary(
-                            t,
-                            "pairing-secondary",
-                            secondary.0.clone(),
-                            kit::State::Rest,
-                        )
-                        .map(crate::hit!(secondary.0.clone()))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.pairing_event(secondary.1, cx);
-                        })),
-                    )
-                    .child(
-                        kit::primary(t, "pairing-primary", primary.0.clone(), kit::State::Rest)
-                            .map(crate::hit!(primary.0.clone()))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.pairing_event(primary.1, cx);
-                            })),
-                    ),
-            );
-        Some(
-            div()
-                .id("pairing-sheet")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .flex()
-                .justify_center()
-                .items_start()
-                .pt(px(120.))
-                .bg(gpui::rgba(0x0000_0080))
-                .child(panel),
-        )
+    pub(crate) fn pairing_retry(&mut self) {
+        self.pairing.fire(Event::Retry);
     }
 
     /// Escape cancels an open ceremony sheet, on any screen it can appear over.
     pub(crate) fn pairing_key(
         &mut self,
-        e: &gpui::KeyDownEvent,
-        window: &mut gpui::Window,
+        e: &KeyDownEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if e.keystroke.key == "escape" && self.pairing.open() {
@@ -142,114 +200,318 @@ impl Shell {
         }
     }
 
-    fn pairing_event(&mut self, event: Event, cx: &mut Context<Self>) {
-        match event {
-            Event::Begin => self.pairing_begin(),
-            Event::Confirm => self.pairing_confirm(),
-            Event::ClickUnpair => self.pairing_unpair(),
-            Event::ConfirmUnpair => self.pairing_confirm_unpair(),
-            Event::Retry => self.pairing_retry(),
-            Event::Cancel => self.pairing_cancel(),
-            Event::Open
-            | Event::Ready
-            | Event::Unreachable
-            | Event::ConfirmAfterPeer
-            | Event::PeerConfirmed
-            | Event::Timeout
-            | Event::ConfirmUnpairOffline => {}
+    /// Render the sheet, or nothing when closed. The scrim occludes the window, so nothing
+    /// behind the sheet can be clicked during the ceremony.
+    pub(crate) fn pairing_sheet(
+        &self,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        if !self.pairing.open() {
+            return None;
         }
-        cx.notify();
+        let copy = self.pairing_copy(Instant::now())?;
+        let mut body = div().flex().flex_col().gap_2();
+        for line in copy.body {
+            body = body.child(match line {
+                Line::Text(text) => div().text_color(rgb(t.muted)).child(text),
+                Line::Code(code) => div()
+                    .font_family(crate::theme::mono(cx))
+                    .text_color(rgb(t.foreground))
+                    .child(code),
+                Line::Callout(text, tone) => div()
+                    .p_2()
+                    .rounded_md()
+                    .bg(rgb(t.wash(tone_color(t, tone), 14)))
+                    .text_color(rgb(tone_color(t, tone)))
+                    .child(text),
+            });
+        }
+        if copy.checkboxes {
+            let mut list = div().flex().flex_col().gap_1();
+            for (i, project) in self.pairing.projects.iter().enumerate() {
+                let on = !self.pairing.excluded.contains(project);
+                let name = project.clone();
+                list = list.child(
+                    kit::checkbox(t, ("pairing-project", i), project.clone(), on.into(), false)
+                        .map(crate::hit!(format!("Project {project}")))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.pairing_toggle(&name);
+                            cx.notify();
+                        })),
+                );
+            }
+            body = body.child(list);
+        }
+        let (primary_label, primary_action, primary_enabled) = copy.primary;
+        let (secondary_label, secondary_action) = copy.secondary;
+        let header = div()
+            .flex()
+            .justify_between()
+            .items_center()
+            .child(div().text_color(rgb(t.foreground)).child(copy.title))
+            .child(kit::status_receipt(
+                t,
+                copy.pill,
+                tone_color(t, copy.tone),
+                None,
+            ));
+        let actions = div()
+            .flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                kit::secondary(
+                    t,
+                    "pairing-secondary",
+                    secondary_label.clone(),
+                    kit::State::Rest,
+                )
+                .map(crate::hit!(secondary_label))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.pairing_action(secondary_action.clone(), cx);
+                })),
+            )
+            .child(
+                kit::primary(
+                    t,
+                    "pairing-primary",
+                    primary_label.clone(),
+                    if primary_enabled {
+                        kit::State::Rest
+                    } else {
+                        kit::State::Disabled
+                    },
+                )
+                .map(crate::hit!(primary_label))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if primary_enabled {
+                        s.pairing_action(primary_action.clone(), cx);
+                    }
+                })),
+            );
+        let panel = kit::menu_panel(t)
+            .flex_none()
+            .gap_3()
+            .w(px(520.))
+            .p_4()
+            .child(header)
+            .child(body)
+            .child(actions);
+        Some(
+            div()
+                .id("pairing-sheet")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .justify_center()
+                .items_start()
+                .pt(px(120.))
+                .bg(gpui::rgba(SCRIM))
+                .child(panel),
+        )
     }
-}
 
-/// Copy for one sheet state: title, status pill, body lines, and the two actions.
-type Copy = (
-    &'static str,
-    &'static str,
-    Vec<String>,
-    (String, Event),
-    (String, Event),
-);
+    fn pairing_toggle(&mut self, project: &str) {
+        if !self.pairing.excluded.remove(project) {
+            self.pairing.excluded.insert(project.to_owned());
+        }
+    }
 
-impl Shell {
-    fn pairing_copy(&self) -> Option<Copy> {
+    /// Copy for the current state. `now` drives the countdown.
+    fn pairing_copy(&self, now: Instant) -> Option<Copy> {
         let s = &self.pairing;
         let direction = format!(
             "{} (Approving · this window) → {} (Recording)",
             s.approving, s.recording
         );
+        let selected = s.selected();
         let scope = format!(
             "Tracked projects ({}) · {}",
-            s.projects.len(),
-            s.projects.join(" · ")
+            selected.len(),
+            selected.join(" · ")
         );
-        Some(match s.state {
-            State::Start => (
-                "Pair windows for far approval",
-                "One-way",
-                vec![
-                    direction,
-                    format!("Allowed projects ({}) · Watch-only repos are excluded", s.projects.len()),
-                    format!("One-way only: {} can approve pull requests recorded on {}. Reverse direction needs its own pairing.", s.approving, s.recording),
+        let left = s.remaining(now).map(countdown).unwrap_or_default();
+        let copy = match s.state {
+            State::Start => Copy {
+                title: "Pair windows for far approval",
+                pill: "One-way".into(),
+                tone: Tone::Accent,
+                body: vec![
+                    Line::Text(direction),
+                    Line::Text(format!(
+                        "Allowed projects ({}) · Watch-only repos are excluded",
+                        selected.len()
+                    )),
+                    Line::Text(format!(
+                        "One-way only: {} can approve pull requests recorded on {}. Reverse direction needs its own pairing.",
+                        s.approving, s.recording
+                    )),
                 ],
-                ("Start pairing".into(), Event::Begin),
-                ("Cancel".into(), Event::Cancel),
-            ),
-            State::Connecting => (
-                "Pair windows for far approval",
-                "Connecting…",
-                vec![format!("Exchanging pairing commitments with {}…", s.recording)],
-                ("Starting…".into(), Event::Begin),
-                ("Cancel".into(), Event::Cancel),
-            ),
+                primary: ("Start pairing".into(), Action::Begin, !selected.is_empty()),
+                secondary: ("Cancel".into(), Action::Cancel),
+                checkboxes: true,
+            },
+            State::Connecting => Copy {
+                title: "Pair windows for far approval",
+                pill: "Connecting…".into(),
+                tone: Tone::Warn,
+                body: vec![Line::Text(format!(
+                    "Exchanging pairing commitments with {}…",
+                    s.recording
+                ))],
+                primary: ("Starting…".into(), Action::Begin, false),
+                secondary: ("Cancel".into(), Action::Cancel),
+                checkboxes: false,
+            },
             State::Compare | State::Waiting => {
                 let code = s.code.clone().unwrap_or_default();
-                let mut lines = vec![direction, scope, code];
+                let (first, second) = code.split_once(' ').unwrap_or((code.as_str(), ""));
+                let mut body = vec![
+                    Line::Text(direction),
+                    Line::Text(scope),
+                    Line::Text("Verification code · Epoch 1".into()),
+                    Line::Code(first.to_owned()),
+                    Line::Code(second.to_owned()),
+                ];
                 if s.state == State::Waiting {
-                    lines.push("Confirmed here · waiting for the other screen to confirm.".into());
+                    body.push(Line::Text(
+                        "Confirmed here · waiting for the other screen to confirm.".into(),
+                    ));
                 } else if s.peer_confirmed {
-                    lines.push(format!("{} confirmed · check both screens, then confirm here.", s.recording));
+                    body.push(Line::Text(format!(
+                        "{} confirmed · check both screens, then confirm here.",
+                        s.recording
+                    )));
                 } else {
-                    lines.push("Compare this code on both screens in person — never over chat. Both windows must confirm within 2 minutes.".into());
+                    body.push(Line::Callout(
+                        "Compare this code on both screens in person — never over chat. Both windows must confirm within 2 minutes.".into(),
+                        Tone::Warn,
+                    ));
                 }
-                ("Confirm pairing on both screens", "2:00 left", lines, ("Confirm match".into(), Event::Confirm), ("Cancel".into(), Event::Cancel))
+                Copy {
+                    title: "Confirm pairing on both screens",
+                    pill: left,
+                    tone: Tone::Accent,
+                    body,
+                    primary: ("Confirm match".into(), Action::Confirm, true),
+                    secondary: ("Cancel".into(), Action::Cancel),
+                    checkboxes: false,
+                }
             }
-            State::Paired => (
-                "Paired",
-                "Paired",
-                vec![direction, scope, "Approve pull requests on desktop with one click. Unpairing stops new approvals without removing saved ones.".into()],
-                ("Close".into(), Event::Cancel),
-                ("Unpair".into(), Event::ClickUnpair),
-            ),
-            State::UnpairConfirm => (
-                "Unpair this window",
-                "Irreversible",
-                vec![direction, scope, format!("Stop new approvals from {}? Approvals already saved stay valid. Pairing again requires confirming on both screens.", s.approving)],
-                (format!("Unpair {}", s.approving), Event::ConfirmUnpair),
-                ("Keep paired".into(), Event::Cancel),
-            ),
-            State::RevocationPending => (
-                "Revocation pending",
-                "Revocation pending",
-                vec![direction, format!("Signing stopped on {}, but {} was unreachable. An approval already in flight cannot be recalled. Finish unpairing on {}, then check status here.", s.approving, s.recording, s.recording)],
-                ("Check desktop".into(), Event::Cancel),
-                ("Close".into(), Event::Cancel),
-            ),
-            State::Expired => (
-                "Pairing timed out",
-                "Timed out",
-                vec![direction, scope, "Pairing timed out after 2 minutes. Provisional keys were discarded and nothing was paired.".into()],
-                ("Start again".into(), Event::Retry),
-                ("Close".into(), Event::Cancel),
-            ),
-            State::Failed => (
-                "Pair windows for far approval",
-                "Offline",
-                vec![format!("Could not reach {} to start pairing. Check the Herdr connection and try again.", s.recording)],
-                ("Try again".into(), Event::Retry),
-                ("Close".into(), Event::Cancel),
-            ),
+            State::Paired => Copy {
+                title: "Paired",
+                pill: "Paired".into(),
+                tone: Tone::Ok,
+                body: vec![
+                    Line::Text(direction),
+                    Line::Text(scope),
+                    Line::Text("Approve pull requests on desktop with one click. Unpairing stops new approvals without removing saved ones.".into()),
+                ],
+                primary: ("Close".into(), Action::Cancel, true),
+                secondary: ("Unpair".into(), Action::Unpair),
+                checkboxes: false,
+            },
+            State::UnpairConfirm => Copy {
+                title: "Unpair this window",
+                pill: "Irreversible".into(),
+                tone: Tone::Bad,
+                body: vec![
+                    Line::Text(direction),
+                    Line::Text(scope),
+                    Line::Callout(format!(
+                        "Stop new approvals from {}? Approvals already saved stay valid. Pairing again requires confirming on both screens.",
+                        s.approving
+                    ), Tone::Bad),
+                ],
+                primary: (format!("Unpair {}", s.approving), Action::ConfirmUnpair, true),
+                secondary: ("Keep paired".into(), Action::Cancel),
+                checkboxes: false,
+            },
+            State::RevocationPending => Copy {
+                title: "Revocation pending",
+                pill: "Revocation pending".into(),
+                tone: Tone::Warn,
+                body: vec![
+                    Line::Text(direction),
+                    Line::Callout(format!(
+                        "Signing stopped on {}, but {} was unreachable. An approval already in flight cannot be recalled. Finish unpairing on {}, then check status here.",
+                        s.approving, s.recording, s.recording
+                    ), Tone::Warn),
+                ],
+                primary: ("Check desktop".into(), Action::Check, true),
+                secondary: ("Close".into(), Action::Cancel),
+                checkboxes: false,
+            },
+            State::Expired => Copy {
+                title: "Pairing timed out",
+                pill: "Timed out".into(),
+                tone: Tone::Bad,
+                body: vec![
+                    Line::Text(direction),
+                    Line::Text(scope),
+                    Line::Callout("Pairing timed out after 2 minutes. Provisional keys were discarded and nothing was paired.".into(), Tone::Bad),
+                ],
+                primary: ("Start again".into(), Action::Retry, true),
+                secondary: ("Close".into(), Action::Cancel),
+                checkboxes: false,
+            },
+            State::Failed => Copy {
+                title: "Pair windows for far approval",
+                pill: "Offline".into(),
+                tone: Tone::Warn,
+                body: vec![Line::Text(format!(
+                    "Could not reach {} to start pairing. Check the Herdr connection and try again.",
+                    s.recording
+                ))],
+                primary: ("Try again".into(), Action::Retry, true),
+                secondary: ("Close".into(), Action::Cancel),
+                checkboxes: false,
+            },
             State::Closed => return None,
+        };
+        Some(copy)
+    }
+
+    fn pairing_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        match action {
+            Action::Begin => {
+                self.pairing_begin();
+                self.start_countdown(cx);
+            }
+            Action::Confirm => self.pairing_confirm(),
+            Action::Cancel => self.pairing_cancel(),
+            Action::Unpair => self.pairing_unpair(),
+            Action::ConfirmUnpair => self.pairing_confirm_unpair(),
+            Action::Retry => {
+                self.pairing_retry();
+                self.start_countdown(cx);
+            }
+            Action::Check => self.pairing_check(),
+        }
+        cx.notify();
+    }
+
+    /// Redraw once a second while a code is compared, and time the ceremony out at zero.
+    /// Tests do not run the timer; they call `pairing.tick` directly.
+    fn start_countdown(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let live = this.update(cx, |s, cx| {
+                    s.pairing.tick(Instant::now());
+                    cx.notify();
+                    matches!(s.pairing.state, State::Compare | State::Waiting)
+                });
+                if !matches!(live, Ok(true)) {
+                    break;
+                }
+            }
         })
+        .detach();
     }
 }

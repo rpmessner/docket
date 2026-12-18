@@ -398,6 +398,20 @@ impl Machines {
         self.signed_approvals.gate.is_enabled()
     }
 
+    /// Repository project names on the far machine being viewed, for the pairing sheet.
+    pub(crate) fn far_tracked_projects(&self) -> Vec<String> {
+        self.session()
+            .and_then(|s| s.data.as_ref())
+            .map(|o| {
+                o.projects
+                    .iter()
+                    .filter(|p| p.kind == docket_core::remote::Kind::Repos)
+                    .map(|p| p.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     const FILE: &'static str = "machine-views.json";
     pub(super) fn snapshot(&self) -> Self {
         let mut copy = self.clone();
