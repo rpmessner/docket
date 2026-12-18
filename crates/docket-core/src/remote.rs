@@ -21,6 +21,8 @@ use std::{collections::BTreeSet, path::PathBuf};
 pub struct Overview {
     pub v: u32,
     pub ticket_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_approval_version: Option<u32>,
     pub store: String,
     pub receipts: Vec<Receipt>,
     pub as_of: String,
@@ -255,6 +257,12 @@ pub struct PullDetails {
     pub files: Option<Vec<PullFile>>,
     pub image_version: Option<String>,
     pub approval_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_review: Option<crate::pull::signed::SignedReview>,
     pub fix_version: Option<String>,
     pub sent_back: Option<crate::pull::sent_back::Record>,
 }

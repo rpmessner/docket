@@ -2,7 +2,7 @@
 id: docket-xg4.6
 title: "Request buttons in the top bar look like a selected tab"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-xg4
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "Merged as pull request 344."
 ---
 
 ## For you

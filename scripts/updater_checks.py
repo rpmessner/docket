@@ -1096,5 +1096,72 @@ class PairedRollout(Fixture):
         self.assertEqual(self.cli.resolve(), self.active.resolve() / 'bin/docket')
 
 
+class CheckinFlow(Fixture):
+    def test_delayed_failure_after_recovery_keeps_current_on_desktop(self):
+        from updater_schedule import DesktopUnreachable
+        cli = Path(os.environ['DOCKET_TEST_CLI'])
+        desktop_data = self.home / 'desktop-data'
+        desktop_data.mkdir(mode=0o700)
+        desktop = dict(name='desktop', id='desk-1')
+        revoke(update_root())
+        enroll(update_root(), desktop=desktop, alias='birch-mac')
+        online = {'ok': False}
+
+        def send(_desktop, report):
+            if not online['ok']:
+                raise DesktopUnreachable('desktop offline')
+            out = subprocess.check_output(
+                [str(cli), 'updater', 'check-in', '--json'],
+                input=json.dumps(report),
+                text=True,
+                env=dict(os.environ, XDG_DATA_HOME=str(desktop_data)),
+            )
+            return json.loads(out)
+
+        gen1 = self.target
+        gen2 = self.commit(2)
+        gen3 = self.commit(3)
+        self.git('branch', '-M', 'main')
+        current_target = {'t': gen1}
+        poller = SchedulePoller(
+            cli, update_root(), self.source, self, self,
+            receipt_reader=lambda _d: current_target['t'],
+            platform='linux', os_runner=lambda *a, **kw: None,
+            checkin_sender=send,
+        )
+        # First install gen 1 while online.
+        online['ok'] = True
+        self.assertEqual(poller.trigger('timer'), 'Scheduled')
+        self.up.launched()
+
+        # Gen 2 fails during build while desktop check-in route is offline -> persisted locally.
+        current_target['t'] = gen2
+        online['ok'] = False
+        with patch.object(self, 'stage', side_effect=RuntimeError('build failed')):
+            self.assertEqual(poller.trigger('timer'), 'Scheduled')
+        self.assertEqual(len(poller.pending_reports.load()), 1)
+        self.assertEqual(poller.pending_reports.load()[0]['generation'], 2)
+        self.assertEqual(poller.pending_reports.load()[0]['error_code'], 'build')
+
+        # Reconnect and succeed on gen 3 -> sends gen 3 Current, then retries gen 2 failure.
+        current_target['t'] = gen3
+        online['ok'] = True
+        self.assertEqual(poller.trigger('reconnect'), 'Scheduled')
+        self.assertEqual(poller.pending_reports.load(), [])
+
+        listed = json.loads(subprocess.check_output(
+            [str(cli), 'updater', 'check-ins', '--json'],
+            text=True,
+            env=dict(os.environ, XDG_DATA_HOME=str(desktop_data)),
+        ))
+        self.assertEqual(len(listed['machines']), 1)
+        birch = listed['machines'][0]
+        self.assertEqual(birch['alias'], 'birch-mac')
+        self.assertEqual(birch['status'], 'current')
+        self.assertEqual(birch['generation'], 3)
+        self.assertEqual(birch['running_sha'], gen3.revision)
+        self.assertIn('Ignored late gen 2 build failure', birch['late_failure_note'])
+
+
 if __name__ == '__main__':
     unittest.main()

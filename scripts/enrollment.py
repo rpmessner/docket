@@ -104,6 +104,13 @@ def locked_install():
             os.close(fd)
 
 
+def valid_alias(alias):
+    return (isinstance(alias, str)
+            and bool(re.fullmatch('[A-Za-z0-9._-]{1,64}', alias))
+            and not alias.startswith('-')
+            and not alias.startswith('.'))
+
+
 def registration(root):
     path = root / 'enrollment.json'
     try:
@@ -114,14 +121,19 @@ def registration(root):
         data = read(path)
         token = data['token']
         desktop = data.get('desktop')
+        alias = data.get('alias')
         expected = dict(version=1, source=SOURCE, token=token, cli=data['cli'])
         if 'desktop' in data:
             if desktop is not None and not valid_desktop(desktop):
                 return None
             expected['desktop'] = desktop
+        if 'alias' in data:
+            if alias is not None and not valid_alias(alias):
+                return None
+            expected['alias'] = alias
         if (type(data['version']) is int and data == expected
                 and re.fullmatch('[0-9a-f]{32}', token)):
-            return dict(version=1, source=SOURCE, token=token, cli=data['cli'], desktop=desktop)
+            return dict(version=1, source=SOURCE, token=token, cli=data['cli'], desktop=desktop, alias=alias)
     except (FileNotFoundError, KeyError, TypeError, json.JSONDecodeError, UnicodeError):
         return None
     return None
@@ -132,9 +144,11 @@ def grant(root):
     return record['token'] if record else None
 
 
-def enroll(root, reviewed=None, desktop=None):
+def enroll(root, reviewed=None, desktop=None, alias=None):
     if desktop is not None and not valid_desktop(desktop):
         raise ValueError('invalid desktop identity')
+    if alias is not None and not valid_alias(alias):
+        raise ValueError('invalid machine alias')
     with consent_lock(root):
         path = root / 'enrollment.json'
         if not grant(root):
@@ -143,6 +157,8 @@ def enroll(root, reviewed=None, desktop=None):
             record = dict(version=1, source=SOURCE, token=uuid.uuid4().hex, cli=reviewed)
             if desktop is not None:
                 record['desktop'] = desktop
+            if alias is not None:
+                record['alias'] = alias
             write(path, record)
 
 

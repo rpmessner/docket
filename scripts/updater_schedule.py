@@ -22,7 +22,11 @@ from enrollment import SOURCE, consent_lock, grant, read, registration, update_r
 from removal import closed_window
 import schedule_os
 import signal
-from updater import Target, Updater
+from updater import RollbackFailed, Target, Updater
+from updater_checkins import (
+    PendingReports, build_report, classify_worker_outcome,
+    enrollment_id, send_desktop_checkin,
+)
 
 
 TRIGGERS = {
@@ -226,7 +230,9 @@ class SchedulePoller:
                  receipt_reader=None,
                  platform=None,
                  os_runner=None,
-                 now=None):
+                 now=None,
+                 checkin_alias=None,
+                 checkin_sender=None):
         policy = json.loads(subprocess.check_output([policy_cli, 'updater', 'schedule-table', '--json']))
         if policy['version'] != 1:
             raise ValueError('incompatible updater schedule')
@@ -243,6 +249,9 @@ class SchedulePoller:
         self.platform = platform
         self.os_runner = os_runner
         self.now = time.time if now is None else now
+        self.checkin_alias = checkin_alias
+        self.checkin_sender = checkin_sender
+        self.pending_reports = PendingReports(self.root)
         self.state = 'Unscheduled'
         self.token = None
         self.worker = None
@@ -431,7 +440,11 @@ class SchedulePoller:
                     if previous and previous.get('status') == 'ready':
                         self.worker.load_staged(previous.get('candidate'))
                 self._pending_target = candidate
-                worker_state = self.worker.poll()
+                try:
+                    worker_state = self.worker.poll()
+                except RollbackFailed:
+                    self._report_checkin(reg, candidate, 'Retry', rollback_failed=True)
+                    raise
                 if self.worker.failure and isinstance(self.worker.failure[1], IncompatibleUpdater):
                     self.last_error = self.worker.failure[1]
                     self.step(event_name)
@@ -441,8 +454,43 @@ class SchedulePoller:
                     self.status = 'not enrolled'
                 else:
                     self.status = worker_state.lower()
+                self._report_checkin(reg, candidate, worker_state)
         self._write_status()
         return self.state
+
+    def _report_checkin(self, reg, candidate, worker_state, *, rollback_failed=False):
+        alias = self.checkin_alias or reg.get('alias')
+        desktop = reg.get('desktop')
+        if not alias or desktop is None:
+            return
+        if worker_state == 'NotEnrolled':
+            return
+        active = _active_target(self.root)
+        running_sha = active.revision if active is not None else candidate.revision
+        if rollback_failed:
+            stage, error_code = 'failed', 'rollback'
+        elif self.state == 'Incompatible':
+            stage, error_code = 'failed', 'incompatible'
+        else:
+            stage, error_code = classify_worker_outcome(
+                worker_state, self.worker.failure, self.worker.blocker,
+            )
+        try:
+            window_open = self.window.observe() == 'Open'
+        except Exception:
+            window_open = False
+        report = build_report(
+            alias=alias,
+            enrollment_id=enrollment_id(reg['token']),
+            generation=candidate.generation,
+            target_sha=candidate.revision,
+            running_sha=running_sha,
+            window_open=window_open,
+            stage=stage,
+            error_code=error_code,
+        )
+        sender = self.checkin_sender or (lambda d, r: send_desktop_checkin(d, r, hc=self.hc))
+        self.pending_reports.deliver(desktop, report, sender)
 
     def relaunch(self):
         reg = registration(self.root)
@@ -478,7 +526,6 @@ class SchedulePoller:
             self.status = worker_state.lower()
         self._write_status()
         return worker_state
-
 
 def classify_watch_line(source, line):
     if source == 'sleep' and 'PrepareForSleep' in line and 'false' in line.lower():

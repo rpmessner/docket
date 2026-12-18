@@ -147,11 +147,45 @@ pub(crate) static COMMANDS: &[Command] = &[
         Read,
         "pull",
         "Check pull approvals and read requests for fixes.",
-        "show <url> | sent-back [url] | verify-design | check-body",
-        "Show checks the live pull for configured repositories. Sent-back reads local history.",
+        "show <url> | sent-back [url] | pair | unpair | verify-design | check-body",
+        "Show checks the live pull for configured repositories. Sent-back reads local history.\nPair and unpair manage directed signed-approval pairings on this host.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "Approval for the exact URL."
+    ),
+    command!(
+        Read,
+        "pull pair",
+        "Inspect signed-approval pairings or check pairing readiness.",
+        "[--list]",
+        "Lists active and historical directed pairings and the host's Rule 1 isolation gate.\nStarting a new pairing fails closed until platform agent isolation and non-exportable\nhardware key providers are verified on both hosts.",
+        &[(
+            "--list",
+            "",
+            "List active and historical directed pairings on this host."
+        )],
+        ["pull pair --list", "pull pair --list --json"],
+        "JSON object with gate_enabled, gate_reason and pairings list."
+    ),
+    command!(
+        Write,
+        "pull unpair",
+        "Revoke a directed signed-approval pairing (owner only).",
+        "<transcript-id> --epoch N --owner",
+        "Stops new signed approvals for this pairing epoch at once while retaining\nhistorical verification keys so already-saved v2 receipts remain valid.\nAgents must never revoke pairings on real stores.",
+        &[
+            ("--epoch", "N", "Required. Positive pairing epoch number."),
+            (
+                "--owner",
+                "",
+                "Required. Only the owner may revoke a pairing."
+            )
+        ],
+        [
+            "pull unpair <transcript-id> --epoch 1 --owner",
+            "pull unpair <transcript-id> --epoch 1 --owner --json"
+        ],
+        "Revoked pairing summary as text or JSON."
     ),
     command!(
         Read,

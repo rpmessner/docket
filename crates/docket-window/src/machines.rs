@@ -7,6 +7,7 @@ mod focus;
 mod issue_chat;
 mod link;
 mod outcomes;
+mod signed_approval;
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -373,6 +374,7 @@ fn retain<T: Clone>(new: &mut Section<T>, prev: Option<&Section<T>>) -> bool {
 pub(super) struct Machines {
     #[cfg(test)]
     pub(crate) image_fixture: BTreeMap<String, Vec<u8>>,
+    signed_approvals: signed_approval::SignedApprovals,
     answers: decisions::Answers,
     chats: BTreeMap<issue_chat::Key, crate::issue_chat::Request>,
     add: add::Form,
@@ -443,6 +445,13 @@ impl Machines {
             s.scroll = ScrollHandle::default();
         }
     }
+    fn observe_signed_approvals(&mut self, key: &Identity, name: &str, data: &Overview) {
+        for receipt in &data.receipts {
+            self.signed_approvals
+                .reconcile_receipt(key, &data.store, receipt);
+        }
+        self.signed_approvals.observe(key, name, true, data);
+    }
     fn visit(&mut self) {
         if let Some(key) = self.current().cloned() {
             let s = self.sessions.entry(key.clone()).or_insert_with(|| {
@@ -505,6 +514,7 @@ impl Machines {
                     session.lost = Some(at);
                 }
                 session.apply(Event::Lost, None);
+                self.signed_approvals.on_disconnect(key);
                 for d in self
                     .answers
                     .rows
@@ -519,6 +529,7 @@ impl Machines {
     }
     pub(crate) fn has_pending_write(&self) -> bool {
         self.answers.rows.iter().any(decisions::Decision::pending)
+            || self.signed_approvals.has_pending()
     }
     pub(super) fn state(&self, size: [f32; 2]) -> Option<docket_wire::WindowState> {
         let machine = self.selected.clone()?;
@@ -721,6 +732,12 @@ impl Shell {
                                     }
                                     Self::notify_far(machine.clone(), req, cx);
                                 }
+                                let data_clone = data.clone();
+                                s.machines.observe_signed_approvals(
+                                    &key,
+                                    &machine.name,
+                                    &data_clone,
+                                );
                             }
                             if s.machines.current() == Some(&key) {
                                 s.load_document(cx);

@@ -154,6 +154,9 @@ impl Shell {
             return;
         };
         self.limits = next.to;
+        if self.limits == State::Open {
+            self.checkins.close();
+        }
         self.limit_error = None;
         self.click(Some(if event == Event::Toggle {
             "Builds"
