@@ -194,6 +194,10 @@ impl Shell {
             room = room
                 .saturating_sub(width(self.machine_row(t, cx), window, cx))
                 .saturating_sub(8);
+            // The Pairing button shares this row on the local screen; reserve its width too.
+            room = room
+                .saturating_sub(width(self.pairing_button(row(), t, cx), window, cx))
+                .saturating_sub(8);
             if let Some(requests) = self.request_strip(t, cx) {
                 let request_cluster = row().child(requests).child(top_bar_divider(t));
                 room = room
