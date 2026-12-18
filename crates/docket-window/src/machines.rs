@@ -529,6 +529,7 @@ impl Machines {
     }
     pub(crate) fn has_pending_write(&self) -> bool {
         self.answers.rows.iter().any(decisions::Decision::pending)
+            || self.signed_approvals.has_pending()
     }
     pub(super) fn state(&self, size: [f32; 2]) -> Option<docket_wire::WindowState> {
         let machine = self.selected.clone()?;

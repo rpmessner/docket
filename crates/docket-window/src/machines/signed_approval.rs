@@ -78,6 +78,11 @@ pub(super) struct SignedApprovals {
 }
 
 impl SignedApprovals {
+    /// Whether any signed far approval attempt is currently in flight (`Busy`).
+    pub(super) fn has_pending(&self) -> bool {
+        self.attempts.values().any(|a| a.state == State::Busy)
+    }
+
     /// Compute the active verified pairing and review version if this pull is eligible
     /// for one-click signed approval from this approving window.
     pub(super) fn eligible_review(
