@@ -1,8 +1,10 @@
+use super::super::signed_approval::{CardFace, format_utc_hhmm};
 use super::{
     Click, Pane, Phase, Project, Reviewed, Shell, Target, Theme, row, stack, status, text_line,
 };
+use crate::kit::{self, State as Face};
 use docket_core::{pull::sent_back::Delivery, remote::Pull};
-use gpui::{Div, SharedString, prelude::*};
+use gpui::{Div, SharedString, prelude::*, px, rgb};
 
 fn summary(p: &Pull, mut card: Div, cx: &Context<Shell>) -> Div {
     let line = |text| text_line(Pane::Pulls, cx, text);
@@ -35,7 +37,110 @@ fn summary(p: &Pull, mut card: Div, cx: &Context<Shell>) -> Div {
     }
     card
 }
+
+fn destination_copy(
+    face: &CardFace,
+    name: &str,
+    short_head: &str,
+    t: Theme,
+) -> (String, u32, Face, bool) {
+    match face {
+        CardFace::Setup => (
+            format!("Pair both windows to approve here. You can still approve on {name}."),
+            t.muted,
+            Face::Disabled,
+            false,
+        ),
+        CardFace::Ready => (format!("Paired with {name}"), t.muted, Face::Rest, true),
+        CardFace::Busy => (
+            format!("Checking {short_head}…"),
+            t.muted,
+            Face::Busy("Approving…"),
+            true,
+        ),
+        CardFace::Unknown => (
+            format!("Checking whether {name} saved your approval…"),
+            t.needs_you,
+            Face::Busy("Checking…"),
+            false,
+        ),
+        CardFace::Stale => (
+            format!("Version changed on {name}. Refresh and review the new version."),
+            t.needs_you,
+            Face::Disabled,
+            false,
+        ),
+        CardFace::Expired => (
+            "Request expired. Refresh and approve again.".into(),
+            t.needs_you,
+            Face::Disabled,
+            false,
+        ),
+        CardFace::Unpaired => (
+            format!("Pairing ended. Pair both windows again or approve on {name}."),
+            t.needs_you,
+            Face::Disabled,
+            false,
+        ),
+        CardFace::Receipt { from, at } => {
+            let prefix = match from {
+                Some(window) => format!("Approved from {window} · {short_head}"),
+                None => format!("Approved on {name} · {short_head}"),
+            };
+            let text = match format_utc_hhmm(at.as_deref()) {
+                Some(hhmm) => format!("{prefix} · {hhmm}"),
+                None => prefix,
+            };
+            (text, t.closed, Face::Disabled, false)
+        }
+    }
+}
+
 impl Shell {
+    fn activate_signed_far_approval(
+        &mut self,
+        project_key: &str,
+        pull_url: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(machine_id) = self.machines.current().cloned() else {
+            return;
+        };
+        let Some(machine_name) = self.machines.selected.clone() else {
+            return;
+        };
+        let Some(session) = self.machines.session() else {
+            return;
+        };
+        if session.state != super::State::Connected {
+            return;
+        }
+        let Some(data) = session.data.clone() else {
+            return;
+        };
+        let Some(project) = data.projects.iter().find(|p| p.key == project_key) else {
+            return;
+        };
+        let Some(pull) = project
+            .sections
+            .pulls
+            .rows
+            .iter()
+            .flatten()
+            .find(|p| p.url == pull_url)
+        else {
+            return;
+        };
+        if self
+            .machines
+            .signed_approvals
+            .activate(&machine_id, &machine_name, &data, project, pull)
+            .is_some()
+        {
+            cx.notify();
+        }
+    }
+
     pub(super) fn pull_card(
         &self,
         project: &Project,
@@ -55,30 +160,85 @@ impl Shell {
         {
             details = details.child(row().child(button));
         }
-        Shell::read_only_pull(t, &source, name, p, cx)
-            .child(details)
-            .child(
-                row().flex_wrap().children(chat).children(fix).child(
-                    crate::kit::primary(
-                        t,
-                        SharedString::from(format!("far-approve-{}-{}", project.key, p.number)),
-                        "Approve".into(),
-                        crate::kit::State::Disabled,
-                    )
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| {
-                            crate::connection::Tip(
-                                "Pull approval is unavailable on another machine.".into(),
-                                t,
-                            )
-                        })
-                        .into()
-                    }),
-                ),
+        let card_face = match (
+            self.machines.current(),
+            self.machines.session(),
+            self.machines.session().and_then(|s| s.data.as_ref()),
+        ) {
+            (Some(machine), Some(session), Some(data)) => self.machines.signed_approvals.face(
+                machine,
+                name,
+                session.state == super::State::Connected,
+                data,
+                project,
+                p,
+            ),
+            _ => CardFace::Setup,
+        };
+        let short_head = p.oid.get(..7).unwrap_or(&p.oid);
+        let (note_text, note_color, button_face, inline) =
+            destination_copy(&card_face, name, short_head, t);
+        let note = text_line(Pane::Pulls, cx, note_text).text_color(rgb(note_color));
+        let card = Shell::read_only_pull(t, &source, name, p, cx).child(details);
+
+        if matches!(card_face, CardFace::Receipt { .. }) {
+            let has_aux = chat.is_some() || fix.is_some();
+            return card
+                .when(has_aux, |c| {
+                    c.child(row().flex_wrap().children(chat).children(fix))
+                })
+                .child(note);
+        }
+
+        let button_id = SharedString::from(format!("far-approve-{}-{}", project.key, p.number));
+        let button_label = format!("Approve on {name}");
+        let mut button = kit::primary(t, button_id, button_label, button_face)
+            .min_w(px(206.))
+            .flex_none();
+        if card_face == CardFace::Ready {
+            let project_key = project.key.clone();
+            let pull_url = p.url.clone();
+            button =
+                button
+                    .key_context("FarApprove")
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        cx.stop_propagation();
+                        shell.activate_signed_far_approval(&project_key, &pull_url, cx);
+                    }));
+        }
+        let unknown_refresh = (card_face == CardFace::Unknown).then(|| {
+            let refresh_id =
+                SharedString::from(format!("far-approve-refresh-{}-{}", project.key, p.number));
+            kit::secondary(t, refresh_id, "Refresh".into(), Face::Rest).on_click(cx.listener(
+                |shell, _, _, cx| {
+                    shell.refresh_machine_view(cx);
+                },
+            ))
+        });
+
+        if inline {
+            card.child(
+                row()
+                    .flex_wrap()
+                    .children(chat)
+                    .children(fix)
+                    .child(button)
+                    .child(note),
             )
-            .when(p.fix_op().is_none(), |card| {
-                card.child(t.read_only_note(name))
-            })
+        } else {
+            card.child(
+                stack()
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .children(chat)
+                            .children(fix)
+                            .child(button)
+                            .children(unknown_refresh),
+                    )
+                    .child(note),
+            )
+        }
     }
     fn pull_details(
         &self,
@@ -129,13 +289,26 @@ impl Shell {
             pull_version: version.clone(),
             head: p.oid.clone(),
         };
+        let id = SharedString::from(format!("fix-{}-{}", key.project, key.id));
         let mut retry = false;
         if let Some(decision) = self.machines.answers.find(&key)
             && (decision.pending() || decision.reviewed.version() == version)
         {
             card = card.child(text_line(Pane::Pulls, cx, status(decision)));
             retry = decision.phase == Phase::Retryable && decision.reviewed.version() == version;
-            if (decision.pending() && !retry) || decision.phase == Phase::Confirmed {
+            if decision.pending() && !retry {
+                // Keep the kit busy button in place as on the local pull card (docket-4kb.13).
+                return (
+                    card,
+                    Some(kit::secondary(
+                        t,
+                        id,
+                        "Send back for a fix".into(),
+                        Face::Busy("Sending…"),
+                    )),
+                );
+            }
+            if decision.phase == Phase::Confirmed {
                 return (card, None);
             }
         }
@@ -149,12 +322,11 @@ impl Shell {
         } else {
             ("Retry notice", Click::Fix(op))
         };
-        let id = SharedString::from(format!("fix-{}-{}", key.project, key.id));
-        let fix = t
-            .button(id, label.into(), true)
-            .on_click(cx.listener(move |shell, _, _, cx| {
+        let fix = kit::secondary(t, id, label.into(), Face::Rest).on_click(cx.listener(
+            move |shell, _, _, cx| {
                 shell.far_click(&key, &reviewed, click.clone(), cx);
-            }));
+            },
+        ));
         (card, Some(fix))
     }
 }

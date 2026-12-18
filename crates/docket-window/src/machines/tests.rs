@@ -77,6 +77,139 @@ fn legacy_approval_is_unknown() {
 }
 
 impl Machines {
+    pub(crate) fn signed_pull_setup(&mut self, recording_name: &str) {
+        self.selected = Some("work_mac".into());
+        self.pull_fixture(false);
+        self.routes.first_mut().unwrap().name = recording_name.into();
+        self.selected = Some(recording_name.into());
+        self.signed_approvals = super::signed_approval::SignedApprovals::default();
+    }
+
+    pub(crate) fn signed_pull_disconnect(&mut self) {
+        let key = self.current().unwrap().clone();
+        self.signed_approvals.on_disconnect(&key);
+    }
+
+    pub(crate) fn signed_pull_reset(&mut self) {
+        self.signed_approvals.attempts.clear();
+    }
+
+    pub(crate) fn signed_pull_fixture(&mut self, recording_name: &str, approving_name: &str) {
+        use docket_core::pull::signed::{
+            DeploymentGate, Direction, MemoryKeyProvider, PairTranscript, PullLifecycle,
+            ReviewSnapshot, SignedReview,
+            pair::{build_record, new_contribution},
+        };
+        self.selected = Some("work_mac".into());
+        self.pull_fixture(false);
+        self.routes.first_mut().unwrap().name = recording_name.into();
+        self.selected = Some(recording_name.into());
+        let machine_id = self.current().unwrap().clone();
+        let data = self.session_mut().unwrap().data.as_mut().unwrap();
+        data.signed_approval_version = Some(1);
+        let store = data.store.clone();
+        let project = data.projects.first_mut().unwrap();
+        project.name = "docket".into();
+        let pull = project
+            .sections
+            .pulls
+            .rows
+            .as_mut()
+            .unwrap()
+            .first_mut()
+            .unwrap();
+        pull.url = "https://github.com/demo/docket/pull/42".into();
+
+        let app_keys = MemoryKeyProvider::new();
+        let rec_keys = MemoryKeyProvider::new();
+        let now: jiff::Timestamp = "2026-12-17T14:32:00Z".parse().unwrap();
+        let app_c = new_contribution(
+            Direction::Approving,
+            approving_name,
+            "ep-app",
+            "k-app",
+            &store,
+            vec!["docket".into()],
+            &app_keys,
+        )
+        .unwrap();
+        let rec_c = new_contribution(
+            Direction::Recording,
+            recording_name,
+            "ep-rec",
+            "k-rec",
+            &store,
+            vec!["docket".into()],
+            &rec_keys,
+        )
+        .unwrap();
+        let transcript = PairTranscript::build(
+            1,
+            app_c.clone(),
+            &app_c.commitment().unwrap(),
+            rec_c.clone(),
+            &rec_c.commitment().unwrap(),
+            now,
+        )
+        .unwrap();
+        let ac = transcript.sign_confirmation(&app_keys, "k-app").unwrap();
+        let rc = transcript.sign_confirmation(&rec_keys, "k-rec").unwrap();
+        let app_pair = build_record(
+            &transcript,
+            Direction::Approving,
+            "k-app",
+            ac.clone(),
+            rc.clone(),
+        )
+        .unwrap();
+        let rec_pair = build_record(&transcript, Direction::Recording, "k-rec", ac, rc).unwrap();
+        let snapshot = ReviewSnapshot {
+            store: store.clone(),
+            project: "docket".into(),
+            target: pull.url.clone(),
+            head: pull.oid.clone(),
+            base_ref: pull.base.clone(),
+            base_oid: "b".repeat(40),
+            branch: pull.head.clone(),
+            title: pull.title.clone(),
+            body: pull.body.clone(),
+            files: vec!["src/selection.rs".into()],
+            lifecycle: PullLifecycle::Open,
+            checks: vec![],
+            conflicts: false,
+            approved: false,
+            design: vec![],
+        };
+        pull.details.signed_review =
+            Some(SignedReview::sign(snapshot, &rec_pair, &rec_keys).unwrap());
+        let data_clone = data.clone();
+        self.signed_approvals.gate = DeploymentGate::verified_for_provider("test-provider");
+        self.signed_approvals
+            .pairings
+            .insert((machine_id.clone(), store), app_pair);
+        self.signed_approvals
+            .observe(&machine_id, recording_name, true, &data_clone);
+    }
+
+    pub(crate) fn signed_pull_outcome(&mut self, outcome: remote::Outcome) {
+        let machine_id = self.current().unwrap().clone();
+        let store = self.session().unwrap().data.as_ref().unwrap().store.clone();
+        let action_id = self
+            .signed_approvals
+            .attempts
+            .values()
+            .find_map(|a| a.action_id.clone())
+            .unwrap();
+        let receipt = remote::Receipt {
+            v: 1,
+            store: store.clone(),
+            id: action_id,
+            outcome,
+        };
+        self.signed_approvals
+            .reconcile_receipt(&machine_id, &store, &receipt);
+    }
+
     pub(crate) fn pull_fixture(&mut self, conflict: bool) {
         self.fixture("connected", vec![]);
         let data = self.session_mut().unwrap().data.as_mut().unwrap();

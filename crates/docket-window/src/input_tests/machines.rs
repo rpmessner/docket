@@ -1091,9 +1091,9 @@ fn far_pull_card() {
         });
         s.draw();
         s.hit("Pull requests");
-        assert!(s.visible("Read only on work_mac"));
+        assert!(s.visible("Pair both windows to approve here. You can still approve on work_mac."));
         assert!(s.visible("src/selection.rs   +18 −4"));
-        assert!(!s.visible("Approve") && !s.visible("Send back for a fix"));
+        assert!(!s.visible("Approve on work_mac") && !s.visible("Send back for a fix"));
         capture(&mut s, width, "pull-details");
         assert!(!s.visible("Load image"));
         s.hit("Chart preview");
@@ -1185,9 +1185,9 @@ fn machine_switch() {
         assert!(s.visible("Your steps"));
         s.hit("Pull requests");
         s.draw();
-        assert!(s.visible("#42   Keep the selected project"));
-        assert!(s.visible("Read only on work_mac"));
-        assert!(!s.visible("Approve"));
+        let setup_note = "Pair both windows to approve here. You can still approve on work_mac.";
+        assert!(s.visible("#42   Keep the selected project") && s.visible(setup_note));
+        assert!(!s.visible("Approve on work_mac"));
         capture(&mut s, width, "pulls");
         s.hit("Work approvals");
         s.hit("Project picker");
@@ -1232,6 +1232,140 @@ fn machine_switch() {
         assert_eq!(
             store.show(&id).unwrap().header.status,
             docket_core::question::State::Open
+        );
+    }
+}
+
+#[test]
+fn signed_far_approval_destination_card_flows_and_copy() {
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 1040.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.signed_pull_setup("desktop");
+        });
+        s.draw();
+        s.hit("Pull requests");
+        // Default production Rule 1 gate is off -> Setup state.
+        assert!(s.visible("Pair both windows to approve here. You can still approve on desktop."));
+        assert!(!s.visible("Approve on desktop"));
+
+        // Enable verified pairing + signed review (my_mac -> desktop) -> Ready state.
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.signed_pull_fixture("desktop", "my_mac");
+            cx.notify();
+        });
+        s.draw();
+        assert!(s.visible("Approve on desktop"));
+        assert!(s.visible("Paired with desktop"));
+
+        // One click activates -> Busy state with kit busy button & short head check.
+        s.hit("Approve on desktop");
+        assert!(s.visible("Approving…"));
+        assert!(s.visible("Checking a41bc27…"));
+        assert!(s.visible("moving edge"));
+        assert!(!s.visible("Approve on desktop"));
+
+        // Reduced motion renders static busy edge instead of moving edge.
+        s.app.update(|cx| cx.set_reduce_motion(true));
+        s.draw();
+        assert!(s.visible("static edge"));
+        s.app.update(|cx| cx.set_reduce_motion(false));
+
+        // Reply lost on disconnect -> Unknown state with Refresh, never retry.
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.signed_pull_disconnect();
+        });
+        s.draw();
+        assert!(s.visible("Checking whether desktop saved your approval…"));
+        assert!(s.visible("Checking…"));
+        assert!(!s.visible("Approve on desktop"));
+
+        // Verified receipt arrives -> Receipt replaces the button with provenance.
+        s.shell.update(&mut s.app, |shell, _| {
+            shell
+                .machines
+                .signed_pull_outcome(docket_core::remote::Outcome::Confirmed {
+                    address: None,
+                    at: "2026-12-17T14:32:00Z".into(),
+                    version: "rev-1".into(),
+                    notice: docket_core::remote::Notice::None,
+                });
+        });
+        s.draw();
+        assert!(s.visible("Approved from my_mac · a41bc27 · 14:32 UTC"));
+        assert!(!s.visible("Approve on desktop"));
+        assert!(!s.visible("Approving…"));
+
+        // Test refusal copy: Stale, Expired, Unpaired.
+        let refusals = [
+            (
+                docket_core::remote::Outcome::Changed {
+                    reason: "Version changed".into(),
+                },
+                "Version changed on desktop. Refresh and review the new version.",
+            ),
+            (
+                docket_core::remote::Outcome::Refused {
+                    reason: "Request expired. Refresh and approve again.".into(),
+                },
+                "Request expired. Refresh and approve again.",
+            ),
+            (
+                docket_core::remote::Outcome::Refused {
+                    reason: "Pairing ended.".into(),
+                },
+                "Pairing ended. Pair both windows again or approve on desktop.",
+            ),
+        ];
+        for (outcome, expected) in refusals {
+            s.shell.update(&mut s.app, |shell, cx| {
+                shell.machines.signed_pull_reset();
+                shell.machines.signed_pull_fixture("desktop", "my_mac");
+                cx.notify();
+            });
+            s.draw();
+            s.hit("Approve on desktop");
+            s.shell.update(&mut s.app, |shell, cx| {
+                shell.machines.signed_pull_outcome(outcome);
+                cx.notify();
+            });
+            s.draw();
+            assert!(
+                s.visible(expected) && !s.visible("Approve on desktop"),
+                "missing: {expected}"
+            );
+        }
+
+        // Verify keyboard Tab reaches the Ready Destination button and Enter activates it.
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.signed_pull_reset();
+            shell.machines.signed_pull_fixture("desktop", "my_mac");
+            cx.notify();
+        });
+        s.draw();
+        let mut focused = false;
+        for _ in 0..40 {
+            s.list_key("tab");
+            s.draw();
+            if s.app
+                .update_window(s.handle.into(), |_, w, _| {
+                    w.context_stack().iter().any(|c| c.contains("FarApprove"))
+                })
+                .unwrap()
+            {
+                focused = true;
+                break;
+            }
+        }
+        assert!(
+            focused,
+            "keyboard Tab must focus Approve on desktop at width {width}"
+        );
+        super::kit::key(&mut s, "enter");
+        assert!(
+            s.visible("Approving…"),
+            "Enter must activate Approve on desktop at width {width}"
         );
     }
 }

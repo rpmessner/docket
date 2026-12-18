@@ -881,15 +881,22 @@ impl Shell {
                     kit::secondary(t, "retry", retry.into(), kit::State::Rest)
                         .on_key_down(kit::tab_key)
                         .on_click(cx.listener(|shell, _, _, cx| {
-                            if let Some(s) = shell.machines.session_mut() {
-                                s.retry_document();
-                            }
-                            shell.machines.visit();
-                            shell.discover(cx);
-                            cx.notify();
+                            shell.refresh_machine_view(cx);
                         })),
                 )
             })
+    }
+
+    pub(super) fn refresh_machine_view(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.machines.current().cloned() {
+            self.machines.signed_approvals.refresh_machine(&id);
+        }
+        if let Some(s) = self.machines.session_mut() {
+            s.retry_document();
+        }
+        self.machines.visit();
+        self.discover(cx);
+        cx.notify();
     }
 
     fn far_decisions_visible(&self, s: &Session) -> bool {
