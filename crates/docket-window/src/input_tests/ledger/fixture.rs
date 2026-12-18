@@ -176,7 +176,10 @@ fn review(root: std::path::PathBuf) -> Model {
                     by: "coordinator".into(),
                     at: String::new(),
                     approved_at: String::new(),
+                    recheck: None,
                     ask_text: None,
+                    owner: None,
+                    clearable: None,
                 },
             );
         }
@@ -200,7 +203,10 @@ fn review(root: std::path::PathBuf) -> Model {
                 by: "coordinator".into(),
                 at: "2020-01-01T00:00:00Z".into(),
                 approved_at: String::new(),
+                recheck: None,
                 ask_text: None,
+                owner: None,
+                clearable: None,
             },
         );
     }

@@ -3,8 +3,10 @@ use crate::{
     Decision, Repository, Status, Ticket, TicketType, pickup::Hold, question::Question, steps,
 };
 pub mod ledger;
+pub mod usage_limit;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+pub use usage_limit::UsageLimit;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,6 +94,14 @@ pub enum Accounted {
     BuildError {
         terminal: String,
     },
+    UsageLimit {
+        terminal: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
+        detail: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reset_at: Option<String>,
+    },
     GateStalled {
         terminal: String,
         stall: GateStallKind,
@@ -103,6 +113,8 @@ pub enum Accounted {
     },
     Held {
         reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        clearable: Option<bool>,
     },
     InReview {
         pull: u64,
@@ -161,6 +173,15 @@ impl Accounted {
             Self::TurnEnded { terminal } => format!("{terminal} finished its turn, not closed out"),
             Self::BuildBlocked { terminal } => format!("build blocked in {terminal}"),
             Self::BuildError { terminal } => format!("build error in {terminal}"),
+            Self::UsageLimit {
+                terminal,
+                harness,
+                detail,
+                ..
+            } => match harness {
+                Some(name) => format!("{terminal} ({name}) stopped on usage limit: {detail}"),
+                None => format!("{terminal} stopped on usage limit: {detail}"),
+            },
             Self::GateStalled {
                 terminal,
                 stall,
@@ -233,6 +254,12 @@ pub struct StaleHold {
     other_open_ask: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pull_request_is_the_ask: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clearable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    condition: Option<crate::pickup::ConditionKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reset_at: Option<String>,
 }
 
 /// Account and date hold diagnostics at the same instant. A duplicate ask
@@ -292,13 +319,19 @@ pub fn board_account_at(
                 .terminals
                 .as_ref()
                 .is_some_and(|map| !map.contains_key(id));
-        if expired(hold, age) || other_open_ask.is_some() || beside_pull {
+        let clearable = hold.is_clearable_at(now);
+        if expired(hold, age) || other_open_ask.is_some() || beside_pull || clearable {
             stale.push(StaleHold {
                 id: id.clone(),
                 reason: hold.reason.clone(),
                 age_minutes: age.as_secs().div_euclid(60),
                 other_open_ask,
                 pull_request_is_the_ask: beside_pull.then_some(true),
+                clearable: clearable.then_some(true),
+                condition: clearable.then(|| hold.condition()).flatten(),
+                reset_at: clearable
+                    .then(|| hold.recheck.as_ref().and_then(|r| r.reset_at.clone()))
+                    .flatten(),
             });
         }
     }
@@ -320,6 +353,16 @@ impl Evidence<'_> {
                         .as_ref()
                         .and_then(|gate| gate.stalled(terminal.clone(), now.as_second()))
                         .unwrap_or(Accounted::Building { terminal }),
+                    Turn::Ended | Turn::Blocked | Turn::Error
+                        if let Some(limit) = &b.usage_limit =>
+                    {
+                        Accounted::UsageLimit {
+                            terminal,
+                            harness: limit.harness.clone(),
+                            detail: limit.detail.clone(),
+                            reset_at: limit.reset_at.clone(),
+                        }
+                    }
                     Turn::Ended => Accounted::TurnEnded { terminal },
                     Turn::Blocked => Accounted::BuildBlocked { terminal },
                     Turn::Error => Accounted::BuildError { terminal },
@@ -361,6 +404,7 @@ impl Evidence<'_> {
             }
             return Some(Accounted::Held {
                 reason: hold.reason.clone(),
+                clearable: hold.is_clearable_at(now).then_some(true),
             });
         }
         self.pulls
@@ -392,6 +436,7 @@ fn waiting(
                 | Accounted::TurnEnded { .. }
                 | Accounted::BuildBlocked { .. }
                 | Accounted::BuildError { .. }
+                | Accounted::UsageLimit { .. }
                 | Accounted::GateStalled { .. },
             ) => {
                 // Epics are removed from the report, so their problems cannot stand alone.
@@ -405,7 +450,7 @@ fn waiting(
             }
             Some(Building { terminal }) => format!("building in {terminal}"),
             Some(Asked { id }) => format!("waiting for {id}"),
-            Some(Held { reason }) => format!("held: {reason}"),
+            Some(Held { reason, .. }) => format!("held: {reason}"),
             Some(InReview { pull }) => format!("pull request #{pull}"),
             Some(Accounted::WaitingForSlot { .. }) => "waiting for a slot".into(),
             Some(Accounted::WaitingForUndo) => "waiting for Undo".into(),

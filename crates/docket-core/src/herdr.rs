@@ -112,6 +112,7 @@ pub struct Build {
     pub terminal: String,
     pub turn: Turn,
     pub gate: Option<crate::stalled::GateActivity>,
+    pub usage_limit: Option<crate::stalled::UsageLimit>,
 }
 
 impl Terminal {
@@ -175,6 +176,8 @@ pub struct Snapshot {
     pub(crate) finished: BTreeMap<String, Terminal>,
     self_builds: BTreeMap<String, String>,
     gate_activities: BTreeMap<String, crate::stalled::GateActivity>,
+    usage_limits: BTreeMap<String, crate::stalled::UsageLimit>,
+    finished_usage_limits: BTreeMap<String, (String, crate::stalled::UsageLimit)>,
 }
 
 fn loop_root(root: &Path) -> Option<PathBuf> {
@@ -242,6 +245,9 @@ impl Snapshot {
                             terminal: address.clone(),
                             turn,
                             gate: self.gate_activities.get(address).cloned(),
+                            usage_limit: (turn != Turn::Building)
+                                .then(|| self.usage_limits.get(address).cloned())
+                                .flatten(),
                         },
                     );
                 }
@@ -257,11 +263,90 @@ impl Snapshot {
                         terminal: coordinator.clone(),
                         turn: Turn::Building,
                         gate: self.gate_activities.get(coordinator).cloned(),
+                        usage_limit: None,
+                    },
+                );
+            }
+        }
+        for (id, (terminal, limit)) in &self.finished_usage_limits {
+            if !result.contains_key(id) {
+                result.insert(
+                    id.clone(),
+                    Build {
+                        terminal: terminal.clone(),
+                        turn: Turn::Error,
+                        gate: None,
+                        usage_limit: Some(limit.clone()),
                     },
                 );
             }
         }
         result
+    }
+
+    /// Inspect final screens of stopped and finished build terminals for known
+    /// usage-limit errors (agy, pi, codex). Unreadable or unknown screens stay unchanged.
+    pub fn inspect_usage_limits(&mut self, repo: &crate::Repository) {
+        let Ok(hc) = snapshot_client() else {
+            return;
+        };
+        let Ok(deadline) = scan_deadline(Duration::from_secs(3)) else {
+            return;
+        };
+        let approved: BTreeSet<String> = repo
+            .approved_work()
+            .filter(|t| {
+                t.status() != crate::Status::Closed && t.ticket_type != crate::TicketType::Epic
+            })
+            .map(|t| t.id.clone())
+            .collect();
+        if approved.is_empty() {
+            return;
+        }
+        let live = self.ticket_terminals();
+        let mut checked_live = BTreeSet::new();
+        for (id, build) in &live {
+            if !approved.contains(id)
+                || build.turn == Turn::Building
+                || !checked_live.insert(build.terminal.clone())
+            {
+                continue;
+            }
+            let app = self
+                .terminals
+                .get(&build.terminal)
+                .and_then(|t| t.status.as_ref()?.app.as_deref());
+            if let Ok(screen) = read_screen(&hc, &build.terminal, deadline)
+                && let Some(limit) = crate::stalled::usage_limit::detect(&screen, app)
+            {
+                self.usage_limits.insert(build.terminal.clone(), limit);
+            }
+        }
+        let main = loop_root(&repo.root);
+        for id in approved {
+            if live.contains_key(&id) || Instant::now() >= deadline {
+                continue;
+            }
+            let Some(ticket) = repo.get(&id) else {
+                continue;
+            };
+            let unblocked = ticket
+                .blocked_by
+                .iter()
+                .all(|blocker| repo.blocker_closed(ticket, blocker));
+            let has_loop = main
+                .as_deref()
+                .is_some_and(|root| root.join("builds").join(&id).join("loop.md").is_file());
+            if ticket.status() != crate::Status::InProgress && !unblocked && !has_loop {
+                continue;
+            }
+            if let Some((addr, app)) = latest_finished_build(&hc, main.as_deref(), &id, deadline)
+                && let Ok(screen) = read_screen(&hc, &addr, deadline)
+                && let Some(limit) = crate::stalled::usage_limit::detect(&screen, app.as_deref())
+            {
+                self.finished_usage_limits.insert(id, (addr, limit));
+            }
+        }
     }
 
     /// Display name of a live terminal, never a routing address.
@@ -311,6 +396,7 @@ impl Snapshot {
                     terminal: coordinator,
                     turn: Turn::Building,
                     gate,
+                    usage_limit: None,
                 },
             );
         });
@@ -418,6 +504,76 @@ fn scan_deadline(normal: Duration) -> io::Result<Instant> {
     Instant::now()
         .checked_add(budget)
         .ok_or_else(|| io::ErrorKind::TimedOut.into())
+}
+
+fn read_screen(hc: &Client, address: &str, deadline: Instant) -> io::Result<String> {
+    #[derive(Deserialize)]
+    struct Screen {
+        text: String,
+    }
+    if address.is_empty() || address.starts_with('-') || !local_address(address) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let screen: Screen =
+        snapshot_query(hc, &["read", "--lines", "0", "--json", address], deadline)?;
+    Ok(screen.text)
+}
+
+fn latest_finished_build(
+    hc: &Client,
+    main: Option<&Path>,
+    id: &str,
+    deadline: Instant,
+) -> Option<(String, Option<String>)> {
+    let mut candidates = BTreeSet::new();
+    if let Some(root) = main
+        && let Ok(record) = crate::doc::read_loop_in(root, id)
+        && let Some(addr) = record.terminal()
+        && local_address(addr)
+        && !addr.is_empty()
+        && !addr.starts_with('-')
+    {
+        candidates.insert(addr.to_owned());
+    }
+    let label = format!("ticket={id}");
+    if let Ok(listing) =
+        snapshot_query::<Listing>(hc, &["ls", "--all", "--label", &label, "--json"], deadline)
+    {
+        for entry in listing.local_terminals() {
+            if matches!(entry.state, State::Finished) {
+                candidates.insert(entry.address);
+            }
+        }
+    }
+    let mut best: Option<(u64, String, Option<String>)> = None;
+    for addr in candidates {
+        let Ok(terminal) = snapshot_query::<Terminal>(hc, &["get", &addr, "--json"], deadline)
+        else {
+            continue;
+        };
+        if terminal.live() || terminal.address.as_deref() != Some(addr.as_str()) {
+            continue;
+        }
+        let Some(labels) = terminal.labels.as_ref() else {
+            continue;
+        };
+        if labels.scratch.as_deref() == Some("1") || terminal.issue_chat() {
+            continue;
+        }
+        let matches_ticket = labels
+            .ticket
+            .as_deref()
+            .is_some_and(|raw| ticket_ids(raw).any(|item| item == id));
+        if !matches_ticket {
+            continue;
+        }
+        let stamp = terminal.finished_ms.or(terminal.created_ms).unwrap_or(0);
+        let app = terminal.status.as_ref().and_then(|s| s.app.clone());
+        if best.as_ref().is_none_or(|(old, _, _)| stamp >= *old) {
+            best = Some((stamp, addr, app));
+        }
+    }
+    best.map(|(_, addr, app)| (addr, app))
 }
 
 fn coordinator_history(hc: &Client) -> io::Result<BTreeMap<String, Terminal>> {
@@ -1020,6 +1176,7 @@ printf true
                 terminal: "t2j6".into(),
                 turn: super::Turn::Building,
                 gate: None,
+                usage_limit: None,
             })
         );
         let live_ids = live_snap.building_ids_for(&repo);
@@ -1060,6 +1217,7 @@ printf true
                 terminal: "t2j6".into(),
                 turn: super::Turn::Building,
                 gate: None,
+                usage_limit: None,
             })
         );
         assert!(observed.building_ids().contains("ex-1"));
@@ -1133,6 +1291,7 @@ printf true
                 terminal: "t5".into(),
                 turn: super::Turn::Building,
                 gate: None,
+                usage_limit: None,
             })
         );
         let live = snap.building_ids_for(&repo);
@@ -1200,6 +1359,7 @@ printf true
                 terminal: "t2j6".into(),
                 turn: super::Turn::Building,
                 gate: None,
+                usage_limit: None,
             })
         );
     }

@@ -4,7 +4,7 @@ use super::{
 use crate::{
     TicketType, graph,
     pickup::{
-        Hold, ask_id,
+        Hold, HoldKind, Recheck, ask_id,
         retention::{Effect, Event, State, observe},
     },
 };
@@ -21,40 +21,23 @@ fn line(text: &str) -> bool {
 mod asks;
 use asks::Asks;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WaitTarget {
-    Owner,
-    Instruction,
-    Rescope,
-    Ticket,
-    Ask,
-    Pull,
-}
-
-impl WaitTarget {
-    fn parse(text: &str) -> Option<Self> {
-        if let Some(id) = text.strip_prefix("instruction:") {
-            return (id.len() == 12 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
-                .then_some(Self::Instruction);
-        }
-        match text {
-            "owner" => Some(Self::Owner),
-            "rescope" => Some(Self::Rescope),
-            id if valid_id(id) => Some(Self::Ticket),
-            id if ask_id(id) => Some(Self::Ask),
-            url if crate::forge::pull_identity(url).is_some() => Some(Self::Pull),
-            _ => None,
-        }
-    }
-}
-
 impl Hold {
     fn valid(&self, id: &str) -> bool {
+        let Some(target) = HoldKind::parse(&self.waits_on) else {
+            return false;
+        };
+        let recheck_ok = if target.requires_recheck() {
+            self.recheck.as_ref().is_some_and(Recheck::valid)
+        } else {
+            self.recheck.is_none()
+        };
         self.ask_text.is_none()
+            && self.owner.is_none()
+            && self.clearable.is_none()
+            && recheck_ok
             && line(&self.reason)
             && line(&self.by)
             && self.waits_on != id
-            && WaitTarget::parse(&self.waits_on).is_some()
             && [&self.at, &self.approved_at]
                 .iter()
                 .all(|s| s.ends_with('Z') && s.parse::<jiff::Timestamp>().is_ok())
@@ -137,13 +120,14 @@ impl Repository {
 
     fn resolve(&self, hold: &mut Hold, roots: &[PathBuf]) -> Option<(PathBuf, Status)> {
         let id = &hold.waits_on;
-        match WaitTarget::parse(id)? {
-            WaitTarget::Ticket => return self.target(id, roots),
-            WaitTarget::Owner
-            | WaitTarget::Instruction
-            | WaitTarget::Rescope
-            | WaitTarget::Pull => return None,
-            WaitTarget::Ask => {}
+        match HoldKind::parse(id)? {
+            HoldKind::Ticket => return self.target(id, roots),
+            HoldKind::Owner
+            | HoldKind::Instruction
+            | HoldKind::Rescope
+            | HoldKind::Pull
+            | HoldKind::Condition(_) => return None,
+            HoldKind::Ask => {}
         }
         let root = Self::configured_ask_root(id, roots)?;
         let Ok(repo) = Self::load(&root) else {
@@ -196,9 +180,45 @@ impl Repository {
         by: &str,
         roots: &[PathBuf],
     ) -> Result<Hold, RepositoryError> {
-        let target = WaitTarget::parse(waits_on)
+        self.hold_with_recheck(id, reason, waits_on, by, None, roots)
+    }
+
+    fn validate_recheck(
+        &self,
+        target: HoldKind,
+        recheck: Option<&Recheck>,
+    ) -> Result<(), RepositoryError> {
+        if target.requires_recheck() {
+            if !recheck.is_some_and(Recheck::valid) {
+                return Err(invalid(
+                    &self.root,
+                    "condition hold requires --recheck or --reset-at (UTC timestamp ending in Z)",
+                ));
+            }
+        } else if recheck.is_some() {
+            return Err(invalid(
+                &self.root,
+                "--recheck and --reset-at require --waits-on condition:<auth|quota|harness>",
+            ));
+        }
+        Ok(())
+    }
+
+    /// # Errors
+    /// Requires ready approval, an identified session, an open wait target, and valid recheck rules.
+    pub fn hold_with_recheck(
+        &self,
+        id: &str,
+        reason: &str,
+        waits_on: &str,
+        by: &str,
+        recheck: Option<Recheck>,
+        roots: &[PathBuf],
+    ) -> Result<Hold, RepositoryError> {
+        let target = HoldKind::parse(waits_on)
             .ok_or_else(|| invalid(&self.root, "expected a valid wait target"))?;
-        if target == WaitTarget::Ticket
+        self.validate_recheck(target, recheck.as_ref())?;
+        if target == HoldKind::Ticket
             && !matches!(self.target(waits_on,roots),Some((_, status)) if status != Status::Closed)
         {
             return Err(invalid(
@@ -214,12 +234,13 @@ impl Repository {
         };
         let mut external = None;
         let asks = match target {
-            WaitTarget::Owner => Some(Asks::open(&self.root)?),
-            WaitTarget::Ticket
-            | WaitTarget::Instruction
-            | WaitTarget::Rescope
-            | WaitTarget::Pull => None,
-            WaitTarget::Ask => {
+            HoldKind::Owner => Some(Asks::open(&self.root)?),
+            HoldKind::Ticket
+            | HoldKind::Instruction
+            | HoldKind::Rescope
+            | HoldKind::Pull
+            | HoldKind::Condition(_) => None,
+            HoldKind::Ask => {
                 let root = Self::configured_ask_root(waits_on, roots).ok_or_else(ask_error)?;
                 let store = Asks::open(&root)?;
                 if root == Self::main_checkout(&self.root)? {
@@ -236,11 +257,11 @@ impl Repository {
                 .ready_approval(id)
                 .ok_or_else(|| invalid(dir, "hold requires a ready approved ticket"))?;
             let mut ask_text = None;
-            if target == WaitTarget::Owner {
+            if target == HoldKind::Owner {
                 if let Some(store) = asks {
                     store.check_owner(&current, id, reason)?;
                 }
-            } else if target == WaitTarget::Ask {
+            } else if target == HoldKind::Ask {
                 let Some((Status::Open, text)) = asks
                     .and_then(|store| store.lookup_locked(&current, waits_on))
                     .or(external)
@@ -256,13 +277,17 @@ impl Repository {
                 }
                 ask_text = Some(text);
             }
+            let now = jiff::Timestamp::now();
             let mut hold = Hold {
                 reason: reason.trim().into(),
                 waits_on: waits_on.into(),
                 by: by.into(),
-                at: jiff::Timestamp::now().to_string(),
+                at: now.to_string(),
                 approved_at: approved_at.into(),
+                recheck,
                 ask_text: None,
+                owner: None,
+                clearable: None,
             };
             if !hold.valid(id) {
                 return Err(invalid(
@@ -276,6 +301,7 @@ impl Repository {
                 &serde_json::to_string(&hold).map_err(|e| invalid(&path, e.to_string()))?,
             )?;
             hold.ask_text = ask_text;
+            hold.populate_derived(now);
             Ok(hold)
         })
     }
@@ -326,6 +352,7 @@ impl Repository {
     /// Observe current holds without retiring expired records in the store.
     #[must_use]
     pub fn observed_holds(&self, roots: &[PathBuf]) -> BTreeMap<String, Hold> {
+        let now = jiff::Timestamp::now();
         self.holds
             .records
             .iter()
@@ -333,6 +360,7 @@ impl Repository {
                 self.go_source(id)?;
                 let mut row = hold.clone();
                 let target = self.resolve(&mut row, roots);
+                row.populate_derived(now);
                 (self.evidence(id, hold, target.map(|(_, status)| status)) == Event::Keep)
                     .then(|| (id.clone(), row))
             })
@@ -370,6 +398,7 @@ impl Repository {
         roots: &[PathBuf],
         closed: Option<(&str, std::time::SystemTime)>,
     ) -> Result<BTreeMap<String, Hold>, RepositoryError> {
+        let now = jiff::Timestamp::now();
         let mut active = BTreeMap::new();
         let mut pending = Vec::new();
         for (id, hold) in &self.holds.records {
@@ -387,6 +416,7 @@ impl Repository {
             } else {
                 self.resolve(&mut row, roots)
             };
+            row.populate_derived(now);
             if self.go_source(id).is_some() {
                 active.insert(id.clone(), row);
             }
