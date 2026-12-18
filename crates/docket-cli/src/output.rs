@@ -289,8 +289,10 @@ pub(crate) fn ticket(ticket: &Ticket, use_json: bool) -> io::Result<()> {
     }
     writeln!(out, "\n{}", ticket.body)
 }
-pub(crate) fn live_labels() -> io::Result<Option<std::collections::BTreeSet<String>>> {
-    Ok(observe()?.map(|s| docket_core::herdr::building_ids(&s.builds)))
+pub(crate) fn live_labels(
+    repo: &Repository,
+) -> io::Result<Option<std::collections::BTreeSet<String>>> {
+    Ok(observe()?.map(|s| s.building_ids_for(repo)))
 }
 
 fn observe() -> io::Result<Option<docket_core::herdr::Snapshot>> {
@@ -351,7 +353,7 @@ impl Facts {
         snapshot: Option<&docket_core::herdr::Snapshot>,
     ) -> io::Result<Self> {
         let terminals = match snapshot {
-            Some(observed) => observed.ticket_terminals(),
+            Some(observed) => observed.terminals_for(repo),
             None => std::collections::BTreeMap::new(),
         };
         let holds = repo
@@ -628,14 +630,17 @@ pub(crate) fn tickets(
     list: List,
     use_json: bool,
 ) -> io::Result<()> {
-    let snapshot = if matches!(list, List::All) {
+    let mut snapshot = if matches!(list, List::All) {
         None
     } else {
         observe()?
     };
+    if let Some(observed) = &mut snapshot {
+        observed.observe_repo(repo);
+    }
     let ids = snapshot
         .as_ref()
-        .map(|s| docket_core::herdr::building_ids(&s.builds));
+        .map(docket_core::herdr::Snapshot::building_ids);
     let live = ids.as_ref();
     let mut tickets = match list {
         List::Unmarked => repo
