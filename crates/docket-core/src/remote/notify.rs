@@ -101,11 +101,11 @@ fn recheck(r: &Request, ids: &[String]) -> std::io::Result<crate::coordinator::R
         return Err(Error::other("Project changed"));
     }
     let rows = pulls(root, Kind::Repos).map_err(Error::other)?;
-    let labels = herdr::live_builds()?;
-    let live = herdr::building_ids(&labels);
+    let snapshot = herdr::snapshot()?;
     let limits = crate::capacity::Limits::read(&docket_platform::window_config()?)?;
     let repo = Repository::load_with(root, Some(&roots)).map_err(Error::other)?;
-    let mut a = repo.remote_approvals(Some(&live), Some(&labels), Some(&limits))?;
+    let live = snapshot.building_ids_for(&repo);
+    let mut a = repo.remote_approvals(Some(&live), Some(&snapshot.builds), Some(&limits))?;
     let questions = Questions::open(root)
         .and_then(|s| s.list())
         .map_err(Error::other)?;

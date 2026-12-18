@@ -56,16 +56,27 @@ pub struct LoopRecord {
 /// Returns a path-specific error for missing, unreadable or malformed records.
 pub fn read_loop(cwd: &Path, ticket: &str) -> Result<LoopRecord, RepositoryError> {
     let path = super::build_path(cwd, "loop", ticket, false)?;
-    if !path.symlink_metadata().map_err(|e| io(&path, e))?.is_file()
-        || path.canonicalize().map_err(|e| io(&path, e))? != path
+    read_loop_at(&path, ticket)
+}
+
+pub(crate) fn read_loop_in(main: &Path, ticket: &str) -> Result<LoopRecord, RepositoryError> {
+    if !valid_id(ticket) {
+        return Err(invalid(main, "invalid ticket id"));
+    }
+    read_loop_at(&main.join("builds").join(ticket).join("loop.md"), ticket)
+}
+
+fn read_loop_at(path: &Path, ticket: &str) -> Result<LoopRecord, RepositoryError> {
+    if !path.symlink_metadata().map_err(|e| io(path, e))?.is_file()
+        || path.canonicalize().map_err(|e| io(path, e))? != path
     {
         return Err(invalid(
-            &path,
+            path,
             "expected a regular loop file without symlinks",
         ));
     }
-    let text = fs::read_to_string(&path).map_err(|e| io(&path, e))?;
-    parse(ticket, &text).map_err(|reason| invalid(&path, reason))
+    let text = fs::read_to_string(path).map_err(|e| io(path, e))?;
+    parse(ticket, &text).map_err(|reason| invalid(path, reason))
 }
 
 fn parse(ticket: &str, text: &str) -> Result<LoopRecord, String> {
@@ -127,6 +138,10 @@ impl LoopRecord {
             && self.worktree.as_deref().map(Path::new) == Some(cwd)
             && self.tickets.iter().any(|id| id == ticket))
         .then_some(self.coordinator.as_deref())?
+    }
+
+    pub(crate) fn self_build_coordinator(&self) -> Option<&str> {
+        (self.author.as_deref() == Some("coordinator")).then_some(self.coordinator.as_deref())?
     }
 
     fn consume(&mut self, line: &str, journal: bool, legacy: bool) -> Result<bool, String> {
