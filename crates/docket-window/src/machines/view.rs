@@ -625,6 +625,44 @@ impl Shell {
         }
         projects
     }
+    fn remote_project_tab(
+        &self,
+        projects: &[&Project],
+        current: Option<usize>,
+        index: Option<usize>,
+        t: Theme,
+    ) -> gpui::Stateful<Div> {
+        let Some(project) = index.and_then(|i| projects.get(i)) else {
+            return crate::view::all_projects_tab(
+                t,
+                current.is_none(),
+                self.compact_bar(),
+                self.picker.project_focus.as_ref(),
+            );
+        };
+        let label = project.name.as_str();
+        let tip = label.to_owned();
+        let active = index == current;
+        let totals = counts(project).map(Option::unwrap_or_default);
+        kit::rail_tab(
+            t,
+            ("quick-project", index.unwrap_or(projects.len())),
+            label.into(),
+            active,
+            true,
+            self.compact_bar(),
+        )
+        .when_some(
+            self.picker.project_focus.as_ref().filter(|_| active),
+            InteractiveElement::track_focus,
+        )
+        .map(crate::hit!(label.to_owned()))
+        .map(crate::hit!(format!("Project shortcut {label}")))
+        .max_w(self.repo_tab_max_w(true))
+        .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
+        .child(t.mark(label))
+        .child(Shell::project_badges(label, totals, false, t))
+    }
     fn machine_shortcuts(
         &self,
         s: &Session,
@@ -632,64 +670,41 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        use crate::view::{fit_tabs, more};
+        use crate::view::{all_projects_divider, fit_tabs, more};
         let projects = self.remote_projects(s);
         let current = projects
             .iter()
             .position(|p| Some(&p.key) == s.prefs.page.project.as_ref());
         let tab = |index: Option<usize>, _: &Context<Self>| {
-            let project = index.and_then(|i| projects.get(i));
-            let label = project.map_or("All projects", |p| p.name.as_str());
-            let tip = label.to_owned();
-            let active = index == current;
-            let totals = project.map_or_else(
-                || project_counts(s, None),
-                |p| counts(p).map(Option::unwrap_or_default),
-            );
-            Some(
-                kit::rail_tab(
-                    t,
-                    ("quick-project", index.unwrap_or(projects.len())),
-                    label.into(),
-                    active,
-                    true,
-                    self.compact_bar(),
-                )
-                .when_some(
-                    self.picker.project_focus.as_ref().filter(|_| active),
-                    InteractiveElement::track_focus,
-                )
-                .map(crate::hit!(label.to_owned()))
-                .map(crate::hit!(format!("Project shortcut {label}")))
-                .max_w(px(180.))
-                .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
-                .when(project.is_some(), |b| b.child(t.mark(label)))
-                .child(Shell::project_badges(label, totals, false, t)),
-            )
+            Some(self.remote_project_tab(&projects, current, index, t))
         };
         let needs = projects.iter().map(|p| waiting(p) > 0).collect::<Vec<_>>();
-        let shown = fit_tabs(
+        let tab_room = self.tab_room_with_all_projects(
             self.project_room(t, window, cx),
-            current,
-            &needs,
-            tab,
+            current.is_some(),
+            !projects.is_empty(),
             t,
             window,
             cx,
         );
+        let shown = fit_tabs(tab_room, current, &needs, tab, t, window, cx);
         let mut hidden = Vec::new();
-        let mut visible = Vec::new();
-        let mut tabs = kit::group(t);
-        if current.is_none() {
-            tabs = tabs.children(tab(None, cx));
-            visible.push(None);
-        }
+        let all_page = s.prefs.page.in_project(None);
+        let mut visible = vec![None];
+        let mut tabs = kit::group(t).children(tab(None, cx).map(|b| {
+            b.on_click(cx.listener(move |shell, _, _, cx| shell.machine_page(all_page.clone(), cx)))
+        }));
+        let mut has_repo = false;
         for (i, p) in projects.iter().enumerate() {
             if i >= shown && Some(i) != current {
                 if waiting(p) > 0 {
                     hidden.push(p.key.clone());
                 }
                 continue;
+            }
+            if !has_repo {
+                tabs = tabs.child(all_projects_divider(t));
+                has_repo = true;
             }
             let key = Some(p.key.clone());
             let page = s.prefs.page.in_project(key.clone());
