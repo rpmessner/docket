@@ -343,6 +343,37 @@ pub fn image_repo(url: &str) -> Option<&str> {
     .then_some(slug)
 }
 
+/// Build the GitHub REST compare endpoint `repos/<slug>/compare/<branch>...<head>`
+/// with non-unreserved bytes in `<branch>` percent-encoded (notably `/` -> `%2F`).
+#[must_use]
+pub fn compare_endpoint(slug: &str, branch: &str, head: &str) -> Option<String> {
+    use std::fmt::Write as _;
+
+    if !valid_slug(slug)
+        || !crate::pull::valid_head(head)
+        || branch.is_empty()
+        || branch.starts_with('/')
+        || branch.ends_with('/')
+        || branch.contains("//")
+        || branch.contains("..")
+        || branch.contains("@{")
+        || branch.bytes().any(|b| {
+            b <= 0x20 || b == 0x7f || matches!(b, b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\')
+        })
+    {
+        return None;
+    }
+    let mut encoded = String::with_capacity(branch.len());
+    for byte in branch.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(char::from(byte));
+        } else if write!(encoded, "%{byte:02X}").is_err() {
+            return None;
+        }
+    }
+    Some(format!("repos/{slug}/compare/{encoded}...{head}"))
+}
+
 /// Accept only the canonical spelling stored in approval evidence.
 #[must_use]
 pub fn pull_identity(url: &str) -> Option<(&str, u64)> {

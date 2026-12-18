@@ -5,7 +5,10 @@ use docket_core::{
     forge,
     pull::{
         Approval,
-        receipt::{Store, Verdict},
+        receipt::{
+            BaseFreshness, CheckRollup, CheckStatus, LiveCheck, Store, Verdict,
+            evaluate_base_comparison, evaluate_checks,
+        },
     },
 };
 use serde::{Deserialize, Serialize};
@@ -23,6 +26,58 @@ struct Live {
     head_ref_oid: String,
     head_ref_name: String,
     base_ref_name: String,
+    #[serde(default)]
+    status_check_rollup: Option<Vec<CheckRollup>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BaseComparison {
+    status: String,
+    behind_by: u64,
+    base_sha: String,
+    merge_base_sha: String,
+}
+
+const COMPARE_JQ: &str =
+    "{status,behind_by,base_sha:.base_commit.sha,merge_base_sha:.merge_base_commit.sha}";
+
+fn read_base_freshness(store: &Store<'_>, head: &str) -> BaseFreshness {
+    let Some(branch) = store.target_branch() else {
+        return BaseFreshness::ContainsLatest;
+    };
+    let Some(endpoint) = forge::compare_endpoint(store.slug(), branch, head) else {
+        return BaseFreshness::Unavailable;
+    };
+    let command = forge::command(&[
+        "api",
+        &endpoint,
+        "--hostname",
+        "github.com",
+        "--jq",
+        COMPARE_JQ,
+    ]);
+    let Ok(bytes) = forge::response(docket_platform::checkout::run(
+        store.checkout(),
+        None,
+        Duration::from_secs(10),
+        65536,
+        command,
+    )) else {
+        return BaseFreshness::Unavailable;
+    };
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return BaseFreshness::Unavailable;
+    }
+    let Ok(cmp) = serde_json::from_slice::<BaseComparison>(&bytes) else {
+        return BaseFreshness::Unavailable;
+    };
+    evaluate_base_comparison(
+        &cmp.status,
+        cmp.behind_by,
+        &cmp.base_sha,
+        &cmp.merge_base_sha,
+    )
 }
 
 fn resolve(url: &str) -> Result<Store<'_>, Verdict> {
@@ -72,19 +127,18 @@ fn notify_finished(url: &str) {
 
 fn lookup(url: &str) -> Result<(String, Verdict, Option<String>), Verdict> {
     let store = resolve(url)?;
-    let command = forge::command(&[
-        "pr",
-        "view",
-        url,
-        "--json",
-        "url,state,headRefOid,headRefName,baseRefName",
-    ]);
+    let fields = if store.is_linked() {
+        "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup"
+    } else {
+        "url,state,headRefOid,headRefName,baseRefName"
+    };
+    let command = forge::command(&["pr", "view", url, "--json", fields]);
     let started = std::time::SystemTime::now();
     let bytes = forge::response(docket_platform::checkout::run(
         store.checkout(),
         None,
         Duration::from_secs(10),
-        65536,
+        524_288,
         command,
     ))
     .map_err(|_error| Verdict::Unavailable)?;
@@ -96,14 +150,36 @@ fn lookup(url: &str) -> Result<(String, Verdict, Option<String>), Verdict> {
         return Err(Verdict::WrongPull);
     }
     let (reason, approved_at) = match live.state.as_str() {
-        "OPEN" => match store.approved_at_pull(
-            &live.head_ref_oid,
-            &live.head_ref_name,
-            &live.base_ref_name,
-        ) {
-            Ok(at) => (Verdict::OwnerApproved, Some(at.to_string())),
-            Err(reason) => (reason, None),
-        },
+        "OPEN" => {
+            let freshness = if store.is_linked() {
+                let checks = evaluate_checks(live.status_check_rollup.as_deref().unwrap_or(&[]));
+                let base = if checks == CheckStatus::Passed
+                    && store
+                        .provenance_pull(
+                            &live.head_ref_oid,
+                            &live.head_ref_name,
+                            &live.base_ref_name,
+                        )
+                        .is_ok()
+                {
+                    read_base_freshness(&store, &live.head_ref_oid)
+                } else {
+                    BaseFreshness::Unavailable
+                };
+                LiveCheck { checks, base }
+            } else {
+                LiveCheck::PASSING
+            };
+            match store.approved_at_pull(
+                &live.head_ref_oid,
+                &live.head_ref_name,
+                &live.base_ref_name,
+                freshness,
+            ) {
+                Ok(at) => (Verdict::OwnerApproved, Some(at.to_string())),
+                Err(reason) => (reason, None),
+            }
+        }
         "CLOSED" | "MERGED" => {
             notify_finished(url);
             let _cleanup =
@@ -165,6 +241,10 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
                 | Verdict::Stale
                 | Verdict::WrongTarget
                 | Verdict::Unrecorded
+                | Verdict::ChecksMissing
+                | Verdict::ChecksPending
+                | Verdict::ChecksFailed
+                | Verdict::BaseBehind
                 | Verdict::Closed
                 | Verdict::Unconfigured
         ) {
@@ -395,6 +475,10 @@ fn message(reason: Verdict) -> &'static str {
         Verdict::WrongPull => "pull request URL does not match",
         Verdict::WrongTarget => "target branch does not match the linked work branch",
         Verdict::Unrecorded => "pull request was not recorded by docket",
+        Verdict::ChecksMissing => "no passing checks for this head",
+        Verdict::ChecksPending => "checks are still running",
+        Verdict::ChecksFailed => "checks did not pass",
+        Verdict::BaseBehind => "pull request does not include the latest work branch",
         Verdict::NotOwner => "not approved by the owner",
         Verdict::NotWindow => "approval did not come from the window",
         Verdict::Ambiguous => "conflicting checkouts or approval records",

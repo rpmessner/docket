@@ -110,12 +110,20 @@ def scratch(home, hooks):
     (bin_dir / 'docket').symlink_to(Path(metadata['target_directory']) / 'debug/docket')
     gh = bin_dir / 'gh'
     gh.write_text(f'''#!/bin/sh
+case "$*" in
+  'api '*)
+    [ -f "$PWD/compare" ] && [ -s "$PWD/compare" ] || exit 1
+    cat "$PWD/compare"
+    exit 0 ;;
+esac
 if [ -f "$PWD/live" ]; then
   [ -s "$PWD/live" ] || exit 1
   cat "$PWD/live"
   exit 0
 fi
 case "$*" in
+  'pr view {A} --json url,state,headRefOid,headRefName,baseRefName,statusCheckRollup'|'pr view {B} --json url,state,headRefOid,headRefName,baseRefName,statusCheckRollup')
+    echo '{{"url":"'"$3"'","headRefOid":"{HEAD}","headRefName":"feat/test-1-work","state":"OPEN","baseRefName":"main","statusCheckRollup":[{{"status":"COMPLETED","conclusion":"SUCCESS"}}]}}' ;;
   'pr view {A} --json url,state,headRefOid,headRefName,baseRefName'|'pr view {B} --json url,state,headRefOid,headRefName,baseRefName')
     echo '{{"url":"'"$3"'","headRefOid":"{HEAD}","headRefName":"feat/test-1-work","state":"OPEN","baseRefName":"main"}}' ;;
   'pr view {A} --json url,state,headRefOid,baseRefName'|'pr view {B} --json url,state,headRefOid,baseRefName')
@@ -221,7 +229,7 @@ def parse_linked_model(output):
         if line.startswith('linked-model '):
             _, states, allowed = line.split()
             summary = (int(states), int(allowed))
-    if summary != (336, 30):
+    if summary != (4032, 338):
         raise RuntimeError(f'unexpected linked_merge model summary: {summary}')
     return summary
 
@@ -235,51 +243,73 @@ def linked_model():
 
 def receipt_cases(home, env):
     other = 'b' * 40
+    base_tip = '1' * 40
+    older_base = '2' * 40
     receipt = dict(version=1, pull=A, head=HEAD, by='owner', source='window', at=AT)
     live = dict(url=A, state='OPEN', headRefOid=HEAD, headRefName='feat/test-1-work', baseRefName='main')
+    passing_checks = [dict(status='COMPLETED', conclusion='SUCCESS'), dict(state='SUCCESS')]
+    linked_live = dict(live, baseRefName='develop', statusCheckRollup=passing_checks)
+    fresh_compare = dict(status='ahead', behind_by=0, base_sha=base_tip, merge_base_sha=base_tip)
+    behind_compare = dict(status='diverged', behind_by=1, base_sha=base_tip, merge_base_sha=older_base)
+    inconsistent_compare = dict(status='ahead', behind_by=1, base_sha=base_tip, merge_base_sha=older_base)
     cases = []
-    for name, data, snapshot, reason, status in [
-        ('current', receipt, live, 'owner_approved', 0),
+    for name, data, snapshot, compare_data, reason, status in [
+        ('current', receipt, live, None, 'owner_approved', 0),
         ('unlinked-other-target', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='release/2.4'),
-         'owner_approved', 0),
-        ('watch', receipt, live, 'owner_approved', 0),
-        ('linked-on-target', receipt, dict(live, baseRefName='develop'), 'owner_approved', 0),
-        ('linked-changed', receipt, dict(live, headRefOid=other, baseRefName='develop'), 'stale', 0),
-        ('linked-missing', None, dict(live, baseRefName='develop'), 'missing', 0),
-        ('linked-closed', receipt, dict(live, state='MERGED', baseRefName='develop'), 'closed', 0),
-        ('linked-other-owner', dict(receipt, by='agent'), dict(live, baseRefName='develop'), 'not_owner', 1),
-        ('linked-other-source', dict(receipt, source='cli'), dict(live, baseRefName='develop'), 'not_window', 1),
-        ('linked-watch', receipt, dict(live, baseRefName='develop'), 'owner_approved', 0),
-        ('linked-off-target', receipt, live, 'wrong_target', 0),
-        ('linked-uncommitted-target', receipt, live, 'wrong_target', 0),
-        ('linked-broken-link', receipt, dict(live, baseRefName='develop'), 'unconfigured', 0),
-        ('linked-unrecorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
-         'unrecorded', 0),
-        ('linked-missing-ticket', receipt, dict(live, headRefName='feat/test-999-missing', baseRefName='develop'),
-         'unrecorded', 0),
-        ('linked-uncommitted-recorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
-         'unrecorded', 0),
-        ('linked-recorded-other-url', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
-         'unrecorded', 0),
-        ('linked-recorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
-         'owner_approved', 0),
-        ('linked-recorded-malformed', receipt, dict(live, baseRefName='develop'), 'malformed', 1),
-        ('linked-recorded-symlink', receipt, dict(live, baseRefName='develop'), 'malformed', 1),
-        ('linked-stacked', receipt, dict(live, headRefName='feat/test-2-child', baseRefName='feat/test-1-work'),
-         'wrong_target', 0),
-        ('linked-recorded-stacked', receipt, dict(live, headRefName='deps/child-1.0', baseRefName='deps/parent-1.0'),
-         'wrong_target', 0),
-        ('missing', None, live, 'missing', 0),
-        ('wrong-url', dict(receipt, pull=B), live, 'wrong_pull', 1),
-        ('other-owner', dict(receipt, by='agent'), live, 'not_owner', 1),
-        ('other-source', dict(receipt, source='cli'), live, 'not_window', 1),
-        ('unknown', dict(receipt, version=3), live, 'unsupported_version', 1),
-        ('v2-missing-fields', dict(receipt, version=2), live, 'malformed', 1),
-        ('headless', dict(receipt, head=''), live, 'malformed', 1),
-        ('closed', receipt, dict(live, state='MERGED'), 'closed', 0),
-        ('changed', receipt, dict(live, headRefOid=other), 'stale', 0),
-        ('wrong-live', receipt, dict(live, url=B), 'wrong_pull', 1),
-        ('empty-error', receipt, None, 'unavailable', 1),
+         None, 'owner_approved', 0),
+        ('watch', receipt, live, None, 'owner_approved', 0),
+        ('linked-on-target', receipt, linked_live, fresh_compare, 'owner_approved', 0),
+        ('linked-changed', receipt, dict(linked_live, headRefOid=other), fresh_compare, 'stale', 0),
+        ('linked-missing', None, linked_live, fresh_compare, 'missing', 0),
+        ('linked-closed', receipt, dict(linked_live, state='MERGED'), fresh_compare, 'closed', 0),
+        ('linked-other-owner', dict(receipt, by='agent'), linked_live, fresh_compare, 'not_owner', 1),
+        ('linked-other-source', dict(receipt, source='cli'), linked_live, fresh_compare, 'not_window', 1),
+        ('linked-watch', receipt, linked_live, fresh_compare, 'owner_approved', 0),
+        ('linked-off-target', receipt, dict(linked_live, baseRefName='main'), fresh_compare, 'wrong_target', 0),
+        ('linked-uncommitted-target', receipt, dict(linked_live, baseRefName='main'), fresh_compare, 'wrong_target', 0),
+        ('linked-broken-link', receipt, linked_live, fresh_compare, 'unconfigured', 0),
+        ('linked-unrecorded', receipt, dict(linked_live, headRefName='deps/decoder-3.2'),
+         fresh_compare, 'unrecorded', 0),
+        ('linked-missing-ticket', receipt, dict(linked_live, headRefName='feat/test-999-missing'),
+         fresh_compare, 'unrecorded', 0),
+        ('linked-uncommitted-recorded', receipt, dict(linked_live, headRefName='deps/decoder-3.2'),
+         fresh_compare, 'unrecorded', 0),
+        ('linked-recorded-other-url', receipt, dict(linked_live, headRefName='deps/decoder-3.2'),
+         fresh_compare, 'unrecorded', 0),
+        ('linked-recorded', receipt, dict(linked_live, headRefName='deps/decoder-3.2'),
+         fresh_compare, 'owner_approved', 0),
+        ('linked-recorded-malformed', receipt, linked_live, fresh_compare, 'malformed', 1),
+        ('linked-recorded-symlink', receipt, linked_live, fresh_compare, 'malformed', 1),
+        ('linked-stacked', receipt, dict(linked_live, headRefName='feat/test-2-child', baseRefName='feat/test-1-work'),
+         fresh_compare, 'wrong_target', 0),
+        ('linked-recorded-stacked', receipt, dict(linked_live, headRefName='deps/child-1.0', baseRefName='deps/parent-1.0'),
+         fresh_compare, 'wrong_target', 0),
+        ('linked-checks-missing', receipt, dict(linked_live, statusCheckRollup=[]), fresh_compare, 'checks_missing', 0),
+        ('linked-checks-null', receipt, dict(linked_live, statusCheckRollup=None), fresh_compare, 'checks_missing', 0),
+        ('linked-checks-pending', receipt,
+         dict(linked_live, statusCheckRollup=[dict(status='COMPLETED', conclusion='SUCCESS'),
+                                              dict(status='IN_PROGRESS', conclusion=None)]),
+         fresh_compare, 'checks_pending', 0),
+        ('linked-checks-failed', receipt,
+         dict(linked_live, statusCheckRollup=[dict(status='COMPLETED', conclusion='FAILURE')]),
+         fresh_compare, 'checks_failed', 0),
+        ('linked-checks-skipped', receipt,
+         dict(linked_live, statusCheckRollup=[dict(status='COMPLETED', conclusion='SKIPPED')]),
+         fresh_compare, 'checks_failed', 0),
+        ('linked-base-behind', receipt, linked_live, behind_compare, 'base_behind', 0),
+        ('linked-compare-error', receipt, linked_live, None, 'unavailable', 1),
+        ('linked-compare-inconsistent', receipt, linked_live, inconsistent_compare, 'unavailable', 1),
+        ('missing', None, live, None, 'missing', 0),
+        ('wrong-url', dict(receipt, pull=B), live, None, 'wrong_pull', 1),
+        ('other-owner', dict(receipt, by='agent'), live, None, 'not_owner', 1),
+        ('other-source', dict(receipt, source='cli'), live, None, 'not_window', 1),
+        ('unknown', dict(receipt, version=3), live, None, 'unsupported_version', 1),
+        ('v2-missing-fields', dict(receipt, version=2), live, None, 'malformed', 1),
+        ('headless', dict(receipt, head=''), live, None, 'malformed', 1),
+        ('closed', receipt, dict(live, state='MERGED'), None, 'closed', 0),
+        ('changed', receipt, dict(live, headRefOid=other), None, 'stale', 0),
+        ('wrong-live', receipt, dict(live, url=B), None, 'wrong_pull', 1),
+        ('empty-error', receipt, None, None, 'unavailable', 1),
     ]:
         linked = name.startswith('linked-')
         if linked:
@@ -331,6 +361,8 @@ def receipt_cases(home, env):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(json.dumps(data))
         (repo / 'live').write_text(json.dumps(snapshot) if snapshot else '')
+        if linked:
+            (repo / 'compare').write_text(json.dumps(compare_data) if compare_data else '')
         result = subprocess.run(['docket', 'pull', 'show', A, '--json'], cwd=repo, capture_output=True,
                                 env=dict(env, XDG_CONFIG_HOME=str(repo / '.config')))
         expected_head = (snapshot['headRefOid']
@@ -417,6 +449,8 @@ def racing_push(home, hooks, guard, node, env, initial):
 
 def linked_transitions(home, hooks, guard, node, env):
     other = 'b' * 40
+    base_tip = '1' * 40
+    newer_base = '3' * 40
     bare_merge = f'gh pr merge 42 --match-head-commit {HEAD}'
 
     # 1. Running gh pr merge from inside the linked code checkout resolves to the ticket repo.
@@ -427,6 +461,8 @@ def linked_transitions(home, hooks, guard, node, env):
         (home / 'linked-off-target/code', bare_merge, False, home / 'linked-off-target/.config'),
         (home / 'linked-unrecorded/code', MERGE, False, home / 'linked-unrecorded/.config'),
         (home / 'linked-stacked/code', MERGE, False, home / 'linked-stacked/.config'),
+        (home / 'linked-checks-failed/code', MERGE, False, home / 'linked-checks-failed/.config'),
+        (home / 'linked-base-behind/code', MERGE, False, home / 'linked-base-behind/.config'),
     ]
     _, wrapper, pi = exercise(home, hooks, guard, node, env, code_cases, 0)
     for (cwd, cmd, expected, _), shell, guard_ok in zip(code_cases, wrapper, pi, strict=True):
@@ -434,10 +470,12 @@ def linked_transitions(home, hooks, guard, node, env):
             raise RuntimeError(f'linked code cwd {cwd.parent.name} {cmd!r}: '
                                f'expected={expected} wrapper={shell} pi={guard_ok}')
 
-    # 2. Linked racing push (Rule 1) and racing retarget (Rules 2 & 4).
+    # 2. Linked racing push (Rule 1), racing retarget (Rules 2 & 4), and live check/base invalidation (Rule 5).
     repo = home / 'linked-on-target'
     live = repo / 'live'
+    compare_file = repo / 'compare'
     before = json.loads(live.read_text())
+    before_compare = json.loads(compare_file.read_text())
     try:
         live.write_text(json.dumps(dict(before, headRefOid=other)))
         pushed = exercise(home, hooks, guard, node, env,
@@ -450,8 +488,26 @@ def linked_transitions(home, hooks, guard, node, env):
             retargeted = exercise(home, hooks, guard, node, env, [(repo, MERGE, False)], 1)
             if any(any(side) for side in retargeted):
                 raise RuntimeError(f'linked racing retarget to {bad_base}: merge allowed')
+
+        for label, bad_checks in (
+            ('empty', []),
+            ('pending', [dict(status='IN_PROGRESS', conclusion=None)]),
+            ('failed', [dict(status='COMPLETED', conclusion='FAILURE')]),
+        ):
+            live.write_text(json.dumps(dict(before, statusCheckRollup=bad_checks)))
+            bad = exercise(home, hooks, guard, node, env, [(repo, MERGE, False)], 1)
+            if any(any(side) for side in bad):
+                raise RuntimeError(f'linked live checks ({label}): merge allowed')
+
+        live.write_text(json.dumps(before))
+        compare_file.write_text(json.dumps(dict(status='diverged', behind_by=1,
+                                                base_sha=newer_base, merge_base_sha=base_tip)))
+        moved_work = exercise(home, hooks, guard, node, env, [(repo, MERGE, False)], 1)
+        if any(any(side) for side in moved_work):
+            raise RuntimeError('linked work branch advanced: merge allowed against stale base')
     finally:
         live.write_text(json.dumps(before))
+        compare_file.write_text(json.dumps(before_compare))
 
     # 3. Stacked pull becomes approvable/mergeable only after parent merges and child retargets work_branch (Rule 4).
     stacked = home / 'linked-stacked'
@@ -475,7 +531,7 @@ def linked_transitions(home, hooks, guard, node, env):
     finally:
         stacked_live.write_text(json.dumps(stacked_before))
 
-    print('linked transitions: code cwd, racing push, racing retarget and stacked parent-merge verified')
+    print('linked transitions: code cwd, racing push, racing retarget, live checks/base and stacked parent-merge verified')
 
 
 def compare(home, hooks, guard, node, previous=None):

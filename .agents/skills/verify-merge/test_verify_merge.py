@@ -15,8 +15,8 @@ class Verdicts(unittest.TestCase):
         self.sides = {name: [False, True] for name in ('python', 'wrapper', 'pi')}
 
     def test_linked_model_summary_requires_exact_counts(self):
-        self.assertEqual(self.parse_linked_model('running 3 tests\nlinked-model 336 30\n'), (336, 30))
-        for bad in ('', 'linked-model 336 31\n', 'linked-model 100 30\n'):
+        self.assertEqual(self.parse_linked_model('running 3 tests\nlinked-model 4032 338\n'), (4032, 338))
+        for bad in ('', 'linked-model 4032 339\n', 'linked-model 100 338\n'):
             with self.subTest(bad=bad):
                 with self.assertRaises(RuntimeError):
                     self.parse_linked_model(bad)

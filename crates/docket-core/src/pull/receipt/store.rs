@@ -1,5 +1,6 @@
 use super::{
-    Provenance, ReceiptV2, TrustSource, Verdict, decode_with_trust, pull_identity, valid_head,
+    BaseFreshness, CheckStatus, LiveCheck, Provenance, ReceiptV2, TrustSource, Verdict,
+    decode_with_trust, pull_identity, valid_head,
 };
 use crate::{
     Repository,
@@ -172,6 +173,21 @@ impl<'a> Store<'a> {
         &self.checkout
     }
 
+    #[must_use]
+    pub const fn is_linked(&self) -> bool {
+        self.target_branch.is_some()
+    }
+
+    #[must_use]
+    pub fn target_branch(&self) -> Option<&str> {
+        self.target_branch.as_deref()
+    }
+
+    #[must_use]
+    pub const fn slug(&self) -> &'a str {
+        self.slug
+    }
+
     /// Return whether a pull request targeting `base_ref_name` may be approved
     /// in this checkout. Unlinked checkouts permit any target branch.
     #[must_use]
@@ -251,25 +267,57 @@ impl<'a> Store<'a> {
         Ok(())
     }
 
-    /// Check recorded status, permitted target branch, and exact head receipt.
+    /// Check live GitHub checks and work-branch freshness for linked repositories.
+    /// Unlinked checkouts permit any check/base state here.
+    /// # Errors
+    /// Returns `ChecksMissing`, `ChecksPending`, `ChecksFailed`, `BaseBehind`, or `Unavailable`.
+    pub const fn allows_freshness(&self, live: LiveCheck) -> Result<(), Verdict> {
+        if !self.is_linked() {
+            return Ok(());
+        }
+        match live.checks {
+            CheckStatus::Passed => {}
+            CheckStatus::Missing => return Err(Verdict::ChecksMissing),
+            CheckStatus::Pending => return Err(Verdict::ChecksPending),
+            CheckStatus::Failed => return Err(Verdict::ChecksFailed),
+        }
+        match live.base {
+            BaseFreshness::ContainsLatest => Ok(()),
+            BaseFreshness::Behind => Err(Verdict::BaseBehind),
+            BaseFreshness::Unavailable => Err(Verdict::Unavailable),
+        }
+    }
+
+    /// Check recorded status, permitted target branch, exact head receipt, and live freshness.
     #[must_use]
-    pub fn check_pull(&self, head: &str, head_ref_name: &str, base_ref_name: &str) -> Verdict {
-        self.approved_at_pull(head, head_ref_name, base_ref_name)
+    pub fn check_pull(
+        &self,
+        head: &str,
+        head_ref_name: &str,
+        base_ref_name: &str,
+        live: LiveCheck,
+    ) -> Verdict {
+        self.approved_at_pull(head, head_ref_name, base_ref_name, live)
             .map_or_else(|reason| reason, |_| Verdict::OwnerApproved)
     }
 
-    /// Return the validated approval time for this exact head, refusing unrecorded or
-    /// off-target pull requests in linked repositories even when a receipt exists.
+    /// Return the validated approval time for this exact head, refusing unrecorded,
+    /// off-target, unverified-check, or behind-base pull requests in linked repositories
+    /// even when a receipt exists.
     /// # Errors
-    /// Returns `Verdict::Unrecorded`, `Verdict::WrongTarget`, or the same refusal as `approved_at`.
+    /// Returns `Verdict::Unrecorded`, `Verdict::WrongTarget`, `Verdict::ChecksMissing`,
+    /// `Verdict::ChecksPending`, `Verdict::ChecksFailed`, `Verdict::BaseBehind`, or the
+    /// same refusal as `approved_at`.
     pub fn approved_at_pull(
         &self,
         head: &str,
         head_ref_name: &str,
         base_ref_name: &str,
+        live: LiveCheck,
     ) -> Result<jiff::Timestamp, Verdict> {
-        self.provenance_pull(head, head_ref_name, base_ref_name)
-            .map(|p| p.at())
+        let provenance = self.provenance_pull(head, head_ref_name, base_ref_name)?;
+        self.allows_freshness(live)?;
+        Ok(provenance.at())
     }
 
     /// Return the validated approval provenance for this exact head, refusing unrecorded or

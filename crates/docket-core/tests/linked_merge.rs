@@ -1,4 +1,4 @@
-//! Executable formal model for linked-repo merge rules 1–4 and unlinked parity.
+//! Executable formal model for linked-repo merge rules 1–5 and unlinked parity.
 //!
 //! Rules checked here:
 //! 1. Only the exact approved commit merges (exact head receipt + pinned merge).
@@ -7,15 +7,26 @@
 //!    `HEAD:recorded-pulls.txt`).
 //! 4. A stacked pull request is not approvable or mergeable before its parent merges
 //!    and the pull request retargets `work_branch`.
+//! 5. A merge needs passing GitHub checks at that exact head (`statusCheckRollup`
+//!    non-empty and all `SUCCESS`) and a base containing the latest `origin` work
+//!    branch tip, both read fresh at merge time.
 //!
-//! Unlinked repositories keep today's rules (any target and any head branch).
+//! Unlinked repositories keep today's rules (any target, any head branch, no Rule 5).
 
 #[cfg(test)]
 mod lifecycle {
     use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
     docket_fsm::machine! {
-        states { Unrecorded, Stacked, OtherTarget, Eligible, Approved, Merged }
+        states {
+            Unrecorded,
+            Stacked,
+            OtherTarget,
+            Eligible,
+            ApprovedStale,
+            ReadyToMerge,
+            Merged,
+        }
         events {
             RecordOnTarget,
             RecordStacked,
@@ -26,6 +37,9 @@ mod lifecycle {
             RetargetToParent,
             PushNewHead,
             Approve,
+            ChecksAndBaseFresh,
+            ChecksFailOrPending,
+            WorkBranchAdvanced,
             MergePinned,
             MergeWrongPin,
             Close,
@@ -36,6 +50,7 @@ mod lifecycle {
             StackedPull,
             WrongTarget,
             NotApproved,
+            ChecksOrBaseNotFresh,
             WrongPin,
             AlreadyApproved,
             AlreadyRecorded,
@@ -48,36 +63,43 @@ mod lifecycle {
             Unrecorded + RecordOtherTarget => OtherTarget / [];
             Stacked + ParentMergedRetarget => Eligible / [];
             OtherTarget + RetargetToWork => Eligible / [];
-            Eligible | Approved + RetargetOffWork => OtherTarget / [];
-            Eligible | Approved + RetargetToParent => Stacked / [];
+            Eligible | ApprovedStale | ReadyToMerge + RetargetOffWork => OtherTarget / [];
+            Eligible | ApprovedStale | ReadyToMerge + RetargetToParent => Stacked / [];
             Unrecorded + PushNewHead => Unrecorded / [];
             Stacked + PushNewHead => Stacked / [];
             OtherTarget + PushNewHead => OtherTarget / [];
-            Eligible | Approved + PushNewHead => Eligible / [];
-            Eligible + Approve => Approved / [PublishReceipt];
-            Approved + MergePinned => Merged / [PinnedMerge];
-            Unrecorded | Stacked | OtherTarget | Eligible | Approved + Close => Merged / [];
+            Eligible | ApprovedStale | ReadyToMerge + PushNewHead => Eligible / [];
+            Eligible + Approve => ApprovedStale / [PublishReceipt];
+            ApprovedStale | ReadyToMerge + ChecksAndBaseFresh => ReadyToMerge / [];
+            ApprovedStale | ReadyToMerge + ChecksFailOrPending => ApprovedStale / [];
+            ApprovedStale | ReadyToMerge + WorkBranchAdvanced => ApprovedStale / [];
+            ReadyToMerge + MergePinned => Merged / [PinnedMerge];
+            Unrecorded | Stacked | OtherTarget | Eligible | ApprovedStale | ReadyToMerge + Close => Merged / [];
         }
         refuse {
-            Stacked | OtherTarget | Eligible | Approved + RecordOnTarget => AlreadyRecorded;
-            Stacked | OtherTarget | Eligible | Approved + RecordStacked => AlreadyRecorded;
-            Stacked | OtherTarget | Eligible | Approved + RecordOtherTarget => AlreadyRecorded;
-            Unrecorded | OtherTarget | Eligible | Approved + ParentMergedRetarget => NotApplicable;
-            Unrecorded | Stacked | Eligible | Approved + RetargetToWork => NotApplicable;
+            Stacked | OtherTarget | Eligible | ApprovedStale | ReadyToMerge + RecordOnTarget => AlreadyRecorded;
+            Stacked | OtherTarget | Eligible | ApprovedStale | ReadyToMerge + RecordStacked => AlreadyRecorded;
+            Stacked | OtherTarget | Eligible | ApprovedStale | ReadyToMerge + RecordOtherTarget => AlreadyRecorded;
+            Unrecorded | OtherTarget | Eligible | ApprovedStale | ReadyToMerge + ParentMergedRetarget => NotApplicable;
+            Unrecorded | Stacked | Eligible | ApprovedStale | ReadyToMerge + RetargetToWork => NotApplicable;
             Unrecorded | Stacked | OtherTarget + RetargetOffWork => NotApplicable;
             Unrecorded | Stacked | OtherTarget + RetargetToParent => NotApplicable;
+            Unrecorded | Stacked | OtherTarget | Eligible + ChecksAndBaseFresh => NotApproved;
+            Unrecorded | Stacked | OtherTarget | Eligible + ChecksFailOrPending => NotApplicable;
+            Unrecorded | Stacked | OtherTarget | Eligible + WorkBranchAdvanced => NotApplicable;
 
             Unrecorded + Approve => UnrecordedPull;
             Stacked + Approve => StackedPull;
             OtherTarget + Approve => WrongTarget;
-            Approved + Approve => AlreadyApproved;
+            ApprovedStale | ReadyToMerge + Approve => AlreadyApproved;
 
             Unrecorded + MergePinned => UnrecordedPull;
             Stacked + MergePinned => StackedPull;
             OtherTarget + MergePinned => WrongTarget;
             Eligible + MergePinned => NotApproved;
+            ApprovedStale + MergePinned => ChecksOrBaseNotFresh;
 
-            Unrecorded | Stacked | OtherTarget | Eligible | Approved | Merged + MergeWrongPin => WrongPin;
+            Unrecorded | Stacked | OtherTarget | Eligible | ApprovedStale | ReadyToMerge | Merged + MergeWrongPin => WrongPin;
 
             Merged + RecordOnTarget => AlreadyClosed;
             Merged + RecordStacked => AlreadyClosed;
@@ -88,12 +110,15 @@ mod lifecycle {
             Merged + RetargetToParent => AlreadyClosed;
             Merged + PushNewHead => AlreadyClosed;
             Merged + Approve => AlreadyClosed;
+            Merged + ChecksAndBaseFresh => AlreadyClosed;
+            Merged + ChecksFailOrPending => AlreadyClosed;
+            Merged + WorkBranchAdvanced => AlreadyClosed;
             Merged + MergePinned => AlreadyClosed;
             Merged + Close => AlreadyClosed;
         }
     }
 
-    const ALL_EVENTS: [Event; 12] = [
+    const ALL_EVENTS: [Event; 15] = [
         Event::RecordOnTarget,
         Event::RecordStacked,
         Event::RecordOtherTarget,
@@ -103,6 +128,9 @@ mod lifecycle {
         Event::RetargetToParent,
         Event::PushNewHead,
         Event::Approve,
+        Event::ChecksAndBaseFresh,
+        Event::ChecksFailOrPending,
+        Event::WorkBranchAdvanced,
         Event::MergePinned,
         Event::MergeWrongPin,
         Event::Close,
@@ -114,8 +142,9 @@ mod lifecycle {
             State::Stacked => 1,
             State::OtherTarget => 2,
             State::Eligible => 3,
-            State::Approved => 4,
-            State::Merged => 5,
+            State::ApprovedStale => 4,
+            State::ReadyToMerge => 5,
+            State::Merged => 6,
         }
     }
 
@@ -137,6 +166,29 @@ mod lifecycle {
         seen
     }
 
+    fn assert_all_states_reachable(start: State) {
+        let mut distance = BTreeMap::new();
+        distance.insert(state_key(start), 0_usize);
+        let mut queue = VecDeque::from([start]);
+        while let Some(state) = queue.pop_front() {
+            let depth = distance[&state_key(state)];
+            for event in ALL_EVENTS {
+                if let Ok(next) = step(state, event) {
+                    let key = state_key(next.to);
+                    if let std::collections::btree_map::Entry::Vacant(slot) = distance.entry(key) {
+                        slot.insert(depth.saturating_add(1));
+                        queue.push_back(next.to);
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            distance.len(),
+            7,
+            "all 7 lifecycle states must be reachable"
+        );
+    }
+
     #[test]
     fn linked_lifecycle_closure() {
         for row in TABLE {
@@ -155,8 +207,8 @@ mod lifecycle {
                 let merges = result.is_ok_and(|s| s.effects.contains(&Effect::PinnedMerge));
                 assert_eq!(
                     merges,
-                    from == State::Approved && row.event == Event::MergePinned,
-                    "PinnedMerge must fire only on Approved + MergePinned ({from:?}, {:?})",
+                    from == State::ReadyToMerge && row.event == Event::MergePinned,
+                    "PinnedMerge must fire only on ReadyToMerge + MergePinned ({from:?}, {:?})",
                     row.event
                 );
             }
@@ -164,30 +216,30 @@ mod lifecycle {
 
         // Rule 1: Pushing a new head or using a wrong pin never permits merge.
         assert_eq!(
-            step(State::Approved, Event::PushNewHead)
+            step(State::ReadyToMerge, Event::PushNewHead)
                 .expect("push invalidates approval")
                 .to,
             State::Eligible
         );
         assert!(step(State::Eligible, Event::MergePinned).is_err());
         assert_eq!(
-            step(State::Approved, Event::MergeWrongPin),
+            step(State::ReadyToMerge, Event::MergeWrongPin),
             Err(Refused::WrongPin)
         );
 
         // Rule 2: Retargeting off work_branch revokes approval and blocks merge.
         assert_eq!(
-            step(State::Approved, Event::RetargetOffWork)
+            step(State::ReadyToMerge, Event::RetargetOffWork)
                 .expect("retarget off work")
                 .to,
             State::OtherTarget
         );
         let without_retarget_to_work =
             reachable_without(State::OtherTarget, &[Event::RetargetToWork]);
-        assert!(!without_retarget_to_work.contains(&state_key(State::Approved)));
-        assert!(!without_retarget_to_work.contains(&state_key(State::Eligible)));
+        assert!(!without_retarget_to_work.contains(&state_key(State::ApprovedStale)));
+        assert!(!without_retarget_to_work.contains(&state_key(State::ReadyToMerge)));
 
-        // Rule 3: Unrecorded pulls cannot become Eligible or Approved without recording.
+        // Rule 3: Unrecorded pulls cannot become Eligible, Approved or ReadyToMerge without recording.
         let without_recording = reachable_without(
             State::Unrecorded,
             &[
@@ -197,11 +249,12 @@ mod lifecycle {
             ],
         );
         assert!(!without_recording.contains(&state_key(State::Eligible)));
-        assert!(!without_recording.contains(&state_key(State::Approved)));
+        assert!(!without_recording.contains(&state_key(State::ApprovedStale)));
+        assert!(!without_recording.contains(&state_key(State::ReadyToMerge)));
 
-        // Rule 4: Stacked pulls cannot become Eligible or Approved before parent merges.
+        // Rule 4: Stacked pulls cannot become Eligible, Approved or ReadyToMerge before parent merges.
         assert_eq!(
-            step(State::Approved, Event::RetargetToParent)
+            step(State::ReadyToMerge, Event::RetargetToParent)
                 .expect("retarget onto parent")
                 .to,
             State::Stacked
@@ -209,30 +262,28 @@ mod lifecycle {
         let without_parent_merge =
             reachable_without(State::Stacked, &[Event::ParentMergedRetarget]);
         assert!(!without_parent_merge.contains(&state_key(State::Eligible)));
-        assert!(!without_parent_merge.contains(&state_key(State::Approved)));
+        assert!(!without_parent_merge.contains(&state_key(State::ApprovedStale)));
+        assert!(!without_parent_merge.contains(&state_key(State::ReadyToMerge)));
 
-        // Full reachability from Unrecorded and Stacked when the required transitions occur.
-        let mut distance = BTreeMap::new();
-        distance.insert(state_key(State::Unrecorded), 0_usize);
-        let mut queue = VecDeque::from([State::Unrecorded]);
-        while let Some(state) = queue.pop_front() {
-            let depth = distance[&state_key(state)];
-            for event in ALL_EVENTS {
-                if let Ok(next) = step(state, event) {
-                    let key = state_key(next.to);
-                    if let std::collections::btree_map::Entry::Vacant(slot) = distance.entry(key) {
-                        slot.insert(depth.saturating_add(1));
-                        queue.push_back(next.to);
-                    }
-                }
-            }
-        }
+        // Rule 5: Approved pulls cannot merge until fresh checks pass and base contains latest work branch.
         assert_eq!(
-            distance.len(),
-            6,
-            "all 6 lifecycle states must be reachable"
+            step(State::ApprovedStale, Event::MergePinned),
+            Err(Refused::ChecksOrBaseNotFresh)
         );
+        for invalidate in [Event::ChecksFailOrPending, Event::WorkBranchAdvanced] {
+            let demoted = step(State::ReadyToMerge, invalidate)
+                .expect("freshness invalidation")
+                .to;
+            assert_eq!(demoted, State::ApprovedStale);
+            assert_eq!(
+                step(demoted, Event::MergePinned),
+                Err(Refused::ChecksOrBaseNotFresh)
+            );
+        }
+        let without_fresh = reachable_without(State::ApprovedStale, &[Event::ChecksAndBaseFresh]);
+        assert!(!without_fresh.contains(&state_key(State::ReadyToMerge)));
 
+        assert_all_states_reachable(State::Unrecorded);
         let diagram = mermaid();
         assert!(diagram.starts_with("stateDiagram-v2\n"));
         assert!(diagram.contains("PublishReceipt"));
@@ -245,7 +296,7 @@ mod store_model {
     use docket_core::{
         coordinator::Config,
         pull::{
-            receipt::{Store, Verdict},
+            receipt::{BaseFreshness, CheckStatus, LiveCheck, Store, Verdict},
             recorded::{FILE as RECORDED_FILE, record_pull},
         },
     };
@@ -316,6 +367,17 @@ mod store_model {
         ReceiptState::NotOwner,
         ReceiptState::NotWindow,
     ];
+    const ALL_CHECKS: [CheckStatus; 4] = [
+        CheckStatus::Passed,
+        CheckStatus::Missing,
+        CheckStatus::Pending,
+        CheckStatus::Failed,
+    ];
+    const ALL_BASES: [BaseFreshness; 3] = [
+        BaseFreshness::ContainsLatest,
+        BaseFreshness::Behind,
+        BaseFreshness::Unavailable,
+    ];
 
     const fn head_ref(recording: Recording) -> &'static str {
         match recording {
@@ -337,12 +399,13 @@ mod store_model {
         }
     }
 
-    /// Independent specification for Rules 1–4 and unlinked parity.
+    /// Independent specification for Rules 1–5 and unlinked parity.
     const fn expected_verdict(
         repo: RepoKind,
         recording: Recording,
         target: Target,
         receipt: ReceiptState,
+        live: LiveCheck,
     ) -> Verdict {
         match repo {
             RepoKind::Unlinked => match receipt {
@@ -372,12 +435,24 @@ mod store_model {
                 }
                 // Rule 1: exact approved commit with valid owner window receipt.
                 match receipt {
-                    ReceiptState::ExactHead => Verdict::OwnerApproved,
-                    ReceiptState::StaleHead => Verdict::Stale,
-                    ReceiptState::Missing => Verdict::Missing,
-                    ReceiptState::WrongPull => Verdict::WrongPull,
-                    ReceiptState::NotOwner => Verdict::NotOwner,
-                    ReceiptState::NotWindow => Verdict::NotWindow,
+                    ReceiptState::ExactHead => {}
+                    ReceiptState::StaleHead => return Verdict::Stale,
+                    ReceiptState::Missing => return Verdict::Missing,
+                    ReceiptState::WrongPull => return Verdict::WrongPull,
+                    ReceiptState::NotOwner => return Verdict::NotOwner,
+                    ReceiptState::NotWindow => return Verdict::NotWindow,
+                }
+                // Rule 5: passing GitHub checks at head and base containing latest work branch.
+                match live.checks {
+                    CheckStatus::Passed => {}
+                    CheckStatus::Missing => return Verdict::ChecksMissing,
+                    CheckStatus::Pending => return Verdict::ChecksPending,
+                    CheckStatus::Failed => return Verdict::ChecksFailed,
+                }
+                match live.base {
+                    BaseFreshness::ContainsLatest => Verdict::OwnerApproved,
+                    BaseFreshness::Behind => Verdict::BaseBehind,
+                    BaseFreshness::Unavailable => Verdict::Unavailable,
                 }
             }
         }
@@ -524,30 +599,45 @@ mod store_model {
                 for receipt in ALL_RECEIPTS {
                     set_receipt(&root, receipt);
                     for target in ALL_TARGETS {
-                        let expected = expected_verdict(repo, recording, target, receipt);
-                        let actual = store.check_pull(HEAD, head_ref(recording), base_ref(target));
-                        assert_eq!(
-                            actual, expected,
-                            "mismatch for ({repo:?}, {recording:?}, {target:?}, {receipt:?})"
-                        );
-                        let approved_at =
-                            store.approved_at_pull(HEAD, head_ref(recording), base_ref(target));
-                        assert_eq!(
-                            approved_at.is_ok(),
-                            expected == Verdict::OwnerApproved,
-                            "approved_at_pull disagreed for ({repo:?}, {recording:?}, {target:?}, {receipt:?})"
-                        );
-                        if expected == Verdict::OwnerApproved {
-                            allowed = allowed.saturating_add(1);
+                        for checks in ALL_CHECKS {
+                            for base in ALL_BASES {
+                                let live = LiveCheck { checks, base };
+                                let expected =
+                                    expected_verdict(repo, recording, target, receipt, live);
+                                let actual = store.check_pull(
+                                    HEAD,
+                                    head_ref(recording),
+                                    base_ref(target),
+                                    live,
+                                );
+                                assert_eq!(
+                                    actual, expected,
+                                    "mismatch for ({repo:?}, {recording:?}, {target:?}, {receipt:?}, {live:?})"
+                                );
+                                let approved_at = store.approved_at_pull(
+                                    HEAD,
+                                    head_ref(recording),
+                                    base_ref(target),
+                                    live,
+                                );
+                                assert_eq!(
+                                    approved_at.is_ok(),
+                                    expected == Verdict::OwnerApproved,
+                                    "approved_at_pull disagreed for ({repo:?}, {recording:?}, {target:?}, {receipt:?}, {live:?})"
+                                );
+                                if expected == Verdict::OwnerApproved {
+                                    allowed = allowed.saturating_add(1);
+                                }
+                                checked = checked.saturating_add(1);
+                            }
                         }
-                        checked = checked.saturating_add(1);
                     }
                 }
             }
         }
 
-        assert_eq!(checked, 336);
-        assert_eq!(allowed, 30);
+        assert_eq!(checked, 4032);
+        assert_eq!(allowed, 338);
         writeln!(std::io::stdout(), "linked-model {checked} {allowed}").expect("stdout");
     }
 
@@ -573,11 +663,11 @@ mod store_model {
         };
         let store = Store::resolve(URL_A, &config).expect("resolve");
         assert_eq!(
-            store.check_pull(HEAD, "feat/test-1-work", "main"),
+            store.check_pull(HEAD, "feat/test-1-work", "main", LiveCheck::PASSING),
             Verdict::WrongTarget
         );
         assert_eq!(
-            store.check_pull(HEAD, "feat/test-1-work", "develop"),
+            store.check_pull(HEAD, "feat/test-1-work", "develop", LiveCheck::PASSING),
             Verdict::OwnerApproved
         );
 
@@ -596,7 +686,7 @@ mod store_model {
         set_receipt(&sym_ticket, ReceiptState::ExactHead);
         let store = Store::local(URL_A, &sym_ticket, false).expect("local");
         assert_eq!(
-            store.check_pull(HEAD, "feat/test-99-symlink", "develop"),
+            store.check_pull(HEAD, "feat/test-99-symlink", "develop", LiveCheck::PASSING),
             Verdict::Unrecorded
         );
 
@@ -612,7 +702,7 @@ mod store_model {
         set_receipt(&sym_recorded, ReceiptState::ExactHead);
         let store = Store::local(URL_A, &sym_recorded, false).expect("local");
         assert_eq!(
-            store.check_pull(HEAD, "feat/test-1-work", "develop"),
+            store.check_pull(HEAD, "feat/test-1-work", "develop", LiveCheck::PASSING),
             Verdict::Malformed
         );
 
@@ -637,30 +727,78 @@ mod store_model {
             Store::resolve(URL_A, &broken_config).unwrap_err(),
             Verdict::Unconfigured
         );
+    }
 
-        // 5. Recorded + stacked parent-merge progression (Rules 3 + 4).
+    #[test]
+    fn linked_store_stacked_and_freshness_progression() {
+        let dir = tempfile::tempdir().expect("temp");
         let stacked = dir.path().join("stacked-lifecycle");
         make_repo(&stacked, RepoKind::Linked, Recording::NonBuildUnrecorded);
         set_receipt(&stacked, ReceiptState::ExactHead);
         let store = Store::local(URL_A, &stacked, false).expect("local");
-        // Unrecorded + stacked on parent branch -> Unrecorded first.
         assert_eq!(
-            store.check_pull(HEAD, "deps/child-1.0", "deps/parent-1.0"),
+            store.check_pull(
+                HEAD,
+                "deps/child-1.0",
+                "deps/parent-1.0",
+                LiveCheck::PASSING
+            ),
             Verdict::Unrecorded
         );
-        // Deliberately record the PR -> still blocked by stacked target until parent merges.
         record_pull(&stacked, URL_A).expect("record pull");
         assert_eq!(
-            store.check_pull(HEAD, "deps/child-1.0", "deps/parent-1.0"),
+            store.check_pull(
+                HEAD,
+                "deps/child-1.0",
+                "deps/parent-1.0",
+                LiveCheck::PASSING
+            ),
             Verdict::WrongTarget
         );
-        // Parent merges and child retargets work_branch -> approved at exact head, stale on new head.
+        for (checks, base, expected) in [
+            (
+                CheckStatus::Missing,
+                BaseFreshness::ContainsLatest,
+                Verdict::ChecksMissing,
+            ),
+            (
+                CheckStatus::Pending,
+                BaseFreshness::ContainsLatest,
+                Verdict::ChecksPending,
+            ),
+            (
+                CheckStatus::Failed,
+                BaseFreshness::ContainsLatest,
+                Verdict::ChecksFailed,
+            ),
+            (
+                CheckStatus::Passed,
+                BaseFreshness::Behind,
+                Verdict::BaseBehind,
+            ),
+            (
+                CheckStatus::Passed,
+                BaseFreshness::Unavailable,
+                Verdict::Unavailable,
+            ),
+            (
+                CheckStatus::Passed,
+                BaseFreshness::ContainsLatest,
+                Verdict::OwnerApproved,
+            ),
+        ] {
+            assert_eq!(
+                store.check_pull(
+                    HEAD,
+                    "deps/child-1.0",
+                    "develop",
+                    LiveCheck { checks, base }
+                ),
+                expected
+            );
+        }
         assert_eq!(
-            store.check_pull(HEAD, "deps/child-1.0", "develop"),
-            Verdict::OwnerApproved
-        );
-        assert_eq!(
-            store.check_pull(OLD, "deps/child-1.0", "develop"),
+            store.check_pull(OLD, "deps/child-1.0", "develop", LiveCheck::PASSING),
             Verdict::Stale
         );
     }
