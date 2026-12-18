@@ -161,6 +161,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
     let (terminals, capacity, live, owns) = match herdr::snapshot() {
         Ok(mut snapshot) => {
             snapshot.observe_repo(repo);
+            snapshot.inspect_usage_limits(repo);
             let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
             let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&snapshot.builds));
             (
@@ -338,6 +339,7 @@ mod tests {
                             worktree: Some("/tmp/holder-wt".into()),
                         },
                     }),
+                    usage_limit: None,
                 },
             )])),
             ..Evidence::default()
@@ -443,6 +445,7 @@ mod tests {
                     terminal: "t8".into(),
                     turn: Turn::Building,
                     gate: Some(activity),
+                    usage_limit: None,
                 },
             )])),
             ..Evidence::default()

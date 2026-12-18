@@ -300,8 +300,10 @@ fn record_attention(
             Accounted::TurnEnded { .. }
             | Accounted::BuildBlocked { .. }
             | Accounted::BuildError { .. } => board.stopped_build(id, state, skip),
-            // A live build stuck on the gate cannot be explained away by an unread PR.
-            Accounted::GateStalled { .. } => board.stopped_build(id, state, None),
+            // A live build stuck on the gate or stopped on a usage limit cannot be explained away by an unread PR.
+            Accounted::GateStalled { .. } | Accounted::UsageLimit { .. } => {
+                board.stopped_build(id, state, None);
+            }
             Accounted::Building { .. }
             | Accounted::Asked { .. }
             | Accounted::Held { .. }

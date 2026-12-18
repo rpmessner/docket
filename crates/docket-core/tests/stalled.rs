@@ -254,6 +254,7 @@ mod tests {
                             worktree: Some("/home/u/dev/docket-a56".into()),
                         },
                     }),
+                    usage_limit: None,
                 },
             )])),
             ..Evidence::default()
@@ -357,6 +358,7 @@ mod tests {
                             worktree: Some("/home/u/dev/docket-a56".into()),
                         },
                     }),
+                    usage_limit: None,
                 },
             )])),
             ..Evidence::default()

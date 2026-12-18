@@ -1351,4 +1351,161 @@ echo '[{{"number":7,"body":"Fixes {ROOT}.","files":[],"title":"Rebuild index","h
         let root_repushed = repushed.iter().find(|r| r.id == ROOT).unwrap();
         assert_eq!(root_repushed.pickup, "in_review");
     }
+
+    #[test]
+    fn stalled_reports_usage_limit_stops_for_pi_agy_codex_and_keeps_unknown_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+
+        // Helper to install a fake hc serving live/finished terminals and final screen text.
+        let install_hc = |live_list: &str, all_list: &str, get_json: &str, screen_text: &str| {
+            let read_json = serde_json::json!({
+                "complete": true,
+                "how": "screen",
+                "text": screen_text,
+            })
+            .to_string();
+            let script = format!(
+                "#!/bin/sh\ncase \"$1\" in\nls)\n  for a in \"$@\"; do\n    if [ \"$a\" = \"--all\" ]; then\n      printf '%s\\n' '{all_list}'\n      exit 0\n    fi\n  done\n  printf '%s\\n' '{live_list}'\n  ;;\nget)\n  printf '%s\\n' '{get_json}'\n  ;;\nread)\n  printf '%s\\n' '{read_json}'\n  ;;\n*) exit 1 ;;\nesac\n"
+            );
+            crate::executable::install(&root.join("hc"), &script, 0o700);
+        };
+
+        // 1. Live stopped Pi terminal ending on HTTP 429 usage limit.
+        install_hc(
+            r#"{"terminals":[{"address":"t8","state":"live"}]}"#,
+            r#"{"terminals":[{"address":"t8","state":"live"}]}"#,
+            &format!(
+                r#"{{"address":"t8","state":"live","labels":{{"ticket":"{ROOT}"}},"status":{{"state":"error","app":"pi"}}}}"#
+            ),
+            "Working on ticket...\nError: HTTP 429 Too Many Requests: monthly allowance exceeded. Resets at 2026-12-19T00:00:00Z\nIf this looks like a pi bug, use /bug to report it.\n────────\n────────\n(google-ai-ultra) gemini-4-neon • high\n",
+        );
+        let pi_json: serde_json::Value =
+            serde_json::from_str(&run(root, &["stalled", "--json"])).unwrap();
+        assert_eq!(pi_json["board"], "work");
+        let pi_row = pi_json["tickets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == ROOT)
+            .unwrap();
+        assert_eq!(pi_row["accounted"]["kind"], "usage_limit");
+        assert_eq!(pi_row["accounted"]["terminal"], "t8");
+        assert_eq!(pi_row["accounted"]["harness"], "pi");
+        assert!(
+            pi_row["accounted"]["detail"]
+                .as_str()
+                .unwrap()
+                .contains("429")
+        );
+        assert_eq!(pi_row["accounted"]["reset_at"], "2026-12-19T00:00:00Z");
+        assert!(
+            pi_json["needs_attention"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == ROOT && item["kind"] == "usage_limit")
+        );
+
+        // 2. Finished agy terminal with Individual quota reached + menu options.
+        install_hc(
+            r#"{"terminals":[]}"#,
+            r#"{"terminals":[{"address":"t9","state":"finished"}]}"#,
+            &format!(
+                r#"{{"address":"t9","state":"finished","finished_ms":1797600000000,"labels":{{"ticket":"{ROOT}"}},"status":{{"state":"error","app":"agy"}}}}"#
+            ),
+            "Individual quota reached\nResets at 2026-12-18T22:00:00Z\n> Upgrade\n  Buy top-up credits\n  Not now\n────────\n────────\nauto · Gemini 4 Neon · high\n",
+        );
+        let agy_json: serde_json::Value =
+            serde_json::from_str(&run(root, &["stalled", "--json"])).unwrap();
+        let agy_row = agy_json["tickets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == ROOT)
+            .unwrap();
+        assert_eq!(agy_row["accounted"]["kind"], "usage_limit");
+        assert_eq!(agy_row["accounted"]["terminal"], "t9");
+        assert_eq!(agy_row["accounted"]["harness"], "agy");
+        assert!(
+            agy_row["accounted"]["detail"]
+                .as_str()
+                .unwrap()
+                .contains("Individual quota reached")
+        );
+        assert_eq!(agy_row["accounted"]["reset_at"], "2026-12-18T22:00:00Z");
+        assert!(
+            agy_json["needs_attention"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == ROOT && item["kind"] == "usage_limit")
+        );
+
+        // 3. Finished codex terminal with usage limit error.
+        install_hc(
+            r#"{"terminals":[]}"#,
+            r#"{"terminals":[{"address":"t10","state":"finished"}]}"#,
+            &format!(
+                r#"{{"address":"t10","state":"finished","finished_ms":1797600005000,"labels":{{"ticket":"{ROOT}"}},"status":{{"state":"error","app":"codex"}}}}"#
+            ),
+            "You have hit your usage limit. Try again at 2026-12-18T23:00:00Z.\n",
+        );
+        let codex_json: serde_json::Value =
+            serde_json::from_str(&run(root, &["stalled", "--json"])).unwrap();
+        let codex_row = codex_json["tickets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == ROOT)
+            .unwrap();
+        assert_eq!(codex_row["accounted"]["kind"], "usage_limit");
+        assert_eq!(codex_row["accounted"]["harness"], "codex");
+
+        // 4. Unknown text on a live stopped terminal stays build_error, and on a finished terminal stays stalled/idle.
+        install_hc(
+            r#"{"terminals":[{"address":"t11","state":"live"}]}"#,
+            r#"{"terminals":[{"address":"t11","state":"live"}]}"#,
+            &format!(
+                r#"{{"address":"t11","state":"live","labels":{{"ticket":"{ROOT}"}},"status":{{"state":"error","app":"pi"}}}}"#
+            ),
+            "Tests failed: 2 assertions did not match.\n",
+        );
+        report(root, "build_error");
+
+        install_hc(
+            r#"{"terminals":[]}"#,
+            r#"{"terminals":[{"address":"t12","state":"finished"}]}"#,
+            &format!(
+                r#"{{"address":"t12","state":"finished","finished_ms":1797600010000,"labels":{{"ticket":"{ROOT}"}},"status":{{"state":"done","app":"pi"}}}}"#
+            ),
+            "Done.\n",
+        );
+        report(root, "stalled");
+
+        // 5. Once the coordinator places a condition:quota hold, held accounts for the ticket instead of usage_limit.
+        install_hc(
+            r#"{"terminals":[]}"#,
+            r#"{"terminals":[{"address":"t9","state":"finished"}]}"#,
+            &format!(
+                r#"{{"address":"t9","state":"finished","finished_ms":1797600000000,"labels":{{"ticket":"{ROOT}"}},"status":{{"state":"error","app":"agy"}}}}"#
+            ),
+            "Individual quota reached\nResets at 2099-01-01T00:00:00Z\n",
+        );
+        run(
+            root,
+            &[
+                "hold",
+                ROOT,
+                "--reason",
+                "Waiting for quota reset",
+                "--waits-on",
+                "condition:quota",
+                "--reset-at",
+                "2099-01-01T00:00:00Z",
+            ],
+        );
+        report(root, "held");
+    }
 }

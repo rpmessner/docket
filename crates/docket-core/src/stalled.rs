@@ -3,6 +3,8 @@ use crate::{
     Decision, Repository, Status, Ticket, TicketType, pickup::Hold, question::Question, steps,
 };
 pub mod ledger;
+pub mod usage_limit;
+pub use usage_limit::UsageLimit;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -92,6 +94,14 @@ pub enum Accounted {
     BuildError {
         terminal: String,
     },
+    UsageLimit {
+        terminal: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
+        detail: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reset_at: Option<String>,
+    },
     GateStalled {
         terminal: String,
         stall: GateStallKind,
@@ -163,6 +173,15 @@ impl Accounted {
             Self::TurnEnded { terminal } => format!("{terminal} finished its turn, not closed out"),
             Self::BuildBlocked { terminal } => format!("build blocked in {terminal}"),
             Self::BuildError { terminal } => format!("build error in {terminal}"),
+            Self::UsageLimit {
+                terminal,
+                harness,
+                detail,
+                ..
+            } => match harness {
+                Some(name) => format!("{terminal} ({name}) stopped on usage limit: {detail}"),
+                None => format!("{terminal} stopped on usage limit: {detail}"),
+            },
             Self::GateStalled {
                 terminal,
                 stall,
@@ -334,6 +353,16 @@ impl Evidence<'_> {
                         .as_ref()
                         .and_then(|gate| gate.stalled(terminal.clone(), now.as_second()))
                         .unwrap_or(Accounted::Building { terminal }),
+                    Turn::Ended | Turn::Blocked | Turn::Error
+                        if let Some(limit) = &b.usage_limit =>
+                    {
+                        Accounted::UsageLimit {
+                            terminal,
+                            harness: limit.harness.clone(),
+                            detail: limit.detail.clone(),
+                            reset_at: limit.reset_at.clone(),
+                        }
+                    }
                     Turn::Ended => Accounted::TurnEnded { terminal },
                     Turn::Blocked => Accounted::BuildBlocked { terminal },
                     Turn::Error => Accounted::BuildError { terminal },
@@ -407,6 +436,7 @@ fn waiting(
                 | Accounted::TurnEnded { .. }
                 | Accounted::BuildBlocked { .. }
                 | Accounted::BuildError { .. }
+                | Accounted::UsageLimit { .. }
                 | Accounted::GateStalled { .. },
             ) => {
                 // Epics are removed from the report, so their problems cannot stand alone.
