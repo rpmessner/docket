@@ -268,11 +268,8 @@ mod tests {
         kind: String,
     }
 
-    #[test]
-    fn gate_stalled_build_surfaces_in_needs_attention_and_human_report_even_when_pulls_skipped() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        fs::create_dir(root.join("tickets")).unwrap();
+    fn write_repo(root: &std::path::Path) -> Repository {
+        fs::create_dir_all(root.join("tickets")).unwrap();
         let ticket = include_str!("../../docket-core/tests/fixtures/complete.ticket")
             .replace("status: open", "status: in_progress")
             .replace(
@@ -283,7 +280,38 @@ mod tests {
             .unwrap()
             .write_all(ticket.as_bytes())
             .unwrap();
-        let repo = Repository::load_with(root, Some(&[])).unwrap();
+        Repository::load_with(root, Some(&[])).unwrap()
+    }
+
+    fn build_report<'a>(
+        repo: &'a Repository,
+        states: BTreeMap<String, docket_core::stalled::Accounted>,
+        board_state: board::Board<'a>,
+        skipped: Vec<&'static str>,
+    ) -> Report<'a> {
+        let tickets = states
+            .into_iter()
+            .filter_map(|(id, accounted)| {
+                let row = repo.get(&id)?;
+                Some(Row {
+                    id: &row.id,
+                    title: &row.title,
+                    accounted,
+                })
+            })
+            .collect();
+        Report {
+            board: board_state,
+            tickets,
+            skipped,
+        }
+    }
+
+    #[test]
+    fn gate_stalled_build_surfaces_in_needs_attention_and_human_report_even_when_pulls_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let repo = write_repo(root);
 
         let started = 1_797_600_000_i64;
         let evidence = Evidence {
@@ -319,22 +347,12 @@ mod tests {
             past_limit,
         )
         .unwrap();
-        let tickets: Vec<_> = states
-            .into_iter()
-            .filter_map(|(id, accounted)| {
-                let row = repo.get(&id)?;
-                Some(Row {
-                    id: &row.id,
-                    title: &row.title,
-                    accounted,
-                })
-            })
-            .collect();
-        let report = Report {
-            board: board_state,
-            tickets,
-            skipped: vec!["Pull request read skipped."],
-        };
+        let report = build_report(
+            &repo,
+            states,
+            board_state,
+            vec!["Pull request read skipped."],
+        );
 
         let json: JsonReport =
             serde_json::from_slice(&serde_json::to_vec(&report).unwrap()).unwrap();
@@ -373,19 +391,8 @@ mod tests {
         let root = dir.path();
         let lock = root.join("gate.lock");
         let holder_wt = root.join("holder-wt");
-        fs::create_dir_all(root.join("tickets")).unwrap();
         fs::create_dir(&holder_wt).unwrap();
-        let ticket = include_str!("../../docket-core/tests/fixtures/complete.ticket")
-            .replace("status: open", "status: in_progress")
-            .replace(
-                "close_reason: null",
-                "close_reason: null\ngo: {by: owner, at: '2026-12-18T01:00:00Z'}",
-            );
-        fs::File::create_new(root.join("tickets/test-1.md"))
-            .unwrap()
-            .write_all(ticket.as_bytes())
-            .unwrap();
-        let repo = Repository::load_with(root, Some(&[])).unwrap();
+        let repo = write_repo(root);
 
         let mut holder = Command::new("flock")
             .arg(&lock)
@@ -443,22 +450,7 @@ mod tests {
             started + GATE_STALL_LIMIT_SECS + 60,
         )
         .unwrap();
-        let tickets: Vec<_> = states
-            .into_iter()
-            .filter_map(|(id, accounted)| {
-                let row = repo.get(&id)?;
-                Some(Row {
-                    id: &row.id,
-                    title: &row.title,
-                    accounted,
-                })
-            })
-            .collect();
-        let report = Report {
-            board: board_state,
-            tickets,
-            skipped: vec![],
-        };
+        let report = build_report(&repo, states, board_state, vec![]);
         let json: JsonReport =
             serde_json::from_slice(&serde_json::to_vec(&report).unwrap()).unwrap();
         assert_eq!(json.board, "work");

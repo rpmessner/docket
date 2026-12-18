@@ -195,6 +195,20 @@ mod tests {
         );
     }
 
+    fn gate_repo(entries: &[(&str, String)]) -> (tempfile::TempDir, Repository) {
+        let dir = tempfile::tempdir().unwrap();
+        let tickets = dir.path().join("tickets");
+        fs::create_dir(&tickets).unwrap();
+        for (id, text) in entries {
+            fs::File::create_new(tickets.join(format!("{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        let repo = Repository::load_with(dir.path(), Some(&[])).unwrap();
+        (dir, repo)
+    }
+
     #[test]
     fn gate_blocked_build_stalls_only_after_limit_and_surfaces_holder() {
         use docket_core::{
@@ -206,14 +220,11 @@ mod tests {
         };
         use std::collections::{BTreeMap, BTreeSet};
 
-        let dir = tempfile::tempdir().unwrap();
-        let tickets = dir.path().join("tickets");
-        fs::create_dir(&tickets).unwrap();
         let base = include_str!("fixtures/canonical.ticket").replace(
             "close_reason: null",
             "close_reason: null\ngo: {by: owner, at: '2026-12-18T01:00:00Z'}",
         );
-        for (id, text) in [
+        let (_dir, repo) = gate_repo(&[
             (
                 "test-1",
                 base.replace("status: open", "status: in_progress"),
@@ -223,37 +234,29 @@ mod tests {
                 base.replace("id: test-1", "id: test-2")
                     .replace("blocked_by: []", "blocked_by: [test-1]"),
             ),
-        ] {
-            fs::File::create_new(tickets.join(format!("{id}.md")))
-                .unwrap()
-                .write_all(text.as_bytes())
-                .unwrap();
-        }
-        let repo = Repository::load_with(dir.path(), Some(&[])).unwrap();
+        ]);
         let started: jiff::Timestamp = "2026-12-18T10:00:00Z".parse().unwrap();
-        let terminals = BTreeMap::from([(
-            "test-1".into(),
-            Build {
-                terminal: "t8".into(),
-                turn: Turn::Building,
-                gate: Some(GateActivity {
-                    kind: GateStallKind::BlockedOnLock,
-                    started_at_secs: started.as_second(),
-                    holder: GateHolder {
-                        pid: 98765,
-                        command: "docket_window-deadbeef --nocapture".into(),
-                        worktree: Some("/home/u/dev/docket-a56".into()),
-                    },
-                }),
-            },
-        )]);
         let evidence = Evidence {
-            terminals: Some(terminals),
+            terminals: Some(BTreeMap::from([(
+                "test-1".into(),
+                Build {
+                    terminal: "t8".into(),
+                    turn: Turn::Building,
+                    gate: Some(GateActivity {
+                        kind: GateStallKind::BlockedOnLock,
+                        started_at_secs: started.as_second(),
+                        holder: GateHolder {
+                            pid: 98765,
+                            command: "docket_window-deadbeef --nocapture".into(),
+                            worktree: Some("/home/u/dev/docket-a56".into()),
+                        },
+                    }),
+                },
+            )])),
             ..Evidence::default()
         };
         let live = BTreeSet::from(["test-1".into()]);
 
-        // At the exact limit, the build is still building.
         let at_limit = started
             .checked_add(jiff::SignedDuration::from_secs(GATE_STALL_LIMIT_SECS))
             .unwrap();
@@ -265,7 +268,6 @@ mod tests {
                 .is_none()
         );
 
-        // Past the limit, it surfaces as gate_stalled with holder details even while live.
         let past_limit = at_limit
             .checked_add(jiff::SignedDuration::from_secs(60))
             .unwrap();
@@ -284,7 +286,7 @@ mod tests {
         ));
         let (root, why) = rows["test-1"]
             .problem_with_live("test-1", Some(&live))
-            .expect("live gate-stalled build must surface in problem_with_live");
+            .unwrap();
         assert_eq!(root, "test-1");
         for needle in [
             "t8",
@@ -297,12 +299,15 @@ mod tests {
         }
         assert!(matches!(
             &rows["test-2"],
-            Accounted::BlockedBy { ticket, reason }
-                if ticket == "test-1" && reason.contains("stalled")
+            Accounted::BlockedBy { ticket, reason } if ticket == "test-1" && reason.contains("stalled")
         ));
-        let ticket_1 = repo.get("test-1").unwrap();
         assert_eq!(
-            evidence.ledger_row(ticket_1, rows.get("test-1"), Some(&live), false),
+            evidence.ledger_row(
+                repo.get("test-1").unwrap(),
+                rows.get("test-1"),
+                Some(&live),
+                false
+            ),
             Row::Stuck(why)
         );
     }
