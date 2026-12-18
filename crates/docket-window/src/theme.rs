@@ -32,7 +32,7 @@ impl Theme {
 }
 #[cfg(test)]
 pub(crate) use widgets::pin_input_font;
-pub(crate) use widgets::{Icon, font, mono, prose_fonts};
+pub(crate) use widgets::{Icon, font, mono, mono_cached, prose_fonts, ui_font};
 
 #[cfg(test)]
 const ROLES: &[(&str, &str, &str)] = &[
@@ -165,6 +165,21 @@ impl Theme {
         }
     }
 
+    /// Control edge meeting the 3:1 UI component contrast minimum against all pane fills.
+    pub(crate) fn control_border(self) -> u32 {
+        let fills = [
+            self.background,
+            self.surface,
+            self.chrome,
+            self.well,
+            self.inset_fill(),
+        ];
+        (35..=100)
+            .map(|percent| blend(self.background, self.foreground, percent))
+            .find(|&edge| fills.iter().all(|&bg| contrast(edge, bg, 3.0)))
+            .unwrap_or(self.foreground)
+    }
+
     /// Neutral inset on a card. In light mode chrome nearly matches the card surface.
     pub(crate) fn inset_fill(self) -> u32 {
         if light(self.background) > light(self.foreground) {
@@ -208,13 +223,26 @@ impl Theme {
         self.colors = self.colors.map(signal);
         self.needs_you = signal(self.needs_you);
         self.accent = signal(self.accent);
+        let text_fills = [
+            self.background,
+            self.surface,
+            self.chrome,
+            self.well,
+            self.inset_fill(),
+            self.wash(self.accent, 15),
+            self.wash(self.colors[0], 15),
+            self.wash(self.colors[1], 15),
+            self.wash(self.colors[2], 15),
+            self.wash(self.needs_you, 15),
+        ];
+        let readable_all = |color| text_fills.iter().all(|&bg| contrast(color, bg, 4.5));
         self.muted = (72..=100)
             .map(|percent| blend(self.background, ink, percent))
-            .find(|&color| readable(color))
+            .find(|&color| readable_all(color))
             .unwrap_or(ink);
         self.closed = (85..=100)
             .map(|percent| blend(self.background, ink, percent))
-            .find(|&color| color != self.accent && readable(color))
+            .find(|&color| color != self.accent && readable_all(color))
             .unwrap_or(self.muted);
         if self.closed == self.accent {
             // Only one readable ink: distinguish the status by one channel step.
@@ -225,7 +253,7 @@ impl Theme {
 
     pub(super) fn wash(self, hue: u32, percent: u32) -> u32 {
         let tint = blend(self.surface, hue, percent);
-        if contrast(hue, tint, 4.5) {
+        if contrast(hue, tint, 4.5) && contrast(self.foreground, tint, 4.5) {
             tint
         } else {
             self.surface
@@ -354,20 +382,32 @@ mod tests {
 
     #[test]
     fn secondary_text_is_readable_and_quieter_than_titles() {
-        for t in [
-            Theme::default(),
-            Theme::parse(
-                "background='#101820'\nforeground='#fafafa'\nlighter_background='#222830'\nlight_foreground='#fafafa'\nblue='#619ffe'\naccent='#619ffe'",
+        for (t, step) in [
+            (Theme::default(), 1.4),
+            (
+                Theme::default().resolve(Some(docket_platform::Appearance::Light)),
+                1.4,
             ),
-            Theme::parse(
-                "background='#eff1f5'\nforeground='#4c4f69'\nlighter_background='#e6e9ef'\nlight_foreground='#dddddd'\nblue='#1e66f5'\naccent='#1e66f5'",
+            (
+                Theme::parse(
+                    "background='#101820'\nforeground='#fafafa'\nlighter_background='#222830'\nlight_foreground='#fafafa'\nblue='#619ffe'\naccent='#619ffe'",
+                ),
+                1.4,
+            ),
+            // #4c4f69 on tinted fills has only ~5.3:1 total budget, so clearing 4.5:1
+            // on every fill leaves muted quieter by ~1.14x rather than 1.4x.
+            (
+                Theme::parse(
+                    "background='#eff1f5'\nforeground='#4c4f69'\nlighter_background='#e6e9ef'\nlight_foreground='#dddddd'\nblue='#1e66f5'\naccent='#1e66f5'",
+                ),
+                1.1,
             ),
         ] {
-            for bg in [t.background, t.surface] {
+            for bg in [t.background, t.surface, t.wash(t.accent, 15)] {
                 assert!(contrast(t.muted, bg, 4.5));
                 assert!(contrast(t.closed, bg, 4.5));
             }
-            assert!(contrast(t.foreground, t.muted, 1.4));
+            assert!(contrast(t.foreground, t.muted, step));
             assert_ne!(t.closed, t.accent);
         }
     }
@@ -436,6 +476,86 @@ mod tests {
             }
             for fill in [theme.accent, theme.identity] {
                 assert!(contrast(theme.on(fill), fill, 4.5));
+            }
+        }
+    }
+
+    #[test]
+    fn contrast_minimums_hold_across_default_light_and_low_contrast_themes() {
+        let themes = [
+            ("default-dark", Theme::default()),
+            (
+                "default-light",
+                Theme::default().resolve(Some(docket_platform::Appearance::Light)),
+            ),
+            (
+                "low-contrast-grey",
+                Theme::parse("background='#777777'\nforeground='#888888'\naccent='#000000'"),
+            ),
+            (
+                "low-contrast-slate",
+                Theme::parse("background='#282a36'\nforeground='#7b8098'\naccent='#5c74a8'"),
+            ),
+        ];
+        for (name, t) in themes {
+            let text_fills = [
+                t.background,
+                t.surface,
+                t.chrome,
+                t.well,
+                t.inset_fill(),
+                t.wash(t.accent, 15),
+                t.wash(t.colors[0], 15),
+                t.wash(t.colors[1], 15),
+                t.wash(t.colors[2], 15),
+                t.wash(t.needs_you, 15),
+            ];
+            for bg in text_fills {
+                assert!(
+                    contrast(t.muted, bg, 4.5),
+                    "{name}: muted {:06x} failed 4.5:1 on {bg:06x}",
+                    t.muted
+                );
+                assert!(
+                    contrast(t.foreground, bg, 4.5),
+                    "{name}: foreground {:06x} failed 4.5:1 on {bg:06x}",
+                    t.foreground
+                );
+                assert!(
+                    contrast(t.closed, bg, 4.5),
+                    "{name}: closed {:06x} failed 4.5:1 on {bg:06x}",
+                    t.closed
+                );
+            }
+            for hue in t.colors.into_iter().chain([t.accent, t.needs_you]) {
+                for bg in [
+                    t.background,
+                    t.surface,
+                    t.chrome,
+                    t.well,
+                    t.inset_fill(),
+                    t.wash(hue, 15),
+                ] {
+                    assert!(
+                        contrast(hue, bg, 4.5),
+                        "{name}: signal {hue:06x} failed 4.5:1 on {bg:06x}"
+                    );
+                }
+            }
+            let edge_fills = [t.background, t.surface, t.chrome, t.well, t.inset_fill()];
+            let edge = t.control_border();
+            for bg in edge_fills {
+                assert!(
+                    contrast(edge, bg, 3.0),
+                    "{name}: control border {edge:06x} failed 3:1 on {bg:06x}"
+                );
+            }
+            for bg in [t.background, t.chrome] {
+                assert!(
+                    contrast(t.accent, bg, 3.0),
+                    "{name}: active tab marker {:06x} failed 3:1 on {bg:06x}",
+                    t.accent
+                );
             }
         }
     }

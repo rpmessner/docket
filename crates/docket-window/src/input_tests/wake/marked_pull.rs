@@ -157,7 +157,7 @@ fn cards() {
         assert!(s.visible(READY));
         assert!(s.visible("Approve"));
         watch_shot(&mut s, &format!("ready-{width}"));
-        s.hit("View 4 screenshots · 2 pairs");
+        s.hit("View 4 pictures · 2 pairs");
         s.draw();
         assert!(s.state().viewer.is_some());
         s.list_key("escape");

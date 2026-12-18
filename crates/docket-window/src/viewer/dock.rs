@@ -25,7 +25,7 @@ impl Viewer {
         if !matches!(self.gallery, Gallery::Screenshots { .. }) {
             None
         } else if self.changes.is_empty() {
-            Some("No complete Before / After rows. Showing single screenshots.")
+            Some("No complete Before / After rows. Showing single pictures.")
         } else if self.after_only() {
             Some("After only · No Before for this change.")
         } else {
@@ -90,7 +90,7 @@ impl Viewer {
         }
         let (i, c) = self.current()?;
         let mut caption = if c.after.is_none() {
-            "No matching screenshot. Showing this image alone.".into()
+            "No matching picture. Showing this image alone.".into()
         } else if let Some(name) = name {
             name
         } else if c.after == Some(c.first) {

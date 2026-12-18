@@ -317,7 +317,7 @@ fn linked_repo_missing_local_picture_blocks_approval_and_recovers_on_check_again
     assert!(s.visible("Check again"));
     assert!(s.visible("Missing local picture blocks approval"));
     assert!(s.visible("Send back for a fix"));
-    assert!(s.visible("View 1 screenshot"));
+    assert!(s.visible("View 1 picture"));
 
     // Approval check itself must also refuse while the local picture is missing.
     let recheck_err = s
@@ -331,7 +331,7 @@ fn linked_repo_missing_local_picture_blocks_approval_and_recovers_on_check_again
     wait_visible(&mut s, "Design evidence ready · 2 local pictures");
 
     assert!(s.visible("On this machine"));
-    assert!(s.visible("View 2 screenshots · 1 pair"));
+    assert!(s.visible("View 2 pictures · 1 pair"));
 
     // Deleting the file after Checked must still block Pull::recheck.
     fs::remove_file(root.join(after)).unwrap();

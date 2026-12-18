@@ -194,8 +194,9 @@ impl Shell {
                             .map(crate::hit!("document ticket"))
                             .min_w_0()
                             .truncate()
-                            .text_sm()
-                            .text_color(rgb(t.accent))
+                            .text_size(px(12.))
+                            .font_family(crate::theme::mono(cx))
+                            .text_color(rgb(t.muted))
                             .child(id.to_owned()),
                     )
                 })
@@ -224,7 +225,9 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(rgb(t.identity))
+                    .text_size(px(12.))
+                    .font_family(crate::theme::mono(cx))
+                    .text_color(rgb(t.muted))
                     .when_some(ticket, |number, ticket| {
                         let title = ticket.title.clone();
                         number
@@ -465,24 +468,36 @@ impl Shell {
                     .or_else(|| Some(self.foreign_ticket(foreign?, id)?.1));
                 if let Some(other) = other {
                     let target = id.clone();
-                    body = body.child(
-                        div()
-                            .id((label, index))
-                            .map(crate::hit!(format!("{label} {id}")))
-                            .cursor_pointer()
-                            .py_1()
-                            .text_color(rgb(t.accent))
-                            .hover(Styled::underline)
-                            .child(text(format!(
-                                "{} · {} · {}",
-                                ticket.blocker_label(id),
-                                other.status().label().replace('_', " "),
-                                other.title
-                            )))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.activate(Event::Pick, Some(target.clone()), cx);
-                            })),
-                    );
+                    body =
+                        body.child(
+                            div()
+                                .id((label, index))
+                                .map(crate::hit!(format!("{label} {id}")))
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .cursor_pointer()
+                                .py_1()
+                                .hover(Styled::underline)
+                                .child(t.ticket_id(ticket.blocker_label(id).to_owned(), true, cx))
+                                .child(div().min_w_0().truncate().text_color(rgb(t.muted)).child(
+                                    text(format!(
+                                        "· {} ·",
+                                        other.status().label().replace('_', " ")
+                                    )),
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(rgb(t.accent))
+                                        .child(text(other.title.clone())),
+                                )
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    s.activate(Event::Pick, Some(target.clone()), cx);
+                                })),
+                        );
                 } else if let Some(edge) = foreign {
                     body = body.child(text(format!("{} · unavailable", edge.label)));
                 }

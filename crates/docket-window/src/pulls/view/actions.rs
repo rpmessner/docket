@@ -9,10 +9,10 @@ type Note = (String, u32);
 
 fn inactive(button: Button, t: Theme) -> Button {
     button
-        .opacity(1.)
+        .opacity(0.46)
         .cursor_default()
-        .bg(rgb(t.background))
-        .border_color(rgb(t.background))
+        .bg(rgb(t.surface))
+        .border_color(rgb(t.control_border()))
         .text_color(rgb(t.muted))
 }
 
@@ -140,9 +140,11 @@ impl Shell {
         let Action::Fix(event) = action else {
             let bad = t.colors[2];
             return (
-                inactive(button("Sent back", Face::Disabled), t)
-                    .bg(rgb(t.wash(bad, 15)))
-                    .text_color(rgb(bad))
+                kit::status_receipt(t, "Sent back".into(), bad, None)
+                    .h(px(32.))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .id(("send-back", p.number))
                     .map(crate::hit!("sent back")),
                 note,
             );
@@ -180,20 +182,12 @@ impl Shell {
         let button = |face| kit::primary(t, ("approve", p.number), "Approve on Local".into(), face);
         let [wait, good, bad] = t.colors;
         if state == State::Approved {
-            let done = inactive(
-                kit::primary(
-                    t,
-                    ("approve", p.number),
-                    "Approved on Local".into(),
-                    Face::Disabled,
-                ),
-                t,
-            )
-            .text_color(rgb(good))
-            .bg(rgb(t.wash(good, 10)))
-            .border_color(rgb(t.wash(good, 25)))
-            .flex_row_reverse()
-            .child(Icon::Approved.draw(15., good));
+            let done =
+                kit::status_receipt(t, "Approved on Local".into(), good, Some(Icon::Approved))
+                    .h(px(32.))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .id(("approve", p.number));
             return (done, approved(t, receipt, self.parked(&repo.root)));
         }
         if state == State::Checking {
@@ -361,6 +355,7 @@ impl Shell {
         let buttons = div()
             .id(("pull-actions", p.number))
             .flex()
+            .items_center()
             .gap_2()
             .w(px(278.))
             .max_w_full()

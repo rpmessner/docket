@@ -147,13 +147,13 @@ fn check_reveal(
         assert!(!s.visible(&reveal));
     }
     let epic_start = meta
-        .position_for_index(format!("{CHILD}  ·  ").len())
+        .position_for_index(format!("{CHILD} · ").len())
         .unwrap()
         .x;
     hover(
         s,
         gpui::point(
-            meta.position_for_index(format!("{CHILD}  ·  K").len())
+            meta.position_for_index(format!("{CHILD} · K").len())
                 .unwrap()
                 .x,
             meta.bounds().center().y,
@@ -169,6 +169,11 @@ fn check_reveal(
     assert!(parent.left() >= overlay.left() && parent.right() <= button.left());
     if width < 600. {
         assert_eq!(overlay.left(), meta.bounds().left());
+        assert!(button.size.width < px(30.));
+        hover(s, button.center());
+        assert!(s.visible("Tooltip Copy number"));
+    } else if width < 700. {
+        assert!(overlay.left() >= epic_start);
         assert!(button.size.width < px(30.));
         hover(s, button.center());
         assert!(s.visible("Tooltip Copy number"));
@@ -194,8 +199,8 @@ fn epic_keyboard_reveal_and_compact_copy() {
         }
         let area = s.bounds(&reveal);
         let button = s.bounds(&format!("Copy number {PARENT}"));
-        assert_eq!(button.size.width < px(30.), width < 600.);
-        assert_eq!(area.left() == px(57.), width < 560.);
+        assert_eq!(button.size.width < px(30.), width < 700.);
+        assert_eq!(area.left() == px(57.), width < 600.);
         s.list_key("enter");
         assert_eq!(s.clipboard().as_deref(), Some(PARENT));
         s.app

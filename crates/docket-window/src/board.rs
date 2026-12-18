@@ -30,7 +30,7 @@ pub(super) fn map_heading(name: &str, title: String, t: Theme) -> Div {
     if name == "Finished" {
         return row.text_color(rgb(t.muted)).child(title);
     }
-    let label = title.replace(" · ", " epics · ");
+    let label = title.replacen(" (", " epics (", 1);
     row.flex()
         .items_center()
         .px_2()
@@ -42,8 +42,10 @@ pub(super) fn map_heading(name: &str, title: String, t: Theme) -> Div {
                 .zip(STATES)
                 .map(|(state, label)| {
                     count_cell()
+                        .gap(px(3.))
                         .text_size(px(11.5))
                         .text_color(rgb(t.color(state)))
+                        .child(t.state_mark_sized(state, 10.))
                         .child(label)
                 }),
         )
@@ -75,7 +77,8 @@ impl Item for Project {
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(11.5))
+                        .text_size(px(12.))
+                        .font_family(crate::theme::mono_cached())
                         .text_color(rgb(t.accent))
                         .child(id.clone()),
                 )
@@ -369,26 +372,21 @@ impl Theme {
     }
 
     pub(super) fn filter(self, label: &'static str, active: bool) -> gpui::Stateful<Div> {
-        div()
-            .id(label)
-            .map(crate::hit!(label))
-            .flex()
-            .items_center()
-            .text_size(px(11.5))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .h(px(22.))
-            .px(px(7.))
-            .rounded(px(6.))
-            .text_color(rgb(if active { self.accent } else { self.muted }))
-            .bg(rgb(if active {
-                self.wash(self.accent, 14)
-            } else {
-                self.surface
-            }))
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .hover(|d| d.underline().border_color(rgb(self.accent)))
-            .child(label)
+        crate::kit::control(
+            self,
+            label,
+            label.into(),
+            crate::kit::Kind::Secondary,
+            self.accent,
+            active.into(),
+        )
+        .tab_stop(false)
+        .h(px(22.))
+        .px(px(7.))
+        .rounded(px(6.))
+        .text_size(px(11.5))
+        .when(!active, |d| d.text_color(rgb(self.muted)))
+        .when(active, |d| d.border_color(rgb(self.accent)))
     }
     pub(crate) fn board_heading(
         self,
@@ -412,7 +410,7 @@ impl Theme {
                     div()
                         .text_xs()
                         .text_color(rgb(self.muted))
-                        .child(format!("Done {done}")),
+                        .child(format!("Done {}", Self::count_bracket(done))),
                 )
             });
         for (label, active, event) in [
@@ -468,6 +466,15 @@ impl Theme {
         )
     }
     pub(crate) fn lane_title(self, title: &'static str, count: usize, color: u32) -> Div {
+        self.lane_title_state(title, None, count, color)
+    }
+    fn lane_title_state(
+        self,
+        title: &'static str,
+        state: Option<State>,
+        count: usize,
+        color: u32,
+    ) -> Div {
         #[cfg(test)]
         let label = format!("{title} ({count})");
         let heading = column()
@@ -477,8 +484,14 @@ impl Theme {
             .px_2()
             .text_color(rgb(color))
             .font_weight(gpui::FontWeight::SEMIBOLD)
+            .when_some(state, |d, st| d.child(self.state_mark_sized(st, 12.)))
             .child(div().flex_1().min_w_0().child(title))
-            .child(count.to_string());
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::NORMAL)
+                    .text_color(rgb(self.muted))
+                    .child(Self::count_bracket(count)),
+            );
         if count == 0 {
             heading.text_size(px(11.5)).flex_none()
         } else {
@@ -504,7 +517,12 @@ impl Theme {
             if !mode.visible(header.state) {
                 continue;
             }
-            let heading = self.lane_title(header.title, header.count, self.color(header.state));
+            let heading = self.lane_title_state(
+                header.title,
+                Some(header.state),
+                header.count,
+                self.color(header.state),
+            );
             if header.count == 0 {
                 legend = legend.child(heading);
             } else {
@@ -847,20 +865,21 @@ impl Theme {
         )
     }
 
-    fn card_number(self, card: &Card<'_>, cx: &Context<Shell>) -> Div {
+    fn card_number(self, card: &Card<'_>, state: State, cx: &Context<Shell>) -> Div {
         let approved = crate::go::wording(card.ticket).label.is_some();
         div()
             .flex()
             .items_center()
             .gap_1()
             .flex_wrap()
+            .child(self.state_mark_sized(state, 12.))
             .child(div().flex().items_center().w(px(15.)).when(approved, |d| {
                 d.child(Icon::Approved.draw(15., self.color(State::Ready)))
             }))
             .child(
                 div()
                     .min_w_0()
-                    .text_size(px(11.5))
+                    .text_size(px(12.))
                     .font_family(crate::theme::mono(cx))
                     .text_color(rgb(self.accent))
                     .child(Board.plain(cx, card.ticket.id.clone())),
@@ -893,7 +912,7 @@ impl Theme {
         let key_root = root.clone();
         let key_id = id.clone();
         let number = self
-            .card_number(card, cx)
+            .card_number(card, state, cx)
             .children(shell.badge(repo, &id, self, cx));
         div()
             .id(SharedString::from(id.clone()))
@@ -921,7 +940,7 @@ impl Theme {
             .bg(rgb(self.surface))
             .when(
                 shell.ticket_id() == Some(&id) && !shell.selection.active(Board),
-                |card| card.bg(rgb(self.border)).text_color(rgb(self.accent)),
+                |card| card.bg(rgb(self.wash(self.accent, 15))),
             )
             .border_l(px(STRIPE_WIDTH))
             .border_color(rgb(color))

@@ -310,7 +310,7 @@ impl Render for Editor {
             .border_color(rgb(if focus.is_focused(w) {
                 t.accent
             } else {
-                t.border
+                t.control_border()
             }))
             .bg(rgb(t.background))
             .cursor_text()

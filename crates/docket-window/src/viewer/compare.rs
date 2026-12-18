@@ -217,14 +217,14 @@ impl Shell {
             .gap_3()
             .when(self.size.width < px(860.), Styled::flex_col);
         if v.grid_option.is_some() && !self.showing_pairs() {
-            area = area.child(pane("Single screenshot", v.index));
+            area = area.child(pane("Single picture", v.index));
         } else if let Some(after) = change.after {
             if after != change.first {
                 area = area.child(pane("Before", change.first));
             }
             area = area.child(pane("After", after));
         } else {
-            area = area.child(pane("Single screenshot", change.first));
+            area = area.child(pane("Single picture", change.first));
         }
         Some(area)
     }

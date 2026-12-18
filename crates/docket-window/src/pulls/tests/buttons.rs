@@ -309,3 +309,113 @@ fn seed_rows<'a>(
         cache.request(Trigger::Manual, now);
     }
 }
+
+pub(crate) fn visual_system_fixture(
+    feed: &mut Feed,
+    harbor: &std::path::Path,
+    beacon: &std::path::Path,
+    now: crate::pulls::Instant,
+) {
+    let make = |repo: &str,
+                number: u64,
+                title: &str,
+                branch: &str,
+                ticket: &str,
+                mergeable: &str,
+                screenshots: usize,
+                sent_back: bool| {
+        let data = SAMPLE
+            .replace("\"number\":7", &format!("\"number\":{number}"))
+            .replace("Rebuild index", title)
+            .replace("feat/test-1.1-index", branch)
+            .replace(
+                "https://github.com/demo/alpha/pull/7",
+                &format!("https://github.com/demo/{repo}/pull/{number}"),
+            )
+            .replace("MERGEABLE", mergeable);
+        let mut p = forge::parse(data.as_bytes()).unwrap().pop().unwrap();
+        p.screenshots = screenshots;
+        if screenshots > 0 {
+            let r = Arc::make_mut(&mut p.review);
+            r.tickets.push(ticket.into());
+            r.changes.push(Change {
+                key: "delta".into(),
+                description: Some("Sync status strip".into()),
+            });
+            for i in 0..(screenshots / 2) {
+                for side in ["Before", "After"] {
+                    r.images.push(Capture {
+                        key: format!("change-{i}"),
+                        side,
+                        url: format!("https://example.org/{side}-{i}.png"),
+                    });
+                }
+            }
+            p.evidence = Evidence::Checked;
+        }
+        if sent_back {
+            let mut record = p.request_fix();
+            record.delivery = Delivery::Sent("t2j6".into());
+            p.sent_back = Some(record);
+        }
+        p
+    };
+
+    let mut h_cache = crate::pulls::refresh::Cache::new(now);
+    h_cache.remote = docket_core::forge::Remote::parse("git@github.com:demo/harbor.git");
+    assert!(h_cache.request(Trigger::Startup, now));
+    let p42 = make(
+        "harbor",
+        42,
+        "Stream delta snapshots over TLS",
+        "feat/harb-1.2-delta",
+        "harb-1.2",
+        "MERGEABLE",
+        4,
+        false,
+    );
+    let p41 = make(
+        "harbor",
+        41,
+        "Verify resume tokens after sleep",
+        "feat/harb-1.3-resume",
+        "harb-1.3",
+        "MERGEABLE",
+        0,
+        false,
+    );
+    let p40 = make(
+        "harbor",
+        40,
+        "Compact stale mirror segments",
+        "fix/harb-1.4-compact",
+        "harb-1.4",
+        "CONFLICTING",
+        0,
+        true,
+    );
+    let p41_url = p41.url.clone();
+    let p41_head = p41.head_ref_oid.clone();
+    assert!(!h_cache.finish(Ok(vec![p42, p41, p40]), now));
+    h_cache
+        .approvals
+        .insert(p41_url.clone(), Saved::Receipt(p41_head));
+    feed.receipts.insert(p41_url, Receipt::Sent("t2j6".into()));
+    feed.listings.insert(harbor.to_owned(), h_cache);
+
+    let mut b_cache = crate::pulls::refresh::Cache::new(now);
+    b_cache.remote = docket_core::forge::Remote::parse("git@github.com:demo/beacon.git");
+    assert!(b_cache.request(Trigger::Startup, now));
+    let p18 = make(
+        "beacon",
+        18,
+        "Group quiet-hour notifications",
+        "feat/beac-1.1-digest",
+        "beac-1.1",
+        "MERGEABLE",
+        0,
+        false,
+    );
+    assert!(!b_cache.finish(Ok(vec![p18]), now));
+    feed.listings.insert(beacon.to_owned(), b_cache);
+}

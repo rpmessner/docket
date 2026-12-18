@@ -15,6 +15,11 @@ pub(crate) fn pin_input_font(cx: &mut App) {
     cx.set_global(UiFont("Geist"));
 }
 
+pub(crate) fn ui_font(cx: &App) -> &'static str {
+    cx.try_global::<UiFont>()
+        .map_or(".SystemUIFont", |font| font.0)
+}
+
 pub(crate) fn font(cx: &mut App) -> &'static str {
     if !cx.has_global::<UiFont>() {
         let loaded = docket_platform::bundled_ui_font().filter(|_| {
@@ -27,13 +32,18 @@ pub(crate) fn font(cx: &mut App) -> &'static str {
     cx.global::<UiFont>().0
 }
 
+static PROSE_FONTS: std::sync::OnceLock<(&'static str, &'static str)> = std::sync::OnceLock::new();
+
 pub(crate) fn mono(cx: &App) -> &'static str {
     prose_fonts(cx).0
 }
 
+pub(crate) fn mono_cached() -> &'static str {
+    PROSE_FONTS.get().map_or("monospace", |(mono, _)| *mono)
+}
+
 pub(crate) fn prose_fonts(cx: &App) -> (&'static str, &'static str) {
-    static FONTS: std::sync::OnceLock<(&str, &str)> = std::sync::OnceLock::new();
-    *FONTS.get_or_init(|| docket_platform::prose_fonts(&cx.text_system().all_font_names()))
+    *PROSE_FONTS.get_or_init(|| docket_platform::prose_fonts(&cx.text_system().all_font_names()))
 }
 
 macro_rules! icons {
@@ -98,13 +108,66 @@ impl Theme {
         div().flex_none().size(px(7.)).rounded_full().bg(rgb(color))
     }
 
-    pub(crate) fn state_mark(self, state: docket_core::graph::State) -> Div {
-        let color = self.color(state);
-        let slot = div().flex().items_center().justify_center().size(px(14.));
+    pub(crate) fn state_mark_sized(self, state: docket_core::graph::State, size: f32) -> Div {
+        Self::state_mark_colored(state, self.color(state), size)
+    }
+
+    pub(crate) fn state_mark_colored(
+        state: docket_core::graph::State,
+        color: u32,
+        size: f32,
+    ) -> Div {
+        const READY_RING: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="2.8"/></svg>"#;
+        const BLOCKED_SLASH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.6"/><line x1="6.4" y1="6.4" x2="17.6" y2="17.6" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>"#;
+        const DONE_DOT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.2" fill="currentColor"/></svg>"#;
+        let slot = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(size));
         if state == docket_core::graph::State::Building {
-            slot.child(Icon::Working.draw(12., color))
+            return slot.child(Icon::Working.draw(size, color));
+        }
+        let bytes = match state {
+            docket_core::graph::State::Ready => READY_RING,
+            docket_core::graph::State::Blocked => BLOCKED_SLASH,
+            docket_core::graph::State::Closed | docket_core::graph::State::Building => DONE_DOT,
+        };
+        slot.child(
+            gpui::svg()
+                .data(bytes)
+                .size(px(size))
+                .flex_none()
+                .text_color(rgb(color)),
+        )
+    }
+
+    pub(crate) fn state_mark(self, state: docket_core::graph::State) -> Div {
+        self.state_mark_sized(state, 13.).size(px(14.))
+    }
+
+    pub(crate) fn ticket_id(self, id: String, clickable: bool, cx: &App) -> Div {
+        div()
+            .flex_none()
+            .text_size(px(12.))
+            .font_family(mono(cx))
+            .text_color(rgb(if clickable { self.accent } else { self.muted }))
+            .child(id)
+    }
+
+    pub(crate) fn count_bracket(count: usize) -> String {
+        format!("({count})")
+    }
+
+    pub(crate) fn waiting_count(self, count: usize, label: &str) -> Div {
+        if count > 0 {
+            self.pill(self.needs_you).child(format!("{count} {label}"))
         } else {
-            slot.child(Self::spot(color))
+            div()
+                .text_xs()
+                .text_color(rgb(self.muted))
+                .child(format!("0 {label}"))
         }
     }
 }

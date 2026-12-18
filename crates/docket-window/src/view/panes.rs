@@ -37,6 +37,17 @@ pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful
         .when(active, |d| {
             d.bg(rgb(t.background))
                 .font_weight(gpui::FontWeight::MEDIUM)
+                .when(!matches!(label, "›" | "‹"), |d| {
+                    d.relative().child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(gpui::px(2.))
+                            .bg(rgb(t.accent)),
+                    )
+                })
         })
         .when(matches!(label, "›" | "‹"), |d| {
             d.h(gpui::px(28.))

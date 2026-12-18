@@ -46,6 +46,8 @@ fn ticket_text(
     row: &Row,
     repo: Option<&docket_core::Repository>,
     t: Theme,
+    index: usize,
+    cx: &Context<Shell>,
     cell: impl Fn(usize, String) -> gpui::AnyElement,
 ) -> Div {
     let parent = row
@@ -55,6 +57,29 @@ fn ticket_text(
         .filter(|_| !row.is_epic);
     let fallback = if row.is_epic { "Epic" } else { "No epic" };
     let epic = parent.map_or(fallback, |e| e.title.as_str());
+    let full = format!("{} · {epic}", row.id);
+    let id_len = row.id.len();
+    let tail_len = full.len().saturating_sub(id_len);
+    let runs = vec![
+        gpui::TextRun {
+            len: id_len,
+            font: gpui::font(crate::theme::mono(cx)),
+            color: rgb(t.accent).into(),
+            ..Default::default()
+        },
+        gpui::TextRun {
+            len: tail_len,
+            font: gpui::font(crate::theme::ui_font(cx)),
+            color: rgb(t.muted).into(),
+            ..Default::default()
+        },
+    ];
+    let meta = crate::selection::Pane::List.list_cell_runs(
+        cx,
+        index.saturating_mul(6).saturating_add(1),
+        full,
+        runs,
+    );
     div()
         .flex_1()
         .min_w_0()
@@ -63,8 +88,9 @@ fn ticket_text(
             div()
                 .truncate()
                 .text_xs()
+                .font_family(crate::theme::mono(cx))
                 .text_color(rgb(t.muted))
-                .child(cell(1, format!("{}  ·  {epic}", row.id)))
+                .child(meta)
                 .when_some(parent, |line, parent| {
                     crate::number::list_overlay(line, &row.id, parent, t)
                 }),
@@ -346,11 +372,7 @@ impl Shell {
                 .text_xs()
                 .text_color(rgb(t.muted))
                 .map(crate::hit!("List count"))
-                .child(if matches == 1 {
-                    "1 ticket".into()
-                } else {
-                    format!("{matches} tickets")
-                }),
+                .child(Theme::count_bracket(matches)),
         );
         heading = heading.child(
             div()
@@ -520,7 +542,7 @@ impl Shell {
                 d.bg(rgb(t.surface))
             })
             .hover(|d| d.bg(rgb(t.surface)))
-            .child(ticket_text(r, repo, t, cell))
+            .child(ticket_text(r, repo, t, index, cx, cell))
             .child(
                 div()
                     .flex_none()

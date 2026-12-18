@@ -6,7 +6,7 @@ use docket_core::{
     herdr,
     issue_chat::{self, Chat},
 };
-use gpui::{Div, div, prelude::*, px, rgb};
+use gpui::{Div, div, prelude::*, rgb};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -177,28 +177,10 @@ pub(crate) fn control(
         Some(_) => ("Open chat", t.colors[1], Some("Live")),
         None => ("Chat about this", t.accent, None),
     };
-    let button = div()
-        .id("issue-chat")
-        .focusable()
-        .tab_stop(true)
-        .cursor_pointer()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .h(px(32.))
+    let button = kit::secondary(t, "issue-chat", label.into(), kit::State::Rest)
         .px_2()
-        .rounded(px(5.))
-        .border_1()
-        .border_color(rgb(t.wash(color, 45)))
-        .bg(rgb(t.wash(color, 10)))
-        .text_color(rgb(color))
-        .text_size(px(12.5))
-        .child(Icon::Question.draw(16., color))
-        .child(label)
-        .hover(move |b| b.bg(rgb(t.wash(color, 20))))
-        .focus_visible(move |b| kit::ring(b, t))
+        .flex_row_reverse()
+        .child(Icon::Question.draw(15., t.foreground))
         .map(crate::hit!(label))
         .on_click(cx.listener(move |s, _, _, cx| {
             cx.stop_propagation();
