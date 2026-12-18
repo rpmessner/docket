@@ -122,12 +122,7 @@ mod tests {
 
     #[test]
     fn only_busy_or_unknown_can_reach_receipt() {
-        for state in [
-            State::Setup,
-            State::Ready,
-            State::Refused,
-            State::Receipt,
-        ] {
+        for state in [State::Setup, State::Ready, State::Refused, State::Receipt] {
             assert!(step(state, Event::VerifiedReceipt).is_err());
         }
         for state in [State::Busy, State::Unknown] {

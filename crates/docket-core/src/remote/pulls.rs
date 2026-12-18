@@ -36,20 +36,29 @@ pub fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
         }
         p.details.image_version = Some(p.image_version().map_err(|_error| "Cannot version pull")?);
         p.details.approval_version = Some(1);
-        let verdict = Store::local(&p.url, root, kind == Kind::Watch)
-            .map_or_else(|reason| reason, |store| store.check(&p.oid));
-        p.approved = match verdict {
-            Verdict::OwnerApproved => Some(true),
-            Verdict::Missing | Verdict::Stale => Some(false),
-            Verdict::Malformed
-            | Verdict::UnsupportedVersion
-            | Verdict::WrongPull
-            | Verdict::NotOwner
-            | Verdict::NotWindow
-            | Verdict::Ambiguous
-            | Verdict::Unavailable
-            | Verdict::Closed
-            | Verdict::Unconfigured => None,
+        let provenance = Store::local(&p.url, root, kind == Kind::Watch)
+            .and_then(|store| store.provenance(&p.oid));
+        p.details.approved_from = None;
+        p.details.approved_at = None;
+        p.approved = match provenance {
+            Ok(prov) => {
+                p.details.approved_from = prov.paired_window().map(str::to_owned);
+                p.details.approved_at = Some(prov.at().to_string());
+                Some(true)
+            }
+            Err(Verdict::Missing | Verdict::Stale) => Some(false),
+            Err(
+                Verdict::OwnerApproved
+                | Verdict::Malformed
+                | Verdict::UnsupportedVersion
+                | Verdict::WrongPull
+                | Verdict::NotOwner
+                | Verdict::NotWindow
+                | Verdict::Ambiguous
+                | Verdict::Unavailable
+                | Verdict::Closed
+                | Verdict::Unconfigured,
+            ) => None,
         };
         p.details.fix_version = None;
         p.details.sent_back = None;

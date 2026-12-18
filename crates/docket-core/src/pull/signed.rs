@@ -10,8 +10,13 @@ pub mod pair;
 pub mod pairing_machine;
 pub mod protocol;
 
-pub use crypto::{DeploymentGate, IsolationStatus, KeyProvider, MemoryKeyProvider, UnavailableKeyProvider};
-pub use pair::{Direction, PairContribution, PairStatus, PairTranscript, PairingRecord, RevocationNotice, TrustStore};
+pub use crypto::{
+    DeploymentGate, IsolationStatus, KeyProvider, MemoryKeyProvider, UnavailableKeyProvider,
+};
+pub use pair::{
+    Direction, PairContribution, PairStatus, PairTranscript, PairingRecord, RevocationNotice,
+    TrustLock, TrustStore,
+};
 pub use protocol::{
     APPROVE_PROTOCOL, ApprovalJournal, ApproveArgs, ApproveOutcome, CHALLENGE_TTL_SECS, Challenge,
     ChallengeTarget, DesignDigest, JournalBinding, JournalEntry, JournalEntryState, PullLifecycle,

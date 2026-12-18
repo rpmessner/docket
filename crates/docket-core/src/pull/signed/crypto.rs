@@ -257,8 +257,9 @@ pub fn verify_signature(
             "Signature must be 64 fixed-width bytes",
         ));
     }
-    let sig = Signature::from_slice(&sig_bytes)
-        .map_err(|_error| io::Error::new(io::ErrorKind::InvalidData, "Malformed P-256 signature"))?;
+    let sig = Signature::from_slice(&sig_bytes).map_err(|_error| {
+        io::Error::new(io::ErrorKind::InvalidData, "Malformed P-256 signature")
+    })?;
     // Enforce canonical low-S form strictly.
     if sig.normalize_s() != sig {
         return Err(io::Error::new(

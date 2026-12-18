@@ -3,7 +3,8 @@ mod store;
 use super::{
     pull_identity,
     signed::{
-        ApprovalJournal, JournalBinding, KeyProvider, SignedApproveRequest, TrustStore,
+        ApprovalJournal, Direction, JournalBinding, KeyProvider, SignedApproveRequest, TrustLock,
+        TrustStore,
         crypto::{DOMAIN_APPROVE_RECEIPT, canonical_json, valid_peer_name, verify_signature},
     },
     valid_head,
@@ -31,13 +32,8 @@ pub enum Verdict {
 /// Verified provenance for a validated approval receipt (never exposes raw proof bytes).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Provenance {
-    Local {
-        at: jiff::Timestamp,
-    },
-    Paired {
-        window: String,
-        at: jiff::Timestamp,
-    },
+    Local { at: jiff::Timestamp },
+    Paired { window: String, at: jiff::Timestamp },
 }
 
 impl Provenance {
@@ -150,6 +146,25 @@ pub fn validate(url: &str, live: Option<&str>, bytes: &[u8]) -> Verdict {
     decode_v1(url, head, bytes).map_or_else(|why| why, |_| Verdict::OwnerApproved)
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum TrustSource<'a> {
+    Unlocked(&'a TrustStore),
+    Locked(&'a TrustLock<'a>),
+}
+
+impl TrustSource<'_> {
+    fn find_historical(
+        self,
+        transcript_id: &str,
+        epoch: u64,
+    ) -> std::io::Result<Option<super::signed::PairingRecord>> {
+        match self {
+            Self::Unlocked(store) => store.find_historical(transcript_id, epoch),
+            Self::Locked(lock) => lock.find_historical(transcript_id, epoch),
+        }
+    }
+}
+
 /// Check one v1 or v2 record against a canonical pull, its live open head, and
 /// the recording machine's protected trust store and approval journal.
 #[must_use]
@@ -163,8 +178,13 @@ pub fn validate_with_trust(
     let Some(head) = live.filter(|s| valid_head(s)) else {
         return Verdict::Unavailable;
     };
-    decode_with_trust(url, head, bytes, Some((trust, journal)))
-        .map_or_else(|why| why, |_| Verdict::OwnerApproved)
+    decode_with_trust(
+        url,
+        head,
+        bytes,
+        Some((TrustSource::Unlocked(trust), journal)),
+    )
+    .map_or_else(|why| why, |_| Verdict::OwnerApproved)
 }
 
 fn decode_v1(url: &str, head: &str, bytes: &[u8]) -> Result<jiff::Timestamp, Verdict> {
@@ -197,7 +217,7 @@ pub(super) fn decode_with_trust(
     url: &str,
     head: &str,
     bytes: &[u8],
-    trust: Option<(&TrustStore, &ApprovalJournal)>,
+    trust: Option<(TrustSource<'_>, &ApprovalJournal)>,
 ) -> Result<Provenance, Verdict> {
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return Err(Verdict::Malformed);
@@ -220,7 +240,7 @@ fn decode_v2(
     url: &str,
     head: &str,
     bytes: &[u8],
-    trust: &TrustStore,
+    trust: TrustSource<'_>,
     journal: &ApprovalJournal,
 ) -> Result<Provenance, Verdict> {
     if bytes.len() > super::signed::protocol::MAX_SIGNED_PAYLOAD_BYTES {
@@ -260,7 +280,7 @@ fn decode_v2(
         .find_historical(&c.transcript_id, c.epoch)
         .map_err(|_error| Verdict::Unavailable)?
         .ok_or(Verdict::NotWindow)?;
-    if pairing.approving_name != record.window {
+    if pairing.local_role != Direction::Recording || pairing.approving_name != record.window {
         return Err(Verdict::NotWindow);
     }
     let (issued, expires) = record

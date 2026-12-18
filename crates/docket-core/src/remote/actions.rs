@@ -81,6 +81,7 @@ pub struct Request {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Args {
+    ApprovePull(Box<crate::pull::signed::ApproveArgs>),
     Pull {
         url: String,
         head: String,
@@ -238,6 +239,26 @@ pub fn save_private(path: &Path, value: &impl Serialize) -> io::Result<()> {
     file.as_file().sync_all()?;
     file.persist(path).map_err(|e| e.error)?;
     File::open(dir)?.sync_all()
+}
+
+/// Inputs required to verify and publish a signed `approve_pull` action.
+#[derive(Debug)]
+pub struct SignedApproveContext<'a> {
+    pub gate: &'a crate::pull::signed::DeploymentGate,
+    pub trust: &'a crate::pull::signed::TrustStore,
+    pub journal: &'a crate::pull::signed::ApprovalJournal,
+    pub provider: &'a dyn crate::pull::signed::KeyProvider,
+    pub tracked_checkout: Option<&'a Path>,
+    pub now: jiff::Timestamp,
+    pub now_mono: std::time::Instant,
+}
+
+struct PublishAttempt<'a> {
+    id: &'a str,
+    signed_req: &'a crate::pull::signed::SignedApproveRequest,
+    pair: &'a crate::pull::signed::PairingRecord,
+    trust_lock: &'a crate::pull::signed::TrustLock<'a>,
+    deadline: std::time::Instant,
 }
 
 /// Hold the installation lock through reservation, publication and delivery.
@@ -412,7 +433,198 @@ impl Book {
     /// # Errors
     /// Failure to establish durable publication is not a refusal. Look up the ID.
     pub fn act(&mut self, r: &Request) -> io::Result<Receipt> {
+        if r.op == "approve_pull" {
+            // Production default fails closed until Rule 1 host isolation and
+            // non-exportable hardware key providers are verified.
+            let gate = crate::pull::signed::DeploymentGate::default();
+            if !gate.is_enabled() {
+                return Ok(self.receipt(
+                    &r.id,
+                    refused(
+                        "Signed far approval is disabled until host isolation and hardware key providers are verified.",
+                    ),
+                ));
+            }
+        }
         self.reserve(r, None)
+    }
+
+    /// Execute a signed `approve_pull` request on the recording machine with explicit
+    /// Rule 1 deployment gate, protected trust store, approval journal, key provider,
+    /// and live GitHub/review eligibility verifier.
+    ///
+    /// Authenticates before reserving; replays are refused (never `Duplicate`);
+    /// writes zero approvals on refusal and at most one strict v2 receipt on success.
+    ///
+    /// # Errors
+    /// Propagates lock or durable storage errors.
+    pub fn act_signed_approve(
+        &self,
+        r: &Request,
+        context: &SignedApproveContext<'_>,
+        live_check: impl FnOnce(&Path, &str, &str, &str) -> Result<(), String>,
+    ) -> io::Result<Receipt> {
+        use crate::pull::signed::SignedApproveRequest;
+        if !context.gate.is_enabled() {
+            return Ok(self.receipt(
+                &r.id,
+                refused(
+                    "Signed far approval is disabled until host isolation and hardware key providers are verified.",
+                ),
+            ));
+        }
+        if r.v != 1 || r.store != self.store || r.op != "approve_pull" {
+            return Ok(self.receipt(&r.id, refused("Invalid signed approval request.")));
+        }
+        let Args::ApprovePull(args) = &r.args else {
+            return Ok(self.receipt(&r.id, refused("Unsigned approval request refused.")));
+        };
+        let signed_req = SignedApproveRequest {
+            v: r.v,
+            store: r.store.clone(),
+            project: r.project.clone(),
+            target: r.target.clone(),
+            version: r.version.clone(),
+            id: r.id.clone(),
+            op: r.op.clone(),
+            head: args.head.clone(),
+            challenge: args.challenge.clone(),
+            signature: args.signature.clone(),
+        };
+        context.trust.with_lock(|trust_lock| {
+            let c = &signed_req.challenge.challenge;
+            let Some(pair) = trust_lock.find_active_recording(&c.transcript_id, c.epoch)? else {
+                return Ok(self.receipt(
+                    &r.id,
+                    refused("Pairing ended. Pair both windows again or approve locally."),
+                ));
+            };
+            let Ok((issued, expires)) = signed_req.verify(&pair) else {
+                return Ok(
+                    self.receipt(&r.id, refused("Signed approval proof failed verification."))
+                );
+            };
+            if context.now < issued || context.now > expires {
+                return Ok(self.receipt(
+                    &r.id,
+                    refused("Request expired. Refresh and approve again."),
+                ));
+            }
+            let deadline = match context
+                .journal
+                .reserve_with_deadline(&signed_req, context.now_mono)
+            {
+                Ok((_, deadline)) => deadline,
+                Err(err) => {
+                    let kind = err.kind();
+                    let reason = if kind == io::ErrorKind::TimedOut {
+                        "Request expired. Refresh and approve again."
+                    } else if kind == io::ErrorKind::AlreadyExists {
+                        "Approval request replay refused."
+                    } else if kind == io::ErrorKind::PermissionDenied {
+                        "Pairing ended. Pair both windows again or approve locally."
+                    } else {
+                        "No active challenge for this approval attempt."
+                    };
+                    return Ok(self.receipt(&r.id, refused(reason)));
+                }
+            };
+            let attempt = PublishAttempt {
+                id: &r.id,
+                signed_req: &signed_req,
+                pair: &pair,
+                trust_lock,
+                deadline,
+            };
+            self.publish_signed_approve(&attempt, context, live_check)
+        })
+    }
+
+    fn publish_signed_approve(
+        &self,
+        attempt: &PublishAttempt<'_>,
+        context: &SignedApproveContext<'_>,
+        live_check: impl FnOnce(&Path, &str, &str, &str) -> Result<(), String>,
+    ) -> io::Result<Receipt> {
+        use crate::pull::receipt::{PairedPublish, Store};
+        let id = attempt.id;
+        let signed_req = attempt.signed_req;
+        let pair = attempt.pair;
+        let Some(checkout) = context.tracked_checkout else {
+            context
+                .journal
+                .mark_refused(id, "Project is not a tracked checkout")?;
+            return Ok(self.receipt(
+                id,
+                refused("Signed far approval is only permitted for tracked projects."),
+            ));
+        };
+        let Ok(store) = Store::local(&signed_req.target, checkout, false) else {
+            context
+                .journal
+                .mark_refused(id, "Cannot resolve pull receipt store")?;
+            return Ok(self.receipt(
+                id,
+                refused("Cannot resolve tracked checkout for this pull request."),
+            ));
+        };
+        let store = store.with_trust_root(context.trust.root().to_path_buf());
+        let publish = store.publish_paired_with_trust_lock(
+            PairedPublish {
+                head: &signed_req.head,
+                at: context.now,
+                window: pair.approving_name.clone(),
+                proof: signed_req.clone(),
+                key_handle: &pair.key_handle,
+            },
+            attempt.trust_lock,
+            context.provider,
+            || {
+                live_check(
+                    checkout,
+                    &signed_req.target,
+                    &signed_req.head,
+                    &signed_req.version,
+                )
+                .map_err(io::Error::other)?;
+                if context.now_mono > attempt.deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "Request expired. Refresh and approve again.",
+                    ));
+                }
+                if attempt
+                    .trust_lock
+                    .find_active_recording(&pair.transcript_id, pair.epoch)?
+                    .is_none()
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "Pairing ended. Pair both windows again or approve locally.",
+                    ));
+                }
+                Ok(())
+            },
+        );
+        match publish {
+            Ok(()) => {
+                context.journal.mark_committed(id, context.now)?;
+                Ok(self.receipt(
+                    id,
+                    Outcome::Confirmed {
+                        address: None,
+                        at: context.now.to_string(),
+                        version: signed_req.version.clone(),
+                        notice: Notice::None,
+                    },
+                ))
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                context.journal.mark_refused(id, &msg)?;
+                Ok(self.receipt(id, refused(&msg)))
+            }
+        }
     }
 
     /// Non-owner requests share the durable reservation, never the owner executor.

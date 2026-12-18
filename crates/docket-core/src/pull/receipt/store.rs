@@ -1,9 +1,11 @@
-use super::{Provenance, ReceiptV2, Verdict, decode_with_trust, pull_identity, valid_head};
+use super::{
+    Provenance, ReceiptV2, TrustSource, Verdict, decode_with_trust, pull_identity, valid_head,
+};
 use crate::{
     Repository,
     coordinator::Config,
     forge::Remote,
-    pull::signed::{ApprovalJournal, KeyProvider, SignedApproveRequest, TrustStore},
+    pull::signed::{ApprovalJournal, KeyProvider, SignedApproveRequest, TrustLock, TrustStore},
 };
 use docket_platform::{checkout, expand_home};
 use std::{
@@ -233,6 +235,14 @@ impl<'a> Store<'a> {
     }
 
     fn best(&self, head: &str) -> Result<Option<(String, Provenance)>, Verdict> {
+        self.best_with_lock(head, None)
+    }
+
+    fn best_with_lock(
+        &self,
+        head: &str,
+        trust_lock: Option<&TrustLock<'_>>,
+    ) -> Result<Option<(String, Provenance)>, Verdict> {
         let dir = match self.directory(false) {
             Err(Verdict::Missing) => return Ok(None),
             other => other?,
@@ -254,7 +264,13 @@ impl<'a> Store<'a> {
                 return Err(Verdict::Malformed);
             }
             let bytes = fs::read(entry.path()).map_err(unavailable)?;
-            let trust_ref = trust.as_ref().map(|(t, j)| (t, j));
+            let trust_ref = trust.as_ref().map(|(t, j)| {
+                let source = match trust_lock {
+                    Some(lock) => TrustSource::Locked(lock),
+                    None => TrustSource::Unlocked(t),
+                };
+                (source, j)
+            });
             let provenance = match decode_with_trust(self.url, key, &bytes, trust_ref) {
                 Err(Verdict::Stale) => return Err(Verdict::Ambiguous),
                 result => result?,
@@ -263,15 +279,25 @@ impl<'a> Store<'a> {
             let candidate_key = (key == head, at, key.to_owned());
             let replace = match &best {
                 None => true,
-                Some((b_match, b_at, b_key, _)) => {
-                    candidate_key > (*b_match, *b_at, b_key.clone())
-                }
+                Some((b_match, b_at, b_key, _)) => candidate_key > (*b_match, *b_at, b_key.clone()),
             };
             if replace {
                 best = Some((key == head, at, key.to_owned(), provenance));
             }
         }
         Ok(best.map(|(_, _, key, provenance)| (key, provenance)))
+    }
+
+    fn check_with_lock(&self, head: &str, trust_lock: Option<&TrustLock<'_>>) -> Verdict {
+        if !valid_head(head) {
+            return Verdict::Unavailable;
+        }
+        match self.best_with_lock(head, trust_lock) {
+            Ok(Some((key, _))) if key == head => Verdict::OwnerApproved,
+            Ok(Some(_)) => Verdict::Stale,
+            Ok(None) => Verdict::Missing,
+            Err(why) => why,
+        }
     }
 
     /// Publish the displayed head once, before notifying. The per-pull directory
@@ -350,6 +376,31 @@ impl<'a> Store<'a> {
         provider: &dyn KeyProvider,
         check: impl FnOnce() -> io::Result<()>,
     ) -> Result<(), crate::RepositoryError> {
+        self.publish_paired_inner(input, None, provider, check)
+    }
+
+    /// Publish one strict remote v2 receipt when the caller already holds the
+    /// `TrustStore` pairing lock (maintaining global lock order without recursive locking).
+    ///
+    /// # Errors
+    /// Refuses watched checkouts, changed origins, existing receipts, or failed checks/sealing.
+    pub fn publish_paired_with_trust_lock(
+        &self,
+        input: PairedPublish<'_>,
+        trust_lock: &TrustLock<'_>,
+        provider: &dyn KeyProvider,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> Result<(), crate::RepositoryError> {
+        self.publish_paired_inner(input, Some(trust_lock), provider, check)
+    }
+
+    fn publish_paired_inner(
+        &self,
+        input: PairedPublish<'_>,
+        trust_lock: Option<&TrustLock<'_>>,
+        provider: &dyn KeyProvider,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> Result<(), crate::RepositoryError> {
         if self.watched {
             return Err(crate::repository::io(
                 &self.base,
@@ -361,7 +412,7 @@ impl<'a> Store<'a> {
         }
         let root = Repository::discover(&self.checkout)?;
         Repository::with_write_lock(&Repository::main_checkout(&root)?, || {
-            self.publish_paired_locked(input, provider, check)
+            self.publish_paired_locked(input, trust_lock, provider, check)
                 .map_err(|e| crate::repository::io(&self.base, e))
         })
     }
@@ -369,6 +420,7 @@ impl<'a> Store<'a> {
     fn publish_paired_locked(
         &self,
         input: PairedPublish<'_>,
+        trust_lock: Option<&TrustLock<'_>>,
         provider: &dyn KeyProvider,
         check: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
@@ -387,8 +439,13 @@ impl<'a> Store<'a> {
             .map_err(|_error| io::Error::other("Cannot verify saved approval"))?;
         let lock = fs::File::open(&dir)?;
         lock.try_lock().map_err(io::Error::other)?;
-        if !matches!(self.check(head), Verdict::Missing | Verdict::Stale) {
-            return Err(io::Error::other("Approval already exists or store is invalid"));
+        if !matches!(
+            self.check_with_lock(head, trust_lock),
+            Verdict::Missing | Verdict::Stale
+        ) {
+            return Err(io::Error::other(
+                "Approval already exists or store is invalid",
+            ));
         }
         check()?;
         let receipt = ReceiptV2::seal(

@@ -188,8 +188,14 @@ mod tests {
             rec_conf.clone(),
         )
         .unwrap();
-        let rec_pair =
-            build_record(&transcript, Direction::Recording, "k-rec", app_conf, rec_conf).unwrap();
+        let rec_pair = build_record(
+            &transcript,
+            Direction::Recording,
+            "k-rec",
+            app_conf,
+            rec_conf,
+        )
+        .unwrap();
         trust.pin(rec_pair.clone()).unwrap();
         (app_pair, rec_pair)
     }

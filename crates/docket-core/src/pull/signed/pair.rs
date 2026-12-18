@@ -427,6 +427,101 @@ pub struct TrustStore {
     root: PathBuf,
 }
 
+/// Proof that the caller holds the `TrustStore` lock (`pairings.lock`),
+/// permitting reads and writes inside `TrustStore::with_lock` without recursive locking.
+#[derive(Debug)]
+pub struct TrustLock<'a> {
+    store: &'a TrustStore,
+}
+
+impl TrustLock<'_> {
+    /// List all stored pairings (active and historical).
+    ///
+    /// # Errors
+    /// Fails if the trust store is corrupt or unreadable.
+    pub fn list(&self) -> io::Result<Vec<PairingRecord>> {
+        Ok(self.store.load_unlocked()?.pairings)
+    }
+
+    /// Find a pairing by `(transcript_id, epoch)` regardless of active/revoked status.
+    ///
+    /// # Errors
+    /// Fails if the trust store is corrupt or unreadable.
+    pub fn find_historical(
+        &self,
+        transcript_id: &str,
+        epoch: u64,
+    ) -> io::Result<Option<PairingRecord>> {
+        let file = self.store.load_unlocked()?;
+        Ok(file
+            .pairings
+            .into_iter()
+            .find(|p| p.transcript_id == transcript_id && p.epoch == epoch))
+    }
+
+    /// Find the active pairing for the approving window targeting `recording_name` and `store`.
+    ///
+    /// # Errors
+    /// Fails if the trust store is corrupt or unreadable.
+    pub fn find_active_approving(
+        &self,
+        recording_name: &str,
+        store: &str,
+    ) -> io::Result<Option<PairingRecord>> {
+        let file = self.store.load_unlocked()?;
+        Ok(file.pairings.into_iter().find(|p| {
+            p.local_role == Direction::Approving
+                && p.is_active()
+                && p.recording_name == recording_name
+                && p.store == store
+        }))
+    }
+
+    /// Find the active pairing on the recording machine for `(transcript_id, epoch)`.
+    ///
+    /// # Errors
+    /// Fails if the trust store is corrupt or unreadable.
+    pub fn find_active_recording(
+        &self,
+        transcript_id: &str,
+        epoch: u64,
+    ) -> io::Result<Option<PairingRecord>> {
+        let file = self.store.load_unlocked()?;
+        Ok(file.pairings.into_iter().find(|p| {
+            p.local_role == Direction::Recording
+                && p.is_active()
+                && p.transcript_id == transcript_id
+                && p.epoch == epoch
+        }))
+    }
+
+    /// Revoke a pairing on the recording machine while holding the pairing lock.
+    ///
+    /// # Errors
+    /// Fails if the pairing is not found.
+    pub fn revoke_recording(
+        &self,
+        transcript_id: &str,
+        epoch: u64,
+        by: Direction,
+        at: jiff::Timestamp,
+    ) -> io::Result<PairingRecord> {
+        let mut file = self.store.load_unlocked()?;
+        let record = file
+            .pairings
+            .iter_mut()
+            .find(|p| p.transcript_id == transcript_id && p.epoch == epoch)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Pairing not found"))?;
+        record.status = PairStatus::Revoked {
+            at: at.to_string(),
+            by,
+        };
+        let updated = record.clone();
+        self.store.save_unlocked(&file)?;
+        Ok(updated)
+    }
+}
+
 impl TrustStore {
     /// Open or target a trust store at `root`.
     #[must_use]
@@ -462,7 +557,7 @@ impl TrustStore {
     ///
     /// # Errors
     /// Propagates lock or callback I/O errors.
-    pub fn with_lock<T>(&self, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    pub fn with_lock<T>(&self, f: impl FnOnce(&TrustLock<'_>) -> io::Result<T>) -> io::Result<T> {
         fs::create_dir_all(&self.root)?;
         let lock = fs::OpenOptions::new()
             .create(true)
@@ -471,7 +566,8 @@ impl TrustStore {
             .truncate(false)
             .open(self.lock_path())?;
         lock.lock()?;
-        let result = f();
+        let guard = TrustLock { store: self };
+        let result = f(&guard);
         let _unlocked = lock.unlock();
         result
     }
@@ -516,7 +612,7 @@ impl TrustStore {
     /// # Errors
     /// Fails on I/O errors.
     pub fn allocate_epoch(&self) -> io::Result<u64> {
-        self.with_lock(|| {
+        self.with_lock(|_| {
             let mut file = self.load_unlocked()?;
             let epoch = file.next_epoch.max(1);
             file.next_epoch = epoch.checked_add(1).ok_or_else(|| {
@@ -533,11 +629,13 @@ impl TrustStore {
     /// # Errors
     /// Refuses duplicate active pairings, reused epochs, or mismatched transcript IDs.
     pub fn pin(&self, record: PairingRecord) -> io::Result<()> {
-        self.with_lock(|| {
+        self.with_lock(|_| {
             let mut file = self.load_unlocked()?;
-            if file.pairings.iter().any(|p| {
-                p.transcript_id == record.transcript_id && p.epoch == record.epoch
-            }) {
+            if file
+                .pairings
+                .iter()
+                .any(|p| p.transcript_id == record.transcript_id && p.epoch == record.epoch)
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     "Pairing transcript and epoch already exist",
@@ -568,7 +666,7 @@ impl TrustStore {
     /// # Errors
     /// Fails if the trust store is corrupt or unreadable.
     pub fn list(&self) -> io::Result<Vec<PairingRecord>> {
-        self.with_lock(|| Ok(self.load_unlocked()?.pairings))
+        self.with_lock(|_| Ok(self.load_unlocked()?.pairings))
     }
 
     /// Find a pairing by `(transcript_id, epoch)` regardless of active/revoked status
@@ -581,13 +679,7 @@ impl TrustStore {
         transcript_id: &str,
         epoch: u64,
     ) -> io::Result<Option<PairingRecord>> {
-        self.with_lock(|| {
-            let file = self.load_unlocked()?;
-            Ok(file
-                .pairings
-                .into_iter()
-                .find(|p| p.transcript_id == transcript_id && p.epoch == epoch))
-        })
+        self.with_lock(|lock| lock.find_historical(transcript_id, epoch))
     }
 
     /// Find the active pairing for the approving window targeting `recording_name` and `store`.
@@ -599,15 +691,7 @@ impl TrustStore {
         recording_name: &str,
         store: &str,
     ) -> io::Result<Option<PairingRecord>> {
-        self.with_lock(|| {
-            let file = self.load_unlocked()?;
-            Ok(file.pairings.into_iter().find(|p| {
-                p.local_role == Direction::Approving
-                    && p.is_active()
-                    && p.recording_name == recording_name
-                    && p.store == store
-            }))
-        })
+        self.with_lock(|lock| lock.find_active_approving(recording_name, store))
     }
 
     /// Find the active pairing on the recording machine for `(transcript_id, epoch)`.
@@ -619,15 +703,7 @@ impl TrustStore {
         transcript_id: &str,
         epoch: u64,
     ) -> io::Result<Option<PairingRecord>> {
-        self.with_lock(|| {
-            let file = self.load_unlocked()?;
-            Ok(file.pairings.into_iter().find(|p| {
-                p.local_role == Direction::Recording
-                    && p.is_active()
-                    && p.transcript_id == transcript_id
-                    && p.epoch == epoch
-            }))
-        })
+        self.with_lock(|lock| lock.find_active_recording(transcript_id, epoch))
     }
 
     /// Revoke a pairing locally on the approving window: destroys the private key
@@ -643,7 +719,7 @@ impl TrustStore {
         acknowledged: bool,
         at: jiff::Timestamp,
     ) -> io::Result<PairingRecord> {
-        self.with_lock(|| {
+        self.with_lock(|_| {
             let mut file = self.load_unlocked()?;
             let record = file
                 .pairings
@@ -676,21 +752,7 @@ impl TrustStore {
         by: Direction,
         at: jiff::Timestamp,
     ) -> io::Result<PairingRecord> {
-        self.with_lock(|| {
-            let mut file = self.load_unlocked()?;
-            let record = file
-                .pairings
-                .iter_mut()
-                .find(|p| p.transcript_id == transcript_id && p.epoch == epoch)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Pairing not found"))?;
-            record.status = PairStatus::Revoked {
-                at: at.to_string(),
-                by,
-            };
-            let updated = record.clone();
-            self.save_unlocked(&file)?;
-            Ok(updated)
-        })
+        self.with_lock(|lock| lock.revoke_recording(transcript_id, epoch, by, at))
     }
 }
 
@@ -791,9 +853,15 @@ mod tests {
         .expect("rec contrib");
         let app_commit = app_contrib.commitment().expect("app commit");
         let rec_commit = rec_contrib.commitment().expect("rec commit");
-        let transcript =
-            PairTranscript::build(epoch, app_contrib, &app_commit, rec_contrib, &rec_commit, now)
-                .expect("transcript");
+        let transcript = PairTranscript::build(
+            epoch,
+            app_contrib,
+            &app_commit,
+            rec_contrib,
+            &rec_commit,
+            now,
+        )
+        .expect("transcript");
         let app_conf = transcript
             .sign_confirmation(app_keys, "pair-1-app")
             .expect("app conf");

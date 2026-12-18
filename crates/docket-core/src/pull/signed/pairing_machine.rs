@@ -63,11 +63,17 @@ mod tests {
     #[test]
     fn pairing_happy_path_and_revocation() {
         let next = step(State::Off, Event::StartPairing);
-        assert!(matches!(next, Ok(n) if n.to == State::Compare && n.effects == [Effect::GenerateProvisionalKey]));
+        assert!(
+            matches!(next, Ok(n) if n.to == State::Compare && n.effects == [Effect::GenerateProvisionalKey])
+        );
         let next = step(State::Compare, Event::ConfirmBoth);
-        assert!(matches!(next, Ok(n) if n.to == State::Paired && n.effects == [Effect::PinConfirmedPair]));
+        assert!(
+            matches!(next, Ok(n) if n.to == State::Paired && n.effects == [Effect::PinConfirmedPair])
+        );
         let next = step(State::Paired, Event::FarRevoke);
-        assert!(matches!(next, Ok(n) if n.to == State::Revoked && n.effects == [Effect::RevokeEpochAndChallenges]));
+        assert!(
+            matches!(next, Ok(n) if n.to == State::Revoked && n.effects == [Effect::RevokeEpochAndChallenges])
+        );
         // Retired epochs can never be reused.
         for event in [
             Event::StartPairing,
@@ -86,7 +92,9 @@ mod tests {
     fn mismatch_or_timeout_discards_provisional_state() {
         for event in [Event::CancelOrMismatch, Event::Timeout] {
             let next = step(State::Compare, event);
-            assert!(matches!(next, Ok(n) if n.to == State::Off && n.effects == [Effect::DiscardProvisional]));
+            assert!(
+                matches!(next, Ok(n) if n.to == State::Off && n.effects == [Effect::DiscardProvisional])
+            );
         }
     }
 }

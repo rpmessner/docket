@@ -237,7 +237,10 @@ impl SignedChallenge {
                 "Pairing is not active for this project",
             ));
         }
-        if pull_identity(&target).is_none() || !valid_head(&head) || id.is_empty() || version.is_empty()
+        if pull_identity(&target).is_none()
+            || !valid_head(&head)
+            || id.is_empty()
+            || version.is_empty()
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -280,7 +283,10 @@ impl SignedChallenge {
     ///
     /// # Errors
     /// Fails closed on any field mismatch, bad interval, or invalid signature.
-    pub fn verify_against_pair(&self, pair: &PairingRecord) -> io::Result<(jiff::Timestamp, jiff::Timestamp)> {
+    pub fn verify_against_pair(
+        &self,
+        pair: &PairingRecord,
+    ) -> io::Result<(jiff::Timestamp, jiff::Timestamp)> {
         let c = &self.challenge;
         if c.protocol != APPROVE_PROTOCOL
             || c.v != 1
@@ -311,11 +317,14 @@ impl SignedChallenge {
             .map_err(|_error| io::Error::new(io::ErrorKind::InvalidData, "Invalid expires_at"))?;
         let ttl = i64::try_from(CHALLENGE_TTL_SECS)
             .map_err(|_error| io::Error::other("Invalid challenge TTL"))?;
-        if expires.as_second().saturating_sub(issued.as_second()) != ttl {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Challenge expiry interval must be exactly 60 seconds",
-            ));
+        match issued.checked_add(jiff::Span::new().seconds(ttl)) {
+            Ok(expected) if expected == expires => {}
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Challenge expiry interval must be exactly 60 seconds",
+                ));
+            }
         }
         let canonical = canonical_json(c)?;
         verify_signature(
@@ -617,6 +626,31 @@ impl SignedStatusReply {
             &self.signature,
         )
     }
+
+    /// Verify the status reply matches both the recording peer/nonce and the exact
+    /// frozen approval attempt fields (`project`, `target`, `head`, `version`, `id`).
+    ///
+    /// # Errors
+    /// Fails closed on any field mismatch or invalid signature.
+    pub fn verify_for_attempt(
+        &self,
+        pair: &PairingRecord,
+        expected_nonce: &str,
+        expected: &ChallengeTarget,
+    ) -> io::Result<()> {
+        if self.project != expected.project
+            || self.target != expected.target
+            || self.head != expected.head
+            || self.version != expected.version
+            || self.id != expected.id
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Status reply does not match the frozen approval attempt",
+            ));
+        }
+        self.verify(pair, expected_nonce)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -687,6 +721,24 @@ impl ApprovalJournal {
         self.root.join("journal.json")
     }
 
+    fn lock_path(&self) -> PathBuf {
+        self.root.join("journal.lock")
+    }
+
+    fn with_file_lock<T>(&self, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        fs::create_dir_all(&self.root)?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(self.lock_path())?;
+        lock.lock()?;
+        let result = f();
+        let _unlocked = lock.unlock();
+        result
+    }
+
     fn load_file(&self) -> io::Result<JournalFile> {
         match fs::read(self.file_path()) {
             Ok(bytes) => {
@@ -725,26 +777,31 @@ impl ApprovalJournal {
     /// # Errors
     /// Fails if the live challenge map lock is poisoned or the epoch is retired.
     pub fn record_issued_challenge(&self, signed: SignedChallenge, now: Instant) -> io::Result<()> {
-        let file = self.load_file()?;
-        let key = (
-            signed.challenge.transcript_id.clone(),
-            signed.challenge.epoch,
-        );
-        if file.retired_epochs.contains(&key) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "Pairing epoch is retired",
-            ));
-        }
-        let deadline = now
-            .checked_add(Duration::from_secs(CHALLENGE_TTL_SECS))
-            .ok_or_else(|| io::Error::other("Monotonic deadline overflow"))?;
-        let mut live = self
-            .live
-            .lock()
-            .map_err(|_error| io::Error::other("Journal lock poisoned"))?;
-        let _prev = live.insert(signed.challenge.id.clone(), LiveChallenge { signed, deadline });
-        Ok(())
+        self.with_file_lock(|| {
+            let file = self.load_file()?;
+            let key = (
+                signed.challenge.transcript_id.clone(),
+                signed.challenge.epoch,
+            );
+            if file.retired_epochs.contains(&key) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Pairing epoch is retired",
+                ));
+            }
+            let deadline = now
+                .checked_add(Duration::from_secs(CHALLENGE_TTL_SECS))
+                .ok_or_else(|| io::Error::other("Monotonic deadline overflow"))?;
+            let mut live = self
+                .live
+                .lock()
+                .map_err(|_error| io::Error::other("Journal lock poisoned"))?;
+            let _prev = live.insert(
+                signed.challenge.id.clone(),
+                LiveChallenge { signed, deadline },
+            );
+            Ok(())
+        })
     }
 
     /// Invalidate all outstanding challenges for a revoked `(transcript_id, epoch)` and
@@ -753,21 +810,24 @@ impl ApprovalJournal {
     /// # Errors
     /// Fails on I/O errors.
     pub fn retire_epoch(&self, transcript_id: &str, epoch: u64) -> io::Result<()> {
-        let mut live = self
-            .live
-            .lock()
-            .map_err(|_error| io::Error::other("Journal lock poisoned"))?;
-        live.retain(|_, c| {
-            !(c.signed.challenge.transcript_id == transcript_id && c.signed.challenge.epoch == epoch)
-        });
-        drop(live);
-        let mut file = self.load_file()?;
-        let pair = (transcript_id.to_owned(), epoch);
-        if !file.retired_epochs.contains(&pair) {
-            file.retired_epochs.push(pair);
-            self.save_file(&file)?;
-        }
-        Ok(())
+        self.with_file_lock(|| {
+            let mut live = self
+                .live
+                .lock()
+                .map_err(|_error| io::Error::other("Journal lock poisoned"))?;
+            live.retain(|_, c| {
+                !(c.signed.challenge.transcript_id == transcript_id
+                    && c.signed.challenge.epoch == epoch)
+            });
+            drop(live);
+            let mut file = self.load_file()?;
+            let pair = (transcript_id.to_owned(), epoch);
+            if !file.retired_epochs.contains(&pair) {
+                file.retired_epochs.push(pair);
+                self.save_file(&file)?;
+            }
+            Ok(())
+        })
     }
 
     /// Validate that an authenticated request matches an unexpired, unconsumed live
@@ -777,88 +837,102 @@ impl ApprovalJournal {
     ///
     /// # Errors
     /// Refuses missing/expired/mismatched challenges, replays, or retired epochs.
-    pub fn reserve(
+    pub fn reserve(&self, request: &SignedApproveRequest, now_mono: Instant) -> io::Result<String> {
+        self.reserve_with_deadline(request, now_mono)
+            .map(|(digest, _)| digest)
+    }
+
+    /// Reserve an approval request and return both its canonical digest and the
+    /// challenge's monotonic deadline so publication can recheck expiry immediately
+    /// before committing.
+    ///
+    /// # Errors
+    /// Refuses missing/expired/mismatched challenges, replays, or retired epochs.
+    pub fn reserve_with_deadline(
         &self,
         request: &SignedApproveRequest,
         now_mono: Instant,
-    ) -> io::Result<String> {
-        let digest = request.request_digest()?;
-        let c = &request.challenge.challenge;
-        let mut file = self.load_file()?;
-        if file
-            .retired_epochs
-            .iter()
-            .any(|(t, e)| t == &c.transcript_id && *e == c.epoch)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "Pairing epoch is retired",
-            ));
-        }
-        if file.entries.iter().any(|e| {
-            e.id == request.id || e.nonce == c.nonce
-        }) {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "Replay of approval request or nonce refused",
-            ));
-        }
+    ) -> io::Result<(String, Instant)> {
+        self.with_file_lock(|| {
+            let digest = request.request_digest()?;
+            let c = &request.challenge.challenge;
+            let mut file = self.load_file()?;
+            if file
+                .retired_epochs
+                .iter()
+                .any(|(t, e)| t == &c.transcript_id && *e == c.epoch)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Pairing epoch is retired",
+                ));
+            }
+            if file
+                .entries
+                .iter()
+                .any(|e| e.id == request.id || e.nonce == c.nonce)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "Replay of approval request or nonce refused",
+                ));
+            }
 
-        let mut live = self
-            .live
-            .lock()
-            .map_err(|_error| io::Error::other("Journal lock poisoned"))?;
-        let Some(issued) = live.get(&request.id) else {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "No active challenge for this approval attempt",
-            ));
-        };
-        if now_mono > issued.deadline {
+            let mut live = self
+                .live
+                .lock()
+                .map_err(|_error| io::Error::other("Journal lock poisoned"))?;
+            let Some(issued) = live.get(&request.id) else {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "No active challenge for this approval attempt",
+                ));
+            };
+            let deadline = issued.deadline;
+            if now_mono > deadline {
+                let _removed = live.remove(&request.id);
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "Challenge expired"));
+            }
+            if issued.signed != request.challenge {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Request challenge does not match issued challenge",
+                ));
+            }
+            // Consume the single-use challenge and reserve durably.
             let _removed = live.remove(&request.id);
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "Challenge expired",
-            ));
-        }
-        if issued.signed != request.challenge {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "Request challenge does not match issued challenge",
-            ));
-        }
-        // Consume the single-use challenge and reserve durably.
-        let _removed = live.remove(&request.id);
-        drop(live);
+            drop(live);
 
-        file.entries.push(JournalEntry {
-            transcript_id: c.transcript_id.clone(),
-            epoch: c.epoch,
-            id: request.id.clone(),
-            nonce: c.nonce.clone(),
-            request_digest: digest.clone(),
-            pull: request.target.clone(),
-            head: request.head.clone(),
-            state: JournalEntryState::Reserved,
-        });
-        self.save_file(&file)?;
-        Ok(digest)
+            file.entries.push(JournalEntry {
+                transcript_id: c.transcript_id.clone(),
+                epoch: c.epoch,
+                id: request.id.clone(),
+                nonce: c.nonce.clone(),
+                request_digest: digest.clone(),
+                pull: request.target.clone(),
+                head: request.head.clone(),
+                state: JournalEntryState::Reserved,
+            });
+            self.save_file(&file)?;
+            Ok((digest, deadline))
+        })
     }
 
-    /// Check whether a live challenge is still within its monotonic deadline (used
-    /// immediately before committing).
+    /// Record durable commit binding for a reserved attempt.
     ///
     /// # Errors
-    /// Fails if the journal cannot be read.
+    /// Fails if the reservation is missing or the journal cannot be written.
     pub fn mark_committed(&self, id: &str, at: jiff::Timestamp) -> io::Result<()> {
-        let mut file = self.load_file()?;
-        let entry = file
-            .entries
-            .iter_mut()
-            .find(|e| e.id == id)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Reservation not found"))?;
-        entry.state = JournalEntryState::Committed { at: at.to_string() };
-        self.save_file(&file)
+        self.with_file_lock(|| {
+            let mut file = self.load_file()?;
+            let entry = file
+                .entries
+                .iter_mut()
+                .find(|e| e.id == id)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Reservation not found"))?;
+            entry.state = JournalEntryState::Committed { at: at.to_string() };
+            self.save_file(&file)
+        })
     }
 
     /// Record durable refusal metadata for a consumed reservation (no approval written).
@@ -866,16 +940,17 @@ impl ApprovalJournal {
     /// # Errors
     /// Fails if the reservation does not exist or cannot be persisted.
     pub fn mark_refused(&self, id: &str, reason: impl Into<String>) -> io::Result<()> {
-        let mut file = self.load_file()?;
-        let entry = file
-            .entries
-            .iter_mut()
-            .find(|e| e.id == id)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Reservation not found"))?;
-        entry.state = JournalEntryState::Refused {
-            reason: reason.into(),
-        };
-        self.save_file(&file)
+        let reason = reason.into();
+        self.with_file_lock(|| {
+            let mut file = self.load_file()?;
+            let entry = file
+                .entries
+                .iter_mut()
+                .find(|e| e.id == id)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Reservation not found"))?;
+            entry.state = JournalEntryState::Refused { reason };
+            self.save_file(&file)
+        })
     }
 
     /// Lookup a journal entry by action ID.
@@ -883,8 +958,10 @@ impl ApprovalJournal {
     /// # Errors
     /// Fails if the journal is corrupt or unreadable.
     pub fn lookup(&self, id: &str) -> io::Result<Option<JournalEntry>> {
-        let file = self.load_file()?;
-        Ok(file.entries.into_iter().find(|e| e.id == id))
+        self.with_file_lock(|| {
+            let file = self.load_file()?;
+            Ok(file.entries.into_iter().find(|e| e.id == id))
+        })
     }
 
     /// Verify that a committed journal binding exists for the given receipt fields —
@@ -905,7 +982,7 @@ impl ApprovalJournal {
         }))
     }
 
-    /// Crash recovery for incomplete `Reserved` entries: if `receipt_present` confirms
+    /// Crash recovery for incomplete `Reserved` entries: if `receipt_at` confirms
     /// the durable v2 receipt exists with matching ID and digest, finalize as `Committed`;
     /// otherwise retire the burned attempt as `Refused` without executing.
     ///
@@ -915,24 +992,26 @@ impl ApprovalJournal {
         &self,
         mut receipt_at: impl FnMut(&JournalEntry) -> io::Result<Option<String>>,
     ) -> io::Result<()> {
-        let mut file = self.load_file()?;
-        let mut changed = false;
-        for entry in &mut file.entries {
-            if matches!(entry.state, JournalEntryState::Reserved) {
-                if let Some(at) = receipt_at(entry)? {
-                    entry.state = JournalEntryState::Committed { at };
-                } else {
-                    entry.state = JournalEntryState::Refused {
-                        reason: "Attempt interrupted before receipt commit".into(),
-                    };
+        self.with_file_lock(|| {
+            let mut file = self.load_file()?;
+            let mut changed = false;
+            for entry in &mut file.entries {
+                if matches!(entry.state, JournalEntryState::Reserved) {
+                    if let Some(at) = receipt_at(entry)? {
+                        entry.state = JournalEntryState::Committed { at };
+                    } else {
+                        entry.state = JournalEntryState::Refused {
+                            reason: "Attempt interrupted before receipt commit".into(),
+                        };
+                    }
+                    changed = true;
                 }
-                changed = true;
             }
-        }
-        if changed {
-            self.save_file(&file)?;
-        }
-        Ok(())
+            if changed {
+                self.save_file(&file)?;
+            }
+            Ok(())
+        })
     }
 
     #[must_use]
