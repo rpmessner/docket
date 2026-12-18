@@ -1,0 +1,21 @@
+# Loop: docket-web
+
+- Build name: docket-cardwrap
+- Tickets: docket-web
+- Worktree: ~/dev/utils/docket-cardwrap
+- Branch: fix/docket-web-card-wrap
+- Base SHA: cd47da014d6aa7a38597e48350d48cbed828b033
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-web/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-web/report-r2.md
+- Fix rounds: 0
+- Model policy: default
+- Design: docket-web docket-q-1b48dfcde3aab859 0126ff0c7fbeca35f8db8e0bbd0944833600759de67aa5ec7a753ccc007890fc Wrap
+- Launch: attempted
+- Terminal: t2w2
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Reviewed: ~/dev/utils/docket/builds/docket-web/report-r2.md at 2026-12-18T22:14:51Z
