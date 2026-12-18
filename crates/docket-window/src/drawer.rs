@@ -123,13 +123,83 @@ use crate::{
 };
 use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 
-fn heading(text: &'static str, t: Theme, cx: &Context<Shell>) -> Div {
+fn status_pill(status: Status, t: Theme) -> Div {
+    let (label, state, color) = match status {
+        Status::InProgress => (
+            "in progress",
+            docket_core::graph::State::Building,
+            t.colors[0],
+        ),
+        Status::Open => ("open", docket_core::graph::State::Ready, t.colors[1]),
+        Status::Closed => ("closed", docket_core::graph::State::Closed, t.closed),
+        Status::Deferred => ("deferred", docket_core::graph::State::Blocked, t.muted),
+    };
+    t.pill(color)
+        .gap(px(4.))
+        .child(Theme::state_mark_colored(state, color, 11.))
+        .child(label)
+}
+
+fn ruled_row(divider: bool, t: Theme) -> Div {
+    div().py(px(7.)).when(divider, |row| {
+        row.border_b_1()
+            .border_color(gpui::Hsla::from(rgb(t.border)).opacity(0.45))
+    })
+}
+
+struct RelationRow<'a> {
+    label: &'static str,
+    index: usize,
+    id: &'a str,
+    blocker_label: &'a str,
+    other: &'a Ticket,
+    divider: bool,
+}
+
+fn relation_row(row: &RelationRow<'_>, t: Theme, cx: &Context<Shell>) -> gpui::Stateful<Div> {
+    let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
+    let target = row.id.to_owned();
+    let title_color = if row.other.status() == Status::Closed {
+        t.closed
+    } else {
+        t.foreground
+    };
+    ruled_row(row.divider, t)
+        .id((row.label, row.index))
+        .map(crate::hit!(format!("{} {}", row.label, row.id)))
+        .flex()
+        .items_center()
+        .gap_2()
+        .cursor_pointer()
+        .hover(move |d| d.bg(rgb(t.surface)))
+        .child(t.ticket_id(row.blocker_label.to_owned(), true, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(rgb(title_color))
+                .map(crate::hit!(format!("{} {} title", row.label, row.id)))
+                .child(text(row.other.title.clone())),
+        )
+        .child(
+            status_pill(row.other.status(), t)
+                .map(crate::hit!(format!("{} {} status", row.label, row.id))),
+        )
+        .on_click(cx.listener(move |s, event, _, cx| {
+            if s.selection.is_click(event) {
+                s.activate(Event::Pick, Some(target.clone()), cx);
+            }
+        }))
+}
+
+fn heading(text: impl Into<String>, t: Theme, cx: &Context<Shell>) -> Div {
     div()
         .pt_2()
         .text_xs()
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(t.muted))
-        .child(crate::selection::Pane::Reader.plain(cx, text))
+        .child(crate::selection::Pane::Reader.plain(cx, text.into()))
 }
 impl Shell {
     pub(super) fn write_go(&mut self, target: Option<&str>, enabled: bool) -> Result<(), String> {
@@ -424,7 +494,15 @@ impl Shell {
                 body = body.children(self.question_link(&ticket.id, t, cx));
             }
             body = self.relationships(body, t, repo, ticket, cx);
-            body = body.child(heading("Documents", t, cx));
+            let docs_heading = if self.drawer.documents.is_empty() {
+                "Documents".to_owned()
+            } else {
+                format!(
+                    "Documents {}",
+                    Theme::count_bracket(self.drawer.documents.len())
+                )
+            };
+            body = body.child(heading(docs_heading, t, cx));
             if self.drawer.listing_failed {
                 body =
                     body.child("Could not list documents. Check the build directory permissions.");
@@ -474,58 +552,64 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
+        let no_blockers = self.drawer.waiting.is_empty() && self.drawer.unblocks.is_empty();
+        if no_blockers && repo.owner_hold(&ticket.id, self.live.as_ref()).is_none() {
+            body = body.child(
+                div()
+                    .pt_1()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child(text("No blockers".into())),
+            );
+        }
         for (label, ids) in self.drawer.groups() {
-            if label == "Waiting on"
-                && ids.is_empty()
-                && repo.owner_hold(&ticket.id, self.live.as_ref()).is_some()
-            {
+            if ids.is_empty() {
                 continue;
             }
-            body = body.child(heading(label, t, cx));
-            if ids.is_empty() {
-                body = body.child(text("None".into()));
+            body = body.child(heading(
+                format!("{label} {}", Theme::count_bracket(ids.len())),
+                t,
+                cx,
+            ));
+            let entries: Vec<_> = ids
+                .iter()
+                .filter_map(|id| {
+                    let foreign = ticket.foreign_blockers.get(id);
+                    let other = repo
+                        .get(id)
+                        .or_else(|| Some(self.foreign_ticket(foreign?, id)?.1));
+                    if let Some(other) = other {
+                        Some((id, Ok(other)))
+                    } else {
+                        foreign.map(|edge| (id, Err(edge)))
+                    }
+                })
+                .collect();
+            let last = entries.len().saturating_sub(1);
+            let mut rows = div().flex().flex_col();
+            for (index, (id, entry)) in entries.into_iter().enumerate() {
+                let divider = index < last;
+                rows = match entry {
+                    Ok(other) => rows.child(relation_row(
+                        &RelationRow {
+                            label,
+                            index,
+                            id,
+                            blocker_label: ticket.blocker_label(id),
+                            other,
+                            divider,
+                        },
+                        t,
+                        cx,
+                    )),
+                    Err(edge) => rows.child(
+                        ruled_row(divider, t)
+                            .text_color(rgb(t.muted))
+                            .child(text(format!("{} · unavailable", edge.label))),
+                    ),
+                };
             }
-            for (index, id) in ids.iter().enumerate() {
-                let foreign = ticket.foreign_blockers.get(id);
-                let other = repo
-                    .get(id)
-                    .or_else(|| Some(self.foreign_ticket(foreign?, id)?.1));
-                if let Some(other) = other {
-                    let target = id.clone();
-                    body =
-                        body.child(
-                            div()
-                                .id((label, index))
-                                .map(crate::hit!(format!("{label} {id}")))
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .cursor_pointer()
-                                .py_1()
-                                .hover(Styled::underline)
-                                .child(t.ticket_id(ticket.blocker_label(id).to_owned(), true, cx))
-                                .child(div().min_w_0().truncate().text_color(rgb(t.muted)).child(
-                                    text(format!(
-                                        "· {} ·",
-                                        other.status().label().replace('_', " ")
-                                    )),
-                                ))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(rgb(t.accent))
-                                        .child(text(other.title.clone())),
-                                )
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.activate(Event::Pick, Some(target.clone()), cx);
-                                })),
-                        );
-                } else if let Some(edge) = foreign {
-                    body = body.child(text(format!("{} · unavailable", edge.label)));
-                }
-            }
+            body = body.child(rows);
         }
         body
     }
