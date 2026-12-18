@@ -210,6 +210,18 @@ impl RenderOnce for ApprovalSign {
 fn line() -> Div {
     div().flex().items_center().gap_2().flex_wrap()
 }
+fn approved_legend(t: Theme) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .cursor_default()
+        .text_xs()
+        .text_color(rgb(t.muted))
+        .child(Icon::Approved.draw(13., t.color(State::Ready)))
+        .map(crate::hit!("List Approved"))
+        .child("= Approved")
+}
 enum Entry {
     Section(PathBuf, usize),
     Ticket(PathBuf, Row),
@@ -303,7 +315,7 @@ impl Shell {
             self.list_scroll = gpui::UniformListScrollHandle::default();
         }
         let query = self.filters().query;
-        let editor = cx.new(|cx| Editor::search(t, query, cx));
+        let editor = cx.new(|cx| Editor::search_hinted(t, query, "Search ID or title", "/", cx));
         cx.observe(&editor, |s, editor, cx| {
             if s.search.as_ref().is_some_and(|search| {
                 search.editor == editor && s.repo().is_some_and(|r| r.root == search.root)
@@ -427,18 +439,15 @@ impl Shell {
                 .map(crate::hit!("List count"))
                 .child(Theme::count_bracket(matches)),
         );
-        heading = heading.child(
-            div()
-                .pl_3()
-                .flex()
-                .items_center()
-                .gap_1()
-                .text_xs()
-                .text_color(rgb(t.muted))
-                .child(Icon::Approved.draw(14., t.color(State::Ready)))
-                .map(crate::hit!("List Approved"))
-                .child("Approved"),
-        );
+        heading = heading
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .map(crate::hit!("List Approved separator"))
+                    .child("·"),
+            )
+            .child(approved_legend(t));
         if let Some(epic) = &filters.epic {
             heading = heading.child(
                 t.filter("Epic", true)
@@ -496,15 +505,18 @@ impl Shell {
             .child(
                 line()
                     .text_sm()
-                    .child("Search ID or title  /")
                     .child(div().flex_1().min_w_0().child(search.editor.clone()))
-                    .child(div().text_xs().text_color(rgb(t.muted)).child(
-                        if self.desk.layout.reading() {
-                            "Enter opens first · Esc closes"
-                        } else {
-                            "Enter opens first · Esc clears"
-                        },
-                    )),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.muted))
+                            .map(crate::hit!("List search hint"))
+                            .child(if self.desk.layout.reading() {
+                                "Enter opens first · Esc closes"
+                            } else {
+                                "Enter opens first · Esc clears"
+                            }),
+                    ),
             )
             .child(Self::list_controls(t, &filters, cx));
         if entries.is_empty() {
@@ -644,5 +656,22 @@ impl Shell {
                     s.activate(Event::Pick, Some(id.clone()), cx);
                 }
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approved_legend_is_non_interactive_static_text() {
+        let t = Theme::default();
+        let mut legend = approved_legend(t);
+        assert_eq!(legend.style().mouse_cursor, Some(gpui::CursorStyle::Arrow));
+        assert_eq!(legend.style().border_color, None);
+        assert_eq!(legend.style().background, None);
+        assert_eq!(legend.style().text.color, Some(rgb(t.muted).into()));
+        assert!(legend.interactivity().element_id.is_none());
+        assert!(legend.a11y_role().is_none());
     }
 }

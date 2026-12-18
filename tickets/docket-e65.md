@@ -2,7 +2,7 @@
 id: docket-e65
 title: "Approved work isn't picked up after a model limit, a cleared hold or a sent-back pull request"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 363 (docket half; skills half is sk-z5v, sk-vat, sk-flt)."
 ---
 
 ## For you
