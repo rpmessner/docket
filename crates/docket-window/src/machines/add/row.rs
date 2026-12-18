@@ -149,6 +149,7 @@ impl Shell {
                 .border_color(rgb(t.border))
                 .capture_key_down(cx.listener(Self::add_key))
                 .child(fields)
+                .child(self.pairing_menu_entry(t, cx))
                 .child(line),
         )
     }

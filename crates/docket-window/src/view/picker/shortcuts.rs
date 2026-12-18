@@ -195,7 +195,7 @@ impl Shell {
                 .saturating_sub(width(self.machine_row(t, cx), window, cx))
                 .saturating_sub(8);
             // The Pairing button shares this row on the local screen; reserve its width too.
-            if self.machines.selected.is_none() {
+            if self.pairing_button_shown() {
                 room = room
                     .saturating_sub(width(self.pairing_button(row(), t, cx), window, cx))
                     .saturating_sub(8);

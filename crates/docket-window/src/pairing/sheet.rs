@@ -234,13 +234,72 @@ impl Shell {
         }
     }
 
+    /// Whether the Pairing button is on the local bar. The project budget reserves its width
+    /// only when this is true.
+    pub(crate) fn pairing_button_shown(&self) -> bool {
+        if self.machines.selected.is_some() {
+            return false;
+        }
+        // Design round 2 (docket-6wr): B shows the bar button only while a request waits.
+        if cfg!(test) && design_option().is_some_and(|o| o.starts_with('B')) {
+            return self.pairing_waiting() || self.pairing_recording_paired();
+        }
+        true
+    }
+
+    fn pairing_waiting(&self) -> bool {
+        self.pairing.peer.incoming().is_some()
+    }
+
+    fn pairing_recording_paired(&self) -> bool {
+        self.pairing
+            .records()
+            .iter()
+            .any(|r| r.local_role == Direction::Recording && matches!(r.status, PairStatus::Active))
+    }
+
+    /// Entry in the + machine menu: opens the recording comparison when a request waits.
+    pub(crate) fn pairing_menu_entry(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let status = if self.pairing_waiting() {
+            "A pairing request is waiting."
+        } else {
+            "No pairing requests waiting."
+        };
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(rgb(t.muted))
+                    .child(status),
+            )
+            .child(
+                kit::secondary(t, "pairing-menu", "Pairing".into(), kit::State::Rest)
+                    .aria_label("Pairing")
+                    .map(crate::hit!("Pairing menu"))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.pairing_open_local();
+                        cx.notify();
+                    })),
+            )
+    }
+
     /// The Pairing button on the local top bar, with a waiting badge for an incoming request
     /// and a count of this machine's recording pairings.
     pub(crate) fn pairing_button(&self, bar: Div, t: Theme, cx: &Context<Self>) -> Div {
-        if self.machines.selected.is_some() {
+        if !self.pairing_button_shown() {
             return bar;
         }
-        let label = if self.pairing.peer.incoming().is_some() {
+        // MOCK for design round 2: option A collapses on a long project list, test builds only.
+        let collapse = cfg!(test)
+            && design_option().is_some_and(|o| o == "A")
+            && self.model.as_ref().is_some_and(|m| m.repos.len() > 4);
+        let label = if collapse {
+            "⇆".to_owned()
+        } else if self.pairing.peer.incoming().is_some() {
             "Pairing".to_owned()
         } else {
             let paired = self
@@ -718,4 +777,13 @@ impl Shell {
         })
         .detach();
     }
+}
+
+/// Design round 2 switch (docket-6wr). Callers check `cfg!(test)` first, so production never
+/// reads it; the option pictures use the real code path.
+pub(crate) fn design_option() -> Option<String> {
+    let Ok(option) = std::env::var("DOCKET_6WR_OPTION") else {
+        return None;
+    };
+    Some(option)
 }

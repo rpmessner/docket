@@ -792,8 +792,19 @@ fn design_r2_bar_capture() {
             cx.notify();
         });
         s.draw();
-        // Open the waiting request so its Add, Decline and Not now actions are on screen.
-        s.hit("Review very-long-repository-name-that-must-truncate-cleanly");
+        match option.as_str() {
+            // A pairing request waits: the bar shows Pairing with its badge.
+            "A" | "B1" => {
+                s.shell.update(&mut s.app, |shell, _| {
+                    shell.pairing.peer = std::sync::Arc::new(DesignInbox);
+                });
+                s.draw();
+                s.hit("Review very-long-repository-name-that-must-truncate-cleanly");
+            }
+            // Nothing waits: the + machine menu shows its Pairing entry.
+            "B2" => s.hit("Add machine"),
+            _ => s.hit("Review very-long-repository-name-that-must-truncate-cleanly"),
+        }
         s.draw();
         let png = s.shell.update(&mut s.app, |shell, _| {
             let (reply, bytes) = shell.request(Request::Shot);
@@ -804,5 +815,30 @@ fn design_r2_bar_capture() {
         fs::create_dir_all(&folder).unwrap();
         docket_platform::write_private_atomic(&folder, &folder.join(format!("{option}.png")), &png)
             .unwrap();
+    }
+}
+
+/// A pairing request waiting from an approving window, for the design round 2 pictures.
+struct DesignInbox;
+
+impl crate::pairing::Peer for DesignInbox {
+    fn begin(&self, _projects: &[String]) -> std::io::Result<String> {
+        Err(std::io::Error::other("design fixture"))
+    }
+
+    fn confirm(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn revoke(&self, _transcript_id: &str, _epoch: u64) -> std::io::Result<()> {
+        Err(std::io::Error::other("design fixture"))
+    }
+
+    fn incoming(&self) -> Option<crate::pairing::Incoming> {
+        Some(crate::pairing::Incoming {
+            approving: "my_mac".into(),
+            projects: vec!["docket".into(), "skills".into(), "dotfiles".into()],
+            code: "7F3A-9C14-2B8E-4D01 A5E2-6C90-18FB-3D4A".into(),
+        })
     }
 }
