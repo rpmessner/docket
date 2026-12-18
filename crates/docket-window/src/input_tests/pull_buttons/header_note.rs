@@ -76,7 +76,6 @@ fn harbor_session(width: u16, height: f32) -> Session {
 #[test]
 fn header_note_sits_between_waiting_header_and_cards() {
     let shot_dir = std::env::var_os("DOCKET_PR_NOTE_SHOTS");
-    let stage = std::env::var("DOCKET_PR_NOTE_STAGE").unwrap_or_else(|_| "after".into());
     let configs = [
         (1198_u16, "dark", Dark),
         (1198_u16, "light", Light),
@@ -99,12 +98,9 @@ fn header_note_sits_between_waiting_header_and_cards() {
             bytes
         });
         if let Some(folder) = &shot_dir {
-            let dest = Path::new(folder).join(format!("{width}-{tone}-{stage}.png"));
+            let dest = Path::new(folder).join(format!("{width}-{tone}-after.png"));
             fs::create_dir_all(dest.parent().unwrap()).unwrap();
             docket_platform::save_capture(&dest, &shot_bytes).unwrap();
-        }
-        if stage == "before" && shot_dir.is_some() {
-            continue;
         }
         assert!(
             s.visible(HEADER_HELP),
@@ -170,26 +166,22 @@ fn header_note_is_constant_across_states_and_hidden_when_empty_or_loading() {
     let mut s = super::fixture(658, 820.);
     let root = s.dir.path().join("alpha");
 
-    // Empty rows: no header note.
     s.shell.update(&mut s.app, |shell, _| {
         buttons::set_empty(&mut shell.pulls, &root);
     });
     s.draw();
     assert!(!s.visible(HEADER_HELP));
 
-    // Loading (rows = None): no header note.
     s.shell.update(&mut s.app, |shell, _| {
         buttons::set_loading(&mut shell.pulls, &root);
     });
     s.draw();
     assert!(!s.visible(HEADER_HELP));
 
-    // All-ready list: shows the same constant header note above the first card.
     super::show(&mut s, &["ready"], false);
     assert!(s.visible(HEADER_HELP));
     assert!(s.bounds(HEADER_HELP).bottom() < s.bounds("pull row").top());
 
-    // All-failing list: shows the exact same constant header note (no state-dependent switch).
     super::show(&mut s, &["failed"], false);
     assert!(s.visible(HEADER_HELP));
     assert!(s.bounds(HEADER_HELP).bottom() < s.bounds("pull row").top());
