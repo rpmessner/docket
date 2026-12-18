@@ -333,7 +333,7 @@ impl Shell {
                         })),
                 ),
             )
-            .child(
+            .child(crate::scroll_cue::wrap(
                 div()
                     .id("step-document")
                     .track_scroll(&self.scroll.preview)
@@ -344,7 +344,10 @@ impl Shell {
                         d.child(div().text_color(rgb(t.colors[2])).child(error))
                     })
                     .children(self.render_page(preview, None, true, t, cx)),
-            )
+                &self.scroll.preview,
+                t.background,
+                t,
+            ))
     }
     pub(super) fn refresh_evidence(&mut self) {
         if let Some(name) = self.desk.step_preview.name() {

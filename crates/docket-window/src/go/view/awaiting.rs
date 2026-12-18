@@ -86,14 +86,19 @@ impl Shell {
             .map(crate::hit!(name))
             .child(name)
     }
-    pub(super) fn waiting_list(&self, sections: Vec<Div>) -> gpui::Stateful<Div> {
-        div()
-            .id("waiting-go")
-            .track_scroll(&self.go.scroll)
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .children(sections)
+    pub(super) fn waiting_list(&self, sections: Vec<Div>, t: Theme) -> Div {
+        crate::scroll_cue::wrap(
+            div()
+                .id("waiting-go")
+                .track_scroll(&self.go.scroll)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(sections),
+            &self.go.scroll,
+            t.background,
+            t,
+        )
     }
 
     pub(super) fn empty_go(repo: &Repository, t: Theme) -> Div {
