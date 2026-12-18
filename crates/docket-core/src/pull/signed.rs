@@ -13,6 +13,7 @@ pub mod protocol;
 pub use crypto::{
     DeploymentGate, IsolationStatus, KeyProvider, MemoryKeyProvider, UnavailableKeyProvider,
 };
+pub use jiff::Timestamp;
 pub use pair::{
     Direction, PairContribution, PairStatus, PairTranscript, PairingRecord, RevocationNotice,
     TrustLock, TrustStore,

@@ -255,6 +255,7 @@ impl Args<'_> {
             | "ages"
             | "ready"
             | "check"
+            | "pull pair"
             | "ui"
             | "ui install-launcher"
             | "ui state"
@@ -266,9 +267,8 @@ impl Args<'_> {
             "go" if self.options.contains_key("--migrate") => {
                 self.words.is_empty() && !self.options.contains_key("--clear")
             }
-            "pull show" | "ui shot" | "show" | "update" | "reopen" | "go" | "close" => {
-                self.words.len() == 1
-            }
+            "pull show" | "pull unpair" | "ui shot" | "show" | "update" | "reopen" | "go"
+            | "close" => self.words.len() == 1,
             "stage" => {
                 matches!(self.words.as_slice(), [_] if self.options.contains_key("--clear"))
                     || matches!(self.words.as_slice(), [_,_] if self.options.is_empty())

@@ -5,6 +5,8 @@ fn cases() -> &'static [(Job, &'static str)] {
     use Job::{Documents, Questions, Read, Window, Write};
     &[
         (Read, "pull show URL"),
+        (Read, "pull pair --list"),
+        (Write, "pull unpair ID --epoch 1 --owner"),
         (Read, "pull verify-design LINE"),
         (Read, "pull check-body pr.md BASE HEAD app-1"),
         (Read, "pull sent-back"),

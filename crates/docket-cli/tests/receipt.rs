@@ -354,4 +354,184 @@ mod tests {
         assert!(!response.approved);
         assert_eq!(response.reason, "missing");
     }
+
+    #[derive(Deserialize)]
+    struct PairListReport {
+        gate_enabled: bool,
+        pairings: Vec<PairListEntry>,
+    }
+
+    #[derive(Deserialize)]
+    struct PairListEntry {
+        transcript_id: String,
+    }
+
+    fn seed_v2_receipt(root: &Path) -> String {
+        use docket_core::pull::{
+            receipt::{PairedPublish, Store},
+            signed::{
+                ApprovalJournal, ChallengeTarget, Direction, MemoryKeyProvider, PairTranscript,
+                SignedApproveRequest, SignedChallenge, Timestamp, TrustStore,
+                pair::{build_record, new_contribution},
+            },
+        };
+        let trust_root = root.join("docket/signed-approval");
+        let trust = TrustStore::new(trust_root.clone());
+        let journal = ApprovalJournal::new(trust_root);
+        let app_keys = MemoryKeyProvider::new();
+        let rec_keys = MemoryKeyProvider::new();
+        let now: Timestamp = "2026-12-17T14:32:00Z".parse().unwrap();
+        let mono = std::time::Instant::now();
+
+        let app_c = new_contribution(
+            Direction::Approving,
+            "my_mac",
+            "ep-mac",
+            "k-app",
+            "store-desktop",
+            vec!["app".into()],
+            &app_keys,
+        )
+        .unwrap();
+        let rec_c = new_contribution(
+            Direction::Recording,
+            "desktop",
+            "ep-desk",
+            "k-rec",
+            "store-desktop",
+            vec!["app".into()],
+            &rec_keys,
+        )
+        .unwrap();
+        let transcript = PairTranscript::build(
+            1,
+            app_c.clone(),
+            &app_c.commitment().unwrap(),
+            rec_c.clone(),
+            &rec_c.commitment().unwrap(),
+            now,
+        )
+        .unwrap();
+        let ac = transcript.sign_confirmation(&app_keys, "k-app").unwrap();
+        let rc = transcript.sign_confirmation(&rec_keys, "k-rec").unwrap();
+        let app_pair = build_record(
+            &transcript,
+            Direction::Approving,
+            "k-app",
+            ac.clone(),
+            rc.clone(),
+        )
+        .unwrap();
+        let rec_pair = build_record(&transcript, Direction::Recording, "k-rec", ac, rc).unwrap();
+        trust.pin(rec_pair.clone()).unwrap();
+
+        let challenge = SignedChallenge::issue(
+            &rec_pair,
+            ChallengeTarget {
+                project: "app".into(),
+                target: URL.into(),
+                version: "rev-digest".into(),
+                id: "act-cli-v2".into(),
+                head: HEAD.into(),
+            },
+            now,
+            &rec_keys,
+        )
+        .unwrap();
+        journal
+            .record_issued_challenge(challenge.clone(), mono)
+            .unwrap();
+        let proof = SignedApproveRequest::sign_click(&app_pair, challenge, &app_keys).unwrap();
+        let _digest = journal.reserve(&proof, mono).unwrap();
+
+        let store = Store::local(URL, root, false)
+            .unwrap()
+            .with_trust_root(trust.root().to_path_buf());
+        store
+            .publish_paired(
+                PairedPublish {
+                    head: HEAD,
+                    at: now,
+                    window: "my_mac".into(),
+                    proof,
+                    key_handle: "k-rec",
+                },
+                &rec_keys,
+                || Ok(()),
+            )
+            .unwrap();
+        journal.mark_committed("act-cli-v2", now).unwrap();
+        rec_pair.transcript_id
+    }
+
+    #[test]
+    fn paired_v2_receipt_keeps_exact_six_key_v1_verdict_and_survives_unpair() {
+        let dir = setup("repos");
+        let root = dir.path();
+        let transcript_id = seed_v2_receipt(root);
+        // Also place an older v1 sibling to test mixed v1 (old head) + v2 (live head).
+        receipt(&root.join(".git"), OLD, OLD);
+
+        // `show()` asserts exact six-key v1 schema (`version:1, pull, head, approved, approved_at, reason`).
+        let verdict = show(root, true);
+        assert_eq!(
+            verdict,
+            Decision {
+                version: 1,
+                pull: URL.into(),
+                head: Some(HEAD.into()),
+                approved: true,
+                approved_at: Some("2026-12-17T14:32:00Z".into()),
+                reason: "owner_approved".into(),
+            }
+        );
+
+        let run_cli = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_docket"))
+                .current_dir(root)
+                .envs(super::support::sandbox(root))
+                .env("HOME", root)
+                .env("XDG_DATA_HOME", root)
+                .args(args)
+                .output()
+                .unwrap()
+        };
+
+        // `pull pair` without `--list` fails closed under Rule 1 gate; `--list` succeeds.
+        assert_eq!(run_cli(&["pull", "pair"]).status.code(), Some(2));
+        let listed = run_cli(&["pull", "pair", "--list", "--json"]);
+        assert!(listed.status.success(), "{listed:?}");
+        let report: PairListReport = serde_json::from_slice(&listed.stdout).unwrap();
+        assert!(!report.gate_enabled);
+        assert_eq!(report.pairings.len(), 1);
+        assert_eq!(
+            report.pairings.first().unwrap().transcript_id,
+            transcript_id
+        );
+
+        // `pull unpair` requires `--owner`.
+        let no_owner = run_cli(&["pull", "unpair", &transcript_id, "--epoch", "1"]);
+        assert_eq!(no_owner.status.code(), Some(2));
+
+        // Revoking with `--owner` succeeds and already-saved v2 receipt STILL passes `pull show`.
+        let unpaired = run_cli(&[
+            "pull",
+            "unpair",
+            &transcript_id,
+            "--epoch",
+            "1",
+            "--owner",
+            "--json",
+        ]);
+        assert!(unpaired.status.success(), "{unpaired:?}");
+        let after_unpair = show(root, true);
+        assert!(after_unpair.approved);
+        assert_eq!(after_unpair.reason, "owner_approved");
+
+        // Corrupt v2 sibling fails the entire pull closed!
+        let v2_path = root.join(format!(".git/docket/approvals/demo/app/42/{HEAD}.json"));
+        let original = fs::read_to_string(&v2_path).unwrap();
+        put(&v2_path, &original.replace("\"my_mac\"", "\"evil\""));
+        refused(root, false, "not_window");
+    }
 }

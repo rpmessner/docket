@@ -48,7 +48,14 @@ mod tests {
         assert_eq!(facts.data_root, root.join("data/docket"));
         assert_eq!(
             facts.data,
-            ["approvals", "pulls", "remote", "requests.json", "sent-back"]
+            [
+                "approvals",
+                "pulls",
+                "remote",
+                "requests.json",
+                "sent-back",
+                "signed-approval"
+            ]
         );
         assert_eq!(facts.config, root.join("docket/config.toml"));
         // commands.py checks the deprecated spelling alongside its parser behavior.
@@ -60,6 +67,7 @@ mod tests {
                 "check",
                 "go",
                 "park",
+                "pull unpair",
                 "question answer",
                 "question reopen",
                 "remote act",

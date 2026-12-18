@@ -204,6 +204,170 @@ pub(super) fn verify(words: &[&str], json: bool) -> Result<ExitCode, CliError> {
     })
 }
 
+pub(super) fn pair(args: &crate::args::Args<'_>) -> Result<ExitCode, CliError> {
+    use docket_core::pull::signed::{
+        DeploymentGate, Direction, IsolationStatus, PairStatus, PairingRecord, TrustStore,
+    };
+
+    #[derive(Serialize)]
+    struct Summary<'a> {
+        transcript_id: &'a str,
+        fingerprint: &'a str,
+        epoch: u64,
+        local_role: Direction,
+        approving_name: &'a str,
+        recording_name: &'a str,
+        store: &'a str,
+        projects: &'a [String],
+        status: &'a PairStatus,
+        created_at: &'a str,
+    }
+
+    #[derive(Serialize)]
+    struct Report<'a> {
+        gate_enabled: bool,
+        gate_reason: Option<&'a str>,
+        pairings: Vec<Summary<'a>>,
+    }
+
+    let gate = DeploymentGate::default();
+    if !args.options.contains_key("--list") && !gate.is_enabled() {
+        let reason = match gate.status() {
+            IsolationStatus::Unverified { reason } => reason.as_str(),
+            IsolationStatus::Verified { .. } => "",
+        };
+        return Err(crate::usage(&format!(
+            "Signed far approval pairing is disabled: {reason}. Run docket pull pair --list to inspect pairings."
+        ))
+        .into());
+    }
+    let trust = TrustStore::default_location()?;
+    let records: Vec<PairingRecord> = trust.list()?;
+    let gate_reason = match gate.status() {
+        IsolationStatus::Unverified { reason } => Some(reason.as_str()),
+        IsolationStatus::Verified { .. } => None,
+    };
+    let summaries: Vec<Summary<'_>> = records
+        .iter()
+        .map(|p| Summary {
+            transcript_id: &p.transcript_id,
+            fingerprint: &p.fingerprint,
+            epoch: p.epoch,
+            local_role: p.local_role,
+            approving_name: &p.approving_name,
+            recording_name: &p.recording_name,
+            store: &p.store,
+            projects: &p.projects,
+            status: &p.status,
+            created_at: &p.created_at,
+        })
+        .collect();
+    if args.json {
+        output::json(&Report {
+            gate_enabled: gate.is_enabled(),
+            gate_reason,
+            pairings: summaries,
+        })
+        .map_err(CliError::Stdout)?;
+    } else {
+        let mut out = io::stdout().lock();
+        if let Some(reason) = gate_reason {
+            writeln!(out, "Signed far approval: disabled ({reason})").map_err(CliError::Stdout)?;
+        } else {
+            writeln!(out, "Signed far approval: enabled").map_err(CliError::Stdout)?;
+        }
+        if records.is_empty() {
+            writeln!(out, "No pairings recorded.").map_err(CliError::Stdout)?;
+        }
+        for p in &records {
+            let state = match &p.status {
+                PairStatus::Active => "active",
+                PairStatus::RevocationPending { .. } => "revocation_pending",
+                PairStatus::Revoked { .. } => "revoked",
+            };
+            writeln!(
+                out,
+                "{} -> {}  epoch {}  {state}  {}  {}",
+                p.approving_name, p.recording_name, p.epoch, p.fingerprint, p.transcript_id
+            )
+            .map_err(CliError::Stdout)?;
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(super) fn unpair(args: &crate::args::Args<'_>) -> Result<(), CliError> {
+    use docket_core::pull::signed::{
+        ApprovalJournal, Direction, PairStatus, TrustStore, UnavailableKeyProvider,
+    };
+
+    #[derive(Serialize)]
+    struct Revoked<'a> {
+        transcript_id: &'a str,
+        epoch: u64,
+        local_role: Direction,
+        approving_name: &'a str,
+        recording_name: &'a str,
+        status: &'a PairStatus,
+    }
+
+    if !args.options.contains_key(crate::args::OWNER) {
+        return Err(crate::usage("pull unpair requires --owner").into());
+    }
+    let transcript_id = args
+        .words
+        .first()
+        .copied()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| crate::usage("missing transcript ID"))?;
+    let epoch: u64 = args
+        .options
+        .get("--epoch")
+        .ok_or_else(|| crate::usage("pull unpair requires --epoch"))?
+        .parse()
+        .map_err(|_error| crate::usage("epoch must be a positive integer"))?;
+    if epoch == 0 {
+        return Err(crate::usage("epoch must be a positive integer").into());
+    }
+    let trust = TrustStore::default_location()?;
+    let journal = ApprovalJournal::new(trust.root().to_path_buf());
+    let now = docket_core::pull::signed::Timestamp::now();
+    let existing = trust
+        .find_historical(transcript_id, epoch)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Pairing not found"))?;
+    let updated = match existing.local_role {
+        Direction::Recording => trust.with_lock(|lock| {
+            let rec = lock.revoke_recording(transcript_id, epoch, Direction::Recording, now)?;
+            journal.retire_epoch(transcript_id, epoch)?;
+            Ok(rec)
+        })?,
+        Direction::Approving => {
+            trust.revoke_approving(transcript_id, epoch, &UnavailableKeyProvider, false, now)?
+        }
+    };
+    if args.json {
+        output::json(&Revoked {
+            transcript_id: &updated.transcript_id,
+            epoch: updated.epoch,
+            local_role: updated.local_role,
+            approving_name: &updated.approving_name,
+            recording_name: &updated.recording_name,
+            status: &updated.status,
+        })
+        .map_err(CliError::Stdout)?;
+    } else {
+        writeln!(
+            io::stdout().lock(),
+            "Revoked pairing {} -> {} (epoch {}). Existing saved receipts remain valid.",
+            updated.approving_name,
+            updated.recording_name,
+            updated.epoch
+        )
+        .map_err(CliError::Stdout)?;
+    }
+    Ok(())
+}
+
 fn message(reason: Verdict) -> &'static str {
     match reason {
         Verdict::OwnerApproved => "approved by owner",
