@@ -836,7 +836,8 @@ impl Shell {
         root = root
             .child(t.frame(header.mx(Theme::inset()), false))
             .children(self.machine_form(t, window, cx))
-            .child(self.machine_strip(name, t, cx));
+            .child(self.machine_strip(name, t, cx))
+            .children(self.revision_line(name, t, cx));
         let body = self.machine_body(root, name, t, window, cx);
         if self.machines.menu {
             return body;

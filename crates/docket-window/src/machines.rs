@@ -7,6 +7,7 @@ mod focus;
 mod issue_chat;
 mod link;
 mod outcomes;
+mod revision;
 mod signed_approval;
 #[cfg(test)]
 mod tests;
@@ -171,6 +172,7 @@ struct Session {
     received: Option<SystemTime>,
     data: Option<Overview>,
     ages: BTreeMap<(String, &'static str), SystemTime>,
+    revision: revision::Track,
 }
 
 impl Session {
@@ -214,6 +216,7 @@ impl Session {
             received: None,
             data: None,
             ages: BTreeMap::new(),
+            revision: revision::Track::default(),
         }
     }
     fn apply(&mut self, event: Event, mut data: Option<Overview>) -> bool {
@@ -221,6 +224,11 @@ impl Session {
             return false;
         };
         self.state = change.to;
+        match event {
+            Event::Lost | Event::Failed => self.revision.lost(),
+            Event::Incompatible => self.revision.observe(None, SystemTime::now()),
+            Event::Received | Event::Refresh | Event::Wake => {}
+        }
         for effect in change.effects {
             match effect {
                 Effect::Invalidate => {
@@ -352,6 +360,7 @@ impl Session {
             }
         }
         self.received = Some(now);
+        self.revision.observe(data.revision.as_ref(), now);
         self.data = Some(data);
     }
     fn projects(&self) -> Vec<&Project> {

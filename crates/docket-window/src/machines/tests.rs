@@ -19,6 +19,7 @@ fn snapshot(questions: Vec<Question>) -> Overview {
     Overview {
         ticket_version: Some(1),
         signed_approval_version: None,
+        revision: None,
         v: 1,
         store: "a".repeat(32),
         receipts: vec![],
@@ -984,4 +985,22 @@ fn replacement_cannot_inherit_a_session_or_install_an_old_reply() {
     old.key.id = "b".into();
     machines.observe(Some(vec![old]));
     assert!(machines.session().unwrap().prefs.pins.is_empty());
+}
+
+impl Machines {
+    /// Show the far tab's revision line for a peer with the given revisions.
+    pub(crate) fn revision_fixture(
+        &mut self,
+        name: &str,
+        here: Option<&str>,
+        peer: Option<&remote::PeerRevision>,
+        lost: bool,
+        details: bool,
+        age: Duration,
+    ) {
+        self.routes.first_mut().unwrap().name = name.into();
+        self.selected = Some(name.into());
+        let s = self.session_mut().unwrap();
+        s.revision.fixture(here, peer, lost, details, age);
+    }
 }

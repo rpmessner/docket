@@ -2,8 +2,14 @@
 mod actions;
 mod coordinators;
 mod pulls;
+mod revision;
 mod tickets;
 pub use actions::*;
+pub use revision::{
+    Effect as AgreementEffect, Event as AgreementEvent, State as AgreementState,
+    step as agreement_step,
+};
+pub use revision::{PeerRevision, Updater, fresh_event, observe as observe_peer, read_updater};
 mod notify;
 mod outcomes;
 pub use coordinators::*;
@@ -23,6 +29,9 @@ pub struct Overview {
     pub ticket_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_approval_version: Option<u32>,
+    /// Running revisions of the peer; absent from snapshots by older peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<PeerRevision>,
     pub store: String,
     pub receipts: Vec<Receipt>,
     pub as_of: String,
