@@ -561,6 +561,7 @@ struct Scene<'a> {
     appearance: Appearance,
     actions: &'a [Action],
     pulls: bool,
+    hide_decisions: bool,
     grey: Option<&'a str>,
 }
 
@@ -568,6 +569,10 @@ fn capture_scene(out: &Path, side: &str, scene: &Scene<'_>) {
     let (mut s, harbor, beacon) = harbor_fixture(scene.width, 920., scene.appearance);
     for action in scene.actions {
         go_action(&mut s, action.clone());
+    }
+    if scene.hide_decisions && s.visible("Hide decisions") {
+        s.hit("Hide decisions");
+        s.draw();
     }
     if scene.pulls {
         reseed_pulls(&mut s, &harbor, &beacon);
@@ -593,7 +598,8 @@ fn visual_system_captures() {
             appearance: Appearance::Dark,
             actions: &[Action::List, Action::Pulls],
             pulls: true,
-            grey: Some("list"),
+            hide_decisions: false,
+            grey: None,
         },
         Scene {
             folder: "board-reader-1198-dark",
@@ -601,6 +607,7 @@ fn visual_system_captures() {
             appearance: Appearance::Dark,
             actions: &[Action::Select("harb-1.4".into())],
             pulls: false,
+            hide_decisions: false,
             grey: Some("board"),
         },
         Scene {
@@ -609,6 +616,7 @@ fn visual_system_captures() {
             appearance: Appearance::Light,
             actions: &[Action::Graph(Some("harb-1".into())), Action::Pulls],
             pulls: true,
+            hide_decisions: false,
             grey: None,
         },
         Scene {
@@ -617,6 +625,7 @@ fn visual_system_captures() {
             appearance: Appearance::Dark,
             actions: &[Action::AllProjects, Action::Pulls],
             pulls: true,
+            hide_decisions: false,
             grey: Some("all-projects"),
         },
         Scene {
@@ -625,6 +634,7 @@ fn visual_system_captures() {
             appearance: Appearance::Light,
             actions: &[Action::List],
             pulls: false,
+            hide_decisions: false,
             grey: None,
         },
         Scene {
@@ -633,15 +643,17 @@ fn visual_system_captures() {
             appearance: Appearance::Dark,
             actions: &[Action::Select("harb-1.4".into())],
             pulls: false,
+            hide_decisions: false,
             grey: None,
         },
         Scene {
             folder: "shapes-list-1198-dark",
             width: 1198.,
             appearance: Appearance::Dark,
-            actions: &[Action::List, Action::Pulls],
-            pulls: true,
-            grey: None,
+            actions: &[Action::List],
+            pulls: false,
+            hide_decisions: true,
+            grey: Some("list"),
         },
         Scene {
             folder: "shapes-graph-1198-dark",
@@ -649,6 +661,7 @@ fn visual_system_captures() {
             appearance: Appearance::Dark,
             actions: &[Action::Graph(Some("harb-1".into())), Action::Pulls],
             pulls: true,
+            hide_decisions: false,
             grey: Some("graph"),
         },
     ];
