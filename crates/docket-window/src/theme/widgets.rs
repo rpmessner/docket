@@ -147,12 +147,20 @@ impl Theme {
         self.state_mark_sized(state, 13.).size(px(14.))
     }
 
-    pub(crate) fn ticket_id(self, id: String, clickable: bool, cx: &App) -> Div {
-        div()
-            .flex_none()
-            .text_size(px(12.))
+    pub(crate) fn ticket_id_style(self, d: Div, clickable: bool, cx: &App) -> Div {
+        d.text_size(px(12.))
             .font_family(mono(cx))
             .text_color(rgb(if clickable { self.accent } else { self.muted }))
+    }
+
+    pub(crate) fn ticket_id_cached(self, d: Div, clickable: bool) -> Div {
+        d.text_size(px(12.))
+            .font_family(mono_cached())
+            .text_color(rgb(if clickable { self.accent } else { self.muted }))
+    }
+
+    pub(crate) fn ticket_id(self, id: String, clickable: bool, cx: &App) -> Div {
+        self.ticket_id_style(div().flex_none(), clickable, cx)
             .child(id)
     }
 

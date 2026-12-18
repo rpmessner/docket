@@ -190,14 +190,15 @@ impl Shell {
                         cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx)),
                     ))
                     .child(
-                        div()
-                            .map(crate::hit!("document ticket"))
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(12.))
-                            .font_family(crate::theme::mono(cx))
-                            .text_color(rgb(t.muted))
-                            .child(id.to_owned()),
+                        t.ticket_id_style(
+                            div()
+                                .map(crate::hit!("document ticket"))
+                                .min_w_0()
+                                .truncate(),
+                            false,
+                            cx,
+                        )
+                        .child(id.to_owned()),
                     )
                 })
                 .child(div().flex_1())
@@ -220,14 +221,8 @@ impl Shell {
             .border_color(rgb(if scrolled { t.accent } else { t.muted }))
             .map(crate::hit!("reader header"))
             .child(
-                div()
+                t.ticket_id_style(div().flex_1().min_w_0().truncate(), false, cx)
                     .id("reader-number")
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.))
-                    .font_family(crate::theme::mono(cx))
-                    .text_color(rgb(t.muted))
                     .when_some(ticket, |number, ticket| {
                         let title = ticket.title.clone();
                         number

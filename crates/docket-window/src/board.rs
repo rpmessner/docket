@@ -74,12 +74,7 @@ impl Item for Project {
                 .gap_1()
                 .min_w_0()
                 .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.))
-                        .font_family(crate::theme::mono_cached())
-                        .text_color(rgb(t.accent))
+                    t.ticket_id_cached(div().min_w_0().truncate(), true)
                         .child(id.clone()),
                 )
                 .map(crate::hit!(format!("Reveal number {id}")))
@@ -466,17 +461,15 @@ impl Theme {
         )
     }
     pub(crate) fn lane_title(self, title: &'static str, count: usize, color: u32) -> Div {
-        self.lane_title_state(title, None, count, color)
-    }
-    fn lane_title_state(
-        self,
-        title: &'static str,
-        state: Option<State>,
-        count: usize,
-        color: u32,
-    ) -> Div {
         #[cfg(test)]
         let label = format!("{title} ({count})");
+        let state = match title {
+            "Blocked" => Some(State::Blocked),
+            "Ready" => Some(State::Ready),
+            "Building" => Some(State::Building),
+            "Done" => Some(State::Closed),
+            _ => None,
+        };
         let heading = column()
             .map(crate::hit!(label))
             .items_center()
@@ -517,12 +510,7 @@ impl Theme {
             if !mode.visible(header.state) {
                 continue;
             }
-            let heading = self.lane_title_state(
-                header.title,
-                Some(header.state),
-                header.count,
-                self.color(header.state),
-            );
+            let heading = self.lane_title(header.title, header.count, self.color(header.state));
             if header.count == 0 {
                 legend = legend.child(heading);
             } else {
@@ -877,11 +865,7 @@ impl Theme {
                 d.child(Icon::Approved.draw(15., self.color(State::Ready)))
             }))
             .child(
-                div()
-                    .min_w_0()
-                    .text_size(px(12.))
-                    .font_family(crate::theme::mono(cx))
-                    .text_color(rgb(self.accent))
+                self.ticket_id_style(div().min_w_0(), true, cx)
                     .child(Board.plain(cx, card.ticket.id.clone())),
             )
             .when(

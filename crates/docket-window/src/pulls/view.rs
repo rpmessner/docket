@@ -991,13 +991,7 @@ impl Shell {
         if let Some(id) = repo.readable().and_then(|r| p.ticket_hint(r)) {
             row = row
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_size(gpui::px(12.))
-                        .font_family(crate::theme::mono(cx))
-                        .text_color(rgb(t.muted))
+                    t.ticket_id_style(div().flex().items_center().gap_1(), false, cx)
                         .map(crate::hit!("pull ticket"))
                         .child(pane.plain(cx, format!("→ {id}"))),
                 )

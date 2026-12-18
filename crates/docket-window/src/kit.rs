@@ -718,5 +718,23 @@ mod tests {
             Some(gpui::Fill::Color(rgb(t.wash(t.colors[2], 15)).into()))
         );
         assert_eq!(pill.style().corner_radii.top_left, Some(px(9999.).into()));
+        assert!(pill.interactivity().element_id.is_none());
+        assert!(pill.a11y_role().is_none());
+    }
+
+    #[test]
+    fn waiting_count_tints_only_above_zero_and_brackets_plain_totals() {
+        let t = Theme::default();
+        assert_eq!(Theme::count_bracket(0), "(0)");
+        assert_eq!(Theme::count_bracket(7), "(7)");
+        let mut zero = t.waiting_count(0, "waiting");
+        assert_eq!(zero.style().background, None);
+        assert_eq!(zero.style().text.color, Some(rgb(t.muted).into()));
+        let mut waiting = t.waiting_count(2, "waiting");
+        assert_eq!(
+            waiting.style().background,
+            Some(gpui::Fill::Color(rgb(t.wash(t.needs_you, 15)).into()))
+        );
+        assert_eq!(waiting.style().text.color, Some(rgb(t.needs_you).into()));
     }
 }
