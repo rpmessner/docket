@@ -1,3 +1,4 @@
+mod editor;
 use super::*;
 
 impl Session {

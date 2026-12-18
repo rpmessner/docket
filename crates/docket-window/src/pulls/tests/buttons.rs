@@ -112,6 +112,41 @@ pub(crate) fn numbered(
     );
 }
 
+pub(crate) fn harbor_help_pair(feed: &mut Feed, root: &std::path::Path) {
+    let cache = feed.listings.get_mut(root).unwrap();
+    cache.approvals.clear();
+    let mut first = pull("ready", 0, "harbor-37.17");
+    first.number = 42;
+    first.url = super::fixture_url("harbor", 42);
+    first.title = "Restore the selected album when switching displays".into();
+    first.head_ref_name = "feat/harbor-37.17-album".into();
+    first.base_ref_name = "main".into();
+    first.created_at = "2026-12-16T14:20:00Z".into();
+
+    let mut second = pull("conflict", 1, "harbor-37.18");
+    second.number = 41;
+    second.url = super::fixture_url("harbor", 41);
+    second.title = "Keep the import drawer open while indexing external drives".into();
+    second.head_ref_name = "fix/harbor-37.18-drawer".into();
+    second.base_ref_name = "main".into();
+    second.created_at = "2026-12-15T09:10:00Z".into();
+
+    cache.rows = Some(vec![first, second]);
+    cache.error = None;
+}
+
+pub(crate) fn set_empty(feed: &mut Feed, root: &std::path::Path) {
+    let cache = feed.listings.get_mut(root).unwrap();
+    cache.rows = Some(Vec::new());
+    cache.error = None;
+}
+
+pub(crate) fn set_loading(feed: &mut Feed, root: &std::path::Path) {
+    let cache = feed.listings.get_mut(root).unwrap();
+    cache.rows = None;
+    cache.error = None;
+}
+
 pub(crate) fn linked(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
     seed_rows(
         feed,

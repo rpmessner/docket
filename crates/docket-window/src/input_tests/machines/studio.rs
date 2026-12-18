@@ -38,7 +38,7 @@ const TITLES: [&str; 25] = [
     "Retire old platform announcements",
 ];
 
-fn seed(s: &Session, page: &str) -> (Repository, Vec<String>) {
+pub(in crate::input_tests) fn seed(s: &Session, page: &str) -> (Repository, Vec<String>) {
     let root = s.dir.path().join("docket");
     fs::create_dir_all(root.join("tickets")).unwrap();
     assert!(
@@ -244,7 +244,7 @@ pub(in crate::input_tests) fn row_reflow(width: f32) {
     }
 }
 
-pub(super) fn capture(s: &mut Session, path: &std::path::Path) {
+pub(in crate::input_tests) fn capture(s: &mut Session, path: &std::path::Path) {
     s.draw();
     let bytes = s.shell.update(&mut s.app, |shell, cx| {
         shell.scale = 1.;

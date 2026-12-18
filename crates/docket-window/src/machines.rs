@@ -527,6 +527,9 @@ impl Machines {
         }
         jobs
     }
+    pub(crate) fn has_pending_write(&self) -> bool {
+        self.answers.rows.iter().any(decisions::Decision::pending)
+    }
     pub(super) fn state(&self, size: [f32; 2]) -> Option<docket_wire::WindowState> {
         let machine = self.selected.clone()?;
         let s = self.session();
@@ -536,6 +539,7 @@ impl Machines {
         let finder = page.and_then(|p| p.tickets.active());
         Some(docket_wire::WindowState {
             machine,
+            source_sha: docket_wire::SOURCE_SHA.map(str::to_owned),
             pid: std::process::id(),
             size,
             screen: finder.map_or_else(|| screen.clone(), |view| format!("{view:?}")),
@@ -580,7 +584,7 @@ impl Shell {
         })
         .detach();
     }
-    fn save_machine(&mut self) {
+    pub(crate) fn save_machine(&mut self) {
         let Some(key) = self.machines.current().cloned() else {
             return;
         };

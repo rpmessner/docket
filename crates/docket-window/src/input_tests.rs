@@ -9,6 +9,7 @@ use std::{fs, io::Write, time::Duration};
 
 use crate::pulls::tests::HEAD;
 mod answered;
+mod backlog_layout;
 mod board_lanes;
 mod colours;
 mod design;
@@ -26,6 +27,7 @@ mod pane_pulls;
 mod projects;
 mod selection;
 mod topbar;
+mod update_pill;
 
 pub(super) fn isolate_herdr() {
     use std::env;
@@ -614,6 +616,7 @@ mod reader_park;
 mod requests;
 mod scope_card;
 mod scroll_padding;
+mod zero_waiting;
 
 const COMPLETE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
 
