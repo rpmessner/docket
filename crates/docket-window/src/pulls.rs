@@ -219,11 +219,9 @@ impl Feed {
                 if pull.is_sent_back_at_head() {
                     continue;
                 }
-                for id in docket_core::forge::pull_tickets(
-                    &pull.head_ref_name,
-                    &pull.title,
-                    &pull.body,
-                ) {
+                for id in
+                    docket_core::forge::pull_tickets(&pull.head_ref_name, &pull.title, &pull.body)
+                {
                     reviews.entry(id).or_insert(pull.number);
                 }
             }
