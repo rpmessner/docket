@@ -72,6 +72,12 @@ def preview(root):
         if not txn['on_disk'] or txn['next'] != data['current']:
             raise ValueError('Recover interrupted activation before removal')
         remove.append(pending)
+    for extra in ('receipt-state.json', 'schedule-status.json', 'schedule.out.log', 'schedule.err.log'):
+        extra_path = root / extra
+        if extra_path.is_symlink():
+            keep.append(extra_path)
+        elif extra_path.is_file():
+            remove.append(extra_path)
     if (root / 'install.json').exists() and not keep:
         remove.append(root / 'install.json')
     return remove, keep

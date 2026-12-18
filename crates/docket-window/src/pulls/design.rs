@@ -59,6 +59,7 @@ impl Pull {
             && self.head_ref_oid == other.head_ref_oid
             && self.base_ref_oid == other.base_ref_oid
             && self.head_ref_name == other.head_ref_name
+            && self.base_ref_name == other.base_ref_name
             && self.body == other.body
             && self.review == other.review
     }
@@ -100,6 +101,13 @@ impl Pull {
     ) -> io::Result<()> {
         let changed = || io::Error::other("Pull or design changed. Review it again.");
         let designs = Designs::load(root).map_err(io::Error::other)?;
+        let link = docket_core::Repository::code_link(root);
+        if link
+            .as_ref()
+            .is_some_and(|link| link.branch != self.base_ref_name)
+        {
+            return Err(changed());
+        }
         // With no marked tickets there is no possible design association, even
         // after a body edit. Preserve the ordinary local click and follow-up read.
         if designs.is_empty() && self.evidence == Evidence::Unmarked {
@@ -112,14 +120,17 @@ impl Pull {
             .into_iter()
             .find(|row| row.url == self.url)
             .ok_or_else(changed)?;
+        let off_target = link
+            .as_ref()
+            .is_some_and(|link| link.branch != live.base_ref_name);
         live.review_design(&designs, repo);
         if !self.same_inputs(&live) || !live.review.gaps.is_empty() || !self.evidence.available() {
             return Err(changed());
         }
         if live.evidence == Evidence::Checking {
-            live.evidence = validate(&live.review, &live.body, dir, path);
+            live.evidence = validate(&live.review, &live.body, root, dir, path);
         }
-        if decision::step(live.decision(false), decision::Event::Approve).is_err() {
+        if decision::step(live.decision(false, off_target), decision::Event::Approve).is_err() {
             return Err(changed());
         }
         Ok(())
@@ -128,8 +139,12 @@ impl Pull {
 
 pub(super) fn attach(mut rows: Vec<Pull>, root: &Path, repo: &Repo, watched: bool) -> Vec<Pull> {
     if !watched && !rows.is_empty() {
+        let source = docket_core::evidence::Source::for_repo(root);
         let designs = Designs::load(root);
         for row in &mut rows {
+            if source.is_local() {
+                row.screenshots = images::screenshot_count_for(&row.body, source);
+            }
             if let Ok(snapshot) = &designs {
                 row.review_design(snapshot, repo);
             } else {
@@ -140,17 +155,37 @@ pub(super) fn attach(mut rows: Vec<Pull>, root: &Path, repo: &Repo, watched: boo
     rows
 }
 
-fn load(url: &str, dir: Option<&Path>, path: Option<&OsStr>) -> Result<(), images::Failure> {
-    let dir = dir.ok_or(images::Failure::Setup("No screenshot cache"))?;
-    images::read_picture(dir, url, path, &[]).map(drop)
+fn load(
+    url: &str,
+    source: docket_core::evidence::Source,
+    root: Option<&Path>,
+    dir: Option<&Path>,
+    path: Option<&OsStr>,
+) -> Result<(), images::Failure> {
+    match source {
+        docket_core::evidence::Source::Local => {
+            let root = root.ok_or(images::Failure::Setup("No project folder"))?;
+            images::read_local_picture(root, url).map(drop)
+        }
+        docket_core::evidence::Source::PrAssets => {
+            let dir = dir.ok_or(images::Failure::Setup("No screenshot cache"))?;
+            images::read_picture(dir, url, path, &[]).map(drop)
+        }
+    }
 }
 
-fn validate(review: &Review, body: &str, dir: Option<&Path>, path: Option<&OsStr>) -> Evidence {
-    let urls = images::screenshot_urls(&crate::markdown::parse(body));
+fn validate(
+    review: &Review,
+    body: &str,
+    root: &Path,
+    dir: Option<&Path>,
+    path: Option<&OsStr>,
+) -> Evidence {
+    let urls = images::screenshot_urls_for(&crate::markdown::parse(body), review.source);
     let mut failures = Vec::new();
     for capture in &review.images {
         let result = if urls.contains(&capture.url) {
-            load(&capture.url, dir, path)
+            load(&capture.url, review.source, Some(root), dir, path)
         } else {
             Err(images::Failure::Replace("Outside viewer", "Outside the screenshot viewer. The coordinator must move it into the first 16 pictures.".into()))
         };
@@ -179,13 +214,30 @@ fn complete(rows: &mut [Pull], review: &Arc<Review>, result: Evidence) -> bool {
 }
 
 impl Shell {
-    fn picture_rows(&mut self, review: &Arc<Review>) -> Option<&mut Evidence> {
-        self.pulls
+    #[cfg(test)]
+    pub(crate) fn recheck_first_pull(&self, root: &Path) -> io::Result<()> {
+        let pull = self
+            .pulls
             .listings
-            .values_mut()
-            .flat_map(|cache| cache.rows.iter_mut().flatten())
-            .find(|p| Arc::ptr_eq(&p.review, review))
-            .map(|p| &mut p.evidence)
+            .get(root)
+            .and_then(|c| c.rows.as_ref())
+            .and_then(|rows| rows.first())
+            .ok_or_else(|| io::Error::other("missing pull"))?;
+        pull.recheck(root, self.pulls.path.as_deref(), None)
+    }
+
+    fn picture_rows(
+        &mut self,
+        review: &Arc<Review>,
+    ) -> Option<(std::path::PathBuf, &mut Evidence)> {
+        self.pulls.listings.iter_mut().find_map(|(root, cache)| {
+            cache
+                .rows
+                .iter_mut()
+                .flatten()
+                .find(|p| Arc::ptr_eq(&p.review, review))
+                .map(|p| (root.clone(), &mut p.evidence))
+        })
     }
 
     pub(super) fn retry_picture(
@@ -194,7 +246,7 @@ impl Shell {
         url: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(Evidence::Pictures(rows)) = self.picture_rows(&review) else {
+        let Some((root, Evidence::Pictures(rows))) = self.picture_rows(&review) else {
             return;
         };
         let Some(attempt) = rows
@@ -205,17 +257,18 @@ impl Shell {
             return;
         };
         cx.notify();
+        let source = review.source;
         let path = self.pulls.path.clone();
         let dir = self.journal.as_ref().map(|j| j.0.join("pull-images"));
         cx.spawn(async move |this, cx| {
             let (url, result) = cx
                 .background_spawn(async move {
-                    let result = load(&url, dir.as_deref(), path.as_deref());
+                    let result = load(&url, source, Some(&root), dir.as_deref(), path.as_deref());
                     (url, result)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
-                let Some(evidence) = shell.picture_rows(&review) else {
+                let Some((_, evidence)) = shell.picture_rows(&review) else {
                     return;
                 };
                 let Evidence::Pictures(rows) = evidence else {
@@ -255,11 +308,13 @@ impl Shell {
         let dir = self.journal.as_ref().map(|j| j.0.join("pull-images"));
         cx.spawn(async move |this, cx| {
             for (review, body) in pending {
+                let check_root = root.clone();
                 let dir = dir.clone();
                 let path = path.clone();
                 let (review, result) = cx
                     .background_spawn(async move {
-                        let result = validate(&review, &body, dir.as_deref(), path.as_deref());
+                        let result =
+                            validate(&review, &body, &check_root, dir.as_deref(), path.as_deref());
                         (review, result)
                     })
                     .await;
@@ -307,6 +362,6 @@ mod tests {
             Evidence::Failed("missing image".into())
         ));
         assert!(!complete(&mut rows, &current, Evidence::Checked));
-        assert!(decision::step(rows[0].decision(false), decision::Event::Approve).is_err());
+        assert!(decision::step(rows[0].decision(false, false), decision::Event::Approve).is_err());
     }
 }

@@ -130,6 +130,8 @@ impl Shell {
                 )
             } else if state == State::Failing {
                 "Checks must pass before approval".into()
+            } else if p.review.source.is_local() && !p.evidence.pictures().is_empty() {
+                "Missing local picture blocks approval".into()
             } else {
                 "Design evidence is missing".into()
             };
@@ -295,6 +297,22 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let (send, approve, (reason, color)) = match state {
+            State::OtherTarget => {
+                return div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap_2()
+                    .pt_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(t.muted))
+                            .map(crate::hit!("You merge and deploy this one yourself."))
+                            .child("You merge and deploy this one yourself."),
+                    );
+            }
             State::Failing | State::Conflicts | State::SentBack | State::MissingEvidence => {
                 let (send, note) = self.fix_button(repo, p, state, t, cx);
                 (
@@ -367,6 +385,7 @@ impl Shell {
                     .text_size(px(12.))
                     .text_color(rgb(color))
                     .map(crate::hit!("pull reason"))
+                    .map(crate::hit!(reason.clone()))
                     .child(reason),
             )
     }
