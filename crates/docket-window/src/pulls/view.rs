@@ -9,6 +9,8 @@ use crate::{kit, model::Checkout};
 mod actions;
 use gpui::{Div, div, prelude::*, rgb};
 
+const HEADER_HELP: &str = "Approve records your assent in docket; Send back asks the coordinator for a fix. Neither merges or changes the pull request.";
+
 fn pull_color(t: Theme, state: State) -> u32 {
     match state {
         State::Approved => t.closed,
@@ -430,19 +432,17 @@ impl Shell {
                 on_target.push(p);
             }
         }
+        if !on_target.is_empty() {
+            list = list.child(
+                div()
+                    .text_size(gpui::px(12.))
+                    .text_color(rgb(t.muted))
+                    .map(crate::hit!(HEADER_HELP))
+                    .child(HEADER_HELP),
+            );
+        }
         for p in &on_target {
             list = list.child(self.listed_pull(repo, p, t, cx));
-        }
-        if !on_target.is_empty() {
-            let help = if on_target
-                .iter()
-                .any(|p| matches!(p.status().0, State::Failing | State::Conflicts))
-            {
-                "Send back asks the coordinator for a fix. It doesn’t change the pull request or revoke approval."
-            } else {
-                "Approve records your assent in docket. It does not merge or submit a review."
-            };
-            list = list.child(div().text_sm().text_color(rgb(t.muted)).child(help));
         }
         if !off_target.is_empty() {
             let mut section = other_target_section(t, off_target.len(), false);
