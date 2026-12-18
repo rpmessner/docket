@@ -287,18 +287,42 @@ impl Shell {
         (approve, note)
     }
 
-    pub(super) fn pull_actions(
+    pub(super) fn record_actions(
         &self,
         repo: &Checkout,
         p: &Pull,
-        state: State,
-        row: Div,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let (send, approve, (reason, color)) = match state {
-            State::OtherTarget => {
-                return div()
+        let busy = self.pulls.recording.contains(&p.url);
+        let face = if busy {
+            Face::Busy("Recording…")
+        } else {
+            Face::Rest
+        };
+        let root = repo.root.clone();
+        let pull = p.clone();
+        let record = kit::primary(t, ("record", p.number), "Record in Docket".into(), face)
+            .w(px(158.))
+            .map(crate::hit!("Record in Docket"))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                shell.pull_click(&format!("Record #{}", pull.number));
+                shell.record_pull(&root, &pull, cx);
+            }));
+        let (reason, color) = if let Some(error) = self.pulls.record_errors.get(&p.url) {
+            (error.clone(), t.colors[2])
+        } else if busy {
+            ("Recording in this ticket folder…".into(), t.colors[0])
+        } else {
+            ("Recording lets you approve it here.".into(), t.muted)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -309,10 +333,54 @@ impl Shell {
                         div()
                             .text_sm()
                             .text_color(rgb(t.muted))
-                            .map(crate::hit!("You merge and deploy this one yourself."))
-                            .child("You merge and deploy this one yourself."),
-                    );
-            }
+                            .map(crate::hit!("Not from Docket. Managed on GitHub."))
+                            .child("Not from Docket. Managed on GitHub."),
+                    )
+                    .child(record),
+            )
+            .child(
+                div()
+                    .h(px(18.))
+                    .flex_none()
+                    .line_height(px(18.))
+                    .text_right()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(rgb(color))
+                    .map(crate::hit!(reason.clone()))
+                    .child(reason),
+            )
+    }
+
+    pub(super) fn pull_actions(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        state: State,
+        row: Div,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let muted = |text: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .pt_1()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(t.muted))
+                        .map(crate::hit!(text))
+                        .child(text),
+                )
+        };
+        let (send, approve, (reason, color)) = match state {
+            State::OtherTarget => return muted("You merge and deploy this one yourself."),
+            State::Stacked => return muted("Waiting for the one below it."),
+            State::Unrecorded => return muted("Not from Docket. Managed on GitHub."),
             State::Failing | State::Conflicts | State::SentBack | State::MissingEvidence => {
                 let (send, note) = self.fix_button(repo, p, state, t, cx);
                 (

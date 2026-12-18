@@ -1,5 +1,6 @@
 mod linked;
 mod order;
+mod recorded;
 use super::{COMPLETE, Model, Session, Write, fs};
 use crate::pulls::tests::{buttons, stub};
 
