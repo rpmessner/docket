@@ -106,11 +106,18 @@ impl Shell {
                 .find(|(_, h)| h.contains_focused(w, cx))
                 .map(|(id, _)| id.clone());
         }
+        let has_rows = self.ticket_repos().iter().any(|repo| {
+            self.model
+                .as_ref()
+                .and_then(|m| m.timelines.get(&repo.root))
+                .is_some_and(|chart| !self.displayed_rows(&repo.root, chart).is_empty())
+        });
         // On entry the previous tab can still own focus. On later frames
         // reclaim only the desk fallback, never a row or the divider.
-        if self.triage.focus.is_none()
-            || w.focused(cx).is_none()
-            || self.desk_focus.as_ref().is_some_and(|h| h.is_focused(w))
+        if has_rows
+            && (self.triage.focus.is_none()
+                || w.focused(cx).is_none()
+                || self.desk_focus.as_ref().is_some_and(|h| h.is_focused(w)))
         {
             self.triage
                 .focus
