@@ -8,7 +8,9 @@ use std::{
 };
 
 mod shortcuts;
-pub(crate) use shortcuts::{adjacent, fit_tabs, more, projects_button};
+pub(crate) use shortcuts::{
+    adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button,
+};
 
 const FILE: &str = "pinned-projects.json";
 #[derive(Clone, Default)]
@@ -307,7 +309,7 @@ impl Shell {
     fn marked_name(name: &str, label: Div, t: Theme) -> Div {
         let mark = t.mark(name).map(crate::hit!(format!(
             "project mark {name} {}",
-            name.chars().next().unwrap_or_default()
+            Theme::monogram(name)
         )));
         row().min_w_0().gap(px(9.)).child(mark).child(label)
     }

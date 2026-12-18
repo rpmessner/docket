@@ -63,7 +63,7 @@ fn picker_follows_the_project_tabs_without_repeating_the_current_project() {
         assert!(beta.right() <= projects.right());
         let picker = s.bounds("Project picker");
         assert!(picker.left() >= projects.right() && picker.right() <= gpui::px(width));
-        let mark = s.bounds("project mark alpha a").center();
+        let mark = s.bounds("project mark alpha AL").center();
         assert!(projects.contains(&mark) && !picker.contains(&mark));
         let local = s.bounds("Local machine");
         assert_eq!(projects.top() > local.bottom(), width < 900.);
