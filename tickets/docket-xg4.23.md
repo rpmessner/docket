@@ -2,7 +2,7 @@
 id: docket-xg4.23
 title: "Shared styles from the visual system spec"
 type: feature
-status: in_progress
+status: closed
 priority: 1
 parent: docket-xg4
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: docket-xg4.15
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 358."
 ---
 
 ## For you

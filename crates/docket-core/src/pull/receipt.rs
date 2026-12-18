@@ -22,6 +22,10 @@ pub enum Verdict {
     WrongPull,
     WrongTarget,
     Unrecorded,
+    ChecksMissing,
+    ChecksPending,
+    ChecksFailed,
+    BaseBehind,
     NotOwner,
     NotWindow,
     Stale,
@@ -29,6 +33,103 @@ pub enum Verdict {
     Unavailable,
     Closed,
     Unconfigured,
+}
+
+/// One GitHub `statusCheckRollup` entry (`CheckRun` or `StatusContext`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct CheckRollup {
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub conclusion: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+/// Aggregate result of a pull request's GitHub checks at its current head.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckStatus {
+    Passed,
+    Missing,
+    Pending,
+    Failed,
+}
+
+/// Freshness of a pull request's head relative to the latest `origin` work branch tip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BaseFreshness {
+    ContainsLatest,
+    Behind,
+    Unavailable,
+}
+
+/// Live merge-time check and work-branch freshness inputs for linked repositories.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiveCheck {
+    pub checks: CheckStatus,
+    pub base: BaseFreshness,
+}
+
+impl LiveCheck {
+    pub const PASSING: Self = Self {
+        checks: CheckStatus::Passed,
+        base: BaseFreshness::ContainsLatest,
+    };
+}
+
+/// Classify a pull request's `statusCheckRollup` entries strictly: non-empty and all `SUCCESS`.
+#[must_use]
+pub fn evaluate_checks(checks: &[CheckRollup]) -> CheckStatus {
+    if checks.is_empty() {
+        return CheckStatus::Missing;
+    }
+    let mut pending = false;
+    for check in checks {
+        if let Some(status) = check.status.as_deref() {
+            if status != "COMPLETED" {
+                pending = true;
+                continue;
+            }
+            match check.conclusion.as_deref() {
+                Some("SUCCESS") => {}
+                None | Some("") => pending = true,
+                Some(_) => return CheckStatus::Failed,
+            }
+        } else {
+            match check.state.as_deref() {
+                Some("SUCCESS") => {}
+                None | Some("" | "PENDING" | "EXPECTED") => pending = true,
+                Some(_) => return CheckStatus::Failed,
+            }
+        }
+    }
+    if pending {
+        CheckStatus::Pending
+    } else {
+        CheckStatus::Passed
+    }
+}
+
+/// Classify a live GitHub compare response between `<work_branch>` and `<head>`.
+#[must_use]
+pub fn evaluate_base_comparison(
+    status: &str,
+    behind_by: u64,
+    base_sha: &str,
+    merge_base_sha: &str,
+) -> BaseFreshness {
+    if !valid_head(base_sha) || !valid_head(merge_base_sha) {
+        return BaseFreshness::Unavailable;
+    }
+    match status {
+        "ahead" | "identical" if behind_by == 0 && merge_base_sha == base_sha => {
+            BaseFreshness::ContainsLatest
+        }
+        "behind" | "diverged" if behind_by > 0 && merge_base_sha != base_sha => {
+            BaseFreshness::Behind
+        }
+        _ => BaseFreshness::Unavailable,
+    }
 }
 
 /// Verified provenance for a validated approval receipt (never exposes raw proof bytes).
