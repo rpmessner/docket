@@ -3,7 +3,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
     thread,
@@ -163,6 +163,56 @@ pub struct Snapshot {
     pub builds: Vec<String>,
     pub(crate) terminals: BTreeMap<String, Terminal>,
     pub(crate) finished: BTreeMap<String, Terminal>,
+    self_builds: BTreeMap<String, String>,
+}
+
+fn loop_root(root: &Path) -> Option<PathBuf> {
+    if root.join(".git").exists() {
+        let Ok(main) = crate::Repository::main_checkout(root) else {
+            return None;
+        };
+        Some(main)
+    } else {
+        let Ok(main) = std::fs::canonicalize(root) else {
+            return None;
+        };
+        Some(main)
+    }
+}
+
+fn self_build_coordinator(
+    terminals: &BTreeMap<String, Terminal>,
+    main: &Path,
+    id: &str,
+) -> Option<String> {
+    let Ok(record) = crate::doc::read_loop_in(main, id) else {
+        return None;
+    };
+    let coordinator = record.self_build_coordinator()?;
+    terminals
+        .get(coordinator)
+        .is_some_and(Terminal::live)
+        .then(|| coordinator.to_owned())
+}
+
+fn visit_self_builds<'a>(
+    terminals: &BTreeMap<String, Terminal>,
+    root: &Path,
+    in_progress: impl IntoIterator<Item = &'a str>,
+    mut record: impl FnMut(&str, String),
+) {
+    let mut ids = in_progress.into_iter().peekable();
+    if ids.peek().is_none() {
+        return;
+    }
+    let Some(main) = loop_root(root) else {
+        return;
+    };
+    for id in ids {
+        if let Some(coordinator) = self_build_coordinator(terminals, &main, id) {
+            record(id, coordinator);
+        }
+    }
 }
 
 impl Snapshot {
@@ -185,6 +235,19 @@ impl Snapshot {
                 }
             }
         }
+        for (id, coordinator) in &self.self_builds {
+            if !result.contains_key(id)
+                && self.terminals.get(coordinator).is_some_and(Terminal::live)
+            {
+                result.insert(
+                    id.clone(),
+                    Build {
+                        terminal: coordinator.clone(),
+                        turn: Turn::Building,
+                    },
+                );
+            }
+        }
         result
     }
 
@@ -197,6 +260,69 @@ impl Snapshot {
             .as_deref()
             .filter(|s| !s.is_empty())
     }
+
+    /// Account coordinator-authored self-builds for `repo` into this snapshot.
+    pub fn observe_repo(&mut self, repo: &crate::Repository) {
+        let claimed = repo.list(Some("in_progress"), None);
+        self.observe_claimed(&repo.root, claimed.iter().map(|t| t.id.as_str()));
+    }
+
+    /// Account coordinator-authored self-builds for pre-filtered `in_progress` IDs.
+    pub fn observe_claimed<'a>(
+        &mut self,
+        root: &Path,
+        in_progress: impl IntoIterator<Item = &'a str>,
+    ) {
+        let terminals = &self.terminals;
+        let self_builds = &mut self.self_builds;
+        visit_self_builds(terminals, root, in_progress, |id, coordinator| {
+            self_builds.insert(id.to_owned(), coordinator);
+        });
+    }
+
+    /// Live build terminals for `repo`: `ticket=` terminals plus live coordinator self-builds.
+    #[must_use]
+    pub fn terminals_for(&self, repo: &crate::Repository) -> BTreeMap<String, Build> {
+        let mut result = self.ticket_terminals();
+        let claimed = repo.list(Some("in_progress"), None);
+        let pending: Vec<_> = claimed
+            .iter()
+            .map(|t| t.id.as_str())
+            .filter(|id| !result.contains_key(*id))
+            .collect();
+        visit_self_builds(&self.terminals, &repo.root, pending, |id, coordinator| {
+            result.insert(
+                id.to_owned(),
+                Build {
+                    terminal: coordinator,
+                    turn: Turn::Building,
+                },
+            );
+        });
+        result
+    }
+
+    fn building_ids_with(&self, terminals: BTreeMap<String, Build>) -> BTreeSet<String> {
+        let mut ids = building_ids(&self.builds);
+        for (id, build) in terminals {
+            if build.turn == Turn::Building {
+                ids.insert(id);
+            }
+        }
+        ids
+    }
+
+    /// Live building ticket IDs in this snapshot, including observed self-builds.
+    #[must_use]
+    pub fn building_ids(&self) -> BTreeSet<String> {
+        self.building_ids_with(self.ticket_terminals())
+    }
+
+    /// Live building ticket IDs for `repo`: running `ticket=` builds plus live coordinator self-builds.
+    #[must_use]
+    pub fn building_ids_for(&self, repo: &crate::Repository) -> BTreeSet<String> {
+        self.building_ids_with(self.terminals_for(repo))
+    }
 }
 
 /// A successful empty result differs from an unavailable or incomplete snapshot.
@@ -206,6 +332,14 @@ impl Snapshot {
 /// Pass `None` to `build` in that case to fall back to ticket status.
 pub fn live_tickets() -> io::Result<BTreeSet<String>> {
     live_builds().map(|labels| building_ids(&labels))
+}
+
+/// Live building ticket IDs for `repo`, including live coordinator self-builds.
+///
+/// # Errors
+/// Returns an error on missing, failed, malformed or slow `hc` replies.
+pub fn live_tickets_for(repo: &crate::Repository) -> io::Result<BTreeSet<String>> {
+    snapshot().map(|s| s.building_ids_for(repo))
 }
 
 /// IDs in launch order. The first valid ID represents the terminal in summaries.
@@ -405,7 +539,7 @@ static FIXTURE: std::sync::OnceLock<Option<Recording>> = std::sync::OnceLock::ne
 /// # Errors
 /// A process cannot change its client after isolation.
 #[doc(hidden)]
-pub fn isolate_client(client: Option<&std::path::Path>) -> io::Result<()> {
+pub fn isolate_client(client: Option<&Path>) -> io::Result<()> {
     pin(client.map(|path| Recording::Direct(path.to_owned())))
 }
 
@@ -413,7 +547,7 @@ pub fn isolate_client(client: Option<&std::path::Path>) -> io::Result<()> {
 /// # Errors
 /// A process cannot change its client or probe policy after isolation.
 #[doc(hidden)]
-pub fn isolate_mac_client(client: &std::path::Path) -> io::Result<()> {
+pub fn isolate_mac_client(client: &Path) -> io::Result<()> {
     pin(Some(Recording::Mac(client.to_owned())))
 }
 
@@ -802,6 +936,227 @@ printf true
         assert!(
             far_command::<bool>(&mut Command::new("sh"), "--owner", end, Far::Snapshot(&[]))
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn coordinator_self_build_counts_as_building_while_coordinator_is_live() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("tickets")).unwrap();
+        std::fs::File::create(root.join("docket.toml"))
+            .unwrap()
+            .write_all(b"prefix = \"ex\"\n")
+            .unwrap();
+        std::fs::File::create(root.join("tickets/ex-1.md"))
+            .unwrap()
+            .write_all(
+                b"---\nid: ex-1\ntitle: Self build\ntype: task\nstatus: in_progress\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-17\nclosed: null\nclose_reason: null\n---\n\nBody.\n",
+            )
+            .unwrap();
+        let loop_dir = root.join("builds/ex-1");
+        std::fs::create_dir_all(&loop_dir).unwrap();
+        std::fs::File::create(loop_dir.join("loop.md"))
+            .unwrap()
+            .write_all(
+                b"# Loop: ex-1\n\n- Build name: ex-self\n- Tickets: ex-1\n- Worktree: /work/ex-self\n- Branch: feat/ex-1\n- Base SHA: 866e108aaea2865ea736562e48ab9b2b19b5f1df\n- Coordinator: t2j6\n- Author: coordinator\n",
+            )
+            .unwrap();
+        let repo = crate::Repository::load(root).unwrap();
+        let ticket = repo.get("ex-1").unwrap();
+
+        let mut live_snap = super::Snapshot::default();
+        live_snap.terminals.insert(
+            "t2j6".into(),
+            serde_json::from_str(
+                r#"{"address":"t2j6","state":"live","labels":{"role":"coordinator"},"status":{"state":"idle","app":"claude-code"}}"#,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            live_snap.terminals_for(&repo).get("ex-1"),
+            Some(&super::Build {
+                terminal: "t2j6".into(),
+                turn: super::Turn::Building,
+            })
+        );
+        let live_ids = live_snap.building_ids_for(&repo);
+        assert!(live_ids.contains("ex-1"));
+        assert!(!crate::graph::stale_claim(ticket, Some(&live_ids)));
+
+        let gone_snap = super::Snapshot::default();
+        assert_eq!(gone_snap.terminals_for(&repo).get("ex-1"), None);
+        let gone_ids = gone_snap.building_ids_for(&repo);
+        assert!(!gone_ids.contains("ex-1"));
+        assert!(crate::graph::stale_claim(ticket, Some(&gone_ids)));
+
+        // Finished coordinator terminal does not count as live.
+        let mut finished_snap = super::Snapshot::default();
+        finished_snap.terminals.insert(
+            "t2j6".into(),
+            serde_json::from_str(r#"{"address":"t2j6","state":"finished","labels":{}}"#).unwrap(),
+        );
+        assert_eq!(finished_snap.terminals_for(&repo).get("ex-1"), None);
+        assert!(crate::graph::stale_claim(
+            ticket,
+            Some(&finished_snap.building_ids_for(&repo))
+        ));
+
+        // observe_repo produces the same result via ticket_terminals() and building_ids().
+        let mut observed = super::Snapshot::default();
+        observed.terminals.insert(
+            "t2j6".into(),
+            serde_json::from_str(
+                r#"{"address":"t2j6","state":"live","labels":{"role":"coordinator"}}"#,
+            )
+            .unwrap(),
+        );
+        observed.observe_repo(&repo);
+        assert_eq!(
+            observed.ticket_terminals().get("ex-1"),
+            Some(&super::Build {
+                terminal: "t2j6".into(),
+                turn: super::Turn::Building,
+            })
+        );
+        assert!(observed.building_ids().contains("ex-1"));
+    }
+
+    #[test]
+    fn self_build_rule_excludes_non_claimed_ordinary_and_explicit_terminal_builds() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("tickets")).unwrap();
+        std::fs::File::create(root.join("docket.toml"))
+            .unwrap()
+            .write_all(b"prefix = \"ex\"\n")
+            .unwrap();
+        for (id, status) in [
+            ("ex-1", "open"),
+            ("ex-2", "in_progress"),
+            ("ex-3", "in_progress"),
+        ] {
+            std::fs::File::create(root.join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(
+                    format!("---\nid: {id}\ntitle: Test\ntype: task\nstatus: {status}\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-17\nclosed: null\nclose_reason: null\n---\n\nBody.\n").as_bytes(),
+                )
+                .unwrap();
+        }
+        // ex-1: open ticket with Author: coordinator -> must NOT count as building.
+        std::fs::create_dir_all(root.join("builds/ex-1")).unwrap();
+        std::fs::File::create(root.join("builds/ex-1/loop.md"))
+            .unwrap()
+            .write_all(b"# Loop: ex-1\n\n- Build name: b1\n- Tickets: ex-1\n- Worktree: /w\n- Branch: feat/1\n- Base SHA: 866e108\n- Coordinator: t2j6\n- Author: coordinator\n")
+            .unwrap();
+        // ex-2: ordinary worker loop (no Author: coordinator) -> must NOT count via coordinator.
+        std::fs::create_dir_all(root.join("builds/ex-2")).unwrap();
+        std::fs::File::create(root.join("builds/ex-2/loop.md"))
+            .unwrap()
+            .write_all(b"# Loop: ex-2\n\n- Build name: b2\n- Tickets: ex-2\n- Worktree: /w\n- Branch: feat/2\n- Base SHA: 866e108\n- Coordinator: t2j6\n- Model: m\n- Brief: /b\n- Report: /r\n- Fix rounds: 0\n- Terminal: t9\n")
+            .unwrap();
+        // ex-3: coordinator-authored loop + explicit ticket= terminal t5 -> explicit terminal wins.
+        std::fs::create_dir_all(root.join("builds/ex-3")).unwrap();
+        std::fs::File::create(root.join("builds/ex-3/loop.md"))
+            .unwrap()
+            .write_all(b"# Loop: ex-3\n\n- Build name: b3\n- Tickets: ex-3\n- Worktree: /w\n- Branch: feat/3\n- Base SHA: 866e108\n- Coordinator: t2j6\n- Author: coordinator\n")
+            .unwrap();
+
+        let repo = crate::Repository::load(root).unwrap();
+        let mut snap = super::Snapshot::default();
+        snap.terminals.insert(
+            "t2j6".into(),
+            serde_json::from_str(
+                r#"{"address":"t2j6","state":"live","labels":{"role":"coordinator"}}"#,
+            )
+            .unwrap(),
+        );
+        snap.terminals.insert(
+            "t5".into(),
+            serde_json::from_str(
+                r#"{"address":"t5","state":"live","labels":{"ticket":"ex-3"},"status":{"state":"working"}}"#,
+            )
+            .unwrap(),
+        );
+        snap.builds.push("ex-3".into());
+
+        let terminals = snap.terminals_for(&repo);
+        assert_eq!(terminals.get("ex-1"), None);
+        assert_eq!(terminals.get("ex-2"), None);
+        assert_eq!(
+            terminals.get("ex-3"),
+            Some(&super::Build {
+                terminal: "t5".into(),
+                turn: super::Turn::Building,
+            })
+        );
+        let live = snap.building_ids_for(&repo);
+        assert!(!live.contains("ex-1"));
+        assert!(!live.contains("ex-2"));
+        assert!(live.contains("ex-3"));
+    }
+
+    #[test]
+    fn self_build_resolves_loop_doc_in_main_checkout_from_worktree() {
+        use std::io::Write;
+        let base = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let main = base.path().join("main");
+        let worktree = base.path().join("wt");
+        std::fs::create_dir(&main).unwrap();
+        let git = |cwd: &super::Path, args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(cwd)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+        };
+        git(&main, &["init", "-q"]);
+        git(&main, &["config", "user.email", "test@example.com"]);
+        git(&main, &["config", "user.name", "Test"]);
+        std::fs::create_dir_all(main.join("tickets")).unwrap();
+        std::fs::File::create(main.join("docket.toml"))
+            .unwrap()
+            .write_all(b"prefix = \"ex\"\n")
+            .unwrap();
+        std::fs::File::create(main.join("tickets/ex-1.md"))
+            .unwrap()
+            .write_all(b"---\nid: ex-1\ntitle: Self build\ntype: task\nstatus: in_progress\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-17\nclosed: null\nclose_reason: null\n---\n\nBody.\n")
+            .unwrap();
+        git(&main, &["add", "."]);
+        git(&main, &["commit", "-q", "-m", "init"]);
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "wt",
+                worktree.to_str().unwrap(),
+            ],
+        );
+        // Loop doc lives in main checkout, not the linked worktree.
+        std::fs::create_dir_all(main.join("builds/ex-1")).unwrap();
+        std::fs::File::create(main.join("builds/ex-1/loop.md"))
+            .unwrap()
+            .write_all(b"# Loop: ex-1\n\n- Build name: wt\n- Tickets: ex-1\n- Worktree: /w\n- Branch: wt\n- Base SHA: 866e108\n- Coordinator: t2j6\n- Author: coordinator\n")
+            .unwrap();
+
+        let repo = crate::Repository::load(&worktree).unwrap();
+        let mut snap = super::Snapshot::default();
+        snap.terminals.insert(
+            "t2j6".into(),
+            serde_json::from_str(r#"{"address":"t2j6","state":"live","labels":{}}"#).unwrap(),
+        );
+        assert_eq!(
+            snap.terminals_for(&repo).get("ex-1"),
+            Some(&super::Build {
+                terminal: "t2j6".into(),
+                turn: super::Turn::Building,
+            })
         );
     }
 }

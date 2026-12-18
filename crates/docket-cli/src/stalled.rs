@@ -150,13 +150,14 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
     });
     let pull_skip = skipped.first().copied();
     let (terminals, capacity, live, owns) = match herdr::snapshot() {
-        Ok(snapshot) => {
+        Ok(mut snapshot) => {
+            snapshot.observe_repo(repo);
             let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
             let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&snapshot.builds));
             (
                 Some(snapshot.ticket_terminals()),
                 Some(capacity),
-                Some(herdr::building_ids(&snapshot.builds)),
+                Some(snapshot.building_ids()),
                 output::queue_filter(repo, scope, Some(&snapshot))?,
             )
         }

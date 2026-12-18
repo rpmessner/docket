@@ -140,11 +140,6 @@ fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Ove
         config: &config,
         snapshot: &snapshot,
         notifications: remote::notifications(),
-        ids: builds
-            .as_ref()
-            .map(|labels| herdr::building_ids(labels))
-            .into_iter()
-            .next(),
         labels: builds.into_iter().next().map(Vec::as_slice),
         limits: limits.as_ref().into_iter().next(),
     };
@@ -193,9 +188,29 @@ struct Builds<'a> {
     config: &'a coordinator::Config,
     snapshot: &'a io::Result<herdr::Snapshot>,
     notifications: bool,
-    ids: Option<BTreeSet<String>>,
     labels: Option<&'a [String]>,
     limits: Option<&'a docket_core::capacity::Limits>,
+}
+
+impl Builds<'_> {
+    fn ids(&self, repo: &Repository) -> Option<BTreeSet<String>> {
+        self.snapshot
+            .as_ref()
+            .into_iter()
+            .next()
+            .map(|s| s.building_ids_for(repo))
+    }
+
+    fn terminals(
+        &self,
+        repo: &Repository,
+    ) -> Option<std::collections::BTreeMap<String, herdr::Build>> {
+        self.snapshot
+            .as_ref()
+            .into_iter()
+            .next()
+            .map(|s| s.terminals_for(repo))
+    }
 }
 
 fn ledger(
@@ -217,12 +232,7 @@ fn ledger(
         steps,
         holds: Some(&holds),
         capacity: a.capacity.clone(),
-        terminals: live
-            .snapshot
-            .as_ref()
-            .into_iter()
-            .next()
-            .map(herdr::Snapshot::ticket_terminals),
+        terminals: live.terminals(repo),
         pulls: pulls
             .iter()
             .flat_map(|pull| {
@@ -274,7 +284,8 @@ fn project(
             Section::new(
                 Repository::load_with(root, Some(roots))
                     .map(|repo| {
-                        let labels = live.ids.as_ref();
+                        let ids = live.ids(&repo);
+                        let labels = ids.as_ref();
                         approvals = repo
                             .remote_approvals(labels, live.labels, live.limits)
                             .into_iter()
