@@ -582,7 +582,7 @@ fn evidence_fixture(width: f32, appearance: docket_platform::Appearance) -> Sess
     }
     let mut model = Model::default();
     model.limits.global = Some(8);
-    model.theme = Theme::default().resolve(Some(appearance));
+    model.theme = Theme::default().resolve(Some(appearance)).pinned();
     model.add_repo(docket_core::Repository::load(&root).unwrap());
     s.shell.update(&mut s.app, |shell, _| {
         shell.model = Some(model);
