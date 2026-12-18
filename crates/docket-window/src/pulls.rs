@@ -112,6 +112,10 @@ struct PullNoticeOutcome {
     fix: Option<(docket_core::pull::sent_back::Record, bool)>,
     key: Option<(String, String)>,
     copy_failure: Option<String>,
+    // Journaled for every failed attempt, with the reason it did not reach the coordinator.
+    failure: Option<String>,
+    // A failed approval stays queued; the window retries it on the next refresh.
+    retry: bool,
     deferred_fix: bool,
 }
 
@@ -861,9 +865,28 @@ impl Shell {
     ) -> PullNoticeOutcome {
         let mut copy_failure = None;
         let mut defer_subject = None;
+        let mut failure = None;
         let watched = notice.watched();
         let receipt = match target {
             None => {
+                // No coordinator yet: keep the approval unless the repo has none by design.
+                if let Notice::Approval(..) = &notice {
+                    let snapshot = docket_core::herdr::snapshot();
+                    let route = if watched {
+                        config.resolve_pull(defer_root, &snapshot)
+                    } else {
+                        config.notices(defer_root, &snapshot).repo
+                    };
+                    if !matches!(route, Route::Parked | Route::NotConfigured) {
+                        let reason = route.to_string();
+                        let saved = notice.record(
+                            defer_root,
+                            pull,
+                            &Err(delivery::DeliveryError::Refused(reason.clone())),
+                        );
+                        failure = Some(saved.err().unwrap_or(reason));
+                    }
+                }
                 if !watched && let Notice::Fix { record, .. } = &notice {
                     let snapshot = docket_core::herdr::snapshot();
                     let route = config.notices(defer_root, &snapshot).repo;
@@ -878,28 +901,35 @@ impl Shell {
                 name,
                 copy,
                 subject,
-            }) => match notice.send_result(&route, pull) {
-                Ok(()) => {
-                    if let Some(owner) = copy {
-                        copy_failure = delivery::approval_copy(&owner, pull).err();
+            }) => {
+                let result = notice.send_result(&route, pull);
+                let saved = notice.record(defer_root, pull, &result);
+                match result {
+                    Ok(()) => {
+                        if let Some(owner) = copy {
+                            copy_failure = delivery::approval_copy(&owner, pull).err();
+                        }
+                        failure = saved.err();
+                        Receipt::Sent(name)
                     }
-                    Receipt::Sent(name)
-                }
-                Err(err) => {
-                    if !watched
-                        && matches!(err, delivery::DeliveryError::Refused(_))
-                        && let Notice::Fix { record, .. } = &notice
-                    {
-                        defer_subject = Some((
-                            record.pull.clone(),
-                            record.head.clone(),
-                            subject.ticket.or(ticket),
-                        ));
+                    Err(err) => {
+                        if !watched
+                            && matches!(err, delivery::DeliveryError::Refused(_))
+                            && let Notice::Fix { record, .. } = &notice
+                        {
+                            defer_subject = Some((
+                                record.pull.clone(),
+                                record.head.clone(),
+                                subject.ticket.or(ticket),
+                            ));
+                        }
+                        failure = Some(err.reason());
+                        Receipt::Failed(name)
                     }
-                    Receipt::Failed(name)
                 }
-            },
+            }
         };
+        let retry = matches!(notice, Notice::Approval(..)) && matches!(receipt, Receipt::Failed(_));
         let key = match &notice {
             Notice::Approval(_, key) => Some(key.clone()),
             Notice::Fix { .. } => None,
@@ -915,6 +945,8 @@ impl Shell {
             fix,
             key,
             copy_failure,
+            failure,
+            retry,
             deferred_fix,
         }
     }
@@ -962,6 +994,8 @@ impl Shell {
                 fix,
                 key,
                 copy_failure,
+                failure,
+                retry,
                 deferred_fix,
             } = cx
                 .background_spawn(async move {
@@ -984,6 +1018,12 @@ impl Shell {
                 }
                 if let Some(reason) = copy_failure {
                     shell.wake_failed(&root, url.clone(), reason);
+                }
+                if let Some(reason) = failure {
+                    shell.wake_failed(&root, url.clone(), reason);
+                }
+                if retry {
+                    shell.resume_sent_back(&root, cx);
                 }
                 if let Some(key) = key {
                     shell.pulls.approved_notices.insert(key, receipt.clone());

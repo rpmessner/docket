@@ -7,7 +7,7 @@ use super::{
 use docket_core::{Repository, Status, Triage, coordinator::Route};
 use gpui::{AppContext, Context};
 use serde::{Deserialize, Serialize};
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{io, path::Path, sync::Arc, time::Duration};
 
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 enum Subject {
@@ -18,6 +18,8 @@ enum Subject {
     Closed(String, u64, Option<String>),
     SentBack(String, String, Option<String>),
     Advisory(String, String, String, Option<String>),
+    // The pull, its head, and whether it was a watched pull (routed by the pull route).
+    Approval(String, String, bool),
 }
 
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
@@ -35,6 +37,7 @@ impl Subject {
             Self::Closed(_, _, id) | Self::SentBack(_, _, id) | Self::Advisory(_, _, _, id) => {
                 id.as_deref()
             }
+            Self::Approval(..) => None,
         }
     }
 
@@ -83,6 +86,7 @@ impl Subject {
                 head: head.clone(),
                 check: check.clone(),
             }),
+            Self::Approval(pull, _, _) => Some(Wake::Approved(pull.clone())),
         }
     }
 }
@@ -107,7 +111,9 @@ fn subjects(notice: &Wake, ticket: Option<&str>) -> Vec<Subject> {
         ),
         // Ready has its own receipts. A merger replacement is never owed a copy.
         // Unparked is best-effort only.
-        Wake::Ready(_) | Wake::Merged(..) | Wake::Unparked(_) => return Vec::new(),
+        Wake::Ready(_) | Wake::Merged(..) | Wake::Unparked(_) | Wake::Approved(_) => {
+            return Vec::new();
+        }
     }]
 }
 
@@ -133,6 +139,51 @@ pub(super) fn queue_sent_back(
         false
     })
     .unwrap_or(false)
+}
+
+fn is_approval(row: &Record, url: &str, head: &str, watched: bool) -> bool {
+    matches!(&row.subject, Subject::Approval(u, h, w) if u == url && h == head && *w == watched)
+}
+
+/// Keep a failed approval until a paste is confirmed. A confirmed paste drops any kept
+/// copy, and a clean approval never touches local state.
+pub(super) fn record_approval(
+    root: &Path,
+    url: &str,
+    head: &str,
+    watched: bool,
+    result: &Result<(), DeliveryError>,
+) -> io::Result<()> {
+    let outcome = match result {
+        Ok(()) => None,
+        Err(DeliveryError::Refused(_)) => Some(Outcome::Waiting),
+        Err(DeliveryError::Uncertain(_)) => Some(Outcome::Uncertain),
+        Err(DeliveryError::Invalid(reason)) => Some(Outcome::Dropped(reason.clone())),
+    };
+    let saved = store::load(root)?
+        .other
+        .iter()
+        .any(|r| is_approval(r, url, head, watched));
+    match outcome {
+        None if !saved => Ok(()),
+        None => store::update(root, |book| {
+            book.other.retain(|r| !is_approval(r, url, head, watched));
+        }),
+        Some(next) => store::update(root, |book| {
+            if let Some(row) = book
+                .other
+                .iter_mut()
+                .find(|r| is_approval(r, url, head, watched))
+            {
+                row.outcome = next;
+            } else {
+                book.other.push(Record {
+                    subject: Subject::Approval(url.to_owned(), head.to_owned(), watched),
+                    outcome: next,
+                });
+            }
+        }),
+    }
 }
 
 pub(super) fn attempt(
@@ -266,10 +317,15 @@ fn replay_round(
     records
         .into_iter()
         .map(|(record, stale)| {
-            let route = record
-                .subject
-                .ticket()
-                .map_or(&pull, |id| routes.ticket(Some(id)));
+            // An unwatched approval goes to the repo coordinator, like its first paste.
+            let route = if matches!(record.subject, Subject::Approval(_, _, false)) {
+                &routes.repo
+            } else {
+                record
+                    .subject
+                    .ticket()
+                    .map_or(&pull, |id| routes.ticket(Some(id)))
+            };
             record.replay(root, route, stale)
         })
         .collect()
@@ -330,7 +386,8 @@ impl store::Book {
                 Subject::Decision(_)
                 | Subject::Triage(..)
                 | Subject::Removed(_)
-                | Subject::Proposal(_) => false,
+                | Subject::Proposal(_)
+                | Subject::Approval(..) => false,
             };
             let address = row.subject.ticket().map_or_else(
                 || model.pull_coordinator(root),
@@ -443,6 +500,46 @@ impl Receipts {
 mod tests {
     use super::*;
     use crate::wake::{Receipt, Response};
+
+    #[test]
+    fn approval_is_kept_on_failure_and_dropped_on_delivery() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        let (url, head) = ("https://github.com/o/r/pull/7", "abc123");
+        let refused = Err(DeliveryError::Refused("terminal busy".into()));
+        record_approval(root, url, head, true, &refused).unwrap();
+        record_approval(root, url, head, true, &refused).unwrap();
+        assert_eq!(store::load(root).unwrap().other.len(), 1);
+        assert_eq!(
+            store::load(root).unwrap().other[0].outcome,
+            Outcome::Waiting
+        );
+        let uncertain = Err(DeliveryError::Uncertain("timed out".into()));
+        record_approval(root, url, head, true, &uncertain).unwrap();
+        assert_eq!(
+            store::load(root).unwrap().other[0].outcome,
+            Outcome::Uncertain
+        );
+        record_approval(root, url, head, false, &Ok(())).unwrap();
+        assert_eq!(store::load(root).unwrap().other.len(), 1);
+        record_approval(root, url, head, true, &Ok(())).unwrap();
+        assert!(store::load(root).unwrap().other.is_empty());
+    }
+
+    #[test]
+    fn clean_approval_writes_no_local_state() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        record_approval(root, "https://github.com/o/r/pull/7", "abc", true, &Ok(())).unwrap();
+        assert!(
+            !root
+                .join(".git")
+                .join(docket_core::store_paths::ROOT)
+                .exists()
+        );
+    }
 
     #[test]
     fn only_one_reader_can_reserve_a_paste() {
