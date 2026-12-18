@@ -490,8 +490,12 @@ fn list_rows_shots() {
     let stage = std::env::var("DOCKET_LIST_PILL_STAGE").unwrap_or_else(|_| "after".into());
     let dir = std::path::Path::new(&base_dir);
     fs::create_dir_all(dir).unwrap();
-    let dark = Theme::default().resolve(Some(docket_platform::Appearance::Dark));
-    let light = Theme::default().resolve(Some(docket_platform::Appearance::Light));
+    let dark = Theme::default()
+        .resolve(Some(docket_platform::Appearance::Dark))
+        .pinned();
+    let light = Theme::default()
+        .resolve(Some(docket_platform::Appearance::Light))
+        .pinned();
 
     let cases = [
         ("1198-dark-split", 1198., false, dark),
