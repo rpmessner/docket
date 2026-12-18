@@ -449,7 +449,10 @@ impl Facts {
     fn condition_hold<'a>(
         &'a self,
         ticket: &Ticket,
-    ) -> Option<(docket_core::pickup::ConditionKind, &'a docket_core::pickup::Hold)> {
+    ) -> Option<(
+        docket_core::pickup::ConditionKind,
+        &'a docket_core::pickup::Hold,
+    )> {
         let hold = self.holds.get(&ticket.id)?;
         Some((hold.condition()?, hold))
     }
@@ -654,6 +657,34 @@ pub(super) fn queue_filter<'a>(
     })
 }
 
+fn write_ticket_status(
+    out: &mut impl Write,
+    repo: &Repository,
+    facts: &Facts,
+    ticket: &Ticket,
+    live: Option<&std::collections::BTreeSet<String>>,
+) -> io::Result<()> {
+    summary(out, ticket, "")?;
+    if let Some(hold) = facts.owner_wait(repo, ticket, live) {
+        writeln!(out, "  waiting on you: {}", hold.instruction())?;
+    } else if let Some((kind, hold)) = facts.condition_hold(ticket) {
+        let suffix = if hold.clearable == Some(true) {
+            ", clearable"
+        } else {
+            ""
+        };
+        writeln!(
+            out,
+            "  held by coordinator ({}{suffix}): {}",
+            kind.as_str(),
+            hold.instruction()
+        )?;
+    } else if docket_core::graph::stale_claim(ticket, live) {
+        writeln!(out, "  claimed, nothing running")?;
+    }
+    Ok(())
+}
+
 pub(crate) fn tickets(
     repo: &Repository,
     status: Option<&str>,
@@ -737,28 +768,7 @@ pub(crate) fn tickets(
         return nothing(&mut out, repo, status, kind, list, live);
     }
     for ticket in tickets {
-        summary(&mut out, ticket, "")?;
-        if let Some(hold) = facts.owner_wait(repo, ticket, live) {
-            writeln!(out, "  waiting on you: {}", hold.instruction())?;
-        } else if let Some((kind, hold)) = facts.condition_hold(ticket) {
-            if hold.clearable == Some(true) {
-                writeln!(
-                    out,
-                    "  held by coordinator ({}, clearable): {}",
-                    kind.as_str(),
-                    hold.instruction()
-                )?;
-            } else {
-                writeln!(
-                    out,
-                    "  held by coordinator ({}): {}",
-                    kind.as_str(),
-                    hold.instruction()
-                )?;
-            }
-        } else if docket_core::graph::stale_claim(ticket, live) {
-            writeln!(out, "  claimed, nothing running")?;
-        }
+        write_ticket_status(&mut out, repo, &facts, ticket, live)?;
     }
     for line in omitted {
         writeln!(out, "{line}")?;

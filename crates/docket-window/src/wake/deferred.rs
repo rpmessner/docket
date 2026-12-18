@@ -69,7 +69,9 @@ impl Subject {
             }
             Self::Closed(repo, number, _) => Some(Wake::Closed(repo.clone(), *number)),
             Self::SentBack(pull, head, _) => {
-                let record = docket_core::pull::sent_back::read(pull, head).ok()??;
+                let Ok(Some(record)) = docket_core::pull::sent_back::read(pull, head) else {
+                    return None;
+                };
                 (!matches!(
                     record.delivery,
                     docket_core::pull::sent_back::Delivery::Sent(_)
@@ -92,9 +94,11 @@ fn subjects(notice: &Wake, ticket: Option<&str>) -> Vec<Subject> {
         Wake::RemovedGo(id) => Subject::Removed(id.clone()),
         Wake::Proposal(problem) => Subject::Proposal(problem.id.clone()),
         Wake::Closed(repo, n) => Subject::Closed(repo.clone(), *n, ticket.map(str::to_owned)),
-        Wake::SentBack(record) => {
-            Subject::SentBack(record.pull.clone(), record.head.clone(), ticket.map(str::to_owned))
-        }
+        Wake::SentBack(record) => Subject::SentBack(
+            record.pull.clone(),
+            record.head.clone(),
+            ticket.map(str::to_owned),
+        ),
         Wake::Advisory { pull, head, check } => Subject::Advisory(
             pull.clone(),
             head.clone(),
@@ -115,9 +119,11 @@ pub(super) fn queue_sent_back(
 ) -> bool {
     let subject = Subject::SentBack(pull, head, ticket);
     store::update(root, |book| {
-        if !book.other.iter().any(|r| {
-            r.subject == subject && !matches!(r.outcome, Outcome::Dropped(_))
-        }) {
+        if !book
+            .other
+            .iter()
+            .any(|r| r.subject == subject && !matches!(r.outcome, Outcome::Dropped(_)))
+        {
             book.other.push(Record {
                 subject,
                 outcome: Outcome::Waiting,

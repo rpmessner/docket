@@ -295,7 +295,9 @@ impl Snapshot {
         };
         let approved: BTreeSet<String> = repo
             .approved_work()
-            .filter(|t| t.status() != crate::Status::Closed && t.ticket_type != crate::TicketType::Epic)
+            .filter(|t| {
+                t.status() != crate::Status::Closed && t.ticket_type != crate::TicketType::Epic
+            })
             .map(|t| t.id.clone())
             .collect();
         if approved.is_empty() {
@@ -322,7 +324,20 @@ impl Snapshot {
         }
         let main = loop_root(&repo.root);
         for id in approved {
-            if live.contains_key(&id) {
+            if live.contains_key(&id) || Instant::now() >= deadline {
+                continue;
+            }
+            let Some(ticket) = repo.get(&id) else {
+                continue;
+            };
+            let unblocked = ticket
+                .blocked_by
+                .iter()
+                .all(|blocker| repo.blocker_closed(ticket, blocker));
+            let has_loop = main
+                .as_deref()
+                .is_some_and(|root| root.join("builds").join(&id).join("loop.md").is_file());
+            if ticket.status() != crate::Status::InProgress && !unblocked && !has_loop {
                 continue;
             }
             if let Some((addr, app)) = latest_finished_build(&hc, main.as_deref(), &id, deadline)
@@ -499,7 +514,8 @@ fn read_screen(hc: &Client, address: &str, deadline: Instant) -> io::Result<Stri
     if address.is_empty() || address.starts_with('-') || !local_address(address) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let screen: Screen = snapshot_query(hc, &["read", "--lines", "0", "--json", address], deadline)?;
+    let screen: Screen =
+        snapshot_query(hc, &["read", "--lines", "0", "--json", address], deadline)?;
     Ok(screen.text)
 }
 

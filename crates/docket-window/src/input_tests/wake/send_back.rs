@@ -348,7 +348,11 @@ fn leaves_in_review_and_retires_pull_hold() {
         .expect("pull hold");
     s.shell.update(&mut s.app, |shell, _| {
         if let Some(model) = &mut shell.model {
-            model.holds.entry(root.clone()).or_default().insert("test-1.1".into(), hold);
+            model
+                .holds
+                .entry(root.clone())
+                .or_default()
+                .insert("test-1.1".into(), hold);
         }
     });
     assert!(root.join(".git/docket/hold/test-1.1").exists());
@@ -366,7 +370,7 @@ fn leaves_in_review_and_retires_pull_hold() {
     assert!(messages().contains("alpha #7 sent back: checks failed: Tests at abcdef1."));
     assert!(!root.join(".git/docket/hold/test-1.1").exists());
     let after = s.shell.read_with(&s.app, |shell, _| {
-        let held = shell
+        let has_hold = shell
             .model
             .as_ref()
             .and_then(|m| m.holds.get(&root))
@@ -374,7 +378,7 @@ fn leaves_in_review_and_retires_pull_hold() {
         (
             shell.pulls.branch_pull(&root, "test-1.1"),
             shell.pulls.ticket_reviews(&root).get("test-1.1").copied(),
-            held,
+            has_hold,
         )
     });
     assert_eq!(after, (None, None, false));

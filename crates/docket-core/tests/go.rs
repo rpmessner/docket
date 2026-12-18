@@ -1098,7 +1098,7 @@ mod tests {
 
     #[test]
     fn condition_holds_validate_recheck_do_not_persist_derived_fields_and_do_not_expire_like_rescope()
-    {
+     {
         use docket_core::{
             Role::Owner,
             pickup::{ConditionKind, HoldOwner, Recheck},
@@ -1131,7 +1131,14 @@ mod tests {
         ] {
             assert!(
                 load()
-                    .hold_with_recheck("test-1", "Harness choice", "condition:harness", "t1", bad, &[])
+                    .hold_with_recheck(
+                        "test-1",
+                        "Harness choice",
+                        "condition:harness",
+                        "t1",
+                        bad,
+                        &[]
+                    )
                     .is_err()
             );
         }
@@ -1173,7 +1180,10 @@ mod tests {
         let (states_before, stale_before) = board_account_at(&repo, &evidence, before);
         assert!(matches!(
             states_before.get("test-1"),
-            Some(Accounted::Held { clearable: None, .. })
+            Some(Accounted::Held {
+                clearable: None,
+                ..
+            })
         ));
         assert!(stale_before.is_empty());
 
@@ -1190,8 +1200,11 @@ mod tests {
         assert_eq!(stale_after[0].clearable, Some(true));
 
         // Hand-tampered disk file containing derived fields is rejected.
-        let tampered = stored.replace("}", r#","clearable":true}"#);
-        fs::write(&stored_path, tampered).expect("tamper");
+        let tampered = stored.replace('}', r#","clearable":true}"#);
+        fs::File::create(&stored_path)
+            .expect("tamper")
+            .write_all(tampered.as_bytes())
+            .expect("write");
         assert!(Repository::load(root).is_err());
     }
 }

@@ -122,7 +122,9 @@ fn sent_back_line(record: &crate::pull::sent_back::Record) -> Result<String, &'s
     let sha = record
         .head
         .get(..7)
-        .filter(|s| crate::pull::valid_head(&record.head) && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        .filter(|s| {
+            crate::pull::valid_head(&record.head) && s.bytes().all(|c| c.is_ascii_hexdigit())
+        })
         .ok_or("Invalid commit")?;
     let mut reasons = Vec::new();
     if let Some(base) = &record.conflicts_with {
@@ -549,7 +551,6 @@ mod tests {
             Wake::Ready(vec!["test-1".into(); 600]).send(String::new()),
             Err("wake exceeds 4096 bytes".into())
         );
-<<<<<<< HEAD
         let invalid_send_back = crate::pull::sent_back::Record {
             pull: "https://github.com/demo/alpha/pull/7".into(),
             head: "a".repeat(40),
@@ -563,13 +564,10 @@ mod tests {
             Wake::SentBack(Box::new(invalid_send_back)).send(String::new()),
             Err("Invalid send-back record".into())
         );
-||||||| 9087e037
-=======
         assert_eq!(
             Wake::Unparked("a".repeat(4100)).send(String::new()),
             Err("wake exceeds 4096 bytes".into())
         );
->>>>>>> 783567ea
     }
 
     #[test]

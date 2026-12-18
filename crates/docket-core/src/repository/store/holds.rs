@@ -183,6 +183,27 @@ impl Repository {
         self.hold_with_recheck(id, reason, waits_on, by, None, roots)
     }
 
+    fn validate_recheck(
+        &self,
+        target: HoldKind,
+        recheck: Option<&Recheck>,
+    ) -> Result<(), RepositoryError> {
+        if target.requires_recheck() {
+            if !recheck.is_some_and(Recheck::valid) {
+                return Err(invalid(
+                    &self.root,
+                    "condition hold requires --recheck or --reset-at (UTC timestamp ending in Z)",
+                ));
+            }
+        } else if recheck.is_some() {
+            return Err(invalid(
+                &self.root,
+                "--recheck and --reset-at require --waits-on condition:<auth|quota|harness>",
+            ));
+        }
+        Ok(())
+    }
+
     /// # Errors
     /// Requires ready approval, an identified session, an open wait target, and valid recheck rules.
     pub fn hold_with_recheck(
@@ -196,19 +217,7 @@ impl Repository {
     ) -> Result<Hold, RepositoryError> {
         let target = HoldKind::parse(waits_on)
             .ok_or_else(|| invalid(&self.root, "expected a valid wait target"))?;
-        if target.requires_recheck() {
-            if !recheck.as_ref().is_some_and(Recheck::valid) {
-                return Err(invalid(
-                    &self.root,
-                    "condition hold requires --recheck or --reset-at (UTC timestamp ending in Z)",
-                ));
-            }
-        } else if recheck.is_some() {
-            return Err(invalid(
-                &self.root,
-                "--recheck and --reset-at require --waits-on condition:<auth|quota|harness>",
-            ));
-        }
+        self.validate_recheck(target, recheck.as_ref())?;
         if target == HoldKind::Ticket
             && !matches!(self.target(waits_on,roots),Some((_, status)) if status != Status::Closed)
         {

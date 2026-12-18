@@ -163,8 +163,7 @@ impl Recheck {
     pub fn reset_passed(&self, now: jiff::Timestamp) -> bool {
         self.reset_at
             .as_deref()
-            .and_then(|s| s.parse::<jiff::Timestamp>().ok())
-            .is_some_and(|at| at <= now)
+            .is_some_and(|s| s.parse::<jiff::Timestamp>().is_ok_and(|at| at <= now))
     }
 }
 

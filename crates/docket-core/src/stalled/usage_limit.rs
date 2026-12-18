@@ -28,49 +28,39 @@ struct Patterns {
     iso_utc: Regex,
 }
 
-fn patterns() -> &'static Patterns {
-    static PATTERNS: OnceLock<Patterns> = OnceLock::new();
-    PATTERNS.get_or_init(|| {
-        let compile = |pattern| match Regex::new(pattern) {
-            Ok(re) => re,
-            Err(_) => unreachable_regex(),
-        };
-        Patterns {
-            ansi: compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"),
-            limit: compile(
-                r"(?i)(?:http(?:/\d[.\d]*)?\s+)?429\b|(?:rate[ _-]?limit(?:ed|_error)?|too many requests)\b|(?:you(?:'ve| have)?\s+(?:hit|reached|exceeded)\s+(?:your\s+|the\s+|a\s+)?)?(?:extra[ -])?usage[ _-]limit\b|extra[ -]usage\s+(?:is\s+)?(?:disabled|exhausted|not enabled)\b|(?:individual\s+)?quota\s+(?:reached|exceeded)\b|monthly allowance\b",
-            ),
-            agy_quota: compile(r"(?i)\bindividual quota reached\b"),
-            agy_option: compile(
-                r"(?i)^(?:[>❯›▸●•*-]\s*|\d+[.)]\s*)?(?:upgrade|buy top-?up credits|top-?up credits|switch model|not now)(?:\b.*)?$",
-            ),
-            pi_hint: compile(r"(?i)^if this looks like a pi bug, use /bug\b.*$"),
-            pi_footer: compile(
-                r"^(?:Current model:\s+\S+|(?:.*\s{2,})?(?:\([^() ]+\)\s+)?\S+\s+•\s+(?:off|minimal|low|medium|high|xhigh|max)|.*Bifrost\s+·\s+(?:on|off|pinned|auto).*)$",
-            ),
-            agy_footer: compile(
-                r"(?i)^(?:Current model:\s+agy:\S+|(?:.*\s{2,})?(?:auto|plan|accept-edits|manual)\s+·\s+.+?\s+·\s+(?:none|low|medium|high|xhigh|max))$",
-            ),
-            empty_prompt: compile(
-                r"(?i)^[>❯›]\s*(?:(?:auto|plan|accept-edits|manual)\s+mode(?:\s*:.*)?|(?:ask|type|send|enter)\b.*)?$",
-            ),
-            quoted_context: compile(r"(?i)\b(?:example|quote|sample|fixture)\b|```"),
-            provider_error: compile(r"(?i)^(?:provider\s+)?error:\s*(.+)$"),
-            resets_word: compile(r"(?i)\bresets?\b"),
-            iso_utc: compile(r"\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\b"),
-        }
+fn build_patterns() -> Result<Patterns, regex::Error> {
+    Ok(Patterns {
+        ansi: Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")?,
+        limit: Regex::new(
+            r"(?i)(?:http(?:/\d[.\d]*)?\s+)?429\b|(?:rate[ _-]?limit(?:ed|_error)?|too many requests)\b|(?:you(?:'ve| have)?\s+(?:hit|reached|exceeded)\s+(?:your\s+|the\s+|a\s+)?)?(?:extra[ -])?usage[ _-]limit\b|extra[ -]usage\s+(?:is\s+)?(?:disabled|exhausted|not enabled)\b|(?:individual\s+)?quota\s+(?:reached|exceeded)\b|monthly allowance\b",
+        )?,
+        agy_quota: Regex::new(r"(?i)\bindividual quota reached\b")?,
+        agy_option: Regex::new(
+            r"(?i)^(?:[>❯›▸●•*-]\s*|\d+[.)]\s*)?(?:upgrade|buy top-?up credits|top-?up credits|switch model|not now)(?:\b.*)?$",
+        )?,
+        pi_hint: Regex::new(r"(?i)^if this looks like a pi bug, use /bug\b.*$")?,
+        pi_footer: Regex::new(
+            r"^(?:Current model:\s+\S+|(?:.*\s{2,})?(?:\([^() ]+\)\s+)?\S+\s+•\s+(?:off|minimal|low|medium|high|xhigh|max)|.*Bifrost\s+·\s+(?:on|off|pinned|auto).*)$",
+        )?,
+        agy_footer: Regex::new(
+            r"(?i)^(?:Current model:\s+agy:\S+|(?:.*\s{2,})?(?:auto|plan|accept-edits|manual)\s+·\s+.+?\s+·\s+(?:none|low|medium|high|xhigh|max))$",
+        )?,
+        empty_prompt: Regex::new(
+            r"(?i)^[>❯›]\s*(?:(?:auto|plan|accept-edits|manual)\s+mode(?:\s*:.*)?|(?:ask|type|send|enter)\b.*)?$",
+        )?,
+        quoted_context: Regex::new(r"(?i)\b(?:example|quote|sample|fixture)\b|```")?,
+        provider_error: Regex::new(r"(?i)^(?:provider\s+)?error:\s*(.+)$")?,
+        resets_word: Regex::new(r"(?i)\bresets?\b")?,
+        iso_utc: Regex::new(r"\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\b")?,
     })
 }
 
-// All regex patterns above are compile-time string literals tested by unit tests.
-fn unreachable_regex() -> Regex {
-    match Regex::new("") {
-        Ok(re) => re,
-        Err(_) => loop {},
-    }
+fn patterns() -> Result<&'static Patterns, &'static regex::Error> {
+    static PATTERNS: OnceLock<Result<Patterns, regex::Error>> = OnceLock::new();
+    PATTERNS.get_or_init(build_patterns).as_ref()
 }
 
-fn normalize_harness(app: Option<&str>, lines: &[String]) -> Option<String> {
+fn normalize_harness(re: &Patterns, app: Option<&str>, lines: &[String]) -> Option<String> {
     if let Some(raw) = app.map(str::trim).filter(|s| !s.is_empty()) {
         let lower = raw.to_ascii_lowercase();
         let mapped = match lower.as_str() {
@@ -81,7 +71,6 @@ fn normalize_harness(app: Option<&str>, lines: &[String]) -> Option<String> {
         };
         return Some(mapped.into());
     }
-    let re = patterns();
     if lines
         .iter()
         .any(|line| re.agy_footer.is_match(line) || re.agy_quota.is_match(line))
@@ -97,8 +86,7 @@ fn normalize_harness(app: Option<&str>, lines: &[String]) -> Option<String> {
     None
 }
 
-fn body_lines(lines: &[String]) -> Vec<&str> {
-    let re = patterns();
+fn body_lines<'a>(re: &Patterns, lines: &'a [String]) -> Vec<&'a str> {
     let rules: Vec<usize> = lines
         .iter()
         .enumerate()
@@ -111,9 +99,7 @@ fn body_lines(lines: &[String]) -> Vec<&str> {
             .iter()
             .map(String::as_str)
             .collect();
-        let editor = lines
-            .get(prev.saturating_add(1)..*last)
-            .unwrap_or_default();
+        let editor = lines.get(prev.saturating_add(1)..*last).unwrap_or_default();
         if editor.iter().any(|line| {
             re.agy_quota.is_match(line)
                 || re.agy_option.is_match(line)
@@ -140,11 +126,12 @@ fn body_lines(lines: &[String]) -> Vec<&str> {
     body
 }
 
-fn extract_reset_at(text: &str) -> Option<String> {
-    let captures = patterns().iso_utc.captures(text)?;
+fn extract_reset_at(re: &Patterns, text: &str) -> Option<String> {
+    let captures = re.iso_utc.captures(text)?;
     let raw = captures.get(1)?.as_str();
-    raw.parse::<jiff::Timestamp>().ok()?;
-    Some(raw.to_owned())
+    raw.parse::<jiff::Timestamp>()
+        .is_ok()
+        .then(|| raw.to_owned())
 }
 
 fn truncate_detail(text: &str) -> String {
@@ -160,7 +147,9 @@ fn truncate_detail(text: &str) -> String {
 /// known usage-limit messages from agy, pi, or codex.
 #[must_use]
 pub fn detect(screen: &str, app: Option<&str>) -> Option<UsageLimit> {
-    let re = patterns();
+    let Ok(re) = patterns() else {
+        return None;
+    };
     let cleaned = re.ansi.replace_all(screen, "");
     let lines: Vec<String> = cleaned
         .lines()
@@ -171,7 +160,7 @@ pub fn detect(screen: &str, app: Option<&str>) -> Option<UsageLimit> {
     if lines.is_empty() {
         return None;
     }
-    let body = body_lines(&lines);
+    let body = body_lines(re, &lines);
     let last = *body.last()?;
     let prev = body
         .len()
@@ -191,9 +180,9 @@ pub fn detect(screen: &str, app: Option<&str>) -> Option<UsageLimit> {
             return None;
         }
         let detail = truncate_detail(&format!("{above} {last}"));
-        let reset_at = extract_reset_at(&detail);
+        let reset_at = extract_reset_at(re, &detail);
         return Some(UsageLimit {
-            harness: normalize_harness(app, &lines),
+            harness: normalize_harness(re, app, &lines),
             detail,
             reset_at,
         });
@@ -213,9 +202,9 @@ pub fn detect(screen: &str, app: Option<&str>) -> Option<UsageLimit> {
         return None;
     }
     let detail = truncate_detail(last);
-    let reset_at = extract_reset_at(&detail);
+    let reset_at = extract_reset_at(re, &detail);
     Some(UsageLimit {
-        harness: normalize_harness(app, &lines),
+        harness: normalize_harness(re, app, &lines),
         detail,
         reset_at,
     })

@@ -63,10 +63,10 @@ fn pull_index(root: &Path) -> Option<PullIndex> {
             return None;
         }
         let sent_back = !p.head_ref_oid.is_empty()
-            && docket_core::pull::sent_back::read(&p.url, &p.head_ref_oid)
-                .ok()
-                .flatten()
-                .is_some();
+            && matches!(
+                docket_core::pull::sent_back::read(&p.url, &p.head_ref_oid),
+                Ok(Some(_))
+            );
         if !sent_back {
             for text in [&p.head_ref_name, &p.title, &p.body] {
                 for id in mentions(text) {

@@ -107,6 +107,14 @@ struct Sources {
     added: std::collections::BTreeSet<String>,
 }
 
+struct PullNoticeOutcome {
+    receipt: Receipt,
+    fix: Option<(docket_core::pull::sent_back::Record, bool)>,
+    key: Option<(String, String)>,
+    copy_failure: Option<String>,
+    deferred_fix: bool,
+}
+
 #[derive(Clone)]
 enum Receipt {
     Saving,
@@ -235,10 +243,7 @@ impl Feed {
         self.listings
             .get(root)
             .and_then(|c| c.rows.as_ref())
-            .is_some_and(|rows| {
-                rows.iter()
-                    .any(|p| p.url == url && p.head_ref_oid == head)
-            })
+            .is_some_and(|rows| rows.iter().any(|p| p.url == url && p.head_ref_oid == head))
     }
     pub(super) fn settled(&self, root: &Path) -> bool {
         self.listings.get(root).is_some_and(|cache| {
@@ -846,6 +851,74 @@ impl Shell {
         self.tell_pull(root, url, Notice::Approval(watched, key), cx);
     }
 
+    fn deliver_pull_notice(
+        config: &Config,
+        defer_root: &Path,
+        pull: &str,
+        ticket: Option<String>,
+        target: Option<Contact>,
+        notice: Notice,
+    ) -> PullNoticeOutcome {
+        let mut copy_failure = None;
+        let mut defer_subject = None;
+        let watched = notice.watched();
+        let receipt = match target {
+            None => {
+                if !watched && let Notice::Fix { record, .. } = &notice {
+                    let snapshot = docket_core::herdr::snapshot();
+                    let route = config.notices(defer_root, &snapshot).repo;
+                    if route != Route::Parked {
+                        defer_subject = Some((record.pull.clone(), record.head.clone(), ticket));
+                    }
+                }
+                Receipt::Local
+            }
+            Some(Contact {
+                route,
+                name,
+                copy,
+                subject,
+            }) => match notice.send_result(&route, pull) {
+                Ok(()) => {
+                    if let Some(owner) = copy {
+                        copy_failure = delivery::approval_copy(&owner, pull).err();
+                    }
+                    Receipt::Sent(name)
+                }
+                Err(err) => {
+                    if !watched
+                        && matches!(err, delivery::DeliveryError::Refused(_))
+                        && let Notice::Fix { record, .. } = &notice
+                    {
+                        defer_subject = Some((
+                            record.pull.clone(),
+                            record.head.clone(),
+                            subject.ticket.or(ticket),
+                        ));
+                    }
+                    Receipt::Failed(name)
+                }
+            },
+        };
+        let key = match &notice {
+            Notice::Approval(_, key) => Some(key.clone()),
+            Notice::Fix { .. } => None,
+        };
+        let fix = notice.finish(&receipt);
+        let deferred_fix = if let Some((pull, head, ticket)) = defer_subject {
+            crate::wake::queue_sent_back(defer_root, pull, head, ticket)
+        } else {
+            false
+        };
+        PullNoticeOutcome {
+            receipt,
+            fix,
+            key,
+            copy_failure,
+            deferred_fix,
+        }
+    }
+
     fn tell_pull(&mut self, root: &Path, url: String, notice: Notice, cx: &Context<Self>) {
         let ticket = self.listed_ticket(root, &url);
         let config = self.model.as_ref().map_or_default(|m| m.routing.clone());
@@ -853,10 +926,11 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let checkout = root.clone();
             let resolve_config = config.clone();
+            let resolve_ticket = ticket.clone();
             let (target, notice) = cx
                 .background_spawn(async move {
                     (
-                        Contact::resolve(&resolve_config, &checkout, ticket, &notice),
+                        Contact::resolve(&resolve_config, &checkout, resolve_ticket, &notice),
                         notice,
                     )
                 })
@@ -883,60 +957,15 @@ impl Shell {
             }
             let pull = url.clone();
             let defer_root = root.clone();
-            let (receipt, fix, key, copy_failure, deferred_fix) = cx
+            let PullNoticeOutcome {
+                receipt,
+                fix,
+                key,
+                copy_failure,
+                deferred_fix,
+            } = cx
                 .background_spawn(async move {
-                    let mut copy_failure = None;
-                    let mut defer_subject = None;
-                    let watched = notice.watched();
-                    let receipt = match target {
-                        None => {
-                            if !watched && let Notice::Fix { record, .. } = &notice {
-                                let snapshot = docket_core::herdr::snapshot();
-                                let route = config.notices(&defer_root, &snapshot).repo;
-                                if route != Route::Parked {
-                                    defer_subject = Some((record.pull.clone(), record.head.clone(), None));
-                                }
-                            }
-                            Receipt::Local
-                        }
-                        Some(Contact {
-                            route,
-                            name,
-                            copy,
-                            subject,
-                        }) => match notice.send_result(&route, &pull) {
-                            Ok(()) => {
-                                if let Some(owner) = copy {
-                                    copy_failure = delivery::approval_copy(&owner, &pull).err();
-                                }
-                                Receipt::Sent(name)
-                            }
-                            Err(err) => {
-                                if !watched
-                                    && matches!(err, delivery::DeliveryError::Refused(_))
-                                    && let Notice::Fix { record, .. } = &notice
-                                {
-                                    defer_subject = Some((
-                                        record.pull.clone(),
-                                        record.head.clone(),
-                                        subject.ticket,
-                                    ));
-                                }
-                                Receipt::Failed(name)
-                            }
-                        },
-                    };
-                    let key = match &notice {
-                        Notice::Approval(_, key) => Some(key.clone()),
-                        Notice::Fix { .. } => None,
-                    };
-                    let fix = notice.finish(&receipt);
-                    let deferred_fix = if let Some((pull, head, ticket)) = defer_subject {
-                        crate::wake::queue_sent_back(&defer_root, pull, head, ticket)
-                    } else {
-                        false
-                    };
-                    (receipt, fix, key, copy_failure, deferred_fix)
+                    Self::deliver_pull_notice(&config, &defer_root, &pull, ticket, target, notice)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {

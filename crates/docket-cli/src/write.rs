@@ -174,46 +174,51 @@ fn list_holds(
         .collect();
     output::json(&rows).map_err(CliError::Stdout)
 }
+fn hold_or_release(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
+    let options = &args.options;
+    let repo = Repository::load(root)?;
+    if args.cmd.path == "hold" && options.contains_key("--list") {
+        if !args.words.is_empty() || options.len() != 1 {
+            return Err(usage("use hold --list without a ticket or reason").into());
+        }
+        let holds = repo.active_holds(&docket_core::coordinator::Config::read()?.repos)?;
+        return list_holds(&repo, &holds);
+    }
+    let [id] = args.words.as_slice() else {
+        return Err(usage("give one ticket id").into());
+    };
+    if args.cmd.path == "release" {
+        repo.release(id)?;
+        return output::json(id).map_err(CliError::Stdout);
+    }
+    let reason = options
+        .get("--reason")
+        .ok_or_else(|| usage("hold requires --reason"))?;
+    let by = std::env::var("HC_TERMINAL_ID")
+        .map_err(|_missing| usage("run hold in a Herdr terminal"))?;
+    let target = options.get("--waits-on").copied().unwrap_or("rescope");
+    if target == "owner" {
+        crate::pull::wording::check_instruction(reason, None)?;
+    }
+    let command = options.get("--recheck").map(|s| (*s).to_owned());
+    let reset_at = options.get("--reset-at").map(|s| (*s).to_owned());
+    let recheck = (command.is_some() || reset_at.is_some())
+        .then_some(docket_core::pickup::Recheck { command, reset_at });
+    let hold = repo.hold_with_recheck(
+        id,
+        reason,
+        target,
+        &by,
+        recheck,
+        &docket_core::coordinator::Config::read()?.repos,
+    )?;
+    output::json(&hold).map_err(CliError::Stdout)
+}
+
 fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     let options = args.options;
     if matches!(args.cmd.path, "hold" | "release") {
-        let repo = Repository::load(root)?;
-        if args.cmd.path == "hold" && options.contains_key("--list") {
-            if !args.words.is_empty() || options.len() != 1 {
-                return Err(usage("use hold --list without a ticket or reason").into());
-            }
-            let holds = repo.active_holds(&docket_core::coordinator::Config::read()?.repos)?;
-            return list_holds(&repo, &holds);
-        }
-        let [id] = args.words.as_slice() else {
-            return Err(usage("give one ticket id").into());
-        };
-        if args.cmd.path == "release" {
-            repo.release(id)?;
-            return output::json(id).map_err(CliError::Stdout);
-        }
-        let reason = options
-            .get("--reason")
-            .ok_or_else(|| usage("hold requires --reason"))?;
-        let by = std::env::var("HC_TERMINAL_ID")
-            .map_err(|_missing| usage("run hold in a Herdr terminal"))?;
-        let target = options.get("--waits-on").copied().unwrap_or("rescope");
-        if target == "owner" {
-            crate::pull::wording::check_instruction(reason, None)?;
-        }
-        let command = options.get("--recheck").map(|s| (*s).to_owned());
-        let reset_at = options.get("--reset-at").map(|s| (*s).to_owned());
-        let recheck = (command.is_some() || reset_at.is_some())
-            .then_some(docket_core::pickup::Recheck { command, reset_at });
-        let hold = repo.hold_with_recheck(
-            id,
-            reason,
-            target,
-            &by,
-            recheck,
-            &docket_core::coordinator::Config::read()?.repos,
-        )?;
-        return output::json(&hold).map_err(CliError::Stdout);
+        return hold_or_release(root, &Args { options, ..args });
     }
     if args.cmd.path == "go" {
         let role = options
