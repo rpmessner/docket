@@ -2,7 +2,7 @@
 id: docket-xg4.12
 title: "Ticket reader: empty sections and child status"
 type: bug
-status: in_progress
+status: closed
 priority: 3
 parent: docket-xg4
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 366."
 ---
 
 ## For you

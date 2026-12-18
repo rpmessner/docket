@@ -141,7 +141,7 @@ pub(in crate::input_tests) fn seed(s: &Session, page: &str) -> (Repository, Vec<
     (repo, approved)
 }
 
-fn fixture(s: &mut Session, page: &str) {
+pub(in crate::input_tests) fn fixture(s: &mut Session, page: &str) {
     let (repo, approved) = seed(s, page);
     s.shell.update(&mut s.app, |shell, cx| {
         shell.machines.restart_answers(s.dir.path());

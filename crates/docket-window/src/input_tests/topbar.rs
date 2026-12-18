@@ -721,3 +721,34 @@ fn remote_machine_pins_all_projects_chip_with_divider() {
         assert!(s.visible("Ticket scope All projects"));
     }
 }
+
+/// With the far revision line shown, a chip click switches projects in the frame it is drawn.
+/// Labels are namespaced in the line, so `hit("work_mac")` still reaches the chip.
+#[test]
+fn remote_chip_click_switches_in_one_frame_with_revision_line() {
+    for width in [1198_u16, 658] {
+        let mut s = Session::sized(f32::from(width), 820.);
+        let repo = docket_core::Repository::load(&s.dir.path().join("alpha")).unwrap();
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.selected = Some("work_mac".into());
+            shell.machines.ticket_fixture(&repo, false);
+            // No revision reported: the line shows "Version unknown".
+            shell
+                .machines
+                .revision_fixture("work_mac", None, None, false, false, Duration::ZERO);
+        });
+        s.draw();
+        assert!(s.visible("revision line"), "line at {width}");
+        // The machine chip, not the line's peer name, owns the "work_mac" label.
+        assert!(s.bounds("work_mac").top() < s.bounds("revision line").top());
+        if width == 658 {
+            s.hit("Tickets");
+            s.draw();
+        }
+        s.hit("Project shortcut alpha");
+        s.draw();
+        assert!(!s.state().all_projects, "one-frame switch at {width}");
+        assert!(s.visible("Ticket scope alpha"), "scope at {width}");
+        assert!(s.visible("revision line"), "line stays at {width}");
+    }
+}
