@@ -200,6 +200,10 @@ pub(super) fn execute(config: &Config, r: &Request) -> Outcome {
     let Ok(attempt) = Attempt::publish(root, &record, p.details.sent_back.as_ref()) else {
         return Outcome::Pending;
     };
+    if kind == Kind::Repos {
+        let _cleanup =
+            crate::Repository::retire_pull_holds(root, &record.pull, std::time::SystemTime::now());
+    }
     let snapshot = herdr::snapshot();
     let route = if kind == Kind::Watch {
         config.resolve_pull(root, &snapshot)
