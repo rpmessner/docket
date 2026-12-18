@@ -25,7 +25,7 @@ unlinked repos: unchanged
 
 ## Evidence
 
-Captured: 20a275bb2f500a0759ac8e7eacf4417d186e349e 7cf656034fb60e114bbd1f2aa618670d1b9e4caa
+Captured: 06fdb36c5fd588b92ca3099d0283ae0123025466 9d79701c829c4540b2b33dd88ef2ddab69e2e31b
 
 Made-up data: project alpha linked to ./darkroom (silverleaf/darkroom, work branch develop); #9 unrecorded, #14 recorded, #15 recorded and stacked on #14. 658 and 1198, dark and light.
 

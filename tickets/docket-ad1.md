@@ -2,7 +2,7 @@
 id: docket-ad1
 title: "Updater relaunch test launches a scratch Docket.app on macOS"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: docket-iim
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 354; full Mac check pending on work_mac."
 ---
 
 ## For you
