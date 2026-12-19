@@ -2,7 +2,7 @@
 id: docket-ivw
 title: "Other lock files use the bounded wait from docket-g33"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: ["docket-g33"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-18
+close_reason: "Merged as pull request 378."
+stage: "end"
 ---
 
 ## For you
