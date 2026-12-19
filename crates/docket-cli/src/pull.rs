@@ -185,14 +185,16 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
         }
         _ => return Err(Verdict::Unavailable),
     };
-    let detail = match reason {
-        Verdict::WorkBranchUnresolved => store.rules().error().map(str::to_owned),
+    let detail = if reason == Verdict::WorkBranchUnresolved {
+        store.rules().error().map(str::to_owned)
+    } else if reason == Verdict::Unrecorded && !store.is_linked() {
         // Unlinked work branches read records from their own ref; say which one.
-        Verdict::Unrecorded if !store.is_linked() => store
+        store
             .rules()
             .work_branch()
-            .map(|branch| format!("Recorded pulls are read from work branch {branch:?}.")),
-        _ => None,
+            .map(|branch| format!("Recorded pulls are read from work branch {branch:?}."))
+    } else {
+        None
     };
     Ok(Lookup {
         head: live.head_ref_oid,
