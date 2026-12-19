@@ -1,6 +1,7 @@
 //! Pickup is a projection, never a second ticket status.
 pub mod kind;
 pub mod retention;
+pub(crate) mod slot_wait;
 
 use crate::question::{Question, State};
 use serde::{Deserialize, Serialize};
