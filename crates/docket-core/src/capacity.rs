@@ -123,7 +123,12 @@ impl SlotSettings {
     #[must_use]
     pub fn new(limits: &Limits, config: &Config, caps: BTreeMap<PathBuf, u32>) -> Self {
         let mut repos: Vec<PathBuf> = Vec::new();
-        for root in config.repos.iter().cloned().map(docket_platform::expand_home) {
+        for root in config
+            .repos
+            .iter()
+            .cloned()
+            .map(docket_platform::expand_home)
+        {
             if !repos.contains(&root) {
                 repos.push(root);
             }
@@ -159,9 +164,8 @@ impl SlotSettings {
     /// The total minus the guaranteed slots, never below zero.
     #[must_use]
     pub fn shared(&self) -> Option<u32> {
-        self.total.map(|total| {
-            total.saturating_sub(u32::try_from(self.guaranteed()).unwrap_or(u32::MAX))
-        })
+        self.total
+            .map(|total| total.saturating_sub(u32::try_from(self.guaranteed()).unwrap_or(u32::MAX)))
     }
 
     /// Configured projects, the owner's order first; unlisted projects keep `repos` order.
@@ -466,7 +470,10 @@ mod slot_settings_tests {
     use std::{collections::BTreeMap, path::PathBuf};
 
     fn roots(names: &[&str]) -> Vec<PathBuf> {
-        names.iter().map(|name| PathBuf::from(format!("/nope/{name}"))).collect()
+        names
+            .iter()
+            .map(|name| PathBuf::from(format!("/nope/{name}")))
+            .collect()
     }
 
     fn slots(total: Option<u32>, names: &[&str], parked: &[&str]) -> SlotSettings {
@@ -565,7 +572,10 @@ mod slot_settings_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = write(dir.path(), "[builds]\nglobal = 8\n");
         assert!(Limits::set_order(&path, &roots(&["a", "a"])).is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[builds]\nglobal = 8\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[builds]\nglobal = 8\n"
+        );
     }
 
     #[test]

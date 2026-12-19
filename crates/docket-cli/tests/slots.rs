@@ -15,7 +15,11 @@ fn docket(root: &Path, args: &[&str]) -> std::process::Output {
 
 fn json(root: &Path) -> Value {
     let out = docket(root, &["capacity", "--json"]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
@@ -30,7 +34,11 @@ fn checkout(root: &Path, settings: &str, repos: &[&str]) {
             .unwrap()
             .success()
     );
-    assert!(docket(root, &["init", "--prefix", "apple"]).status.success());
+    assert!(
+        docket(root, &["init", "--prefix", "apple"])
+            .status
+            .success()
+    );
     let listed: Vec<String> = repos.iter().map(|repo| format!("{repo:?}")).collect();
     fs::create_dir_all(root.join("docket")).unwrap();
     fs::write(
@@ -51,7 +59,11 @@ fn text_and_json_show_total_guaranteed_and_shared() {
     let dir = tempfile::tempdir().unwrap();
     let root = root_path(&dir);
     let me = root.display().to_string();
-    checkout(&root, "[builds]\nglobal = 8\n", &[&me, SIBLINGS[0], SIBLINGS[1]]);
+    checkout(
+        &root,
+        "[builds]\nglobal = 8\n",
+        &[&me, SIBLINGS[0], SIBLINGS[1]],
+    );
     let value = json(&root);
     assert_eq!(value["total"], 8);
     assert_eq!(value["guaranteed"], 3);
@@ -66,7 +78,10 @@ fn parking_a_project_moves_its_guaranteed_slot_into_shared() {
     let settings = format!("parked = [{:?}]\n[builds]\nglobal = 8\n", SIBLINGS[1]);
     checkout(&root, &settings, &[&me, SIBLINGS[0], SIBLINGS[1]]);
     let value = json(&root);
-    assert_eq!((value["guaranteed"].as_u64(), value["shared"].as_u64()), (Some(2), Some(6)));
+    assert_eq!(
+        (value["guaranteed"].as_u64(), value["shared"].as_u64()),
+        (Some(2), Some(6))
+    );
 }
 
 #[test]
@@ -77,7 +92,10 @@ fn more_unparked_projects_than_total_say_they_share_the_total() {
     let repos = [&me, "/nope/b", "/nope/c", "/nope/d"];
     checkout(&root, "[builds]\nglobal = 3\n", &repos);
     let value = json(&root);
-    assert_eq!((value["guaranteed"].as_u64(), value["shared"].as_u64()), (Some(4), Some(0)));
+    assert_eq!(
+        (value["guaranteed"].as_u64(), value["shared"].as_u64()),
+        (Some(4), Some(0))
+    );
 }
 
 #[test]
@@ -87,7 +105,10 @@ fn unset_total_keeps_the_no_limit_path() {
     let me = root.display().to_string();
     checkout(&root, "", &[&me, SIBLINGS[0]]);
     let value = json(&root);
-    assert!(value["total"].is_null() && value["shared"].is_null(), "{value}");
+    assert!(
+        value["total"].is_null() && value["shared"].is_null(),
+        "{value}"
+    );
     assert_eq!(value["guaranteed"], 2);
 }
 
@@ -115,7 +136,10 @@ fn order_is_owner_only_and_limited_to_configured_projects() {
     assert!(!repeated.status.success());
     assert_eq!(
         fs::read_to_string(root.join("docket/config.toml")).unwrap(),
-        format!("repos = [{me:?}, {:?}]\n[builds]\nglobal = 8\n", SIBLINGS[0])
+        format!(
+            "repos = [{me:?}, {:?}]\n[builds]\nglobal = 8\n",
+            SIBLINGS[0]
+        )
     );
 }
 
@@ -129,8 +153,15 @@ fn owner_order_write_keeps_unrelated_settings_and_comments() {
         "# keep me\nnotifications = false\n[builds]\nglobal = 8 # the total\n",
         &[&me, SIBLINGS[0]],
     );
-    let out = docket(&root, &["capacity", "order", SIBLINGS[0], "--owner", "--json"]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = docket(
+        &root,
+        &["capacity", "order", SIBLINGS[0], "--owner", "--json"],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap()["order"],
         serde_json::json!([SIBLINGS[0]])

@@ -191,9 +191,10 @@ pub(super) fn set(args: &Args<'_>) -> Result<(), CliError> {
         Limits::set_global(&docket_platform::window_config()?, value)?;
         None
     };
-    let label = prefix
-        .as_deref()
-        .map_or_else(|| "Total builds".to_owned(), |p| format!("Build limit ({p})"));
+    let label = prefix.as_deref().map_or_else(
+        || "Total builds".to_owned(),
+        |p| format!("Build limit ({p})"),
+    );
     if args.json {
         #[derive(Serialize)]
         struct Updated {
@@ -234,7 +235,9 @@ pub(super) fn order(args: &Args<'_>) -> Result<(), CliError> {
                 .iter()
                 .find(|root| docket_platform::expand_home((*root).clone()) == wanted)
             else {
-                return Err(usage(&format!("{word} is not a project in your docket config")).into());
+                return Err(
+                    usage(&format!("{word} is not a project in your docket config")).into(),
+                );
             };
             order.push(root.clone());
         }
@@ -252,7 +255,11 @@ pub(super) fn order(args: &Args<'_>) -> Result<(), CliError> {
     } else if limits.order.is_empty() {
         writeln!(io::stdout().lock(), "Project order cleared.")
     } else {
-        let names: Vec<_> = limits.order.iter().map(|p| p.display().to_string()).collect();
+        let names: Vec<_> = limits
+            .order
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
         writeln!(io::stdout().lock(), "Project order: {}", names.join(", "))
     }
     .map_err(CliError::Stdout)

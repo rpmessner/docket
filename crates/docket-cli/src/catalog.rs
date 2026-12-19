@@ -587,10 +587,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             ("--clear", "", "Remove this limit."),
             ("--owner", "", "Required. Only the owner may change limits.")
         ],
-        [
-            "capacity set 8 --owner",
-            "capacity set --clear --owner"
-        ],
+        ["capacity set 8 --owner", "capacity set --clear --owner"],
         "The updated total, or the repo limit with its prefix."
     ),
     command!(
@@ -600,8 +597,16 @@ pub(crate) static COMMANDS: &[Command] = &[
         "<project-root>... | --clear --owner",
         "Lists projects from the owner's docket config, top first. Projects not listed rank last in config order. Repeating a project or naming one that is not configured is refused. Agents must never change the order.",
         &[
-            ("--clear", "", "Remove the order; every project ranks in config order."),
-            ("--owner", "", "Required. Only the owner may change the order.")
+            (
+                "--clear",
+                "",
+                "Remove the order; every project ranks in config order."
+            ),
+            (
+                "--owner",
+                "",
+                "Required. Only the owner may change the order."
+            )
         ],
         [
             "capacity order ~/dev/utils/docket ~/dev/utils/skills --owner",
