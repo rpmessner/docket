@@ -268,6 +268,8 @@ pub enum Pickup {
     InReview,
     WaitingOnYou,
     WaitingForSlot,
+    /// Holds a live slot grant and has not started.
+    Granted,
     WaitingForUndo,
     /// Wayfinder work for the owner's map session. Never a build, slot or wake.
     Map,
@@ -318,6 +320,7 @@ impl Pickup {
             Self::InReview => "in_review",
             Self::WaitingOnYou => "waiting_on_you",
             Self::WaitingForSlot => "waiting_for_slot",
+            Self::Granted => "granted",
             Self::WaitingForUndo => "waiting_for_undo",
             Self::Building | Self::Held | Self::Unclaimed | Self::Map => self.label(),
         }
@@ -334,6 +337,7 @@ impl Pickup {
             Self::InReview => "in review",
             Self::WaitingOnYou => "waiting on you",
             Self::WaitingForSlot => "waiting for a slot",
+            Self::Granted => "slot granted",
             Self::WaitingForUndo => "waiting for Undo",
             Self::Unclaimed => "unclaimed",
             Self::Map => "map",

@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-19
 closed: null
 close_reason: null
-stage: "prepare"
+stage: "merge-approval"
 ---
 
 ## For you
@@ -50,3 +50,11 @@ Draft ID D5. Spec: docs/specs/build-slots.md; pack: docs/specs/build-slots.desig
 - 2026-12-19 docket: Backlog: Deferred by request
 - 2026-12-19 user: Coordinator, 2026-12-19: nwi.11 adds an interim rule. A stopped job with no build terminal and an unclaimed ticket rejoins as a new start, keeping today's restart behaviour. nwi.13's finishing ask replaces that rule; remove it and its test there.
 - 2026-12-19 user: Coordinator, 2026-12-19: capacity 'remaining' is total minus running and ignores unstarted grants. Builds saw 'remaining 1, next []' while the slot was granted to another project, and read it as a lost slot. Make remaining subtract live grants (or add a 'free' field that does), and say in text which project holds each unstarted grant.
+- 2026-12-19 user: Coordinator answers (all within the approved spec, so no owner round):
+1) Yes. ask/self/release as you propose. A self build with no live grant is refused, like the launcher. A self build frees on in_review or close; no report watching.
+2) Take the alternative as well: a build exists if the history logged a start, a ticket= build terminal is open, OR builds/<id>/report*.md exists. Builds like 0my started before the history existed and must not rank as new work.
+3) Yes: ready --go pickup reads the history (no lock, no ranking), with waiting_for_slot for ranked jobs, a new 'granted' key for a live grant, and needs_design while a pick is pending. No window change.
+4) Yes, in scope: add 'free' (total - running - live grants) to the JSON and a 'Granted, not started: <id> (<project>)' text line naming every project's unstarted grants. Leave 'remaining' as is for the launcher.
+- 2026-12-19 user: Coordinator, 2026-12-19: merge order. Skills must first accept pickup 'granted' (go-state.py PICKUPS) and let check_round_pickup accept granted/waiting_for_slot for asked finishing jobs. Asked skills (t2j7) to ticket it. Hold this PR's merge until that lands.
+- 2026-12-19 user: Coordinator: one addition in your area, found live. 'docket stalled' (docket-core stalled.rs account_at → capacity.slot_waits) takes slot waits from the old count pass, which skips prepared, claimed tickets, so a briefed ticket waiting in the slot history reads 'stalled' (Nothing is working on this). Coordinators then held such tickets to quiet the Stop hook, and a hold logs 'left', which drops them from the queue. Make stalled account any ticket with a waiting row in the slot history as waiting_for_slot (with its place), whether or not it's prepared. Same source as your ready --go pickup. Add a test: a claimed, briefed ticket at place 3 is waiting_for_slot, not stalled.
+- 2026-12-19 user: Coordinator, 2026-12-19: resumed in t31b for the #415 conflict round (merge the tip, keep #414 grant notices and #418 grant totals, regate, report-r2). sk-vk9 merged, hold released.

@@ -699,12 +699,15 @@ esac
                 for row in ready:
                     account = accounts[row['id']]
                     if row['id'] in ids[:slots]:
-                        self.assertEqual(row['pickup'], 'unclaimed')
+                        # ready --go reads the grant the capacity read logged (docket-nwi.13).
+                        self.assertEqual(row['pickup'], 'granted' if slots is not None else 'unclaimed')
                         self.assertNotIn('why', row)
                         self.assertEqual(account['kind'], 'stalled')
                     else:
                         self.assertEqual(row['pickup'], 'waiting_for_slot')
                         self.assertEqual(row['why'], why)
+                        # A wait in the history also carries its place in line.
+                        account.pop('place', None)
                         self.assertEqual(account, dict(kind='waiting_for_slot', why=why))
                 if slots is not None:
                     self.assertEqual(cap['excluded']['waiting_for_slot'], len(ids) - slots)
@@ -770,8 +773,14 @@ esac
         git('commit', '-qm', 'fixture')
         linked = self.root / 'linked'
         git('worktree', 'add', '-q', '--detach', str(linked))
+        history = self.root / '.local/share/docket/wait-history.jsonl'
         def check(reason):
+            # Decision 20: a design round joins the slot line by itself unless
+            # the owner's pick is pending (docket-nwi.13).
+            joins = reason != 'pending'
             for cwd in (self.root, linked):
+                # The pickups before any capacity read, from an empty wait history.
+                history.unlink(missing_ok=True)
                 ready = self.read('ready', '--json', cwd=cwd)
                 self.assertEqual([r['id'] for r in ready], [plain] if reason else [marked, plain])
                 rows = self.read('ready', '--go', '--json', cwd=cwd)
@@ -782,13 +791,17 @@ esac
                 self.assertEqual(self.read('ready', '--go', '--unclaimed', cwd=cwd),
                                  [rows[1 if reason else 0]])
                 cap = self.fresh_capacity(cwd=cwd)
-                self.assertEqual(cap['next'], [plain if reason else marked])
+                self.assertEqual(cap['next'], [marked if joins else plain])
                 self.assertEqual(cap['excluded'], dict(building=0, held=0, in_review=0, waiting_on_you=0,
-                                 needs_design=int(bool(reason)), waiting_for_slot=int(not reason)))
+                                 needs_design=int(not joins), waiting_for_slot=int(joins)))
+                after = {r['id']: r['pickup'] for r in self.read('ready', '--go', '--json', cwd=cwd)}
+                self.assertEqual(after, {marked: 'granted' if joins else 'needs_design',
+                                         plain: 'waiting_for_slot' if joins else 'granted'})
         check('missing')
         def accounts():
             return {row['id']: row['accounted']['kind'] for row in self.read('stalled', '--json')['tickets']}
-        self.assertEqual(accounts()[plain], 'stalled')
+        # The design round holds the one slot; the plain ticket waits in line behind it.
+        self.assertEqual(accounts()[plain], 'waiting_for_slot')
         self.assertEqual(accounts()[marked], 'stalled')
         url = f'https://github.com/demo/alpha/blob/{"a"*40}/{marked}/badge/a.png?raw=true'
         proposal = ['question', 'new', '--ticket', marked, '--kind', 'design', '--title', 'Badge',

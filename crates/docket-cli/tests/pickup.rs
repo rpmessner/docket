@@ -233,13 +233,14 @@ mod tests {
         );
         let capacity: Next = serde_json::from_slice(&on_path(&["capacity"])).unwrap();
         assert_eq!(capacity.next, [plain]);
-        // With no slots left, only the unlabelled ticket waits for one.
+        // With no slots left, map work still never waits for one. The earlier
+        // read granted the unlabelled ticket a slot, and a lower total never
+        // takes a grant back, so it reads granted (docket-nwi.13).
         run(root, &["build-limit", "0", "--owner"]);
         let rows: Vec<Ready> = serde_json::from_slice(&on_path(&["ready", "--go"])).unwrap();
         let pickup = |id: &str| rows.iter().find(|r| r.id == id).unwrap().pickup.as_str();
         assert_eq!(pickup(map), "map");
-        assert_eq!(pickup(plain), "waiting_for_slot");
-        // The earlier read granted it a slot; a lower total never takes a grant back.
+        assert_eq!(pickup(plain), "granted");
         let capacity: Next = serde_json::from_slice(&on_path(&["capacity"])).unwrap();
         assert_eq!(capacity.next, [plain]);
         let stalled: StalledReport = serde_json::from_slice(&on_path(&["stalled"])).unwrap();

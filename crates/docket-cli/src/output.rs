@@ -231,6 +231,27 @@ pub(crate) fn sent_back(
 
 #[cfg(test)]
 mod tests {
+    /// Decision 20: a design round joins when the design is missing,
+    /// incomplete or not approved; never while the owner's pick is pending.
+    #[test]
+    fn a_pending_pick_is_not_a_design_round() {
+        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+        let ticket = docket_core::parse(text).unwrap();
+        for (reason, round) in [
+            ("missing", true),
+            ("incomplete", true),
+            ("not_approved", true),
+            ("pending", false),
+        ] {
+            let facts = super::Facts {
+                designs: [(ticket.id.clone(), reason)].into(),
+                ..super::Facts::default()
+            };
+            assert_eq!(facts.design_round(&ticket), round, "{reason}");
+        }
+        assert!(!super::Facts::default().design_round(&ticket));
+    }
+
     #[test]
     fn only_design_records_gain_gaps() {
         let original = r#"{"pull":"https://github.com/demo/app/pull/42","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"2026-12-14T00:00:00Z","conflicts_with":"main","checks":[],"delivery":"local"}"#;
@@ -369,6 +390,8 @@ pub(super) struct Facts {
     questions: Vec<docket_core::question::Question>,
     designs: std::collections::BTreeMap<String, &'static str>,
     steps: std::collections::BTreeSet<String>,
+    /// Where jobs stand in the machine's wait history, read without ranking.
+    standings: std::collections::BTreeMap<String, docket_core::slots::reading::Standing>,
 }
 impl Facts {
     pub(super) fn read(
@@ -407,6 +430,7 @@ impl Facts {
             designs: design_waits(&repo.list(None, None), &questions)?,
             questions,
             steps,
+            standings: std::collections::BTreeMap::new(),
         };
         // A pull can only change an unclaimed pickup. Keep fully held queues offline.
         if repo
@@ -429,10 +453,45 @@ impl Facts {
         self
     }
     pub(super) fn pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
+        if let Some(pickup) = self.standing(ticket) {
+            return pickup;
+        }
         if self.waits.contains_key(&ticket.id) {
             return docket_core::pickup::Pickup::WaitingForSlot;
         }
         self.base_pickup(ticket)
+    }
+    /// The pickup the wait history gives a job that may wait: a new start,
+    /// a design round (not while the owner's pick is pending), or finishing
+    /// work after a stopped turn or in review. A running `--self` build is building.
+    fn standing(&self, ticket: &Ticket) -> Option<docket_core::pickup::Pickup> {
+        use docket_core::{pickup::Pickup, slots::reading::Standing};
+        let standing = *self.standings.get(&ticket.id)?;
+        let job = match standing {
+            Standing::SelfBuild => return Some(Pickup::Building),
+            Standing::Waiting { job, .. } | Standing::Granted(job) => job,
+        };
+        let may_wait = match self.base_pickup(ticket) {
+            Pickup::Unclaimed | Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => {
+                true
+            }
+            // Only finishing work waits on a ticket in review.
+            Pickup::InReview => job.finishing(),
+            Pickup::NeedsDesign => self.design_round(ticket),
+            Pickup::Building
+            | Pickup::Held
+            | Pickup::WaitingOnYou
+            | Pickup::WaitingForSlot
+            | Pickup::Granted
+            | Pickup::WaitingForUndo
+            | Pickup::Map => false,
+        };
+        match standing {
+            _ if !may_wait => None,
+            Standing::Waiting { .. } => Some(Pickup::WaitingForSlot),
+            Standing::Granted(_) => Some(Pickup::Granted),
+            Standing::SelfBuild => Some(Pickup::Building),
+        }
     }
     fn owner_wait<'a>(
         &'a self,
@@ -478,6 +537,7 @@ impl Facts {
                 .filter_map(|step| step.ticket.clone())
                 .collect(),
             waits: std::collections::BTreeMap::new(),
+            standings: std::collections::BTreeMap::new(),
         };
         if let Some(capacity) = &evidence.capacity {
             facts = facts.with_slots(repo, capacity);
@@ -487,7 +547,33 @@ impl Facts {
     pub(super) fn design(&self, ticket: &Ticket) -> Option<&'static str> {
         self.designs.get(&ticket.id).copied()
     }
+    /// A build terminal is open for the ticket, whatever its turn.
+    pub(super) fn terminal(&self, ticket: &Ticket) -> bool {
+        self.terminals.contains_key(&ticket.id)
+    }
+    /// The ticket needs a design round: its design is missing, incomplete or
+    /// not approved, and nothing waits on the owner. A pending pick is not one.
+    pub(super) fn design_round(&self, ticket: &Ticket) -> bool {
+        matches!(
+            self.design(ticket),
+            Some("missing" | "incomplete" | "not_approved")
+        ) && !self.steps.contains(&ticket.id)
+            && docket_core::pickup::open_question(&self.questions, &ticket.id).is_none()
+    }
     fn why(&self, ticket: &Ticket) -> Option<Why> {
+        // A wait in the history keeps the per-repo pass's reason when it has one.
+        match self.standing(ticket) {
+            Some(docket_core::pickup::Pickup::WaitingForSlot) => {
+                return Some(Why::Slot(
+                    self.waits
+                        .get(&ticket.id)
+                        .copied()
+                        .unwrap_or(docket_core::capacity::SlotWait::InLine),
+                ));
+            }
+            Some(_) => return None,
+            None => {}
+        }
         if let Some(wait) = self.waits.get(&ticket.id) {
             return Some(Why::Slot(*wait));
         }
@@ -499,11 +585,13 @@ impl Facts {
         repo: &Repository,
         snapshot: Option<&docket_core::herdr::Snapshot>,
     ) -> io::Result<Self> {
-        let facts = Self::read(repo, snapshot)?;
+        let mut facts = Self::read(repo, snapshot)?;
+        let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
+        // Capacity reads rank into the wait history; pickups read where jobs stand there.
+        facts.standings = crate::slots::standings(&limits);
         let Some(observed) = snapshot else {
             return Ok(facts);
         };
-        let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
         let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&observed.builds));
         Ok(facts.with_slots(repo, &capacity))
     }
@@ -745,7 +833,13 @@ pub(crate) fn tickets(
         tickets.retain(|ticket| facts.available_offline(repo, ticket));
     }
     if matches!(list, List::Go { unclaimed: true }) {
-        tickets.retain(|ticket| facts.pickup(ticket) == docket_core::pickup::Pickup::Unclaimed);
+        // A granted ticket is unclaimed work whose slot is reserved: start it.
+        tickets.retain(|ticket| {
+            matches!(
+                facts.pickup(ticket),
+                docket_core::pickup::Pickup::Unclaimed | docket_core::pickup::Pickup::Granted
+            )
+        });
     }
     if use_json {
         if matches!(list, List::All) {

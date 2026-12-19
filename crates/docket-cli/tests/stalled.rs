@@ -626,22 +626,24 @@ esac"#,
         let root = dir.path();
         fixture(root);
         assert_turn(root, "", "stalled", Some("unclaimed"), 0);
-        for (response, reviewed, checked) in [
-            ("branch", true, true),
-            ("closed", false, true),
-            ("", false, true), // body only: a prose mention never reviews
-            ("merged", false, true),
-            ("branch", true, true),
-            ("invalid", false, false),
+        // Each capacity read grants ROOT the free slot when it can start, and
+        // ready --go then reads it as granted; review ends the grant (left).
+        for (response, reviewed, checked, granted) in [
+            ("branch", true, true, false),
+            ("closed", false, true, false),
+            ("", false, true, true), // body only: a prose mention never reviews
+            ("merged", false, true, true),
+            ("branch", true, true, false),
+            ("invalid", false, false, false),
         ] {
             fs::File::create(root.join("pull"))
                 .unwrap()
                 .write_all(response.as_bytes())
                 .unwrap();
-            let (kind, pickup) = if reviewed {
-                ("in_review", "in_review")
-            } else {
-                ("stalled", "unclaimed")
+            let (kind, pickup) = match (reviewed, granted) {
+                (true, _) => ("in_review", "in_review"),
+                (false, true) => ("stalled", "granted"),
+                (false, false) => ("stalled", "unclaimed"),
             };
             assert_turn(root, "", kind, Some(pickup), 0);
             let ready = run(root, &["ready", "--go", "--json"]);
@@ -884,9 +886,17 @@ esac"#,
                 "{states}"
             );
         }
+        // Since nwi.13 a build that started and stopped waits for its
+        // coordinator's finishing ask: it never comes back as a new start.
+        let history = root.join("docket/wait-history.jsonl");
+        let started = fs::read_to_string(history).is_ok_and(|text| {
+            text.lines()
+                .any(|line| line.contains(r#""event":"started""#) && line.contains(ROOT))
+        });
         assert_eq!(
             capacity.next.iter().any(|id| id == ROOT),
-            pickup == Some("unclaimed")
+            matches!(pickup, Some("unclaimed" | "granted")) && !started,
+            "{states}"
         );
     }
 
