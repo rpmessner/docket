@@ -44,6 +44,7 @@ mod tests {
         "\"notify-send\"",
         "notify_rust",
         "\"FOREMAN_CONFIG_DIR\"",
+        "\"DOCKET_CONFIG_DIR\"",
         "\".config/",
         "\".local/state",
         "\".sock\"",

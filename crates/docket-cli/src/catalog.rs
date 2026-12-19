@@ -517,7 +517,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[(
             "--actor",
             "NAME",
-            "Author. Defaults to FOREMAN_ACTOR, then user."
+            "Author. Defaults to DOCKET_ACTOR, then FOREMAN_ACTOR, then user."
         )],
         [
             "note app-1 'Tests pass'",

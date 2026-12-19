@@ -110,8 +110,20 @@ pub fn expand_home(path: PathBuf) -> PathBuf {
     path
 }
 
+/// Docket's project registry: `DOCKET_CONFIG_DIR`, else the folder holding the window config.
 #[must_use]
 pub fn registry_dir() -> Option<PathBuf> {
+    env::var_os("DOCKET_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| match window_config() {
+            Ok(mut dir) => dir.pop().then_some(dir),
+            Err(_) => None,
+        })
+}
+
+/// Foreman's registry, read only while machines move to [`registry_dir`] (removed by docket-TODO).
+#[must_use]
+pub fn legacy_registry_dir() -> Option<PathBuf> {
     env::var_os("FOREMAN_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| env::home_dir().map(|home| home.join(".config/foreman")))
