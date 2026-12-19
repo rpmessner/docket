@@ -46,5 +46,9 @@ fn silent_window_adds_at_most_the_probe_bound() {
         elapsed < Duration::from_millis(1000),
         "command took {elapsed:?} with a silent window"
     );
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("older than this CLI"), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        !String::from_utf8_lossy(&output.stderr).contains("older than this CLI"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
