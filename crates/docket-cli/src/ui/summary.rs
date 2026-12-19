@@ -61,6 +61,8 @@ fn action(record: &Record, repo: &str) -> Option<String> {
         Detail::NoticeFailed { question, reason } => {
             format!("{question}: notice not delivered: {reason}")
         }
+        Detail::NoticeSent { subject } => format!("notice delivered: {subject}"),
+        Detail::Unknown => return None,
         Detail::Search { results } => format!("searched tickets: {results} results"),
         Detail::Click { hit: None } => "click empty space".into(),
         Detail::Gesture(t) if t.refused.is_some() => {
@@ -81,8 +83,8 @@ fn action(record: &Record, repo: &str) -> Option<String> {
     })
 }
 
-pub(super) fn print(input: impl BufRead) -> Result<(), CliError> {
-    let mut out = io::stdout().lock();
+fn rows(input: impl BufRead) -> Result<Vec<String>, CliError> {
+    let mut rows = Vec::new();
     for line in input.lines() {
         let r: Record = serde_json::from_str(&line?).map_err(io::Error::other)?;
         let repo = r.repo.as_deref().unwrap_or("-");
@@ -94,8 +96,41 @@ pub(super) fn print(input: impl BufRead) -> Result<(), CliError> {
                 r.source,
                 action.trim_end()
             );
-            writeln!(out, "{}", line.replace(char::is_control, " ")).map_err(CliError::Stdout)?;
+            rows.push(line.replace(char::is_control, " "));
         }
     }
+    Ok(rows)
+}
+
+pub(super) fn print(input: impl BufRead) -> Result<(), CliError> {
+    let mut out = io::stdout().lock();
+    for row in rows(input)? {
+        writeln!(out, "{row}").map_err(CliError::Stdout)?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rows;
+
+    #[test]
+    fn unknown_kinds_are_skipped_and_known_ones_still_render() {
+        let journal = concat!(
+            r#"{"time":1,"pid":5,"source":"window","repo":"alpha","kind":"approved","number":7}"#,
+            "\n",
+            r#"{"time":2,"pid":5,"source":"window","repo":"alpha","kind":"from_a_newer_docket","anything":[1,2]}"#,
+            "\n",
+            r#"{"time":3,"pid":5,"source":"window","repo":"alpha","kind":"notice_sent","subject":"q-1"}"#,
+            "\n",
+        );
+        let rows = rows(journal.as_bytes()).expect("rows");
+        assert_eq!(
+            rows,
+            [
+                "1 [5 alpha window] approved #7",
+                "3 [5 alpha window] notice delivered: q-1",
+            ]
+        );
+    }
 }
