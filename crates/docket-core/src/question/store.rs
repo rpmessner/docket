@@ -49,14 +49,14 @@ impl Questions {
     }
     /// Open with a prefix already read, for callers holding the ticket store lock:
     /// `Repository::load` would wait on that lock.
-    pub(crate) fn with_prefix(cwd: &Path, prefix: &str) -> Result<Option<Self>, RepositoryError> {
+    pub(crate) fn with_prefix(cwd: &Path, prefix: &str) -> Option<Self> {
         let Ok(root) = document_root(cwd, None) else {
-            return Ok(None);
+            return None;
         };
-        Ok(root.join("docket.toml").is_file().then(|| Self {
+        root.join("docket.toml").is_file().then(|| Self {
             root,
             prefix: prefix.to_owned(),
-        }))
+        })
     }
     #[must_use]
     pub fn root(&self) -> &Path {

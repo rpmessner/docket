@@ -318,7 +318,7 @@ fn rows(root: &Path, repo: &Repository) -> std::io::Result<Vec<Question>> {
     let Some(prefix) = repo.prefix() else {
         return Ok(Vec::new());
     };
-    match super::Questions::with_prefix(root, prefix).map_err(std::io::Error::other)? {
+    match super::Questions::with_prefix(root, prefix) {
         Some(store) => store.list().map_err(std::io::Error::other),
         // No docket.toml: questions are unavailable, so no review can exist.
         None => Ok(Vec::new()),
@@ -461,9 +461,13 @@ impl Drafts {
         }
         fs::create_dir_all(&self.dir).map_err(|e| io_error(&self.dir, e))?;
         let text = serde_json::to_string_pretty(comments).map_err(|e| io_error(&path, e.into()))?;
-        let temp = path.with_extension("json.tmp");
-        fs::write(&temp, text).map_err(|e| io_error(&temp, e))?;
-        fs::rename(&temp, &path).map_err(|e| io_error(&path, e))
+        let mut temp =
+            tempfile::NamedTempFile::new_in(&self.dir).map_err(|e| io_error(&self.dir, e))?;
+        std::io::Write::write_all(&mut temp, text.as_bytes())
+            .and_then(|()| temp.as_file().sync_all())
+            .map_err(|e| io_error(&path, e))?;
+        temp.persist(&path).map_err(|e| io_error(&path, e.error))?;
+        Ok(())
     }
 }
 

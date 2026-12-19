@@ -323,6 +323,12 @@ pub enum Wake {
         check: String,
     },
     Approved(String),
+    /// The owner accepted a research ticket's results (docket-u0h).
+    ResultsAccepted {
+        ticket: String,
+        question: String,
+        next: Option<super::review::Next>,
+    },
 }
 
 #[derive(Debug)]
@@ -454,6 +460,16 @@ impl Wake {
             Self::Unparked(project) if valid_repo(project) => {
                 format!("[docket] unparked: {project}")
             }
+            Self::ResultsAccepted {
+                ticket,
+                question,
+                next,
+            } if crate::valid_id(ticket) && valid_question_id(question) => {
+                let next = next.map_or(String::new(), |n| format!(" \u{b7} {}", n.name()));
+                format!(
+                    "[docket] {ticket}: the owner accepted the results{next}. Follow-up work may start; proposals cite note sections. Run: docket question show {question}"
+                )
+            }
             Self::Triage(..)
             | Self::RemovedGo(_)
             | Self::Proposal(_)
@@ -463,7 +479,8 @@ impl Wake {
             | Self::Advisory { .. }
             | Self::Approved(_)
             | Self::Closed(..)
-            | Self::Unparked(_) => {
+            | Self::Unparked(_)
+            | Self::ResultsAccepted { .. } => {
                 return Err(DeliveryError::Invalid("invalid wake identifier".into()));
             }
         };
@@ -548,6 +565,16 @@ mod tests {
             Wake::Unparked("..".into()),
             Wake::Unparked("alpha; next".into()),
             Wake::Unparked("alpha\nnext".into()),
+            Wake::ResultsAccepted {
+                ticket: "test-1; next".into(),
+                question: "test-q-0123456789abcdef".into(),
+                next: None,
+            },
+            Wake::ResultsAccepted {
+                ticket: "test-1".into(),
+                question: "test-q-01234567\nnext".into(),
+                next: None,
+            },
             Wake::Advisory {
                 pull: "https://github.com/demo/alpha/pull/7".into(),
                 head: "a".repeat(40),

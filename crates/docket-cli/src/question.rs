@@ -115,23 +115,20 @@ fn response(action: &Action) -> String {
 // The build reads a send-back here: each comment names its note and section.
 fn verdict_text(v: &docket_core::question::review::Verdict) -> String {
     use docket_core::question::review::Decision;
-    let mut text = match (v.decision, v.next) {
+    let head = match (v.decision, v.next) {
         (Decision::SendBack, _) => format!("sent back with {} comment(s)", v.comments.len()),
         (Decision::Accept, Some(next)) => format!("accepted · {}", next.name()),
         (Decision::Accept, None) => "accepted".into(),
     };
-    for c in &v.comments {
+    let lines = v.comments.iter().map(|c| {
         let at = if c.section.is_empty() {
             c.note.clone()
         } else {
             format!("{} § {}", c.note, c.section)
         };
-        text.push_str(&format!(
-            "\n    - {at}: {}",
-            c.text.replace('\n', "\n      ")
-        ));
-    }
-    text
+        format!("\n    - {at}: {}", c.text.replace('\n', "\n      "))
+    });
+    std::iter::once(head).chain(lines).collect()
 }
 fn display(q: &Question, json: bool) -> Result<(), CliError> {
     render(q, json).map_err(CliError::Stdout)

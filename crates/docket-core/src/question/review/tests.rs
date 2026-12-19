@@ -215,7 +215,11 @@ fn an_owner_verdict_replays_and_an_unsigned_one_does_not() {
 fn notes_must_be_readable_files_in_the_checkout() {
     let dir = tempfile::tempdir().expect("dir");
     std::fs::create_dir_all(dir.path().join("notes/research")).expect("notes");
-    std::fs::write(dir.path().join(NOTE), "# Live delays\n").expect("note");
+    std::io::Write::write_all(
+        &mut std::fs::File::create(dir.path().join(NOTE)).expect("note"),
+        b"# Live delays\n",
+    )
+    .expect("note");
     let notes = [
         NOTE.to_owned(),
         "notes/research/delay-feeds.md".to_owned(),
@@ -241,7 +245,7 @@ fn drafts_live_in_the_common_dir_until_cleared() {
     );
     let drafts = Drafts::open(dir.path()).expect("drafts");
     let id = "demo-q-0123456789abcdef";
-    assert!(drafts.load(id).expect("empty").is_empty());
+    assert_eq!(drafts.load(id).expect("empty"), []);
     drafts.save(id, &[comment("Split it")]).expect("save");
     assert!(
         dir.path()
@@ -251,6 +255,6 @@ fn drafts_live_in_the_common_dir_until_cleared() {
     );
     assert_eq!(drafts.load(id).expect("load"), [comment("Split it")]);
     drafts.save(id, &[]).expect("clear");
-    assert!(drafts.load(id).expect("cleared").is_empty());
+    assert_eq!(drafts.load(id).expect("cleared"), []);
     assert!(drafts.save("../escape", &[]).is_err());
 }

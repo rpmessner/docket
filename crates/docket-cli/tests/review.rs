@@ -1,5 +1,3 @@
-#[cfg(unix)]
-mod executable;
 mod fixtures;
 mod support;
 #[cfg(test)]
@@ -20,6 +18,24 @@ mod tests {
         cwd: PathBuf,
     }
 
+    fn put(path: &std::path::Path, text: &str) {
+        use std::io::Write as _;
+        fs::File::create(path)
+            .expect("file")
+            .write_all(text.as_bytes())
+            .expect("write");
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Shown {
+        id: String,
+        answer: Option<Action>,
+    }
+
+    fn utf8(bytes: &[u8]) -> String {
+        String::from_utf8(bytes.to_vec()).expect("utf8")
+    }
+
     fn ticket(id: &str, parent: &str, labels: &str, status: &str) -> String {
         format!(
             "---\nid: {id}\ntitle: \"Research: live delays\"\ntype: task\nstatus: {status}\npriority: 2\nparent: {parent}\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: [{labels}]\ncreated: 2026-12-12\nclosed: null\nclose_reason: null\n---\n\n{}",
@@ -36,21 +52,18 @@ mod tests {
             repo.git(&["init", "-q"]);
             fs::create_dir_all(repo.cwd.join("tickets")).expect("tickets");
             fs::create_dir_all(repo.cwd.join("notes/research")).expect("notes");
-            let write = |name: &str, text: String| {
-                fs::write(repo.cwd.join("tickets").join(name), text).expect("ticket");
-            };
+            let write = |name: &str, text: String| put(&repo.cwd.join("tickets").join(name), &text);
             write(
                 "test-1.md",
                 ticket("test-1", "null", "wayfinder:research", "in_progress"),
             );
             write("test-1.1.md", ticket("test-1.1", "test-1", "", "open"));
             write("test-2.md", ticket("test-2", "null", "", "open"));
-            fs::write(
-                repo.cwd.join(NOTE),
+            put(
+                &repo.cwd.join(NOTE),
                 "# Live delays\n\n## Summary\n\nText.\n",
-            )
-            .expect("note");
-            fs::write(repo.cwd.join("docket.toml"), "prefix = 'test'\n").expect("config");
+            );
+            put(&repo.cwd.join("docket.toml"), "prefix = 'test'\n");
             repo
         }
 
@@ -80,7 +93,7 @@ mod tests {
             let before = self.records();
             let out = self.docket(args);
             assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
-            let err = String::from_utf8_lossy(&out.stderr);
+            let err = utf8(&out.stderr);
             assert!(err.contains(words), "{args:?}: {err}");
             assert_eq!(self.records(), before, "{args:?} wrote a record");
         }
@@ -88,7 +101,7 @@ mod tests {
         fn ok(&self, args: &[&str]) -> String {
             let out = self.docket(args);
             assert!(out.status.success(), "{args:?}: {out:?}");
-            String::from_utf8_lossy(&out.stdout).into_owned()
+            utf8(&out.stdout)
         }
 
         fn records(&self) -> Vec<(String, String)> {
@@ -111,8 +124,8 @@ mod tests {
 
         fn report(&self) -> String {
             let out = self.ok(&["review", "report", "test-1", "--note", NOTE, "--json"]);
-            let q: serde_json::Value = serde_json::from_str(&out).expect("json");
-            q["id"].as_str().expect("id").to_owned()
+            let q: Shown = serde_json::from_str(&out).expect("json");
+            q.id
         }
 
         fn finish(&self, id: &str, decision: Decision) {
@@ -263,15 +276,18 @@ mod tests {
         let repo = Repo::new();
         let id = repo.report();
         repo.finish(&id, Decision::SendBack);
-        let show: serde_json::Value =
-            serde_json::from_str(&repo.ok(&["question", "show", &id])).expect("json");
-        let verdict = &show["answer"]["review"];
-        assert_eq!(verdict["decision"], "send_back");
-        assert_eq!(verdict["comments"][0]["note"], NOTE);
-        assert_eq!(verdict["comments"][0]["section"], "Summary");
+        let show: Shown = serde_json::from_str(&repo.ok(&["question", "show", &id])).expect("json");
+        let Some(Action::Review(verdict)) = show.answer else {
+            panic!("expected a review verdict");
+        };
+        assert_eq!(verdict.decision, Decision::SendBack);
         assert_eq!(
-            verdict["comments"][0]["text"],
-            "Split ferries out of this table"
+            verdict.comments,
+            [Comment {
+                note: NOTE.into(),
+                section: "Summary".into(),
+                text: "Split ferries out of this table".into(),
+            }]
         );
     }
 
