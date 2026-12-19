@@ -496,6 +496,32 @@ impl Shell {
         cx.notify();
     }
 
+    /// Whether the open composer's editor holds keyboard focus.
+    pub(crate) fn composer_focused(&self, w: &gpui::Window, cx: &gpui::App) -> bool {
+        self.results
+            .composer
+            .as_ref()
+            .and_then(|c| c.editor.as_ref())
+            .is_some_and(|e| e.read(cx).focus.is_focused(w))
+    }
+
+    /// Esc cancels the open comment and Ctrl-Enter saves it, as the buttons do. Runs before
+    /// the editor, which would otherwise insert a line for Ctrl-Enter.
+    pub(crate) fn composer_key(
+        &mut self,
+        e: &gpui::KeyDownEvent,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        match e.keystroke.key.as_str() {
+            "escape" => self.cancel_comment(cx),
+            "enter" if e.keystroke.modifiers.control => self.save_comment(cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        window.prevent_default();
+    }
+
     pub(crate) fn cancel_comment(&mut self, cx: &mut Context<Self>) {
         if let Some(next) = self.results_step(Event::Cancel)
             && next.effects.contains(&Effect::CloseComposer)
