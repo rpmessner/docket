@@ -2,7 +2,7 @@
 id: docket-p9m.8
 title: "Carry approval across a clean tip merge"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-p9m
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 420."
+stage: "end"
 ---
 
 ## For you
