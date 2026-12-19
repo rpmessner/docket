@@ -1,6 +1,7 @@
 //! One JSON POST over HTTPS through the system `curl`, the way docket already
 //! reaches `git`, `gh` and `hc`. The bearer key travels on curl's standard
 //! input, never on its command line, and nothing here logs it.
+use crate::bounded::wait_within;
 use std::{
     ffi::OsStr,
     io::{self, Read, Write},
@@ -8,8 +9,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-
-const POLL: Duration = Duration::from_millis(20);
 
 /// Post `body` as JSON to `url` with a bearer `key`, within `deadline` in total.
 /// # Errors
@@ -65,17 +64,7 @@ fn post_with(
         let mut out = Vec::new();
         stdout.read_to_end(&mut out).map(|_| out)
     });
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if started.elapsed() >= deadline {
-            drop(child.kill());
-            drop(child.wait());
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "deadline passed"));
-        }
-        thread::sleep(POLL);
-    };
+    let status = wait_within(&mut child, deadline, started)?;
     // Both pipes close once the child exits, so neither join can block.
     writer
         .join()
