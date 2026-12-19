@@ -23,7 +23,9 @@ fn approved(t: Theme, receipt: Option<&Receipt>, parked: bool) -> Note {
         Some(Receipt::Failed(target)) => (format!("Notice not delivered to {target}"), t.needs_you),
         Some(Receipt::Local) if parked => ("Project parked".into(), t.muted),
         Some(Receipt::Local) => ("No coordinator to tell".into(), t.needs_you),
-        Some(Receipt::Unsaved(_) | Receipt::Saving) | None => (String::new(), t.closed),
+        Some(Receipt::Unsaved(_) | Receipt::WorkBranchUnknown | Receipt::Saving) | None => {
+            (String::new(), t.closed)
+        }
     }
 }
 

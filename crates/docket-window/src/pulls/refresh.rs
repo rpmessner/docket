@@ -1,6 +1,7 @@
 //! One reader per checkout. Only publication needs a read newer than a running one.
 use super::throttle::RateLimit;
 use super::{Duration, Instant, Pull, Remote, forge};
+use docket_core::pull::rules::Rules;
 use jiff::Timestamp;
 use std::sync::Arc;
 
@@ -47,6 +48,8 @@ pub(super) struct Cache {
     pub(super) remote: Remote,
     pub(super) watched: bool,
     link: Option<docket_core::CodeLink>,
+    // Linked rules come from the link; others from each listing read.
+    pub(super) rules: Rules,
     pub(super) generation: Arc<()>,
     pub(super) approvals: std::collections::BTreeMap<String, super::approval::Saved>,
     pub(super) recorded: docket_core::pull::recorded::Recorded,
@@ -74,6 +77,7 @@ impl Cache {
             remote: Remote::Missing,
             watched: false,
             link: None,
+            rules: Rules::Open,
             generation: Arc::new(()),
             approvals: std::collections::BTreeMap::new(),
             recorded: docket_core::pull::recorded::Recorded::default(),
@@ -101,6 +105,7 @@ impl Cache {
             *self = Self {
                 remote: remote.clone(),
                 link: link.cloned(),
+                rules: link.map_or(Rules::Open, |link| Rules::linked(link.branch.clone())),
                 watched,
                 state: self.state,
                 ..Self::with_limit(self.started, Arc::clone(&self.limit))
@@ -120,19 +125,21 @@ impl Cache {
             .flatten()
             .chain(self.retired.iter().map(|(row, _)| row))
     }
-    pub(super) fn linked(&self) -> bool {
-        self.link.is_some()
+    /// Recorded and target rules apply: the work branch is not the default branch.
+    /// An unresolved work branch shows cards as before; Approve reports the error.
+    pub(super) fn restricted(&self) -> bool {
+        self.rules.work_branch().is_some()
     }
     pub(super) fn off_target(&self, p: &Pull) -> bool {
-        self.link
-            .as_ref()
-            .is_some_and(|link| link.branch != p.base_ref_name)
+        self.rules
+            .work_branch()
+            .is_some_and(|branch| branch != p.base_ref_name)
     }
     pub(super) fn is_recorded(&self, p: &Pull) -> bool {
-        !self.linked() || self.recorded.recognizes_pull(&p.url, &p.head_ref_name)
+        !self.restricted() || self.recorded.recognizes_pull(&p.url, &p.head_ref_name)
     }
     fn direct_parent<'a>(&'a self, p: &Pull) -> Option<&'a Pull> {
-        if !self.linked() || !self.is_recorded(p) || !self.off_target(p) {
+        if !self.restricted() || !self.is_recorded(p) || !self.off_target(p) {
             return None;
         }
         self.rows.as_ref()?.iter().find(|q| {
@@ -153,13 +160,13 @@ impl Cache {
     }
     pub(super) fn is_stacked(&self, p: &Pull) -> bool {
         self.stacked_parent(p).is_some()
-            || (self.linked()
+            || (self.restricted()
                 && self.is_recorded(p)
                 && self.off_target(p)
                 && self.recorded.recognizes_target(&p.base_ref_name))
     }
     pub(super) fn scope(&self, p: &Pull) -> super::decision::Scope {
-        if !self.linked() {
+        if !self.restricted() {
             return super::decision::Scope::Allowed;
         }
         if !self.is_recorded(p) {
