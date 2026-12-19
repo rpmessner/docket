@@ -402,6 +402,55 @@ fn an_unreadable_note_stops_accept_and_send_back_names_it() {
 }
 
 #[test]
+fn review_comment_escape_cancels_unsaved() {
+    let mut c = scene(1198., Dark, View::Review);
+    let before = Drafts::open(&c.root).unwrap().load(&c.review).unwrap();
+    c.s.hit(&format!("Comment {}", heading_index("Summary")));
+    c.s.draw();
+    c.s.write_comment("Not kept");
+    c.s.list_key("escape");
+    assert!(!c.s.visible("Comment composer"));
+    // Esc closes the composer only; the review stays open.
+    assert!(c.s.visible("Results header"));
+    assert_eq!(
+        Drafts::open(&c.root).unwrap().load(&c.review).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn review_comment_ctrl_enter_saves_like_save() {
+    let mut c = scene(1198., Light, View::Review);
+    let before = Drafts::open(&c.root).unwrap().load(&c.review).unwrap();
+    c.s.hit(&format!("Comment {}", heading_index("Summary")));
+    c.s.draw();
+    c.s.write_comment("Saved from the keyboard");
+    c.s.list_key("ctrl-enter");
+    assert!(!c.s.visible("Comment composer"));
+    let saved = Drafts::open(&c.root).unwrap().load(&c.review).unwrap();
+    assert_eq!(saved.len(), before.len() + 1);
+    assert_eq!(
+        saved.last(),
+        Some(&comment("Summary", "Saved from the keyboard"))
+    );
+}
+
+#[test]
+fn review_comment_plain_enter_still_adds_a_line() {
+    let mut c = scene(1198., Light, View::Review);
+    c.s.hit(&format!("Comment {}", heading_index("Summary")));
+    c.s.draw();
+    c.s.write_comment("First");
+    c.s.list_key("enter");
+    c.s.write_comment("Second");
+    assert!(c.s.visible("Comment composer"));
+    c.s.hit("Save comment");
+    c.s.draw();
+    let saved = Drafts::open(&c.root).unwrap().load(&c.review).unwrap();
+    assert_eq!(saved.last(), Some(&comment("Summary", "First\nSecond")));
+}
+
+#[test]
 fn a_finished_review_cannot_be_commented() {
     let mut c = scene(1198., Dark, View::Review);
     c.s.hit("Accept");
