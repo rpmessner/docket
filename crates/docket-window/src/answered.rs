@@ -118,8 +118,12 @@ fn kind(q: &Question) -> Filter {
     match q.header.kind {
         Kind::Confirm => Filter::Confirm,
         Kind::Text => Filter::Text,
-        Kind::Choice | Kind::Design | Kind::Multi => Filter::Choice,
+        Kind::Choice | Kind::Design | Kind::Multi | Kind::Review => Filter::Choice,
     }
+}
+/// Answered lists answered questions. A finished review stays in Results.
+pub(super) fn listed(q: &Question) -> bool {
+    q.header.status == Status::Answered && q.header.kind != Kind::Review
 }
 fn subject(q: &Question) -> String {
     q.header
@@ -186,10 +190,7 @@ impl Shell {
         }
     }
     pub(super) fn answered_count(&self) -> usize {
-        self.questions()
-            .iter()
-            .filter(|q| q.header.status == Status::Answered)
-            .count()
+        self.questions().iter().filter(|q| listed(q)).count()
     }
     pub(super) fn answer_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         if self.desk.answers != State::List
@@ -351,7 +352,7 @@ impl Shell {
             .iter()
             .enumerate()
             .filter(|(_, q)| {
-                q.header.status == Status::Answered
+                listed(q)
                     && panel.filter.includes(kind(q))
                     && (query.is_empty()
                         || [&q.header.title, &q.ask, &subject(q), &summary(q)]
