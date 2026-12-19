@@ -38,7 +38,7 @@ struct Report<'a> {
     /// Stored Jev records for open tickets, with the size and model they rank
     /// and launch with. A ticket without one ranks medium on the default builder.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    scores: std::collections::BTreeMap<String, Scored>,
+    scores: BTreeMap<String, Scored>,
 }
 
 #[derive(Serialize)]
@@ -51,13 +51,13 @@ struct Scored {
 
 /// Only stored records: reading capacity never scores. Unreadable records rank
 /// as missing here; `docket score` reports them.
-fn scores(repo: &Repository) -> std::collections::BTreeMap<String, Scored> {
+fn scores(repo: &Repository) -> BTreeMap<String, Scored> {
     let open = |id: &String| {
         repo.get(id)
             .is_some_and(|t| t.status() == docket_core::Status::Open)
     };
     let Ok(records) = docket_core::jev::load(&repo.root) else {
-        return std::collections::BTreeMap::new();
+        return BTreeMap::new();
     };
     records
         .into_iter()
