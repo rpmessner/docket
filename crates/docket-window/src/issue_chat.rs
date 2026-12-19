@@ -11,7 +11,8 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 docket_fsm::machine! {
@@ -79,16 +80,50 @@ impl Request {
         result.effects.contains(&Effect::Open)
     }
 }
-pub(crate) fn focus(address: &str) -> Result<(), String> {
+const FOCUS_FAILED: &str = "Could not focus the chat. Open Herdr and try again.";
+/// Herdr adopts a terminal hc just started a few hundred ms later.
+const FOCUS_WAIT: Duration = Duration::from_secs(5);
+const FOCUS_PAUSE: Duration = Duration::from_millis(200);
+
+#[derive(Debug, PartialEq, Eq)]
+enum Attempt {
+    Focused,
+    /// Exit 1: Herdr doesn't have the terminal yet.
+    NotAdopted,
+    Failed,
+}
+
+fn focus_once(address: &str) -> Attempt {
     let mut cmd = Command::new("herdr-app");
     cmd.args(["do", "agent.focus", "--terminal", address]);
-    if docket_platform::checkout::run(Path::new("."), None, Duration::from_secs(5), 65536, cmd)
-        .is_ok_and(|o| o.status.success())
-    {
-        Ok(())
-    } else {
-        Err("Could not focus the chat. Open Herdr and try again.".into())
+    match docket_platform::checkout::run(Path::new("."), None, Duration::from_secs(5), 65536, cmd) {
+        Ok(o) if o.status.success() => Attempt::Focused,
+        Ok(o) if o.status.code() == Some(1) => Attempt::NotAdopted,
+        _ => Attempt::Failed,
     }
+}
+
+fn focus_until(
+    wait: Duration,
+    pause: Duration,
+    mut attempt: impl FnMut() -> Attempt,
+) -> Result<(), String> {
+    // An unrepresentable deadline gives up at once rather than retrying forever.
+    let deadline = Instant::now().checked_add(wait);
+    loop {
+        match attempt() {
+            Attempt::Focused => return Ok(()),
+            Attempt::NotAdopted if deadline.is_some_and(|d| Instant::now() < d) => {
+                thread::sleep(pause);
+            }
+            Attempt::NotAdopted | Attempt::Failed => return Err(FOCUS_FAILED.into()),
+        }
+    }
+}
+
+/// Runs on the background thread, never the UI thread.
+pub(crate) fn focus(address: &str) -> Result<(), String> {
+    focus_until(FOCUS_WAIT, FOCUS_PAUSE, || focus_once(address))
 }
 impl Shell {
     fn open_chat(&mut self, key: Key, cx: &mut Context<Self>) {
@@ -228,6 +263,44 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn focus_waits_for_a_fresh_terminal_to_be_adopted() {
+        // Herdr adopts a new terminal a few hundred ms after hc starts it.
+        let mut tries = Vec::new();
+        let result = focus_until(Duration::from_secs(5), Duration::from_millis(1), || {
+            tries.push(());
+            if tries.len() <= 3 {
+                Attempt::NotAdopted
+            } else {
+                Attempt::Focused
+            }
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(tries.len(), 4);
+    }
+
+    #[test]
+    fn focus_gives_up_after_the_bounded_wait() {
+        let mut tries = Vec::new();
+        let result = focus_until(Duration::from_millis(30), Duration::from_millis(1), || {
+            tries.push(());
+            Attempt::NotAdopted
+        });
+        assert_eq!(result, Err(FOCUS_FAILED.into()));
+        assert!(tries.len() > 1);
+    }
+
+    #[test]
+    fn focus_does_not_retry_a_real_failure() {
+        let mut tries = Vec::new();
+        let result = focus_until(Duration::from_secs(5), Duration::from_millis(1), || {
+            tries.push(());
+            Attempt::Failed
+        });
+        assert_eq!(result, Err(FOCUS_FAILED.into()));
+        assert_eq!(tries.len(), 1);
+    }
+
     #[test]
     fn issue_chat_double_press() {
         let mut chats = Chats::default();

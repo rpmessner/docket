@@ -131,7 +131,12 @@ echo start >> calls
 touch chat
 echo '{"chat":{"address":"t7","role":"issue-chat","ticket":"docket-dnc.37.17"}}'"#,
         ),
-        ("herdr-app", r#"echo "$*" >> "$TMPDIR/calls""#),
+        // A fresh terminal isn't adopted yet on the first focus: exit 1, as Herdr does.
+        (
+            "herdr-app",
+            r#"echo "$*" >> "$TMPDIR/calls"
+if test -f "$TMPDIR/pending"; then rm -f "$TMPDIR/pending"; exit 1; fi"#,
+        ),
     ] {
         stub(&bin, body);
         fs::rename(bin.join("gh"), bin.join(name)).unwrap();
@@ -158,6 +163,7 @@ echo '{"chat":{"address":"t7","role":"issue-chat","ticket":"docket-dnc.37.17"}}'
         assert!(docket_core::issue_chat::open(&root, ID, Some(&path)).is_err());
         assert!(!bin.join("calls").exists());
     }
+    save(bin.join("pending"), "").unwrap();
     s.hit("Retry chat");
     s.draw();
     s.bounds("Open chat");
@@ -165,7 +171,7 @@ echo '{"chat":{"address":"t7","role":"issue-chat","ticket":"docket-dnc.37.17"}}'
     s.draw();
     assert_eq!(
         fs::read_to_string(bin.join("calls")).unwrap(),
-        "start\ndo agent.focus --terminal t7\ndo agent.focus --terminal t7\n"
+        "start\ndo agent.focus --terminal t7\ndo agent.focus --terminal t7\ndo agent.focus --terminal t7\n"
     );
 }
 #[test]
