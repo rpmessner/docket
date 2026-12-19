@@ -4,19 +4,23 @@ use std::{env, fs, io::Write};
 
 const URL: &str = "https://github.com/demo/alpha/pull/7";
 
+fn reinstall(s: &mut Session) {
+    let model = Model::read(&s.dir.path().join("config.toml"));
+    install(s, model);
+}
+
 fn open() -> Session {
     let mut s = Session::sized(1198., 720.);
     s.app
         .simulate_window_scale_factor_change(s.handle.into(), 1.);
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
-    let mut config = tempfile::NamedTempFile::new().expect("config");
     writeln!(
-        config,
+        fs::File::create(s.dir.path().join("config.toml")).expect("config"),
         "repos = ['{0}/alpha']\n[coordinators]\n'{0}/alpha' = 't99'",
         s.dir.path().display()
     )
     .expect("config");
-    install(&mut s, Model::read(config.path()));
+    reinstall(&mut s);
     s.draw();
     if s.visible("needs you alpha") {
         s.hit("needs you alpha");
@@ -56,7 +60,8 @@ fn approval_made_while_unreachable_is_delivered_once_reachable() {
     assert_eq!(approval_notices(&mut s), 0);
 
     fs::remove_file(&unreachable).expect("reachable");
-    s.hit("Refresh");
+    // Re-reading the routes is what notices the coordinator is back.
+    reinstall(&mut s);
     s.draw();
     s.wait(8000);
     let line = format!("docket pull show {URL} --json");
@@ -64,7 +69,7 @@ fn approval_made_while_unreachable_is_delivered_once_reachable() {
     assert_eq!(approval_notices(&mut s), 1);
 
     // Later refreshes do not deliver it again.
-    s.hit("Refresh");
+    reinstall(&mut s);
     s.draw();
     s.wait(8000);
     assert_eq!(messages().matches(&line).count(), 1);
