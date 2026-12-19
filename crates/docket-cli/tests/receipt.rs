@@ -48,10 +48,37 @@ mod tests {
         );
     }
 
+    /// Cache `origin/main` as the default branch, as a clone does.
+    fn cache_origin(root: &Path) {
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "seed",
+            ],
+        );
+        git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(
+            root,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+    }
+
     fn setup(mode: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("temp");
         let root = dir.path();
         checkout(root);
+        cache_origin(root);
         put(
             &root.join("docket/config.toml"),
             &format!("{mode} = [{root:?}]"),
@@ -622,6 +649,126 @@ mod tests {
         assert!(!broken.approved);
         assert_eq!(broken.reason, "unconfigured");
         assert_eq!(broken.approved_at, None);
+    }
+
+    /// An unlinked project with tickets whose cached origin has `main` and `develop`.
+    fn work_branch_project(config: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = dir.path();
+        checkout(root);
+        put(&root.join("tickets/demo-1.md"), "ticket 1\n");
+        put(&root.join("docket.toml"), config);
+        git(root, &["add", "docket.toml", "tickets"]);
+        cache_origin(root);
+        git(root, &["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+        put(
+            &root.join("docket/config.toml"),
+            &format!("repos = [{root:?}]"),
+        );
+        docket_core::pull::receipt::Store::local(URL, root, false)
+            .expect("store")
+            .publish(HEAD)
+            .expect("publish");
+        dir
+    }
+
+    /// Unlinked projects read no checks: the old field list.
+    fn set_unlinked_pr(root: &Path, head_branch: &str, base: &str) {
+        crate::executable::install(
+            &root.join("gh"),
+            &format!(
+                "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName' ] || exit 1\necho '{{\"url\":\"{URL}\",\"state\":\"OPEN\",\"headRefOid\":\"{HEAD}\",\"headRefName\":\"{head_branch}\",\"baseRefName\":\"{base}\"}}'\n"
+            ),
+            0o755,
+        );
+    }
+
+    /// Text output needs a terminal; `script` supplies one.
+    fn show_text(root: &Path) -> String {
+        let output = Command::new("script")
+            .args(["-qec"])
+            .arg(format!(
+                "'{}' pull show {URL}",
+                env!("CARGO_BIN_EXE_docket")
+            ))
+            .arg("/dev/null")
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .env("HOME", root)
+            .env("XDG_DATA_HOME", root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .output()
+            .expect("show");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout)
+            .expect("utf-8")
+            .replace("\r\n", "\n")
+    }
+
+    #[test]
+    fn work_branch_project_approves_only_recorded_pulls_into_it() {
+        let configured = work_branch_project("prefix = 'demo'\nwork_branch = 'develop'\n");
+        let registered = work_branch_project("prefix = 'demo'\n");
+        put(
+            &registered.path().join(".git/docket/work-branch"),
+            "develop\n",
+        );
+        for dir in [&configured, &registered] {
+            let root = dir.path();
+            set_unlinked_pr(root, "feat/demo-1-album", "develop");
+            let ok = show(root, true);
+            assert!(ok.approved, "{ok:?}");
+            assert_eq!(ok.reason, "owner_approved");
+
+            // Into the default branch: refused with the receipt in place.
+            set_unlinked_pr(root, "feat/demo-1-album", "main");
+            refused(root, true, "wrong_target");
+            let text = show_text(root);
+            assert!(
+                text.contains("Not approved: target branch does not match the work branch"),
+                "{text}"
+            );
+
+            // Not recorded by docket: neither a build branch for a ticket nor in recorded-pulls.txt.
+            set_unlinked_pr(root, "deps/image-decoder-3.2", "develop");
+            refused(root, true, "unrecorded");
+            set_unlinked_pr(root, "feat/demo-99-missing", "develop");
+            refused(root, true, "unrecorded");
+        }
+    }
+
+    #[test]
+    fn unresolved_work_branch_refuses_with_the_resolution_error() {
+        let dir = work_branch_project("prefix = 'demo'\n");
+        let root = dir.path();
+        set_unlinked_pr(root, "feat/demo-1-album", "main");
+        assert!(show(root, true).approved, "{}", show_text(root));
+
+        // Without a cached origin/HEAD the work branch is unknown: fail closed, naming the fix.
+        git(
+            root,
+            &["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"],
+        );
+        refused(root, true, "work_branch_unresolved");
+        let text = show_text(root);
+        assert!(
+            text.contains("Not approved: could not resolve the work branch: ")
+                && text.contains("git remote set-head origin -a"),
+            "{text}"
+        );
+
+        // A registered work branch missing from cached origin never falls back to the default.
+        git(
+            root,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        put(&root.join(".git/docket/work-branch"), "staging\n");
+        refused(root, true, "work_branch_unresolved");
+        assert!(show_text(root).contains("missing from the cached branches of origin"));
     }
 
     #[test]

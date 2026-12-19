@@ -46,9 +46,13 @@ pub fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
                 p.details.approved_at = Some(prov.at().to_string());
                 Some(true)
             }
-            Err(Verdict::Missing | Verdict::Stale | Verdict::WrongTarget | Verdict::Unrecorded) => {
-                Some(false)
-            }
+            Err(
+                Verdict::Missing
+                | Verdict::Stale
+                | Verdict::WrongTarget
+                | Verdict::Unrecorded
+                | Verdict::WorkBranchUnresolved,
+            ) => Some(false),
             Err(
                 Verdict::OwnerApproved
                 | Verdict::Malformed

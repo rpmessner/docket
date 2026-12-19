@@ -114,7 +114,15 @@ fn notify_finished(url: &str) {
     }
 }
 
-fn lookup(url: &str) -> Result<(String, Verdict, Option<String>), Verdict> {
+struct Lookup {
+    head: String,
+    reason: Verdict,
+    approved_at: Option<String>,
+    // The resolution error behind `WorkBranchUnresolved`.
+    detail: Option<String>,
+}
+
+fn lookup(url: &str) -> Result<Lookup, Verdict> {
     let store = resolve(url)?;
     let fields = if store.is_linked() {
         "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup"
@@ -177,7 +185,15 @@ fn lookup(url: &str) -> Result<(String, Verdict, Option<String>), Verdict> {
         }
         _ => return Err(Verdict::Unavailable),
     };
-    Ok((live.head_ref_oid, reason, approved_at))
+    let detail = (reason == Verdict::WorkBranchUnresolved)
+        .then(|| store.rules().error().map(str::to_owned))
+        .flatten();
+    Ok(Lookup {
+        head: live.head_ref_oid,
+        reason,
+        approved_at,
+        detail,
+    })
 }
 
 #[derive(Serialize)]
@@ -191,9 +207,14 @@ struct Report<'a> {
 }
 
 pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
-    let (head, reason, approved_at) = match lookup(url) {
-        Ok((head, reason, at)) => (Some(head), reason, at),
-        Err(reason) => (None, reason, None),
+    let (head, reason, approved_at, detail) = match lookup(url) {
+        Ok(found) => (
+            Some(found.head),
+            found.reason,
+            found.approved_at,
+            found.detail,
+        ),
+        Err(reason) => (None, reason, None, None),
     };
     let verdict = Report {
         version: 1,
@@ -217,6 +238,8 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
                 "{url}: Approved by owner for {}",
                 verdict.head.as_deref().unwrap_or_default()
             )
+        } else if let Some(detail) = detail {
+            writeln!(out, "{url}: Not approved: {}: {detail}", message(reason))
         } else {
             writeln!(out, "{url}: Not approved: {}", message(reason))
         }
@@ -230,6 +253,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
                 | Verdict::Stale
                 | Verdict::WrongTarget
                 | Verdict::Unrecorded
+                | Verdict::WorkBranchUnresolved
                 | Verdict::ChecksMissing
                 | Verdict::ChecksPending
                 | Verdict::ChecksFailed
@@ -462,8 +486,9 @@ fn message(reason: Verdict) -> &'static str {
         Verdict::Malformed => "invalid approval record",
         Verdict::UnsupportedVersion => "unsupported approval version",
         Verdict::WrongPull => "pull request URL does not match",
-        Verdict::WrongTarget => "target branch does not match the linked work branch",
+        Verdict::WrongTarget => "target branch does not match the work branch",
         Verdict::Unrecorded => "pull request was not recorded by docket",
+        Verdict::WorkBranchUnresolved => "could not resolve the work branch",
         Verdict::ChecksMissing => "no passing checks for this head",
         Verdict::ChecksPending => "checks are still running",
         Verdict::ChecksFailed => "checks did not pass",

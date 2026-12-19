@@ -6,6 +6,7 @@ use crate::{
     Repository,
     coordinator::Config,
     forge::Remote,
+    pull::rules::Rules,
     pull::signed::{ApprovalJournal, KeyProvider, SignedApproveRequest, TrustLock, TrustStore},
 };
 use docket_platform::{checkout, expand_home};
@@ -13,6 +14,7 @@ use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -22,7 +24,8 @@ pub struct Store<'a> {
     checkout: PathBuf,
     base: PathBuf,
     watched: bool,
-    target_branch: Option<String>,
+    // Linked rules are read eagerly, as before; others resolve on first use.
+    rules: OnceLock<Rules>,
     url: &'a str,
     slug: &'a str,
     number: u64,
@@ -137,12 +140,15 @@ impl<'a> Store<'a> {
                 .map_err(|_error| Verdict::Unavailable)?
                 .join(crate::store_paths::ROOT)
         };
-        let target_branch = Repository::code_link(&checkout).map(|link| link.branch);
+        let rules = OnceLock::new();
+        if let Some(link) = Repository::code_link(&checkout) {
+            drop(rules.set(Rules::linked(link.branch)));
+        }
         Ok(Self {
             checkout,
             base,
             watched,
-            target_branch,
+            rules,
             url,
             slug,
             number,
@@ -173,14 +179,20 @@ impl<'a> Store<'a> {
         &self.checkout
     }
 
+    /// The merge rules for this checkout's pull requests.
     #[must_use]
-    pub const fn is_linked(&self) -> bool {
-        self.target_branch.is_some()
+    pub fn rules(&self) -> &Rules {
+        self.rules.get_or_init(|| Rules::resolve(&self.checkout))
+    }
+
+    #[must_use]
+    pub fn is_linked(&self) -> bool {
+        self.rules().is_linked()
     }
 
     #[must_use]
     pub fn target_branch(&self) -> Option<&str> {
-        self.target_branch.as_deref()
+        self.rules().work_branch()
     }
 
     #[must_use]
@@ -189,12 +201,11 @@ impl<'a> Store<'a> {
     }
 
     /// Return whether a pull request targeting `base_ref_name` may be approved
-    /// in this checkout. Unlinked checkouts permit any target branch.
+    /// in this checkout. Checkouts whose work branch is their default branch permit
+    /// any target branch; an unresolved work branch permits none.
     #[must_use]
     pub fn allows_target(&self, base_ref_name: &str) -> bool {
-        self.target_branch
-            .as_deref()
-            .is_none_or(|branch| branch == base_ref_name)
+        self.rules().allows_target(base_ref_name)
     }
 
     /// Watch-only receipts can be displayed but do not identify a merge target.
@@ -243,12 +254,15 @@ impl<'a> Store<'a> {
 
     /// Return whether a pull request in this checkout is recorded (either by its
     /// build branch pattern naming an existing ticket or by committed `recorded-pulls.txt`).
-    /// Unlinked checkouts permit all pull requests.
+    /// Checkouts whose work branch is their default branch permit all pull requests.
     /// # Errors
-    /// Fails closed on malformed/symlinked `HEAD:recorded-pulls.txt` or unreadable git/tickets.
+    /// Fails closed on an unresolved work branch, malformed/symlinked
+    /// `HEAD:recorded-pulls.txt` or unreadable git/tickets.
     pub fn is_recorded(&self, head_ref_name: &str) -> Result<bool, Verdict> {
-        if self.target_branch.is_none() {
-            return Ok(true);
+        match self.rules() {
+            Rules::Open => return Ok(true),
+            Rules::Unresolved(_) => return Err(Verdict::WorkBranchUnresolved),
+            Rules::WorkBranch { .. } => {}
         }
         let recorded = super::super::recorded::Recorded::load(&self.checkout)?;
         Ok(recorded.recognizes_pull(self.url, head_ref_name))
@@ -256,8 +270,12 @@ impl<'a> Store<'a> {
 
     /// Check both recorded status and target branch for this checkout.
     /// # Errors
-    /// Returns `Verdict::Unrecorded`, `Verdict::WrongTarget`, or a store read error.
+    /// Returns `Verdict::WorkBranchUnresolved`, `Verdict::Unrecorded`, `Verdict::WrongTarget`,
+    /// or a store read error.
     pub fn allows_pull(&self, head_ref_name: &str, base_ref_name: &str) -> Result<(), Verdict> {
+        if self.rules().error().is_some() {
+            return Err(Verdict::WorkBranchUnresolved);
+        }
         if !self.is_recorded(head_ref_name)? {
             return Err(Verdict::Unrecorded);
         }
@@ -271,7 +289,7 @@ impl<'a> Store<'a> {
     /// Unlinked checkouts permit any check/base state here.
     /// # Errors
     /// Returns `ChecksMissing`, `ChecksPending`, `ChecksFailed`, `BaseBehind`, or `Unavailable`.
-    pub const fn allows_freshness(&self, live: LiveCheck) -> Result<(), Verdict> {
+    pub fn allows_freshness(&self, live: LiveCheck) -> Result<(), Verdict> {
         if !self.is_linked() {
             return Ok(());
         }
@@ -301,9 +319,10 @@ impl<'a> Store<'a> {
             .map_or_else(|reason| reason, |_| Verdict::OwnerApproved)
     }
 
-    /// Return the validated approval time for this exact head, refusing unrecorded,
-    /// off-target, unverified-check, or behind-base pull requests in linked repositories
-    /// even when a receipt exists.
+    /// Return the validated approval time for this exact head, refusing unrecorded or
+    /// off-target pull requests where the work branch is not the default branch, and
+    /// unverified-check or behind-base pull requests in linked repositories, even when a
+    /// receipt exists.
     /// # Errors
     /// Returns `Verdict::Unrecorded`, `Verdict::WrongTarget`, `Verdict::ChecksMissing`,
     /// `Verdict::ChecksPending`, `Verdict::ChecksFailed`, `Verdict::BaseBehind`, or the
@@ -321,7 +340,8 @@ impl<'a> Store<'a> {
     }
 
     /// Return the validated approval provenance for this exact head, refusing unrecorded or
-    /// off-target pull requests in linked repositories even when a receipt exists.
+    /// off-target pull requests where the work branch is not the default branch, even when
+    /// a receipt exists.
     /// # Errors
     /// Returns `Verdict::Unrecorded`, `Verdict::WrongTarget`, or the same refusal as `provenance`.
     pub fn provenance_pull(
