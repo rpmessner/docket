@@ -35,6 +35,8 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "close ID --reason done"),
         (Write, "reopen ID"),
         (Write, "build-limit 2 --owner"),
+        (Write, "work-branch staging --owner"),
+        (Write, "work-branch --clear --owner"),
         (Write, "park-unmarked"),
         (Write, "park --owner"),
         (Write, "unpark --owner"),

@@ -115,6 +115,11 @@ read, or whose view disagrees with its command line.
     `docket branch --json` resolves `default_branch` from cached `origin/HEAD` without fetching.
     If the file or key is absent, `work_branch` equals `default_branch`. An unreadable or invalid
     file or a missing cached target causes a refusal naming the file at the ref.
+    Without a link, the owner may register a work branch locally with `docket work-branch NAME
+    --owner` (`<git common dir>/docket/work-branch`, one name and a newline). It applies when
+    the cached default branch's `docket.toml` sets no `work_branch`; when both are set they must
+    match. A disagreement, an unreadable registration or a registered branch missing from cached
+    `origin` is refused, never resolved to the default branch. Linked projects ignore it.
 
 ### Local setup (docket-ftn)
 
@@ -511,8 +516,8 @@ Screen states and their words:
     PR #174 (docket-of9) replaced the old `pulls/` records with `approvals/OWNER/REPO/NUMBER/HEAD.json`.
     For `watch`, start at the platform's docket data directory. For `repos`, start at `<git common dir>/docket/`.
 
-    Worktrees share `go/<ticket-id>` (the JSON object above) and `build-limit` (a nonnegative
-    integer). The global limit stays in user config. Unlike tracked files or a records branch,
+    Worktrees share `go/<ticket-id>` (the JSON object above), `build-limit` (a nonnegative
+    integer) and `work-branch` (one branch name). The global limit stays in user config. Unlike tracked files or a records branch,
     these files need no commit or sync, cannot block a fast-forward and survive ticket merges.
     They have no Git history and do not travel to another clone. Plain files keep this small
     store inspectable without a database dependency.

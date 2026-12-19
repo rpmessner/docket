@@ -54,8 +54,9 @@ absolute path for reading branches and worktrees. Keep it read-only. Tickets
 and Docket records stay in the ticket checkout.
 
 Without a link, `work_branch` defaults to `default_branch` (cached origin/HEAD)
-unless `docket.toml` on that branch sets it. Local edits do not count. The
-command never fetches. Stop on failure. Do not guess a base.
+unless `docket.toml` on that branch sets it or the owner registered one with
+`docket work-branch`. Agents never change that registration. Local edits do not
+count. The command never fetches. Stop on failure. Do not guess a base.
 
 Before each go dispatch, coordinators run `docket capacity --json`. Start only
 IDs in `next`, label the terminal `ticket=<id>`, then recheck. For two tickets
