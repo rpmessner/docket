@@ -8,7 +8,7 @@ use docket_core::{
     pickup::Pickup,
     slots::{
         JobKind,
-        reading::{Action, Live, Queued, UNGRANTED},
+        reading::{Action, Live, Queued, Reading, UNGRANTED},
     },
 };
 use serde::Serialize;
@@ -143,17 +143,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         Slots::Ranked(reading) => Some(reading),
         Slots::Unranked | Slots::Paused(_) | Slots::Refused(_) => None,
     };
-    // A `--self` build holds its slot with no working terminal: count it as running.
-    let builds = snapshot.as_ref().map(|s| {
-        let mut builds = s.builds.clone();
-        builds.extend(
-            reading
-                .iter()
-                .flat_map(|r| &r.self_builds)
-                .map(|held| held.ticket.clone()),
-        );
-        builds
-    });
+    let builds = snapshot.as_ref().map(|s| counted(&s.builds, reading));
     let capacity = limits.capacity(repo.prefix(), repo.repo_limit, builds.as_deref());
     let status = match capacity.remaining {
         _ if parked => "parked",
@@ -172,24 +162,8 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         .flat_map(|r| &r.waiting)
         .filter(|queued| Some(queued.project.as_str()) == prefix)
         .collect();
-    let free = reading
-        .zip(settings.total)
-        .zip(capacity.running)
-        .map(|((r, total), running)| {
-            usize::try_from(total)
-                .unwrap_or(usize::MAX)
-                .saturating_sub(running)
-                .saturating_sub(r.granted.len())
-        });
-    let ungranted: Vec<Ungranted<'_>> = reading
-        .iter()
-        .flat_map(|r| &r.ungranted)
-        .map(|run| Ungranted {
-            ticket: &run.ticket,
-            project: &run.project,
-            warning: UNGRANTED,
-        })
-        .collect();
+    let free = free(reading, settings.total, capacity.running);
+    let ungranted = ungranted(reading);
     let granted_ids: BTreeSet<&str> = granted.iter().map(|g| g.ticket.as_str()).collect();
     let waiting_ids: BTreeSet<&str> = waiting.iter().map(|w| w.ticket.as_str()).collect();
     let (next, excluded) = if snapshot.is_some() && !parked {
@@ -232,6 +206,43 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     .map_err(CliError::Stdout)
 }
 
+/// Working build terminals' labels plus `--self` builds, which hold their
+/// slots with no working terminal: everything counted as running.
+fn counted(builds: &[String], reading: Option<&Reading>) -> Vec<String> {
+    let mut builds = builds.to_vec();
+    builds.extend(
+        reading
+            .iter()
+            .flat_map(|r| &r.self_builds)
+            .map(|held| held.ticket.clone()),
+    );
+    builds
+}
+
+/// Total minus running builds and every project's live grants, once ranked.
+fn free(reading: Option<&Reading>, total: Option<u32>, running: Option<usize>) -> Option<usize> {
+    let ((reading, total), running) = reading.zip(total).zip(running)?;
+    Some(
+        usize::try_from(total)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(running)
+            .saturating_sub(reading.granted.len()),
+    )
+}
+
+/// Every project's running jobs that started without a grant.
+fn ungranted(reading: Option<&Reading>) -> Vec<Ungranted<'_>> {
+    reading
+        .iter()
+        .flat_map(|r| &r.ungranted)
+        .map(|run| Ungranted {
+            ticket: &run.ticket,
+            project: &run.project,
+            warning: UNGRANTED,
+        })
+        .collect()
+}
+
 /// Lines the text adds after the counts.
 struct Notes<'a> {
     paused: Option<&'a str>,
@@ -253,10 +264,10 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
     }
     let action = match args.cmd.path {
         "slot ask" => {
-            let word = args.words.get(1).copied().unwrap_or_default();
-            let job = serde_json::from_value::<JobKind>(serde_json::Value::from(word))
-                .ok()
-                .filter(|job| job.finishing())
+            let job = args
+                .words
+                .get(1)
+                .and_then(|word| JobKind::finishing_named(word))
                 .ok_or_else(|| usage("ask for fix_round, resume, step_up or after_pick"))?;
             Action::Ask { ticket, job }
         }
@@ -282,10 +293,7 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
             );
         }
         Slots::Unranked => {
-            return Err(io::Error::other(
-                "Herdr unavailable: slots can't be ranked now. Try again.",
-            )
-            .into());
+            return Err(io::Error::other(UNRANKED).into());
         }
     };
     let job = reading
@@ -322,28 +330,43 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
             waiting,
         })
     } else {
-        let said = match action {
-            Action::Ask { .. } => match (granted, waiting) {
-                (Some(grant), _) => format!(
-                    "Slot granted: {ticket}, {}. Start it by {}.",
-                    job_words(job),
-                    grant.expires
-                ),
-                (None, Some(queued)) => format!(
-                    "{ticket}, {}: waiting for a slot, place {} in line.",
-                    job_words(job),
-                    queued.place
-                ),
-                (None, None) => format!("{ticket}, {}: waiting for a slot.", job_words(job)),
-            },
-            Action::TakeSelf { .. } => format!(
-                "{ticket}: --self build running. It holds its slot until slot release, review or close."
-            ),
-            Action::Release { .. } => format!("{ticket}: slot freed."),
-        };
-        writeln!(io::stdout().lock(), "{said}")
+        writeln!(
+            io::stdout().lock(),
+            "{}",
+            said(action, job, granted, waiting)
+        )
     }
     .map_err(CliError::Stdout)
+}
+
+const UNRANKED: &str = "Herdr unavailable: slots can't be ranked now. Try again.";
+
+/// What a slot action did, as one line.
+fn said(
+    action: Action<'_>,
+    job: JobKind,
+    granted: Option<&Live>,
+    waiting: Option<&Queued>,
+) -> String {
+    match action {
+        Action::Ask { ticket, .. } => match (granted, waiting) {
+            (Some(grant), _) => format!(
+                "Slot granted: {ticket}, {}. Start it by {}.",
+                job_words(job),
+                grant.expires
+            ),
+            (None, Some(queued)) => format!(
+                "{ticket}, {}: waiting for a slot, place {} in line.",
+                job_words(job),
+                queued.place
+            ),
+            (None, None) => format!("{ticket}, {}: waiting for a slot.", job_words(job)),
+        },
+        Action::TakeSelf { ticket } => format!(
+            "{ticket}: --self build running. It holds its slot until slot release, review or close."
+        ),
+        Action::Release { ticket } => format!("{ticket}: slot freed."),
+    }
 }
 
 /// A job kind as a coordinator reads it.

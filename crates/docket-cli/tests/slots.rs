@@ -662,13 +662,24 @@ mod tests {
 
     /// `ready --go --json` pickup for `id`.
     fn pickup(home: &Path, root: &Path, id: &str) -> String {
-        let rows: Vec<serde_json::Value> =
+        #[derive(Deserialize)]
+        struct Row {
+            id: String,
+            pickup: String,
+        }
+        let rows: Vec<Row> =
             serde_json::from_slice(&ok(home, root, &["ready", "--go", "--json"])).unwrap();
-        rows.iter()
-            .find(|row| row["id"] == id)
-            .and_then(|row| row["pickup"].as_str())
-            .unwrap_or_default()
-            .to_owned()
+        rows.into_iter()
+            .find(|row| row.id == id)
+            .expect("the ticket is in ready --go")
+            .pickup
+    }
+
+    /// `slot ask --json`.
+    #[derive(Debug, Deserialize)]
+    struct Asked {
+        state: String,
+        job: String,
     }
 
     #[test]
@@ -707,14 +718,16 @@ mod tests {
         let new = go(&home, &home, &[]);
         // The fix round's build ended: its terminal is idle.
         herdr(&home, &[(&fix, "done")]);
-        let asked: serde_json::Value = serde_json::from_slice(&ok(
+        let asked: Asked = serde_json::from_slice(&ok(
             &home,
             &home,
             &["slot", "ask", &fix, "fix_round", "--json"],
         ))
         .unwrap();
-        assert_eq!(asked["state"], "granted", "{asked}");
-        assert_eq!(asked["job"], "fix_round");
+        assert_eq!(
+            (asked.state.as_str(), asked.job.as_str()),
+            ("granted", "fix_round")
+        );
         let shown = read(&home, &home);
         assert_eq!(tickets(&shown.granted), [fix.as_str()]);
         assert_eq!(shown.granted[0].job, "fix_round");
@@ -756,12 +769,12 @@ mod tests {
             "new",
             "it waits as a new start first"
         );
-        let asked: serde_json::Value =
+        let asked: Asked =
             serde_json::from_slice(&ok(&home, &home, &["slot", "ask", &id, "resume", "--json"]))
                 .unwrap();
         assert_eq!(
-            (asked["state"].as_str(), asked["job"].as_str()),
-            (Some("granted"), Some("resume"))
+            (asked.state.as_str(), asked.job.as_str()),
+            ("granted", "resume")
         );
         let events: Vec<(String, String)> = lines(&home)
             .into_iter()
@@ -849,7 +862,7 @@ mod tests {
         let shown = read(&home, &home);
         assert_eq!(tickets(&shown.granted), [id.as_str()]);
         assert_eq!(shown.granted[0].job, "design_round");
-        assert_eq!(shown.next, [id.clone()]);
+        assert_eq!(shown.next, std::slice::from_ref(&id));
         assert_eq!(pickup(&home, &home, &id), "granted");
         herdr(&home, &[(&id, "working")]);
         assert_eq!(read(&home, &home).running, Some(1));
@@ -904,7 +917,17 @@ mod tests {
     fn a_claimed_briefed_ticket_in_line_is_waiting_for_a_slot_not_stalled() {
         #[derive(Deserialize)]
         struct Report {
-            tickets: Vec<serde_json::Value>,
+            tickets: Vec<Row>,
+        }
+        #[derive(Debug, Deserialize)]
+        struct Row {
+            id: String,
+            accounted: Account,
+        }
+        #[derive(Debug, Deserialize)]
+        struct Account {
+            kind: String,
+            place: Option<usize>,
         }
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
@@ -928,13 +951,12 @@ mod tests {
         File::create(folder.join("brief.md")).unwrap();
         let report: Report =
             serde_json::from_slice(&ok(&home, &home, &["stalled", "--json"])).unwrap();
-        let row = report
-            .tickets
-            .iter()
-            .find(|row| row["id"] == third.as_str())
-            .unwrap();
-        assert_eq!(row["accounted"]["kind"], "waiting_for_slot", "{row}");
-        assert_eq!(row["accounted"]["place"], 3, "{row}");
+        let row = report.tickets.iter().find(|row| row.id == third).unwrap();
+        assert_eq!(
+            (row.accounted.kind.as_str(), row.accounted.place),
+            ("waiting_for_slot", Some(3)),
+            "{row:?}"
+        );
     }
 
     #[test]

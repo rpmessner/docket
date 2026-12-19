@@ -442,7 +442,8 @@ mod tests {
         assert!(
             read_at("2026-12-19T11:00:00Z", &history, &slots, &idle_terminal)
                 .lines
-                .is_empty()
+                .is_empty(),
+            "a stopped build with an idle terminal waits for its coordinator's ask"
         );
         let closed_then_reopened = World {
             startable: vec!["docket-1"],
@@ -467,8 +468,8 @@ mod tests {
         );
     }
 
-    fn ask(ticket: &str, job: JobKind) -> Option<Action<'_>> {
-        Some(Action::Ask { ticket, job })
+    fn ask(ticket: &str, job: JobKind) -> Action<'_> {
+        Action::Ask { ticket, job }
     }
 
     #[test]
@@ -483,7 +484,7 @@ mod tests {
             &[],
             &slots,
             &world,
-            ask("docket-abc", JobKind::FixRound),
+            Some(ask("docket-abc", JobKind::FixRound)),
         )
         .unwrap_err();
         assert_eq!(refused, Refusal::NoBuild);
@@ -497,7 +498,7 @@ mod tests {
                 &[],
                 &slots,
                 &world,
-                ask("docket-abc", JobKind::New)
+                Some(ask("docket-abc", JobKind::New))
             )
             .unwrap_err(),
             Refusal::NotFinishing
@@ -538,7 +539,7 @@ mod tests {
             &history,
             &slots,
             &world,
-            ask("dotfiles-fix", JobKind::FixRound),
+            Some(ask("dotfiles-fix", JobKind::FixRound)),
         )
         .unwrap();
         // The running builds' first read logs them started (the history starts at install).
@@ -570,7 +571,7 @@ mod tests {
             &history,
             &slots,
             &world,
-            ask("dotfiles-fix", JobKind::FixRound),
+            Some(ask("dotfiles-fix", JobKind::FixRound)),
         );
         assert_eq!(
             again.unwrap_err(),
@@ -610,7 +611,7 @@ mod tests {
             &[],
             &slots,
             &in_review,
-            ask("docket-pr", JobKind::FixRound),
+            Some(ask("docket-pr", JobKind::FixRound)),
         )
         .unwrap();
         assert_eq!(asked.granted[0].ticket, "docket-pr");
@@ -632,7 +633,7 @@ mod tests {
                 &[],
                 &slots,
                 &held,
-                ask("docket-pr", JobKind::Resume)
+                Some(ask("docket-pr", JobKind::Resume))
             )
             .unwrap_err(),
             Refusal::NotOpen,
@@ -752,7 +753,7 @@ mod tests {
         let quiet = read_at("2026-12-19T10:30:00Z", &history, &slots, &world);
         assert!(quiet.lines.is_empty(), "{:?}", quiet.lines);
         assert_eq!(quiet.self_builds[0].ticket, "docket-me");
-        assert!(quiet.granted.is_empty());
+        assert!(quiet.granted.is_empty(), "{:?}", quiet.granted);
         let released = act_at(
             "2026-12-19T11:00:00Z",
             &history,
@@ -767,7 +768,11 @@ mod tests {
             events(&released.lines),
             [("docket-me", Event::Freed), ("docket-next", Event::Granted)]
         );
-        assert!(released.self_builds.is_empty());
+        assert!(
+            released.self_builds.is_empty(),
+            "{:?}",
+            released.self_builds
+        );
         assert_eq!(
             act_at(
                 "2026-12-19T11:00:00Z",

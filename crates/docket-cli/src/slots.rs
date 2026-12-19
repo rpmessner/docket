@@ -59,10 +59,10 @@ pub(super) fn standings(limits: &Limits) -> docket_core::stalled::Slotted {
     if limits.global.is_none() {
         return BTreeMap::new();
     }
-    docket_platform::data_dir()
-        .and_then(|dir| History::new(&dir).read())
-        .map(|lines| reading::standings(&lines, Timestamp::now()))
-        .unwrap_or_default()
+    match docket_platform::data_dir().and_then(|dir| History::new(&dir).read()) {
+        Ok(lines) => reading::standings(&lines, Timestamp::now()),
+        Err(_unreadable) => BTreeMap::new(),
+    }
 }
 
 /// One project as the rank sees it.

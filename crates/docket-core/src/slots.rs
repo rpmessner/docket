@@ -30,6 +30,18 @@ pub enum JobKind {
 }
 
 impl JobKind {
+    /// A finishing job named as on the wire: `fix_round`, `resume`, `step_up` or `after_pick`.
+    #[must_use]
+    pub fn finishing_named(word: &str) -> Option<Self> {
+        match word {
+            "fix_round" => Some(Self::FixRound),
+            "resume" => Some(Self::Resume),
+            "step_up" => Some(Self::StepUp),
+            "after_pick" => Some(Self::AfterPick),
+            _ => None,
+        }
+    }
+
     /// Finishing work is a job on a ticket whose build already exists (decision 7).
     #[must_use]
     pub const fn finishing(self) -> bool {

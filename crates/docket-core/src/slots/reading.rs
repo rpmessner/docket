@@ -320,15 +320,24 @@ fn expiry(at: Timestamp) -> Timestamp {
     at.checked_add(GRANT_FOR).unwrap_or(Timestamp::MAX)
 }
 
+/// Whether a job may wait now.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Access {
+    /// It can no longer wait: a wait or grant leaves.
+    Closed,
+    /// It may keep a wait or a grant.
+    Stays,
+    /// It may keep a wait or a grant, or join the line.
+    Joins,
+}
+
 /// What one read sees of one job.
 #[derive(Clone, Copy)]
 struct Now {
     /// Its turn is working.
     working: bool,
-    /// It may keep a wait or a grant.
-    open: bool,
-    /// It may join the line.
-    joins: bool,
+    /// Whether it may keep a wait or a grant, or join the line.
+    access: Access,
     /// A `--self` build holds its slot with no working turn.
     held: bool,
     /// When its grant, if any, lapses.
@@ -347,11 +356,11 @@ fn event(state: State, now: Now) -> Option<Event> {
     match state {
         State::Running if now.held => None,
         State::Running => Some(Event::Freed),
-        State::Waiting | State::Granted if !now.open => Some(Event::Left),
+        State::Waiting | State::Granted if now.access == Access::Closed => Some(Event::Left),
         State::Granted if now.expires.is_some_and(|expires| now.at >= expires) => {
             Some(Event::Lapsed)
         }
-        State::NotStartable if now.joins => Some(Event::BecomesStartable),
+        State::NotStartable if now.access == Access::Joins => Some(Event::BecomesStartable),
         State::NotStartable | State::Waiting | State::Granted | State::Stopped | State::Done => {
             None
         }
@@ -493,8 +502,13 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
                 record.state,
                 Now {
                     working,
-                    open: open.job(id, record.job).is_some(),
-                    joins,
+                    access: if joins {
+                        Access::Joins
+                    } else if open.job(id, record.job).is_some() {
+                        Access::Stays
+                    } else {
+                        Access::Closed
+                    },
                     held: record.job == JobKind::SelfBuild && !done,
                     expires: record.granted.map(|(at, _)| expiry(at)),
                     at: seen.now,
@@ -699,7 +713,9 @@ fn lift(pauses: &mut Pauses, seen: &Seen<'_>) -> Option<WaitLine> {
 /// what is seen now, rank, and report.
 #[must_use]
 pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
-    run(history, seen, None).unwrap_or_default()
+    let open = Open::new(seen);
+    let (replayed, lines) = observed(history, seen, &open);
+    rank_and_report(replayed, lines, seen, &open)
 }
 
 /// One read with a coordinator's action applied after what is seen now and
@@ -711,21 +727,28 @@ pub fn act_on(
     seen: &Seen<'_>,
     action: Action<'_>,
 ) -> Result<Reading, Refusal> {
-    run(history, seen, Some(action))
+    let open = Open::new(seen);
+    let (mut replayed, mut lines) = observed(history, seen, &open);
+    lines.extend(act(&mut replayed, seen, &open, action)?);
+    Ok(rank_and_report(replayed, lines, seen, &open))
 }
 
-fn run(
-    history: &[WaitLine],
-    seen: &Seen<'_>,
-    action: Option<Action<'_>>,
-) -> Result<Reading, Refusal> {
+/// The history replayed, the reading coordinator's pause lifted and what is
+/// seen now applied, with the lines that logs.
+fn observed(history: &[WaitLine], seen: &Seen<'_>, open: &Open<'_>) -> (Replayed, Vec<WaitLine>) {
     let mut replayed = replay(history);
     let mut lines: Vec<WaitLine> = lift(&mut replayed.pauses, seen).into_iter().collect();
-    let open = Open::new(seen);
-    lines.extend(observe(&mut replayed, seen, &open));
-    if let Some(action) = action {
-        lines.extend(act(&mut replayed, seen, &open, action)?);
-    }
+    lines.extend(observe(&mut replayed, seen, open));
+    (replayed, lines)
+}
+
+/// Rank the waiting jobs into free slots and report the read.
+fn rank_and_report(
+    replayed: Replayed,
+    mut lines: Vec<WaitLine>,
+    seen: &Seen<'_>,
+    open: &Open<'_>,
+) -> Reading {
     let Replayed {
         mut records,
         starts,
@@ -793,13 +816,13 @@ fn run(
         .into_iter()
         .filter(|job| !grants.iter().any(|grant| grant.ticket == job.ticket))
         .collect();
-    Ok(Reading {
+    Reading {
         lines,
         granted: live(&records),
         waiting: queue(&line(&left, &occupied, seen.settings, &starts)),
         self_builds,
         ungranted,
-    })
+    }
 }
 
 /// Where a job stands in the history, for pickup data.
