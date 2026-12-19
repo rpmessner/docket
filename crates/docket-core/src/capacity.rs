@@ -533,7 +533,11 @@ mod slot_settings_tests {
 
     fn write(dir: &std::path::Path, text: &str) -> PathBuf {
         let path = dir.join("config.toml");
-        std::fs::write(&path, text).unwrap();
+        use std::io::Write;
+        std::fs::File::create(&path)
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
         path
     }
 
