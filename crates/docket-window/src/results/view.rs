@@ -589,10 +589,10 @@ fn comment_button(t: Theme, index: usize, count: usize) -> gpui::Stateful<Div> {
         .hover(|s| s.bg(rgb(t.surface)))
         .map(crate::hit!(format!("Comment {index}")))
         .child(Icon::Question.draw(13., color))
-        .child(if has {
-            comments_label("", count).trim_start().to_owned()
-        } else {
-            "Comment".into()
+        .child(match count {
+            0 => "Comment".to_owned(),
+            1 => "1 comment".to_owned(),
+            n => format!("{n} comments"),
         })
 }
 
