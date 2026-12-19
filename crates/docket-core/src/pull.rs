@@ -1,4 +1,5 @@
 //! Durable, local pull decisions. Never open a question store.
+pub mod carry;
 pub mod receipt;
 pub mod recorded;
 pub mod records;
