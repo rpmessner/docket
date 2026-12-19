@@ -93,7 +93,10 @@ impl RegistryFiles {
                     name,
                     text: Some(text),
                 }),
-                Err(e) if e.kind() == ErrorKind::NotFound => Ok(RegistryFile { name, text: None }),
+                // A file where the config folder should be means no registry there.
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                    Ok(RegistryFile { name, text: None })
+                }
                 Err(e) => Err(io(&path, e)),
             }
         };

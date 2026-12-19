@@ -552,6 +552,14 @@ mod tests {
         fs::remove_dir_all(&legacy).expect("uninstall foreman");
         let (code, stderr) = resolve("new");
         assert_eq!((code, notices(&stderr)), (Some(0), 0), "{stderr}");
+
+        // A file where docket's config folder belongs reads as no registry there.
+        fs::remove_dir_all(&config).expect("config");
+        put(&config, "").expect("file");
+        fs::create_dir(&legacy).expect("legacy");
+        put(legacy.join("foreman.toml"), &old).expect("legacy");
+        let (code, stderr) = resolve("old");
+        assert_eq!((code, notices(&stderr)), (Some(0), 1), "{stderr}");
     }
     #[test]
     fn foreman_fallback_is_read_only_and_local_config_wins() {
