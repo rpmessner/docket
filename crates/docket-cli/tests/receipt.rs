@@ -1221,6 +1221,137 @@ mod tests {
         refused(root, false, "unavailable");
     }
 
+    /// The tip of a git command's output, in the fixture's identity.
+    fn git_out(root: &Path, args: &[&str]) -> String {
+        let result = Command::new("git")
+            .current_dir(root)
+            .env_clear()
+            .env("HOME", root)
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.org")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.org")
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout)
+            .expect("utf8")
+            .trim()
+            .to_owned()
+    }
+
+    #[derive(Deserialize, Debug, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Carried {
+        version: u8,
+        pull: String,
+        head: String,
+        approved: bool,
+        approved_at: String,
+        reason: String,
+        approved_head: String,
+    }
+
+    /// docket-p9m.8: approved at A, then main moves and the coordinator merges the tip.
+    #[test]
+    fn a_clean_tip_merge_carries_the_approval_and_names_the_approved_head() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = dir.path();
+        checkout(root);
+        put(&root.join(".gitignore"), "docket/\ngh\nlive.json\n");
+        put(&root.join("a.txt"), "a1\n");
+        git_out(root, &["add", "-A"]);
+        git_out(root, &["commit", "-qm", "seed"]);
+        git_out(root, &["branch", "-M", "main"]);
+        git_out(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git_out(
+            root,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        git_out(root, &["checkout", "-qb", "pr"]);
+        put(&root.join("a.txt"), "a1 pr\n");
+        git_out(root, &["commit", "-qam", "pull request"]);
+        let approved = git_out(root, &["rev-parse", "HEAD"]);
+        receipt(&root.join(".git"), &approved, &approved);
+        git_out(root, &["checkout", "-q", "main"]);
+        put(&root.join("b.txt"), "b1\n");
+        git_out(root, &["add", "-A"]);
+        git_out(root, &["commit", "-qm", "main moves"]);
+        git_out(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git_out(root, &["checkout", "-q", "pr"]);
+        git_out(
+            root,
+            &["merge", "--no-ff", "--no-edit", "-q", "origin/main"],
+        );
+        let merged = git_out(root, &["rev-parse", "HEAD"]);
+        put(
+            &root.join("docket/config.toml"),
+            &format!("repos = [{root:?}]"),
+        );
+        crate::executable::install(
+            &root.join("gh"),
+            &format!(
+                "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName' ] || exit 1\ncat live.json\n"
+            ),
+            0o755,
+        );
+        let live = |head: &str| {
+            put(
+                &root.join("live.json"),
+                &format!(
+                    r#"{{"url":"{URL}","state":"OPEN","headRefOid":"{head}","headRefName":"feat/demo-1-work","baseRefName":"main"}}"#
+                ),
+            );
+        };
+        live(&merged);
+        let output = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .env("HOME", root)
+            .env("XDG_DATA_HOME", root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .args(["pull", "show", URL, "--json"])
+            .output()
+            .expect("show");
+        assert!(output.status.success(), "{output:?}");
+        let carried: Carried = serde_json::from_slice(&output.stdout).expect("json");
+        assert_eq!(
+            carried,
+            Carried {
+                version: 1,
+                pull: URL.into(),
+                head: merged.clone(),
+                approved: true,
+                approved_at: "2026-12-15T00:00:00Z".into(),
+                reason: "approval_carried".into(),
+                approved_head: approved.clone(),
+            }
+        );
+        let text = show_text(root);
+        assert!(
+            text.contains(&format!(
+                "Approved by owner for {approved}, carried to {merged}"
+            )),
+            "{text}"
+        );
+
+        // An extra commit after the merge: stale, with the six keys unchanged.
+        put(&root.join("b.txt"), "b1 more\n");
+        git_out(root, &["commit", "-qam", "more"]);
+        live(&git_out(root, &["rev-parse", "HEAD"]));
+        refused(root, true, "stale");
+        // The approved head itself still reads owner_approved, without approved_head.
+        live(&approved);
+        let exact = show(root, true);
+        assert_eq!(exact.reason, "owner_approved");
+    }
+
     #[test]
     fn records_merge_is_off_unless_committed_on_the_default_branch() {
         let dir = records_project("prefix = 'demo'\nwork_branch = 'develop'\n");

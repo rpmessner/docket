@@ -19,6 +19,9 @@ pub enum Verdict {
     /// docket-0my: every changed path is under `tickets/` or `builds/`, into the work branch, required
     /// checks pass and the project turned records merges on. No owner approval.
     RecordsOnly,
+    /// docket-p9m.8: the owner approved an earlier head and every commit since is a clean tip
+    /// merge. Reported with `approved_head`.
+    ApprovalCarried,
     Missing,
     Malformed,
     UnsupportedVersion,

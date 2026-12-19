@@ -128,6 +128,29 @@ fn read_ticket_ids(main: &Path) -> Result<BTreeSet<String>, Verdict> {
     Ok(ids)
 }
 
+fn ticket_prefix(main: &Path) -> Result<Option<String>, Verdict> {
+    Ok(match Repository::code_link(main) {
+        Some(link) => link.prefix,
+        // The project is its own ticket folder.
+        None => {
+            crate::config::Config::load(main)
+                .map_err(|_error| Verdict::Unavailable)?
+                .prefix
+        }
+    })
+}
+
+/// The ticket file a head branch names (`<kind>/<prefix>-<ticket id>-<slug>`), whether or not
+/// it exists, or `None` when the branch names no ticket.
+/// # Errors
+/// The main checkout or its prefix cannot be read.
+pub(crate) fn branch_ticket(root: &Path, branch: &str) -> Result<Option<PathBuf>, Verdict> {
+    let main = main_root(root)?;
+    Ok(ticket_prefix(&main)?
+        .and_then(|prefix| branch_ticket_id(branch, &prefix))
+        .map(|id| main.join("tickets").join(format!("{id}.md"))))
+}
+
 fn branch_ticket_id(branch: &str, prefix: &str) -> Option<String> {
     let (kind, rest) = branch.split_once('/')?;
     if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_lowercase()) || rest.contains('/') {
@@ -171,15 +194,7 @@ impl Recorded {
     /// missing work-branch ref has no committed records.
     pub fn load(root: &Path) -> Result<Self, Verdict> {
         let main = main_root(root)?;
-        let prefix = match Repository::code_link(&main) {
-            Some(link) => link.prefix,
-            // The project is its own ticket folder.
-            None => {
-                crate::config::Config::load(&main)
-                    .map_err(|_error| Verdict::Unavailable)?
-                    .prefix
-            }
-        };
+        let prefix = ticket_prefix(&main)?;
         let urls = match record_revision(&main)? {
             Some(rev) => match read_committed_bytes(&main, &rev)? {
                 Some(bytes) => parse_committed(&bytes)?,

@@ -147,6 +147,8 @@ struct Lookup {
     head: String,
     reason: Verdict,
     approved_at: Option<String>,
+    // The earlier approved head, only with `ApprovalCarried`.
+    approved_head: Option<String>,
     // The resolution error behind `WorkBranchUnresolved`.
     detail: Option<String>,
 }
@@ -177,17 +179,13 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
     if live.url != url {
         return Err(Verdict::WrongPull);
     }
-    let (reason, approved_at) = match live.state.as_str() {
+    let (reason, approved_at, approved_head) = match live.state.as_str() {
         "OPEN" => {
             let freshness = if store.is_linked() {
                 let checks = evaluate_checks(live.status_check_rollup.as_deref().unwrap_or(&[]));
                 let base = if checks == CheckStatus::Passed
                     && store
-                        .provenance_pull(
-                            &live.head_ref_oid,
-                            &live.head_ref_name,
-                            &live.base_ref_name,
-                        )
+                        .approval_pull(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name)
                         .is_ok()
                 {
                     read_base_freshness(&store, &live.head_ref_oid)
@@ -206,16 +204,19 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
                 live.status_check_rollup.as_deref().unwrap_or(&[]),
                 || read_files(&store, url, live.changed_files),
             ) {
-                Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string())),
-                Ok(Allowed::Records) => (Verdict::RecordsOnly, None),
-                Err(reason) => (reason, None),
+                Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string()), None),
+                Ok(Allowed::Carried { head, at }) => {
+                    (Verdict::ApprovalCarried, Some(at.to_string()), Some(head))
+                }
+                Ok(Allowed::Records) => (Verdict::RecordsOnly, None, None),
+                Err(reason) => (reason, None, None),
             }
         }
         "CLOSED" | "MERGED" => {
             notify_finished(url);
             let _cleanup =
                 docket_core::Repository::retire_pull_holds(store.checkout(), url, started);
-            (Verdict::Closed, None)
+            (Verdict::Closed, None, None)
         }
         _ => return Err(Verdict::Unavailable),
     };
@@ -234,6 +235,7 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
         head: live.head_ref_oid,
         reason,
         approved_at,
+        approved_head,
         detail,
     })
 }
@@ -246,25 +248,33 @@ struct Report<'a> {
     approved: bool,
     approved_at: Option<String>,
     reason: Verdict,
+    // docket-p9m.8: present only with `approval_carried`, so other answers keep their key set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approved_head: Option<String>,
 }
 
 pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
-    let (head, reason, approved_at, detail) = match lookup(url) {
+    let (head, reason, approved_at, approved_head, detail) = match lookup(url) {
         Ok(found) => (
             Some(found.head),
             found.reason,
             found.approved_at,
+            found.approved_head,
             found.detail,
         ),
-        Err(reason) => (None, reason, None, None),
+        Err(reason) => (None, reason, None, None, None),
     };
     let verdict = Report {
         version: 1,
         pull: url,
         head,
-        approved: matches!(reason, Verdict::OwnerApproved | Verdict::RecordsOnly),
+        approved: matches!(
+            reason,
+            Verdict::OwnerApproved | Verdict::ApprovalCarried | Verdict::RecordsOnly
+        ),
         approved_at,
         reason,
+        approved_head,
     };
     if json {
         output::json(&verdict)
@@ -278,6 +288,13 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
             writeln!(
                 out,
                 "{url}: Allowed without owner approval for {}: {}",
+                verdict.head.as_deref().unwrap_or_default(),
+                message(reason)
+            )
+        } else if let Some(approved) = verdict.approved_head.as_deref() {
+            writeln!(
+                out,
+                "{url}: Approved by owner for {approved}, carried to {}: {}",
                 verdict.head.as_deref().unwrap_or_default(),
                 message(reason)
             )
@@ -298,6 +315,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         if matches!(
             reason,
             Verdict::OwnerApproved
+                | Verdict::ApprovalCarried
                 | Verdict::RecordsOnly
                 | Verdict::Missing
                 | Verdict::Stale
@@ -531,6 +549,7 @@ fn message(reason: Verdict) -> &'static str {
         Verdict::RecordsOnly => {
             "records only: every change is under tickets/ or builds/ and required checks pass"
         }
+        Verdict::ApprovalCarried => "every commit since is a clean merge of the base branch",
         Verdict::Missing => "no approval record",
         Verdict::Stale => "head changed",
         Verdict::Closed => "pull request is not open",
