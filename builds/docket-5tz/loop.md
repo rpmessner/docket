@@ -1,0 +1,30 @@
+# Loop: docket-5tz
+
+- Build name: prmention
+- Tickets: docket-5tz
+- Worktree: ~/dev/utils/prmention
+- Branch: fix/docket-5tz-pr-mention
+- Base SHA: 0f10ad639469806161e0a7cb5d235c4553bf9518
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-5tz/brief.md
+- Report: ~/dev/utils/docket/builds/docket-5tz/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-19T17:24:32Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name prmention --branch fix/docket-5tz-pr-mention", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T17:24:32Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name prmention --branch fix/docket-5tz-pr-mention", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t2z6
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T17:24:36Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-haiku-5-5", "evidence": "terminal t2z6", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-5tz/report.md at 2026-12-19T17:56:45Z
+- Stage log: {"at": "2026-12-19T17:56:45Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 76f015149713b451d213205a5f03c343cea6dd48", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T17:56:45Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 76f015149713b451d213205a5f03c343cea6dd48", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T17:56:52Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/409 at 76f015149713b451d213205a5f03c343cea6dd48", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T18:14:24Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "owner approved this head", "evidence": "https://github.com/rpmessner/docket/pull/409 at 76f015149713b451d213205a5f03c343cea6dd48", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T18:15:05Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/409", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T18:15:09Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 409.", "foreman": "t2j6"}

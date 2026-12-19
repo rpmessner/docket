@@ -41,3 +41,4 @@ No
 
 ## Notes
 - 2026-12-18 docket: Backlog: Created without an approved epic
+- 2026-12-19 user: 2026-12-19 coordinator: correction from docket-j7g. The report's claim that deferred approvals go through tell_pull is wrong for the replay path. wake/deferred.rs Record::replay sent without journaling, and resume read a stale in-memory book, so an approval refused while the coordinator was unreachable was never resent. Fixed in docket-j7g.

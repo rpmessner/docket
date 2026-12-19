@@ -2,7 +2,7 @@
 id: docket-0my
 title: "Optional: the coordinator may merge a tickets-only pull request into the work branch without Approve"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: null
 blocked_by: ["docket-nu9"]
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-18
 closed: null
 close_reason: null
+stage: "merge-approval"
 ---
 
 ## For you
@@ -32,3 +33,4 @@ No
 
 ## Notes
 - 2026-12-18 docket: Backlog: Created without an approved epic
+- 2026-12-19 user: Coordinator instruction 2026-12-19: owner picked A on docket-q-1accdba2dd1b728a. Records-only merges cover tickets/ and builds/; anything else disqualifies. Tests for builds/-only, mixed, and one outside file. Then republish to #396; the owner approves the new head.

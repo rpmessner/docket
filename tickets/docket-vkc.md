@@ -2,7 +2,7 @@
 id: docket-vkc
 title: "Read the Jev key from 1Password"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-nwi
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-19
+close_reason: "Merged as pull request 410."
+stage: "end"
 ---
 
 ## For you
