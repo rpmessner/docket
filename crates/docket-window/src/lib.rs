@@ -214,6 +214,7 @@ impl Shell {
             if shell.active {
                 shell.activate_pulls(cx);
                 shell.refresh_update_status(cx);
+                shell.refresh_revision_mark(cx);
             } else {
                 shell.cancel_divider();
                 shell.popup.dismiss();
@@ -374,6 +375,7 @@ impl Shell {
         if startup {
             self.restore_relaunch_session(cx);
             self.refresh_update_status(cx);
+            self.refresh_revision_mark(cx);
         }
         self.check_alerts(cx);
         self.graph.invalidate();

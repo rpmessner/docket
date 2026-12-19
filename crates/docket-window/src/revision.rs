@@ -79,6 +79,13 @@ impl Shell {
         changed
     }
 
+    /// Refreshes the mark at startup and whenever the window is activated.
+    pub(crate) fn refresh_revision_mark(&mut self, cx: &mut Context<Self>) {
+        if self.refresh_revision() {
+            cx.notify();
+        }
+    }
+
     /// A press outside an open card closes it and is consumed, like the footer menus.
     pub(crate) fn revision_press(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
         if !self.revision.open || self.revision.inside(e.position) {
