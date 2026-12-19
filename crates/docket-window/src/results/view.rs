@@ -396,18 +396,7 @@ fn composer_box(t: Theme, heading: &str, composer: &super::Composer, cx: &Contex
             format!("Comment on \u{201c}{heading}\u{201d}"),
             t.muted,
         ))
-        .child(
-            div()
-                .min_h(px(58.))
-                .p_2()
-                .rounded(px(6.))
-                .bg(rgb(t.background))
-                .border_1()
-                .border_color(rgb(t.control_border()))
-                .text_size(px(13.))
-                .text_color(rgb(t.foreground))
-                .children(composer.editor.clone()),
-        )
+        .children(composer.editor.clone())
         .child(
             div()
                 .flex()

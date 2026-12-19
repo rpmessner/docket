@@ -43,7 +43,7 @@ impl Shell {
     pub(super) fn answers_at(&self, index: usize) -> usize {
         self.repo_questions(index)
             .iter()
-            .filter(|q| q.header.status == docket_core::question::State::Answered)
+            .filter(|q| crate::answered::listed(q))
             .count()
     }
 

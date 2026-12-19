@@ -745,4 +745,23 @@ fn close_research(
 }
 
 #[cfg(test)]
+impl Shell {
+    pub(crate) fn composer_editor(&self) -> Option<Entity<Editor>> {
+        self.results.composer.as_ref()?.editor.clone()
+    }
+    pub(crate) const fn results_scroll(&self) -> &gpui::ScrollHandle {
+        &self.results.scroll
+    }
+    pub(crate) fn results_error(&self) -> Option<&str> {
+        self.results.error.as_deref()
+    }
+    /// Name the coordinator on a receipt without a live Herdr route.
+    pub(crate) fn receipt_coordinator(&mut self, address: &str) {
+        if let Some(done) = &mut self.results.finished {
+            done.coordinator = Some(address.to_owned());
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests;

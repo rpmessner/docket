@@ -123,6 +123,14 @@ impl Shell {
             .insert(id.clone(), Notice::new(q, root, message));
         self.inbox.pending = Some(id);
     }
+    /// Settle a delivery without Herdr, for screenshots of a delivered receipt.
+    #[cfg(test)]
+    pub(crate) fn settle_notice(&mut self, id: &str, result: Result<(), String>) {
+        if let Some(notice) = self.inbox.notices.get_mut(id) {
+            notice.result = Some(result);
+        }
+        self.inbox.pending = None;
+    }
     /// The delivery result for a question's latest answer, once known.
     pub(super) fn notice_result(&self, id: &str) -> Option<Result<(), String>> {
         self.inbox.notices.get(id)?.result.clone()
