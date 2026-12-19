@@ -6,9 +6,10 @@ mod tests {
     use docket_core::slots::{
         Job, JobKind, Lending, Occupied, ProjectSlots, Size, Slot, SlotSettings, Tier, Why,
         history::{Event, History, WaitLine},
+        notice,
         reading::{Reading, Seen, read},
     };
-    use jiff::Timestamp;
+    use jiff::{Timestamp, tz::TimeZone};
     use std::{
         collections::BTreeSet,
         fs,
@@ -479,6 +480,59 @@ mod tests {
             .filter(|line| line.event == Event::Granted)
             .count();
         assert_eq!(grants, 1);
+    }
+
+    /// One grant, read by two readers, is owed one notice; a lapse and re-grant
+    /// is a new grant with a new time, owed its own notice.
+    #[test]
+    fn each_grant_is_owed_one_notice_and_a_regrant_after_a_lapse_another() {
+        let slots = settings(4, &[]);
+        let go = World {
+            startable: vec!["docket-abc"],
+            ..World::default()
+        };
+        let mut history = Vec::new();
+        let first = read_at("2026-12-19T10:00:00Z", &history, &slots, &go);
+        {
+            let owed = notice::owed(&first.lines);
+            assert_eq!(owed.len(), 1, "{:?}", first.lines);
+            assert_eq!(
+                notice::start_by(owed[0], &TimeZone::UTC).as_deref(),
+                Some("10:10")
+            );
+        }
+        history.extend(first.lines);
+
+        // The window's read and a CLI read of the same grant: nothing new is written.
+        let again = read_at("2026-12-19T10:01:00Z", &history, &slots, &go);
+        assert!(notice::owed(&again.lines).is_empty(), "{:?}", again.lines);
+
+        // Unused, the grant lapses and pauses the project until its coordinator
+        // reads its grants; that read lifts the pause and grants the job again at 10:12.
+        history.push(WaitLine::new(
+            at("2026-12-19T10:10:00Z"),
+            Event::Lapsed,
+            "docket",
+            "docket-abc",
+            JobKind::New,
+        ));
+        let blocked = read_at("2026-12-19T10:11:00Z", &history, &slots, &go);
+        assert!(
+            notice::owed(&blocked.lines).is_empty(),
+            "a paused project gets no grant: {:?}",
+            blocked.lines
+        );
+        let reader = World {
+            coordinator: Some("docket"),
+            ..go
+        };
+        let regrant = read_at("2026-12-19T10:12:00Z", &history, &slots, &reader);
+        let owed = notice::owed(&regrant.lines);
+        assert_eq!(owed.len(), 1, "{:?}", regrant.lines);
+        assert_eq!(
+            notice::start_by(owed[0], &TimeZone::UTC).as_deref(),
+            Some("10:22")
+        );
     }
 
     #[test]

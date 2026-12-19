@@ -572,6 +572,76 @@ mod tests {
             .unwrap();
         assert_eq!(granted.go_at, Some(format!("{}T00:00:00Z", child.created)));
     }
+    /// A fake Herdr with one coordinator terminal in `root` and a `sends` log.
+    fn coordinator_herdr(home: &Path, root: &Path) {
+        let script = format!(
+            r#"#!/bin/sh
+case "$1" in
+ls) echo '{{"terminals":[{{"address":"t42","state":"live"}}]}}' ;;
+get) echo '{{"address":"t42","state":"live","cwd":"{root}","labels":{{"role":"coordinator"}},"foreground":{{"name":"pi"}},"status":{{"app":"pi","state":"working"}}}}' ;;
+send) echo "$*" >> "$HOME/sends"; echo '{{}}' ;;
+*) exit 1 ;;
+esac
+"#,
+            root = root.canonicalize().unwrap().display(),
+        );
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        crate::executable::install(&home.join("bin/hc"), &script, 0o700);
+    }
+
+    /// A grant is noticed to the project's coordinator once, however many
+    /// reads see it (docs/specs/build-slots.md, decision 22).
+    #[test]
+    fn a_grant_is_noticed_to_the_coordinator_once_across_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let a = home.join("a");
+        project(&home, &a, "apple");
+        configure(&home, &[&a], "[builds]\nglobal = 3\n");
+        go(&home, &a, &[]);
+        coordinator_herdr(&home, &a);
+
+        let first = read(&home, &a);
+        let [grant] = first.granted.as_slice() else {
+            panic!("one grant expected: {first:?}");
+        };
+        // TZ=UTC in `on`, so the expiry's clock time is the notice's.
+        let start_by = grant.expires.get(11..16).expect("a clock time");
+        let expected = format!(
+            "send --json --if working t42 [docket] Slot granted: {}, build. Start it by {start_by}.\n",
+            grant.ticket
+        );
+        let sends = std::fs::read_to_string(home.join("sends")).unwrap();
+        assert_eq!(sends, expected);
+
+        // Another read sees the same grant: it is not noticed again.
+        let second = read(&home, &a);
+        assert_eq!(second.granted.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(home.join("sends")).unwrap(),
+            expected
+        );
+    }
+    /// No coordinator terminal to reach: the grant is still ranked and logged,
+    /// and no notice is sent or reported as a failure.
+    #[test]
+    fn an_unreachable_coordinator_gets_no_notice_and_the_grant_stands() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let a = home.join("a");
+        project(&home, &a, "apple");
+        configure(&home, &[&a], "[builds]\nglobal = 3\n");
+        go(&home, &a, &[]);
+        coordinator_herdr(&home, &a);
+        File::create(home.join("bin/hc"))
+            .unwrap()
+            .write_all(b"#!/bin/sh\necho '{\"terminals\":[]}'\n")
+            .unwrap();
+
+        let shown = read(&home, &a);
+        assert_eq!(shown.granted.len(), 1, "{shown:?}");
+        assert!(!home.join("sends").exists(), "no coordinator, no notice");
+    }
 
     /// Pack flow "An unused grant lapses", across processes. The grant made
     /// at 14:22 is in the history; any read from 14:32 on lapses it.
