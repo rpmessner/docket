@@ -39,9 +39,8 @@ fn scores(repo: &Repository) -> std::collections::BTreeMap<String, Scored> {
         repo.get(id)
             .is_some_and(|t| t.status() == docket_core::Status::Open)
     };
-    let records = match docket_core::jev::load(&repo.root) {
-        Ok(records) => records,
-        Err(_unreadable) => std::collections::BTreeMap::new(),
+    let Ok(records) = docket_core::jev::load(&repo.root) else {
+        return std::collections::BTreeMap::new();
     };
     records
         .into_iter()
