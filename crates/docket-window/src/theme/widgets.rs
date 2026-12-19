@@ -36,12 +36,16 @@ pub(crate) fn font(cx: &mut App) -> &'static str {
 // One full turn of the Building glyph, matched to the working indicator sampled
 // in evidence/herdr-sample.md (a 10-frame cycle at ~80 ms per frame).
 const BUILDING_TURN: std::time::Duration = std::time::Duration::from_millis(800);
+// Frame cap for the turn: the window repaints at most this often while only
+// Building glyphs animate. Each turn still takes BUILDING_TURN.
+const BUILDING_FPS: f32 = 8.;
 
 // gpui phase-locks every timed transformation to one app clock, paints the SVG once
 // and moves it without a re-render. Under reduced motion gpui draws the starting
 // pose, so the glyph stays still.
 fn building_turn() -> gpui::TimedTransformation {
     gpui::TimedTransformation::rotation(BUILDING_TURN, gpui::Transformation::default())
+        .with_max_fps(BUILDING_FPS)
 }
 
 static PROSE_FONTS: std::sync::OnceLock<(&'static str, &'static str)> = std::sync::OnceLock::new();
@@ -237,13 +241,14 @@ impl Theme {
 
 #[cfg(test)]
 mod building_turn_tests {
-    use super::{BUILDING_TURN, building_turn};
+    use super::{BUILDING_FPS, BUILDING_TURN, building_turn};
     use gpui::{TimedTransformation, Transformation};
 
     #[test]
     fn building_turn_is_a_sampled_full_turn_not_a_static_pose() {
         // Matches the 800 ms cycle in evidence/herdr-sample.md.
         assert_eq!(BUILDING_TURN.as_millis(), 800);
+        assert!((BUILDING_FPS - 8.).abs() < f32::EPSILON);
         assert_ne!(
             building_turn(),
             <TimedTransformation as From<Transformation>>::from(Transformation::default())
