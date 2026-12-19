@@ -572,14 +572,17 @@ pub(crate) fn rail_tab(
                 .left(px(1.))
                 .pt(px(2.))
                 .child(
+                    // The old 2 px bottom border with its round corners, on the tab's outer box.
+                    // Top and bottom offsets reach the 1 px top and bottom borders; sides have none.
                     div()
                         .absolute()
+                        .top(px(-1.))
+                        .bottom(px(-1.))
                         .left_0()
                         .right_0()
-                        // One pixel into the border, where the old 2 px bottom border was drawn.
-                        .bottom(px(-1.))
-                        .h(px(2.))
-                        .bg(rgb(t.accent)),
+                        .rounded(px(5.))
+                        .border_b_2()
+                        .border_color(rgb(t.accent)),
                 )
         })
         .id(id)
