@@ -2,7 +2,7 @@
 id: docket-s8y
 title: "Hover-revealed icons and outlines reflow text app-wide; reserve their space in the base layout"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-19
+close_reason: "Merged as pull request 407."
+stage: "end"
 ---
 
 ## For you
