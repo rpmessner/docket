@@ -2,7 +2,7 @@
 id: docket-qih
 title: "Pull card disables Send back when pr-assets design pictures fail"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,10 +11,10 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-19
+close_reason: "Merged as pull request 383."
 kind: break_fix
-stage: "build"
+stage: "close-out"
 ---
 
 ## For you

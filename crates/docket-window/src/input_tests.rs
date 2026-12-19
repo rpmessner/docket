@@ -18,6 +18,7 @@ mod divider;
 mod dock;
 mod docket_web_shots;
 mod finished;
+mod footer_menus;
 mod graph_input;
 mod history;
 pub(crate) mod kit;
