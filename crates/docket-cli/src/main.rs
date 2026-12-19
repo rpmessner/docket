@@ -88,6 +88,14 @@ fn require_config() -> io::Result<()> {
     Ok(())
 }
 
+/// Warns when the running window is older than this CLI. Commands that already
+/// reach the window skip the probe: a second request is not a free check.
+/// `ui` commands are the window's own controls; every other command checks the
+/// running window's revision after it has done its own work.
+fn warns_about_window(path: &str) -> bool {
+    path != "ui" && !path.starts_with("ui ")
+}
+
 fn run() -> Result<ExitCode, CliError> {
     let mut input = env::args_os()
         .skip(1)
@@ -148,7 +156,11 @@ fn run() -> Result<ExitCode, CliError> {
                 || (matches!(cmd.path, "build-limit" | "capacity set")
                     && args.options.contains_key("--repo")
                     && args.options.contains_key("--owner"));
+            let warn = warns_about_window(cmd.path);
             let result = dispatch(args, &input);
+            if warn {
+                output::revision_warning();
+            }
             if let Err(CliError::Repository(error)) = &result
                 && let Some(problem) = error.incomplete()
             {
