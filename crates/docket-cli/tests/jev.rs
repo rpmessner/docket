@@ -259,6 +259,11 @@ mod tests {
         fs::set_permissions(&op, fs::Permissions::from_mode(0o700)).expect("chmod");
     }
 
+    /// Whether the key appears anywhere in `bytes`, byte for byte.
+    fn leaks(bytes: &[u8]) -> bool {
+        bytes.windows(OP_KEY.len()).any(|w| w == OP_KEY.as_bytes())
+    }
+
     fn op_called(repo: &Repo) -> bool {
         repo.root().join("opcalls/argv").exists()
     }
@@ -273,7 +278,7 @@ mod tests {
         fake_op(&repo, &format!("printf '%s' '{OP_KEY}'"));
         let out = repo.run(&["go", "test-1", "--owner"]);
         assert!(out.status.success());
-        assert!(!String::from_utf8_lossy(&out.stderr).contains(OP_KEY));
+        assert!(!leaks(&out.stderr));
         let argv = fs::read_to_string(repo.root().join("opcalls/argv")).expect("argv");
         assert_eq!(argv, format!("read\n--no-newline\n{OP_REF}\n"));
         let [config] = repo.calls().try_into().expect("one request");
@@ -292,9 +297,9 @@ mod tests {
         fake_op(&repo, &format!("printf '{OP_KEY}' >&2\nexit 1"));
         let out = repo.run(&["go", "test-1", "--owner"]);
         assert!(out.status.success(), "{out:?}");
-        assert!(!String::from_utf8_lossy(&out.stdout).contains(OP_KEY));
-        assert!(!String::from_utf8_lossy(&out.stderr).contains(OP_KEY));
-        assert!(repo.calls().is_empty());
+        assert!(!leaks(&out.stdout));
+        assert!(!leaks(&out.stderr));
+        assert_eq!(repo.calls().len(), 0);
         let shown: Ticket =
             serde_json::from_str(&repo.ok(&["show", "test-1", "--json"])).expect("json");
         assert!(shown.go.is_some(), "Go is saved");
@@ -310,7 +315,7 @@ mod tests {
         let started = Instant::now();
         repo.ok(&["go", "test-1", "--owner"]);
         assert!(started.elapsed() < Duration::from_secs(10));
-        assert!(repo.calls().is_empty());
+        assert_eq!(repo.calls().len(), 0);
         assert_eq!(repo.score().size, "medium");
     }
 
@@ -321,7 +326,7 @@ mod tests {
         fake_op(&repo, &format!("printf '{OP_KEY}'"));
         repo.ok(&["go", "test-1", "--owner"]);
         assert!(!op_called(&repo), "op must not run");
-        assert!(repo.calls().is_empty());
+        assert_eq!(repo.calls().len(), 0);
         assert_eq!(repo.score().size, "medium");
     }
 
@@ -331,6 +336,6 @@ mod tests {
         fake_op(&repo, &format!("printf '{OP_KEY}'"));
         repo.ok(&["go", "test-1", "--owner"]);
         assert!(!op_called(&repo));
-        assert!(repo.calls().is_empty());
+        assert_eq!(repo.calls().len(), 0);
     }
 }
