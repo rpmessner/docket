@@ -230,10 +230,10 @@ impl Feed {
                 if pull.is_sent_back_at_head() {
                     continue;
                 }
-                for id in
-                    docket_core::forge::pull_tickets(&pull.head_ref_name, &pull.title, &pull.body)
-                {
-                    reviews.entry(id).or_insert(pull.number);
+                // Branch, title and changed ticket files; the body (slot 2) never reviews.
+                let [branch, title, _body, files] = &pull.sources.ordered;
+                for id in branch.iter().chain(title).chain(files) {
+                    reviews.entry(id.clone()).or_insert(pull.number);
                 }
             }
         }
