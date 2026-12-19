@@ -2,7 +2,7 @@
 id: docket-bc4
 title: "Loop records: parse stage-log lines into a stage_log array"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 385."
+stage: "end"
 ---
 
 ## For you

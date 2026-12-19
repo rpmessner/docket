@@ -3,20 +3,39 @@ use crate::{
     theme::{Icon, Theme},
 };
 use docket_core::capacity::{Capacity, Limits};
-use gpui::{Div, div, prelude::*, px, rgb};
+use gpui::{Bounds, Div, MouseDownEvent, Pixels, canvas, div, prelude::*, px, rgb};
 
 docket_fsm::machine! {
     states { Closed, Open }
-    events { Toggle, Change }
+    events { Toggle, Change, Dismiss }
     effects { Save }
     refusals { Hidden }
     transitions {
         Closed + Toggle => Open / [];
         Open + Toggle => Closed / [];
         Open + Change => Open / [Save];
+        Open + Dismiss => Closed / [];
     }
     refuse {
         Closed + Change => Hidden;
+        Closed + Dismiss => Hidden;
+    }
+}
+
+/// Where the open limit menu and its trigger are painted. Presses inside
+/// either belong to the menu; any other press dismisses it.
+#[derive(Default)]
+pub(crate) struct Edges {
+    trigger: Option<Bounds<Pixels>>,
+    panel: Option<Bounds<Pixels>>,
+}
+
+impl Edges {
+    fn inside(&self, point: gpui::Point<Pixels>) -> bool {
+        self.panel.is_some_and(|b| b.contains(&point)) || self.on_trigger(point)
+    }
+    fn on_trigger(&self, point: gpui::Point<Pixels>) -> bool {
+        self.trigger.is_some_and(|b| b.contains(&point))
     }
 }
 
@@ -120,6 +139,20 @@ impl Shell {
             }
         }));
         let waiting = capacity.running.is_none() || capacity.remaining == Some(0);
+        let shell = cx.entity();
+        let probe = canvas(
+            |_, _, _| (),
+            move |bounds, (), _, cx| {
+                shell.update(cx, |s, _| s.limit_edges.trigger = Some(bounds));
+            },
+        )
+        .absolute()
+        .inset_0();
+        let menu = menu.child(probe);
+        let menu = match &self.limit_focus {
+            Some(handle) => menu.track_focus(handle),
+            None => menu,
+        };
         Some(
             div()
                 .flex()
@@ -138,6 +171,71 @@ impl Shell {
                 )
                 .child(menu),
         )
+    }
+
+    pub(crate) fn prepare_limits(&mut self, cx: &mut Context<Self>) {
+        if self.limit_focus.is_none() {
+            self.limit_focus = Some(cx.focus_handle().tab_stop(true));
+        }
+    }
+
+    fn limits_open(&self) -> bool {
+        if self.machines.selected.is_some() {
+            self.machines.far_limits() == Some(State::Open)
+        } else {
+            self.limits == State::Open
+        }
+    }
+
+    fn dismiss_limits(&mut self) {
+        if self.machines.selected.is_some() {
+            self.machines.dismiss_limits();
+        } else if let Ok(next) = step(self.limits, Event::Dismiss) {
+            self.limits = next.to;
+        }
+    }
+
+    /// A press outside an open footer menu closes it and is not passed on to
+    /// the controls behind it. Returns whether the press was consumed.
+    pub(crate) fn footer_menu_press(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
+        // A press on the other menu's trigger is not outside: that trigger
+        // switches menus in this same click.
+        let local = self.machines.selected.is_none();
+        if self.limits_open() {
+            if self.limit_edges.inside(e.position)
+                || (local && self.checkins.on_trigger(e.position))
+            {
+                return false;
+            }
+            self.dismiss_limits();
+        } else if local && self.checkins.open() {
+            if self.checkins.inside(e.position) || self.limit_edges.on_trigger(e.position) {
+                return false;
+            }
+            self.checkins.close();
+        } else {
+            return false;
+        }
+        cx.stop_propagation();
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn limits_key(
+        &mut self,
+        e: &gpui::KeyDownEvent,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.limits_open() && e.keystroke.key == "escape" && !self.divider.dragging() {
+            cx.stop_propagation();
+            window.prevent_default();
+            if let Some(handle) = &self.limit_focus {
+                handle.focus(window, cx);
+            }
+            self.dismiss_limits();
+            cx.notify();
+        }
     }
 
     fn change_limit(
@@ -250,14 +348,24 @@ impl Shell {
                 .text_color(rgb(t.muted))
                 .child("0 pauses builds"),
         );
+        let shell = cx.entity();
+        let probe = canvas(
+            |_, _, _| (),
+            move |bounds, (), _, cx| {
+                shell.update(cx, |s, _| s.limit_edges.panel = Some(bounds));
+            },
+        )
+        .absolute()
+        .inset_0();
         Some(
             div()
                 .absolute()
                 .right(Theme::inset())
                 .bottom(px(52.))
                 .w(px(324.))
-                .max_w(gpui::Pixels::from(self.single_width()))
-                .child(controls),
+                .max_w(Pixels::from(self.single_width()))
+                .child(controls)
+                .child(probe),
         )
     }
 
