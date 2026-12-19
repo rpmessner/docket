@@ -14,6 +14,22 @@ use std::{
     path::PathBuf,
 };
 
+/// The total, guaranteed and shared builds. Only for a set total.
+fn total_line(slots: &SlotSettings) -> String {
+    let total = slots.total.unwrap_or_default();
+    let guaranteed = slots.guaranteed();
+    let crowded = usize::try_from(total).unwrap_or(usize::MAX) < guaranteed;
+    let note = if crowded {
+        format!(" Unparked projects ({guaranteed}) share {total} slots.")
+    } else {
+        String::new()
+    };
+    format!(
+        "Builds: {total} in total · {guaranteed} guaranteed · {} shared.{note}",
+        slots.shared().unwrap_or_default()
+    )
+}
+
 #[derive(Serialize)]
 struct Report<'a> {
     #[serde(flatten)]
@@ -107,18 +123,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             value.map_or_else(|| "no limit configured".into(), |n| n.to_string())
         };
         if let Some(total) = slots.total {
-            let guaranteed = slots.guaranteed();
-            let crowded = usize::try_from(total).unwrap_or(usize::MAX) < guaranteed;
-            writeln!(
-                out,
-                "Builds: {total} in total · {guaranteed} guaranteed · {} shared.{}",
-                slots.shared().unwrap_or_default(),
-                if crowded {
-                    format!(" Unparked projects ({guaranteed}) share {total} slots.")
-                } else {
-                    String::new()
-                }
-            )?;
+            writeln!(out, "{}", total_line(&slots))?;
             writeln!(
                 out,
                 "In use: {} of {total}. Repo: {} / {}.",
@@ -251,4 +256,40 @@ pub(super) fn order(args: &Args<'_>) -> Result<(), CliError> {
         writeln!(io::stdout().lock(), "Project order: {}", names.join(", "))
     }
     .map_err(CliError::Stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::total_line;
+    use docket_core::capacity::{Limits, SlotSettings};
+    use docket_core::coordinator::Config;
+    use std::{collections::BTreeMap, path::PathBuf};
+
+    fn slots(total: u32, unparked: usize) -> SlotSettings {
+        let limits: Limits =
+            serde_json::from_value(serde_json::json!({ "global": total })).unwrap();
+        let config = Config {
+            repos: (0..unparked)
+                .map(|n| PathBuf::from(format!("/nope/{n}")))
+                .collect(),
+            ..Config::default()
+        };
+        SlotSettings::new(&limits, &config, BTreeMap::new())
+    }
+
+    #[test]
+    fn total_guaranteed_and_shared_read_as_one_line() {
+        assert_eq!(
+            total_line(&slots(8, 3)),
+            "Builds: 8 in total · 3 guaranteed · 5 shared."
+        );
+    }
+
+    #[test]
+    fn more_unparked_than_total_say_the_projects_share_the_total() {
+        assert_eq!(
+            total_line(&slots(3, 4)),
+            "Builds: 3 in total · 4 guaranteed · 0 shared. Unparked projects (4) share 3 slots."
+        );
+    }
 }

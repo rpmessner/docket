@@ -109,7 +109,8 @@ pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
     if asking {
         return Err(help::error(current, &"unexpected help argument"));
     }
-    if cmd.path != "ui" && help::children(cmd.path).next().is_some() {
+    // `ui` and `capacity` run bare; their subcommands are optional.
+    if !matches!(cmd.path, "ui" | "capacity") && help::children(cmd.path).next().is_some() {
         return Err(help::error(current, &"missing subcommand"));
     }
     if prefix.first().is_some_and(|word| filter(word)) && !matches!(cmd.path, "ls" | "ready") {
