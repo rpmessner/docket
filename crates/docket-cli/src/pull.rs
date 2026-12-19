@@ -6,7 +6,7 @@ use docket_core::{
     pull::{
         Approval,
         receipt::{
-            Allowed, BaseFreshness, CheckRollup, CheckStatus, LiveCheck, Store, Verdict,
+            Allowed, BaseFreshness, CheckRollup, CheckStatus, LiveCheck, Refused, Store, Verdict,
             evaluate_base_comparison, evaluate_checks,
         },
         records::{ChangedFile, FileList},
@@ -149,6 +149,8 @@ struct Lookup {
     approved_at: Option<String>,
     // The earlier approved head, only with `ApprovalCarried`.
     approved_head: Option<String>,
+    // The open blockers, only with `Blocked`.
+    blockers: Option<Vec<String>>,
     // The resolution error behind `WorkBranchUnresolved`.
     detail: Option<String>,
 }
@@ -179,6 +181,7 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
     if live.url != url {
         return Err(Verdict::WrongPull);
     }
+    let mut blockers = None;
     let (reason, approved_at, approved_head) = match live.state.as_str() {
         "OPEN" => {
             let freshness = if store.is_linked() {
@@ -209,7 +212,11 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
                     (Verdict::ApprovalCarried, Some(at.to_string()), Some(head))
                 }
                 Ok(Allowed::Records) => (Verdict::RecordsOnly, None, None),
-                Err(reason) => (reason, None, None),
+                Err(Refused::Blocked(open)) => {
+                    blockers = Some(open);
+                    (Verdict::Blocked, None, None)
+                }
+                Err(Refused::Verdict(reason)) => (reason, None, None),
             }
         }
         "CLOSED" | "MERGED" => {
@@ -228,6 +235,8 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
             .rules()
             .work_branch()
             .map(|branch| format!("Recorded pulls are read from work branch {branch:?}."))
+    } else if let Some(open) = &blockers {
+        Some(format!("waiting on {}", open.join(", ")))
     } else {
         None
     };
@@ -236,6 +245,7 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
         reason,
         approved_at,
         approved_head,
+        blockers,
         detail,
     })
 }
@@ -251,18 +261,22 @@ struct Report<'a> {
     // docket-p9m.8: present only with `approval_carried`, so other answers keep their key set.
     #[serde(skip_serializing_if = "Option::is_none")]
     approved_head: Option<String>,
+    // docket-p9m.10: present only with `blocked`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blockers: Option<Vec<String>>,
 }
 
 pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
-    let (head, reason, approved_at, approved_head, detail) = match lookup(url) {
+    let (head, reason, approved_at, approved_head, blockers, detail) = match lookup(url) {
         Ok(found) => (
             Some(found.head),
             found.reason,
             found.approved_at,
             found.approved_head,
+            found.blockers,
             found.detail,
         ),
-        Err(reason) => (None, reason, None, None, None),
+        Err(reason) => (None, reason, None, None, None, None),
     };
     let verdict = Report {
         version: 1,
@@ -275,6 +289,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         approved_at,
         reason,
         approved_head,
+        blockers,
     };
     if json {
         output::json(&verdict)
@@ -319,6 +334,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
                 | Verdict::RecordsOnly
                 | Verdict::Missing
                 | Verdict::Stale
+                | Verdict::Blocked
                 | Verdict::WrongTarget
                 | Verdict::Unrecorded
                 | Verdict::WorkBranchUnresolved
@@ -552,6 +568,7 @@ fn message(reason: Verdict) -> &'static str {
         Verdict::ApprovalCarried => "every commit since is a clean merge of the base branch",
         Verdict::Missing => "no approval record",
         Verdict::Stale => "head changed",
+        Verdict::Blocked => "the pull request's ticket waits on an open ticket",
         Verdict::Closed => "pull request is not open",
         Verdict::Unconfigured => "no configured checkout for this pull request",
         Verdict::Unavailable => "could not read the checkout, live head or approval record",

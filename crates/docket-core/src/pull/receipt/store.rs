@@ -1,5 +1,5 @@
 use super::{
-    BaseFreshness, CheckStatus, LiveCheck, Provenance, ReceiptV2, TrustSource, Verdict,
+    BaseFreshness, CheckStatus, LiveCheck, Provenance, ReceiptV2, Refused, TrustSource, Verdict,
     decode_with_trust, pull_identity, valid_head,
 };
 use crate::{
@@ -31,6 +31,9 @@ pub struct Store<'a> {
     slug: &'a str,
     number: u64,
     trust_root: Option<PathBuf>,
+    // Checkouts that foreign blockers resolve through; `None` reads the coordinator config
+    // when a foreign blocker needs it, as `docket ready` does.
+    repos: Option<Vec<PathBuf>>,
 }
 
 fn matches_origin(path: &Path, slug: &str) -> Result<bool, Verdict> {
@@ -137,7 +140,7 @@ impl<'a> Store<'a> {
             }
         }
         let (checkout, tracked) = found.ok_or(Verdict::Unconfigured)?;
-        Self::local(url, &checkout, !tracked)
+        Self::local(url, &checkout, !tracked).map(|store| store.with_repos(config.repos.clone()))
     }
 
     /// Bind the window's displayed checkout. Guards must use `resolve` instead.
@@ -166,6 +169,7 @@ impl<'a> Store<'a> {
             slug,
             number,
             trust_root: None,
+            repos: None,
         })
     }
 
@@ -174,6 +178,13 @@ impl<'a> Store<'a> {
     pub fn with_rules(self, rules: &Rules) -> Self {
         // A link was read eagerly and is the same answer.
         drop(self.rules.set(rules.clone()));
+        self
+    }
+
+    /// Resolve foreign blockers through these checkouts instead of the coordinator config.
+    #[must_use]
+    pub fn with_repos(mut self, repos: Vec<PathBuf>) -> Self {
+        self.repos = Some(repos);
         self
     }
 
@@ -329,9 +340,12 @@ impl<'a> Store<'a> {
 
     /// The whole merge verdict for an open pull request: the owner's approval at this
     /// head, else carried from an earlier head (`approval_pull`), then live freshness, then
-    /// the records-only rule (`allows_records`).
+    /// the records-only rule (`allows_records`). An owner or carried approval then waits for
+    /// every blocker of the ticket the head branch names (`open_blockers`, docket-p9m.10);
+    /// records only is exempt.
     /// # Errors
-    /// The refusal from `approval_pull`, `allows_freshness` or `allows_records`.
+    /// The refusal from `approval_pull`, `allows_freshness`, `allows_records` or
+    /// `open_blockers`, or `Refused::Blocked` naming the open blockers.
     pub fn merge_verdict(
         &self,
         head: &str,
@@ -340,16 +354,66 @@ impl<'a> Store<'a> {
         live: LiveCheck,
         checks: &[super::CheckRollup],
         files: impl FnOnce() -> crate::pull::records::FileList,
-    ) -> Result<Allowed, Verdict> {
+    ) -> Result<Allowed, Refused> {
         let approval = self
             .approval_pull(head, head_ref_name, base_ref_name)
             .and_then(|allowed| self.allows_freshness(live).map(|()| allowed));
         match approval {
-            Ok(allowed) => Ok(allowed),
+            Ok(allowed) => {
+                let open = self.open_blockers(head_ref_name)?;
+                if open.is_empty() {
+                    Ok(allowed)
+                } else {
+                    Err(Refused::Blocked(open))
+                }
+            }
             Err(refused) => self
                 .allows_records(refused, base_ref_name, checks, files)
-                .map(|()| Allowed::Records),
+                .map(|()| Allowed::Records)
+                .map_err(Refused::Verdict),
         }
+    }
+
+    /// The open blockers of the ticket the head branch names, read as `docket ready` reads
+    /// them: a local blocker from this project's tickets, a foreign one through the configured
+    /// checkouts. A blocker is open until closed. A branch that names no ticket, or names one
+    /// with no ticket file, has none (decision 15).
+    /// # Errors
+    /// `Unavailable` when the tickets or a foreign blocker cannot be read.
+    pub fn open_blockers(&self, head_ref_name: &str) -> Result<Vec<String>, Verdict> {
+        let Some(path) = super::super::recorded::branch_ticket(&self.checkout, head_ref_name)?
+        else {
+            return Ok(Vec::new());
+        };
+        match path.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_error) => return Err(Verdict::Unavailable),
+            Ok(_) => {}
+        }
+        let (Some(main), Some(id)) = (
+            path.parent().and_then(Path::parent),
+            path.file_stem().and_then(|stem| stem.to_str()),
+        ) else {
+            return Err(Verdict::Unavailable);
+        };
+        let repo = Repository::load_with(main, self.repos.as_deref())
+            .map_err(|_error| Verdict::Unavailable)?;
+        let ticket = repo.get(id).ok_or(Verdict::Unavailable)?;
+        let mut open = Vec::new();
+        for blocker in &ticket.blocked_by {
+            let status = match repo.get(blocker) {
+                Some(local) => local.status(),
+                None => ticket
+                    .foreign_blockers
+                    .get(blocker)
+                    .and_then(|edge| edge.status)
+                    .ok_or(Verdict::Unavailable)?,
+            };
+            if status != crate::Status::Closed {
+                open.push(blocker.clone());
+            }
+        }
+        Ok(open)
     }
 
     /// The owner's approval for this pull request at `head` before live freshness: exactly

@@ -568,7 +568,10 @@ mod tests {
         let root = dir.path();
         git(root, &["init", "-q"]);
         fs::create_dir(root.join("tickets")).expect("tickets");
-        put(&root.join("tickets/demo-1.md"), "ticket\n");
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", ""),
+        );
         put(
             &root.join("docket.toml"),
             "prefix = 'demo'\ncode_repo = './code'\nwork_branch = 'develop'\n",
@@ -656,7 +659,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let root = dir.path();
         checkout(root);
-        put(&root.join("tickets/demo-1.md"), "ticket 1\n");
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", ""),
+        );
         put(&root.join("docket.toml"), config);
         git(root, &["add", "docket.toml", "tickets"]);
         cache_origin(root);
@@ -863,8 +869,14 @@ mod tests {
         git(root, &["init", "-q"]);
         fs::create_dir(root.join("tickets")).expect("tickets");
         put(&root.join(".gitignore"), "code/\n");
-        put(&root.join("tickets/demo-1.md"), "ticket 1\n");
-        put(&root.join("tickets/demo-2.md"), "ticket 2\n");
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", ""),
+        );
+        put(
+            &root.join("tickets/demo-2.md"),
+            &ticket("demo-2", "open", ""),
+        );
         put(
             &root.join("docket.toml"),
             "prefix = 'demo'\ncode_repo = './code'\nwork_branch = 'develop'\n",
@@ -986,7 +998,10 @@ mod tests {
         git(root, &["init", "-q"]);
         fs::create_dir(root.join("tickets")).expect("tickets");
         put(&root.join(".gitignore"), "code/\n");
-        put(&root.join("tickets/demo-1.md"), "ticket 1\n");
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", ""),
+        );
         put(
             &root.join("docket.toml"),
             "prefix = 'demo'\ncode_repo = './code'\nwork_branch = 'feat/work-branch'\n",
@@ -1072,7 +1087,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let root = dir.path();
         checkout(root);
-        put(&root.join("tickets/demo-1.md"), "ticket 1\n");
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", ""),
+        );
         put(&root.join("docket.toml"), config);
         git(root, &["add", "docket.toml", "tickets"]);
         cache_origin(root);
@@ -1350,6 +1368,102 @@ mod tests {
         live(&approved);
         let exact = show(root, true);
         assert_eq!(exact.reason, "owner_approved");
+    }
+
+    #[derive(Deserialize, Debug, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Blocked {
+        version: u8,
+        pull: String,
+        head: String,
+        approved: bool,
+        #[serde(deserialize_with = "Option::deserialize")]
+        approved_at: Option<String>,
+        reason: String,
+        blockers: Vec<String>,
+    }
+
+    fn ticket(id: &str, status: &str, blocked_by: &str) -> String {
+        let closed = if status == "closed" {
+            "closed: 2026-12-19\nclose_reason: \"done\""
+        } else {
+            "closed: null\nclose_reason: null"
+        };
+        format!(
+            "---\nid: {id}\ntitle: \"Work\"\ntype: task\nstatus: {status}\npriority: 2\n\
+             parent: null\nblocked_by: [{blocked_by}]\nrelated: []\nsupersedes: []\n\
+             discovered_from: null\nlabels: []\ncreated: 2026-12-12\n{closed}\n---\n\nHello.\n"
+        )
+    }
+
+    /// docket-p9m.10: the pull request's ticket (`feat/demo-1-work`) waits on other-1 in another
+    /// configured repo. Approve at the head does not override it; closing it is enough.
+    #[test]
+    fn an_open_foreign_blocker_blocks_an_approved_pull_until_it_closes() {
+        let dir = setup("repos");
+        let root = dir.path();
+        let other_dir = tempfile::tempdir().expect("temp");
+        let other = other_dir.path();
+        git(other, &["init", "-q"]);
+        put(&other.join("docket.toml"), "prefix = 'other'\n");
+        put(
+            &other.join("tickets/other-1.md"),
+            &ticket("other-1", "open", ""),
+        );
+        put(&root.join("docket.toml"), "prefix = 'demo'\n");
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "in_progress", "\"other-1\""),
+        );
+        let config = root.join("docket/config.toml");
+        put(&config, &format!("repos = [{root:?}, {other:?}]"));
+        receipt(&root.join(".git"), HEAD, HEAD);
+
+        let output = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .env("HOME", root)
+            .env("XDG_DATA_HOME", root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .args(["pull", "show", URL, "--json"])
+            .output()
+            .expect("show");
+        assert!(output.status.success(), "{output:?}");
+        let blocked: Blocked = serde_json::from_slice(&output.stdout).expect("json");
+        assert_eq!(
+            blocked,
+            Blocked {
+                version: 1,
+                pull: URL.into(),
+                head: HEAD.into(),
+                approved: false,
+                approved_at: None,
+                reason: "blocked".into(),
+                blockers: vec!["other-1".into()],
+            }
+        );
+        let text = show_text(root);
+        assert!(
+            text.contains(&format!(
+                "{URL}: Not approved: the pull request's ticket waits on an open ticket: waiting on other-1"
+            )),
+            "{text}"
+        );
+
+        // Closing the blocker in its own repo turns it into owner_approved, six keys.
+        put(
+            &other.join("tickets/other-1.md"),
+            &ticket("other-1", "closed", ""),
+        );
+        assert_eq!(show(root, true).reason, "owner_approved");
+
+        // A blocker docket cannot read refuses as unavailable, never approved.
+        put(
+            &other.join("tickets/other-1.md"),
+            &ticket("other-1", "open", ""),
+        );
+        put(&config, &format!("repos = [{root:?}]"));
+        refused(root, false, "unavailable");
     }
 
     #[test]
