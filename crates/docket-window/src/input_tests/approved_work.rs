@@ -526,6 +526,23 @@ fn approved_work() {
 }
 
 #[test]
+fn building_glyph_turns_without_moving_its_box() {
+    // The glyph turns through gpui's timed transform, which never changes layout.
+    let mut s = fixture(658.);
+    let before = s.bounds("Building test-6");
+    for _ in 0..4 {
+        s.wait(200);
+        s.draw();
+        assert_eq!(s.bounds("Building test-6"), before);
+    }
+    s.app.update(|cx| cx.set_reduce_motion(true));
+    s.wait(400);
+    s.draw();
+    assert_eq!(s.bounds("Building test-6"), before);
+    assert!(s.visible("Building test-6"));
+}
+
+#[test]
 fn approved_work_uses_one_build_reading() {
     let mut s = fixture(658.);
     let root = s.dir.path().join("alpha");
