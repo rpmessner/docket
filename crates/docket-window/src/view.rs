@@ -610,9 +610,8 @@ impl Shell {
                             if s.menu_press(e, w, cx) {
                                 return;
                             }
-                            if !remote && s.checkins.open() && !s.checkins.inside(e.position) {
-                                s.checkins.close();
-                                cx.notify();
+                            if s.footer_menu_press(e, cx) {
+                                return;
                             }
                             // The picker and divider can occlude the root hitbox.
                             if let gpui::MouseButton::Navigate(direction) = e.button {
@@ -741,6 +740,7 @@ impl Shell {
         if self.popup.open() || self.machine_form_focused(window, cx) {
             return root;
         }
+        let root = root.capture_key_down(cx.listener(Self::limits_key));
         let root = root.capture_key_down(cx.listener(Self::checkins_key));
         let root = root.capture_key_down(cx.listener(Self::text_key));
         self.reader_keys(root, window, cx)

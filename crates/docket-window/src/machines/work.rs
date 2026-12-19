@@ -282,6 +282,13 @@ impl Machines {
     pub(crate) fn far_limits(&self) -> Option<builds::State> {
         Some(self.session()?.limits)
     }
+    pub(crate) fn dismiss_limits(&mut self) {
+        if let Some(s) = self.session_mut()
+            && let Ok(next) = builds::step(s.limits, builds::Event::Dismiss)
+        {
+            s.limits = next.to;
+        }
+    }
     pub(crate) fn toggle_limits(&mut self) {
         if let Some(s) = self.session_mut()
             && let Ok(next) = builds::step(s.limits, builds::Event::Toggle)
