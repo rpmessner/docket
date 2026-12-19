@@ -1,0 +1,44 @@
+# Loop: docket-vfg
+
+- Build name: spinningglyph
+- Tickets: docket-vfg
+- Worktree: ~/dev/utils/spinningglyph
+- Branch: feat/docket-vfg-spinning-glyph
+- Base SHA: 1798934fc429dfdc7c1bf92f691fa72581ab32ff
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Model policy: default
+- Stage log: {"at": "2026-12-19T05:11:54Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name spinningglyph --branch feat/docket-vfg-spinning-glyph", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T05:11:54Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name spinningglyph --branch feat/docket-vfg-spinning-glyph", "foreman": "t2j6"}
+- Design: Specified: the owner described the look
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T05:11:57Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-haiku-5-5", "evidence": "terminal t2wy", "foreman": "t2j6"}
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T11:39:55Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-vfg/brief-r2.md", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T11:39:55Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-vfg/brief-r2.md", "foreman": "t2j6"}
+- Startup: state=live status=working turn=2
+- Stage log: {"at": "2026-12-19T11:58:39Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-vfg/brief-r3.md", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T11:58:39Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-vfg/brief-r3.md", "foreman": "t2j6"}
+- Coordinator: t2j6
+- Brief: ~/dev/utils/docket/builds/docket-vfg/brief-r4.md
+- Report: ~/dev/utils/docket/builds/docket-vfg/report-r4.md
+- Fix rounds: 3
+- Round HEAD: f819187ceabe82ed62401a45be8002ff97ffe180
+- Previous terminal: t2yh
+- Launch: attempted
+- Terminal: t2yh
+- Startup: state=live status=working turn=3
+- Stage log: {"at": "2026-12-19T12:14:22Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-vfg/brief-r4.md", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T12:14:23Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-vfg/brief-r4.md", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-vfg/report-r4.md at 2026-12-19T12:47:21Z
+- Stage log: {"at": "2026-12-19T12:47:22Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head be39d0123186735224c031545eeb0d88ee7775de", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T12:47:22Z", "kind": "stage", "from": "review", "to": "try-it", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head be39d0123186735224c031545eeb0d88ee7775de", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T12:47:22Z", "kind": "stage", "from": "try-it", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head be39d0123186735224c031545eeb0d88ee7775de", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T12:47:43Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/403 at 769c631cb6764cf87a1a3643ee038fa055a6f2d4", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T16:21:47Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/403", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T16:21:47Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/403", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T16:21:52Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 403.", "foreman": "t2j6"}

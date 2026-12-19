@@ -66,6 +66,10 @@ snapshot, not a reservation. Both global and repo limits apply. If `status`
 is `global limit unset`, wait for the owner to set it in Builds. A null
 `remaining` never authorizes a launch. If `running` is null,
 Herdr is unavailable: wait and retry. Never change build limits as an agent.
+`scores` in that JSON gives a ticket's size and builder model when Jev or an
+override set them; a missing ticket is medium on the default builder. To
+correct one, run `docket score <id> --size <small|medium|large>` and/or
+`--model <haiku|sonnet|opus>` with `--reason <text>`.
 
     docket ready
     docket show app-1

@@ -16,7 +16,8 @@ AT = '2026-01-01T00:00:00Z'
 HEAD = 'a' * 40
 MERGE = f'gh pr merge {A} --match-head-commit {HEAD}'
 RECEIPT_ALLOWS = ('current', 'unlinked-other-target', 'linked-on-target', 'linked-recorded',
-                  'work-on-target', 'work-checks-failed', 'work-registered-on-target')
+                  'work-on-target', 'work-checks-failed', 'work-registered-on-target',
+                  'work-record-elsewhere')
 # docket-0my: allowed by docket without a receipt; guards allow them only once they accept records_only.
 RECORDS_ALLOWS = ('records-allowed', 'records-advisory-failed', 'records-rename', 'records-builds',
                   'records-tickets-builds')
@@ -170,6 +171,13 @@ def work_branch_repo(repo, env, name):
         run(['git', 'add', 'docket.toml', 'tickets'], cwd=repo, env=env)
         commit(repo, env)
         run(['git', 'update-ref', 'refs/remotes/origin/main', 'HEAD'], cwd=repo, env=env)
+    if name == 'work-record-elsewhere':
+        # docket-40o: the record is committed on develop while the main checkout stays on main.
+        run(['git', 'checkout', '-q', '-b', 'develop'], cwd=repo, env=env)
+        (repo / 'recorded-pulls.txt').write_text(f'{A}\n')
+        run(['git', 'add', 'recorded-pulls.txt'], cwd=repo, env=env)
+        commit(repo, env)
+        run(['git', 'checkout', '-q', '-'], cwd=repo, env=env)
     run(['git', 'update-ref', 'refs/remotes/origin/develop', 'HEAD'], cwd=repo, env=env)
 
 
@@ -394,6 +402,8 @@ def receipt_cases(home, env):
          None, 'wrong_target', 0),
         ('work-registered-on-target', receipt, dict(live, baseRefName='develop'), None, 'owner_approved', 0),
         ('work-registered-off-target', receipt, live, None, 'wrong_target', 0),
+        ('work-record-elsewhere', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
+         None, 'owner_approved', 0),
         ('work-unresolved', receipt, dict(live, baseRefName='staging'), None, 'work_branch_unresolved', 0),
         ('unlinked-no-origin-head', receipt, live, None, 'work_branch_unresolved', 0),
         ('missing', None, live, None, 'missing', 0),

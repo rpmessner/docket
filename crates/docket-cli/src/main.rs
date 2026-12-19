@@ -144,7 +144,7 @@ fn run() -> Result<ExitCode, CliError> {
                 || matches!(cmd.path, "repo request" | "new")
                 || cmd.path.starts_with("step ")
                 || (cmd.path == "init" && !args.options.contains_key("--adopt"))
-                || (cmd.path == "build-limit"
+                || (matches!(cmd.path, "build-limit" | "capacity set")
                     && args.options.contains_key("--repo")
                     && args.options.contains_key("--owner"));
             let result = dispatch(args, &input);
@@ -184,7 +184,20 @@ fn run() -> Result<ExitCode, CliError> {
     .map_err(CliError::Stdout)?;
     Ok(ExitCode::SUCCESS)
 }
+/// After a command that can give Go or change ticket text, score what is due
+/// for an opted-in project. Go has already succeeded; scoring never fails it.
 fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
+    let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
+        && !args.options.contains_key("--migrate")
+        && !args.options.contains_key("--clear");
+    let code = command(args, input)?;
+    if scores && let Ok(root) = Repository::discover(&env::current_dir()?) {
+        docket_core::jev::after_write(&root);
+    }
+    Ok(code)
+}
+
+fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     let checkout = || write::checkout(&args, input);
     let json = args.json;
     match args.cmd.job {
@@ -215,7 +228,10 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Write if args.cmd.path == "triage" => {
             ages::triage(&checkout()?, &args)?;
         }
-        Job::Write if args.cmd.path == "build-limit" => capacity::set(&args)?,
+        Job::Write if matches!(args.cmd.path, "build-limit" | "capacity set") => {
+            capacity::set(&args)?;
+        }
+        Job::Write if args.cmd.path == "capacity order" => capacity::order(&args)?,
         Job::Write if args.cmd.path == "work-branch" => work_branch::set(&args)?,
         Job::Write if args.cmd.path == "doc takeover" => doc::takeover(&checkout()?, &args.words)?,
         Job::Write if args.cmd.path == "repo add" => return check::run(&checkout()?, &args),

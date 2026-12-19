@@ -350,7 +350,9 @@ impl Shell {
             repo.undo_go(receipt, owner)?;
             Ok(None)
         } else {
-            Ok(Some(repo.mark_ready(ids, self.live.as_ref(), owner)?))
+            let saved = repo.mark_ready(ids, self.live.as_ref(), owner)?;
+            crate::jev::after_go(&repo.root);
+            Ok(Some(saved))
         }
     }
 }

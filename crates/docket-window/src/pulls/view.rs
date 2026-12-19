@@ -793,10 +793,19 @@ impl Shell {
         let Some(url) = self.desk.pull.clone() else {
             return div();
         };
+        Self::github_link(t, "host-pull", url, cx)
+    }
+    /// The "Open on GitHub ↗" link shared by local pull readers and far pull cards.
+    pub(crate) fn github_link(
+        t: Theme,
+        id: impl Into<gpui::ElementId>,
+        url: String,
+        cx: &Context<Self>,
+    ) -> Div {
         div().child(
             kit::secondary(
                 t,
-                "host-pull",
+                id,
                 format!("Open on {} ↗", forge::HOST),
                 kit::State::Rest,
             )
@@ -863,7 +872,8 @@ impl Shell {
             )
             .child(Pulls.plain(cx, if p.draft { "Draft" } else { "Open" }))
             .child(Pulls.plain(cx, format!("{} → {}", p.head, p.base)));
-        pull_block(t, color, source.to_owned(), None)
+        let link = Self::github_link(t, format!("far-host-pull-{}", p.url), p.url.clone(), cx);
+        pull_block(t, color, source.to_owned(), Some(link))
             .flex_none()
             .child(pull_summary(title, meta))
             .child(Pulls.plain(cx, p.url.clone()))

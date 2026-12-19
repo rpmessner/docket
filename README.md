@@ -864,8 +864,10 @@ When the work branch is not the default branch, Approve and the merge guard
 accept only pull requests into the work branch that Docket recorded: a build
 branch naming an existing ticket, or a URL in committed `recorded-pulls.txt`.
 The window shows the rest under Other target branches or Managed on GitHub.
-Record in Docket commits `recorded-pulls.txt` only while the main checkout is on
-the work branch. If the work branch cannot be resolved, approval is refused;
+Docket reads the URL list from the work branch's own ref, so a record stays
+visible whatever branch the main checkout is on. Record in Docket commits
+`recorded-pulls.txt` only while the main checkout is on the work branch. With no
+local work-branch ref, URL records are not found; build-branch matches still count. If the work branch cannot be resolved, approval is refused;
 `docket pull show URL` prints why (for example, run `git remote set-head origin -a`).
 
 Records pull requests can skip Approve. With `records_merge = true` in the same

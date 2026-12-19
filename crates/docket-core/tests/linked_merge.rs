@@ -570,7 +570,7 @@ mod store_model {
 
     fn make_repo(root: &Path, repo: RepoKind, recording: Recording) {
         fs::create_dir_all(root).expect("root");
-        git(root, &["init", "-q"]);
+        git(root, &["init", "-q", "-b", "main"]);
         fs::create_dir_all(root.join("tickets")).expect("tickets");
         put(&root.join("tickets/test-1.md"), "ticket 1\n");
         put(&root.join("tickets/test-2.md"), "ticket 2\n");
@@ -594,22 +594,32 @@ mod store_model {
                 origin(root);
             }
         }
-        match recording {
-            Recording::NonBuildCommitted => {
-                put(&root.join(RECORDED_FILE), &format!("{URL_A}\n"));
-            }
-            Recording::NonBuildOtherUrl => {
-                put(&root.join(RECORDED_FILE), &format!("{URL_B}\n"));
-            }
-            Recording::MalformedCommitted => {
-                put(&root.join(RECORDED_FILE), "not-a-pull-url\n");
-            }
+        let committed = match recording {
+            Recording::NonBuildCommitted => Some(format!("{URL_A}\n")),
+            Recording::NonBuildOtherUrl => Some(format!("{URL_B}\n")),
+            Recording::MalformedCommitted => Some("not-a-pull-url\n".to_owned()),
             Recording::BuildExistingTicket
             | Recording::BuildMissingTicket
             | Recording::NonBuildUnrecorded
-            | Recording::NonBuildUncommitted => {}
+            | Recording::NonBuildUncommitted => None,
+        };
+        // A work branch's records are committed on its own ref while the main checkout
+        // stays on the default branch, as when another branch is checked out.
+        if matches!(repo, RepoKind::WorkBranch | RepoKind::Registered) {
+            commit_all(root, "seed");
+            git(root, &["branch", "develop"]);
+            if let Some(text) = committed {
+                git(root, &["checkout", "-q", "develop"]);
+                put(&root.join(RECORDED_FILE), &text);
+                commit_all(root, "record on develop");
+                git(root, &["checkout", "-q", "main"]);
+            }
+        } else {
+            if let Some(text) = committed {
+                put(&root.join(RECORDED_FILE), &text);
+            }
+            commit_all(root, "seed");
         }
-        commit_all(root, "seed");
         cache_origin(root, repo);
         if recording == Recording::NonBuildUncommitted {
             put(&root.join(RECORDED_FILE), &format!("{URL_A}\n"));
@@ -949,6 +959,32 @@ mod store_model {
         assert!(
             refused.contains("other than the default branch"),
             "{refused}"
+        );
+    }
+
+    #[test]
+    fn work_branch_records_are_read_from_the_work_branch_not_the_checkout() {
+        let dir = tempfile::tempdir().expect("temp");
+
+        // Recorded on develop while the main checkout sits on the default branch.
+        let root = dir.path().join("recorded-on-develop");
+        make_repo(&root, RepoKind::Registered, Recording::NonBuildCommitted);
+        set_receipt(&root, ReceiptState::ExactHead);
+        let store = Store::local(URL_A, &root, false).expect("local");
+        assert_eq!(
+            store.check_pull(HEAD, "deps/decoder-3.2", "develop", LiveCheck::PASSING),
+            Verdict::OwnerApproved
+        );
+
+        // A missing local work-branch ref refuses as unrecorded, never reading the checkout.
+        let missing = dir.path().join("missing-ref");
+        make_repo(&missing, RepoKind::Registered, Recording::NonBuildCommitted);
+        set_receipt(&missing, ReceiptState::ExactHead);
+        git(&missing, &["update-ref", "-d", "refs/heads/develop"]);
+        let store = Store::local(URL_A, &missing, false).expect("local");
+        assert_eq!(
+            store.check_pull(HEAD, "deps/decoder-3.2", "develop", LiveCheck::PASSING),
+            Verdict::Unrecorded
         );
     }
 
