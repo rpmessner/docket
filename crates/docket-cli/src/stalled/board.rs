@@ -310,6 +310,7 @@ fn record_attention(
             | Accounted::Held { .. }
             | Accounted::InReview { .. }
             | Accounted::WaitingForSlot { .. }
+            | Accounted::Map { .. }
             | Accounted::WaitingForUndo
             | Accounted::BlockedBy { .. }
             | Accounted::Stalled { .. } => {}
