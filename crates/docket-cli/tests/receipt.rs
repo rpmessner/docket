@@ -738,6 +738,75 @@ mod tests {
     }
 
     #[test]
+    fn record_on_work_branch_stays_visible_when_main_checkout_moves_off_it() {
+        let dir = work_branch_project("prefix = 'demo'\nwork_branch = 'develop'\n");
+        let root = dir.path();
+        // Commit the record on develop, then return the main checkout to its own branch.
+        git(root, &["checkout", "-q", "-b", "develop"]);
+        put(&root.join("recorded-pulls.txt"), &format!("{URL}\n"));
+        git(root, &["add", "recorded-pulls.txt"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "record",
+            ],
+        );
+        git(root, &["checkout", "-q", "-"]);
+        assert!(!root.join("recorded-pulls.txt").exists());
+
+        set_unlinked_pr(root, "deps/image-decoder-3.2", "develop");
+        let ok = show(root, true);
+        assert!(ok.approved, "{ok:?}");
+        assert_eq!(ok.reason, "owner_approved");
+    }
+
+    #[test]
+    fn missing_work_branch_ref_refuses_recorded_url_and_keeps_build_branches() {
+        let dir = work_branch_project("prefix = 'demo'\nwork_branch = 'develop'\n");
+        let root = dir.path();
+        // A record committed on develop, then the local develop ref goes missing.
+        git(root, &["checkout", "-q", "-b", "develop"]);
+        put(&root.join("recorded-pulls.txt"), &format!("{URL}\n"));
+        git(root, &["add", "recorded-pulls.txt"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "record",
+            ],
+        );
+        git(root, &["checkout", "-q", "-"]);
+        git(root, &["update-ref", "-d", "refs/heads/develop"]);
+
+        // The recorded-only URL has no committed records to read: refused, naming the branch.
+        set_unlinked_pr(root, "deps/image-decoder-3.2", "develop");
+        refused(root, true, "unrecorded");
+        let text = show_text(root);
+        assert!(
+            text.contains("Not approved: pull request was not recorded by docket")
+                && text.contains("Recorded pulls are read from work branch \"develop\""),
+            "{text}"
+        );
+
+        // A build branch naming an existing ticket still approves: it needs no committed record.
+        set_unlinked_pr(root, "feat/demo-1-album", "develop");
+        let ok = show(root, true);
+        assert!(ok.approved, "{ok:?}");
+        assert_eq!(ok.reason, "owner_approved");
+    }
+
+    #[test]
     fn unresolved_work_branch_refuses_with_the_resolution_error() {
         let dir = work_branch_project("prefix = 'demo'\n");
         let root = dir.path();

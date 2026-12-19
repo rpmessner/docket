@@ -53,8 +53,9 @@ fn parse_committed(bytes: &[u8]) -> Result<BTreeSet<String>, Verdict> {
 /// The revision whose committed `recorded-pulls.txt` counts. Linked projects and
 /// projects whose work branch is the default read the main checkout's `HEAD`. Another
 /// unlinked work branch reads its own local ref, so the checkout's branch cannot hide
-/// a record. A missing local ref refuses as unrecorded.
-fn record_revision(main: &Path) -> Result<String, Verdict> {
+/// a record. A missing local ref has no committed records (`None`); it never falls back
+/// to `HEAD`.
+fn record_revision(main: &Path) -> Result<Option<String>, Verdict> {
     match Rules::resolve(main) {
         Rules::WorkBranch {
             branch,
@@ -65,14 +66,10 @@ fn record_revision(main: &Path) -> Result<String, Verdict> {
                 .args(["show-ref", "--verify", "--quiet", &reference])
                 .status()
                 .map_err(|_error| Verdict::Unavailable)?;
-            if exists.success() {
-                Ok(reference)
-            } else {
-                Err(Verdict::Unrecorded)
-            }
+            Ok(exists.success().then_some(reference))
         }
         Rules::Unresolved(_) => Err(Verdict::WorkBranchUnresolved),
-        Rules::Open | Rules::WorkBranch { linked: true, .. } => Ok("HEAD".to_owned()),
+        Rules::Open | Rules::WorkBranch { linked: true, .. } => Ok(Some("HEAD".to_owned())),
     }
 }
 
@@ -169,8 +166,8 @@ impl Recorded {
     /// Load committed recorded URLs, repo prefix, and existing ticket IDs from the ticket folder.
     /// # Errors
     /// Fails closed on a malformed or symlinked committed `recorded-pulls.txt` (on `HEAD`, or on
-    /// an unlinked work branch's ref), an unresolved work branch, a missing work-branch ref, or
-    /// unreadable git/tickets.
+    /// an unlinked work branch's ref), an unresolved work branch, or unreadable git/tickets. A
+    /// missing work-branch ref has no committed records.
     pub fn load(root: &Path) -> Result<Self, Verdict> {
         let main = main_root(root)?;
         let prefix = match Repository::code_link(&main) {
@@ -182,9 +179,11 @@ impl Recorded {
                     .prefix
             }
         };
-        let rev = record_revision(&main)?;
-        let urls = match read_committed_bytes(&main, &rev)? {
-            Some(bytes) => parse_committed(&bytes)?,
+        let urls = match record_revision(&main)? {
+            Some(rev) => match read_committed_bytes(&main, &rev)? {
+                Some(bytes) => parse_committed(&bytes)?,
+                None => BTreeSet::new(),
+            },
             None => BTreeSet::new(),
         };
         let tickets = read_ticket_ids(&main)?;
