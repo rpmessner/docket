@@ -507,7 +507,8 @@ mod tests {
         let again = read_at("2026-12-19T10:01:00Z", &history, &slots, &go);
         assert!(notice::owed(&again.lines).is_empty(), "{:?}", again.lines);
 
-        // Unused, the grant lapses; the job is granted again at 10:12.
+        // Unused, the grant lapses and pauses the project until its coordinator
+        // reads its grants; that read lifts the pause and grants the job again at 10:12.
         history.push(WaitLine::new(
             at("2026-12-19T10:10:00Z"),
             Event::Lapsed,
@@ -515,7 +516,17 @@ mod tests {
             "docket-abc",
             JobKind::New,
         ));
-        let regrant = read_at("2026-12-19T10:12:00Z", &history, &slots, &go);
+        let blocked = read_at("2026-12-19T10:11:00Z", &history, &slots, &go);
+        assert!(
+            notice::owed(&blocked.lines).is_empty(),
+            "a paused project gets no grant: {:?}",
+            blocked.lines
+        );
+        let reader = World {
+            coordinator: Some("docket"),
+            ..go
+        };
+        let regrant = read_at("2026-12-19T10:12:00Z", &history, &slots, &reader);
         let owed = notice::owed(&regrant.lines);
         assert_eq!(owed.len(), 1, "{:?}", regrant.lines);
         assert_eq!(
