@@ -1,8 +1,11 @@
 ## Summary
 
 Tickets: docket-oa6
-Design: docket-oa6 docket-q-f19ce81345e522c2 "A: inline, all actions visible" (your pick; a choice question from before pictured design records existed, so there is no proposal hash)
-Visual change: the Your steps tab. A step can now carry structured instructions and shows them inline.
+Design: docket-oa6 docket-q-fd46f3296309ff57 e1115c450d184374cb2a591f527035e2f0fae134da28ba852104b3342782861a Inline, all actions visible
+Visual change: docket-oa6/narrow-rest: Your steps at 658 wide; a step with structured instructions shows its action count, warning, picture and machine label at rest.
+Visual change: docket-oa6/narrow-open: opened at 658 wide, every action is listed with its command, Copy and Expect line.
+Visual change: docket-oa6/wide-rest: the same at rest in the split window (1198 wide).
+Visual change: docket-oa6/wide-open: the same opened in the split window.
 
 Agents can write a step as ordered actions, each with its own command and what you should see, instead of one paragraph. The card expands in place.
 
@@ -30,15 +33,14 @@ After this is merged and installed, I will file a real multi-action step the nex
 
 ## Evidence
 
-| Before | After |
-| --- | --- |
-| ![before](https://github.com/rpmessner/docket/blob/badb10700db0bf721092c96648f4cb342cd8c92d/docket-oa6/before-658.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/badb10700db0bf721092c96648f4cb342cd8c92d/docket-oa6/after-rest-658.png?raw=true) |
-| Steps today (658 wide) | Resting: the five-action step shows "5 actions" and its warning; a picture and a machine label on others |
-| new | ![after](https://github.com/rpmessner/docket/blob/badb10700db0bf721092c96648f4cb342cd8c92d/docket-oa6/after-open-658.png?raw=true) |
-| | Opened: every action with its command, Copy and Expect line |
-| ![before](https://github.com/rpmessner/docket/blob/badb10700db0bf721092c96648f4cb342cd8c92d/docket-oa6/before-1198.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/badb10700db0bf721092c96648f4cb342cd8c92d/docket-oa6/after-rest-1198.png?raw=true) |
-| Split window (1198 wide) | Resting |
-| new | ![after](https://github.com/rpmessner/docket/blob/badb10700db0bf721092c96648f4cb342cd8c92d/docket-oa6/after-open-1198.png?raw=true) |
+Captured: 7e7fbd33e84bcff310ca1537250123953204649d 3a745cf48ba9922caf2ba59d542b3992a85914c5 (the Your steps code is unchanged since; the head is now 1d38652 after merging the current branch and the Mac test fixes) (offscreen renders, made-up steps).
+
+| Change | Before | After |
+| --- | --- | --- |
+| docket-oa6/narrow-rest | ![before](https://github.com/rpmessner/docket/blob/687953130a983170be9f0c6eee193e7fdffab952/docket-oa6/narrow-rest/inline-before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/687953130a983170be9f0c6eee193e7fdffab952/docket-oa6/narrow-rest/inline-after.png?raw=true) |
+| docket-oa6/narrow-open | ![before](https://github.com/rpmessner/docket/blob/687953130a983170be9f0c6eee193e7fdffab952/docket-oa6/narrow-open/inline-before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/687953130a983170be9f0c6eee193e7fdffab952/docket-oa6/narrow-open/inline-after.png?raw=true) |
+| docket-oa6/wide-rest | ![before](https://github.com/rpmessner/docket/blob/687953130a983170be9f0c6eee193e7fdffab952/docket-oa6/wide-rest/inline-before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/687953130a983170be9f0c6eee193e7fdffab952/docket-oa6/wide-rest/inline-after.png?raw=true) |
+| docket-oa6/wide-open | ![before](https://github.com/rpmessner/docket/blob/687953130a983170be9f0c6eee193e7fdffab952/docket-oa6/wide-open/inline-before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/687953130a983170be9f0c6eee193e7fdffab952/docket-oa6/wide-open/inline-after.png?raw=true) |
 
 - Rendered tests with real clicks at both widths: open, collapse, each of the five Copy buttons puts exactly its command on the clipboard and changes no record, Cannot do and cancel, Add result, Done.
 - Command-line tests were written first and failed: order, grouping, each refusal with its guidance, no partial record on refusal.

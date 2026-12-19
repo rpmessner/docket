@@ -129,3 +129,57 @@ fn taken_over_line_names_the_coordinator_and_rejects_bad_lines() {
     let twice = format!("{text}- Taken over: 2026-12-18T11:00:00Z by coordinator t8\n");
     assert!(parse("ex-42", &twice).is_err());
 }
+
+#[test]
+fn stage_log_lines_are_typed_in_file_order() {
+    let stage = r#"- Stage log: {"at":"2026-12-18T10:00:00Z","kind":"stage","from":"start","to":"select","graph":"allowed","reason":"go","evidence":"e1","foreman":"t1"}"#;
+    let event = r#"- Stage log: {"at":"2026-12-18T10:05:00Z","kind":"event","event":"approved","stage":"select","future":"kept"}"#;
+    let stage_two = r#"- Stage log: {"at":"2026-12-18T10:10:00Z","kind":"stage","from":"select","to":"prepare","graph":"off-graph","reason":"r","evidence":"e2","foreman":"t1"}"#;
+    let text = format!("{ROUND}{stage}\n{event}\n{stage_two}\n");
+    let record = parse("ex-42", &text).unwrap();
+    assert!(record.unknown.is_empty());
+    let log = &record.stage_log;
+    assert_eq!(log.len(), 3);
+    assert_eq!(log[0].at, "2026-12-18T10:00:00Z");
+    assert_eq!(log[0].kind, "stage");
+    assert_eq!(log[0].from.as_deref(), Some("start"));
+    assert_eq!(log[0].to.as_deref(), Some("select"));
+    assert_eq!(log[0].graph.as_deref(), Some("allowed"));
+    assert_eq!(log[0].reason.as_deref(), Some("go"));
+    assert_eq!(log[0].evidence.as_deref(), Some("e1"));
+    assert_eq!(log[0].foreman.as_deref(), Some("t1"));
+    assert_eq!(log[1].kind, "event");
+    assert_eq!(log[1].from, None);
+    assert_eq!(log[2].graph.as_deref(), Some("off-graph"));
+    let json = serde_json::to_value(&record).unwrap();
+    assert!(
+        json["stage_log"][1]["raw"]
+            .as_str()
+            .unwrap()
+            .contains(r#""event":"approved""#)
+    );
+    assert!(
+        json["stage_log"][1]["raw"]
+            .as_str()
+            .unwrap()
+            .contains(r#""future":"kept""#)
+    );
+    assert_eq!(json["stage_log"][2]["to"], "prepare");
+}
+
+#[test]
+fn malformed_stage_log_line_is_kept_under_unknown_with_its_line_number() {
+    let line = ROUND.lines().count() + 1;
+    for bad in [
+        "- Stage log: {not json".to_string(),
+        r#"- Stage log: {"kind":"stage"}"#.to_string(),
+        r#"- Stage log: {"at":"soon","kind":"stage"}"#.to_string(),
+        r#"- Stage log: {"at":"2026-12-18T10:00:00Z","kind":"stage","to":5}"#.to_string(),
+    ] {
+        let record = parse("ex-42", &format!("{ROUND}{bad}\n")).unwrap();
+        assert!(record.stage_log.is_empty(), "{bad}");
+        assert_eq!(record.unknown.len(), 1, "{bad}");
+        assert_eq!(record.unknown[0].line, line);
+        assert_eq!(record.unknown[0].text, bad);
+    }
+}

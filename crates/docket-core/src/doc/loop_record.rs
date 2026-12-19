@@ -3,7 +3,7 @@ use crate::{
     repository::{invalid, io},
     valid_id,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
 #[cfg(test)]
@@ -19,6 +19,24 @@ struct Entry {
 struct Takeover {
     at: String,
     coordinator: String,
+}
+
+/// One `- Stage log: {json}` line. Stage lines carry `from`, `to`, `graph`;
+/// event lines carry `event` and `stage` instead. Keys this reader does not
+/// name stay in `raw`, the line's JSON as written, so the writer can add fields
+/// without a change here.
+#[derive(Debug, Deserialize, Serialize)]
+struct StageEntry {
+    at: String,
+    kind: String,
+    from: Option<String>,
+    to: Option<String>,
+    graph: Option<String>,
+    reason: Option<String>,
+    evidence: Option<String>,
+    foreman: Option<String>,
+    #[serde(skip_deserializing)]
+    raw: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -55,6 +73,7 @@ pub struct LoopRecord {
     check_launch: Vec<String>,
     state: Option<&'static str>,
     entries: Vec<Entry>,
+    stage_log: Vec<StageEntry>,
     unknown: Vec<Unknown>,
 }
 
@@ -151,6 +170,18 @@ fn parse(ticket: &str, text: &str) -> Result<LoopRecord, String> {
             continue;
         }
         let number = index.saturating_add(1);
+        // A bad stage line stays visible under `unknown` with its number; it does
+        // not fail the record, which coordinator routing reads as "no build".
+        if let Some(json) = line.strip_prefix("- Stage log:") {
+            match stage_entry(json.trim()) {
+                Ok(entry) => record.stage_log.push(entry),
+                Err(_) => record.unknown.push(Unknown {
+                    line: number,
+                    text: line.into(),
+                }),
+            }
+            continue;
+        }
         if !record
             .consume(line, journal, legacy)
             .map_err(|e| format!("line {number}: {e}"))?
@@ -180,6 +211,17 @@ fn takeover(value: &str) -> Result<Takeover, String> {
         at: at.into(),
         coordinator: coordinator.into(),
     })
+}
+
+fn stage_entry(json: &str) -> Result<StageEntry, String> {
+    let mut entry: StageEntry =
+        serde_json::from_str(json).map_err(|e| format!("invalid Stage log: {e}"))?;
+    entry
+        .at
+        .parse::<jiff::Timestamp>()
+        .map_err(|e| format!("invalid Stage log time: {e}"))?;
+    entry.raw = json.into();
+    Ok(entry)
 }
 
 fn terminal_address(token: &str) -> bool {

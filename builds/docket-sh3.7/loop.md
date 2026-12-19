@@ -1,0 +1,23 @@
+# Loop: docket-sh3.7
+
+- Build name: docket-ownerrecords
+- Tickets: docket-sh3.7
+- Worktree: ~/dev/utils/docket-ownerrecords
+- Branch: feat/docket-sh3.7-owner-records
+- Base SHA: a354ddea21913648f4631edab8728c9380d11a54
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-sh3.7/brief.md
+- Report: ~/dev/utils/docket/builds/docket-sh3.7/report.md
+- Fix rounds: 0
+- Model policy: default
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Previous terminal: t2vv
+- Terminal: t2w5
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0

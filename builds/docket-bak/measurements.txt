@@ -1,0 +1,55 @@
+Linux x86_64, rustc 1.100.1. CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4.
+nice -n 19 cargo test -p docket-window --lib --locked --no-run (fresh target directories; elapsed via shell time)
+base (452 compile lines)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 42.72s
+  Executable unittests src/lib.rs (target/debug/build/docket-window/e29bfb771e11d0a3/out/docket_window-e29bfb771e11d0a3)
+
+real	0m42.765s
+user	0m34.822s
+sys	0m7.502s
+status=0
+stat docket_window-e29bfb771e11d0a3 301077336 bytes; strip -o copy: 95068784 bytes
+cold (530 compile lines)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 19s
+  Executable unittests src/lib.rs (cold/debug/build/docket-window/8d8579dde7a45f57/out/docket_window-8d8579dde7a45f57)
+
+real	1m19.899s
+user	0m38.121s
+sys	0m9.520s
+status=0
+stat docket_window-8d8579dde7a45f57 386757736 bytes; strip -o copy: 123494512 bytes
+
+With PALETTE set to ~/.local/state/omarchy/current/theme/colors.toml and SHOTS to design/
+nice -n 19 cargo test --locked -p docket-window --lib spike_cards -- --nocapture
+   Compiling docket-window v0.1.0 ($SPIKE/crates/docket-window)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.83s
+     Running unittests src/lib.rs (target/debug/build/docket-window/8d8579dde7a45f57/out/docket_window-8d8579dde7a45f57)
+
+running 1 test
+test input_tests::pane_pulls::spike_cards ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 331 filtered out; finished in 1.35s
+
+
+apple-base: nice -n 19 cargo check --locked -p docket-window --tests --target aarch64-apple-darwin (exit 101)
+    Checking toml_edit v0.25.21+spec-1.1.0
+    Checking sha2 v0.11.3
+    Checking unicase v2.10.0
+error: couldn't read `$SPIKE/target/aarch64-apple-darwin/debug/build/gpui_platform_apple/4f379e9b2c80a4f0/out/shaders.metallib`: No such file or directory (os error 2)
+  --> ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gpui_platform_apple-0.3.0/src/metal_renderer.rs:42:33
+   |
+42 | const SHADERS_METALLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders.metallib"));
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: could not compile `gpui_platform_apple` (lib) due to 1 previous error
+apple: nice -n 19 cargo check --locked -p docket-window --tests --target aarch64-apple-darwin (exit 101)
+    Checking accesskit_macos v0.26.3
+error: couldn't read `$SPIKE/target/aarch64-apple-darwin/debug/build/gpui_platform_apple/e0e38cc451bd26e3/out/stitched_shaders.metal`: No such file or directory (os error 2)
+  --> ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gpui_platform_apple-0.3.0/src/metal_renderer.rs:44:35
+   |
+44 | const SHADERS_SOURCE_FILE: &str = include_str!(concat!(env!("OUT_DIR"), "/stitched_shaders.metal"));
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: could not compile `gpui_platform_apple` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+status=101
