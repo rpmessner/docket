@@ -2,7 +2,7 @@
 id: docket-0my
 title: "Optional: the coordinator may merge a tickets-only pull request into the work branch without Approve"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: null
 blocked_by: ["docket-nu9"]
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-18
 closed: null
 close_reason: null
+stage: "build"
 ---
 
 ## For you

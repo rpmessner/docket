@@ -29,6 +29,19 @@ pub(crate) struct Config {
 #[derive(Deserialize)]
 struct BranchConfig {
     work_branch: Option<String>,
+    #[serde(default)]
+    records_merge: bool,
+    // Read only when `records_merge` is on, so it cannot break the work branch otherwise.
+    advisory_checks: Option<toml::Value>,
+}
+
+/// docket-0my: a pull request changing only `tickets/` may merge into the work branch
+/// without the owner's Approve. Read only from the cached default branch's committed
+/// `docket.toml`, so a checkout edit or the pull request itself cannot turn it on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordsMerge {
+    /// Check names (or status contexts) that never block, as in decision 38.
+    pub advisory_checks: std::collections::BTreeSet<String>,
 }
 #[derive(Deserialize)]
 struct Registration {
@@ -172,6 +185,10 @@ pub struct Branches {
     pub default_branch: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code_repo: Option<PathBuf>,
+    /// `records_merge = true` in the cached default branch's `docket.toml`. Never set
+    /// for linked projects: their pull requests live in the code repo.
+    #[serde(skip)]
+    pub records_merge: Option<RecordsMerge>,
 }
 
 impl Repository {
@@ -213,11 +230,22 @@ impl Repository {
         if !cached_branch(root, &default_branch)? {
             return Err(unresolved());
         }
+        let mut records_merge = None;
         let (path, work_branch) = if let Some(link) = &link {
             (PathBuf::from("HEAD:docket.toml"), link.branch.clone())
         } else {
             let path = PathBuf::from(format!("origin/{default_branch}:docket.toml"));
-            let committed = cached_work_branch(root, &default_branch, &path)?;
+            let cached = cached_config(root, &default_branch, &path)?;
+            let committed = cached.as_ref().and_then(|c| c.work_branch.clone());
+            if let Some(config) = cached.filter(|c| c.records_merge) {
+                let advisory_checks = match config.advisory_checks {
+                    None => std::collections::BTreeSet::new(),
+                    Some(value) => value
+                        .try_into()
+                        .map_err(|e: toml::de::Error| invalid(&path, e.to_string()))?,
+                };
+                records_merge = Some(RecordsMerge { advisory_checks });
+            }
             match (committed, crate::repository::work_branch::registered(root)?) {
                 (committed, None) => (path, committed.unwrap_or_else(|| default_branch.clone())),
                 (None, Some(registered)) => registered,
@@ -248,15 +276,16 @@ impl Repository {
             work_branch,
             default_branch,
             code_repo: link.as_ref().map(|_| root.to_owned()),
+            records_merge,
         })
     }
 }
 
-fn cached_work_branch(
+fn cached_config(
     root: &Path,
     default_branch: &str,
     path: &Path,
-) -> Result<Option<String>, RepositoryError> {
+) -> Result<Option<BranchConfig>, RepositoryError> {
     let git = |args: &[&str]| {
         let out = Repository::checkout_git(root)
             .env("GIT_NO_LAZY_FETCH", "1")
@@ -282,7 +311,7 @@ fn cached_work_branch(
     };
     let text = git(&["cat-file", "blob", id])?;
     toml::from_str::<BranchConfig>(&text)
-        .map(|config| config.work_branch)
+        .map(Some)
         .map_err(|e| invalid(path, e.to_string()))
 }
 
