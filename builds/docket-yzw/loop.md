@@ -1,0 +1,21 @@
+# Loop: docket-yzw
+
+- Build name: docket-mentionreview
+- Tickets: docket-yzw
+- Worktree: ~/dev/utils/docket-mentionreview
+- Branch: fix/docket-yzw-mention-review
+- Base SHA: 453743d6434c5a369d2aeb4b9cf9c73bd67c987b
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-yzw/brief.md
+- Report: ~/dev/utils/docket/builds/docket-yzw/report.md
+- Fix rounds: 0
+- Model policy: default
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t2wb
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Reviewed: ~/dev/utils/docket/builds/docket-yzw/report.md at 2026-12-18T23:51:59Z

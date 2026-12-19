@@ -194,6 +194,36 @@ pub fn mentions(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Tickets a pull request works on. Its branch and its `Tickets:` line decide; a
+/// prose mention never does. Pulls that name neither fall back to mentions in
+/// the title and body, as before.
+#[must_use]
+pub fn pull_tickets(branch: &str, title: &str, body: &str) -> Vec<String> {
+    let named: Vec<&str> = body
+        .lines()
+        .filter_map(|line| {
+            line.trim()
+                .trim_start_matches(['-', '*', '>', ' '])
+                .strip_prefix("Tickets:")
+        })
+        .collect();
+    let mut ids = mentions(branch);
+    for value in &named {
+        ids.extend(mentions(value));
+    }
+    if ids.is_empty() && named.is_empty() {
+        ids.extend(mentions(title));
+        ids.extend(mentions(body));
+    }
+    let mut unique = Vec::new();
+    for id in ids {
+        if !unique.contains(&id) {
+            unique.push(id);
+        }
+    }
+    unique
+}
+
 /// Legacy confirmations must also flag noncanonical pull references.
 pub(crate) fn mentions_pull(text: &str) -> bool {
     text.contains(PULL)
@@ -499,6 +529,28 @@ mod tests {
         ] {
             assert_eq!(design_origin(bad), None);
         }
+    }
+    #[test]
+    fn pull_tickets_follow_branch_and_tickets_line_only() {
+        let prose = "Fixes demo-b2 in prose.\n\n## Summary\nTickets: demo-a1\n";
+        assert_eq!(pull_tickets("feat/demo-a1", "Title", prose), ["demo-a1"]);
+        assert_eq!(pull_tickets("feat/misc", "", prose), ["demo-a1"]);
+        assert_eq!(
+            pull_tickets("feat/misc", "", "- Tickets: demo-a1 demo-b2\n"),
+            ["demo-a1", "demo-b2"]
+        );
+        assert_eq!(
+            pull_tickets("feat/demo-a1", "", "Tickets: demo-a1, demo-a1"),
+            ["demo-a1"]
+        );
+        assert_eq!(
+            pull_tickets("feat/misc", "demo-c3", "Tickets: none\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            pull_tickets("feat/misc", "Ship demo-c3", "See demo-d4."),
+            ["demo-c3", "demo-d4"]
+        );
     }
     #[test]
     fn checkout_links() {

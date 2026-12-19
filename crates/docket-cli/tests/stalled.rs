@@ -110,7 +110,7 @@ esac
 body=docket-dnc.37.3
 branch=docket-dnc.380
 if [ -s pull ]; then body=docket-dnc.380; branch=docket-dnc.37.3; fi
-echo '[{"number":7,"body":"Fixes '"$body"'.","files":[],"title":"Rebuild index","headRefName":"feat/'"$branch"'-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'"#,
+echo '[{"number":7,"body":"Tickets: '"$body"'.","files":[],"title":"Rebuild index","headRefName":"feat/'"$branch"'-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'"#,
             ),
         ] {
             let path = root.join(name);

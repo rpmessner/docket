@@ -133,7 +133,7 @@ impl Machines {
 impl View<'_> {
     fn standalone(&self, p: &Project, item: &Tile) -> Option<Div> {
         use crate::board::standalone::{Candidate, owner_ids, tiles};
-        use docket_core::forge::mentions;
+        use docket_core::forge::pull_tickets;
         if item.id.is_some() {
             return None;
         }
@@ -154,8 +154,7 @@ impl View<'_> {
             .rows
             .iter()
             .flatten()
-            .flat_map(|pull| [&pull.head, &pull.title, &pull.body])
-            .flat_map(|text| mentions(text))
+            .flat_map(|pull| pull_tickets(&pull.head, &pull.title, &pull.body))
             .collect();
         let candidates = rows
             .iter()
