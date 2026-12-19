@@ -233,12 +233,6 @@ fn evidence_shots() {
         whole_window(&mut s, &out(&format!("board-finished-{width:.0}-{tone}")));
         let mut s = timeline::chart(width, 907., false);
         set_tone(&mut s, appearance);
-        if std::env::var_os("DOCKET_PROBE_BOUNDS").is_some() {
-            eprintln!(
-                "PROBE repo frame docket {:?}",
-                s.bounds("repo frame docket")
-            );
-        }
         whole_window(&mut s, &out(&format!("timeline-triage-{width:.0}-{tone}")));
     }
     let mut s = list_sign::fixture(1198.);
