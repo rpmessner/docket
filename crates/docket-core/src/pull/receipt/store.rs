@@ -470,7 +470,7 @@ impl<'a> Store<'a> {
             .directory(true)
             .map_err(|_error| io::Error::other("Cannot verify saved approval"))?;
         let lock = fs::File::open(&dir)?;
-        lock.try_lock().map_err(io::Error::other)?;
+        crate::capacity::lock_within(&lock, crate::capacity::LOCK_WAIT)?;
         if !matches!(self.check(head), Verdict::Missing | Verdict::Stale) {
             return Err(io::Error::other("Cannot verify saved approval"));
         }
@@ -569,7 +569,7 @@ impl<'a> Store<'a> {
             .directory(true)
             .map_err(|_error| io::Error::other("Cannot verify saved approval"))?;
         let lock = fs::File::open(&dir)?;
-        lock.try_lock().map_err(io::Error::other)?;
+        crate::capacity::lock_within(&lock, crate::capacity::LOCK_WAIT)?;
         if !matches!(
             self.check_with_lock(head, trust_lock),
             Verdict::Missing | Verdict::Stale
