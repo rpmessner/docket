@@ -201,6 +201,12 @@ sequenceDiagram
 
 Mockups are the two working prototypes; no separate mockup files were built.
 
+Layout does not move on hover or focus. Every hover- or focus-revealed control (copy ID, row actions, chip
+extra buttons) reserves its width and height at rest and shows or hides by opacity. Hover and selection
+outlines are drawn inside the box or as a ring, never as an added border width. The shared rule sits in
+`crates/docket-window/src/kit.rs`; `input_tests/reveal_bounds.rs` checks every labelled element's bounds
+before and during hover.
+
 - Interim Herdr view, `mod/` on branch `feat/interim-herdr-view`: the Dashboard, Graph and Questions
   screens and the drawer, on real tickets. The owner accepted it ("the prototype looks good to me").
 - Native window probe, branch `probe/gpui-window`: the Graph screen in a standalone GPUI window with pan,

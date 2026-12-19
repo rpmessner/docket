@@ -43,6 +43,9 @@ pub(crate) enum Kind {
     Tab,
 }
 
+// Layout rule: a hover- or focus-revealed control keeps its box at rest and hides by opacity only.
+// Never reveal with absolute, w_0, overflow clipping or a border that appears on reveal. Outlines
+// use `ring` (a box-shadow) or a colour on the border the box already has. Tests: input_tests/reveal_bounds.rs.
 pub(crate) fn ring<S: Styled>(d: S, t: Theme) -> S {
     d.border_color(rgb(t.foreground)).shadow(vec![
         gpui::BoxShadow::new(px(0.), px(0.), rgb(t.accent).into()).spread_radius(px(2.)),
@@ -73,8 +76,8 @@ fn pressed<S: Styled>(d: S, t: Theme, kind: Kind, hue: u32) -> S {
     };
     let d = d.bg(rgb(fill)).text_color(rgb(ink));
     match kind {
-        Kind::Primary | Kind::Secondary | Kind::Check => d,
-        Kind::Tab => d.border_b_2().border_color(rgb(hue)),
+        // A tab's selection underline is an overlay (see rail_tab); pressing it never changes its border.
+        Kind::Primary | Kind::Secondary | Kind::Check | Kind::Tab => d,
         Kind::Status | Kind::Sort | Kind::Tool | Kind::Link | Kind::Menu => {
             d.border_color(rgb(fill))
         }
@@ -557,7 +560,33 @@ pub(crate) fn rail_tab(
     let state = State::from(selected);
     let button = face(t, Kind::Tab, t.accent, state)
         .px(px(if compact { 4. } else { 10. }))
-        .when(selected, |d| d.border_0().border_b_2())
+        .relative()
+        // Drawn inside the tab, so selecting it never moves the label.
+        // Selection keeps the old width (no side borders) and rise (one pixel up). The rise is an
+        // offset, and the extra top padding keeps the label where the unselected tab puts it.
+        .when(selected, |d| {
+            d.border_l_0()
+                .border_r_0()
+                .border_b_0()
+                .h(px(31.))
+                .relative()
+                .top(px(-1.5))
+                .left(px(1.))
+                .pt(px(2.))
+                .child(
+                    // The old 2 px bottom border with its round corners, on the tab's outer box.
+                    // Top and bottom offsets reach the 1 px top and bottom borders; sides have none.
+                    div()
+                        .absolute()
+                        .top(px(-1.))
+                        .bottom(px(-1.))
+                        .left_0()
+                        .right_0()
+                        .rounded(px(5.))
+                        .border_b_2()
+                        .border_color(rgb(t.accent)),
+                )
+        })
         .id(id)
         .role(Role::Tab)
         .aria_label(label)

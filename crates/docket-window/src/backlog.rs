@@ -312,23 +312,8 @@ impl Shell {
         let target = id.to_owned();
         let root = root.to_owned();
         let key = SharedString::from(format!("park-{id}"));
-        let button = if place == Place::Go {
-            crate::kit::secondary(t, key, "Move to Backlog".into(), crate::kit::State::Rest)
-        } else {
-            t.button(key, "Move to Backlog".into(), false)
-        };
-        button
-            .when(place == Timeline, |b| {
-                b.focusable()
-                    .tab_stop(true)
-                    .focus_visible(|s| s.border_1().border_color(rgb(t.accent)))
-                    .px_2()
-            })
-            .map(crate::hit!(if place == Place::Go {
-                format!("park go {id}")
-            } else {
-                format!("{id} Backlog")
-            }))
+        crate::kit::secondary(t, key, "Move to Backlog".into(), crate::kit::State::Rest)
+            .map(crate::hit!(format!("park go {id}")))
             .on_click(cx.listener(move |s, _, w, cx| {
                 cx.stop_propagation();
                 s.begin_park(&root, place, &target, t, w, cx);

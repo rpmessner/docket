@@ -307,8 +307,10 @@ fn board_copy_by_keyboard() {
 
 fn rail_copy(s: &mut Session) {
     use gpui::px;
+    // The reveal keeps its width at rest; hover must not move it.
     let region = "Number area test-1";
-    assert_eq!(s.bounds(region).size.width, px(0.));
+    let rest = s.bounds(region);
+    assert!(rest.size.width >= px(32.));
     let position = s.bounds("Reveal number test-1").center();
     s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
         position,
@@ -317,7 +319,7 @@ fn rail_copy(s: &mut Session) {
     s.draw();
     let icon = s.bounds("Copy number test-1");
     assert_eq!(icon.size, gpui::size(px(32.), px(32.)));
-    assert!(s.bounds(region).size.width >= icon.size.width);
+    assert_eq!(rest, s.bounds(region));
     s.copy_number("test-1");
     assert_eq!(icon, s.bounds("Copied test-1"));
 }
