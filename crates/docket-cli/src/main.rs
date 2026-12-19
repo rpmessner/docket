@@ -144,7 +144,7 @@ fn run() -> Result<ExitCode, CliError> {
                 || matches!(cmd.path, "repo request" | "new")
                 || cmd.path.starts_with("step ")
                 || (cmd.path == "init" && !args.options.contains_key("--adopt"))
-                || (cmd.path == "build-limit"
+                || (matches!(cmd.path, "build-limit" | "capacity set")
                     && args.options.contains_key("--repo")
                     && args.options.contains_key("--owner"));
             let result = dispatch(args, &input);
@@ -215,7 +215,10 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Write if args.cmd.path == "triage" => {
             ages::triage(&checkout()?, &args)?;
         }
-        Job::Write if args.cmd.path == "build-limit" => capacity::set(&args)?,
+        Job::Write if matches!(args.cmd.path, "build-limit" | "capacity set") => {
+            capacity::set(&args)?;
+        }
+        Job::Write if args.cmd.path == "capacity order" => capacity::order(&args)?,
         Job::Write if args.cmd.path == "work-branch" => work_branch::set(&args)?,
         Job::Write if args.cmd.path == "doc takeover" => doc::takeover(&checkout()?, &args.words)?,
         Job::Write if args.cmd.path == "repo add" => return check::run(&checkout()?, &args),
