@@ -16,6 +16,31 @@ mod tests {
         reason: String,
     }
 
+    /// A cloned origin whose work branch is its default branch.
+    fn cache_origin(repo: &std::path::Path) {
+        for args in [
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "seed",
+            ][..],
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        ] {
+            let status = Command::new("git").current_dir(repo).args(args).status();
+            assert!(status.unwrap().success(), "{args:?}");
+        }
+    }
+
     #[test]
     fn requests_and_watched_approvals_survive_restart() {
         if let Some(repo) = env::var_os("DOCKET_TEST_APPROVAL_REPO") {
@@ -65,6 +90,7 @@ mod tests {
                 .unwrap()
                 .success()
         );
+        cache_origin(&repo);
         let config = root.join(".config/docket");
         fs::create_dir_all(&config).unwrap();
         writeln!(

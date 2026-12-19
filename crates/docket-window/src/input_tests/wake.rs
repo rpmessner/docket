@@ -270,6 +270,7 @@ fn watched_checkouts(s: &Session) {
                 .expect("remote")
                 .success()
         );
+        super::kit::cache_origin(&root);
     }
 }
 

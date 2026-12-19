@@ -2,7 +2,7 @@
 id: docket-2hu
 title: "Footer Build limit menu stays open when clicking away"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-19
+close_reason: "Merged as pull request 384."
+stage: "end"
 ---
 
 ## For you

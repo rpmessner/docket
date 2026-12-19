@@ -198,7 +198,7 @@ impl Repository {
         let unresolved = || {
             invalid(
                 root,
-                "Cannot resolve the default branch from cached origin/HEAD.",
+                "Cannot resolve the default branch from cached origin/HEAD. Run git remote set-head origin -a.",
             )
         };
         if !head.status.success() {
