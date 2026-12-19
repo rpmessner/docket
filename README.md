@@ -842,7 +842,8 @@ To land work on an integration branch, add `work_branch = "team/next"` at the
 top of `docket.toml` in a pull request to the default branch. After merging,
 fetch from `origin`, then run `docket branch --json` in any worktree.
 Docket reads `work_branch` from the cached `origin/<default>` copy, so local
-edits have no effect. Only this setting comes from the remote branch.
+edits have no effect. Only this setting, `records_merge` and the advisory checks
+it uses come from the remote branch.
 If the file or key is absent, `work_branch` and `default_branch` both name
 the default branch. Docket never fetches: the answer is only as fresh as the
 last fetch. It requires `origin`, a resolvable cached `origin/HEAD` and a
@@ -866,6 +867,18 @@ The window shows the rest under Other target branches or Managed on GitHub.
 Record in Docket commits `recorded-pulls.txt` only while the main checkout is on
 the work branch. If the work branch cannot be resolved, approval is refused;
 `docket pull show URL` prints why (for example, run `git remote set-head origin -a`).
+
+Records pull requests can skip Approve. With `records_merge = true` in the same
+cached `docket.toml` (off by default), a pull request into the work branch whose
+every changed path, both sides of a rename included, is under `tickets/` may
+merge once its required checks pass: every check except those in
+`advisory_checks` there. `docket pull show URL --json` then answers
+`approved: true`, `approved_at: null`, `reason: "records_only"`. It reads the
+pull request's complete file list at that head and refuses as `unavailable` if
+the list cannot be read in full. Any other path, another target, failing,
+pending or missing checks, or the setting off keep today's answer. Linked
+projects and projects whose work branch is the default branch ignore it. Merge
+guards allow `records_only` only after they are updated to accept it.
 
 Run `docket repo status` in the checkout to see `none`, `Requested`, `Added`,
 `Declined` or `Withdrawn`. Only repos listed in config count as `Added`.
