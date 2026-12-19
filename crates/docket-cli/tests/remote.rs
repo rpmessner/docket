@@ -443,32 +443,48 @@ mod tests {
     #[cfg(unix)]
     mod coordinators;
 
+    /// A clone of demo/alpha whose work branch is its default branch.
+    fn cloned_alpha(checkout: &Path) {
+        let init = ["init".into(), checkout.display().to_string()];
+        for args in [
+            &init.each_ref().map(String::as_str)[..],
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/demo/alpha.git",
+            ],
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "seed",
+            ],
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        ] {
+            let mut git = Command::new("git");
+            if args[0] != "init" {
+                git.current_dir(checkout);
+            }
+            assert!(git.args(args).status().unwrap().success(), "{args:?}");
+        }
+    }
+
     #[test]
     fn far_pull_reads_only_the_selected_v1_store() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let checkout = root.join("demo");
-        assert!(
-            Command::new("git")
-                .arg("init")
-                .arg(&checkout)
-                .status()
-                .unwrap()
-                .success()
-        );
-        assert!(
-            Command::new("git")
-                .current_dir(&checkout)
-                .args([
-                    "remote",
-                    "add",
-                    "origin",
-                    "https://github.com/demo/alpha.git"
-                ])
-                .status()
-                .unwrap()
-                .success()
-        );
+        cloned_alpha(&checkout);
         fs::create_dir(root.join("docket")).unwrap();
         let gh = root.join("gh");
         let url = "https://github.com/demo/alpha/pull/7";
