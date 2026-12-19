@@ -148,10 +148,10 @@ fn documents(
 ) -> Option<NonZeroUsize> {
     let allow = match layout::allowances(&config.docs.allow) {
         Ok(set) => set,
-        Err(e) => {
+        Err(reason) => {
             errors.push(Finding {
                 file: "docs.allow".into(),
-                reason: e.to_string(),
+                reason,
                 command: None,
             });
             return None;
