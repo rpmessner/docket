@@ -712,6 +712,87 @@ def records_merge(home, hooks, guard, node, env, records):
     return len(set(modes)) == 1 and 'mismatch' not in modes
 
 
+def carry_repo(repo, env, name):
+    # docket-p9m.8: approved at A, main moves, the coordinator merges the cached tip. Returns (A, head).
+    def git(*args):
+        return run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org', *args],
+                   cwd=repo, env=env, capture_output=True).stdout.strip()
+
+    base = git('rev-parse', 'HEAD')
+    git('checkout', '-q', '-b', 'pr')
+    (repo / 'pr.txt').write_text('pull request\n')
+    git('add', 'pr.txt')
+    git('commit', '-qm', 'pull request')
+    approved = git('rev-parse', 'HEAD')
+    git('checkout', '-q', '--detach', base)
+    (repo / 'main.txt').write_text('main moves\n')
+    git('add', 'main.txt')
+    git('commit', '-qm', 'main moves')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git('checkout', '-q', 'pr')
+    git('merge', '--no-ff', '--no-edit', '-q', 'refs/remotes/origin/main')
+    if name == 'carry-extra-commit':
+        (repo / 'pr.txt').write_text('more\n')
+        git('commit', '-qam', 'more')
+    elif name == 'carry-rebase':
+        git('reset', '-q', '--hard', approved)
+        git('rebase', '-q', 'refs/remotes/origin/main')
+    return approved, git('rev-parse', 'HEAD')
+
+
+def carry_cases(home, env):
+    # docket-p9m.8: docket answers approval_carried only for a clean tip merge since the approved head.
+    receipt = dict(version=1, pull=A, by='owner', source='window', at=AT)
+    live = dict(url=A, state='OPEN', headRefName='feat/test-1-work', baseRefName='main')
+    cases = []
+    for name, reason in [('carry-clean', 'approval_carried'), ('carry-extra-commit', 'stale'),
+                         ('carry-rebase', 'stale')]:
+        repo = shutil.copytree(home / 'template', home / name)
+        approved, head = carry_repo(repo, env, name)
+        config = repo / '.config/docket/config.toml'
+        config.parent.mkdir(parents=True)
+        config.write_text('repos = ' + json.dumps([str(repo)]))
+        file = repo / '.git/docket/approvals/example/project/42' / f'{approved}.json'
+        file.parent.mkdir(parents=True)
+        file.write_text(json.dumps(dict(receipt, head=approved)))
+        (repo / 'live').write_text(json.dumps(dict(live, headRefOid=head)))
+        result = subprocess.run(['docket', 'pull', 'show', A, '--json'], cwd=repo, capture_output=True,
+                                env=dict(env, XDG_CONFIG_HOME=str(repo / '.config')))
+        carried = reason == 'approval_carried'
+        expected = dict(version=1, pull=A, head=head, approved=carried,
+                        approved_at=AT if carried else None, reason=reason)
+        if carried:
+            expected['approved_head'] = approved
+        if result.returncode or json.loads(result.stdout) != expected:
+            raise RuntimeError(f'{name}: expected {expected}, got {result}')
+        merge = f'gh pr merge {A} --match-head-commit '
+        cases.append((repo, merge + head, carried))
+        # The approved head is not the live head: never a valid pin.
+        cases.append((repo, merge + approved, False))
+        if carried:
+            cases.append((repo, merge + head + ' --auto', False))
+    print(f'docket: {len(cases) // 2} carry cases, 0 mismatches')
+    return cases
+
+
+def carry_merge(home, hooks, guard, node, env, cases):
+    # docket-p9m.8: like records merge, a guard either refuses every approval_carried verdict
+    # (not enabled) or allows exactly the carried pins. The Python side is not run directly:
+    # it pins HEAD, and the shell wrapper reaches the same policy.
+    _, wrapper, pi = exercise(home, hooks, guard, node, env, cases, 0)
+    expected = [allowed for _, _, allowed in cases]
+    modes = []
+    for label, side in (('shell', wrapper), ('Pi', pi)):
+        mode = 'enabled' if side == expected else 'not enabled' if not any(side) else 'mismatch'
+        print(f'{label} carried approval: {mode}')
+        modes.append(mode)
+        if mode == 'mismatch':
+            for (repo, command, want), actual in zip(cases, side, strict=True):
+                if actual != want:
+                    print(f'{label}: {repo.name} {command!r} expected={want} got={actual}')
+    return len(set(modes)) == 1 and 'mismatch' not in modes
+
+
 def compare(home, hooks, guard, node, previous=None):
     env = scratch(home, hooks)
     root = home / 'cases'
@@ -759,6 +840,8 @@ def compare(home, hooks, guard, node, previous=None):
     if len(set(modes)) != 1 or 'mismatch' in modes:
         return 1
     if not records_merge(home, hooks, guard, node, env, records):
+        return 1
+    if not carry_merge(home, hooks, guard, node, env, carry_cases(home, env)):
         return 1
     switched = modes[0] == 'switched'
     if switched:
