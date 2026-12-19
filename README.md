@@ -870,8 +870,8 @@ the work branch. If the work branch cannot be resolved, approval is refused;
 
 Records pull requests can skip Approve. With `records_merge = true` in the same
 cached `docket.toml` (off by default), a pull request into the work branch whose
-every changed path, both sides of a rename included, is under `tickets/` may
-merge once its required checks pass: every check except those in
+every changed path, both sides of a rename included, is under `tickets/` or
+`builds/` may merge once its required checks pass: every check except those in
 `advisory_checks` there. `docket pull show URL --json` then answers
 `approved: true`, `approved_at: null`, `reason: "records_only"`. It reads the
 pull request's complete file list at that head and refuses as `unavailable` if

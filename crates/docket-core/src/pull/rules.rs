@@ -13,7 +13,7 @@ pub enum Rules {
     /// The work branch is the default branch: any target, any pull request.
     Open,
     /// Only recorded pull requests into `branch`. `linked` adds Rule 5. `records`
-    /// admits pull requests changing only `tickets/` without the owner's Approve.
+    /// admits pull requests changing only `tickets/` and `builds/` without the owner's Approve.
     WorkBranch {
         branch: String,
         linked: bool,

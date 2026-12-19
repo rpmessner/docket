@@ -521,7 +521,7 @@ fn message(reason: Verdict) -> &'static str {
     match reason {
         Verdict::OwnerApproved => "approved by owner",
         Verdict::RecordsOnly => {
-            "records only: every change is under tickets/ and required checks pass"
+            "records only: every change is under tickets/ or builds/ and required checks pass"
         }
         Verdict::Missing => "no approval record",
         Verdict::Stale => "head changed",

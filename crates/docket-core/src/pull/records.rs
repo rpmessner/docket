@@ -1,5 +1,5 @@
 //! Records-only merges (docket-0my): a pull request whose every changed path is under
-//! `tickets/` may merge into the work branch once its required checks pass, without
+//! `tickets/` or `builds/` may merge into the work branch once its required checks pass, without
 //! the owner's Approve, where the project turned it on. Everything else keeps its verdict.
 use super::receipt::CheckRollup;
 use serde::Deserialize;
@@ -8,7 +8,8 @@ use serde::Deserialize;
 pub const MAX_FILES: u64 = 3000;
 /// Entries per page requested from the listing.
 pub const PAGE_SIZE: u64 = 100;
-const RECORDS: &str = "tickets";
+/// Record trees (owner decision docket-q-1accdba2dd1b728a): tickets and build documents.
+const RECORDS: [&str; 2] = ["tickets", "builds"];
 
 /// One entry of the pull request's REST file listing. A rename names both paths.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -54,11 +55,11 @@ impl FileList {
     }
 }
 
-/// A path inside `tickets/`, without empty, `.` or `..` components.
+/// A path inside `tickets/` or `builds/`, without empty, `.` or `..` components.
 #[must_use]
 pub fn is_record(path: &str) -> bool {
     let mut parts = path.split('/');
-    parts.next() == Some(RECORDS)
+    parts.next().is_some_and(|top| RECORDS.contains(&top))
         && path.contains('/')
         && parts.all(|part| !matches!(part, "" | "." | ".."))
 }
@@ -103,8 +104,13 @@ mod tests {
     }
 
     #[test]
-    fn only_paths_inside_tickets_are_records() {
-        for path in ["tickets/docket-1.md", "tickets/sub/x.md"] {
+    fn only_paths_inside_tickets_or_builds_are_records() {
+        for path in [
+            "tickets/docket-1.md",
+            "tickets/sub/x.md",
+            "builds/docket-1/report.md",
+            "builds/x.md",
+        ] {
             assert!(is_record(path), "{path}");
         }
         for path in [
@@ -118,6 +124,12 @@ mod tests {
             "tickets/./a.md",
             "tickets/a/",
             "docs/tickets/a.md",
+            "builds",
+            "builds/",
+            "Builds/a.md",
+            "buildsx/a.md",
+            "builds/../src/main.rs",
+            "docs/builds/a.md",
             "src/main.rs",
         ] {
             assert!(!is_record(path), "{path}");
@@ -135,6 +147,19 @@ mod tests {
             file("README.md", None)
         ]));
         assert!(!only_records(&[]));
+        // builds/ alone, or mixed with tickets/, qualifies; one other path disqualifies.
+        assert!(only_records(&[file("builds/x-1/report.md", None)]));
+        let mixed = [
+            file("tickets/a.md", None),
+            file("builds/x-1/pr.md", Some("builds/x-1/brief.md")),
+        ];
+        assert!(only_records(&mixed));
+        assert!(!only_records(&[
+            mixed[0].clone(),
+            mixed[1].clone(),
+            file("src/main.rs", None)
+        ]));
+        assert!(!only_records(&[file("builds/x-1/a.md", Some("docs/a.md"))]));
     }
 
     fn pages(sizes: &[usize]) -> impl FnMut(u64) -> Option<Vec<ChangedFile>> {

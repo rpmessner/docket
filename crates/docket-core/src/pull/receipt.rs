@@ -16,7 +16,7 @@ pub use store::{Allowed, PairedPublish, Store};
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     OwnerApproved,
-    /// docket-0my: every changed path is under `tickets/`, into the work branch, required
+    /// docket-0my: every changed path is under `tickets/` or `builds/`, into the work branch, required
     /// checks pass and the project turned records merges on. No owner approval.
     RecordsOnly,
     Missing,

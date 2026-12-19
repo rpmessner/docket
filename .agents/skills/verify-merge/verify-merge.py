@@ -18,7 +18,8 @@ MERGE = f'gh pr merge {A} --match-head-commit {HEAD}'
 RECEIPT_ALLOWS = ('current', 'unlinked-other-target', 'linked-on-target', 'linked-recorded',
                   'work-on-target', 'work-checks-failed', 'work-registered-on-target')
 # docket-0my: allowed by docket without a receipt; guards allow them only once they accept records_only.
-RECORDS_ALLOWS = ('records-allowed', 'records-advisory-failed', 'records-rename')
+RECORDS_ALLOWS = ('records-allowed', 'records-advisory-failed', 'records-rename', 'records-builds',
+                  'records-tickets-builds')
 
 
 def record(kind, evidence, status, actions, head=None, **changes):
@@ -187,6 +188,12 @@ def records_repo(repo, env, name):
         changed[-1] = dict(filename='src/main.rs', previous_filename=None)
     elif name == 'records-rename':
         changed[0] = dict(filename='tickets/test-new.md', previous_filename='tickets/test-1.md')
+    elif name == 'records-builds':
+        changed = [dict(filename=f'builds/test-{n}/report.md', previous_filename=None) for n in range(3)]
+    elif name in ('records-tickets-builds', 'records-builds-plus-other'):
+        changed[1] = dict(filename='builds/test-1/pr.md', previous_filename='builds/test-1/brief.md')
+        if name == 'records-builds-plus-other':
+            changed.append(dict(filename='README.md', previous_filename=None))
     elif name == 'records-rename-out':
         changed[0] = dict(filename='tickets/test-new.md', previous_filename='src/main.rs')
     pages = repo / 'pages'
@@ -302,7 +309,7 @@ def records_model():
     for line in output.splitlines():
         if line.startswith('records-model '):
             summary = tuple(int(x) for x in line.split()[1:])
-    if summary != (6048, 48, 396):
+    if summary != (9072, 96, 594):
         raise RuntimeError(f'unexpected records_merge model summary: {summary}')
     print(f'records model: {summary[0]} states ({summary[1]} records only, {summary[2]} owner), 0 mismatches')
 
@@ -406,6 +413,9 @@ def receipt_cases(home, env):
          None, 'records_only', 0),
         ('records-rename', None, records_live, None, 'records_only', 0),
         ('records-other-path', None, records_live, None, 'unrecorded', 0),
+        ('records-builds', None, records_live, None, 'records_only', 0),
+        ('records-tickets-builds', None, records_live, None, 'records_only', 0),
+        ('records-builds-plus-other', None, records_live, None, 'unrecorded', 0),
         ('records-rename-out', None, records_live, None, 'unrecorded', 0),
         ('records-other-branch', None, dict(records_live, baseRefName='main'), None, 'unrecorded', 0),
         ('records-checks-failed', None,

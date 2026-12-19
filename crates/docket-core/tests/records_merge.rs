@@ -55,6 +55,9 @@ mod model {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Files {
         Tickets,
+        Builds,
+        TicketsAndBuilds,
+        BuildsPlusOther,
         RenameInTickets,
         RenameFromCode,
         Mixed,
@@ -89,8 +92,11 @@ mod model {
         Receipt::Missing,
         Receipt::NotOwner,
     ];
-    const FILES: [Files; 6] = [
+    const FILES: [Files; 9] = [
         Files::Tickets,
+        Files::Builds,
+        Files::TicketsAndBuilds,
+        Files::BuildsPlusOther,
         Files::RenameInTickets,
         Files::RenameFromCode,
         Files::Mixed,
@@ -133,6 +139,16 @@ mod model {
             Files::Tickets => vec![
                 file("tickets/test-1.md", None),
                 file("tickets/test-3.md", None),
+            ],
+            Files::Builds => vec![file("builds/test-1/report.md", None)],
+            Files::TicketsAndBuilds => vec![
+                file("tickets/test-1.md", None),
+                file("builds/test-1/pr.md", Some("builds/test-1/brief.md")),
+            ],
+            Files::BuildsPlusOther => vec![
+                file("tickets/test-1.md", None),
+                file("builds/test-1/report.md", None),
+                file("README.md", None),
             ],
             Files::RenameInTickets => vec![file("tickets/test-3.md", Some("tickets/test-2.md"))],
             Files::RenameFromCode => vec![file("tickets/test-3.md", Some("src/main.rs"))],
@@ -209,13 +225,15 @@ mod model {
         }
         let verdict = match listed {
             Files::Unreadable => Verdict::Unavailable,
-            Files::Mixed | Files::RenameFromCode | Files::Empty => refused,
-            Files::Tickets | Files::RenameInTickets => match status {
-                Checks::Passed | Checks::AdvisoryFailed => Verdict::RecordsOnly,
-                Checks::RequiredFailed => Verdict::ChecksFailed,
-                Checks::Pending => Verdict::ChecksPending,
-                Checks::None | Checks::OnlyAdvisory => Verdict::ChecksMissing,
-            },
+            Files::Mixed | Files::BuildsPlusOther | Files::RenameFromCode | Files::Empty => refused,
+            Files::Tickets | Files::Builds | Files::TicketsAndBuilds | Files::RenameInTickets => {
+                match status {
+                    Checks::Passed | Checks::AdvisoryFailed => Verdict::RecordsOnly,
+                    Checks::RequiredFailed => Verdict::ChecksFailed,
+                    Checks::Pending => Verdict::ChecksPending,
+                    Checks::None | Checks::OnlyAdvisory => Verdict::ChecksMissing,
+                }
+            }
         };
         (verdict, true)
     }
@@ -393,10 +411,10 @@ mod model {
                 }
             }
         }
-        assert_eq!(checked, 6048);
+        assert_eq!(checked, 9072);
         // WorkOn and RegisteredOn: 6 (recording, receipt) pairs reach the rule (an unrecorded pull
-        // with any receipt, a build pull with a stale or missing one) x 2 file kinds x 2 check kinds.
-        assert_eq!(records, 48);
+        // with any receipt, a build pull with a stale or missing one) x 4 file kinds x 2 check kinds.
+        assert_eq!(records, 96);
         writeln!(
             std::io::stdout(),
             "records-model {checked} {records} {owner_approved}"

@@ -1080,11 +1080,26 @@ mod tests {
         let text = show_text(root);
         assert!(
             text.contains("Allowed without owner approval for ")
-                && text.contains("records only: every change is under tickets/"),
+                && text.contains("records only: every change is under tickets/ or builds/"),
             "{text}"
         );
 
-        // Any path outside tickets/, including the old side of a rename: as today.
+        // builds/ alone, and tickets/ mixed with builds/, qualify too.
+        let builds: Vec<String> = (0..3)
+            .map(|n| changed(&format!("builds/demo-{n}/report.md")))
+            .collect();
+        records_pull(root, "develop", PASSING, &builds);
+        assert_eq!(show(root, true).reason, "records_only");
+        let mut both = tickets.clone();
+        both.extend(builds.iter().cloned());
+        records_pull(root, "develop", PASSING, &both);
+        assert_eq!(show(root, true).reason, "records_only");
+        // One file outside both trees disqualifies.
+        both.push(changed("src/main.rs"));
+        records_pull(root, "develop", PASSING, &both);
+        refused(root, true, "unrecorded");
+
+        // Any path outside the record trees, including the old side of a rename: as today.
         let mut mixed = tickets.clone();
         mixed.push(changed("docket.toml"));
         records_pull(root, "develop", PASSING, &mixed);

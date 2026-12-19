@@ -347,7 +347,7 @@ impl<'a> Store<'a> {
     /// docket-0my: after the owner path refused with `refused`, may this open pull request
     /// merge as records only? Only a missing, stale or unrecorded approval gives way, only
     /// into the work branch of an unlinked project that turned `records_merge` on, and only
-    /// when the complete file list (read lazily) changes nothing outside `tickets/`. Then
+    /// when the complete file list (read lazily) changes nothing outside `tickets/` and `builds/`. Then
     /// the required checks decide. Otherwise the owner refusal stands unchanged.
     /// # Errors
     /// `refused`, `Unavailable` for an incomplete file list, or `ChecksMissing`,

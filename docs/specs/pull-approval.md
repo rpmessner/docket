@@ -30,7 +30,7 @@ single literal `--match-head-commit` argument, boolean true and the exact reason
 ([decision 13](docket.md)): `"approved":true`, `"approved_at":null`,
 `"reason":"records_only"`, same pin rules. Docket gives it only for an open pull
 request into the resolved work branch whose complete file list at the live head is
-under `tickets/` with passing required checks, where cached
+under `tickets/` or `builds/` with passing required checks, where cached
 `origin/<default>:docket.toml` sets `records_merge = true`. A guard that accepts
 only `owner_approved` keeps refusing it; nothing loosens until the guards change.
 A guard that accepts it must also require `approved_at` null. GitHub's file

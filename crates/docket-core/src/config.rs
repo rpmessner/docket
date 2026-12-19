@@ -35,7 +35,7 @@ struct BranchConfig {
     advisory_checks: Option<toml::Value>,
 }
 
-/// docket-0my: a pull request changing only `tickets/` may merge into the work branch
+/// docket-0my: a pull request changing only `tickets/` and `builds/` may merge into the work branch
 /// without the owner's Approve. Read only from the cached default branch's committed
 /// `docket.toml`, so a checkout edit or the pull request itself cannot turn it on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
