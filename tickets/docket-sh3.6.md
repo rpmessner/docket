@@ -2,7 +2,7 @@
 id: docket-sh3.6
 title: "Rule 1 probe on both ends turns signed approval on; owner trial"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-sh3
 blocked_by: ["docket-6sw","docket-sh3.3","docket-sh3.5"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-19
+close_reason: "out of scope: owner parked signed far approval 2026-12-19 (via docket-chat): 'I don't think I really need to be able to actually say merge from them, I can always just go to the gh console and merge there from any machine, all I really need is a link to it.' Replaced by docket-ocg. Agent user and agent GitHub account kept."
 ---
 
 ## For you
