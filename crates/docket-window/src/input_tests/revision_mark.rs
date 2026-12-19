@@ -27,13 +27,13 @@ fn set_mark(s: &mut Session, relation: Option<Relation>) {
 fn card_opens_from_the_marker_and_only_when_marked() {
     let mut s = Session::sized(1200., 800.);
     s.shell.update(&mut s.app, Shell::toggle_revision);
-    assert!(!s.shell.read_with(&s.app, |shell, _| shell.revision.open));
+    assert!(!s.shell.read_with(&s.app, |shell, _| shell.revision.open()));
 
     set_mark(&mut s, Some(Relation::CliNewer));
     s.shell.update(&mut s.app, Shell::toggle_revision);
-    assert!(s.shell.read_with(&s.app, |shell, _| shell.revision.open));
+    assert!(s.shell.read_with(&s.app, |shell, _| shell.revision.open()));
     s.shell.update(&mut s.app, Shell::toggle_revision);
-    assert!(!s.shell.read_with(&s.app, |shell, _| shell.revision.open));
+    assert!(!s.shell.read_with(&s.app, |shell, _| shell.revision.open()));
 }
 
 #[test]
@@ -43,7 +43,7 @@ fn clearing_the_mark_closes_the_card() {
     s.shell.update(&mut s.app, Shell::toggle_revision);
     // A relaunch lands on the installed revision: the next refresh has no mark.
     set_mark(&mut s, None);
-    assert!(!s.shell.read_with(&s.app, |shell, _| shell.revision.open));
+    assert!(!s.shell.read_with(&s.app, |shell, _| shell.revision.open()));
     assert!(
         s.shell
             .read_with(&s.app, |shell, _| shell.revision.relation.is_none())

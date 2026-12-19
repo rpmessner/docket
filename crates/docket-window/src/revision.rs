@@ -26,15 +26,51 @@ pub(crate) fn window_generation() -> Option<u64> {
     })
 }
 
-#[derive(Clone, Default)]
+// The card opened from the dot. Failed is the open card showing why a relaunch
+// did not start; the dot and Relaunch stay available.
+docket_fsm::machine! {
+    states { Closed, Open, Failed }
+    events { Toggle, Dismiss, Clear, Relaunch, Fail }
+    effects { Relaunch }
+    refusals { Ignored }
+    transitions {
+        Closed + Toggle => Open / [];
+        Open | Failed + Toggle => Closed / [];
+        Open | Failed + Dismiss => Closed / [];
+        Closed | Open | Failed + Clear => Closed / [];
+        Open | Failed + Relaunch => Open / [Relaunch];
+        Open | Failed + Fail => Failed / [];
+    }
+    refuse {
+        Closed + Dismiss => Ignored;
+        Closed + Relaunch => Ignored;
+        Closed + Fail => Ignored;
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct Mark {
     /// `None` when the installed revision matches this window (no mark).
     pub(crate) relation: Option<Relation>,
     pub(crate) installed: Option<InstalledRevision>,
-    pub(crate) open: bool,
+    pub(crate) card: State,
+    /// Why the last relaunch did not start; held only while `Failed`.
     pub(crate) error: Option<String>,
-    pub(crate) marker: Option<Bounds<Pixels>>,
-    pub(crate) card: Option<Bounds<Pixels>>,
+    pub(crate) marker_bounds: Option<Bounds<Pixels>>,
+    pub(crate) card_bounds: Option<Bounds<Pixels>>,
+}
+
+impl Default for Mark {
+    fn default() -> Self {
+        Self {
+            relation: None,
+            installed: None,
+            card: State::Closed,
+            error: None,
+            marker_bounds: None,
+            card_bounds: None,
+        }
+    }
 }
 
 /// The card's sentence for a mismatch, and whether it offers Relaunch to update
@@ -71,8 +107,32 @@ pub(crate) fn mark(
 
 impl Mark {
     fn inside(&self, point: gpui::Point<Pixels>) -> bool {
-        self.card.is_some_and(|b| b.contains(&point))
-            || self.marker.is_some_and(|b| b.contains(&point))
+        self.card_bounds.is_some_and(|b| b.contains(&point))
+            || self.marker_bounds.is_some_and(|b| b.contains(&point))
+    }
+
+    #[must_use]
+    pub(crate) fn open(&self) -> bool {
+        self.card != State::Closed
+    }
+
+    /// Steps the card; refusals change nothing. Leaving `Failed` drops the error.
+    pub(crate) fn transition(&mut self, event: Event) -> &'static [Effect] {
+        let Ok(outcome) = step(self.card, event) else {
+            return &[];
+        };
+        self.card = outcome.to;
+        if self.card != State::Failed {
+            self.error = None;
+        }
+        outcome.effects
+    }
+
+    fn fail(&mut self, message: String) {
+        self.transition(Event::Fail);
+        if self.card == State::Failed {
+            self.error = Some(message);
+        }
     }
 }
 
@@ -90,8 +150,7 @@ impl Shell {
         );
         let changed = relation != self.revision.relation;
         if relation.is_none() {
-            self.revision.open = false;
-            self.revision.error = None;
+            self.revision.transition(Event::Clear);
         }
         self.revision.relation = relation;
         self.revision.installed = installed;
@@ -107,11 +166,10 @@ impl Shell {
 
     /// A press outside an open card closes it and is consumed, like the footer menus.
     pub(crate) fn revision_press(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
-        if !self.revision.open || self.revision.inside(e.position) {
+        if !self.revision.open() || self.revision.inside(e.position) {
             return false;
         }
-        self.revision.open = false;
-        self.revision.error = None;
+        self.revision.transition(Event::Dismiss);
         cx.stop_propagation();
         cx.notify();
         true
@@ -123,11 +181,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.revision.open && e.keystroke.key == "escape" {
+        if self.revision.open() && e.keystroke.key == "escape" {
             cx.stop_propagation();
             window.prevent_default();
-            self.revision.open = false;
-            self.revision.error = None;
+            self.revision.transition(Event::Dismiss);
             cx.notify();
         }
     }
@@ -136,14 +193,20 @@ impl Shell {
         if self.revision.relation.is_none() {
             return;
         }
-        self.revision.open = !self.revision.open;
-        self.revision.error = None;
+        self.revision.transition(Event::Toggle);
         cx.notify();
     }
 
     pub(crate) fn relaunch_revision(&mut self, cx: &mut Context<Self>) {
+        if !self
+            .revision
+            .transition(Event::Relaunch)
+            .contains(&Effect::Relaunch)
+        {
+            return;
+        }
         if let Err(e) = self.save_relaunch_session(cx) {
-            self.revision.error = Some(format!("Cannot save drafts: {e}"));
+            self.revision.fail(format!("Cannot save drafts: {e}"));
             cx.notify();
             return;
         }
@@ -158,7 +221,7 @@ impl Shell {
         match result {
             Ok(()) => cx.quit(),
             Err(message) => {
-                self.revision.error = Some(message);
+                self.revision.fail(message);
                 cx.notify();
             }
         }
@@ -177,7 +240,7 @@ impl Shell {
         let probe = canvas(
             |_, _, _| (),
             move |bounds, (), _, cx| {
-                shell.update(cx, |s, _| s.revision.marker = Some(bounds));
+                shell.update(cx, |s, _| s.revision.marker_bounds = Some(bounds));
             },
         )
         .absolute()
@@ -202,7 +265,7 @@ impl Shell {
     }
 
     pub(crate) fn revision_card(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Deferred> {
-        if !self.revision.open {
+        if !self.revision.open() {
             return None;
         }
         let relation = self.revision.relation?;
@@ -224,7 +287,7 @@ impl Shell {
         let probe = canvas(
             |_, _, _| (),
             move |bounds, (), _, cx| {
-                shell.update(cx, |s, _| s.revision.card = Some(bounds));
+                shell.update(cx, |s, _| s.revision.card_bounds = Some(bounds));
             },
         )
         .absolute()
@@ -273,7 +336,12 @@ impl Shell {
                     .child("Relaunch to update"),
             );
         }
-        if let Some(error) = &self.revision.error {
+        if let Some(error) = self
+            .revision
+            .error
+            .as_ref()
+            .filter(|_| self.revision.card == State::Failed)
+        {
             card = card.child(div().text_color(rgb(red)).child(error.clone()));
         }
         // Painted after the panes so it sits over the board, and occluding so a
@@ -319,6 +387,43 @@ mod tests {
     }
 
     #[test]
+    fn card_table_covers_every_pair_and_relaunches_only_from_an_open_card() {
+        let mut seen = 0usize;
+        for row in TABLE {
+            for &from in row.from {
+                seen += 1;
+                assert_eq!(step(from, row.event), row.result);
+            }
+        }
+        assert_eq!(seen, 3 * 5);
+        assert_eq!(step(State::Closed, Event::Relaunch), Err(Refused::Ignored));
+        for from in [State::Open, State::Failed] {
+            let outcome = step(from, Event::Relaunch).unwrap();
+            assert_eq!(
+                (outcome.to, outcome.effects),
+                (State::Open, &[Effect::Relaunch][..])
+            );
+        }
+        assert!(mermaid().contains("stateDiagram-v2"));
+    }
+
+    #[test]
+    fn leaving_failed_drops_the_error() {
+        let mut mark = Mark::default();
+        mark.transition(Event::Toggle);
+        mark.fail("could not start".into());
+        assert_eq!(
+            (mark.card, mark.error.as_deref()),
+            (State::Failed, Some("could not start"))
+        );
+        mark.transition(Event::Dismiss);
+        assert_eq!((mark.card, mark.error.as_deref()), (State::Closed, None));
+        // A failure reported after the card closed is not shown.
+        mark.fail("late".into());
+        assert_eq!((mark.card, mark.error.as_deref()), (State::Closed, None));
+    }
+
+    #[test]
     fn card_copy_matches_the_design_and_offers_relaunch_only_where_it_helps() {
         assert_eq!(
             card_copy(Relation::CliNewer),
@@ -348,11 +453,11 @@ mod tests {
     #[test]
     fn press_inside_the_marker_or_card_is_not_outside() {
         let mark = Mark {
-            marker: Some(Bounds::new(
+            marker_bounds: Some(Bounds::new(
                 gpui::point(px(0.), px(0.)),
                 gpui::size(px(8.), px(8.)),
             )),
-            card: Some(Bounds::new(
+            card_bounds: Some(Bounds::new(
                 gpui::point(px(0.), px(40.)),
                 gpui::size(px(300.), px(100.)),
             )),
