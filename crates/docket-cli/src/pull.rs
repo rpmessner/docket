@@ -235,10 +235,10 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
             .rules()
             .work_branch()
             .map(|branch| format!("Recorded pulls are read from work branch {branch:?}."))
-    } else if let Some(open) = &blockers {
-        Some(format!("waiting on {}", open.join(", ")))
     } else {
-        None
+        blockers
+            .as_ref()
+            .map(|open| format!("waiting on {}", open.join(", ")))
     };
     Ok(Lookup {
         head: live.head_ref_oid,
