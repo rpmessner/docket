@@ -526,6 +526,7 @@ fn watched_approval() {
     assert_eq!(s.state().pulls_by_repo[&root], 0);
     assert_eq!(messages().lines().count(), 1);
     assert!(messages().contains("docket pull show https://github.com/demo/gamma/pull/7 --json"));
+    assert!(s.records().iter().any(|r| matches!(&r.detail, docket_wire::Detail::NoticeSent { subject } if subject == "pull https://github.com/demo/gamma/pull/7")));
     let listing = watch_listing(true);
     for width in [658., 1198.] {
         let mut fresh = Session::sized(width, 720.);

@@ -134,7 +134,7 @@ pub fn pending(dir: &Path, config: &Config) -> io::Result<Vec<Request>> {
 fn update(dir: &Path, change: impl FnOnce(&mut Vec<Request>) -> io::Result<()>) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let lock = fs::File::open(dir)?;
-    lock.try_lock().map_err(Error::other)?;
+    crate::capacity::lock_within(&lock, crate::capacity::LOCK_WAIT)?;
     let mut entries = read(dir)?;
     change(&mut entries)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;

@@ -1027,6 +1027,18 @@ impl Shell {
                     shell.resume_sent_back(&root, cx);
                 }
                 if let Some(key) = key {
+                    if matches!(receipt, Receipt::Sent(_))
+                        && let Some(log) = &shell.journal
+                    {
+                        log.record(
+                            "window",
+                            Some(crate::model::name(&root)),
+                            None,
+                            docket_wire::Detail::NoticeSent {
+                                subject: format!("pull {url}"),
+                            },
+                        );
+                    }
                     shell.pulls.approved_notices.insert(key, receipt.clone());
                 }
                 if let Receipt::Sent(target) = &receipt
