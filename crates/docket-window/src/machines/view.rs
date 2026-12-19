@@ -220,7 +220,7 @@ impl Shell {
         let local_label = local
             .as_ref()
             .map_or_else(|| "Local".to_owned(), |n| format!("Local  {n}"));
-        kit::group(t).p_0().child(
+        let group = kit::group(t).p_0().child(
             kit::rail_tab(
                 t,
                 "machine-local",
@@ -253,7 +253,11 @@ impl Shell {
             .when(selected.is_some(), |b| {
                 b.on_click(cx.listener(|s, _, w, cx| s.switch(None, w, cx)))
             }),
-        )
+        );
+        group
+            .relative()
+            .children(self.revision_marker(t, cx))
+            .children(self.revision_card(t, cx))
     }
     pub(crate) fn machine_grouped(&self) -> bool {
         self.machines.selected.is_some() || !self.machines.routes.is_empty()
