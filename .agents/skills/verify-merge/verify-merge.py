@@ -15,6 +15,8 @@ ID = 'test-q-0000000000000001'
 AT = '2026-01-01T00:00:00Z'
 HEAD = 'a' * 40
 MERGE = f'gh pr merge {A} --match-head-commit {HEAD}'
+RECEIPT_ALLOWS = ('current', 'unlinked-other-target', 'linked-on-target', 'linked-recorded',
+                  'work-on-target', 'work-checks-failed', 'work-registered-on-target')
 
 
 def record(kind, evidence, status, actions, head=None, **changes):
@@ -141,6 +143,28 @@ esac
                 HOUSE_GUARD_HOOKS_DIR=str(hooks), GIT_CONFIG_NOSYSTEM='1')
 
 
+def commit(repo, env, *args):
+    run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'seed', *args],
+        cwd=repo, env=env)
+
+
+def work_branch_repo(repo, env, name):
+    # docket-nu9: an unlinked project whose work branch (develop) is not its default (main).
+    if name == 'unlinked-no-origin-head':
+        run(['git', 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD'], cwd=repo, env=env)
+        return
+    if name.startswith('work-registered') or name == 'work-unresolved':
+        store = repo / '.git/docket'
+        store.mkdir(parents=True, exist_ok=True)
+        (store / 'work-branch').write_text('staging\n' if name == 'work-unresolved' else 'develop\n')
+    else:
+        (repo / 'docket.toml').write_text("prefix = 'test'\nwork_branch = 'develop'\n")
+        run(['git', 'add', 'docket.toml', 'tickets'], cwd=repo, env=env)
+        commit(repo, env)
+        run(['git', 'update-ref', 'refs/remotes/origin/main', 'HEAD'], cwd=repo, env=env)
+    run(['git', 'update-ref', 'refs/remotes/origin/develop', 'HEAD'], cwd=repo, env=env)
+
+
 def repositories(root, env):
     template = root.parent / 'template'
     run(['git', 'init', '-q', template], env=env)
@@ -150,6 +174,10 @@ def repositories(root, env):
     (template / 'questions').mkdir()
     (template / 'docket.toml').write_text("prefix = 'test'\n")
     shutil.copy(ROOT / 'crates/docket-core/tests/fixtures/canonical.ticket', template / 'tickets/test-1.md')
+    # A clone caches origin/HEAD; without it the work branch is unresolved and approval fails closed.
+    commit(template, env, '--allow-empty')
+    run(['git', 'update-ref', 'refs/remotes/origin/main', 'HEAD'], cwd=template, env=env)
+    run(['git', 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], cwd=template, env=env)
     for name, text in files():
         repo = shutil.copytree(template, root / name)
         (repo / f'questions/{ID}.md').write_text(text)
@@ -229,7 +257,7 @@ def parse_linked_model(output):
         if line.startswith('linked-model '):
             _, states, allowed = line.split()
             summary = (int(states), int(allowed))
-    if summary != (4032, 338):
+    if summary != (10080, 386):
         raise RuntimeError(f'unexpected linked_merge model summary: {summary}')
     return summary
 
@@ -299,6 +327,21 @@ def receipt_cases(home, env):
         ('linked-base-behind', receipt, linked_live, behind_compare, 'base_behind', 0),
         ('linked-compare-error', receipt, linked_live, None, 'unavailable', 1),
         ('linked-compare-inconsistent', receipt, linked_live, inconsistent_compare, 'unavailable', 1),
+        ('work-on-target', receipt, dict(live, baseRefName='develop'), None, 'owner_approved', 0),
+        ('work-checks-failed', receipt,
+         dict(live, baseRefName='develop', statusCheckRollup=[dict(status='COMPLETED', conclusion='FAILURE')]),
+         None, 'owner_approved', 0),
+        ('work-off-target', receipt, live, None, 'wrong_target', 0),
+        ('work-unrecorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
+         None, 'unrecorded', 0),
+        ('work-missing-ticket', receipt, dict(live, headRefName='feat/test-999-missing', baseRefName='develop'),
+         None, 'unrecorded', 0),
+        ('work-stacked', receipt, dict(live, headRefName='feat/test-1-child', baseRefName='feat/test-1-work'),
+         None, 'wrong_target', 0),
+        ('work-registered-on-target', receipt, dict(live, baseRefName='develop'), None, 'owner_approved', 0),
+        ('work-registered-off-target', receipt, live, None, 'wrong_target', 0),
+        ('work-unresolved', receipt, dict(live, baseRefName='staging'), None, 'work_branch_unresolved', 0),
+        ('unlinked-no-origin-head', receipt, live, None, 'work_branch_unresolved', 0),
         ('missing', None, live, None, 'missing', 0),
         ('wrong-url', dict(receipt, pull=B), live, None, 'wrong_pull', 1),
         ('other-owner', dict(receipt, by='agent'), live, None, 'not_owner', 1),
@@ -351,6 +394,8 @@ def receipt_cases(home, env):
                     cwd=code, env=env)
         else:
             repo = shutil.copytree(home / 'template', home / name)
+            if name.startswith('work-') or name == 'unlinked-no-origin-head':
+                work_branch_repo(repo, env, name)
         watch = name in ('watch', 'linked-watch')
         config = repo / '.config/docket/config.toml'
         config.parent.mkdir(parents=True)
@@ -373,7 +418,7 @@ def receipt_cases(home, env):
                         reason=reason)
         if result.returncode != status or json.loads(result.stdout) != expected:
             raise RuntimeError(f'{name}: expected {expected} exit {status}, got {result}')
-        cases.append((repo, MERGE, name in ('current', 'unlinked-other-target', 'linked-on-target', 'linked-recorded')))
+        cases.append((repo, MERGE, name in RECEIPT_ALLOWS))
     print(f'docket: {len(cases)} receipt cases, 0 mismatches')
     for target in (home / 'current', home / 'linked-on-target'):
         for command in (MERGE.replace(HEAD, other), MERGE + f' --match-head-commit={HEAD}',
@@ -531,7 +576,20 @@ def linked_transitions(home, hooks, guard, node, env):
     finally:
         stacked_live.write_text(json.dumps(stacked_before))
 
+    # 4. docket-nu9: a separate work branch without a link refuses a racing retarget to the default branch.
+    work = home / 'work-on-target'
+    work_live = work / 'live'
+    work_before = json.loads(work_live.read_text())
+    try:
+        work_live.write_text(json.dumps(dict(work_before, baseRefName='main')))
+        retargeted = exercise(home, hooks, guard, node, env, [(work, MERGE, False)], 1)
+        if any(any(side) for side in retargeted):
+            raise RuntimeError('work branch racing retarget to main: merge allowed')
+    finally:
+        work_live.write_text(json.dumps(work_before))
+
     print('linked transitions: code cwd, racing push, racing retarget, live checks/base and stacked parent-merge verified')
+    print('work branch transitions: racing retarget to the default branch refused')
 
 
 def compare(home, hooks, guard, node, previous=None):
@@ -561,6 +619,7 @@ def compare(home, hooks, guard, node, previous=None):
             'unlinked-other-target': 'Receipt',
             'linked-on-target': 'Receipt',
             'linked-recorded': 'Receipt',
+            **{name: 'Receipt' for name in RECEIPT_ALLOWS},
             'watch': 'Watch',
             'linked-watch': 'Watch',
         }

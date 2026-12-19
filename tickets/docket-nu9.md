@@ -2,7 +2,7 @@
 id: docket-nu9
 title: "Apply the work-branch merge rules to any project whose work branch isn't its default branch"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: null
 blocked_by: ["docket-a03"]
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-18
 closed: null
 close_reason: null
+stage: "build"
 ---
 
 ## For you
@@ -32,3 +33,4 @@ No
 
 ## Notes
 - 2026-12-18 docket: Backlog: Created without an approved epic
+- 2026-12-19 user: From docket-a03's report: take nu9's work-branch target from Repository::branches so it sees a03's local registration (docket work-branch). Today the target and recording checks are linked-only.
