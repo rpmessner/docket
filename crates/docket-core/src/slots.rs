@@ -9,6 +9,7 @@ pub mod notice;
 pub mod pause;
 mod rank;
 pub mod reading;
+pub mod report;
 
 pub use rank::{TIERS, rank};
 
