@@ -1,0 +1,107 @@
+nwi.1 method (from the Go mark, even when it predates the ticket), actual median / p90:
+  docket      0.26 /  56.57  tickets filed after their inherited Go: 8
+  skills      0.02 /   2.93  tickets filed after their inherited Go: 2
+  dotfiles    0.01 /   1.41  tickets filed after their inherited Go: 0
+Per project, Go -> start, hours (median / p90), n
+docket    Go in window 108 measured  70 | actual   0.26 /  13.15 | A   0.00 /   0.91 | B   0.00 /   0.91 | T   0.00 /   0.91 | A-late   0.44 /  13.15
+skills    Go in window  53 measured  31 | actual   0.02 /   2.93 | A   0.00 /   1.20 | B   0.00 /   1.20 | T   0.00 /   1.20 | A-late   0.02 /   2.93
+dotfiles  Go in window  11 measured   7 | actual   0.01 /   1.41 | A   0.00 /   0.80 | B   0.00 /   0.80 | T   0.00 /   0.80 | A-late   0.01 /   1.41
+
+Replayed slot wait (start - eligible), minutes: median / p90 / max, by project
+  A      docket    n=442     0.0 /     4.9 /    28.7  waited>0: 92
+  A      skills    n=159     0.0 /     1.4 /    13.8  waited>0: 22
+  A      dotfiles  n= 81     0.0 /    10.5 /    19.5  waited>0: 26
+  B      docket    n=442     0.0 /     0.0 /    17.6  waited>0: 19
+  B      skills    n=159     0.0 /     0.0 /     9.5  waited>0: 2
+  B      dotfiles  n= 81     0.0 /     0.0 /     4.9  waited>0: 8
+  T      docket    n=442     0.0 /     0.0 /    20.2  waited>0: 43
+  T      skills    n=159     0.0 /     0.0 /    13.1  waited>0: 13
+  T      dotfiles  n= 81     0.0 /     6.5 /    15.9  waited>0: 25
+  A-late docket    n=442     0.0 /     4.9 /    33.8  waited>0: 94
+  A-late skills    n=159     0.0 /     0.3 /     9.0  waited>0: 18
+  A-late dotfiles  n= 81     0.0 /    10.5 /    19.5  waited>0: 26
+
+Replayed slot wait by kind, minutes (median / p90 / max, n waited>0 of n)
+  A      finishing    0.0 /    1.4 /   18.1  25 of 152
+  A      new start    0.0 /    5.3 /   28.7  115 of 530
+  B      finishing    0.0 /    0.0 /    5.2  5 of 152
+  B      new start    0.0 /    0.0 /   17.6  24 of 530
+  T      finishing    0.0 /    0.0 /   18.1  10 of 152
+  T      new start    0.0 /    1.1 /   20.2  71 of 530
+  A-late finishing    0.0 /    1.0 /    7.6  24 of 152
+  A-late new start    0.0 /    5.0 /   33.8  114 of 530
+grants by slot and reason, A: {('guaranteed', 'design'): 5, ('guaranteed', 'finishing'): 42, ('guaranteed', 'new'): 143, ('guaranteed', 'unblocks'): 6, ('spare', 'design'): 55, ('spare', 'finishing'): 110, ('spare', 'new'): 302, ('spare', 'unblocks'): 19}
+grants by slot and reason, B: {('guaranteed', 'design'): 6, ('guaranteed', 'finishing'): 42, ('guaranteed', 'new'): 142, ('guaranteed', 'unblocks'): 6, ('spare', 'design'): 54, ('spare', 'finishing'): 110, ('spare', 'new'): 303, ('spare', 'unblocks'): 19}
+
+Top 10 differences, actual vs A
+  docket-vbl       docket   actual  50.08 h  A   0.21 h  B   0.00  T   0.07  eligible by: Go
+  docket-lqi.31    docket   actual  16.59 h  A   0.17 h  B   0.00  T   0.11  eligible by: Go
+  docket-lqi.32    docket   actual  16.59 h  A   0.22 h  B   0.11  T   0.16  eligible by: Go
+  docket-sh3.7     docket   actual  15.50 h  A   0.00 h  B   0.00  T   0.00  eligible by: Go
+  docket-v2q.6     docket   actual  14.00 h  A   0.00 h  B   0.00  T   0.00  eligible by: Go
+  docket-lqi.30    docket   actual  13.05 h  A   0.16 h  B   0.00  T   0.00  eligible by: Go
+  docket-lqi.29    docket   actual  12.49 h  A   0.11 h  B   0.00  T   0.00  eligible by: Go
+  docket-lqi.28    docket   actual  12.27 h  A   0.00 h  B   0.00  T   0.00  eligible by: Go
+  docket-lqi.27    docket   actual  11.80 h  A   0.00 h  B   0.00  T   0.00  eligible by: Go
+  docket-lqi.25    docket   actual  11.22 h  A   0.00 h  B   0.00  T   0.00  eligible by: Go
+
+Top 10 differences, T (today's rule, same eligibility) vs A (new rule)
+  docket-xg4.7     docket   design_round T   10.7 min  A   24.3 min
+  docket-xg4.8     docket   new          T   11.3 min  A   24.5 min
+  docket-xg4.6     docket   design_round T    9.8 min  A   20.3 min
+  docket-xg4.9     docket   design_round T   14.9 min  A   25.2 min
+  sk-4wr.11        skills   new          T   10.1 min  A    0.0 min
+  docket-lqi.30    docket   new          T    0.0 min  A    9.8 min
+  docket-2ht.1     docket   new          T    0.0 min  A    9.5 min
+  docket-xg4.4     docket   design_round T    1.2 min  A   10.7 min
+  docket-xg4.3     docket   design_round T    1.0 min  A   10.2 min
+  sk-stz           skills   new          T    0.0 min  A    8.8 min
+
+Top 10 differences, T (today's rule, same eligibility) vs B (new rule)
+  sk-4wr.11        skills   new          T   10.1 min  B    0.0 min
+  sk-4x9           skills   new          T   12.1 min  B    4.3 min
+  docket-xg4.5     docket   new          T    9.0 min  B    1.2 min
+  docket-lqi.31    docket   new          T    6.8 min  B    0.0 min
+  docket-vbl       docket   design_round T    4.2 min  B    0.0 min
+  docket-xg4.9     docket   design_round T   14.9 min  B   11.3 min
+  docket-lqi.32    docket   new          T    9.8 min  B    6.8 min
+  docket-xg4.12    docket   new          T   19.3 min  B   16.5 min
+  docket-xg4.14    docket   design_round T   20.2 min  B   17.6 min
+  docket-2ht.6     docket   design_round T  224.8 min  B  223.0 min
+
+Top 10 differences, actual vs A-late (eligible only at actual start)
+  docket-xg4.14    docket   actual   0.04 h  A-late   0.60 h
+  docket-xg4.9     docket   actual   0.04 h  A-late   0.58 h
+  docket-xg4.12    docket   actual   0.27 h  A-late   0.60 h
+  docket-xg4.8     docket   actual   0.27 h  A-late   0.53 h
+  docket-2ht.1     docket   actual   0.02 h  A-late   0.27 h
+  docket-xg4.7     docket   actual   0.26 h  A-late   0.47 h
+  docket-xg4.6     docket   actual   0.26 h  A-late   0.47 h
+  docket-xg4.3     docket   actual   0.26 h  A-late   0.46 h
+  docket-xg4.11    docket   actual   0.27 h  A-late   0.45 h
+  docket-2ht.2     docket   actual   0.02 h  A-late   0.20 h
+
+Idle slots with work waiting, scenario A: 161 stretches, 305.3 min total
+  12-17 20:00-20:09 free 1 idle guaranteed ['dotfiles'] waiting ['docket-2ht.1', 'docket-wjy']
+  12-17 18:36-18:45 free 2 idle guaranteed ['skills', 'dotfiles'] waiting ['docket-2ht.1']
+  12-15 03:42-03:51 free 2 idle guaranteed ['skills', 'dotfiles'] waiting ['docket-1cb', 'docket-2jf', 'docket-vbl']
+  12-17 19:51-20:00 free 1 idle guaranteed ['dotfiles'] waiting ['docket-wjy']
+  12-15 18:47-18:56 free 2 idle guaranteed ['skills', 'dotfiles'] waiting ['docket-4kb.9', 'docket-lqi.4']
+  12-15 20:50-20:57 free 2 idle guaranteed ['skills', 'dotfiles'] waiting ['docket-4kb.14', 'docket-4kb.15', 'docket-4kb.19', 'docket-4kb.20']
+  12-15 03:56-04:03 free 1 idle guaranteed ['dotfiles'] waiting ['docket-gkh', 'sk-mt0']
+  12-15 20:36-20:43 free 2 idle guaranteed ['skills', 'dotfiles'] waiting ['docket-4kb.14', 'docket-4kb.15', 'docket-4kb.2', 'docket-4kb.20']
+
+Idle slots with work waiting, scenario B: 25 stretches, 37.1 min total
+  12-15 20:36-20:43 free 2 idle guaranteed ['skills', 'dotfiles'] waiting ['docket-4kb.15']
+  12-17 05:00-05:05 free 1 idle guaranteed ['dotfiles'] waiting ['docket-lqi.32', 'sk-4wr.12']
+  12-17 22:07-22:12 free 2 idle guaranteed ['skills', 'dotfiles'] waiting ['docket-iim', 'docket-xg4.12', 'docket-xg4.14', 'docket-xg4.6', 'docket-xg4.7', 'docket-xg4.8']
+  12-17 22:16-22:19 free 2 idle guaranteed ['skills', 'dotfiles'] waiting ['docket-2ht.6', 'docket-xg4.12', 'docket-xg4.14']
+  12-17 05:06-05:09 free 1 idle guaranteed ['dotfiles'] waiting ['sk-4wr.12', 'sk-4x9']
+  12-15 20:53-20:55 free 2 idle guaranteed ['skills', 'dotfiles'] waiting ['docket-4kb.2']
+  12-17 22:05-22:07 free 2 idle guaranteed ['skills', 'dotfiles'] waiting ['docket-xg4.12', 'docket-xg4.14', 'docket-xg4.6', 'docket-xg4.7', 'docket-xg4.8', 'docket-xg4.9']
+  12-17 22:13-22:14 free 2 idle guaranteed ['skills', 'dotfiles'] waiting ['docket-xg4.12', 'docket-xg4.14', 'docket-xg4.8', 'docket-xg4.9']
+peak concurrency A: 10
+peak concurrency B: 11
+peak concurrency T: 11
+peak concurrency A-late: 10
+actual peak concurrency (pi jobs only): 16; minutes with more than 5 running: 653

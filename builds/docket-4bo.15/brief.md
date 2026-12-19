@@ -2,17 +2,17 @@
 
 ## Standing rules
 - You are a build session. Your coordinator is the Claude Code session in Herdr terminal t1fx. Read `hc --skill` before driving terminals.
-- Work only in /home/rpmessner/dev/utils/docket-fartickets on feat/docket-4bo.15-far-ticket-views. One writer per worktree. Start no child agents unless this brief explicitly authorizes them.
+- Work only in ~/dev/utils/docket-fartickets on feat/docket-4bo.15-far-ticket-views. One writer per worktree. Start no child agents unless this brief explicitly authorizes them.
 - Run one heavy command at a time (full suites, compiles, bundlers) under `nice -n 19`. Cap parallel jobs at about a quarter of the machine’s cores using the stack’s settings (e.g. `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `mix test --max-cases`, `-j`). Run focused tests while working, then the full gate once at the end.
 - Never push, open a PR or merge. Commit policy: granular commits authorized here. The coordinator owns publication.
-- Use only the ticket repo's offline ticket and document commands: `docket`, run in the main checkout /home/rpmessner/dev/utils/docket (see the `tickets` skill's Ticket tool rule). Never run a tracker's service verbs or start its units. Never run `docket question`, `docket hold`, `docket release` or `docket go` on the real repo from a build. Use a scratch repo for probes.
+- Use only the ticket repo's offline ticket and document commands: `docket`, run in the main checkout ~/dev/utils/docket (see the `tickets` skill's Ticket tool rule). Never run a tracker's service verbs or start its units. Never run `docket question`, `docket hold`, `docket release` or `docket go` on the real repo from a build. Use a scratch repo for probes.
 - Never run `hc` with `XDG_RUNTIME_DIR` changed.
 - Start every terminal with `hc run --label ticket=docket-4bo.15 --label scratch=1` so retire can find it in any space.
 - Never stop or restart herdr-core or quit Herdr. Never interrupt or kill a terminal you did not start. Terminal removal belongs to the coordinator: stop your own test sessions with `hc kill`, one plain command per line, and list their addresses in the report. Send only to your coordinator or your own authorized children.
 - If a guard refuses a command, read the refusal. If it states the accepted form, use that form; otherwise do not route around it in any form, and report the exact command and refusal. Run `git commit` as its own command with `git -C <literal path>`, never chained after `cd` or other commands.
 - A question for Ryan goes to the coordinator: `hc send t1fx "[docket-4bo.15 question] <question, options and recommendation>"`. Then wait for the answer in your own terminal; do not guess on anything that changes what gets built. Silence is not an answer.
 - If work would change what a user sees beyond the Design section, stop. Send the coordinator a question describing what would change. The coordinator marks the ticket and re-asks. Do not build it or change labels to bypass review.
-- Write your report to /home/rpmessner/dev/utils/docket/builds/docket-4bo.15/report.md, not inside this worktree. Then run `hc send t1fx "[docket-4bo.15 report] /home/rpmessner/dev/utils/docket/builds/docket-4bo.15/report.md"`.
+- Write your report to ~/dev/utils/docket/builds/docket-4bo.15/report.md, not inside this worktree. Then run `hc send t1fx "[docket-4bo.15 report] ~/dev/utils/docket/builds/docket-4bo.15/report.md"`.
 - If a report or question send is refused or fails, stay in this turn. Retry the same plain `hc send` every 3 minutes until delivered or 20 retries (one hour). Check `hc read` first if delivery is uncertain. Never use `--force`: it can answer the coordinator's dialog.
 - After an hour of failed retries, stop and report the blocker locally with the retained report path or question.
 - If the coordinator re-announces its address, use that address for subsequent questions and reports.
@@ -22,14 +22,14 @@ Remote slice 5: when a far machine is selected, its tickets are readable from he
 
 
 ## Read first
-- `AGENTS.md`; `tickets/docket-4bo.15.md` in this worktree; `docs/specs/remote.md` in full (slice 5, the read envelope, per-machine state rules, the empty and failure wording table), `builds/docket-4bo.9/report.md` and `builds/docket-4bo.12/report.md` in the main checkout `/home/rpmessner/dev/utils/docket`.
+- `AGENTS.md`; `tickets/docket-4bo.15.md` in this worktree; `docs/specs/remote.md` in full (slice 5, the read envelope, per-machine state rules, the empty and failure wording table), `builds/docket-4bo.9/report.md` and `builds/docket-4bo.12/report.md` in the main checkout `~/dev/utils/docket`.
 - What exists: far Questions, Your steps, Go and Pull requests views in `crates/docket-window/src/machines/` (`decisions`, `transport`, `view`, `view/pull_cards.rs`), the remote read commands in `crates/docket-cli/src/remote.rs` and core; the local ticket views (`board`, `list`, `graph`, `timeline`, `backlog`, drawer, documents), pins, search and history.
 - Your worktree starts from the far pull requests branch (pull request 185, not merged). Merge `origin/fix/docket-jei-colours-back` (the Herdr look, pull request 182, not merged) before you start: your captures must be in that look.
 - Skills: `tight-spec` for the slice plan, `tdd`, `design-pack`, `ui-patterns` for empty, loading and failure states.
 
 
 ## Tickets
-docket-4bo.15. Start with `docket update <id> --status in_progress` for each unclaimed ticket in /home/rpmessner/dev/utils/docket.
+docket-4bo.15. Start with `docket update <id> --status in_progress` for each unclaimed ticket in ~/dev/utils/docket.
 The coordinator creates new tickets in the main checkout and closes them after verification. Report discovered work rather than creating tickets here.
 
 ## Skills
@@ -65,7 +65,7 @@ For an unregistered app, use separate ports and a database unique to this worktr
 Send material blockers to the coordinator with `hc send`. Work until every done criterion holds. Hand off early only near the context limit (above about 85%), at a clean, green point, with a precise list of what remains; a table without its executor is not a stopping point. A partial report must say partial.
 
 ## Design
-None: nothing a user sees changes.
+docket-4bo.15 docket-q-f65c49d697ae97a3 a3b184cfe0d50d3e68c87a50ea45363615891cf07b679670fa544cc1b51157ee In the machine strip
 
 
 ## Done when

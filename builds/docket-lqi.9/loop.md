@@ -1,0 +1,23 @@
+# Loop: docket-lqi.9
+
+- Build name: docket-macdates
+- Tickets: docket-lqi.9
+- Worktree: ~/dev/utils/docket-macdates
+- Branch: feat/docket-lqi.9-local-dates
+- Base SHA: ea9ef12f677fba1a61ea8a9ca5c19265b242c379
+- Model: openai-codex/gpt-6.3-astra
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Coordinator: t1fx
+- Brief: ~/dev/utils/docket/builds/docket-lqi.9/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-lqi.9/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 54d27e459b9bee8724c44011bcaf277c49151902
+- Previous terminal: t1sn
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t23n
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0

@@ -1,0 +1,23 @@
+# Loop: docket-lqi.12
+
+- Build name: docket-mackeys
+- Tickets: docket-lqi.12
+- Worktree: ~/dev/utils/docket-mackeys
+- Branch: feat/docket-lqi.12-command-keys
+- Base SHA: ea9ef12f677fba1a61ea8a9ca5c19265b242c379
+- Model: openai-codex/gpt-6.3-astra
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Coordinator: t1fx
+- Brief: ~/dev/utils/docket/builds/docket-lqi.12/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-lqi.12/report-r2.md
+- Fix rounds: 1
+- Round HEAD: fa9b0dc48e7ab33db5040a128523d60022b845d6
+- Previous terminal: t1sp
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t23p
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
