@@ -55,7 +55,10 @@ impl Notice {
             Receipt::Sent(target) => Delivery::Sent(target.clone()),
             Receipt::Failed(target) => Delivery::Failed(target.clone()),
             Receipt::Local => Delivery::Local,
-            Receipt::Saving | Receipt::Unsaved(_) | Receipt::Telling(_) => Delivery::Unknown,
+            Receipt::Saving
+            | Receipt::Unsaved(_)
+            | Receipt::WorkBranchUnknown
+            | Receipt::Telling(_) => Delivery::Unknown,
         };
         let saved = attempt.save(&record).is_ok();
         Some((*record, saved))
