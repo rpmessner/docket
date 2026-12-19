@@ -185,3 +185,16 @@ capacity.rs `BTreeMap` edit. Per your instruction, that edit belongs to whoever 
 ## Scratch terminals
 
 None started.
+
+## Update: merged integration tip 8d8483a8
+
+- `af30cd4c` merges origin/feat/docket-dnc.37.3-split-desk (8d8483a8) with no conflicts.
+  scripts/ is unchanged by the merge; it still matches the approved f2bd59f0.
+- Clippy at the merged tip flagged the three unused_qualifications in
+  crates/docket-cli/src/capacity.rs (lines 41, 54, 60). Fixed exactly as instructed in
+  `c6459703 fix(cli): drop redundant BTreeMap paths in capacity`. The serde
+  skip_serializing_if string is untouched.
+- Final gate re-run from the main checkout under the shared lock:
+  `check_gate docket-ngi: ok` / `gates perf/docket-ngi-gate-wait: ok`, exit 0, wall 470s.
+  gates.json: base 8d8483a8, tip `c64597038a4e0ec9d8255a8f9e04b189834689ae`.
+- Passing HEAD is now c64597038a4e0ec9d8255a8f9e04b189834689ae, with the same single gate command.
