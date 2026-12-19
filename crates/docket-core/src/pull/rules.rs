@@ -3,16 +3,22 @@
 //! A project whose work branch is not its default branch (linked, set in the cached
 //! default branch's `docket.toml`, or registered with `docket work-branch`) only
 //! approves recorded pull requests into that work branch. Rule 5 (passing checks,
-//! latest work branch) stays linked-only.
-use crate::Repository;
+//! latest work branch) stays linked-only. An unlinked work-branch project may also
+//! opt in to records-only merges (docket-0my).
+use crate::{RecordsMerge, Repository};
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rules {
     /// The work branch is the default branch: any target, any pull request.
     Open,
-    /// Only recorded pull requests into `branch`. `linked` adds Rule 5.
-    WorkBranch { branch: String, linked: bool },
+    /// Only recorded pull requests into `branch`. `linked` adds Rule 5. `records`
+    /// admits pull requests changing only `tickets/` and `builds/` without the owner's Approve.
+    WorkBranch {
+        branch: String,
+        linked: bool,
+        records: Option<RecordsMerge>,
+    },
     /// The work branch could not be resolved. Approval is refused with this error.
     Unresolved(String),
 }
@@ -30,6 +36,7 @@ impl Rules {
             Ok(branches) => Self::WorkBranch {
                 branch: branches.work_branch,
                 linked: false,
+                records: branches.records_merge,
             },
             // The reason names any file it concerns; the checkout path adds nothing.
             Err(crate::RepositoryError::Invalid { reason, .. }) => Self::Unresolved(reason),
@@ -42,6 +49,7 @@ impl Rules {
         Self::WorkBranch {
             branch,
             linked: true,
+            records: None,
         }
     }
 
@@ -55,6 +63,20 @@ impl Rules {
         match self {
             Self::WorkBranch { branch, .. } => Some(branch),
             Self::Open | Self::Unresolved(_) => None,
+        }
+    }
+
+    /// The work branch and policy when records-only merges are on. Never for linked
+    /// projects, an open project (work branch is the default branch) or an unresolved one.
+    #[must_use]
+    pub fn records_merge(&self) -> Option<(&str, &RecordsMerge)> {
+        match self {
+            Self::WorkBranch {
+                branch,
+                linked: false,
+                records: Some(records),
+            } => Some((branch, records)),
+            Self::Open | Self::WorkBranch { .. } | Self::Unresolved(_) => None,
         }
     }
 

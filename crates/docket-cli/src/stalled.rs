@@ -28,7 +28,13 @@ struct Pull {
     #[serde(default)]
     head_ref_oid: String,
     title: String,
-    body: String,
+    #[serde(default)]
+    files: Vec<ChangedFile>,
+}
+
+#[derive(Deserialize)]
+struct ChangedFile {
+    path: String,
 }
 
 pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
@@ -68,7 +74,8 @@ fn pull_index(root: &Path) -> Option<PullIndex> {
                 Ok(Some(_))
             );
         if !sent_back {
-            for id in forge::pull_tickets(&p.head_ref_name, &p.title, &p.body) {
+            let paths = p.files.iter().map(|f| f.path.as_str());
+            for id in forge::review_tickets(&p.head_ref_name, &p.title, paths) {
                 reviews.insert(id, p.number);
             }
         }

@@ -1,5 +1,7 @@
 //! Host services shared by the command line and the optional desktop window.
 #[cfg(feature = "client")]
+mod bounded;
+#[cfg(feature = "client")]
 pub mod checkout;
 #[cfg(feature = "window")]
 mod chrome;
@@ -9,6 +11,8 @@ pub mod gate_locks;
 pub mod herdr;
 #[cfg(feature = "client")]
 pub mod https;
+#[cfg(feature = "client")]
+pub mod op;
 #[cfg(feature = "window")]
 pub use chrome::*;
 #[cfg(feature = "client")]

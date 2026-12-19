@@ -294,6 +294,7 @@ impl Shell {
                 .editor
                 .as_ref()
                 .is_some_and(|editor| editor.read(cx).focus.is_focused(window))
+                || s.composer_focused(window, cx)
             {
                 return;
             }
@@ -583,6 +584,7 @@ impl Shell {
         }
         self.prepare_graph(start, window, cx);
         self.prepare_editors(t, window, cx);
+        self.prepare_results(t, window, cx);
         self.prepare_search(t, window, cx);
         self.prepare_divider(window, cx);
         self.prepare_timeline(window, cx);

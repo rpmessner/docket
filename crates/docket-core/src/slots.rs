@@ -2,16 +2,23 @@
 //!
 //! No IO and no clock. The caller loads repositories, the live snapshot, the
 //! settings and the wait history, and applies the grants and lifecycle effects.
+pub mod history;
 pub mod inputs;
 pub mod lifecycle;
+pub mod notice;
+pub mod pause;
 mod rank;
+pub mod reading;
 
 pub use rank::{TIERS, rank};
 
 use jiff::Timestamp;
 
 /// What a job asks a slot for. Design rounds and `--self` builds rank as new starts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum JobKind {
     New,
     DesignRound,
@@ -19,6 +26,7 @@ pub enum JobKind {
     Resume,
     StepUp,
     AfterPick,
+    #[serde(rename = "self")]
     SelfBuild,
 }
 
@@ -131,7 +139,8 @@ impl SlotSettings {
 }
 
 /// Which slot a grant takes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Slot {
     /// Its project's own slot, outside the shared limit.
     Guaranteed,
@@ -142,7 +151,8 @@ pub enum Slot {
 }
 
 /// One ranking tier of decision 9, highest first in [`TIERS`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Tier {
     Finishing,
     Unblocker,
@@ -154,8 +164,9 @@ pub enum Tier {
     TicketId,
 }
 
-/// Why a job got its grant.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Why a job got its grant. On the wire one word: `guarantee`, `room` or the tier's name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "WhyWord", into = "WhyWord")]
 pub enum Why {
     /// Its project had waiting work and nothing granted or running.
     Guarantee,
@@ -163,6 +174,40 @@ pub enum Why {
     Tier(Tier),
     /// No eligible job was left waiting for room.
     Room,
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum WhyWord {
+    Pass(Pass),
+    Tier(Tier),
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Pass {
+    Guarantee,
+    Room,
+}
+
+impl From<WhyWord> for Why {
+    fn from(word: WhyWord) -> Self {
+        match word {
+            WhyWord::Pass(Pass::Guarantee) => Self::Guarantee,
+            WhyWord::Pass(Pass::Room) => Self::Room,
+            WhyWord::Tier(tier) => Self::Tier(tier),
+        }
+    }
+}
+
+impl From<Why> for WhyWord {
+    fn from(why: Why) -> Self {
+        match why {
+            Why::Guarantee => Self::Pass(Pass::Guarantee),
+            Why::Room => Self::Pass(Pass::Room),
+            Why::Tier(tier) => Self::Tier(tier),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
