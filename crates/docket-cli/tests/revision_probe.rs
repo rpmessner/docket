@@ -35,8 +35,23 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1500));
             drop(socket);
         });
+        // A scratch repo under the sandbox, so `ready` never reads the checkout
+        // the test runs from (its question store lives in the git common dir).
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).expect("repo");
+        assert!(
+            Command::new("git")
+                .current_dir(&repo)
+                .args(["init", "-q"])
+                .status()
+                .expect("git")
+                .success()
+        );
+        std::fs::create_dir(repo.join("tickets")).expect("tickets");
+        std::fs::write(repo.join("docket.toml"), "prefix = 'app'\n").expect("config");
         let started = Instant::now();
         let output = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(&repo)
             .envs(support::sandbox(dir.path()))
             .env("DOCKET_WINDOW_PID", "42")
             .arg("ready")
