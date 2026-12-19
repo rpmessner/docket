@@ -50,9 +50,35 @@ fn parse_committed(bytes: &[u8]) -> Result<BTreeSet<String>, Verdict> {
     Ok(urls)
 }
 
-fn read_committed_bytes(main: &Path) -> Result<Option<Vec<u8>>, Verdict> {
+/// The revision whose committed `recorded-pulls.txt` counts. Linked projects and
+/// projects whose work branch is the default read the main checkout's `HEAD`. Another
+/// unlinked work branch reads its own local ref, so the checkout's branch cannot hide
+/// a record. A missing local ref refuses as unrecorded.
+fn record_revision(main: &Path) -> Result<String, Verdict> {
+    match Rules::resolve(main) {
+        Rules::WorkBranch {
+            branch,
+            linked: false,
+        } => {
+            let reference = format!("refs/heads/{branch}");
+            let exists = Repository::checkout_git(main)
+                .args(["show-ref", "--verify", "--quiet", &reference])
+                .status()
+                .map_err(|_error| Verdict::Unavailable)?;
+            if exists.success() {
+                Ok(reference)
+            } else {
+                Err(Verdict::Unrecorded)
+            }
+        }
+        Rules::Unresolved(_) => Err(Verdict::WorkBranchUnresolved),
+        Rules::Open | Rules::WorkBranch { linked: true, .. } => Ok("HEAD".to_owned()),
+    }
+}
+
+fn read_committed_bytes(main: &Path, rev: &str) -> Result<Option<Vec<u8>>, Verdict> {
     let entry = Repository::checkout_git(main)
-        .args(["ls-tree", "--full-tree", "HEAD", "--", FILE])
+        .args(["ls-tree", "--full-tree", rev, "--", FILE])
         .output()
         .map_err(|_error| Verdict::Unavailable)?;
     if !entry.status.success() {
@@ -142,7 +168,9 @@ impl Recorded {
 
     /// Load committed recorded URLs, repo prefix, and existing ticket IDs from the ticket folder.
     /// # Errors
-    /// Fails closed on malformed/symlinked `HEAD:recorded-pulls.txt` or unreadable git/tickets.
+    /// Fails closed on a malformed or symlinked committed `recorded-pulls.txt` (on `HEAD`, or on
+    /// an unlinked work branch's ref), an unresolved work branch, a missing work-branch ref, or
+    /// unreadable git/tickets.
     pub fn load(root: &Path) -> Result<Self, Verdict> {
         let main = main_root(root)?;
         let prefix = match Repository::code_link(&main) {
@@ -154,7 +182,8 @@ impl Recorded {
                     .prefix
             }
         };
-        let urls = match read_committed_bytes(&main)? {
+        let rev = record_revision(&main)?;
+        let urls = match read_committed_bytes(&main, &rev)? {
             Some(bytes) => parse_committed(&bytes)?,
             None => BTreeSet::new(),
         };
@@ -315,7 +344,7 @@ pub fn record_pull(root: &Path, url: &str) -> Result<(), RepositoryError> {
         if let Some(branch) = &work_branch {
             require_branch(&main, branch)?;
         }
-        let committed = read_committed_bytes(&main).map_err(|why| {
+        let committed = read_committed_bytes(&main, "HEAD").map_err(|why| {
             invalid(
                 &file,
                 if why == Verdict::Malformed {
