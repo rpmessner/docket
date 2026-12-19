@@ -1402,3 +1402,38 @@ fn far_pull_card_opens_github() {
         );
     }
 }
+
+#[test]
+fn far_pull_card_shots() {
+    let Some(dir) = std::env::var_os("DOCKET_FAR_PULL_SHOTS") else {
+        return;
+    };
+    let suffix =
+        std::env::var("DOCKET_FAR_PULL_SHOT_SUFFIX").unwrap_or_else(|_| "after".to_owned());
+    for width in [1198_u16, 658] {
+        for (theme_name, appearance) in [
+            ("dark", docket_platform::Appearance::Dark),
+            ("light", docket_platform::Appearance::Light),
+        ] {
+            let mut s = Session::sized(f32::from(width), 1040.);
+            s.shell.update(&mut s.app, |shell, _| {
+                shell.machines.restart_answers(s.dir.path());
+                shell.machines.fixture("list", vec![]);
+            });
+            s.draw();
+            s.hit("work_mac");
+            s.shell.update(&mut s.app, |shell, _| {
+                shell.machines.pull_fixture(false);
+                if let Some(model) = shell.model.as_mut() {
+                    model.theme = crate::theme::Theme::default()
+                        .resolve(Some(appearance))
+                        .pinned();
+                }
+            });
+            s.draw();
+            s.hit("Pull requests");
+            s.draw();
+            s.save_offscreen_fixture(&dir, &format!("far-pull-{width}-{theme_name}-{suffix}"));
+        }
+    }
+}
