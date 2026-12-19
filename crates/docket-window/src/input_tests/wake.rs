@@ -697,6 +697,55 @@ fn filing_terminal() {
     assert!(!root.join(".git/docket/filers").join(own.id).exists());
 }
 
+#[test]
+fn wayfinder_go_sends_no_ready_wake() {
+    if !isolated("wayfinder_go_sends_no_ready_wake") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    reload_override(&mut s);
+    let map = docket_core::Repository::write(&root, |repo| {
+        super::proposed_task(repo, "Map research".into(), None)
+    })
+    .unwrap();
+    let plain = docket_core::Repository::write(&root, |repo| {
+        super::proposed_task(repo, "Plain build".into(), None)
+    })
+    .unwrap();
+    let ticket = root.join("tickets").join(format!("{}.md", map.id));
+    let source = fs::read_to_string(&ticket).unwrap();
+    assert!(source.contains("labels: []"), "{source}");
+    fs::write(
+        &ticket,
+        source.replace("labels: []", "labels: [wayfinder:research]"),
+    )
+    .unwrap();
+    reload_override(&mut s);
+    let mut repo = docket_core::Repository::load(&root).unwrap();
+    repo.edit_go(&map.id, true, Some(docket_core::Role::Owner))
+        .unwrap();
+    repo.edit_go(&plain.id, true, Some(docket_core::Role::Owner))
+        .unwrap();
+    for _ in 0..3 {
+        reload_override(&mut s);
+    }
+    // The new-ticket decision notice names every filed ticket; only ready wakes are barred.
+    let ready: Vec<_> = messages()
+        .lines()
+        .filter(|line| line.contains("[docket] ready:"))
+        .map(str::to_owned)
+        .collect();
+    assert!(
+        ready.iter().any(|line| line.contains(&plain.id)),
+        "{ready:?}"
+    );
+    assert!(
+        ready.iter().all(|line| !line.contains(&map.id)),
+        "{ready:?}"
+    );
+}
+
 fn approve_while_idle() -> (Session, String) {
     let mut s = Session::open();
     let root = s.dir.path().join("alpha");
