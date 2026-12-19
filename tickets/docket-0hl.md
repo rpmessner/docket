@@ -2,7 +2,7 @@
 id: docket-0hl
 title: "Advance verify-merge's Sync line over the hook and guard changes since 0ffa5fe"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 394."
+stage: "end"
 ---
 
 ## For you
