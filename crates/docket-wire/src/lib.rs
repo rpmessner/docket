@@ -269,6 +269,11 @@ pub enum Detail {
         question: String,
         reason: String,
     },
+    /// A coordinator notice (approval or question answer) was delivered.
+    /// `subject` names the question id or pull URL; never the notice text.
+    NoticeSent {
+        subject: String,
+    },
     Gesture(Transition),
     Search {
         results: usize,
@@ -302,6 +307,9 @@ pub enum Detail {
     Reload {
         ms: u64,
     },
+    /// A kind written by a newer docket. Readers skip it; it is never written.
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Transition {
