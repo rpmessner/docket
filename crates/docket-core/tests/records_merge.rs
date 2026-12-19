@@ -265,8 +265,13 @@ mod model {
     fn make_repo(root: &Path, repo: Repo) {
         fs::create_dir_all(root).expect("root");
         git(root, &["init", "-q"]);
-        put(&root.join("tickets/test-1.md"), "ticket 1\n");
-        put(&root.join("tickets/test-2.md"), "ticket 2\n");
+        // Valid tickets: the merge verdict reads the head branch's ticket for blockers.
+        let ticket = include_str!("fixtures/canonical.ticket");
+        put(&root.join("tickets/test-1.md"), ticket);
+        put(
+            &root.join("tickets/test-2.md"),
+            &ticket.replace("test-1", "test-2"),
+        );
         let config = match repo {
             Repo::OpenOn | Repo::RegisteredOn | Repo::UnresolvedOn => {
                 format!("prefix = 'test'\n{ON}")
@@ -371,7 +376,7 @@ mod model {
             Ok(Allowed::Owner(_)) => Verdict::OwnerApproved,
             Ok(Allowed::Carried { .. }) => Verdict::ApprovalCarried,
             Ok(Allowed::Records) => Verdict::RecordsOnly,
-            Err(why) => why,
+            Err(why) => why.reason(),
         }
     }
 

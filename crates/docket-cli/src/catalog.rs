@@ -207,12 +207,12 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "pull show",
-        "Check the live pull and show watched approval history.",
+        "Check whether the live pull request may merge.",
         "<url>",
-        "Only an owner receipt for the exact open URL and current head counts.\nQuestions and legacy watch receipts are history only.",
+        "Questions and legacy watch receipts are history only.\nReasons that allow a merge: owner_approved, approval_carried, records_only.\nRefusals: blocked, missing, stale, closed, unconfigured, unavailable, malformed, unsupported_version, wrong_pull, wrong_target, unrecorded, work_branch_unresolved, checks_missing, checks_pending, checks_failed, base_behind, not_owner, not_window, ambiguous.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
-        "version, pull, head, approved, approved_at (RFC 3339 UTC or null) and reason. Require version 1, exact URL and head, approved true and reason owner_approved."
+        "version (1), pull, head, approved, approved_at (RFC 3339 UTC or null), and reason. approval_carried adds approved_head (the earlier approved commit); blocked adds blockers (open ticket IDs) and sets approved to false."
     ),
     command!(
         Read,

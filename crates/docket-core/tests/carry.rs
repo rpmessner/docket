@@ -190,6 +190,7 @@ mod carry {
                 .merge_verdict(head, branch, "main", LiveCheck::PASSING, &[], || {
                     FileList::Unreadable
                 })
+                .map_err(|refused| refused.reason())
         }
 
         fn why(&self, head: &str, branch: &str) -> Result<String, NoCarry> {
@@ -381,7 +382,7 @@ mod carry {
                 .merge_verdict(&head, PLAIN, "develop", LiveCheck::PASSING, &[], || {
                     FileList::Unreadable
                 }),
-            Err(Verdict::Stale)
+            Err(Verdict::Stale.into())
         );
         let unknown = "e".repeat(40);
         assert_eq!(repo.verdict(&unknown, PLAIN), Err(Verdict::Stale));
@@ -456,7 +457,7 @@ mod carry {
             store.merge_verdict(&head, PLAIN, "main", behind, &[], || {
                 FileList::Unreadable
             }),
-            Err(Verdict::BaseBehind)
+            Err(Verdict::BaseBehind.into())
         );
     }
 }

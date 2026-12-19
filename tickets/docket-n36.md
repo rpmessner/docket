@@ -2,7 +2,7 @@
 id: docket-n36
 title: "revision_probe test reads the real main checkout's questions"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 421."
+stage: "end"
 ---
 
 ## For you
