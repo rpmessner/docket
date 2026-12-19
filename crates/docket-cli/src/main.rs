@@ -18,6 +18,7 @@ mod slots;
 mod stalled;
 mod steps;
 mod ui;
+mod wait_report;
 mod work_branch;
 mod write;
 
@@ -277,6 +278,10 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             return check::run(&checkout()?, &args);
         }
         Job::Read if args.cmd.path == "coordinator" => coordinator(json)?,
+        // Reads the machine's history only, so it works outside any repository.
+        Job::Read if args.cmd.path == "capacity report" => {
+            return wait_report::read(args.json).map(|()| ExitCode::SUCCESS);
+        }
         Job::Read => read(&args)?,
     }
     Ok(ExitCode::SUCCESS)

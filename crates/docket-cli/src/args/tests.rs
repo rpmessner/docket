@@ -14,6 +14,8 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Read, "stalled"),
         (Read, "branch"),
         (Read, "capacity"),
+        (Read, "capacity report"),
+        (Read, "capacity report --json"),
         (Read, "ready"),
         (Read, "ready --unmarked"),
         (Read, "ls"),
