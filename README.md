@@ -859,6 +859,14 @@ then runs `docket work-branch --clear --owner`. A registered branch missing from
 cached `origin` is refused, never replaced by the default branch. Linked
 projects ignore the registration and keep `work_branch` in `docket.toml`.
 
+When the work branch is not the default branch, Approve and the merge guard
+accept only pull requests into the work branch that Docket recorded: a build
+branch naming an existing ticket, or a URL in committed `recorded-pulls.txt`.
+The window shows the rest under Other target branches or Managed on GitHub.
+Record in Docket commits `recorded-pulls.txt` only while the main checkout is on
+the work branch. If the work branch cannot be resolved, approval is refused;
+`docket pull show URL` prints why (for example, run `git remote set-head origin -a`).
+
 Run `docket repo status` in the checkout to see `none`, `Requested`, `Added`,
 `Declined` or `Withdrawn`. Only repos listed in config count as `Added`.
 To confirm the window has a pending request, look for its path in the `requests`

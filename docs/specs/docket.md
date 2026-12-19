@@ -120,6 +120,10 @@ read, or whose view disagrees with its command line.
     the cached default branch's `docket.toml` sets no `work_branch`; when both are set they must
     match. A disagreement, an unreadable registration or a registered branch missing from cached
     `origin` is refused, never resolved to the default branch. Linked projects ignore it.
+    (docket-nu9) Wherever the resolved work branch is not the default branch, approval and the
+    merge guard admit only recorded pull requests into it, as for linked projects; checks and
+    base freshness stay linked-only. An unresolved work branch refuses approval
+    (`work_branch_unresolved`).
 
 ### Local setup (docket-ftn)
 
