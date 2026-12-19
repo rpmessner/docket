@@ -83,7 +83,13 @@ impl Item for Project {
         });
         if self.group() == EpicGroup::Finished {
             return row
-                .child(div().flex_1().min_w_0().child(title))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(title)
+                        .map(crate::hit!(format!("title {}", self.id()))),
+                )
                 .children(number)
                 .when(self.id.is_none(), |d| {
                     d.child(format!("{} closed", self.summary.closed))

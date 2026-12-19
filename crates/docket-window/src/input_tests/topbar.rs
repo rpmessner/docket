@@ -60,7 +60,7 @@ fn tickets(dir: &std::path::Path) {
     }
 }
 
-fn sample(width: f32) -> Session {
+pub(super) fn sample(width: f32) -> Session {
     let mut s = Session::sized(width, if width < 900. { 826. } else { 835. });
     s.ask_named(
         None,

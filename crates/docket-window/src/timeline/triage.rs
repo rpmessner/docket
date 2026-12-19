@@ -317,8 +317,8 @@ impl super::Row {
             .flex()
             .flex_none()
             .gap_1()
-            // Keep tab stops in the tree without leaving invisible click targets.
-            .when(!shown, |d| d.absolute().w_0().overflow_hidden().opacity(0.))
+            // Hidden is opacity only: the actions keep their width, so hover never reflows the title.
+            .when(!shown, |d| d.opacity(0.))
             .child(tool("Still wanted", Icon::Check, Some(Event::Keep), -148.))
             .when(
                 repo.is_none_or(|repo| repo.open_ticket(&self.id).is_some()),
