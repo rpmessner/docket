@@ -245,7 +245,7 @@ impl Shell {
                     t.muted
                 },
             ))
-            .child("Local")
+            .child(div().map(crate::hit!("Local label")).child("Local"))
             .child(Theme::spot(t.colors[1]))
             .when_some(local.filter(|n| n != "0"), |b, n| b.child(t.dot(n)))
             .map(crate::hit!("Local machine"))
