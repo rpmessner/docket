@@ -1,20 +1,26 @@
 use crate::{Args, CliError, output, usage};
 use docket_core::{
     Repository,
-    capacity::{Capacity, Limits},
+    capacity::{Capacity, Limits, SlotSettings},
+    coordinator::Config,
     herdr,
     pickup::Pickup,
 };
 use serde::Serialize;
 use std::{
+    collections::BTreeMap,
     env,
     io::{self, Write},
+    path::PathBuf,
 };
 
 #[derive(Serialize)]
 struct Report<'a> {
     #[serde(flatten)]
     capacity: Capacity,
+    total: Option<u32>,
+    guaranteed: usize,
+    shared: Option<u32>,
     status: &'static str,
     next: Vec<&'a str>,
     excluded: Option<Excluded>,
@@ -34,13 +40,20 @@ struct Excluded {
 
 pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let limits = Limits::read(&docket_platform::window_config()?)?;
+    let config = Config::read()?;
+    let caps = repo
+        .repo_limit
+        .map(|limit| (repo.root.clone(), limit))
+        .into_iter()
+        .collect::<BTreeMap<PathBuf, u32>>();
+    let slots = SlotSettings::new(&limits, &config, caps);
     let (snapshot, status) = match herdr::snapshot() {
         Ok(observed) => (Some(observed), "available"),
         Err(_unavailable) => (None, "running count unknown"),
     };
     let builds = snapshot.as_ref().map(|s| s.builds.as_slice());
     let capacity = limits.capacity(repo.prefix(), repo.repo_limit, builds);
-    let parked = docket_core::coordinator::Config::read()?.is_parked(&repo.root);
+    let parked = config.is_parked(&repo.root);
     let status = match capacity.remaining {
         _ if parked => "parked",
         Some(0) => "limit reached",
@@ -79,6 +92,9 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     if json {
         output::json(&Report {
             capacity,
+            total: slots.total,
+            guaranteed: slots.guaranteed(),
+            shared: slots.shared(),
             status,
             next,
             excluded,
@@ -90,15 +106,35 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         let limit = |value: Option<u32>| {
             value.map_or_else(|| "no limit configured".into(), |n| n.to_string())
         };
-        writeln!(
-            out,
-            "Builds: {} / {}. Repo: {} / {}.",
-            count(capacity.running),
-            limit(capacity.limit),
-            count(capacity.repo_running),
-            limit(capacity.repo_limit)
-        )?;
-        if capacity.limit.is_none() {
+        if let Some(total) = slots.total {
+            let guaranteed = slots.guaranteed();
+            let crowded = usize::try_from(total).unwrap_or(usize::MAX) < guaranteed;
+            writeln!(
+                out,
+                "Builds: {total} in total · {guaranteed} guaranteed · {} shared.{}",
+                slots.shared().unwrap_or_default(),
+                if crowded {
+                    format!(" Unparked projects ({guaranteed}) share {total} slots.")
+                } else {
+                    String::new()
+                }
+            )?;
+            writeln!(
+                out,
+                "In use: {} of {total}. Repo: {} / {}.",
+                count(capacity.running),
+                count(capacity.repo_running),
+                limit(capacity.repo_limit)
+            )?;
+        } else {
+            writeln!(
+                out,
+                "Builds: {} / {}. Repo: {} / {}.",
+                count(capacity.running),
+                limit(capacity.limit),
+                count(capacity.repo_running),
+                limit(capacity.repo_limit)
+            )?;
             writeln!(out, "Waiting for the owner to set the global build limit.")?;
         }
         if let Some(ids) = capacity.ids {
@@ -150,6 +186,9 @@ pub(super) fn set(args: &Args<'_>) -> Result<(), CliError> {
         Limits::set_global(&docket_platform::window_config()?, value)?;
         None
     };
+    let label = prefix
+        .as_deref()
+        .map_or_else(|| "Total builds".to_owned(), |p| format!("Build limit ({p})"));
     if args.json {
         #[derive(Serialize)]
         struct Updated {
@@ -163,10 +202,53 @@ pub(super) fn set(args: &Args<'_>) -> Result<(), CliError> {
     } else {
         writeln!(
             io::stdout().lock(),
-            "Build limit ({}): {}",
-            prefix.as_deref().unwrap_or("global"),
+            "{label}: {}",
             value.map_or_else(|| "no limit configured".into(), |n| n.to_string())
         )
+    }
+    .map_err(CliError::Stdout)
+}
+
+/// The owner's project order, top first. Each word must be a project in the owner's docket config.
+pub(super) fn order(args: &Args<'_>) -> Result<(), CliError> {
+    if !args.options.contains_key("--owner") {
+        return Err(usage("Only the owner may change project order. Use --owner.").into());
+    }
+    let order = if args.options.contains_key("--clear") {
+        if !args.words.is_empty() {
+            return Err(usage("give project roots or --clear, not both").into());
+        }
+        Vec::new()
+    } else {
+        let config = Config::read()?;
+        let mut order = Vec::new();
+        for word in &args.words {
+            let wanted = docket_platform::expand_home(PathBuf::from(word));
+            let Some(root) = config
+                .repos
+                .iter()
+                .find(|root| docket_platform::expand_home((*root).clone()) == wanted)
+            else {
+                return Err(usage(&format!("{word} is not a project in your docket config")).into());
+            };
+            order.push(root.clone());
+        }
+        order
+    };
+    let limits = Limits::set_order(&docket_platform::window_config()?, &order)?;
+    if args.json {
+        #[derive(Serialize)]
+        struct Ordered<'a> {
+            order: &'a [PathBuf],
+        }
+        output::json(&Ordered {
+            order: &limits.order,
+        })
+    } else if limits.order.is_empty() {
+        writeln!(io::stdout().lock(), "Project order cleared.")
+    } else {
+        let names: Vec<_> = limits.order.iter().map(|p| p.display().to_string()).collect();
+        writeln!(io::stdout().lock(), "Project order: {}", names.join(", "))
     }
     .map_err(CliError::Stdout)
 }

@@ -268,10 +268,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "capacity",
         "Check build slots before dispatching go work.",
         "",
-        "Counts each primary ticket once. Without a global build limit or a live Herdr count, no tickets can start. The owner sets the limit in Builds.",
+        "Counts each primary ticket once. The global limit is the machine's total builds: each unparked project has one guaranteed slot inside it. Without a total or a live Herdr count, no tickets can start. The owner sets the total in Builds or with capacity set.",
         &[],
         ["capacity", "capacity --json"],
-        "Global and repo limits, running counts, IDs, remaining slots and next go IDs."
+        "Total, guaranteed and shared builds (shared = total minus unparked projects, never below zero), global and repo limits, running counts, IDs, remaining slots and next go IDs."
     ),
     command!(
         Read,
@@ -571,6 +571,43 @@ pub(crate) static COMMANDS: &[Command] = &[
         )],
         ["unpark --owner", "unpark --owner --json"],
         "True if parked."
+    ),
+    command!(
+        Write,
+        "capacity set",
+        "Set or clear the machine's total builds (owner only).",
+        "<number> | --clear [--repo] --owner",
+        "Same as build-limit: the global value is the total, and each unparked project's guaranteed slot is counted inside it. Agents must never change limits.",
+        &[
+            (
+                "--repo",
+                "",
+                "Apply to the current repo instead of the total."
+            ),
+            ("--clear", "", "Remove this limit."),
+            ("--owner", "", "Required. Only the owner may change limits.")
+        ],
+        [
+            "capacity set 8 --owner",
+            "capacity set --clear --owner"
+        ],
+        "The updated total, or the repo limit with its prefix."
+    ),
+    command!(
+        Write,
+        "capacity order",
+        "Set the project order that ranks waiting work (owner only).",
+        "<project-root>... | --clear --owner",
+        "Lists projects from the owner's docket config, top first. Projects not listed rank last in config order. Repeating a project or naming one that is not configured is refused. Agents must never change the order.",
+        &[
+            ("--clear", "", "Remove the order; every project ranks in config order."),
+            ("--owner", "", "Required. Only the owner may change the order.")
+        ],
+        [
+            "capacity order ~/dev/utils/docket ~/dev/utils/skills --owner",
+            "capacity order --clear --owner"
+        ],
+        "The saved order, top first."
     ),
     command!(
         Write,
