@@ -1,0 +1,31 @@
+# Loop: docket-odc
+
+- Build name: stalledmap
+- Tickets: docket-odc
+- Worktree: ~/dev/utils/stalledmap
+- Branch: fix/docket-odc-stalled-map
+- Base SHA: 44217cb96627a5f0fa4bd619fd6576a6fd1ec3a3
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-odc/brief.md
+- Report: ~/dev/utils/docket/builds/docket-odc/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-19T06:28:15Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name stalledmap --branch fix/docket-odc-stalled-map", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T06:28:16Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name stalledmap --branch fix/docket-odc-stalled-map", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t2xg
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Check launch: claim docket-odc by hand: Command '('docket', 'update', 'docket-odc', '--status', 'in_progress')' returned non-zero exit status 2.
+- Stage log: {"at": "2026-12-19T06:31:54Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-haiku-5-5", "evidence": "terminal t2xg", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-odc/report.md at 2026-12-19T07:11:04Z
+- Stage log: {"at": "2026-12-19T07:27:02Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 91c7a9cc105f3a2c2ec19a3a84d0f994c842311b", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T07:27:03Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 91c7a9cc105f3a2c2ec19a3a84d0f994c842311b", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T07:27:09Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/390 at 91c7a9cc105f3a2c2ec19a3a84d0f994c842311b", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T07:30:41Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/390", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T07:30:41Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/390", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T07:30:44Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 390.", "foreman": "t2j6"}

@@ -1,0 +1,35 @@
+# Loop: docket-nwi.10
+
+- Build name: slotsettings
+- Tickets: docket-nwi.10
+- Worktree: ~/dev/utils/slotsettings
+- Branch: feat/docket-nwi.10-slot-settings
+- Base SHA: 44217cb96627a5f0fa4bd619fd6576a6fd1ec3a3
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Model policy: default
+- Stage log: {"at": "2026-12-19T07:11:09Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name slotsettings --branch feat/docket-nwi.10-slot-settings", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T07:11:10Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name slotsettings --branch feat/docket-nwi.10-slot-settings", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T07:11:13Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-haiku-5-5", "evidence": "terminal t2xq", "foreman": "t2j6"}
+- Coordinator: t2j6
+- Brief: ~/dev/utils/docket/builds/docket-nwi.10/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-nwi.10/report-r2.md
+- Fix rounds: 1
+- Round HEAD: ae68e592b256e0233525e469021fa25f6697b831
+- Previous terminal: t2xq
+- Launch: attempted
+- Terminal: t2xq
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-19T09:40:24Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-nwi.10/brief-r2.md", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T09:40:24Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-nwi.10/brief-r2.md", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-nwi.10/report-r2.md at 2026-12-19T09:48:16Z
+- Stage log: {"at": "2026-12-19T09:48:16Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 46b143510c98e6c3249558cb6b5949ce49cd7977", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T09:48:16Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head 46b143510c98e6c3249558cb6b5949ce49cd7977", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T09:48:23Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/397 at 46b143510c98e6c3249558cb6b5949ce49cd7977", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T16:21:19Z", "kind": "stage", "from": "merge-approval", "to": "integrate", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/397", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T16:21:19Z", "kind": "stage", "from": "integrate", "to": "close-out", "graph": "allowed", "reason": "merge verified on the base branch", "evidence": "https://github.com/rpmessner/docket/pull/397", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T16:21:21Z", "kind": "stage", "from": "close-out", "to": "end", "graph": "allowed", "reason": "build retired", "evidence": "retire --close Merged as pull request 397.", "foreman": "t2j6"}

@@ -5,19 +5,27 @@
 - Worktree: ~/dev/utils/hoverreflow
 - Branch: fix/docket-s8y-hover-reflow
 - Base SHA: f538a2dcf0b12fc0f3e08a8d63c0d0cd4b5b2fb4
-- Coordinator: t2j6
 - Harness: pi
 - Model: anthropic/claude-haiku-5-5
-- Brief: ~/dev/utils/docket/builds/docket-s8y/brief.md
-- Report: ~/dev/utils/docket/builds/docket-s8y/report.md
-- Fix rounds: 0
 - Model policy: default
 - Stage log: {"at": "2026-12-19T04:05:31Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name hoverreflow --branch fix/docket-s8y-hover-reflow", "foreman": "t2j6"}
 - Stage log: {"at": "2026-12-19T04:05:31Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name hoverreflow --branch fix/docket-s8y-hover-reflow", "foreman": "t2j6"}
 - Design: Specified: the owner described the look
-- Launch: attempted
-- Terminal: t2wh
 - Startup: state=live status=None turn=0
 - Startup: state=live status=idle turn=0
 - Startup: state=live status=working turn=0
 - Stage log: {"at": "2026-12-19T04:05:34Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-haiku-5-5", "evidence": "terminal t2wh", "foreman": "t2j6"}
+- Startup: state=live status=working turn=5
+- Stage log: {"at": "2026-12-19T06:52:21Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-s8y/brief-r2.md", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T06:52:21Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-s8y/brief-r2.md", "foreman": "t2j6"}
+- Coordinator: t2j6
+- Brief: ~/dev/utils/docket/builds/docket-s8y/brief-r3.md
+- Report: ~/dev/utils/docket/builds/docket-s8y/report-r3.md
+- Fix rounds: 2
+- Round HEAD: 668de95fc6c01ed70bbe321df8f99853da0b48c9
+- Previous terminal: t2wh
+- Launch: attempted
+- Terminal: t2wh
+- Startup: state=live status=working turn=8
+- Stage log: {"at": "2026-12-19T08:04:46Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-s8y/brief-r3.md", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T08:04:46Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-s8y/brief-r3.md", "foreman": "t2j6"}

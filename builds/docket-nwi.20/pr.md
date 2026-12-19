@@ -20,7 +20,7 @@ size(record) = override, else pick with confidence ≥ 0.55, else medium on the 
   ```toml
   [jev]
   projects = ["docket"]                # ticket prefixes allowed to send ticket text
-  key_file = "~/.ssh/<TypeSafe key>"   # a file holding only the key
+  key_file = "<path to your TypeSafe key file>"   # a file holding only the key
   ```
 
   With no table, an empty list, or a missing or empty key file, docket sends nothing and every ticket ranks medium.
