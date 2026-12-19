@@ -18,6 +18,7 @@ mod divider;
 mod dock;
 mod docket_web_shots;
 mod finished;
+mod footer_menus;
 mod graph_input;
 mod history;
 pub(crate) mod kit;
@@ -623,6 +624,7 @@ mod requests;
 mod scope_card;
 mod scroll_padding;
 mod stale_focus;
+mod work_branch;
 mod zero_waiting;
 
 const COMPLETE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
@@ -698,6 +700,7 @@ impl Session {
                         .success()
                 );
             }
+            kit::cache_origin(&repo);
             model.add_repo(docket_core::Repository::load(&repo).expect("load"));
         }
         shell.model = Some(model);

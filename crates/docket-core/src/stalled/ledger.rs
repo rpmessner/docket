@@ -21,6 +21,17 @@ pub enum Row {
     Stuck(String),
 }
 
+/// Map work keeps the idle display the window has always shown. Changing that is the owner's call.
+fn display(account: Option<&Accounted>, id: &str) -> Option<Accounted> {
+    match account {
+        Some(Accounted::Map { .. }) => Some(Accounted::Stalled {
+            root: id.into(),
+            why: super::IDLE.into(),
+        }),
+        other => other.cloned(),
+    }
+}
+
 impl Evidence<'_> {
     /// `live` includes running IDs even when there is no turn detail.
     #[must_use]
@@ -32,12 +43,13 @@ impl Evidence<'_> {
         unreadable: bool,
     ) -> Row {
         let id = &ticket.id;
+        let account = display(account, id);
         let design = if unreadable && ticket.labels.iter().any(|l| l == "design") {
             Some("unknown")
         } else {
             design_wait(ticket, self.questions).unwrap_or(Some("unknown"))
         };
-        if let Some((_, why)) = account.and_then(|state| state.problem_with_live(id, live)) {
+        if let Some((_, why)) = account.as_ref().and_then(|s| s.problem_with_live(id, live)) {
             return Row::Stuck(match design {
                 _ if matches!(account, Some(Accounted::GateStalled { .. })) => why,
                 Some(_) if why == super::IDLE => "No mockup round is running.".into(),
@@ -90,7 +102,7 @@ impl Evidence<'_> {
                 ),
             );
         }
-        match account {
+        match account.as_ref() {
             Some(Accounted::Asked { id: ask }) => {
                 if self
                     .steps
@@ -136,6 +148,17 @@ impl Evidence<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn map_work_keeps_the_idle_display_in_the_ledger() {
+        let ticket = crate::parse(include_str!("../../tests/fixtures/complete.ticket")).unwrap();
+        let state = Accounted::Map { map: None };
+        assert_eq!(
+            Evidence::default().ledger_row(&ticket, Some(&state), None, false),
+            Row::Stuck(super::super::IDLE.into())
+        );
+        assert_eq!(serde_json::to_value(state).unwrap()["kind"], "map");
+    }
+
     #[test]
     fn idle_design_is_stuck_without_rewriting_the_account() {
         let mut ticket =

@@ -2,7 +2,7 @@
 id: docket-a03
 title: "A project can name its work branch without a commit on its default branch"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 382."
+stage: "end"
 ---
 
 ## For you
@@ -33,3 +33,4 @@ No
 
 ## Notes
 - 2026-12-18 docket: Backlog: Created without an approved epic
+- 2026-12-19 user: 2026-12-19 coordinator: overlaps docket-sh3.7, which moves owner records from .git/docket to the data dir. Whichever merges second reconciles the work-branch file's location.

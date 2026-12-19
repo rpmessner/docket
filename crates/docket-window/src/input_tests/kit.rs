@@ -640,3 +640,35 @@ fn rail_sheet_activation() {
         }
     }
 }
+
+/// Cache `origin/main` as the default branch, as a clone does, leaving HEAD and
+/// the index alone. Without it the work branch is unresolved and approval fails closed.
+pub(crate) fn cache_origin(root: &Path) {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let tree = git(&["mktree"]);
+    let commit = git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit-tree",
+        &tree,
+        "-m",
+        "origin",
+    ]);
+    git(&["update-ref", "refs/remotes/origin/main", &commit]);
+    git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
+}

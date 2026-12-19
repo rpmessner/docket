@@ -406,7 +406,8 @@ open question or owner step, active hold, or open pull request naming the ticket
 branch, title or body. A re-scope hold older than an hour counts as stalled.
 A stalled blocker stalls the whole chain. The report groups those
 tickets under the cause. Waiting for a Backlog ticket counts as accounted for; waiting for
-a legacy unmarked ticket does not. The window shows the nonzero count beside Builds.
+a legacy unmarked ticket does not. Wayfinder work (`wayfinder:*` labels) is accounted for as
+`map`, naming its `wayfinder:map` epic when it has one. The window shows the nonzero count beside Builds.
 
 For scripts, `docket stalled --json` returns every open non-epic ticket with direct or inherited
 Go. Check `skipped` for unavailable Herdr or pull request reads before acting. Missing data
@@ -857,6 +858,14 @@ sets `work_branch`, the two must agree or `docket branch` refuses; the owner
 then runs `docket work-branch --clear --owner`. A registered branch missing from
 cached `origin` is refused, never replaced by the default branch. Linked
 projects ignore the registration and keep `work_branch` in `docket.toml`.
+
+When the work branch is not the default branch, Approve and the merge guard
+accept only pull requests into the work branch that Docket recorded: a build
+branch naming an existing ticket, or a URL in committed `recorded-pulls.txt`.
+The window shows the rest under Other target branches or Managed on GitHub.
+Record in Docket commits `recorded-pulls.txt` only while the main checkout is on
+the work branch. If the work branch cannot be resolved, approval is refused;
+`docket pull show URL` prints why (for example, run `git remote set-head origin -a`).
 
 Run `docket repo status` in the checkout to see `none`, `Requested`, `Added`,
 `Declined` or `Withdrawn`. Only repos listed in config count as `Added`.

@@ -450,3 +450,15 @@ fn checkins_captures() {
         save_shot(&mut s, &out.join(format!("{change}-{stage}.png")));
     }
 }
+
+#[test]
+fn checkins_outside_click_closes_without_acting_on_the_card_behind() {
+    let mut s = Session::sized(1198., 810.);
+    configure_checkins(&mut s, Ok(failed_registry()), false);
+    s.hit("Check-ins: 1 failed");
+    assert!(s.visible("checkins popover"));
+    assert_eq!(s.state().selection, None);
+    s.hit("test-1.1");
+    assert!(!s.visible("checkins popover"));
+    assert_eq!(s.state().selection, None);
+}

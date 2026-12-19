@@ -123,6 +123,8 @@ struct PullNoticeOutcome {
 enum Receipt {
     Saving,
     Unsaved(String),
+    // The full error is long; `docket branch` and `docket pull show` print it.
+    WorkBranchUnknown,
     Local,
     Telling(String),
     Sent(String),
@@ -176,10 +178,15 @@ impl Feed {
         self.advisory.insert(key, true);
     }
     pub(super) fn failure(&self, url: &str) -> Option<String> {
-        let Receipt::Unsaved(reason) = self.receipts.get(url)? else {
-            return None;
-        };
-        Some(format!("Approval not saved. {reason}. Try again."))
+        match self.receipts.get(url)? {
+            Receipt::Unsaved(reason) => Some(format!("Approval not saved. {reason}. Try again.")),
+            Receipt::WorkBranchUnknown => Some("Work branch unknown: run docket branch.".into()),
+            Receipt::Saving
+            | Receipt::Local
+            | Receipt::Telling(_)
+            | Receipt::Sent(_)
+            | Receipt::Failed(_) => None,
+        }
     }
     pub(super) fn snapshot(&self) -> Self {
         Self {
@@ -506,9 +513,9 @@ impl Shell {
     }
     fn load_recorded(
         dir: &Path,
-        linked: bool,
+        restricted: bool,
     ) -> Result<Option<docket_core::pull::recorded::Recorded>, &'static str> {
-        if !linked {
+        if !restricted {
             return Ok(None);
         }
         docket_core::pull::recorded::Recorded::load(dir)
@@ -545,16 +552,18 @@ impl Shell {
             return;
         };
         let watched = cache.watched;
-        let linked = cache.linked();
+        // A link fixes the rules; otherwise resolve them fresh with each read.
+        let linked = cache.rules.is_linked().then(|| cache.rules.clone());
         let limit = Arc::clone(&cache.limit);
         let generation = Arc::clone(&cache.generation);
         let manual = cache.manual;
         let previous = Self::previous_pulls(cache);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
-            let (result, outcomes, approvals, recorded, tickets) = cx
+            let (result, outcomes, approvals, rules, recorded, tickets) = cx
                 .background_spawn(async move {
                     let mut approvals = None;
+                    let mut rules = None;
                     let mut recorded = None;
                     let timeout = Duration::from_secs(12);
                     let budget = Some((&*limit, manual));
@@ -563,7 +572,10 @@ impl Shell {
                         .and_then(send_back::restore)
                         .and_then(|rows| {
                             approvals = Some(Self::saved_approvals(&dir, watched, &repo, &rows)?);
-                            recorded = Self::load_recorded(&dir, linked)?;
+                            let resolved = linked
+                                .unwrap_or_else(|| docket_core::pull::rules::Rules::resolve(&dir));
+                            recorded = Self::load_recorded(&dir, resolved.work_branch().is_some())?;
+                            rules = Some(resolved);
                             Ok(rows)
                         });
                     let mut outcomes = Vec::new();
@@ -583,7 +595,7 @@ impl Shell {
                         .iter()
                         .any(|(_, _, _, state)| matches!(state, Ok(forge::Outcome::Merged)));
                     let tickets = Self::notice_tickets(&dir, watched, &result, merged);
-                    (result, outcomes, approvals, recorded, tickets)
+                    (result, outcomes, approvals, rules, recorded, tickets)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
@@ -619,6 +631,9 @@ impl Shell {
                         Self::read_pulls(root.clone(), cache, shell.pulls.path.clone(), cx);
                     } else if let Some(approvals) = approvals {
                         cache.approvals = approvals;
+                        if let Some(rules) = rules {
+                            cache.rules = rules;
+                        }
                         if let Some(recorded) = recorded {
                             cache.recorded = recorded;
                         }
@@ -713,7 +728,7 @@ impl Shell {
                 .background_spawn(async move {
                     let mut refresh = false;
                     let saved = docket_core::pull::receipt::Store::local(&evidence, &dir, watched)
-                        .map_err(|_error| String::from("Cannot verify saved approval"))
+                        .map_err(|_error| Receipt::Unsaved("Cannot verify saved approval".into()))
                         .and_then(|store| {
                             store
                                 .publish_checked(&displayed, || {
@@ -725,7 +740,7 @@ impl Shell {
                                         {
                                             "Pull request is not recorded in Docket"
                                         } else {
-                                            "Target branch is not the linked work branch"
+                                            "Target branch is not the work branch"
                                         };
                                         return Err(std::io::Error::other(message));
                                     }
@@ -737,7 +752,13 @@ impl Shell {
                                     refresh = result.is_err();
                                     result
                                 })
-                                .map_err(|e| crate::model::cause(&e))
+                                .map_err(|e| {
+                                    if store.rules().error().is_some() {
+                                        Receipt::WorkBranchUnknown
+                                    } else {
+                                        Receipt::Unsaved(crate::model::cause(&e))
+                                    }
+                                })
                         });
                     (saved, refresh)
                 })
@@ -746,8 +767,8 @@ impl Shell {
                 cx.notify();
                 match saved {
                     Ok(()) => shell.published(&root, url, number, head, watched, cx),
-                    Err(error) => {
-                        shell.pulls.receipts.insert(url, Receipt::Unsaved(error));
+                    Err(unsaved) => {
+                        shell.pulls.receipts.insert(url, unsaved);
                         if refresh {
                             shell.fetch_pulls(Trigger::Approved, cx);
                         }
@@ -764,7 +785,7 @@ impl Shell {
             || self.pulls.recording.contains(&p.url)
             || !self.pull_target(root, &p.url)
             || !self.pulls.listings.get(root).is_some_and(|cache| {
-                cache.linked()
+                cache.restricted()
                     && cache.rows.as_ref().is_some_and(|rows| {
                         rows.iter().any(|row| {
                             row.same_inputs(p) && cache.scope(row) == decision::Scope::Unrecorded

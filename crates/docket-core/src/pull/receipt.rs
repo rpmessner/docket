@@ -22,6 +22,7 @@ pub enum Verdict {
     WrongPull,
     WrongTarget,
     Unrecorded,
+    WorkBranchUnresolved,
     ChecksMissing,
     ChecksPending,
     ChecksFailed,

@@ -11,7 +11,12 @@
 //!    non-empty and all `SUCCESS`) and a base containing the latest `origin` work
 //!    branch tip, both read fresh at merge time.
 //!
-//! Unlinked repositories keep today's rules (any target, any head branch, no Rule 5).
+//! Unlinked projects whose work branch is not their default branch (set in the cached
+//! default branch's `docket.toml` or registered with `docket work-branch`) follow
+//! Rules 1–4 without Rule 5: the lifecycle below with `ChecksAndBaseFresh` always
+//! holding. An unresolved work branch refuses every approval. Unlinked projects whose
+//! work branch is their default branch keep today's rules (any target, any head
+//! branch, no Rule 5).
 
 #[cfg(test)]
 mod lifecycle {
@@ -311,7 +316,14 @@ mod store_model {
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum RepoKind {
         Linked,
+        /// Work branch is the default branch.
         Unlinked,
+        /// `work_branch` in `origin/main:docket.toml`.
+        WorkBranch,
+        /// The owner's local `docket work-branch` registration.
+        Registered,
+        /// Origin without a cached `origin/HEAD`.
+        Unresolved,
     }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -343,7 +355,13 @@ mod store_model {
         NotWindow,
     }
 
-    const ALL_REPO_KINDS: [RepoKind; 2] = [RepoKind::Linked, RepoKind::Unlinked];
+    const ALL_REPO_KINDS: [RepoKind; 5] = [
+        RepoKind::Linked,
+        RepoKind::Unlinked,
+        RepoKind::WorkBranch,
+        RepoKind::Registered,
+        RepoKind::Unresolved,
+    ];
     const ALL_RECORDINGS: [Recording; 7] = [
         Recording::BuildExistingTicket,
         Recording::BuildMissingTicket,
@@ -399,6 +417,39 @@ mod store_model {
         }
     }
 
+    /// Rules 1–3 (with 4 as a target refusal), shared by linked and work-branch projects.
+    const fn work_branch_verdict(
+        recording: Recording,
+        target: Target,
+        receipt: ReceiptState,
+    ) -> Option<Verdict> {
+        // Rule 3: recorded pull requests only (fail closed on malformed committed file).
+        match recording {
+            Recording::MalformedCommitted => return Some(Verdict::Malformed),
+            Recording::BuildMissingTicket
+            | Recording::NonBuildUnrecorded
+            | Recording::NonBuildUncommitted
+            | Recording::NonBuildOtherUrl => return Some(Verdict::Unrecorded),
+            Recording::BuildExistingTicket | Recording::NonBuildCommitted => {}
+        }
+        // Rules 2 & 4: permitted target (`work_branch`) only; stacked targets wait for parent.
+        match target {
+            Target::Work => {}
+            Target::Default | Target::ParentBuild | Target::ParentOther => {
+                return Some(Verdict::WrongTarget);
+            }
+        }
+        // Rule 1: exact approved commit with valid owner window receipt.
+        match receipt {
+            ReceiptState::ExactHead => None,
+            ReceiptState::StaleHead => Some(Verdict::Stale),
+            ReceiptState::Missing => Some(Verdict::Missing),
+            ReceiptState::WrongPull => Some(Verdict::WrongPull),
+            ReceiptState::NotOwner => Some(Verdict::NotOwner),
+            ReceiptState::NotWindow => Some(Verdict::NotWindow),
+        }
+    }
+
     /// Independent specification for Rules 1–5 and unlinked parity.
     const fn expected_verdict(
         repo: RepoKind,
@@ -416,31 +467,17 @@ mod store_model {
                 ReceiptState::NotOwner => Verdict::NotOwner,
                 ReceiptState::NotWindow => Verdict::NotWindow,
             },
+            // Fail closed before reading any receipt.
+            RepoKind::Unresolved => Verdict::WorkBranchUnresolved,
+            RepoKind::WorkBranch | RepoKind::Registered => {
+                match work_branch_verdict(recording, target, receipt) {
+                    Some(refused) => refused,
+                    None => Verdict::OwnerApproved,
+                }
+            }
             RepoKind::Linked => {
-                // Rule 3: recorded pull requests only (fail closed on malformed committed file).
-                match recording {
-                    Recording::MalformedCommitted => return Verdict::Malformed,
-                    Recording::BuildMissingTicket
-                    | Recording::NonBuildUnrecorded
-                    | Recording::NonBuildUncommitted
-                    | Recording::NonBuildOtherUrl => return Verdict::Unrecorded,
-                    Recording::BuildExistingTicket | Recording::NonBuildCommitted => {}
-                }
-                // Rules 2 & 4: permitted target (`work_branch`) only; stacked targets wait for parent.
-                match target {
-                    Target::Work => {}
-                    Target::Default | Target::ParentBuild | Target::ParentOther => {
-                        return Verdict::WrongTarget;
-                    }
-                }
-                // Rule 1: exact approved commit with valid owner window receipt.
-                match receipt {
-                    ReceiptState::ExactHead => {}
-                    ReceiptState::StaleHead => return Verdict::Stale,
-                    ReceiptState::Missing => return Verdict::Missing,
-                    ReceiptState::WrongPull => return Verdict::WrongPull,
-                    ReceiptState::NotOwner => return Verdict::NotOwner,
-                    ReceiptState::NotWindow => return Verdict::NotWindow,
+                if let Some(refused) = work_branch_verdict(recording, target, receipt) {
+                    return refused;
                 }
                 // Rule 5: passing GitHub checks at head and base containing latest work branch.
                 match live.checks {
@@ -496,6 +533,41 @@ mod store_model {
         );
     }
 
+    fn origin(root: &Path) {
+        git(
+            root,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/example/project.git",
+            ],
+        );
+    }
+
+    /// Cache `origin/main` (the default) and, for work-branch projects, `origin/develop`.
+    fn cache_origin(root: &Path, repo: RepoKind) {
+        match repo {
+            RepoKind::Linked | RepoKind::Unresolved => return,
+            RepoKind::Unlinked | RepoKind::WorkBranch | RepoKind::Registered => {}
+        }
+        git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(
+            root,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        if repo != RepoKind::Unlinked {
+            git(root, &["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+        }
+        if repo == RepoKind::Registered {
+            put(&root.join(".git/docket/work-branch"), "develop\n");
+        }
+    }
+
     fn make_repo(root: &Path, repo: RepoKind, recording: Recording) {
         fs::create_dir_all(root).expect("root");
         git(root, &["init", "-q"]);
@@ -510,17 +582,16 @@ mod store_model {
                     "prefix = 'test'\ncode_repo = './code'\nwork_branch = 'develop'\n",
                 );
             }
-            RepoKind::Unlinked => {
-                put(&root.join("docket.toml"), "prefix = 'test'\n");
-                git(
-                    root,
-                    &[
-                        "remote",
-                        "add",
-                        "origin",
-                        "https://github.com/example/project.git",
-                    ],
+            RepoKind::WorkBranch => {
+                put(
+                    &root.join("docket.toml"),
+                    "prefix = 'test'\nwork_branch = 'develop'\n",
                 );
+                origin(root);
+            }
+            RepoKind::Unlinked | RepoKind::Registered | RepoKind::Unresolved => {
+                put(&root.join("docket.toml"), "prefix = 'test'\n");
+                origin(root);
             }
         }
         match recording {
@@ -539,6 +610,7 @@ mod store_model {
             | Recording::NonBuildUncommitted => {}
         }
         commit_all(root, "seed");
+        cache_origin(root, repo);
         if recording == Recording::NonBuildUncommitted {
             put(&root.join(RECORDED_FILE), &format!("{URL_A}\n"));
         }
@@ -636,8 +708,9 @@ mod store_model {
             }
         }
 
-        assert_eq!(checked, 4032);
-        assert_eq!(allowed, 338);
+        assert_eq!(checked, 10080);
+        // 2 linked, 336 unlinked, 24 each for docket.toml and registered work branches.
+        assert_eq!(allowed, 386);
         writeln!(std::io::stdout(), "linked-model {checked} {allowed}").expect("stdout");
     }
 
@@ -726,6 +799,156 @@ mod store_model {
         assert_eq!(
             Store::resolve(URL_A, &broken_config).unwrap_err(),
             Verdict::Unconfigured
+        );
+    }
+
+    #[test]
+    fn work_branch_store_boundary_controls() {
+        let dir = tempfile::tempdir().expect("temp");
+
+        // 1. A local docket.toml edit cannot retarget: the cached origin/main copy rules.
+        let edited = dir.path().join("edited-target");
+        make_repo(
+            &edited,
+            RepoKind::WorkBranch,
+            Recording::BuildExistingTicket,
+        );
+        set_receipt(&edited, ReceiptState::ExactHead);
+        put(
+            &edited.join("docket.toml"),
+            "prefix = 'test'\nwork_branch = 'main'\n",
+        );
+        let store = Store::local(URL_A, &edited, false).expect("local");
+        assert_eq!(
+            store.check_pull(HEAD, "feat/test-1-work", "main", LiveCheck::PASSING),
+            Verdict::WrongTarget
+        );
+        // Rule 5 stays linked-only: failing checks do not refuse.
+        let failing = LiveCheck {
+            checks: CheckStatus::Failed,
+            base: BaseFreshness::Behind,
+        };
+        assert_eq!(
+            store.check_pull(HEAD, "feat/test-1-work", "develop", failing),
+            Verdict::OwnerApproved
+        );
+        assert!(!store.is_linked());
+        assert_eq!(store.target_branch(), Some("develop"));
+
+        // 2. A registration that disagrees with docket.toml refuses, naming both.
+        let conflict = dir.path().join("conflict");
+        make_repo(
+            &conflict,
+            RepoKind::WorkBranch,
+            Recording::BuildExistingTicket,
+        );
+        set_receipt(&conflict, ReceiptState::ExactHead);
+        put(&conflict.join(".git/docket/work-branch"), "main\n");
+        let store = Store::local(URL_A, &conflict, false).expect("local");
+        assert_eq!(
+            store.check_pull(HEAD, "feat/test-1-work", "main", LiveCheck::PASSING),
+            Verdict::WorkBranchUnresolved
+        );
+        let error = store.rules().error().expect("resolution error");
+        assert!(
+            error.contains("\"main\"") && error.contains("\"develop\""),
+            "{error}"
+        );
+
+        // 3. A registered branch missing from cached origin refuses; no default fallback.
+        let missing = dir.path().join("missing-branch");
+        make_repo(
+            &missing,
+            RepoKind::Registered,
+            Recording::BuildExistingTicket,
+        );
+        set_receipt(&missing, ReceiptState::ExactHead);
+        git(
+            &missing,
+            &["update-ref", "-d", "refs/remotes/origin/develop"],
+        );
+        let store = Store::local(URL_A, &missing, false).expect("local");
+        for base in ["develop", "main"] {
+            assert_eq!(
+                store.check_pull(HEAD, "feat/test-1-work", base, LiveCheck::PASSING),
+                Verdict::WorkBranchUnresolved
+            );
+        }
+        assert!(
+            store
+                .rules()
+                .error()
+                .is_some_and(|e| e.contains("missing from the cached branches of origin"))
+        );
+
+        // 4. A missing cached origin/HEAD names the fix.
+        let headless = dir.path().join("headless");
+        make_repo(
+            &headless,
+            RepoKind::Unresolved,
+            Recording::BuildExistingTicket,
+        );
+        let store = Store::local(URL_A, &headless, false).expect("local");
+        assert!(
+            store
+                .rules()
+                .error()
+                .is_some_and(|e| e.contains("git remote set-head origin -a"))
+        );
+    }
+
+    #[test]
+    fn work_branch_record_lands_only_on_the_work_branch() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = dir.path().join("record");
+        make_repo(&root, RepoKind::Registered, Recording::NonBuildUnrecorded);
+        git(&root, &["checkout", "-q", "-B", "main"]);
+        set_receipt(&root, ReceiptState::ExactHead);
+        let store = Store::local(URL_A, &root, false).expect("local");
+        assert_eq!(
+            store.check_pull(HEAD, "deps/decoder-3.2", "develop", LiveCheck::PASSING),
+            Verdict::Unrecorded
+        );
+        let before = fs::read(root.join(".git/refs/heads/main")).expect("main ref");
+
+        // The main checkout sits on the default branch: refuse, naming both branches.
+        let refused = record_pull(&root, URL_A)
+            .expect_err("default branch")
+            .to_string();
+        assert!(
+            refused.contains("\"main\"") && refused.contains("\"develop\""),
+            "{refused}"
+        );
+        assert_eq!(
+            fs::read(root.join(".git/refs/heads/main")).expect("main ref"),
+            before
+        );
+        assert!(!root.join(RECORDED_FILE).exists());
+
+        // Detached HEAD is refused too.
+        git(&root, &["checkout", "-q", "--detach"]);
+        let detached = record_pull(&root, URL_A).expect_err("detached").to_string();
+        assert!(detached.contains("detached HEAD"), "{detached}");
+
+        // On the work branch it commits and the pull becomes approvable.
+        git(&root, &["checkout", "-q", "-B", "develop"]);
+        record_pull(&root, URL_A).expect("record on develop");
+        assert_eq!(
+            store.check_pull(HEAD, "deps/decoder-3.2", "develop", LiveCheck::PASSING),
+            Verdict::OwnerApproved
+        );
+        assert_eq!(
+            fs::read(root.join(".git/refs/heads/main")).expect("main ref"),
+            before
+        );
+
+        // A project whose work branch is its default branch has nothing to record.
+        let open = dir.path().join("open");
+        make_repo(&open, RepoKind::Unlinked, Recording::NonBuildUnrecorded);
+        let refused = record_pull(&open, URL_A).expect_err("open").to_string();
+        assert!(
+            refused.contains("other than the default branch"),
+            "{refused}"
         );
     }
 

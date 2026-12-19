@@ -120,6 +120,10 @@ read, or whose view disagrees with its command line.
     the cached default branch's `docket.toml` sets no `work_branch`; when both are set they must
     match. A disagreement, an unreadable registration or a registered branch missing from cached
     `origin` is refused, never resolved to the default branch. Linked projects ignore it.
+    (docket-nu9) Wherever the resolved work branch is not the default branch, approval and the
+    merge guard admit only recorded pull requests into it, as for linked projects; checks and
+    base freshness stay linked-only. An unresolved work branch refuses approval
+    (`work_branch_unresolved`).
 
 ### Local setup (docket-ftn)
 
@@ -848,7 +852,7 @@ Screen states and their words:
     | Live build reporting `blocked` | `build_blocked`: terminal | `build_blocked` |
     | Live build reporting `done` or `idle` | `turn_ended`: terminal | `turn_ended` |
     | Otherwise unclaimed ready approval outside `capacity.next` with known liveness | `waiting_for_slot`: why (`limit_unset` or `limit_reached`) | `waiting_for_slot` with the same `why` in JSON |
-    | Otherwise unclaimed ready approval with a wayfinder label | not a slot wait; no build | `map` |
+    | Otherwise unclaimed ready approval with a wayfinder label | `map`: `map` ID of the nearest `wayfinder:map` ancestor, or no ID | `map`; not a slot wait; no build |
     | All unfinished blockers have Go and are outside Backlog | `blocked_by`: ticket and reason | omitted from ready |
     | Otherwise | `stalled`: root cause ID and why | `unclaimed` if ready |
 
