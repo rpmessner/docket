@@ -26,6 +26,8 @@ pub mod launcher;
 mod protected_reads;
 #[cfg(all(feature = "window", test, target_os = "linux"))]
 pub mod protected_reads;
+#[cfg(feature = "window")]
+pub mod window_relaunch;
 #[cfg(any(
     all(feature = "client", not(feature = "window"), unix),
     all(feature = "window", target_os = "macos")
