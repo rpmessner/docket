@@ -62,13 +62,15 @@ fn action(record: &Record, repo: &str) -> Option<String> {
             format!("{question}: notice not delivered: {reason}")
         }
         Detail::NoticeSent { subject } => format!("notice delivered: {subject}"),
-        Detail::Unknown => return None,
         Detail::Search { results } => format!("searched tickets: {results} results"),
         Detail::Click { hit: None } => "click empty space".into(),
         Detail::Gesture(t) if t.refused.is_some() => {
             return navigation(t, record.epic.as_deref(), repo);
         }
-        Detail::Gesture(_) | Detail::Click { hit: Some(_) } | Detail::Resize { .. } => return None,
+        Detail::Gesture(_)
+        | Detail::Click { hit: Some(_) }
+        | Detail::Resize { .. }
+        | Detail::Unknown => return None,
         Detail::DragEnd { delta, pan } => match delta {
             Some([x, y]) => format!("drag ({x}, {y}) px; pan {pan:?}"),
             None => format!("pan {pan:?}"),
