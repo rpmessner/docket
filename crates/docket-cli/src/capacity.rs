@@ -68,6 +68,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
                     next.push(ticket.id.as_str());
                     continue;
                 }
+                Pickup::Map => continue,
             };
             *count = count.saturating_add(1);
         }

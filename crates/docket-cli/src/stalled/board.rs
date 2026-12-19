@@ -233,7 +233,8 @@ fn observe_with<'a>(
             | Pickup::InReview
             | Pickup::WaitingOnYou
             | Pickup::WaitingForUndo
-            | Pickup::WaitingForSlot => {}
+            | Pickup::WaitingForSlot
+            | Pickup::Map => {}
         }
     }
     if repo.ready_with_live(None, None, live).iter().any(|ticket| {
