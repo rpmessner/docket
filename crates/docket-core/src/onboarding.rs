@@ -209,7 +209,7 @@ pub fn submit(root: &Path, withdraw: bool) -> io::Result<PathBuf> {
 /// List a local checkout without reading or deciding any pending request.
 /// Returns false if the checkout was already listed.
 /// # Errors
-/// Refuses invalid paths, malformed config and competing writes.
+/// Refuses invalid paths, malformed config and a config lock still busy after the wait.
 pub fn add_local(config: &Path, root: &Path) -> io::Result<bool> {
     crate::capacity::edit_config(config, |doc| {
         let current: Config = toml::from_str(&doc.to_string()).map_err(Error::other)?;

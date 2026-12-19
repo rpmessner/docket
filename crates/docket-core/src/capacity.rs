@@ -5,6 +5,8 @@ use std::{
     fs,
     io::{self, Write},
     path::Path,
+    thread,
+    time::{Duration, Instant},
 };
 use toml_edit::{DocumentMut, Item, Table, TableLike};
 
@@ -142,7 +144,7 @@ impl Limits {
 
     /// Edit one limit without rewriting unrelated preferences or comments.
     /// # Errors
-    /// Refuses malformed config, competing writers and failed publication.
+    /// Waits up to 2s for other writers; refuses malformed config, a busy lock and failed publication.
     pub fn set_global(path: &Path, limit: Option<u32>) -> io::Result<Self> {
         edit_config(path, |doc| Self::write_global(doc, limit)).map(|(limits, _)| limits)
     }
@@ -172,6 +174,30 @@ impl Limits {
     }
 }
 
+/// Longest wait for the config lock. It outlasts a fork-to-exec window (a concurrent
+/// fork can hold a copy of the lock descriptor, since flock is per open file
+/// description) by orders of magnitude, and stays short for window handlers.
+const CONFIG_LOCK_WAIT: Duration = Duration::from_secs(2);
+const CONFIG_LOCK_RETRY: Duration = Duration::from_millis(5);
+
+/// Take an exclusive lock, retrying `try_lock` until `bound`. A lock still held
+/// after `bound` is a competing writer and fails with `WouldBlock`.
+pub(crate) fn lock_within(file: &fs::File, bound: Duration) -> io::Result<()> {
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(fs::TryLockError::WouldBlock) if start.elapsed() < bound => {
+                thread::sleep(CONFIG_LOCK_RETRY);
+            }
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(io::Error::other(fs::TryLockError::WouldBlock));
+            }
+            Err(fs::TryLockError::Error(error)) => return Err(error),
+        }
+    }
+}
+
 // A false result leaves even the original TOML formatting and mtime untouched.
 pub(crate) fn edit_config(
     path: &Path,
@@ -186,7 +212,7 @@ pub(crate) fn edit_config(
         .truncate(false)
         .write(true)
         .open(dir.join("config.lock"))?;
-    lock.try_lock().map_err(io::Error::other)?;
+    lock_within(&lock, CONFIG_LOCK_WAIT)?;
     if path.is_symlink() {
         return Err(io::Error::other("cannot replace symlinked config"));
     }
