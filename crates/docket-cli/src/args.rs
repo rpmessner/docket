@@ -268,7 +268,7 @@ impl Args<'_> {
                 self.words.is_empty() && !self.options.contains_key("--clear")
             }
             "pull verify-design" | "pull show" | "pull unpair" | "ui shot" | "show" | "update"
-            | "reopen" | "go" | "close" => self.words.len() == 1,
+            | "reopen" | "go" | "close" | "score" => self.words.len() == 1,
             "stage" => {
                 matches!(self.words.as_slice(), [_] if self.options.contains_key("--clear"))
                     || matches!(self.words.as_slice(), [_,_] if self.options.is_empty())

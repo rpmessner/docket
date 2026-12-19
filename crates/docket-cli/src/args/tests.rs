@@ -50,6 +50,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "go ID --clear --owner"),
         (Write, "go --migrate --owner"),
         (Write, "stage ID review"),
+        (Write, "score ID --size large --reason big"),
         (Write, "dep add ID OTHER"),
         (Write, "dep rm ID OTHER"),
         (Write, "step create task --then verify"),

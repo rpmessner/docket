@@ -184,7 +184,20 @@ fn run() -> Result<ExitCode, CliError> {
     .map_err(CliError::Stdout)?;
     Ok(ExitCode::SUCCESS)
 }
+/// After a command that can give Go or change ticket text, score what is due
+/// for an opted-in project. Go has already succeeded; scoring never fails it.
 fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
+    let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
+        && !args.options.contains_key("--migrate")
+        && !args.options.contains_key("--clear");
+    let code = command(args, input)?;
+    if scores && let Ok(root) = Repository::discover(&env::current_dir()?) {
+        docket_core::jev::after_write(&root);
+    }
+    Ok(code)
+}
+
+fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     let checkout = || write::checkout(&args, input);
     let json = args.json;
     match args.cmd.job {
