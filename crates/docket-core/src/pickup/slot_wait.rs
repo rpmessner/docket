@@ -1,10 +1,10 @@
 //! Slot waits (docs/specs/build-slots.md, decision 26): a hold whose reason speaks of a build
-//! slot, the build limit or capacity is refused, because docket shows slot waits itself.
+//! slot, the build limit or a capacity state is refused, because docket shows slot waits itself.
 
 /// The refusal for a hold reason that is a slot wait.
 pub(crate) const REFUSAL: &str = "This hold is a slot wait. Docket shows slot waits itself: leave the ticket as waiting for a slot.";
 
-/// Whether a hold reason speaks of a build slot, the build limit or capacity.
+/// Whether a hold reason speaks of a build slot, the build limit or a capacity state.
 #[must_use]
 pub(crate) fn is_slot_wait(reason: &str) -> bool {
     let lowered = reason.to_lowercase();
@@ -19,30 +19,25 @@ pub(crate) fn is_slot_wait(reason: &str) -> bool {
     {
         return true;
     }
-    if words
+    words
         .windows(5)
         .any(|run| matches!(run, [n, "of", m, "in", "use"] if is_number(n) && is_number(m)))
-    {
-        return true;
-    }
-    // `docket capacity` names the command, which is evidence of something else.
-    let mut previous = "";
-    for word in &words {
-        if *word == "capacity" && previous != "docket" {
-            return true;
-        }
-        previous = word;
-    }
-    false
 }
 
-/// Phrases matched at the start of a word, so "build slots" and "slot waits" count.
+/// Phrases matched at the start of a word, so "build slots" and "slot waits" count. Capacity
+/// counts only as a state ("at capacity"), never as a bare noun ("capacity planning").
 const PHRASES: &[&str] = &[
     "build slot",
     "slot wait",
     "build limit",
     "waiting for a slot",
     "slots in use",
+    "at capacity",
+    "no capacity",
+    "over capacity",
+    "capacity reached",
+    "waiting for capacity",
+    "full capacity",
 ];
 
 fn is_number(word: &str) -> bool {
@@ -68,15 +63,17 @@ mod tests {
             "all slots in use",
             "at capacity",
             "over capacity, retry later",
-            "capacity full",
+            "no capacity for this project",
+            "capacity reached",
             "waiting for capacity",
+            "full capacity",
         ] {
             assert!(is_slot_wait(reason), "{reason}");
         }
     }
 
     #[test]
-    fn real_dependencies_and_near_misses_still_hold() {
+    fn bare_capacity_and_real_dependencies_still_hold() {
         for reason in [
             "",
             "Await merge",
@@ -89,6 +86,8 @@ mod tests {
             "Blocked by docket-nwi.9",
             "Waiting for review of docket-abc; see docket capacity",
             "docket capacity shows the grant lapsed; waiting on the owner",
+            "waiting on the capacity planning ticket docket-x",
+            "Capacity planning review",
             "Waiting on the 2 of 3 checks in CI",
             "Wait for the schema to land",
         ] {

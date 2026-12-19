@@ -96,6 +96,38 @@ mod tests {
     }
 
     #[test]
+    fn slot_wait_reasons_are_refused_for_an_ask_target_and_leave_no_hold() {
+        let dir = repo();
+        let root = dir.path();
+        let repo = approved(root);
+        let step = docket_core::steps::Steps::open(root)
+            .expect("steps")
+            .create(None, "Check the page", "Publish it", None, "t1")
+            .expect("step");
+        let error = repo
+            .hold(
+                "test-1",
+                "waiting for a build slot (8 of 8 in use)",
+                &step.id,
+                "t1",
+                &[],
+            )
+            .expect_err("slot wait on an ask");
+        assert!(error.to_string().ends_with(REFUSAL), "{error}");
+        assert!(!hold_file(root, "test-1").exists());
+        // The same step is a valid target for an unrelated reason, so the refusal is the reason's.
+        repo.hold(
+            "test-1",
+            "Await the page check",
+            &step.id,
+            "t1",
+            &[root.to_path_buf()],
+        )
+        .expect("unrelated reason on the same step");
+        assert!(hold_file(root, "test-1").exists());
+    }
+
+    #[test]
     fn real_dependencies_with_unrelated_reasons_still_hold() {
         let dir = repo();
         let root = dir.path();
