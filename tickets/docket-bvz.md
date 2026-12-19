@@ -2,7 +2,7 @@
 id: docket-bvz
 title: "Review composer: Esc cancels, Ctrl-Enter saves"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: null
 blocked_by: []
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-19
 closed: null
 close_reason: null
+stage: "build"
 ---
 
 ## For you
