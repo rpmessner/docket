@@ -664,6 +664,19 @@ Unknown liveness never counts as a slot wait.
 `running count unknown` when Herdr is unavailable, `limit reached` at zero slots,
 or `available` with positive `remaining`. Never launch on a null `remaining`.
 
+With a total set, every job needs a grant and counts while it runs. New starts and
+design rounds join the line by themselves; a design round waiting for its slot reads
+`waiting_for_slot`, then `granted`, not `needs_design` (a pending owner pick stays
+`needs_design`). A fix round, resume, model step-up or the build after a pick joins
+when its coordinator runs `docket slot ask <id> <kind>`, and goes before new starts;
+docket refuses it when no build exists (no logged start, build terminal or report).
+A coordinator's `--self` build takes its grant with `docket slot self <id>` and holds
+it until `docket slot release <id>`, review or close. `free` is the total minus running
+builds and every live grant; the text names each project's grant not yet started.
+A turn seen working with no grant still counts, even over the total, and is listed in
+`ungranted` with the warning "Started without a slot grant". `stalled` shows a job in
+the line as `waiting_for_slot` with `why: "in_line"` and its `place`.
+
 Click **Focus** beside the coordinator's name to visit that repo's coordinator. When the
 global coordinator covers the repo, notices go to the global terminal and say the repo
 has no coordinator. You can still start a repo session. An unlabelled agent isn't automatically chosen. To use an existing

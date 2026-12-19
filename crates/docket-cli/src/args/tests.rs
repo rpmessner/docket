@@ -39,6 +39,9 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "build-limit 2 --owner"),
         (Write, "capacity set 2 --owner"),
         (Write, "capacity order /a /b --owner"),
+        (Write, "slot ask ID fix_round"),
+        (Write, "slot self ID"),
+        (Write, "slot release ID"),
         (Write, "work-branch staging --owner"),
         (Write, "work-branch --clear --owner"),
         (Write, "park-unmarked"),
@@ -119,7 +122,7 @@ fn catalog_routes_keep_their_jobs() {
         assert!(matches!(parse(&input), Ok(Request::Help(Some(c))) if std::ptr::eq(cmd, c)));
         if !matches!(
             cmd.path,
-            "pull" | "repo" | "dep" | "doc" | "step" | "question" | "message" | "review"
+            "pull" | "repo" | "dep" | "doc" | "step" | "question" | "message" | "review" | "slot"
         ) {
             assert!(covered.contains(cmd.path), "{}", cmd.path);
         }

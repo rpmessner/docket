@@ -6,7 +6,10 @@ use docket_core::{
     coordinator::Config,
     herdr,
     pickup::Pickup,
-    slots::reading::{Live, Queued},
+    slots::{
+        JobKind,
+        reading::{Action, Live, Queued, Reading, UNGRANTED},
+    },
 };
 use serde::Serialize;
 use std::{
@@ -41,6 +44,12 @@ struct Report<'a> {
     granted: Vec<&'a Live>,
     /// This project's waiting jobs, with their place in the machine's line and who is ahead.
     waiting: Vec<&'a Queued>,
+    /// Slots no build runs in and no grant holds: total minus running minus
+    /// every project's live grants. Unknown until slots are ranked.
+    free: Option<usize>,
+    /// Every project's running jobs that started without a grant. They count.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ungranted: Vec<Ungranted<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     slots_paused: Option<String>,
     excluded: Option<Excluded>,
@@ -48,6 +57,13 @@ struct Report<'a> {
     /// and launch with. A ticket without one ranks medium on the default builder.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     scores: BTreeMap<String, Scored>,
+}
+
+#[derive(Serialize)]
+struct Ungranted<'a> {
+    ticket: &'a str,
+    project: &'a str,
+    warning: &'static str,
 }
 
 #[derive(Serialize)]
@@ -102,7 +118,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     let (snapshot, facts, slots, settings) = if limits.global.is_some() {
         let machine = crate::slots::Machine::load(repo, &config)?;
         let settings = BuildSettings::new(&limits, &config, machine.caps(repo));
-        let (snapshot, facts, slots) = machine.read(repo, &config, &settings)?;
+        let (snapshot, facts, slots) = machine.read(repo, &config, &settings, None)?;
         (snapshot, facts, slots, settings)
     } else {
         let caps = repo
@@ -123,8 +139,12 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     } else {
         "running count unknown"
     };
-    let builds = snapshot.as_ref().map(|s| s.builds.as_slice());
-    let capacity = limits.capacity(repo.prefix(), repo.repo_limit, builds);
+    let reading = match &slots {
+        Slots::Ranked(reading) => Some(reading),
+        Slots::Unranked | Slots::Paused(_) | Slots::Refused(_) => None,
+    };
+    let builds = snapshot.as_ref().map(|s| counted(&s.builds, reading));
+    let capacity = limits.capacity(repo.prefix(), repo.repo_limit, builds.as_deref());
     let status = match capacity.remaining {
         _ if parked => "parked",
         Some(0) => "limit reached",
@@ -132,24 +152,22 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         _ => status,
     };
     let prefix = repo.prefix();
-    let (granted, waiting) = match &slots {
-        Slots::Ranked(reading) => (
-            reading
-                .granted
-                .iter()
-                .filter(|grant| Some(grant.project.as_str()) == prefix)
-                .collect(),
-            reading
-                .waiting
-                .iter()
-                .filter(|queued| Some(queued.project.as_str()) == prefix)
-                .collect(),
-        ),
-        Slots::Unranked | Slots::Paused(_) => (Vec::new(), Vec::new()),
-    };
+    let all_granted: &[Live] = reading.map_or(&[], |r| r.granted.as_slice());
+    let granted: Vec<&Live> = all_granted
+        .iter()
+        .filter(|grant| Some(grant.project.as_str()) == prefix)
+        .collect();
+    let waiting: Vec<&Queued> = reading
+        .iter()
+        .flat_map(|r| &r.waiting)
+        .filter(|queued| Some(queued.project.as_str()) == prefix)
+        .collect();
+    let free = free(reading, settings.total, capacity.running);
+    let ungranted = ungranted(reading);
     let granted_ids: BTreeSet<&str> = granted.iter().map(|g| g.ticket.as_str()).collect();
+    let waiting_ids: BTreeSet<&str> = waiting.iter().map(|w| w.ticket.as_str()).collect();
     let (next, excluded) = if snapshot.is_some() && !parked {
-        let (next, counts) = queue(repo, &facts, &granted_ids);
+        let (next, counts) = queue(repo, &facts, &granted_ids, &waiting_ids);
         (next, Some(counts))
     } else {
         (Vec::new(), None)
@@ -165,6 +183,8 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             next,
             granted,
             waiting,
+            free,
+            ungranted,
             slots_paused,
             excluded,
             scores: scores(repo),
@@ -176,10 +196,190 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             &settings,
             parked,
             &next,
-            slots_paused.as_deref(),
+            &Notes {
+                paused: slots_paused.as_deref(),
+                unstarted: all_granted,
+                ungranted: &ungranted,
+            },
         )
     }
     .map_err(CliError::Stdout)
+}
+
+/// Working build terminals' labels plus `--self` builds, which hold their
+/// slots with no working terminal: everything counted as running.
+fn counted(builds: &[String], reading: Option<&Reading>) -> Vec<String> {
+    let mut builds = builds.to_vec();
+    builds.extend(
+        reading
+            .iter()
+            .flat_map(|r| &r.self_builds)
+            .map(|held| held.ticket.clone()),
+    );
+    builds
+}
+
+/// Total minus running builds and every project's live grants, once ranked.
+fn free(reading: Option<&Reading>, total: Option<u32>, running: Option<usize>) -> Option<usize> {
+    let ((reading, total), running) = reading.zip(total).zip(running)?;
+    Some(
+        usize::try_from(total)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(running)
+            .saturating_sub(reading.granted.len()),
+    )
+}
+
+/// Every project's running jobs that started without a grant.
+fn ungranted(reading: Option<&Reading>) -> Vec<Ungranted<'_>> {
+    reading
+        .iter()
+        .flat_map(|r| &r.ungranted)
+        .map(|run| Ungranted {
+            ticket: &run.ticket,
+            project: &run.project,
+            warning: UNGRANTED,
+        })
+        .collect()
+}
+
+/// Lines the text adds after the counts.
+struct Notes<'a> {
+    paused: Option<&'a str>,
+    /// Every project's live grants, not started.
+    unstarted: &'a [Live],
+    ungranted: &'a [Ungranted<'a>],
+}
+
+/// `slot ask`, `slot self` and `slot release`: a coordinator's action, applied
+/// in one ranked read under the machine lock.
+pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
+    let repo = Repository::load(&Repository::discover(&env::current_dir()?)?)?;
+    let ticket = *args
+        .words
+        .first()
+        .ok_or_else(|| usage("give a ticket ID"))?;
+    if repo.get(ticket).is_none() {
+        return Err(usage(&format!("{ticket} is not a ticket in this checkout")).into());
+    }
+    let action = match args.cmd.path {
+        "slot ask" => {
+            let job = args
+                .words
+                .get(1)
+                .and_then(|word| JobKind::finishing_named(word))
+                .ok_or_else(|| usage("ask for fix_round, resume, step_up or after_pick"))?;
+            Action::Ask { ticket, job }
+        }
+        "slot self" => Action::TakeSelf { ticket },
+        _ => Action::Release { ticket },
+    };
+    let limits = Limits::read(&docket_platform::window_config()?)?;
+    if limits.global.is_none() {
+        return Err(
+            usage("No total is set, so docket grants no slots. Start work as before.").into(),
+        );
+    }
+    let config = Config::read()?;
+    let machine = crate::slots::Machine::load(&repo, &config)?;
+    let settings = BuildSettings::new(&limits, &config, machine.caps(&repo));
+    let (_snapshot, _facts, slots) = machine.read(&repo, &config, &settings, Some(action))?;
+    let reading = match slots {
+        Slots::Ranked(reading) => reading,
+        Slots::Refused(refusal) => return Err(usage(&refusal.message(ticket)).into()),
+        Slots::Paused(reason) => {
+            return Err(
+                io::Error::other(format!("Slots paused: history not saved ({reason})")).into(),
+            );
+        }
+        Slots::Unranked => {
+            return Err(io::Error::other(UNRANKED).into());
+        }
+    };
+    let job = reading
+        .lines
+        .iter()
+        .rev()
+        .find(|line| line.ticket == ticket)
+        .map_or(JobKind::New, |line| line.job);
+    let granted = reading.granted.iter().find(|grant| grant.ticket == ticket);
+    let waiting = reading
+        .waiting
+        .iter()
+        .find(|queued| queued.ticket == ticket);
+    if args.json {
+        #[derive(Serialize)]
+        struct Done<'a> {
+            ticket: &'a str,
+            job: JobKind,
+            state: &'static str,
+            granted: Option<&'a Live>,
+            waiting: Option<&'a Queued>,
+        }
+        let state = match action {
+            Action::Ask { .. } if granted.is_some() => "granted",
+            Action::Ask { .. } => "waiting",
+            Action::TakeSelf { .. } => "running",
+            Action::Release { .. } => "freed",
+        };
+        output::json(&Done {
+            ticket,
+            job,
+            state,
+            granted,
+            waiting,
+        })
+    } else {
+        writeln!(
+            io::stdout().lock(),
+            "{}",
+            said(action, job, granted, waiting)
+        )
+    }
+    .map_err(CliError::Stdout)
+}
+
+const UNRANKED: &str = "Herdr unavailable: slots can't be ranked now. Try again.";
+
+/// What a slot action did, as one line.
+fn said(
+    action: Action<'_>,
+    job: JobKind,
+    granted: Option<&Live>,
+    waiting: Option<&Queued>,
+) -> String {
+    match action {
+        Action::Ask { ticket, .. } => match (granted, waiting) {
+            (Some(grant), _) => format!(
+                "Slot granted: {ticket}, {}. Start it by {}.",
+                job_words(job),
+                grant.expires
+            ),
+            (None, Some(queued)) => format!(
+                "{ticket}, {}: waiting for a slot, place {} in line.",
+                job_words(job),
+                queued.place
+            ),
+            (None, None) => format!("{ticket}, {}: waiting for a slot.", job_words(job)),
+        },
+        Action::TakeSelf { ticket } => format!(
+            "{ticket}: --self build running. It holds its slot until slot release, review or close."
+        ),
+        Action::Release { ticket } => format!("{ticket}: slot freed."),
+    }
+}
+
+/// A job kind as a coordinator reads it.
+const fn job_words(job: JobKind) -> &'static str {
+    match job {
+        JobKind::New => "new start",
+        JobKind::DesignRound => "design round",
+        JobKind::FixRound => "fix round",
+        JobKind::Resume => "resume",
+        JobKind::StepUp => "model step-up",
+        JobKind::AfterPick => "build after the pick",
+        JobKind::SelfBuild => "--self build",
+    }
 }
 
 /// This project's grants to start now and what keeps the rest of its Go queue.
@@ -187,6 +387,7 @@ fn queue<'a>(
     repo: &'a Repository,
     facts: &output::Facts,
     granted: &BTreeSet<&str>,
+    waiting: &BTreeSet<&str>,
 ) -> (Vec<&'a str>, Excluded) {
     let mut next = Vec::new();
     let mut counts = Excluded::default();
@@ -197,6 +398,16 @@ fn queue<'a>(
                 counts.stopped.entry(stopped.key()).or_default()
             }
             Pickup::Held | Pickup::WaitingForUndo => &mut counts.held,
+            // A design round with no terminal starts like a new start.
+            Pickup::NeedsDesign
+                if granted.contains(ticket.id.as_str()) && !facts.terminal(ticket) =>
+            {
+                next.push(ticket.id.as_str());
+                continue;
+            }
+            Pickup::NeedsDesign if waiting.contains(ticket.id.as_str()) => {
+                &mut counts.waiting_for_slot
+            }
             Pickup::NeedsDesign => &mut counts.needs_design,
             Pickup::InReview => &mut counts.in_review,
             Pickup::WaitingOnYou => &mut counts.waiting_on_you,
@@ -206,7 +417,9 @@ fn queue<'a>(
                 next.push(ticket.id.as_str());
                 continue;
             }
-            Pickup::Unclaimed | Pickup::WaitingForSlot => &mut counts.waiting_for_slot,
+            Pickup::Unclaimed | Pickup::WaitingForSlot | Pickup::Granted => {
+                &mut counts.waiting_for_slot
+            }
             Pickup::Map => continue,
         };
         *count = count.saturating_add(1);
@@ -220,7 +433,7 @@ fn text(
     slots: &BuildSettings,
     parked: bool,
     next: &[&str],
-    paused: Option<&str>,
+    notes: &Notes<'_>,
 ) -> io::Result<()> {
     let count = |value: Option<usize>| value.map_or_else(|| "unknown".into(), |n| n.to_string());
     let limit =
@@ -268,7 +481,23 @@ fn text(
             "Herdr unavailable. Remaining slots unknown; wait before dispatch."
         )?;
     }
-    if let Some(paused) = paused {
+    if !notes.unstarted.is_empty() {
+        let grants: Vec<String> = notes
+            .unstarted
+            .iter()
+            .map(|grant| format!("{} ({})", grant.ticket, grant.project))
+            .collect();
+        writeln!(out, "Granted, not started: {}.", grants.join(", "))?;
+    }
+    if !notes.ungranted.is_empty() {
+        let runs: Vec<String> = notes
+            .ungranted
+            .iter()
+            .map(|run| format!("{} ({})", run.ticket, run.project))
+            .collect();
+        writeln!(out, "{UNGRANTED}: {}.", runs.join(", "))?;
+    }
+    if let Some(paused) = notes.paused {
         writeln!(out, "{paused}.")?;
     }
     if parked {
@@ -379,8 +608,62 @@ pub(super) fn order(args: &Args<'_>) -> Result<(), CliError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{text, total_line};
-    use docket_core::capacity::{BuildSettings, Capacity};
+    use super::{Notes, Ungranted, text, total_line};
+    use docket_core::{
+        capacity::{BuildSettings, Capacity},
+        slots::{JobKind, Slot, reading::Live},
+    };
+
+    #[test]
+    fn the_text_names_every_unstarted_grant_and_warns_of_ungranted_starts() {
+        let capacity = Capacity {
+            limit: Some(2),
+            running: Some(2),
+            ids: Some(vec!["other-1".into(), "other-2".into()]),
+            repo_limit: None,
+            repo_running: Some(0),
+            remaining: Some(0),
+        };
+        let settings = BuildSettings {
+            total: Some(2),
+            ..BuildSettings::default()
+        };
+        let at: jiff::Timestamp = "2026-12-19T10:00:00Z".parse().unwrap();
+        let grant = Live {
+            ticket: "pear-1".into(),
+            project: "pear".into(),
+            job: JobKind::New,
+            slot: Slot::Guaranteed,
+            at,
+            expires: at,
+        };
+        let runs = [Ungranted {
+            ticket: "other-1",
+            project: "other",
+            warning: super::UNGRANTED,
+        }];
+        let mut out = Vec::new();
+        text(
+            &mut out,
+            &capacity,
+            &settings,
+            false,
+            &[],
+            &Notes {
+                paused: None,
+                unstarted: std::slice::from_ref(&grant),
+                ungranted: &runs,
+            },
+        )
+        .unwrap();
+        let shown = String::from_utf8(out).unwrap();
+        assert!(
+            shown.contains(
+                "Remaining: 0\nGranted, not started: pear-1 (pear).\nStarted without a slot grant: other-1 (other).\nNext: \n"
+            ),
+            "{shown}"
+        );
+    }
 
     #[test]
     fn a_history_that_was_not_saved_pauses_slots_in_the_text() {
@@ -403,7 +686,11 @@ mod tests {
             &settings,
             false,
             &[],
-            Some("Slots paused: history not saved (Permission denied)"),
+            &Notes {
+                paused: Some("Slots paused: history not saved (Permission denied)"),
+                unstarted: &[],
+                ungranted: &[],
+            },
         )
         .unwrap();
         let shown = String::from_utf8(out).unwrap();

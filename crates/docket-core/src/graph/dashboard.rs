@@ -234,7 +234,9 @@ fn wait_detail(
 ) -> Option<(String, Option<String>)> {
     let label = match slot {
         Some(crate::capacity::SlotWait::LimitUnset) => "Builds: set limit",
-        Some(crate::capacity::SlotWait::LimitReached) => "Waiting for a slot",
+        Some(crate::capacity::SlotWait::LimitReached | crate::capacity::SlotWait::InLine) => {
+            "Waiting for a slot"
+        }
         None if owner => return Some((format!("{id} · Waiting on you"), None)),
         None => return None,
     };

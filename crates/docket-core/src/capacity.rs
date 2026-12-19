@@ -67,6 +67,8 @@ fn free((limit, count): (u32, usize)) -> usize {
 pub enum SlotWait {
     LimitUnset,
     LimitReached,
+    /// Waiting in the machine's line in the wait history (docs/specs/build-slots.md).
+    InLine,
 }
 
 impl Capacity {
