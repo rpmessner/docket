@@ -121,7 +121,15 @@ impl Shell {
             cx.notify();
             return;
         }
-        match docket_platform::window_relaunch::relaunch_installed_window(std::process::id()) {
+        let result = docket_platform::launcher::relaunch_binary()
+            .map_err(|e| format!("Cannot find the installed docket: {e}"))
+            .and_then(|binary| {
+                docket_platform::window_relaunch::relaunch_installed_window(
+                    std::process::id(),
+                    &binary,
+                )
+            });
+        match result {
             Ok(()) => cx.quit(),
             Err(message) => {
                 self.revision.error = Some(message);
