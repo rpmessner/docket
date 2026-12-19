@@ -227,16 +227,10 @@ fn footer_trigger_toggles_popover_mutually_excludes_limits_and_dismisses_on_esca
     s.release(inside.x.into(), inside.y.into());
     assert!(s.visible("checkins popover"));
 
-    // A press outside an open menu only closes it; the control behind is not used.
     s.hit("Set build limit");
     assert!(!s.visible("checkins popover"));
-    assert!(!s.visible("Global-+"));
-    s.hit("Set build limit");
     assert!(s.visible("Global-+"));
 
-    s.hit("Check-ins: 1 failed");
-    assert!(!s.visible("Global-+"));
-    assert!(!s.visible("checkins popover"));
     s.hit("Check-ins: 1 failed");
     assert!(s.visible("checkins popover"));
     assert!(!s.visible("Global-+"));

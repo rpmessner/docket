@@ -95,6 +95,11 @@ impl Panel {
         self.trigger_focus.is_some()
     }
 
+    /// The footer trigger only, so the Build limit menu can hand off to it.
+    pub(crate) fn on_trigger(&self, point: Point<Pixels>) -> bool {
+        self.trigger_bounds.is_some_and(|b| b.contains(&point))
+    }
+
     #[cfg(test)]
     pub(crate) fn trigger_focused(&self, window: &Window) -> bool {
         self.trigger_focus

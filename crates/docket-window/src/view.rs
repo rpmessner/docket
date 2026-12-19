@@ -491,6 +491,7 @@ impl Render for Shell {
         self.selection.frame(t.border);
         if let Some(name) = self.machines.selected.clone() {
             self.checkins.close();
+            self.prepare_limits(cx);
             window.set_window_title(&format!("docket · {name}"));
             return self
                 .machine_screen(&name, t, window, cx)
@@ -586,6 +587,7 @@ impl Shell {
         self.prepare_divider(window, cx);
         self.prepare_timeline(window, cx);
         self.prepare_checkins(cx);
+        self.prepare_limits(cx);
         self.refresh_pulls(cx);
         self.check_start(cx);
     }

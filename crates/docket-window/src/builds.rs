@@ -32,8 +32,10 @@ pub(crate) struct Edges {
 
 impl Edges {
     fn inside(&self, point: gpui::Point<Pixels>) -> bool {
-        self.panel.is_some_and(|b| b.contains(&point))
-            || self.trigger.is_some_and(|b| b.contains(&point))
+        self.panel.is_some_and(|b| b.contains(&point)) || self.on_trigger(point)
+    }
+    fn on_trigger(&self, point: gpui::Point<Pixels>) -> bool {
+        self.trigger.is_some_and(|b| b.contains(&point))
     }
 }
 
@@ -147,6 +149,10 @@ impl Shell {
         .absolute()
         .inset_0();
         let menu = menu.child(probe);
+        let menu = match &self.limit_focus {
+            Some(handle) => menu.track_focus(handle),
+            None => menu,
+        };
         Some(
             div()
                 .flex()
@@ -165,6 +171,12 @@ impl Shell {
                 )
                 .child(menu),
         )
+    }
+
+    pub(crate) fn prepare_limits(&mut self, cx: &mut Context<Self>) {
+        if self.limit_focus.is_none() {
+            self.limit_focus = Some(cx.focus_handle().tab_stop(true));
+        }
     }
 
     fn limits_open(&self) -> bool {
@@ -186,13 +198,18 @@ impl Shell {
     /// A press outside an open footer menu closes it and is not passed on to
     /// the controls behind it. Returns whether the press was consumed.
     pub(crate) fn footer_menu_press(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
+        // A press on the other menu's trigger is not outside: that trigger
+        // switches menus in this same click.
+        let local = self.machines.selected.is_none();
         if self.limits_open() {
-            if self.limit_edges.inside(e.position) {
+            if self.limit_edges.inside(e.position)
+                || (local && self.checkins.on_trigger(e.position))
+            {
                 return false;
             }
             self.dismiss_limits();
-        } else if self.machines.selected.is_none() && self.checkins.open() {
-            if self.checkins.inside(e.position) {
+        } else if local && self.checkins.open() {
+            if self.checkins.inside(e.position) || self.limit_edges.on_trigger(e.position) {
                 return false;
             }
             self.checkins.close();
@@ -213,6 +230,9 @@ impl Shell {
         if self.limits_open() && e.keystroke.key == "escape" && !self.divider.dragging() {
             cx.stop_propagation();
             window.prevent_default();
+            if let Some(handle) = &self.limit_focus {
+                handle.focus(window, cx);
+            }
             self.dismiss_limits();
             cx.notify();
         }
