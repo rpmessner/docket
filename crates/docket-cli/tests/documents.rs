@@ -97,6 +97,50 @@ mod tests {
         assert_eq!(build.report, "/work/builds/ex-42/report-r2.md");
         assert_eq!(fs::read_to_string(path).unwrap(), text);
     }
+    #[test]
+    fn show_loop_types_stage_log_lines_and_names_a_bad_one() {
+        #[derive(serde::Deserialize)]
+        struct Stage {
+            kind: String,
+            to: Option<String>,
+            graph: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Bad {
+            line: usize,
+            text: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Loop {
+            stage_log: Vec<Stage>,
+            unknown: Vec<Bad>,
+        }
+        let dir = fixture();
+        let path = dir.path().join("builds/ex-42/loop.md");
+        let show = || docket(dir.path(), &["doc", "show", "loop", "ex-42", "--json"]);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = include_str!("../../docket-core/src/doc/fixtures/round.txt");
+        let stage = r#"- Stage log: {"at":"2026-12-18T10:00:00Z","kind":"stage","from":"start","to":"select","graph":"allowed","reason":"go","evidence":"e1","foreman":"t1"}"#;
+        let event = r#"- Stage log: {"at":"2026-12-18T10:05:00Z","kind":"event","event":"approved","stage":"select"}"#;
+        let good = format!("{text}{stage}\n{event}\n");
+        put(&path, &good).unwrap();
+        let out = show();
+        assert!(out.status.success(), "{out:?}");
+        let build: Loop = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(build.stage_log[0].to.as_deref(), Some("select"));
+        assert_eq!(build.stage_log[0].graph.as_deref(), Some("allowed"));
+        assert_eq!(build.stage_log[1].kind, "event");
+        assert!(build.unknown.is_empty());
+        let line = text.lines().count() + 3;
+        put(&path, format!("{good}- Stage log: {{broken\n")).unwrap();
+        let bad = show();
+        assert!(bad.status.success(), "{bad:?}");
+        let build: Loop = serde_json::from_slice(&bad.stdout).unwrap();
+        assert_eq!(build.stage_log.len(), 2);
+        assert_eq!(build.unknown[0].line, line);
+        assert_eq!(build.unknown[0].text, "- Stage log: {broken");
+    }
+
     fn result(out: &Output, status: i32) -> Reply {
         assert_eq!(out.status.code(), Some(status), "{out:?}");
         serde_json::from_slice(&out.stdout).expect("JSON")
