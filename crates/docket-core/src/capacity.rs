@@ -42,7 +42,7 @@ pub struct Capacity {
 // A grouped build uses one slot, identified by its first valid ticket.
 // Any member can bring the group under a repo cap.
 fn primary_ids<'a>(labels: &'a [String], prefix: Option<&str>) -> Vec<&'a str> {
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     labels
         .iter()
         .filter(|label| {
@@ -85,7 +85,7 @@ impl Capacity {
         } else {
             SlotWait::LimitReached
         };
-        repo.ready_go_with_live(None, None, Some(&std::collections::BTreeSet::new()))
+        repo.ready_go_with_live(None, None, Some(&BTreeSet::new()))
             .into_iter()
             .filter(|ticket| unclaimed(ticket))
             .skip(self.remaining.unwrap_or_default())
@@ -467,6 +467,7 @@ mod lock_within_tests {
 mod slot_settings_tests {
     use super::{Limits, SlotSettings};
     use crate::coordinator::Config;
+    use std::io::Write;
     use std::{collections::BTreeMap, path::PathBuf};
 
     fn roots(names: &[&str]) -> Vec<PathBuf> {
@@ -533,7 +534,6 @@ mod slot_settings_tests {
 
     fn write(dir: &std::path::Path, text: &str) -> PathBuf {
         let path = dir.join("config.toml");
-        use std::io::Write;
         std::fs::File::create(&path)
             .unwrap()
             .write_all(text.as_bytes())

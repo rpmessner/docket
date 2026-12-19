@@ -51,7 +51,7 @@ struct Excluded {
     waiting_for_slot: usize,
     building: usize,
     #[serde(flatten)]
-    stopped: std::collections::BTreeMap<&'static str, usize>,
+    stopped: BTreeMap<&'static str, usize>,
 }
 
 pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
