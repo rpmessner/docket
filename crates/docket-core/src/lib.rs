@@ -22,6 +22,7 @@ pub mod pull;
 pub mod question;
 pub mod remote;
 mod repository;
+pub mod slots;
 pub mod stalled;
 pub mod status;
 pub mod store_paths;
