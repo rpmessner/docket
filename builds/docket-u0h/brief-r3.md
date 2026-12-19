@@ -78,7 +78,7 @@ For an unregistered app, use separate ports and a database unique to this worktr
 Send material blockers to the coordinator with `hc send`. Work until every done criterion holds. Hand off early only near the context limit (above about 85%), at a clean, green point, with a precise list of what remains; a table without its executor is not a stopping point. A partial report must say partial.
 
 ## Design
-docket-u0h docket-q-58309254ebccc15c 94b7a2e3b5ae0dd86a4936cf060404fa0e1ea5e8bdf6ac6a4e531835fbccd504 Results tab
+docket-u0h docket-q-9ab70292733a4a86 db82cdfd06cb6ba8c3c246b1450a27d1b2453fa88182a6bdc359eb456e277d0b As built
 
 
 ## Done when

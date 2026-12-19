@@ -89,6 +89,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Questions, "question withdraw ID"),
         (Questions, "question reopen ID --owner"),
         (Questions, "question wait ID"),
+        (Questions, "review report ID --note notes/a.md"),
         (Window, "ui"),
         (Window, "ui install-launcher"),
         (Window, "ui state"),
@@ -118,7 +119,7 @@ fn catalog_routes_keep_their_jobs() {
         assert!(matches!(parse(&input), Ok(Request::Help(Some(c))) if std::ptr::eq(cmd, c)));
         if !matches!(
             cmd.path,
-            "pull" | "repo" | "dep" | "doc" | "step" | "question" | "message"
+            "pull" | "repo" | "dep" | "doc" | "step" | "question" | "message" | "review"
         ) {
             assert!(covered.contains(cmd.path), "{}", cmd.path);
         }

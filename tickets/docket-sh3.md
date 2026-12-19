@@ -2,7 +2,7 @@
 id: docket-sh3
 title: "Make my_mac and the desktop meet rule 1 so far approval can switch on"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: ["docket-vbl"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-19
+close_reason: "out of scope: owner parked signed far approval 2026-12-19 (via docket-chat): 'I don't think I really need to be able to actually say merge from them, I can always just go to the gh console and merge there from any machine, all I really need is a link to it.' Replaced by docket-ocg. Agent user and agent GitHub account kept."
 ---
 
 ## For you

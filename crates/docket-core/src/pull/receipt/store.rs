@@ -79,6 +79,15 @@ fn matches_url(url: &str, slug: &str) -> bool {
             || origin == format!("ssh://git@{host}/{}", repo.slug()))
 }
 
+/// Why an open pull request may merge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Allowed {
+    /// The owner approved this exact head at this time.
+    Owner(jiff::Timestamp),
+    /// docket-0my: records only, without the owner.
+    Records,
+}
+
 /// Inputs for sealing and publishing one strict remote v2 receipt.
 #[derive(Debug)]
 pub struct PairedPublish<'a> {
@@ -311,6 +320,67 @@ impl<'a> Store<'a> {
             BaseFreshness::ContainsLatest => Ok(()),
             BaseFreshness::Behind => Err(Verdict::BaseBehind),
             BaseFreshness::Unavailable => Err(Verdict::Unavailable),
+        }
+    }
+
+    /// The whole merge verdict for an open pull request: the owner's approval at this
+    /// head first, then the records-only rule (`allows_records`).
+    /// # Errors
+    /// The refusal from `approved_at_pull` or `allows_records`.
+    pub fn merge_verdict(
+        &self,
+        head: &str,
+        head_ref_name: &str,
+        base_ref_name: &str,
+        live: LiveCheck,
+        checks: &[super::CheckRollup],
+        files: impl FnOnce() -> crate::pull::records::FileList,
+    ) -> Result<Allowed, Verdict> {
+        match self.approved_at_pull(head, head_ref_name, base_ref_name, live) {
+            Ok(at) => Ok(Allowed::Owner(at)),
+            Err(refused) => self
+                .allows_records(refused, base_ref_name, checks, files)
+                .map(|()| Allowed::Records),
+        }
+    }
+
+    /// docket-0my: after the owner path refused with `refused`, may this open pull request
+    /// merge as records only? Only a missing, stale or unrecorded approval gives way, only
+    /// into the work branch of an unlinked project that turned `records_merge` on, and only
+    /// when the complete file list (read lazily) changes nothing outside `tickets/` and `builds/`. Then
+    /// the required checks decide. Otherwise the owner refusal stands unchanged.
+    /// # Errors
+    /// `refused`, `Unavailable` for an incomplete file list, or `ChecksMissing`,
+    /// `ChecksPending` or `ChecksFailed` for a records pull request.
+    pub fn allows_records(
+        &self,
+        refused: Verdict,
+        base_ref_name: &str,
+        checks: &[super::CheckRollup],
+        files: impl FnOnce() -> crate::pull::records::FileList,
+    ) -> Result<(), Verdict> {
+        use crate::pull::records::{FileList, only_records, required_checks};
+        let Some((branch, policy)) = self.rules().records_merge() else {
+            return Err(refused);
+        };
+        if !matches!(
+            refused,
+            Verdict::Missing | Verdict::Stale | Verdict::Unrecorded
+        ) || branch != base_ref_name
+        {
+            return Err(refused);
+        }
+        let FileList::Complete(files) = files() else {
+            return Err(Verdict::Unavailable);
+        };
+        if !only_records(&files) {
+            return Err(refused);
+        }
+        match super::evaluate_checks(&required_checks(checks, &policy.advisory_checks)) {
+            CheckStatus::Passed => Ok(()),
+            CheckStatus::Missing => Err(Verdict::ChecksMissing),
+            CheckStatus::Pending => Err(Verdict::ChecksPending),
+            CheckStatus::Failed => Err(Verdict::ChecksFailed),
         }
     }
 

@@ -110,10 +110,42 @@ impl Command {
         }
     }
 }
+/// Waiting in Questions. Reviews of research results wait in Results instead.
 pub(super) fn waiting(q: &Question) -> bool {
-    matches!(q.header.status, Status::Open | Status::SetAside)
+    matches!(q.header.status, Status::Open | Status::SetAside) && q.header.kind != Kind::Review
 }
 impl Shell {
+    /// Queue delivery of a published answer to its asker, as Questions does.
+    pub(super) fn queue_notice(&mut self, q: &Question, root: &std::path::Path, message: String) {
+        let id = q.header.id.clone();
+        self.inbox
+            .notices
+            .insert(id.clone(), Notice::new(q, root, message));
+        self.inbox.pending = Some(id);
+    }
+    /// Settle a delivery without Herdr, for screenshots of a delivered receipt.
+    #[cfg(test)]
+    pub(crate) fn settle_notice(&mut self, id: &str, result: Result<(), String>) {
+        if let Some(notice) = self.inbox.notices.get_mut(id) {
+            notice.result = Some(result);
+        }
+        self.inbox.pending = None;
+    }
+    /// The delivery result for a question's latest answer, once known.
+    pub(super) fn notice_result(&self, id: &str) -> Option<Result<(), String>> {
+        self.inbox.notices.get(id)?.result.clone()
+    }
+    /// Show a published question without waiting for the next disk refresh.
+    pub(super) fn replace_question(&mut self, root: &std::path::Path, question: Question) {
+        if let Some(card) = self
+            .model
+            .as_mut()
+            .and_then(|m| m.questions.get_mut(root))
+            .and_then(|qs| qs.iter_mut().find(|q| q.header.id == question.header.id))
+        {
+            *card = question;
+        }
+    }
     pub(super) fn waiting_count(&self, index: usize) -> usize {
         let questions = self.repo_questions(index);
         let waiting_now = questions.iter().filter(|q| waiting(q));

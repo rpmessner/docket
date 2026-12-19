@@ -6,9 +6,10 @@ use docket_core::{
     pull::{
         Approval,
         receipt::{
-            BaseFreshness, CheckRollup, CheckStatus, LiveCheck, Store, Verdict,
+            Allowed, BaseFreshness, CheckRollup, CheckStatus, LiveCheck, Store, Verdict,
             evaluate_base_comparison, evaluate_checks,
         },
+        records::{ChangedFile, FileList},
     },
 };
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,8 @@ struct Live {
     base_ref_name: String,
     #[serde(default)]
     status_check_rollup: Option<Vec<CheckRollup>>,
+    #[serde(default)]
+    changed_files: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -67,6 +70,32 @@ fn read_base_freshness(store: &Store<'_>, head: &str) -> BaseFreshness {
         &cmp.base_sha,
         &cmp.merge_base_sha,
     )
+}
+
+/// docket-0my: the pull request's complete file list, page by page, never truncated.
+fn read_files(store: &Store<'_>, url: &str, changed: Option<u64>) -> FileList {
+    let Some((slug, number)) = forge::pull_identity(url) else {
+        return FileList::Unreadable;
+    };
+    FileList::read(changed, |page| {
+        let command = forge::pull_files_command(slug, number, page)?;
+        let Ok(bytes) = forge::response(docket_platform::checkout::run(
+            store.checkout(),
+            None,
+            Duration::from_secs(10),
+            524_288,
+            command,
+        )) else {
+            return None;
+        };
+        if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'[') {
+            return None;
+        }
+        let Ok(files) = serde_json::from_slice::<Vec<ChangedFile>>(&bytes) else {
+            return None;
+        };
+        Some(files)
+    })
 }
 
 fn resolve(url: &str) -> Result<Store<'_>, Verdict> {
@@ -126,6 +155,8 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
     let store = resolve(url)?;
     let fields = if store.is_linked() {
         "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup"
+    } else if store.rules().records_merge().is_some() {
+        "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup,changedFiles"
     } else {
         "url,state,headRefOid,headRefName,baseRefName"
     };
@@ -167,13 +198,16 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
             } else {
                 LiveCheck::PASSING
             };
-            match store.approved_at_pull(
+            match store.merge_verdict(
                 &live.head_ref_oid,
                 &live.head_ref_name,
                 &live.base_ref_name,
                 freshness,
+                live.status_check_rollup.as_deref().unwrap_or(&[]),
+                || read_files(&store, url, live.changed_files),
             ) {
-                Ok(at) => (Verdict::OwnerApproved, Some(at.to_string())),
+                Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string())),
+                Ok(Allowed::Records) => (Verdict::RecordsOnly, None),
                 Err(reason) => (reason, None),
             }
         }
@@ -228,7 +262,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         version: 1,
         pull: url,
         head,
-        approved: reason == Verdict::OwnerApproved,
+        approved: matches!(reason, Verdict::OwnerApproved | Verdict::RecordsOnly),
         approved_at,
         reason,
     };
@@ -240,7 +274,14 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
             writeln!(out, "{url}: legacy window approval at {}", record.at)
                 .map_err(CliError::Stdout)?;
         }
-        if verdict.approved {
+        if reason == Verdict::RecordsOnly {
+            writeln!(
+                out,
+                "{url}: Allowed without owner approval for {}: {}",
+                verdict.head.as_deref().unwrap_or_default(),
+                message(reason)
+            )
+        } else if verdict.approved {
             writeln!(
                 out,
                 "{url}: Approved by owner for {}",
@@ -257,6 +298,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         if matches!(
             reason,
             Verdict::OwnerApproved
+                | Verdict::RecordsOnly
                 | Verdict::Missing
                 | Verdict::Stale
                 | Verdict::WrongTarget
@@ -486,6 +528,9 @@ pub(super) fn unpair(args: &crate::args::Args<'_>) -> Result<(), CliError> {
 fn message(reason: Verdict) -> &'static str {
     match reason {
         Verdict::OwnerApproved => "approved by owner",
+        Verdict::RecordsOnly => {
+            "records only: every change is under tickets/ or builds/ and required checks pass"
+        }
         Verdict::Missing => "no approval record",
         Verdict::Stale => "head changed",
         Verdict::Closed => "pull request is not open",

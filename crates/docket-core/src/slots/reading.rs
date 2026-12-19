@@ -9,7 +9,7 @@ use super::{
     Job, JobKind, Lending, Occupied, Slot, SlotSettings,
     history::{Event as Line, WaitLine},
     lifecycle::{self, Effect, Event, State},
-    rank,
+    pause, rank,
 };
 use jiff::{SignedDuration, Timestamp};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +34,10 @@ pub struct Seen<'a> {
     pub staying: &'a [Job],
     /// Tickets whose stopped build is done: in review or closed.
     pub done: &'a BTreeSet<String>,
+    /// The project whose coordinator is reading its grants: a capacity read
+    /// from its checkout. It lifts that project's pause from an earlier read.
+    /// `None` for a read that is not a coordinator's, such as the window's.
+    pub coordinator: Option<&'a str>,
 }
 
 /// A live grant.
@@ -90,10 +94,57 @@ fn prefix(id: &str) -> &str {
     id.split_once('-').map_or(id, |(project, _)| project)
 }
 
-/// Job records and each project's last build start, from the history.
-fn replay(history: &[WaitLine]) -> (BTreeMap<String, Record>, BTreeMap<String, Timestamp>) {
+type Records = BTreeMap<String, Record>;
+type Starts = BTreeMap<String, Timestamp>;
+
+/// A paused project and the lapse that paused it, which its seen line names.
+#[derive(Clone, Debug)]
+struct Pause {
+    state: pause::State,
+    ticket: String,
+    job: JobKind,
+}
+
+type Pauses = BTreeMap<String, Pause>;
+
+/// Step `project`'s pause for a lapse of `ticket`'s grant. The first lapse
+/// since the project was last open is the one its seen line names.
+fn lapse(pauses: &mut Pauses, project: &str, ticket: &str, job: JobKind) {
+    let entry = pauses.entry(project.to_owned()).or_insert_with(|| Pause {
+        state: pause::State::Open,
+        ticket: ticket.to_owned(),
+        job,
+    });
+    if entry.state == pause::State::Open {
+        ticket.clone_into(&mut entry.ticket);
+        entry.job = job;
+    }
+    if let Ok(step) = pause::step(entry.state, pause::Event::GrantLapsed) {
+        entry.state = step.to;
+    }
+}
+
+/// Projects paused for grants now.
+fn paused(pauses: &Pauses) -> BTreeSet<String> {
+    pauses
+        .iter()
+        .filter(|(_, pause)| pause.state == pause::State::Paused)
+        .map(|(project, _)| project.clone())
+        .collect()
+}
+
+/// The history replayed: job records, each project's last build start and pauses.
+struct Replayed {
+    records: Records,
+    starts: Starts,
+    pauses: Pauses,
+}
+
+/// Job records, each project's last build start and pauses, from the history.
+fn replay(history: &[WaitLine]) -> Replayed {
     let mut records: BTreeMap<String, Record> = BTreeMap::new();
     let mut last_start: BTreeMap<String, Timestamp> = BTreeMap::new();
+    let mut pauses = Pauses::new();
     for line in history {
         let state = match line.event {
             Line::Startable | Line::Waiting | Line::Lapsed => State::Waiting,
@@ -101,8 +152,18 @@ fn replay(history: &[WaitLine]) -> (BTreeMap<String, Record>, BTreeMap<String, T
             Line::Started => State::Running,
             Line::Freed => State::Stopped,
             Line::Left => State::NotStartable,
-            Line::Seen => continue,
+            Line::Seen => {
+                if let Some(pause) = pauses.get_mut(&line.project)
+                    && let Ok(step) = pause::step(pause.state, pause::Event::CoordinatorRead)
+                {
+                    pause.state = step.to;
+                }
+                continue;
+            }
         };
+        if line.event == Line::Lapsed {
+            lapse(&mut pauses, &line.project, &line.ticket, line.job);
+        }
         if line.event == Line::Started {
             let last = last_start.entry(line.project.clone()).or_insert(line.at);
             *last = (*last).max(line.at);
@@ -119,7 +180,11 @@ fn replay(history: &[WaitLine]) -> (BTreeMap<String, Record>, BTreeMap<String, T
             },
         );
     }
-    (records, last_start)
+    Replayed {
+        records,
+        starts: last_start,
+        pauses,
+    }
 }
 
 /// Waiting jobs in the order free slots would go to them: the guarantee pass,
@@ -149,24 +214,46 @@ fn line<'a>(
         .collect()
 }
 
+/// When a grant made at `at` lapses: [`GRANT_FOR`] later, or never at the
+/// end of time.
+fn expiry(at: Timestamp) -> Timestamp {
+    at.checked_add(GRANT_FOR).unwrap_or(Timestamp::MAX)
+}
+
+/// What one read sees of one job.
+#[derive(Clone, Copy)]
+struct Now {
+    /// Its turn is working.
+    working: bool,
+    /// It may keep a wait or a grant.
+    open: bool,
+    /// It may join the line.
+    joins: bool,
+    /// When its grant, if any, lapses.
+    expires: Option<Timestamp>,
+    /// The time of this read.
+    at: Timestamp,
+}
+
 /// The event this read fires for one job, if any. A working turn comes
-/// first; a wait or grant leaves only when its ticket can no longer wait.
-fn event(state: State, working: bool, open: bool, joins: bool) -> Option<Event> {
-    if working {
+/// first; a wait or grant leaves only when its ticket can no longer wait,
+/// and a grant that leaves is released without pausing its project.
+fn event(state: State, now: Now) -> Option<Event> {
+    if now.working {
         return (state != State::Running).then_some(Event::TurnWorking);
     }
     match state {
         State::Running => Some(Event::Freed),
-        State::Waiting | State::Granted if !open => Some(Event::Left),
-        State::NotStartable if joins => Some(Event::BecomesStartable),
+        State::Waiting | State::Granted if !now.open => Some(Event::Left),
+        State::Granted if now.expires.is_some_and(|expires| now.at >= expires) => {
+            Some(Event::Lapsed)
+        }
+        State::NotStartable if now.joins => Some(Event::BecomesStartable),
         State::NotStartable | State::Waiting | State::Granted | State::Stopped | State::Done => {
             None
         }
     }
 }
-
-type Records = BTreeMap<String, Record>;
-type Starts = BTreeMap<String, Timestamp>;
 
 /// Jobs that may wait now, by ticket, and the ones among them that may join.
 struct Open<'a> {
@@ -175,12 +262,13 @@ struct Open<'a> {
 }
 
 /// Fire each job's event from what is seen now and log the step's effects.
-fn observe(
-    records: &mut Records,
-    starts: &mut Starts,
-    seen: &Seen<'_>,
-    open: &Open<'_>,
-) -> Vec<WaitLine> {
+/// A lapse pauses its project.
+fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<WaitLine> {
+    let Replayed {
+        records,
+        starts,
+        pauses,
+    } = replayed;
     let tickets: BTreeSet<String> = records
         .keys()
         .chain(seen.working)
@@ -217,11 +305,16 @@ fn observe(
                 record.state = State::NotStartable;
                 record.job = JobKind::New;
             }
+            let expires = record.granted.map(|(at, _)| expiry(at));
             let fired = event(
                 record.state,
-                working,
-                open.jobs.contains_key(id.as_str()),
-                open.joins.contains(id.as_str()),
+                Now {
+                    working,
+                    open: open.jobs.contains_key(id.as_str()),
+                    joins: open.joins.contains(id.as_str()),
+                    expires,
+                    at: seen.now,
+                },
             );
             let Some(step) =
                 fired.and_then(|event| lifecycle::step(record.state, event).into_iter().next())
@@ -240,6 +333,9 @@ fn observe(
                 }
                 lines.push(line);
             }
+            if step.effects.contains(&Effect::PauseProject) {
+                lapse(pauses, &record.project, id, record.job);
+            }
             record.state = step.to;
             record.granted = None;
         }
@@ -249,8 +345,8 @@ fn observe(
 }
 
 /// The history line an effect writes. The started line carries
-/// `LogUngranted`; notices, warnings, pauses and the rerank belong to the
-/// rank that follows or to later work.
+/// `LogUngranted`; the lapsed line records the pause; notices, warnings and
+/// the rerank belong to the rank that follows or to later work.
 const fn logged(effect: Effect) -> Option<Line> {
     match effect {
         Effect::LogStartable => Some(Line::Startable),
@@ -353,10 +449,26 @@ fn live(records: &Records) -> Vec<Live> {
     granted
 }
 
-/// One read: replay the history, apply what is seen now, rank, and report.
+/// The seen line for the reading coordinator's project, if a pause from an
+/// earlier read is lifted.
+fn lift(pauses: &mut Pauses, seen: &Seen<'_>) -> Option<WaitLine> {
+    let project = seen.coordinator?;
+    let pause = pauses.get_mut(project)?;
+    let Ok(step) = pause::step(pause.state, pause::Event::CoordinatorRead) else {
+        return None;
+    };
+    pause.state = step.to;
+    step.effects
+        .contains(&pause::Effect::LogSeen)
+        .then(|| WaitLine::new(seen.now, Line::Seen, project, &pause.ticket, pause.job))
+}
+
+/// One read: replay the history, lift the reading coordinator's pause, apply
+/// what is seen now, rank, and report.
 #[must_use]
 pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
-    let (mut records, mut starts) = replay(history);
+    let mut replayed = replay(history);
+    let mut lines: Vec<WaitLine> = lift(&mut replayed.pauses, seen).into_iter().collect();
     let open = Open {
         jobs: seen
             .startable
@@ -370,7 +482,12 @@ pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
             .map(|job| job.ticket.as_str())
             .collect(),
     };
-    let mut lines = observe(&mut records, &mut starts, seen, &open);
+    lines.extend(observe(&mut replayed, seen, &open));
+    let Replayed {
+        mut records,
+        starts,
+        pauses,
+    } = replayed;
 
     let waiting: Vec<Job> = records
         .iter()
@@ -406,7 +523,7 @@ pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
         &waiting,
         &occupied,
         seen.settings,
-        &BTreeSet::new(),
+        &paused(&pauses),
         &starts,
     );
     lines.extend(grant(

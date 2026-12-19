@@ -1,0 +1,23 @@
+# Loop: docket-nwi.12
+
+- Build name: grantlapse
+- Tickets: docket-nwi.12
+- Worktree: ~/dev/utils/grantlapse
+- Branch: feat/docket-nwi.12-grant-lapse
+- Base SHA: 775bfab03940cfee1b79d73a29234ade7e54fbea
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-opus-5-5
+- Brief: ~/dev/utils/docket/builds/docket-nwi.12/brief.md
+- Report: ~/dev/utils/docket/builds/docket-nwi.12/report.md
+- Fix rounds: 0
+- Model policy: complex
+- Stage log: {"at": "2026-12-19T17:40:00Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name grantlapse --branch feat/docket-nwi.12-grant-lapse", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T17:40:00Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name grantlapse --branch feat/docket-nwi.12-grant-lapse", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t2zc
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T17:55:51Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-opus-5-5", "evidence": "terminal t2zc", "foreman": "t2j6"}

@@ -6,9 +6,10 @@ mod tests {
     use docket_core::slots::{
         Job, JobKind, Lending, Occupied, ProjectSlots, Size, Slot, SlotSettings, Tier, Why,
         history::{Event, History, WaitLine},
+        notice,
         reading::{Reading, Seen, read},
     };
-    use jiff::Timestamp;
+    use jiff::{Timestamp, tz::TimeZone};
     use std::{
         collections::BTreeSet,
         fs,
@@ -144,12 +145,14 @@ mod tests {
     }
 
     /// What a reader sees, as owned data.
-    #[derive(Default)]
+    #[derive(Clone, Default)]
     struct World {
         working: Vec<&'static str>,
         startable: Vec<&'static str>,
         staying: Vec<&'static str>,
         done: Vec<&'static str>,
+        /// The project whose coordinator reads; none for the window.
+        coordinator: Option<&'static str>,
     }
 
     fn read_at(now: &str, history: &[WaitLine], slots: &SlotSettings, world: &World) -> Reading {
@@ -175,6 +178,7 @@ mod tests {
                 startable: &startable,
                 staying: &staying,
                 done: &done,
+                coordinator: world.coordinator,
             },
         )
     }
@@ -476,5 +480,221 @@ mod tests {
             .filter(|line| line.event == Event::Granted)
             .count();
         assert_eq!(grants, 1);
+    }
+
+    /// One grant, read by two readers, is owed one notice; a lapse and re-grant
+    /// is a new grant with a new time, owed its own notice.
+    #[test]
+    fn each_grant_is_owed_one_notice_and_a_regrant_after_a_lapse_another() {
+        let slots = settings(4, &[]);
+        let go = World {
+            startable: vec!["docket-abc"],
+            ..World::default()
+        };
+        let mut history = Vec::new();
+        let first = read_at("2026-12-19T10:00:00Z", &history, &slots, &go);
+        {
+            let owed = notice::owed(&first.lines);
+            assert_eq!(owed.len(), 1, "{:?}", first.lines);
+            assert_eq!(
+                notice::start_by(owed[0], &TimeZone::UTC).as_deref(),
+                Some("10:10")
+            );
+        }
+        history.extend(first.lines);
+
+        // The window's read and a CLI read of the same grant: nothing new is written.
+        let again = read_at("2026-12-19T10:01:00Z", &history, &slots, &go);
+        assert!(notice::owed(&again.lines).is_empty(), "{:?}", again.lines);
+
+        // Unused, the grant lapses and pauses the project until its coordinator
+        // reads its grants; that read lifts the pause and grants the job again at 10:12.
+        history.push(WaitLine::new(
+            at("2026-12-19T10:10:00Z"),
+            Event::Lapsed,
+            "docket",
+            "docket-abc",
+            JobKind::New,
+        ));
+        let blocked = read_at("2026-12-19T10:11:00Z", &history, &slots, &go);
+        assert!(
+            notice::owed(&blocked.lines).is_empty(),
+            "a paused project gets no grant: {:?}",
+            blocked.lines
+        );
+        let reader = World {
+            coordinator: Some("docket"),
+            ..go
+        };
+        let regrant = read_at("2026-12-19T10:12:00Z", &history, &slots, &reader);
+        let owed = notice::owed(&regrant.lines);
+        assert_eq!(owed.len(), 1, "{:?}", regrant.lines);
+        assert_eq!(
+            notice::start_by(owed[0], &TimeZone::UTC).as_deref(),
+            Some("10:22")
+        );
+    }
+
+    #[test]
+    fn a_seen_line_names_the_project_and_the_lapse_that_paused_it() {
+        let seen = WaitLine::new(
+            at("2026-12-19T14:40:00Z"),
+            Event::Seen,
+            "docket",
+            "docket-abc",
+            JobKind::New,
+        );
+        assert_eq!(
+            serde_json::to_string(&seen).unwrap(),
+            r#"{"at":"2026-12-19T14:40:00Z","event":"seen","project":"docket","ticket":"docket-abc","job":"new"}"#
+        );
+    }
+
+    /// Pack flow "An unused grant lapses": granted at 14:22, no start; the read
+    /// at 14:32 logs lapsed and grants the slot to the next job. The paused
+    /// project gets nothing until its coordinator reads its grants.
+    #[test]
+    fn an_unused_grant_lapses_and_pauses_its_project_until_its_coordinator_reads() {
+        let slots = settings(1, &[]);
+        let both = World {
+            startable: vec!["docket-abc", "skills-2"],
+            ..World::default()
+        };
+        let mut history = read_at("2026-12-19T14:22:00Z", &[], &slots, &both).lines;
+        assert_eq!(
+            events(&history),
+            [
+                ("docket-abc", Event::Startable),
+                ("docket-abc", Event::Waiting),
+                ("skills-2", Event::Startable),
+                ("skills-2", Event::Waiting),
+                ("docket-abc", Event::Granted),
+            ]
+        );
+
+        let early = read_at("2026-12-19T14:31:59Z", &history, &slots, &both);
+        assert!(early.lines.is_empty(), "{:?}", early.lines);
+        assert_eq!(early.granted[0].expires, at("2026-12-19T14:32:00Z"));
+
+        // Docket's own coordinator reads at 14:32: the lapse is logged first, so
+        // this read does not lift the pause it causes.
+        let docket_reads = World {
+            coordinator: Some("docket"),
+            ..both
+        };
+        let lapsed = read_at("2026-12-19T14:32:00Z", &history, &slots, &docket_reads);
+        assert_eq!(
+            events(&lapsed.lines),
+            [("docket-abc", Event::Lapsed), ("skills-2", Event::Granted)]
+        );
+        let line = &lapsed.lines[0];
+        assert_eq!(
+            (line.at, line.project.as_str(), line.go_at),
+            (
+                at("2026-12-19T14:32:00Z"),
+                "docket",
+                Some(at("2026-12-19T09:00:00Z"))
+            )
+        );
+        assert_eq!(lapsed.granted[0].ticket, "skills-2");
+        assert_eq!(lapsed.waiting[0].ticket, "docket-abc", "back to waiting");
+        history.extend(lapsed.lines);
+
+        // skills-2 runs, then stops: the slot is free, but docket is paused.
+        let running = World {
+            working: vec!["skills-2"],
+            startable: vec!["docket-abc"],
+            ..World::default()
+        };
+        history.extend(read_at("2026-12-19T14:35:00Z", &history, &slots, &running).lines);
+        let stopped = World {
+            startable: vec!["docket-abc"],
+            staying: vec!["skills-2"],
+            ..World::default()
+        };
+        let freed = read_at("2026-12-19T15:00:00Z", &history, &slots, &stopped);
+        assert_eq!(events(&freed.lines), [("skills-2", Event::Freed)]);
+        assert!(freed.granted.is_empty(), "paused: no grant");
+        history.extend(freed.lines);
+
+        for reader in [None, Some("skills")] {
+            let other = World {
+                coordinator: reader,
+                ..stopped.clone()
+            };
+            let reading = read_at("2026-12-19T15:01:00Z", &history, &slots, &other);
+            assert!(reading.lines.is_empty(), "{reader:?}: {:?}", reading.lines);
+            assert!(reading.granted.is_empty(), "{reader:?} does not lift it");
+        }
+
+        let docket_reads = World {
+            coordinator: Some("docket"),
+            ..stopped
+        };
+        let seen = read_at("2026-12-19T15:02:00Z", &history, &slots, &docket_reads);
+        assert_eq!(
+            events(&seen.lines),
+            [("docket-abc", Event::Seen), ("docket-abc", Event::Granted)]
+        );
+        assert_eq!(seen.lines[0].project, "docket");
+        history.extend(seen.lines);
+        let again = read_at("2026-12-19T15:03:00Z", &history, &slots, &docket_reads);
+        assert!(
+            again.lines.is_empty(),
+            "seen once per pause: {:?}",
+            again.lines
+        );
+    }
+
+    /// Other projects rank as usual while one is paused, guarantee included.
+    #[test]
+    fn a_paused_project_gets_neither_its_guarantee_nor_a_shared_slot() {
+        let slots = settings(3, &[]);
+        let history = vec![WaitLine::new(
+            at("2026-12-19T14:00:00Z"),
+            Event::Lapsed,
+            "docket",
+            "docket-1",
+            JobKind::New,
+        )];
+        let world = World {
+            startable: vec!["docket-1", "docket-2", "skills-1"],
+            ..World::default()
+        };
+        let reading = read_at("2026-12-19T14:10:00Z", &history, &slots, &world);
+        assert_eq!(
+            reading
+                .granted
+                .iter()
+                .map(|grant| grant.ticket.as_str())
+                .collect::<Vec<_>>(),
+            ["skills-1"]
+        );
+        assert_eq!(reading.waiting.len(), 2);
+    }
+
+    /// A grant whose ticket can no longer wait leaves without pausing.
+    #[test]
+    fn a_grant_that_left_before_its_read_does_not_pause() {
+        let slots = settings(2, &[]);
+        let go = World {
+            startable: vec!["docket-1"],
+            ..World::default()
+        };
+        let history = read_at("2026-12-19T14:00:00Z", &[], &slots, &go).lines;
+        let held = World {
+            startable: vec!["docket-2"],
+            ..World::default()
+        };
+        let reading = read_at("2026-12-19T14:20:00Z", &history, &slots, &held);
+        assert_eq!(
+            events(&reading.lines),
+            [
+                ("docket-1", Event::Left),
+                ("docket-2", Event::Startable),
+                ("docket-2", Event::Waiting),
+                ("docket-2", Event::Granted),
+            ]
+        );
     }
 }
