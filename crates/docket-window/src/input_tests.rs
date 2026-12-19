@@ -2600,11 +2600,11 @@ fn resent_answer_is_journaled_once_when_it_is_delivered() {
     });
     session.app.run_until_parked();
     let records = session.records();
-    let sent = format!("question {id}");
+    let noticed = format!("question {id}");
     assert_eq!(
         records
             .iter()
-            .filter(|r| matches!(&r.detail, Detail::NoticeSent { subject } if subject == &sent))
+            .filter(|r| matches!(&r.detail, Detail::NoticeSent { subject } if subject == &noticed))
             .count(),
         1
     );
