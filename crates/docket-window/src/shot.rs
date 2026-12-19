@@ -49,6 +49,7 @@ impl Shell {
             document: self.document.clone(),
             drawer: std::mem::take(&mut self.drawer),
             inbox: self.inbox.snapshot(),
+            results: self.results.snapshot(),
             steps: self.steps.snapshot(),
             viewer: self.viewer.clone(),
             screenshot_mode: self.screenshot_mode,

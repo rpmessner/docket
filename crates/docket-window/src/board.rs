@@ -189,6 +189,7 @@ impl Shell {
                 }
             }
         }
+        crate::results::label_board(self.checkout_questions(&repo.root), &mut board);
         let [_, ready, _, _] = &mut board.headers;
         if count > 0 {
             ready.title = if count == ready.count {

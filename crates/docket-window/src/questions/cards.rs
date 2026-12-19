@@ -135,6 +135,7 @@ fn answer(a: &Action) -> String {
         Action::RequestEvidence => "Asked for more evidence".into(),
         Action::Reopen => "Reopened".into(),
         Action::Withdraw => "Withdrawn".into(),
+        Action::Review(verdict) => crate::results::verdict_label(verdict),
     }
 }
 pub(super) fn receipt(action: &Action) -> String {
@@ -151,7 +152,8 @@ pub(super) fn receipt(action: &Action) -> String {
         | Action::RequestEvidence
         | Action::AddEvidence(_)
         | Action::Reopen
-        | Action::Withdraw => answer(action),
+        | Action::Withdraw
+        | Action::Review(_) => answer(action),
     }
 }
 
