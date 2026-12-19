@@ -253,6 +253,92 @@ mod tests {
         assert_ne!(kind(map), Some("waiting_for_slot"));
     }
 
+    #[test]
+    fn wayfinder_go_accounts_as_map_naming_its_epic() {
+        #[derive(Deserialize)]
+        struct Account {
+            id: String,
+            accounted: MapAccount,
+        }
+        #[derive(Deserialize)]
+        struct MapAccount {
+            kind: String,
+            map: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Stalled {
+            tickets: Vec<Account>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_repo(root);
+        let body = super::fixtures::proposal();
+        let map = serde_json::from_slice::<Created>(&run(
+            root,
+            &[
+                "new",
+                "Map",
+                "--body",
+                body,
+                "--type",
+                "epic",
+                "--labels",
+                "wayfinder:map",
+            ],
+        ))
+        .unwrap()
+        .id;
+        let go = |args: &[&str]| {
+            let id = serde_json::from_slice::<Created>(&run(root, args))
+                .unwrap()
+                .id;
+            run(root, &["go", &id, "--owner"]);
+            id
+        };
+        let child = go(&[
+            "new",
+            "Research",
+            "--body",
+            body,
+            "--parent",
+            map.as_str(),
+            "--labels",
+            "wayfinder:research",
+        ]);
+        let loose = go(&[
+            "new",
+            "Loose",
+            "--body",
+            body,
+            "--labels",
+            "wayfinder:research",
+        ]);
+        let plain = go(&["new", "Plain", "--body", body]);
+        crate::executable::install(
+            &root.join("hc"),
+            "#!/bin/sh\ncase \"$1\" in ls) echo '{\"terminals\":[]}' ;; *) exit 1 ;; esac\n",
+            0o700,
+        );
+        run(root, &["build-limit", "2", "--owner"]);
+        let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .args(["stalled", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let stalled: Stalled = serde_json::from_slice(&out.stdout).unwrap();
+        let row = |id: &str| stalled.tickets.iter().find(|t| t.id == id).unwrap();
+        let child_row = row(&child);
+        assert_eq!(child_row.accounted.kind, "map");
+        assert_eq!(child_row.accounted.map.as_deref(), Some(map.as_str()));
+        let loose_row = row(&loose);
+        assert_eq!(loose_row.accounted.kind, "map");
+        assert_eq!(loose_row.accounted.map, None);
+        assert_eq!(row(&plain).accounted.kind, "stalled");
+    }
+
     #[derive(Deserialize)]
     struct ReadyFull {
         id: String,
