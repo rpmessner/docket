@@ -237,7 +237,9 @@ impl Machine {
                 let outcome = match history.read() {
                     Err(error) => Slots::Paused(error.to_string()),
                     Ok(lines) => {
-                        let reading = rank(&projects, &snapshot, &settings, &lines);
+                        // A capacity read from a checkout is its coordinator reading its grants.
+                        let reading =
+                            rank(&projects, &snapshot, &settings, &lines, reader.prefix());
                         match history.append(&reading.lines) {
                             Ok(()) => Slots::Ranked(reading),
                             Err(error) => Slots::Paused(error.to_string()),
@@ -266,6 +268,7 @@ fn rank(
     snapshot: &Snapshot,
     settings: &SlotSettings,
     history: &[docket_core::slots::history::WaitLine],
+    coordinator: Option<&str>,
 ) -> Reading {
     let repos: Vec<&Repository> = projects.iter().map(|p| p.repo).collect();
     let unblocks = inputs::unblock_counts(&repos);
@@ -334,6 +337,7 @@ fn rank(
             startable: &startable,
             staying: &staying,
             done: &done,
+            coordinator,
         },
     )
 }
