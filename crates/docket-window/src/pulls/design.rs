@@ -30,6 +30,17 @@ impl Evidence {
         }
         Self::Pictures(vec![picture])
     }
+    #[cfg(test)]
+    pub(super) fn outside_fixture(capture: &docket_core::design_review::Capture) -> Self {
+        let reason = format!(
+            "Outside the picture viewer. The coordinator must move it into the first {} pictures.",
+            images::COUNT
+        );
+        Self::Pictures(vec![Picture::check(
+            capture,
+            Err(images::Failure::Replace("Outside viewer", reason)),
+        )])
+    }
     pub(super) fn pictures(&self) -> &[Picture] {
         match self {
             Self::Pictures(rows) => rows,

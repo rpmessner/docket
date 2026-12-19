@@ -217,6 +217,7 @@ fn stationary_actions_and_guarded_approval() {
             "missing",
             "unsaved",
             "download",
+            "outside",
             "trying",
             "unavailable",
             "draft",
@@ -296,6 +297,30 @@ fn stationary_actions_and_guarded_approval() {
             }
         }
     }
+}
+
+#[test]
+fn owner_unfixable_picture_offers_send_back() {
+    let mut s = fixture(1000, 900.);
+    let root = s.dir.path().join("alpha");
+    show(&mut s, &["outside"], false);
+    assert!(!s.visible("Approve"));
+    assert!(s.visible("Send back"));
+    s.hit("Send back");
+    s.draw();
+    let (url, head) = s
+        .shell
+        .read_with(&s.app, |shell, _| buttons::first_key(&shell.pulls, &root));
+    let saved = docket_core::pull::sent_back::read(&url, &head).unwrap();
+    assert!(saved.is_some());
+}
+
+#[test]
+fn picture_still_loading_has_no_send_back() {
+    let mut s = fixture(1000, 900.);
+    show(&mut s, &["trying"], false);
+    assert!(s.visible("Loading…"));
+    assert!(!s.visible("Send back"));
 }
 
 #[test]
