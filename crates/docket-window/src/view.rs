@@ -3,6 +3,7 @@ pub(crate) mod panes;
 mod picker;
 pub(super) use picker::{
     Picker, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button,
+    width,
 };
 mod requests;
 mod strip;
@@ -490,8 +491,7 @@ impl Render for Shell {
             .as_ref()
             .map_or_else(Theme::default, |m| m.theme)
             .for_window(window);
-        self.picker.wrapped = self.wrap_bar(t, window, cx);
-        self.pairing.collapsed = self.pairing_measure_collapse(t, window, cx);
+        self.fit_top_bar(t, window, cx);
         self.selection.frame(t.border);
         if let Some(name) = self.machines.selected.clone() {
             self.checkins.close();

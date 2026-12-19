@@ -691,7 +691,7 @@ impl Shell {
             window,
             cx,
         );
-        let shown = fit_tabs(tab_room, current, &needs, tab, t, window, cx);
+        let shown = fit_tabs(tab_room, current, &needs, tab, t, window, cx).shown;
         let mut hidden = Vec::new();
         let all_page = s.prefs.page.in_project(None);
         let mut visible = vec![None];

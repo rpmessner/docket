@@ -1,15 +1,15 @@
 //! Centered pairing sheet over a dimmed window (`docket-6wr`, "Centered sheet").
 //! Copy is as approved in the design pack; changing a word is a question first.
 use super::{APPROVING_FALLBACK, Event, RECORDING_FALLBACK, SCRIM, State};
-use crate::{Shell, kit, theme::Theme};
+use crate::{Shell, kit, theme::Theme, view::width};
 use docket_core::pull::signed::{
     ApprovalJournal, Direction, PairStatus, PairingRecord, UnavailableKeyProvider,
 };
-use gpui::{
-    AvailableSpace, Div, KeyDownEvent, ParentElement as _, Styled as _, Window, div, prelude::*,
-    px, rgb, size,
-};
+use gpui::{Div, KeyDownEvent, ParentElement as _, Styled as _, Window, div, prelude::*, px, rgb};
 use std::{sync::Arc, time::Duration, time::Instant};
+
+/// The Pairing button's label when collapsed: the arrows of a two-way link.
+const PAIRING_ICON: &str = "⇆";
 
 /// What a sheet button does. Effects run in `Shell`, outside the table.
 #[derive(Clone, Debug)]
@@ -242,21 +242,24 @@ impl Shell {
         self.machines.selected.is_none()
     }
 
-    /// Pairing button on the local top bar, collapsed to its icon when the project tabs would
-    /// have no room left after the words (`docket-q-238ab94e4228bfdc`, option A). The collapse
-    /// decision is measured in `project_room`, which has the mutable context measuring needs.
+    /// Pairing button on the local top bar, collapsed to its icon when the words would take
+    /// width another top-bar control needs (`docket-q-238ab94e4228bfdc`, option A). The
+    /// render pass decides in `fit_top_bar`, which has the mutable context measuring needs.
     pub(crate) fn pairing_button(&self, bar: Div, t: Theme, cx: &Context<Self>) -> Div {
         if !self.pairing_button_shown() {
             return bar;
         }
         let label = if self.pairing.collapsed {
-            "⇆".to_owned()
+            PAIRING_ICON.to_owned()
         } else {
             self.pairing_words()
         };
         let waiting = self.pairing.peer.incoming().is_some();
         let button = kit::secondary(t, "pairing-local", label, kit::State::Rest)
             .aria_label("Pairing")
+            // First in the top bar's tab order: Add machine stays next to the project tabs,
+            // and Projects next to the footer.
+            .tab_index(-1)
             .map(crate::hit!("Pairing"))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.pairing_open_local();
@@ -300,34 +303,23 @@ impl Shell {
         }
     }
 
-    /// Collapse when the words would leave the project tabs no room at all: the room left
-    /// after the words button must still hold the Projects control and its gap. Stores the
-    /// decision for `pairing_button`.
-    pub(crate) fn pairing_measure_collapse(
+    /// How much wider the words make the Pairing button than its icon.
+    pub(crate) fn pairing_words_extra(
         &self,
         t: Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let base = self.project_room_base(t, window, cx);
-        let words = measure(
+    ) -> u32 {
+        let button = |label: String| {
             div().child(kit::secondary(
                 t,
                 "pairing-measure",
-                self.pairing_words(),
+                label,
                 kit::State::Rest,
-            )),
-            window,
-            cx,
-        );
-        let chrome = measure(
-            div().child(crate::view::projects_button(t, false)),
-            window,
-            cx,
-        );
-        base.saturating_sub(words.saturating_add(8))
-            .saturating_sub(chrome.saturating_add(10))
-            == 0
+            ))
+        };
+        let words = width(button(self.pairing_words()), window, cx);
+        words.saturating_sub(width(button(PAIRING_ICON.to_owned()), window, cx))
     }
 
     /// Check desktop: close only once the pairing is no longer pending on disk.
@@ -762,14 +754,4 @@ impl Shell {
         })
         .detach();
     }
-}
-
-/// Width of an element laid out at its natural size, as the top bar measures chips.
-fn measure(el: Div, window: &mut Window, cx: &mut Context<Shell>) -> u32 {
-    let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-    let mut element = el
-        .font_family(crate::theme::font(cx))
-        .text_size(px(13.))
-        .into_any_element();
-    u32::from(element.layout_as_root(space, window, cx).width.ceil())
 }

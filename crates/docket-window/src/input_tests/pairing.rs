@@ -271,6 +271,55 @@ fn pairing_button_on_local_opens_the_recording_comparison_and_escape_cancels() {
     assert_eq!(state(&mut s), crate::pairing::State::Closed);
 }
 
+/// Pairing is first in the top bar's tab order: Shift-Tab from Local reaches it and Enter
+/// opens the waiting request.
+#[test]
+fn pairing_button_opens_by_keyboard() {
+    let mut s = Session::sized(658., 1040.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.pairing.root = Some(s.dir.path().join("trust"));
+        shell.pairing.peer = Arc::new(Inbox);
+        shell.machines.strip_fixture(&["studio"]);
+    });
+    s.draw();
+    s.hit("Local machine");
+    s.draw();
+    s.list_key("shift-tab");
+    s.draw();
+    s.list_key("enter");
+    s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    }));
+    s.draw();
+    assert_eq!(state(&mut s), crate::pairing::State::Compare);
+}
+
+/// Words while the bar has room to spare; the icon once a project waits behind "+N more".
+#[test]
+fn pairing_button_collapses_only_when_projects_overflow() {
+    let mut s = Session::sized(1198., 826.);
+    s.ask(None);
+    s.draw();
+    assert!(s.visible("Pairing") && !s.visible("⇆"));
+    assert_eq!(s.bounds("Pairing").size.width, gpui::px(68.));
+    s.shell.update(&mut s.app, |shell, cx| {
+        let model = shell.model.as_mut().unwrap();
+        let q = model.questions.remove(&s.dir.path().join("alpha")).unwrap();
+        model.repos.clear();
+        for i in 0..6 {
+            let root = s.dir.path().join(format!("{i:0>40}"));
+            std::fs::create_dir_all(root.join("tickets")).unwrap();
+            model.add_repo(docket_core::Repository::load(&root).unwrap());
+            model.questions.insert(root, q.clone());
+        }
+        shell.repo = 5;
+        cx.notify();
+    });
+    s.draw();
+    assert!(s.visible("⇆") && s.visible("+3 more need you"));
+    assert_eq!(s.bounds("Pairing").size.width, gpui::px(36.));
+}
+
 #[test]
 fn pairing_button_without_a_request_or_pairing_opens_nothing() {
     let mut s = Session::sized(658., 1040.);
