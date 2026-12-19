@@ -5,25 +5,13 @@ Design: Specified: the owner described the look
 
 > it'd be nice if these semi-circle icons spun like the herdr ones do
 
-Visual change: docket-vfg/board-0: Building glyph turn frame at 0 ms (board)
 Visual change: docket-vfg/board-200: Building glyph turn frame at 200 ms (board)
-Visual change: docket-vfg/board-400: Building glyph turn frame at 400 ms (board)
-Visual change: docket-vfg/board-600: Building glyph turn frame at 600 ms (board)
 Visual change: docket-vfg/board-reduced: Building glyph stays still under reduced motion (board)
-Visual change: docket-vfg/list-0: Building glyph turn frame at 0 ms (list)
 Visual change: docket-vfg/list-200: Building glyph turn frame at 200 ms (list)
-Visual change: docket-vfg/list-400: Building glyph turn frame at 400 ms (list)
-Visual change: docket-vfg/list-600: Building glyph turn frame at 600 ms (list)
 Visual change: docket-vfg/list-reduced: Building glyph stays still under reduced motion (list)
-Visual change: docket-vfg/graph-0: Building glyph turn frame at 0 ms (graph)
 Visual change: docket-vfg/graph-200: Building glyph turn frame at 200 ms (graph)
-Visual change: docket-vfg/graph-400: Building glyph turn frame at 400 ms (graph)
-Visual change: docket-vfg/graph-600: Building glyph turn frame at 600 ms (graph)
 Visual change: docket-vfg/graph-reduced: Building glyph stays still under reduced motion (graph)
-Visual change: docket-vfg/allprojects-0: Building glyph turn frame at 0 ms (allprojects)
 Visual change: docket-vfg/allprojects-200: Building glyph turn frame at 200 ms (allprojects)
-Visual change: docket-vfg/allprojects-400: Building glyph turn frame at 400 ms (allprojects)
-Visual change: docket-vfg/allprojects-600: Building glyph turn frame at 600 ms (allprojects)
 Visual change: docket-vfg/allprojects-reduced: Building glyph stays still under reduced motion (allprojects)
 
 The yellow Building glyph turns once every 800 ms wherever docket draws it: Board lanes, List rows, Graph nodes, All projects lanes, and the Active epics header. With reduced motion it stays still.
@@ -63,6 +51,7 @@ Captured: 5cf1ebd33cd9c206b39aa89dd656e4e6031d1427 3ef4a38017ff030f52320958cc2a1
   | Spinning, window hidden | 0.37% |
 
   This is within the cost you accepted when you picked 8 fps (27% against 7.9% then).
+- **Pictures:** the pull request embeds the 200 ms frame and the reduced-motion pose for each view. Frames at 0, 400 and 600 ms are in the build's evidence folder.
 - **Test:** `building_glyph_turns_without_moving_its_box` covers box stability and reduced motion.
 - **Not verified or not done:**
   - **Herdr's speed:** 800 ms is pi's spinner period. Herdr's own indicator wasn't measured, because a scratch Herdr never listed the working agent in its sidebar.
