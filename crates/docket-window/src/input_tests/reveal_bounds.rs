@@ -3,7 +3,6 @@ use super::*;
 use crate::input_tests::pane_pulls::{screenshots, timeline};
 use docket_core::{Repository, Role, status::Event};
 use docket_platform::Appearance::{Dark, Light};
-use docket_wire::Request;
 use std::collections::BTreeMap;
 
 const TITLE: &str = "Second look pass: icon controls, Board, Timeline and Graph controls";
@@ -147,10 +146,7 @@ fn finished_board_captures() {
         return;
     };
     fs::create_dir_all(&dir).unwrap();
-    for (appearance, tone) in [
-        (docket_platform::Appearance::Dark, "dark"),
-        (docket_platform::Appearance::Light, "light"),
-    ] {
+    for (appearance, tone) in [(Dark, "dark"), (Light, "light")] {
         for width in [1198., 658.] {
             let mut s = finished_board(width, Some(appearance));
             s.save_offscreen_fixture(&dir, &format!("{tone}-{width}"));
