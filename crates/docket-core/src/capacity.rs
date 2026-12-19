@@ -104,9 +104,10 @@ impl Capacity {
     }
 }
 
-/// What the machine's slot rules read from settings. Ranking consumes this and never reads files.
+/// The machine's build settings as the config file says them. Ranking reads the
+/// converted `slots::SlotSettings`, never this file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SlotSettings {
+pub struct BuildSettings {
     /// The owner's total. `None` when unset, so nothing can start.
     pub total: Option<u32>,
     /// Configured projects, without duplicates, in `repos` order.
@@ -119,7 +120,7 @@ pub struct SlotSettings {
     pub caps: BTreeMap<PathBuf, u32>,
 }
 
-impl SlotSettings {
+impl BuildSettings {
     #[must_use]
     pub fn new(limits: &Limits, config: &Config, caps: BTreeMap<PathBuf, u32>) -> Self {
         let mut repos: Vec<PathBuf> = Vec::new();
@@ -186,6 +187,37 @@ impl SlotSettings {
             .collect();
         ranked.sort();
         ranked.into_iter().map(|(_, _, root)| root).collect()
+    }
+
+    /// The rank's view: projects in `ordered()` order, each named by its ticket prefix.
+    /// An unset total becomes 0, so nothing can start, as with the no-limit path.
+    /// # Errors
+    /// Returns the first configured project with no prefix in `names`.
+    pub fn slot_settings(
+        &self,
+        names: &BTreeMap<PathBuf, String>,
+    ) -> Result<crate::slots::SlotSettings, PathBuf> {
+        let projects = self
+            .ordered()
+            .into_iter()
+            .map(|root| {
+                Ok(crate::slots::ProjectSlots {
+                    name: names.get(root).ok_or_else(|| root.clone())?.clone(),
+                    parked: self.parked.contains(root),
+                    cap: self
+                        .caps
+                        .get(root)
+                        .map(|cap| usize::try_from(*cap).unwrap_or(usize::MAX)),
+                })
+            })
+            .collect::<Result<Vec<_>, PathBuf>>()?;
+        Ok(crate::slots::SlotSettings {
+            total: self
+                .total
+                .map_or(0, |total| usize::try_from(total).unwrap_or(usize::MAX)),
+            projects,
+            lending: crate::slots::Lending::default(),
+        })
     }
 }
 
@@ -465,8 +497,9 @@ mod lock_within_tests {
 
 #[cfg(test)]
 mod slot_settings_tests {
-    use super::{Limits, SlotSettings};
+    use super::{BuildSettings, Limits};
     use crate::coordinator::Config;
+    use crate::slots::{Lending, ProjectSlots};
     use std::io::Write;
     use std::{collections::BTreeMap, path::PathBuf};
 
@@ -477,7 +510,7 @@ mod slot_settings_tests {
             .collect()
     }
 
-    fn slots(total: Option<u32>, names: &[&str], parked: &[&str]) -> SlotSettings {
+    fn slots(total: Option<u32>, names: &[&str], parked: &[&str]) -> BuildSettings {
         let config = Config {
             repos: roots(names),
             parked: roots(parked).into_iter().collect(),
@@ -487,7 +520,7 @@ mod slot_settings_tests {
             global: total,
             ..Limits::default()
         };
-        SlotSettings::new(&limits, &config, BTreeMap::new())
+        BuildSettings::new(&limits, &config, BTreeMap::new())
     }
 
     #[test]
@@ -589,6 +622,56 @@ mod slot_settings_tests {
         assert!(Limits::read(&path).is_err());
         Limits::set_order(&path, &roots(&["a"])).unwrap();
         assert_eq!(Limits::read(&path).unwrap().order, roots(&["a"]));
+    }
+
+    fn names() -> BTreeMap<PathBuf, String> {
+        [("a", "docket"), ("b", "skills"), ("c", "dotfiles")]
+            .into_iter()
+            .map(|(root, name)| (PathBuf::from(format!("/nope/{root}")), name.to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn converts_into_the_rank_settings_in_project_order() {
+        let mut s = slots(Some(8), &["a", "b", "c"], &["b"]);
+        s.order = roots(&["c"]);
+        s.caps.insert(PathBuf::from("/nope/a"), 2);
+        let converted = s.slot_settings(&names()).unwrap();
+        assert_eq!(converted.total, 8);
+        assert_eq!(
+            converted.projects,
+            [
+                ProjectSlots {
+                    name: "dotfiles".into(),
+                    parked: false,
+                    cap: None,
+                },
+                ProjectSlots {
+                    name: "docket".into(),
+                    parked: false,
+                    cap: Some(2),
+                },
+                ProjectSlots {
+                    name: "skills".into(),
+                    parked: true,
+                    cap: None,
+                },
+            ]
+        );
+        assert_eq!(converted.shared(), 6);
+        assert_eq!(converted.lending, Lending::On);
+    }
+
+    #[test]
+    fn unset_total_converts_to_zero_and_an_unnamed_project_is_refused() {
+        let s = slots(None, &["a"], &[]);
+        assert_eq!(s.slot_settings(&names()).unwrap().total, 0);
+        let mut unnamed = names();
+        unnamed.remove(&PathBuf::from("/nope/a"));
+        assert_eq!(
+            s.slot_settings(&unnamed).unwrap_err(),
+            PathBuf::from("/nope/a")
+        );
     }
 
     #[test]
