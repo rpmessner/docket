@@ -421,6 +421,26 @@ pub fn compare_command(slug: &str, branch: &str, head: &str) -> Option<Command> 
     ]))
 }
 
+const FILES_JQ: &str = "[.[] | {filename, previous_filename}]";
+
+/// One page of a pull request's REST file listing, keeping only both sides of each path.
+#[must_use]
+pub fn pull_files_command(slug: &str, number: u64, page: u64) -> Option<Command> {
+    if !valid_slug(slug) || number == 0 || page == 0 {
+        return None;
+    }
+    let per_page = crate::pull::records::PAGE_SIZE;
+    let endpoint = format!("repos/{slug}/pulls/{number}/files?per_page={per_page}&page={page}");
+    Some(command(&[
+        "api",
+        &endpoint,
+        "--hostname",
+        "github.com",
+        "--jq",
+        FILES_JQ,
+    ]))
+}
+
 /// Accept only the canonical spelling stored in approval evidence.
 #[must_use]
 pub fn pull_identity(url: &str) -> Option<(&str, u64)> {
