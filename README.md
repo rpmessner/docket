@@ -528,6 +528,52 @@ there apply to it only. On a pull request recorded by another machine, **Approve
 NAME** stays off and the card reads **Pair both windows to approve here**: approve in
 that machine's own window until signed approval is set up.
 
+### Machines follow desktop installs
+
+An enrolled machine builds the desktop's last good install on its own. Every five minutes it
+checks which revision the desktop installed, builds that exact revision in the background and
+stages it. If no docket window is open on that machine, the new build is used the next time
+docket opens. If one is open, its update pill reads **Relaunch to update**; click it to switch.
+Open windows and drafts are kept.
+
+**Enroll** from a docket checkout:
+
+    scripts/bootstrap --enroll --desktop NAME
+
+The script prints what it will change and asks you to type `enroll`, so run it in a terminal.
+`--desktop` pins the desktop by its Herdr ID. Then run `scripts/bootstrap --check`. It prints
+**Enrolled for automatic updates** or **Automatic updates not enabled**. Only the owner enrolls
+work_mac, and only when work policy allows it.
+
+**Revoke** with `scripts/bootstrap --revoke`. It removes the enrollment and the schedule, so the
+machine stops polling. The installed docket stays. To remove the installed files too, quit docket
+and run `scripts/bootstrap --remove`, then type `remove`.
+
+The revision line under the machine strip shows only while the two revisions differ. **Here** is
+this window; the other name is the far machine. Its status says what that machine's updater is doing:
+
+| Line says | Meaning |
+| --- | --- |
+| Updating | Building or activating a newer revision. |
+| Ready to relaunch | Staged and verified. Click **Relaunch to update** on that machine. |
+| Waiting for hook update | Needs a live guard update before it can activate. Rechecks on its own. |
+| Waiting for fork | Needs an owner-reviewed fork port. Rechecks on its own. |
+| Waiting for reconnect | Cannot reach the desktop. Shows its last known revision until a fresh check agrees. |
+| Retrying | The last build, check or relaunch failed. The updater retries on its own. |
+| Version unknown | Its report could not be verified, or it is unreachable and has not reported a revision. Retry after reconnecting. |
+| Automatic updates not enabled | The machine is not enrolled. |
+
+**Details** shows both full revisions and a note.
+
+When a machine is stuck, start with **Details** on its tab. Then check the machine itself:
+
+- `scripts/bootstrap --check` shows whether it is enrolled.
+- `~/.local/share/docket/updater/schedule-status.json` holds the last result in `status`, such as
+  `offline`, `rejected`, `replayed`, `incompatible updater` or `ready`.
+- On macOS, `schedule.out.log` and `schedule.err.log` in the same folder hold the scheduled runs.
+  On Linux, run `journalctl --user -u docket-updater.service` and
+  `systemctl --user list-timers docket-updater.timer`.
+
 ### Coordinators on another machine
 
 Select the machine, then a project. **Start** runs its coordinator there, without
