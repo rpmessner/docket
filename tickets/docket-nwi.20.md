@@ -2,7 +2,7 @@
 id: docket-nwi.20
 title: "Jev scores at Go for opted-in projects"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: ["docket-nwi.9"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 402."
+stage: "end"
 ---
 
 ## For you

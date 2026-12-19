@@ -2,7 +2,7 @@
 id: docket-nwi.10
 title: "Total and project order in machine settings, shown by `docket capacity`"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-19
+close_reason: "Merged as pull request 397."
+stage: "end"
 ---
 
 ## For you

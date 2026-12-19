@@ -2,7 +2,7 @@
 id: docket-6ij
 title: "Commit check: let a project exempt fixture paths from the document-path rule"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 393."
+stage: "end"
 ---
 
 ## For you
