@@ -610,6 +610,7 @@ struct Session {
     dir: tempfile::TempDir,
 }
 mod approved_work;
+mod building_glyph;
 mod card_titles;
 mod chat;
 mod choose_project;
