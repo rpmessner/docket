@@ -197,6 +197,16 @@ mod tests {
         status: String,
         remaining: Option<usize>,
         slots_paused: Option<String>,
+        free: Option<usize>,
+        #[serde(default)]
+        ungranted: Vec<Ungranted>,
+        ids: Option<Vec<String>>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Ungranted {
+        ticket: String,
+        warning: String,
     }
 
     #[derive(Debug, Deserialize)]
@@ -225,6 +235,10 @@ mod tests {
         event: String,
         ticket: String,
         go_at: Option<String>,
+        job: String,
+        #[serde(default)]
+        ungranted: bool,
+        total: Option<usize>,
     }
 
     #[derive(Deserialize)]
@@ -705,5 +719,349 @@ esac
             .filter(|line| line.event == "seen")
             .count();
         assert_eq!(seen, 1, "seen once per pause");
+    }
+
+    // Counting everything (docket-nwi.13): finishing asks, design rounds,
+    // `--self` builds, ungranted turns and slot waits in `stalled`.
+
+    /// `args` fails with exit 2; returns its stderr.
+    fn refused(home: &Path, root: &Path, args: &[&str]) -> String {
+        let out = on(home, root, args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    }
+
+    /// `ready --go --json` pickup for `id`.
+    fn pickup(home: &Path, root: &Path, id: &str) -> String {
+        #[derive(Deserialize)]
+        struct Row {
+            id: String,
+            pickup: String,
+        }
+        let rows: Vec<Row> =
+            serde_json::from_slice(&ok(home, root, &["ready", "--go", "--json"])).unwrap();
+        rows.into_iter()
+            .find(|row| row.id == id)
+            .expect("the ticket is in ready --go")
+            .pickup
+    }
+
+    /// `slot ask --json`.
+    #[derive(Debug, Deserialize)]
+    struct Asked {
+        state: String,
+        job: String,
+    }
+
+    #[test]
+    fn a_fix_round_ask_with_no_build_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 4\n");
+        herdr(&home, &[]);
+        let id = go(&home, &home, &[]);
+        let error = refused(&home, &home, &["slot", "ask", &id, "fix_round"]);
+        assert!(
+            error.contains(&format!(
+                "No build exists for {id}; it starts as new work when granted."
+            )),
+            "{error}"
+        );
+        assert!(lines(&home).iter().all(|line| line.job != "fix_round"));
+        let wrong = refused(&home, &home, &["slot", "ask", &id, "new"]);
+        assert!(
+            wrong.contains("fix_round, resume, step_up or after_pick"),
+            "{wrong}"
+        );
+    }
+
+    /// The pack's flow "A stall frees the slot; the resume ranks as
+    /// finishing", with a fix round: it goes before a new start, waits in the
+    /// finishing tier, and counts once sent into its live terminal.
+    #[test]
+    fn an_asked_fix_round_goes_first_and_counts_in_its_live_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let fix = go(&home, &home, &[]);
+        let new = go(&home, &home, &[]);
+        // The fix round's build ended: its terminal is idle.
+        herdr(&home, &[(&fix, "done")]);
+        let asked: Asked = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &["slot", "ask", &fix, "fix_round", "--json"],
+        ))
+        .unwrap();
+        assert_eq!(
+            (asked.state.as_str(), asked.job.as_str()),
+            ("granted", "fix_round")
+        );
+        let shown = read(&home, &home);
+        assert_eq!(tickets(&shown.granted), [fix.as_str()]);
+        assert_eq!(shown.granted[0].job, "fix_round");
+        assert_eq!(shown.waiting[0].ticket, new);
+        assert_eq!(shown.free, Some(0));
+        assert_eq!(pickup(&home, &home, &fix), "granted");
+        assert_eq!(pickup(&home, &home, &new), "waiting_for_slot");
+        let again = refused(&home, &home, &["slot", "ask", &fix, "fix_round"]);
+        assert!(again.contains("already has a slot granted"), "{again}");
+
+        // The coordinator sends the round into the idle terminal.
+        herdr(&home, &[(&fix, "working")]);
+        let running = read(&home, &home);
+        assert_eq!(running.running, Some(1));
+        assert!(running.ungranted.is_empty(), "{running:?}");
+        let started = lines(&home)
+            .into_iter()
+            .find(|line| line.event == "started" && line.ticket == fix)
+            .unwrap();
+        assert_eq!(
+            (started.job.as_str(), started.ungranted),
+            ("fix_round", false)
+        );
+    }
+
+    #[test]
+    fn a_build_report_lets_a_build_older_than_the_history_be_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 2\n");
+        coordinator_herdr(&home, &home);
+        let id = go(&home, &home, &[]);
+        let folder = home.join("builds").join(&id);
+        std::fs::create_dir_all(&folder).unwrap();
+        File::create(folder.join("report.md")).unwrap();
+        assert_eq!(
+            read(&home, &home).granted[0].job,
+            "new",
+            "it waits as a new start first"
+        );
+        let asked: Asked =
+            serde_json::from_slice(&ok(&home, &home, &["slot", "ask", &id, "resume", "--json"]))
+                .unwrap();
+        assert_eq!(
+            (asked.state.as_str(), asked.job.as_str()),
+            ("granted", "resume")
+        );
+        let after = read(&home, &home);
+        let [grant] = after.granted.as_slice() else {
+            panic!("one grant expected: {after:?}");
+        };
+        let start_by = grant.expires.get(11..16).expect("a clock time");
+        let sends = std::fs::read_to_string(home.join("sends")).unwrap();
+        assert_eq!(sends.lines().count(), 2, "one notice per grant: {sends}");
+        assert!(
+            sends.ends_with(&format!(
+                "send --json --if working t42 [docket] Slot granted: {id}, resume. Start it by {start_by}.\n"
+            )),
+            "{sends}"
+        );
+        let events: Vec<(String, String)> = lines(&home)
+            .into_iter()
+            .filter(|line| line.ticket == id)
+            .map(|line| {
+                if line.event == "granted" {
+                    assert_eq!(line.total, Some(2), "{line:?}");
+                }
+                (line.event, line.job)
+            })
+            .collect();
+        let pairs: Vec<(&str, &str)> = events
+            .iter()
+            .map(|(e, j)| (e.as_str(), j.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("startable", "new"),
+                ("waiting", "new"),
+                ("granted", "new"),
+                ("left", "new"),
+                ("startable", "resume"),
+                ("waiting", "resume"),
+                ("granted", "resume"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_self_build_takes_its_grant_holds_its_slot_and_releases_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        go(&home, &home, &[]);
+        go(&home, &home, &[]);
+        let shown = read(&home, &home);
+        let me = shown.granted[0].ticket.clone();
+        let other = shown.waiting[0].ticket.clone();
+        let error = refused(&home, &home, &["slot", "self", &other]);
+        assert!(
+            error.contains(&format!("No slot is granted for {other}")),
+            "{error}"
+        );
+        ok(&home, &home, &["slot", "self", &me]);
+        let held = read(&home, &home);
+        assert_eq!(held.running, Some(1), "{held:?}");
+        assert_eq!(held.ids.as_deref(), Some(std::slice::from_ref(&me)));
+        assert!(held.granted.is_empty(), "{held:?}");
+        assert_eq!(pickup(&home, &home, &me), "building");
+        let started = lines(&home)
+            .into_iter()
+            .find(|line| line.event == "started" && line.ticket == me)
+            .unwrap();
+        assert_eq!((started.job.as_str(), started.ungranted), ("self", false));
+        ok(&home, &home, &["slot", "release", &me]);
+        let after = read(&home, &home);
+        assert_eq!(tickets(&after.granted), [other.as_str()]);
+        assert_eq!(after.running, Some(0));
+        let twice = refused(&home, &home, &["slot", "release", &me]);
+        assert!(twice.contains("holds no --self build slot"), "{twice}");
+    }
+
+    #[test]
+    fn a_design_round_joins_by_itself_reads_granted_and_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 2\n");
+        herdr(&home, &[]);
+        let body =
+            super::fixtures::proposal().replace("## Visual change\nNo", "## Visual change\nYes");
+        let created: Created = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &[
+                "new", "Work", "--body", &body, "--labels", "design", "--json",
+            ],
+        ))
+        .unwrap();
+        let id = created.id;
+        ok(&home, &home, &["go", &id, "--owner"]);
+        assert_eq!(
+            pickup(&home, &home, &id),
+            "needs_design",
+            "no read has ranked it yet"
+        );
+        let shown = read(&home, &home);
+        assert_eq!(tickets(&shown.granted), [id.as_str()]);
+        assert_eq!(shown.granted[0].job, "design_round");
+        assert_eq!(shown.next, std::slice::from_ref(&id));
+        assert_eq!(pickup(&home, &home, &id), "granted");
+        herdr(&home, &[(&id, "working")]);
+        assert_eq!(read(&home, &home).running, Some(1));
+        let started = lines(&home)
+            .into_iter()
+            .find(|line| line.event == "started" && line.ticket == id)
+            .unwrap();
+        assert_eq!(
+            (started.job.as_str(), started.ungranted),
+            ("design_round", false)
+        );
+    }
+
+    #[test]
+    fn an_ungranted_turn_counts_over_the_total_and_capacity_warns() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[("other-1", "working"), ("other-2", "working")]);
+        let shown = read(&home, &home);
+        assert_eq!((shown.running, shown.free), (Some(2), Some(0)));
+        let warned: Vec<(&str, &str)> = shown
+            .ungranted
+            .iter()
+            .map(|run| (run.ticket.as_str(), run.warning.as_str()))
+            .collect();
+        assert_eq!(
+            warned,
+            [
+                ("other-1", "Started without a slot grant"),
+                ("other-2", "Started without a slot grant")
+            ]
+        );
+    }
+
+    #[test]
+    fn free_subtracts_live_grants_from_the_total() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 3\n");
+        herdr(&home, &[]);
+        go(&home, &home, &[]);
+        let shown = read(&home, &home);
+        assert_eq!((shown.remaining, shown.free), (Some(3), Some(2)));
+    }
+
+    /// Coordinator, 2026-12-19: a claimed, briefed ticket waiting in the slot
+    /// line read "stalled", so coordinators held it and the hold dropped it.
+    #[test]
+    fn a_claimed_briefed_ticket_in_line_is_waiting_for_a_slot_not_stalled() {
+        #[derive(Deserialize)]
+        struct Report {
+            tickets: Vec<Row>,
+        }
+        #[derive(Debug, Deserialize)]
+        struct Row {
+            id: String,
+            accounted: Account,
+        }
+        #[derive(Debug, Deserialize)]
+        struct Account {
+            kind: String,
+            place: Option<usize>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[("other-1", "working")]);
+        for _ in 0..4 {
+            go(&home, &home, &[]);
+        }
+        let shown = read(&home, &home);
+        let third = shown
+            .waiting
+            .iter()
+            .find(|w| w.place == 3)
+            .unwrap()
+            .ticket
+            .clone();
+        ok(&home, &home, &["update", &third, "--status", "in_progress"]);
+        let folder = home.join("builds").join(&third);
+        std::fs::create_dir_all(&folder).unwrap();
+        File::create(folder.join("brief.md")).unwrap();
+        let report: Report =
+            serde_json::from_slice(&ok(&home, &home, &["stalled", "--json"])).unwrap();
+        let row = report.tickets.iter().find(|row| row.id == third).unwrap();
+        assert_eq!(
+            (row.accounted.kind.as_str(), row.accounted.place),
+            ("waiting_for_slot", Some(3)),
+            "{row:?}"
+        );
+    }
+
+    #[test]
+    fn map_work_is_never_ranked_or_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 2\n");
+        herdr(&home, &[]);
+        let id = go(&home, &home, &["--labels", "wayfinder:task"]);
+        let shown = read(&home, &home);
+        assert!(
+            shown.granted.is_empty() && shown.waiting.is_empty(),
+            "{shown:?}"
+        );
+        assert!(lines(&home).iter().all(|line| line.ticket != id));
+        assert_eq!(pickup(&home, &home, &id), "map");
     }
 }

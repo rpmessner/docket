@@ -288,7 +288,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Counts each primary ticket once. The global limit is the machine's total builds: each unparked project has one guaranteed slot inside it. Without a total or a live Herdr count, no tickets can start. The owner sets the total in Builds or with capacity set.",
         &[],
         ["capacity", "capacity --json"],
-        "Total, guaranteed and shared builds (shared = total minus unparked projects, never below zero), global and repo limits, running counts, IDs, remaining slots and next go IDs."
+        "Total, guaranteed and shared builds (shared = total minus unparked projects, never below zero), global and repo limits, running counts (with --self builds), IDs, remaining slots, free slots (total minus running and live grants), next go IDs, grants, waits and ungranted runs."
     ),
     command!(
         Read,
@@ -640,6 +640,46 @@ pub(crate) static COMMANDS: &[Command] = &[
             "capacity order --clear --owner"
         ],
         "The saved order, top first."
+    ),
+    command!(
+        Write,
+        "slot",
+        "Ask for, take or give back a build slot.",
+        "<command>",
+        GROUP,
+        &[],
+        ["slot ask app-1 fix_round", "slot self app-1"],
+        GROUP_OUT
+    ),
+    command!(
+        Write,
+        "slot ask",
+        "Queue a finishing job on a ticket whose build exists.",
+        "<id> fix_round|resume|step_up|after_pick",
+        "A fix round, resume, model step-up or the build after a design pick waits in the finishing tier, ahead of new starts. Refused unless a build exists: a logged start, an open build terminal or a build report. New starts and design rounds join by themselves. Start the job only when docket capacity lists its grant.",
+        &[],
+        ["slot ask app-1 fix_round", "slot ask app-1 resume --json"],
+        "The job, with its grant and expiry or its place in line."
+    ),
+    command!(
+        Write,
+        "slot self",
+        "Start a --self build on its ticket's live grant.",
+        "<id>",
+        "The coordinator's own build holds the slot as running until slot release, review or close. Refused without a live grant for the ticket.",
+        &[],
+        ["slot self app-1", "slot self app-1 --json"],
+        "The running job."
+    ),
+    command!(
+        Write,
+        "slot release",
+        "Give back a --self build's slot.",
+        "<id>",
+        "Frees the slot for the next waiting job. A later round on the ticket is a finishing job: ask for it.",
+        &[],
+        ["slot release app-1", "slot release app-1 --json"],
+        "The freed job."
     ),
     command!(
         Write,
