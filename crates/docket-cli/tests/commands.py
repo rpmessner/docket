@@ -182,6 +182,103 @@ fi
                 git('push', 'origin', 'HEAD:refs/heads/trunk')
                 self.assert_branch_refusal('origin/trunk:docket.toml', name)
 
+    def test_registered_work_branch_before_default_branch_names_one(self):
+        # The default branch has no docket.toml; only team/next does.
+        git = self.branch_remote()
+        (self.root / 'docket.toml').write_text('prefix = "test"\n')
+        git('add', 'docket.toml')
+        git('commit', '--no-gpg-sign', '-m', 'staging setup')
+        git('push', 'origin', 'HEAD:refs/heads/team/next')
+        git('worktree', 'add', '-b', 'build', 'build')
+        self.assertEqual(self.read('branch', '--json'), dict(work_branch='trunk', default_branch='trunk'))
+        refused = self.run_cli('work-branch', 'team/next')
+        self.assertEqual(refused.returncode, 2, refused.stdout)
+        self.assertIn('--owner', refused.stderr)
+        self.assertEqual(self.read('work-branch', 'team/next', '--owner', '--json'),
+                         dict(work_branch='team/next'))
+        store = self.root / '.git/docket/work-branch'
+        self.assertEqual(store.read_text(), 'team/next\n')
+        for cwd in [self.root, self.root / 'build', self.root / 'tickets']:
+            with self.subTest(cwd=cwd):
+                self.assertEqual(self.read('branch', '--json', cwd=cwd),
+                                 dict(work_branch='team/next', default_branch='trunk'))
+        # Fail closed: a registered branch missing from origin never falls back to the default.
+        git('update-ref', '-d', 'refs/remotes/origin/team/next')
+        self.assert_branch_refusal('team/next', 'missing')
+        git('fetch', 'origin')
+        self.assertEqual(self.read('work-branch', '--clear', '--owner', '--json'), dict(work_branch=None))
+        self.assertFalse(store.exists())
+        self.assertEqual(self.read('branch', '--json'), dict(work_branch='trunk', default_branch='trunk'))
+
+    def test_work_branch_registration_refuses_unknown_and_bad_names(self):
+        self.branch_remote()
+        page = self.run_cli('help', 'work-branch').stdout
+        self.assertEqual(page, self.run_cli('work-branch', '--help').stdout)
+        for text in ['Usage: docket work-branch', 'docket work-branch --clear --owner', 'Output', 'Exit']:
+            self.assertIn(text, page)
+        for name in ['missing', 'HEAD', 'trunk~0', 'team/next\n', '-x', '']:
+            with self.subTest(name=name):
+                result = self.run_cli('work-branch', name, '--owner')
+                self.assertEqual(result.returncode, 2, result.stdout)
+                if name != '-x':
+                    self.assertIn('missing from the cached branches of origin', result.stderr)
+                self.assertFalse((self.root / '.git/docket/work-branch').exists())
+        for args in [(), ('team/next', '--clear')]:
+            with self.subTest(args=args):
+                result = self.run_cli('work-branch', *args, '--owner')
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+
+    def test_registered_work_branch_must_agree_with_default_branch_setting(self):
+        git = self.branch_remote()
+        git('push', 'origin', 'HEAD:refs/heads/other')
+        self.read('work-branch', 'team/next', '--owner')
+        for setting, expected in [('team/next', 'team/next'), ('other', None), ('trunk', None)]:
+            with self.subTest(setting=setting):
+                (self.root / 'docket.toml').write_text(f'prefix = "test"\nwork_branch = "{setting}"\n')
+                git('add', 'docket.toml')
+                git('commit', '--no-gpg-sign', '-m', setting)
+                git('push', 'origin', 'HEAD:refs/heads/trunk')
+                if expected:
+                    self.assertEqual(self.read('branch', '--json'),
+                                     dict(work_branch=expected, default_branch='trunk'))
+                else:
+                    self.assert_branch_refusal('team/next', setting, 'origin/trunk:docket.toml')
+
+    def test_registered_work_branch_refuses_unreadable_store(self):
+        self.branch_remote()
+        store = self.root / '.git/docket/work-branch'
+        store.parent.mkdir()
+        for text in ['', 'team/next\nother\n', ' team/next\n']:
+            with self.subTest(text=text):
+                store.write_text(text)
+                self.assert_branch_refusal('work-branch')
+        store.unlink()
+        (self.root / 'target').write_text('team/next\n')
+        store.symlink_to(self.root / 'target')
+        self.assert_branch_refusal('work-branch')
+
+    def test_linked_project_ignores_and_refuses_registration(self):
+        tickets = self.root
+        code = tickets / 'darkroom'
+        code.mkdir()
+        subprocess.run(['git', 'init', '-q', code], check=True)
+        self.branch_remote(root=code)
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                            *args], cwd=tickets, check=True, capture_output=True)
+        (tickets / '.gitignore').write_text('/darkroom/\n')
+        (tickets / 'docket.toml').write_text('prefix = "test"\ncode_repo = "./darkroom"\nwork_branch = "trunk"\n')
+        git('add', '.gitignore', 'docket.toml')
+        git('commit', '-m', 'link')
+        refused = self.run_cli('work-branch', 'team/next', '--owner')
+        self.assertEqual(refused.returncode, 2, refused.stdout)
+        self.assertIn('work_branch stays in docket.toml', refused.stderr)
+        for root in [tickets, code]:
+            (root / '.git/docket').mkdir(exist_ok=True)
+            (root / '.git/docket/work-branch').write_text('team/next\n')
+        self.assertEqual(self.read('branch', '--json'), dict(
+            work_branch='trunk', default_branch='trunk', code_repo=str(code.resolve())))
+
     def test_branch_requires_origin_even_with_cached_refs(self):
         git = self.branch_remote()
         git('config', '--remove-section', 'remote.origin')
