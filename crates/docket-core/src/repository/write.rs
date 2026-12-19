@@ -293,7 +293,7 @@ impl Repository {
     ) -> Result<T, RepositoryError> {
         let dir = Self::git_dir(root)?;
         // Always in this order. The foreman name keeps out older docket and foreman writers
-        // until docket-TODO drops it.
+        // until docket-m5x drops it.
         let locks = WRITE_LOCKS.map(|name| dir.join(name));
         for (taken, lock) in locks.iter().enumerate() {
             if let Err(error) = fs::create_dir(lock) {

@@ -15,7 +15,7 @@ pub(super) fn actor(options: &Options<'_>) -> io::Result<String> {
     Ok(actor)
 }
 
-// FOREMAN_ACTOR is the transition fallback until docket-TODO drops it.
+// FOREMAN_ACTOR is the transition fallback until docket-m5x drops it.
 fn env_actor(key: &str) -> io::Result<Option<String>> {
     match env::var(key) {
         Ok(value) => Ok(Some(value)),
