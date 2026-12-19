@@ -38,6 +38,7 @@ mod tests {
                 "docket/build-limit",
                 "docket/go",
                 "docket/hold",
+                "docket/jev",
                 "docket/kept",
                 "docket/migrated",
                 "docket/questions",
