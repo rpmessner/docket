@@ -122,6 +122,12 @@ pub enum Accounted {
     WaitingForSlot {
         why: crate::capacity::SlotWait,
     },
+    /// Wayfinder work for the owner's map session. `map` is the nearest ancestor
+    /// labelled `wayfinder:map`, when there is one.
+    Map {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        map: Option<String>,
+    },
     WaitingForUndo,
     BlockedBy {
         ticket: String,
@@ -204,6 +210,7 @@ impl Accounted {
             | Self::Held { .. }
             | Self::InReview { .. }
             | Self::WaitingForSlot { .. }
+            | Self::Map { .. }
             | Self::WaitingForUndo
             | Self::BlockedBy { .. } => return None,
         };
@@ -453,6 +460,7 @@ fn waiting(
             Some(Held { reason, .. }) => format!("held: {reason}"),
             Some(InReview { pull }) => format!("pull request #{pull}"),
             Some(Accounted::WaitingForSlot { .. }) => "waiting for a slot".into(),
+            Some(Accounted::Map { .. }) => "waiting for map work".into(),
             Some(Accounted::WaitingForUndo) => "waiting for Undo".into(),
             Some(BlockedBy { ticket, .. }) => format!("blocked by {ticket}"),
             None => match repo
@@ -505,6 +513,23 @@ fn waiting(
     })
 }
 
+/// The nearest ancestor labelled `wayfinder:map`, if the ticket has one.
+fn map_epic(repo: &Repository, ticket: &Ticket) -> Option<String> {
+    let mut seen = BTreeSet::new();
+    let mut parent = ticket.parent.as_deref();
+    while let Some(id) = parent {
+        if !seen.insert(id) {
+            return None;
+        }
+        let ancestor = repo.get(id)?;
+        if ancestor.labels.iter().any(|label| label == "wayfinder:map") {
+            return Some(ancestor.id.clone());
+        }
+        parent = ancestor.parent.as_deref();
+    }
+    None
+}
+
 /// Resolve each blocker once, before its dependants. Direct evidence wins over
 /// dependencies. Report a stalled Go blocker once, not again for every dependant.
 #[must_use]
@@ -537,6 +562,21 @@ pub fn account_at(
                 )
         })
     });
+    // Evidence that settles a ticket before its blockers are read: direct, then slot, then map.
+    let early = |ticket: &Ticket| {
+        direct(ticket)
+            .or_else(|| {
+                waits
+                    .as_ref()?
+                    .get(&ticket.id)
+                    .map(|&why| Accounted::WaitingForSlot { why })
+            })
+            .or_else(|| {
+                crate::pickup::map_work(ticket).then(|| Accounted::Map {
+                    map: map_epic(repo, ticket),
+                })
+            })
+    };
     let mut known = BTreeMap::new();
     let mut visiting = BTreeSet::new();
     let mut stack: Vec<_> = repo.approved_work().map(|t| (t, false)).collect();
@@ -553,10 +593,8 @@ pub fn account_at(
                 id.clone(),
                 waiting(repo, ticket, &known, evidence.terminals.is_none()),
             );
-        } else if let Some(value) = direct(ticket) {
+        } else if let Some(value) = early(ticket) {
             known.insert(id.clone(), value);
-        } else if let Some(&why) = waits.as_ref().and_then(|map| map.get(id)) {
-            known.insert(id.clone(), Accounted::WaitingForSlot { why });
         } else if visiting.insert(id) {
             stack.push((ticket, true));
             stack.extend(
