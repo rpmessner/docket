@@ -2,7 +2,7 @@
 id: docket-nu9
 title: "Apply the work-branch merge rules to any project whose work branch isn't its default branch"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: ["docket-a03"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 389."
+stage: "end"
 ---
 
 ## For you
