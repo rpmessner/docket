@@ -59,7 +59,7 @@ impl Item for Project {
     fn group(&self) -> EpicGroup {
         self.summary.group
     }
-    fn content(&self, t: Theme, badge: Option<Div>) -> Div {
+    fn content(&self, t: Theme, badge: Option<Div>, _selected: bool) -> Div {
         let row = div().flex().items_center().gap_1();
         let title = if self.id.is_none() {
             "No epic".to_owned()
@@ -291,9 +291,9 @@ impl Shell {
                         .children(self.epic_message(repo, t, cx))
                         .child(self.graph.map.group_rows(
                             &tiles,
-                            |p| {
+                            |p, _| {
                                 let body = div()
-                                    .child(p.content(t, self.coverage_chip(repo, p.id(), t)))
+                                    .child(p.content(t, self.coverage_chip(repo, p.id(), t), false))
                                     .children(self.finished_action(repo, p.id(), t, cx));
                                 (body, self.standalone_tiles(repo, p, t, cx))
                             },
