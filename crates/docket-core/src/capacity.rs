@@ -1,10 +1,11 @@
 //! Build limits are preferences. The live terminal snapshot never goes to disk.
+use crate::coordinator::Config;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
@@ -19,7 +20,10 @@ struct Settings {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
+    /// The machine's total builds: the build limit plus one guaranteed slot per unparked project.
     pub global: Option<u32>,
+    /// Project roots, top first. Unlisted projects rank last, in `repos` order.
+    pub order: Vec<PathBuf>,
     // Accept pre-cutover configs without applying one prefix's cap to other clones.
     #[serde(rename = "repos")]
     _legacy: BTreeMap<String, u32>,
@@ -100,6 +104,87 @@ impl Capacity {
     }
 }
 
+/// What the machine's slot rules read from settings. Ranking consumes this and never reads files.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SlotSettings {
+    /// The owner's total. `None` when unset, so nothing can start.
+    pub total: Option<u32>,
+    /// Configured projects, without duplicates, in `repos` order.
+    pub repos: Vec<PathBuf>,
+    /// The owner's project order, top first.
+    pub order: Vec<PathBuf>,
+    /// Configured projects that are parked.
+    pub parked: BTreeSet<PathBuf>,
+    /// Optional per-project caps, applied after the guarantee. The caller supplies them.
+    pub caps: BTreeMap<PathBuf, u32>,
+}
+
+impl SlotSettings {
+    #[must_use]
+    pub fn new(limits: &Limits, config: &Config, caps: BTreeMap<PathBuf, u32>) -> Self {
+        let mut repos: Vec<PathBuf> = Vec::new();
+        for root in config.repos.iter().cloned().map(docket_platform::expand_home) {
+            if !repos.contains(&root) {
+                repos.push(root);
+            }
+        }
+        let parked = repos
+            .iter()
+            .filter(|root| config.is_parked(root))
+            .cloned()
+            .collect();
+        Self {
+            total: limits.global,
+            repos,
+            order: limits
+                .order
+                .iter()
+                .cloned()
+                .map(docket_platform::expand_home)
+                .collect(),
+            parked,
+            caps,
+        }
+    }
+
+    /// One guaranteed slot per unparked project.
+    #[must_use]
+    pub fn guaranteed(&self) -> usize {
+        self.repos
+            .iter()
+            .filter(|root| !self.parked.contains(*root))
+            .count()
+    }
+
+    /// The total minus the guaranteed slots, never below zero.
+    #[must_use]
+    pub fn shared(&self) -> Option<u32> {
+        self.total.map(|total| {
+            total.saturating_sub(u32::try_from(self.guaranteed()).unwrap_or(u32::MAX))
+        })
+    }
+
+    /// Configured projects, the owner's order first; unlisted projects keep `repos` order.
+    #[must_use]
+    pub fn ordered(&self) -> Vec<&PathBuf> {
+        let mut ranked: Vec<(usize, usize, &PathBuf)> = self
+            .repos
+            .iter()
+            .enumerate()
+            .map(|(index, root)| {
+                let place = self
+                    .order
+                    .iter()
+                    .position(|listed| listed == root)
+                    .unwrap_or(self.order.len());
+                (place, index, root)
+            })
+            .collect();
+        ranked.sort();
+        ranked.into_iter().map(|(_, _, root)| root).collect()
+    }
+}
+
 impl Limits {
     #[must_use]
     pub fn capacity(
@@ -137,9 +222,56 @@ impl Limits {
     /// # Errors
     /// Refuses unreadable or malformed settings rather than assuming unlimited work.
     pub fn read(path: &Path) -> io::Result<Self> {
-        Ok(toml::from_str::<Settings>(&source(path)?)
+        let limits = toml::from_str::<Settings>(&source(path)?)
             .map_err(io::Error::other)?
-            .builds)
+            .builds;
+        limits.check()?;
+        Ok(limits)
+    }
+
+    /// Refuse an order with an empty or repeated project; a malformed type fails to parse.
+    fn check(&self) -> io::Result<()> {
+        let mut seen = BTreeSet::new();
+        for root in &self.order {
+            if root.as_os_str().is_empty() {
+                return Err(io::Error::other("[builds] order has an empty project path"));
+            }
+            if !seen.insert(root) {
+                return Err(io::Error::other(format!(
+                    "[builds] order lists {} twice",
+                    root.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Set the owner's project order. An empty list removes it.
+    /// # Errors
+    /// Refuses repeated or empty projects, malformed config, a busy lock and failed publication.
+    pub fn set_order(path: &Path, order: &[PathBuf]) -> io::Result<Self> {
+        Self {
+            order: order.to_vec(),
+            ..Self::default()
+        }
+        .check()?;
+        edit_config(path, |doc| {
+            let builds = table(doc.as_table_mut(), "builds")?;
+            if order.is_empty() {
+                builds.remove("order");
+            } else {
+                let mut paths = toml_edit::Array::new();
+                for root in order {
+                    paths.push(
+                        root.to_str()
+                            .ok_or_else(|| io::Error::other("Project path is not UTF-8"))?,
+                    );
+                }
+                builds.insert("order", toml_edit::value(paths));
+            }
+            Ok(true)
+        })
+        .map(|(limits, _)| limits)
     }
 
     /// Edit one limit without rewriting unrelated preferences or comments.
@@ -324,5 +456,134 @@ mod lock_within_tests {
             .join()
             .unwrap()
             .expect("a lock released within the read bound is taken");
+    }
+}
+
+#[cfg(test)]
+mod slot_settings_tests {
+    use super::{Limits, SlotSettings};
+    use crate::coordinator::Config;
+    use std::{collections::BTreeMap, path::PathBuf};
+
+    fn roots(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(|name| PathBuf::from(format!("/nope/{name}"))).collect()
+    }
+
+    fn slots(total: Option<u32>, names: &[&str], parked: &[&str]) -> SlotSettings {
+        let config = Config {
+            repos: roots(names),
+            parked: roots(parked).into_iter().collect(),
+            ..Config::default()
+        };
+        let limits = Limits {
+            global: total,
+            ..Limits::default()
+        };
+        SlotSettings::new(&limits, &config, BTreeMap::new())
+    }
+
+    #[test]
+    fn total_minus_unparked_is_shared() {
+        let s = slots(Some(8), &["a", "b", "c"], &[]);
+        assert_eq!((s.total, s.guaranteed(), s.shared()), (Some(8), 3, Some(5)));
+    }
+
+    #[test]
+    fn parking_moves_a_guaranteed_slot_into_shared() {
+        let s = slots(Some(8), &["a", "b", "c"], &["c"]);
+        assert_eq!((s.guaranteed(), s.shared()), (2, Some(6)));
+    }
+
+    #[test]
+    fn shared_never_goes_below_zero() {
+        let s = slots(Some(3), &["a", "b", "c", "d"], &[]);
+        assert_eq!((s.guaranteed(), s.shared()), (4, Some(0)));
+    }
+
+    #[test]
+    fn unset_total_has_no_shared_number() {
+        let s = slots(None, &["a", "b", "c"], &[]);
+        assert_eq!((s.guaranteed(), s.shared()), (3, None));
+    }
+
+    #[test]
+    fn duplicate_repos_count_once() {
+        let s = slots(Some(8), &["a", "a", "b"], &[]);
+        assert_eq!(s.guaranteed(), 2);
+    }
+
+    #[test]
+    fn unlisted_projects_rank_last_in_repos_order() {
+        let mut s = slots(Some(8), &["dotfiles", "skills", "docket", "other"], &[]);
+        s.order = roots(&["docket", "skills", "dotfiles"]);
+        let names: Vec<_> = s
+            .ordered()
+            .into_iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(names, ["docket", "skills", "dotfiles", "other"]);
+    }
+
+    fn write(dir: &std::path::Path, text: &str) -> PathBuf {
+        let path = dir.join("config.toml");
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn read_refuses_a_malformed_order() {
+        let dir = tempfile::tempdir().unwrap();
+        for text in [
+            "[builds]\norder = \"docket\"\n",
+            "[builds]\norder = [1]\n",
+            "[builds]\norder = [\"/a\", \"/a\"]\n",
+            "[builds]\norder = [\"\"]\n",
+        ] {
+            let path = write(dir.path(), text);
+            assert!(Limits::read(&path).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn set_order_keeps_unrelated_settings_and_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            dir.path(),
+            "# keep me\nnotifications = false\n[builds]\nglobal = 8 # the total\n",
+        );
+        let limits = Limits::set_order(&path, &roots(&["docket", "skills"])).unwrap();
+        assert_eq!(limits.order, roots(&["docket", "skills"]));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# keep me"), "{text}");
+        assert!(text.contains("notifications = false"), "{text}");
+        assert!(text.contains("global = 8 # the total"), "{text}");
+        assert_eq!(Limits::read(&path).unwrap().global, Some(8));
+    }
+
+    #[test]
+    fn set_order_refuses_duplicates_and_leaves_the_file_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "[builds]\nglobal = 8\n");
+        assert!(Limits::set_order(&path, &roots(&["a", "a"])).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[builds]\nglobal = 8\n");
+    }
+
+    #[test]
+    fn set_order_replaces_a_malformed_order_that_reads_refuse() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "[builds]\norder = \"docket\"\n");
+        assert!(Limits::read(&path).is_err());
+        Limits::set_order(&path, &roots(&["a"])).unwrap();
+        assert_eq!(Limits::read(&path).unwrap().order, roots(&["a"]));
+    }
+
+    #[test]
+    fn empty_order_removes_the_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "[builds]\nglobal = 8\norder = [\"/a\"]\n");
+        Limits::set_order(&path, &[]).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("order"), "{text}");
+        assert_eq!(Limits::read(&path).unwrap().global, Some(8));
     }
 }
