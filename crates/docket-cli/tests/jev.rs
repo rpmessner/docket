@@ -1,5 +1,5 @@
 //! Jev scoring through the CLI. A recording `curl` stands in for the network;
-//! nothing reaches TypeSafe.
+//! nothing reaches `TypeSafe`.
 mod support;
 #[cfg(test)]
 mod tests {
@@ -13,7 +13,7 @@ mod tests {
     };
 
     const TICKET: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
-    /// A throwaway value made up for these tests, not a TypeSafe key.
+    /// A throwaway value made up for these tests, not a `TypeSafe` key.
     const KEY: &str = "fixture-not-a-key-7f3a";
     const REPLY: &str = r#"{"model":"jev-1.16.0","answers":{"model":{"type":"choice","choice":"opus","confidence":0.8,"probabilities":{}},"size":{"type":"choice","choice":"large","confidence":0.7,"probabilities":{}}},"usage":{"input_tokens":1,"output_tokens":0}}"#;
 
