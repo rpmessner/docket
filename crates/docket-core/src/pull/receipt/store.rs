@@ -375,7 +375,7 @@ impl<'a> Store<'a> {
     /// The earlier approved head that `head` carries, and its approval.
     /// # Errors
     /// Why it carries nothing.
-    pub fn carried(
+    fn carried(
         &self,
         head: &str,
         head_ref_name: &str,
@@ -389,7 +389,7 @@ impl<'a> Store<'a> {
             None => self.checkout.clone(),
         };
         let mut graph =
-            GitGraph::open(&repo, base_ref_name).map_err(|_error| NoCarry::Unreadable)?;
+            GitGraph::open(&repo, base_ref_name, head).map_err(|_error| NoCarry::Unreadable)?;
         let approved = carry(
             &mut graph,
             head,

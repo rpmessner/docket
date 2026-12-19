@@ -53,26 +53,29 @@ fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 impl GitGraph {
-    /// Borrow `repo`'s objects and resolve the cached `origin/<base_ref_name>`.
+    /// Borrow `repo`'s objects for the commit `head` and resolve the cached
+    /// `origin/<base_ref_name>`.
     /// # Errors
-    /// The repository, its objects or the cached base ref cannot be read.
-    pub fn open(repo: &Path, base_ref_name: &str) -> io::Result<Self> {
+    /// The repository, its objects, `head` or the cached base ref cannot be read.
+    pub fn open(repo: &Path, base_ref_name: &str, head: &str) -> io::Result<Self> {
+        // One process first: most heads that carry nothing are not local commits at all.
+        let mut git = Repository::checkout_git(repo);
+        git.env("GIT_NO_REPLACE_OBJECTS", "1")
+            .args([
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-path",
+                "objects",
+            ])
+            .arg(format!("{}^{{commit}}", oid(head)?));
+        let found = text(checkout::run(repo, None, TIMEOUT, SMALL, git)?, "head")?;
+        let objects = PathBuf::from(found.lines().next().unwrap_or_default());
         let mut git = Repository::checkout_git(repo);
         git.args(["show-ref", "--verify", "--hash"])
             .arg(format!("refs/remotes/origin/{base_ref_name}"));
         let base =
             oid(text(checkout::run(repo, None, TIMEOUT, SMALL, git)?, "base ref")?.trim_end())?;
-        let mut git = Repository::checkout_git(repo);
-        git.args([
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "objects",
-        ]);
-        let objects = PathBuf::from(
-            text(checkout::run(repo, None, TIMEOUT, SMALL, git)?, "objects")?.trim_end(),
-        );
-        if !objects.is_dir() {
+        if !objects.is_absolute() || !objects.is_dir() {
             return Err(unreadable("objects"));
         }
         let scratch = tempfile::Builder::new().prefix("docket-carry").tempdir()?;

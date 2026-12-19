@@ -185,10 +185,6 @@ mod carry {
             Store::local(URL, &self.root, false).expect("store")
         }
 
-        fn graph(&self) -> GitGraph {
-            GitGraph::open(&self.code, "main").expect("graph")
-        }
-
         fn verdict(&self, head: &str, branch: &str) -> Result<Allowed, Verdict> {
             self.store()
                 .merge_verdict(head, branch, "main", LiveCheck::PASSING, &[], || {
@@ -197,7 +193,10 @@ mod carry {
         }
 
         fn why(&self, head: &str, branch: &str) -> Result<String, NoCarry> {
-            let mut graph = self.graph();
+            // As `Store::carried`: a graph that cannot open carries nothing.
+            let Ok(mut graph) = GitGraph::open(&self.code, "main", head) else {
+                return Err(NoCarry::Unreadable);
+            };
             let approved = |oid: &str| {
                 self.root
                     .join(format!(
