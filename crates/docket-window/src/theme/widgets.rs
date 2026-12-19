@@ -1,8 +1,5 @@
 use super::Theme;
-use gpui::{
-    Animation, AnimationExt, App, Div, FontWeight, Transformation, div, prelude::*, px, radians,
-    rgb,
-};
+use gpui::{App, Div, FontWeight, div, prelude::*, px, rgb};
 
 // A capture creates its own GPUI app and text system, even in the same process.
 struct UiFont(&'static str);
@@ -43,14 +40,12 @@ const BUILDING_TURN: std::time::Duration = std::time::Duration::from_millis(800)
 // Building glyphs animate. Each turn still takes BUILDING_TURN.
 const BUILDING_FPS: f32 = 8.;
 
-// The Building glyph turns through gpui's synced animation: the phase comes from the
-// app's shared clock, and gpui draws the starting pose under reduced motion, so the
-// glyph stays still. A timed transform is only moved by gpui's frame loop, which a
-// headless window never runs, so the turn could not be observed in a test.
-fn building_turn(svg: gpui::Svg, delta: f32) -> gpui::Svg {
-    svg.with_transformation(Transformation::rotate(radians(
-        delta * std::f32::consts::TAU,
-    )))
+// gpui phase-locks every timed transformation to one app clock, paints the SVG once
+// and moves it without a re-render. Under reduced motion gpui draws the starting
+// pose, so the glyph stays still.
+fn building_turn() -> gpui::TimedTransformation {
+    gpui::TimedTransformation::rotation(BUILDING_TURN, gpui::Transformation::default())
+        .with_max_fps(BUILDING_FPS)
 }
 
 static PROSE_FONTS: std::sync::OnceLock<(&'static str, &'static str)> = std::sync::OnceLock::new();
@@ -187,13 +182,9 @@ impl Theme {
             .size(px(size));
         if state == docket_core::graph::State::Building {
             return slot.child(
-                Icon::Working.draw(size, color).with_animation(
-                    "building-turn",
-                    Animation::new(BUILDING_TURN)
-                        .repeat_synced()
-                        .with_max_fps(BUILDING_FPS),
-                    building_turn,
-                ),
+                Icon::Working
+                    .draw(size, color)
+                    .with_timed_transformation(building_turn()),
             );
         }
         let bytes = match state {
@@ -250,15 +241,17 @@ impl Theme {
 
 #[cfg(test)]
 mod building_turn_tests {
-    use super::{BUILDING_FPS, BUILDING_TURN};
-    use gpui::{Transformation, radians};
+    use super::{BUILDING_FPS, BUILDING_TURN, building_turn};
+    use gpui::{TimedTransformation, Transformation};
 
     #[test]
     fn building_turn_is_a_sampled_full_turn_not_a_static_pose() {
         // Matches the 800 ms cycle in evidence/herdr-sample.md.
         assert_eq!(BUILDING_TURN.as_millis(), 800);
         assert!((BUILDING_FPS - 8.).abs() < f32::EPSILON);
-        let quarter = Transformation::rotate(radians(std::f32::consts::FRAC_PI_2));
-        assert_ne!(quarter, Transformation::default());
+        assert_ne!(
+            building_turn(),
+            <TimedTransformation as From<Transformation>>::from(Transformation::default())
+        );
     }
 }
