@@ -43,8 +43,14 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
     }
     let mut book =
         remote::Book::open(&docket_platform::data_dir()?.join(docket_core::store_paths::REMOTE))?;
+    let mut scored = None;
     let bytes = match verb {
-        ACT => serde_json::to_vec(&book.act(&serde_json::from_slice(&bytes)?)?)?,
+        ACT => {
+            let request: remote::Request = serde_json::from_slice(&bytes)?;
+            let receipt = book.act(&request)?;
+            scored = Some(PathBuf::from(request.project));
+            serde_json::to_vec(&receipt)?
+        }
         "notify" => serde_json::to_vec(&book.notify(&serde_json::from_slice(&bytes)?)?)?,
         "retire" => serde_json::to_vec(&book.retire(&serde_json::from_slice(&bytes)?)?)?,
         "snapshot" if version.read.as_deref() == Some("detail") => {
@@ -80,7 +86,14 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
     if bytes.len() >= 8_000_000 {
         return Err(io::Error::other("Overview exceeds the Herdr reply limit"));
     }
-    io::stdout().lock().write_all(&bytes)
+    let mut out = io::stdout().lock();
+    out.write_all(&bytes)?;
+    out.flush()?;
+    // Reply first: a remote Go must not wait on Jev.
+    if let Some(project) = scored {
+        docket_core::jev::after_write(&project);
+    }
+    Ok(())
 }
 
 fn document(store: String, request: &remote::DocumentRequest) -> io::Result<Vec<u8>> {

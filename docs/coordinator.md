@@ -33,19 +33,24 @@ from a feature branch into the integration branch. Never commit to `main`.
 
 1. The ticket has the owner's Go and `docket ready` lists it, or its only open blocker is already on
    the integration branch.
-2. `git worktree add --no-track -b <branch> <sibling folder> <integration branch>` from the main
-   checkout. Record the base commit.
+2. From the main checkout, `python3 ~/dev/utils/skills/skills/dispatch/scripts/launch.py prepare <id> --name <build> --branch <branch>`.
+   It creates the sibling worktree from the integration branch (`docket branch`) and records the base commit
+   in the build's `loop.md`. Do not run `git worktree add` by hand.
 3. Copy the ticket file into the worktree **from the integration branch's version if it exists there**;
    only a ticket created since then is copied from the main checkout. A main checkout copy can carry a
    legacy `go:` line that fails the round-trip test.
-4. Write the brief with the file tool at the path `docket doc path brief <id> --next` returns. Start from
-   the newest brief under `builds/`: its Standing rules block carries the rules that have bitten.
+4. Write the fills file (dispatch's `launch.md`, Fills file), then run `launch.py fill <id> --from <fills file>`;
+   launch.py writes the brief at the path `docket doc path brief <id> --next` returns. Start from the newest
+   brief under `builds/`: its Standing rules block carries the rules that have bitten.
 5. Before writing "What exists" in a brief, read the code at the base commit. Tickets written days
    earlier describe an older window; two briefs on 2026-12-14 asked for work that had already shipped.
-6. Launch with `hc run` as the `dispatch` skill shows, confirm it reached working, append to the loop
-   record.
+6. Run `launch.py start <id>`. It starts the build in its own Herdr space and logs the stage and terminal in
+   the loop record. Confirm the terminal reached working. Never launch a build with a bare `hc run`.
+   `launch.py go <id> --name <build> --branch <branch> --from <fills file>` does steps 2, 4 and 6 in one call;
+   use it only when step 3 needs no copy.
 
-Launch everything that is ready at once. Parallel builds that touch the same view are expected;
+Launch everything that is ready, one `launch.py` command after another from the main checkout (dispatch's
+`launch.md`, Launch a build). Parallel builds that touch the same view are expected;
 conflicts are fixed at integration, not avoided by running one at a time.
 
 ## Closing out a build
