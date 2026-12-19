@@ -10,6 +10,8 @@ mod jump;
 const SINGLE_ROW: u32 = 530;
 pub(super) use jump::Jump;
 
+// Board, List and the legend order: Blocked, Ready, Building, Done. A count
+// above zero on an open status is a tinted pill; zero and Done are muted text.
 fn counts(t: Theme, d: &Diagram, compact: bool) -> Div {
     let [building, ready, blocked] = t.colors;
     let mut chips = div().flex().flex_none().items_center().gap_2().text_xs();
@@ -17,19 +19,33 @@ fn counts(t: Theme, d: &Diagram, compact: bool) -> Div {
         (Status::Blocked, "Blocked", blocked),
         (Status::Ready, "Ready", ready),
         (Status::Building, "Building", building),
+        (Status::Closed, "Done", t.muted),
     ] {
         let count = d.cards.iter().filter(|c| c.state == state).count();
         let bracket = Theme::count_bracket(count);
         let text = format!("{label} {bracket}");
-        let chip = t
-            .pill(color)
+        let tinted = count > 0 && state != Status::Closed;
+        let (mark, chip) = if tinted {
+            (t.state_mark_sized(state, 11.), t.pill(color))
+        } else {
+            (
+                Theme::state_mark_colored(state, t.muted, 11.),
+                div().flex().items_center().text_color(rgb(t.muted)),
+            )
+        };
+        let chip = chip
             .text_xs()
             .px_1()
             .gap(px(4.))
             .id(label)
             .aria_label(text.clone())
-            .child(t.state_mark_sized(state, 11.))
-            .child(if compact { bracket } else { text.clone() });
+            .child(mark)
+            .child(if compact {
+                count.to_string()
+            } else {
+                text.clone()
+            })
+            .map(crate::hit!(format!("Graph count {label}")));
         chips = chips.child(chip.tooltip(move |_, cx| cx.new(|_| Tip(text.clone(), t)).into()));
     }
     chips
