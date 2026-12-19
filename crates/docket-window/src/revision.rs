@@ -6,15 +6,9 @@ use gpui::{
     Bounds, Div, KeyDownEvent, MouseDownEvent, Pixels, Stateful, Window, canvas, div, prelude::*,
     px, rgb,
 };
-use std::{
-    os::unix::process::CommandExt,
-    process::{Command, Stdio},
-    sync::OnceLock,
-};
+use std::sync::OnceLock;
 
 static WINDOW_GENERATION: OnceLock<Option<u64>> = OnceLock::new();
-
-const RELAUNCH_WAIT_SCRIPT: &str = r#"i=0; while kill -0 "$1" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done; exec docket ui"#;
 
 fn installed() -> Option<InstalledRevision> {
     let Ok(dir) = docket_platform::data_dir() else {
@@ -65,34 +59,6 @@ impl Mark {
 
 fn short(sha: &str) -> &str {
     docket_wire::short_sha(sha)
-}
-
-/// Relaunch as the installed build: close this window once it has exited, then
-/// start `docket ui`. Stages, verifies and installs nothing. Fails before the
-/// window closes if the installed `docket` cannot run.
-fn relaunch_installed_window() -> Result<(), String> {
-    let check = Command::new("docket")
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|e| format!("Cannot run docket: {e}"))?;
-    if !check.success() {
-        return Err("Cannot run docket --version".into());
-    }
-    Command::new("sh")
-        .arg("-c")
-        .arg(RELAUNCH_WAIT_SCRIPT)
-        .arg("docket-relaunch")
-        .arg(std::process::id().to_string())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .map(drop)
-        .map_err(|e| format!("Cannot start the relaunch: {e}"))
 }
 
 impl Shell {
@@ -155,7 +121,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        match relaunch_installed_window() {
+        match docket_platform::window_relaunch::relaunch_installed_window(std::process::id()) {
             Ok(()) => cx.quit(),
             Err(message) => {
                 self.revision.error = Some(message);
