@@ -448,6 +448,13 @@ mod model {
             ),
             Verdict::ChecksFailed
         );
+    }
+
+    #[test]
+    fn a_malformed_committed_setting_refuses_only_where_it_applies() {
+        let dir = tempfile::tempdir().expect("temp");
+        let status = checks(Checks::Passed);
+        let mut read = false;
 
         // A malformed advisory list matters only with the setting on.
         for (setting, expected) in [
