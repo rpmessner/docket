@@ -156,6 +156,14 @@ impl<'a> Store<'a> {
         })
     }
 
+    /// Reuse rules already resolved for this checkout (one resolution per listing).
+    #[must_use]
+    pub fn with_rules(self, rules: &Rules) -> Self {
+        // A link was read eagerly and is the same answer.
+        drop(self.rules.set(rules.clone()));
+        self
+    }
+
     /// Override the protected trust-store and journal root (for isolated scratch tests).
     #[must_use]
     pub fn with_trust_root(mut self, root: PathBuf) -> Self {

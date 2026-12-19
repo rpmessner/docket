@@ -45,12 +45,6 @@ impl Rules {
         }
     }
 
-    /// Whether recorded and target checks apply.
-    #[must_use]
-    pub const fn restricted(&self) -> bool {
-        !matches!(self, Self::Open)
-    }
-
     #[must_use]
     pub const fn is_linked(&self) -> bool {
         matches!(self, Self::WorkBranch { linked: true, .. })

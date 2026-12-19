@@ -30,14 +30,18 @@ pub fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
         return Err("Too many open pull requests");
     }
     let mut seen = std::collections::BTreeSet::new();
+    let rules = crate::pull::rules::Rules::resolve(root);
     for p in &mut rows {
         if !repo.pull(p.number).eq_ignore_ascii_case(&p.url) || !seen.insert(p.number) {
             return Err("Unexpected GitHub pull URL");
         }
         p.details.image_version = Some(p.image_version().map_err(|_error| "Cannot version pull")?);
         p.details.approval_version = Some(1);
-        let provenance = Store::local(&p.url, root, kind == Kind::Watch)
-            .and_then(|store| store.provenance_pull(&p.oid, &p.head, &p.base));
+        let provenance = Store::local(&p.url, root, kind == Kind::Watch).and_then(|store| {
+            store
+                .with_rules(&rules)
+                .provenance_pull(&p.oid, &p.head, &p.base)
+        });
         p.details.approved_from = None;
         p.details.approved_at = None;
         p.approved = match provenance {
