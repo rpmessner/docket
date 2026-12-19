@@ -8,6 +8,8 @@ pub(super) struct Body {
     pub specified: usize,
     pub changes: BTreeMap<String, Vec<String>>,
     pub captures: Vec<String>,
+    /// Every picture in body order, wherever it sits. The viewer counts these too.
+    pub pictures: Vec<String>,
     pub rows: BTreeMap<String, Vec<[Cell; 2]>>,
     pub ambiguous: bool,
 }
@@ -73,13 +75,17 @@ impl Body {
                 | Tag::Image { .. }),
             ) = &event
             {
-                if let Tag::Image { dest_url, .. } = tag
-                    && let Some(cell) = cells.last_mut()
-                {
-                    cell.images.push(dest_url.to_string());
+                if let Tag::Image { dest_url, .. } = tag {
+                    body.pictures.push(dest_url.to_string());
+                    if let Some(cell) = cells.last_mut() {
+                        cell.images.push(dest_url.to_string());
+                    }
                 }
                 let mut depth = 1usize;
                 for nested in events.by_ref() {
+                    if let Event::Start(Tag::Image { dest_url, .. }) = &nested {
+                        body.pictures.push(dest_url.to_string());
+                    }
                     if matches!(nested, Event::Start(_)) {
                         depth = depth.saturating_add(1);
                     }

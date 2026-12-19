@@ -1,7 +1,10 @@
 //! One evidence source per project: `pr-assets` for unlinked repos, local files
 //! in the ticket checkout for linked repos.
 use crate::{Repository, forge, question::design::segment};
-use std::{fs::File, io, path::Path};
+use std::{collections::BTreeSet, fs::File, io, path::Path};
+
+/// Pictures the reader's viewer shows: the first this many of a body's pictures, in body order.
+pub const PICTURE_LIMIT: usize = 16;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Source {
@@ -61,6 +64,20 @@ impl Source {
             Self::Local => reference,
         }
     }
+}
+
+/// Distinct URLs the viewer can show, in body order. Callers take `PICTURE_LIMIT` of them.
+#[must_use]
+pub fn picture_order<'a>(urls: impl IntoIterator<Item = &'a str>, source: Source) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    urls.into_iter()
+        .filter(|url| match source {
+            Source::PrAssets => forge::endpoint(url).is_some(),
+            Source::Local => valid_local_path(url),
+        })
+        .filter(|url| seen.insert(*url))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Relative PNG path confined beneath the ticket checkout root.

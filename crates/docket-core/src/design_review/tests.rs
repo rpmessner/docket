@@ -292,3 +292,81 @@ fn replay_158_badge_pictures_do_not_cover_warnings() {
             .any(|gap| gap.to_string() == "docket-av0/warning-colours: missing After")
     );
 }
+
+fn picture_fixture() -> Designs {
+    let mut designs = fixture();
+    let pick = designs.marked.get_mut(ID).unwrap().as_mut().unwrap();
+    pick.changes = (1..=7).map(|i| format!("step{i}")).collect();
+    designs
+}
+// Seven changes give fourteen required captures. `extras` pictures precede the Evidence table
+// when `extras_first`, and follow it otherwise.
+fn picture_body(extras: usize, extras_first: bool) -> String {
+    let mut summary = vec![
+        "## Summary".to_owned(),
+        format!("Tickets: {ID}"),
+        format!("Design: {ID} {PICK}"),
+    ];
+    summary.extend((1..=7).map(|i| format!("Visual change: {ID}/step{i}: Change step {i}")));
+    let extra: Vec<String> = (1..=extras)
+        .map(|i| {
+            let url = fixture_image("demo/alpha", ID, "extra", &format!("shot{i}"));
+            format!("![extra]({url})")
+        })
+        .collect();
+    let rows: Vec<String> = (1..=7)
+        .map(|i| {
+            let before = fixture_image("demo/alpha", ID, &format!("step{i}"), "before");
+            let after = fixture_image("demo/alpha", ID, &format!("step{i}"), "after");
+            format!("{ID}/step{i} | ![base]({before}) | ![head]({after})")
+        })
+        .collect();
+    let evidence = [
+        "## Evidence".to_owned(),
+        format!("Captured: {BASE} {HEAD}"),
+        String::new(),
+        "Change | Before | After".to_owned(),
+        "---|---|---".to_owned(),
+    ]
+    .into_iter()
+    .chain(rows)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let context = format!("## Context\n{}", extra.join(" "));
+    let head = summary.join("\n");
+    if extras_first {
+        format!("{head}\n\n{context}\n\n{evidence}\n")
+    } else {
+        format!("{head}\n\n{evidence}\n\n{context}\n")
+    }
+}
+
+#[test]
+fn pictures_past_the_window_limit_are_named() {
+    let designs = picture_fixture();
+    let late = designs.check_body(&picture_body(6, true), BASE, HEAD, &[ID]);
+    let gap = |step: usize, item: &'static str, picture: usize| Gap {
+        subject: format!("{ID}/step{step}"),
+        item,
+        reason: format!("beyond the window's first 16, picture {picture}"),
+    };
+    assert_eq!(
+        late.gaps,
+        [
+            gap(6, "Before", 17),
+            gap(6, "After", 18),
+            gap(7, "Before", 19),
+            gap(7, "After", 20),
+        ]
+    );
+    let screen = designs.check(&picture_body(6, true), ID, "demo/alpha", BASE, HEAD);
+    assert_eq!(screen.gaps, late.gaps);
+}
+
+#[test]
+fn pictures_after_the_evidence_table_pass_within_the_window_limit() {
+    let designs = picture_fixture();
+    let ok = designs.check_body(&picture_body(6, false), BASE, HEAD, &[ID]);
+    assert_eq!(ok.gaps, []);
+    assert_eq!(ok.images.len(), 14);
+}

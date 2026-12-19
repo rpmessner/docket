@@ -1,6 +1,6 @@
 use super::{
     Shell,
-    forge::{endpoint, fetch_image, immutable},
+    forge::{fetch_image, immutable},
 };
 use crate::markdown::{self, Block, Kind};
 use gpui::{RenderImage, prelude::*};
@@ -16,7 +16,7 @@ use std::{
 };
 
 const LIMIT: u64 = 8 * 1024 * 1024;
-pub(crate) const COUNT: usize = 16;
+pub(crate) const COUNT: usize = docket_core::evidence::PICTURE_LIMIT;
 
 // Derive the card state from the reader's pictures, never a second load queue.
 docket_fsm::machine! {
@@ -327,32 +327,29 @@ pub(crate) fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
     screenshot_urls_for(blocks, docket_core::evidence::Source::PrAssets)
 }
 
+fn push_links<'a>(spans: impl Iterator<Item = &'a markdown::Span>, links: &mut Vec<&'a str>) {
+    for span in spans {
+        if span.image
+            && let Some(url) = &span.style.link
+        {
+            links.push(url.as_str());
+        }
+    }
+}
+
 pub(crate) fn screenshot_urls_for(
     blocks: &[Block],
     source: docket_core::evidence::Source,
 ) -> Vec<String> {
-    let mut urls = Vec::new();
+    let mut links = Vec::new();
     for block in blocks {
-        let mut collect = |span: &markdown::Span| {
-            if urls.len() < COUNT
-                && span.image
-                && let Some(url) = &span.style.link
-                && match source {
-                    docket_core::evidence::Source::PrAssets => endpoint(url).is_some(),
-                    docket_core::evidence::Source::Local => {
-                        docket_core::evidence::valid_local_path(url)
-                    }
-                }
-                && !urls.contains(url)
-            {
-                urls.push(url.clone());
-            }
-        };
-        block.spans.iter().for_each(&mut collect);
+        push_links(block.spans.iter(), &mut links);
         if let Kind::Table(rows) = &block.kind {
-            rows.iter().flatten().flatten().for_each(collect);
+            push_links(rows.iter().flatten().flatten(), &mut links);
         }
     }
+    let mut urls = docket_core::evidence::picture_order(links, source);
+    urls.truncate(COUNT);
     urls
 }
 
@@ -718,6 +715,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use docket_core::forge::endpoint;
     #[test]
     fn picture_limits_and_setup_are_not_download_failures() {
         for (width, height, reason) in [
