@@ -2,6 +2,7 @@
 //! 21). Every configured project is loaded; then, under one machine lock, the
 //! reader reads Herdr and the wait history, ranks, and appends the new lines.
 use crate::output::Facts;
+use docket_core::question::delivery::Wake;
 use docket_core::{
     Repository, Status, Ticket,
     capacity::{BuildSettings, Limits},
@@ -11,7 +12,7 @@ use docket_core::{
     slots::{
         Job, JobKind, Occupied, SlotSettings,
         history::History,
-        inputs,
+        inputs, notice,
         reading::{self, Reading, Seen},
     },
 };
@@ -248,7 +249,49 @@ impl Machine {
                 outcome
             }
         };
+        self.notify(reader, config, &slots);
         Ok((Some(snapshot), reader_facts(projects), slots))
+    }
+
+    /// The project whose ticket prefix this is, by its configured root.
+    fn root_of(&self, reader: &Repository, prefix: &str) -> Option<PathBuf> {
+        if reader.prefix() == Some(prefix) {
+            return Some(self.reader(reader));
+        }
+        self.others
+            .iter()
+            .find(|(_, repo)| repo.prefix() == Some(prefix))
+            .map(|(root, _)| root.clone())
+    }
+
+    /// One notice per grant this read wrote (decision 22). Parked or unreachable
+    /// routes send nothing; a refused or unknown delivery is not retried, as
+    /// ready notices are not after an ambiguous paste.
+    fn notify(&self, reader: &Repository, config: &Config, slots: &Slots) {
+        let Slots::Ranked(reading) = slots else {
+            return;
+        };
+        let owed = notice::owed(&reading.lines);
+        if owed.is_empty() {
+            return;
+        }
+        let zone = TimeZone::system();
+        let snapshot = herdr::coordinator_snapshot();
+        for line in owed {
+            let Some(root) = self.root_of(reader, &line.project) else {
+                continue;
+            };
+            let Some(start_by) = notice::start_by(line, &zone) else {
+                continue;
+            };
+            let route = config.resolve(&root, &snapshot);
+            let wake = Wake::Granted {
+                ticket: line.ticket.clone(),
+                job: line.job,
+                start_by,
+            };
+            drop(wake.attempt(&route));
+        }
     }
 }
 
