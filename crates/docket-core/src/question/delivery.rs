@@ -375,6 +375,21 @@ pub(crate) fn pull_outcome(
     )
 }
 
+/// The grant notice's route line. Its fields are checked before any Herdr contact.
+fn grant_line(
+    ticket: &str,
+    job: crate::slots::JobKind,
+    start_by: &str,
+) -> Result<String, DeliveryError> {
+    if !crate::valid_id(ticket) || !crate::slots::notice::valid_start_by(start_by) {
+        return Err(DeliveryError::Invalid("invalid wake identifier".into()));
+    }
+    Ok(format!(
+        "[docket] {}",
+        crate::slots::notice::text(ticket, job, start_by)
+    ))
+}
+
 fn valid_repo(name: &str) -> bool {
     !matches!(name, "" | "." | "..")
         && name
@@ -399,7 +414,7 @@ impl Wake {
     }
 
     fn send_line(&self, address: String, suffix: &'static str) -> Result<(), DeliveryError> {
-        let mut line = match self {
+        let line = match self {
             Self::RemovedGo(id) if crate::valid_id(id) => {
                 format!(
                     "[docket] triage: {id} removed direct Go. Recheck capacity before dispatch."
@@ -438,12 +453,7 @@ impl Wake {
                 ticket,
                 job,
                 start_by,
-            } if crate::valid_id(ticket) && crate::slots::notice::valid_start_by(start_by) => {
-                format!(
-                    "[docket] {}",
-                    crate::slots::notice::text(ticket, *job, start_by)
-                )
-            }
+            } => grant_line(ticket, *job, start_by)?,
             Self::Advisory { pull, head, check }
                 if crate::forge::pull_identity(pull).is_some()
                     && crate::pull::valid_head(head)
@@ -489,7 +499,6 @@ impl Wake {
             | Self::RemovedGo(_)
             | Self::Proposal(_)
             | Self::Ready(_)
-            | Self::Granted { .. }
             | Self::NewTickets(_)
             | Self::Merged(..)
             | Self::Advisory { .. }
@@ -500,14 +509,19 @@ impl Wake {
                 return Err(DeliveryError::Invalid("invalid wake identifier".into()));
             }
         };
-        line.push_str(suffix);
-        // Never truncate an ID into a different valid ticket. The full queue remains on disk.
-        if line.len() > 4096 {
-            return Err(DeliveryError::Invalid("wake exceeds 4096 bytes".into()));
-        }
-        let name = get(&address).map_err(DeliveryError::Refused)?.name;
-        guarded(&Asker { name, address }, &line, &line)
+        deliver(address, line, suffix)
     }
+}
+
+/// Append the route's suffix, refuse an oversized line, and paste it through the guard.
+fn deliver(address: String, mut line: String, suffix: &str) -> Result<(), DeliveryError> {
+    line.push_str(suffix);
+    // Never truncate an ID into a different valid ticket. The full queue remains on disk.
+    if line.len() > 4096 {
+        return Err(DeliveryError::Invalid("wake exceeds 4096 bytes".into()));
+    }
+    let name = get(&address).map_err(DeliveryError::Refused)?.name;
+    guarded(&Asker { name, address }, &line, &line)
 }
 
 pub(crate) fn owner_step(
