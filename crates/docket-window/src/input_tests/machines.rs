@@ -1373,3 +1373,32 @@ fn assert_signed_refusals_and_keyboard(s: &mut Session, width: u16) {
         "Enter must activate Approve on desktop at width {width}"
     );
 }
+
+#[test]
+fn far_pull_card_opens_github() {
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 1040.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.fixture("list", vec![]);
+        });
+        s.draw();
+        s.hit("work_mac");
+        s.shell
+            .update(&mut s.app, |shell, _| shell.machines.pull_fixture(false));
+        s.draw();
+        s.hit("Pull requests");
+        s.draw();
+        assert!(s.visible("Open on GitHub ↗"));
+        s.hit("Open on GitHub ↗");
+        // The far machines view returns its own state without recorded_open,
+        // so read the opener's record from the shell.
+        let opened = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.evidence.recorded.clone());
+        assert_eq!(
+            opened.as_deref(),
+            Some("https://github.com/demo/alpha/pull/42")
+        );
+    }
+}
