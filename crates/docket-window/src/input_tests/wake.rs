@@ -3,6 +3,7 @@ use crate::pulls::tests::{SAMPLE, stub};
 use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
+mod approval_retry;
 mod backlog;
 mod chrome;
 #[path = "../../../test-support/executable.rs"]
@@ -50,6 +51,7 @@ if test "$*" = 'server status --json'; then
   echo '{"pid":123}'
   exit 0
 fi
+if test "$1 $2" = 'get t99' && test -f "$TMPDIR/unreachable"; then exit 1; fi
 if test -f "$TMPDIR/scoped"; then
   if test "$1" = ls && test -f "$TMPDIR/slow-list"; then
     /bin/mv "$TMPDIR/slow-list" "$TMPDIR/delayed" || exit 1
@@ -526,6 +528,7 @@ fn watched_approval() {
     assert_eq!(s.state().pulls_by_repo[&root], 0);
     assert_eq!(messages().lines().count(), 1);
     assert!(messages().contains("docket pull show https://github.com/demo/gamma/pull/7 --json"));
+    assert!(s.records().iter().any(|r| matches!(&r.detail, docket_wire::Detail::NoticeSent { subject } if subject == "pull https://github.com/demo/gamma/pull/7")));
     let listing = watch_listing(true);
     for width in [658., 1198.] {
         let mut fresh = Session::sized(width, 720.);
@@ -694,6 +697,58 @@ fn filing_terminal() {
     }
     assert!(messages().contains(&format!("t99 [docket] ready: {}", own.id)));
     assert!(!root.join(".git/docket/filers").join(own.id).exists());
+}
+
+#[test]
+fn wayfinder_go_sends_no_ready_wake() {
+    if !isolated("wayfinder_go_sends_no_ready_wake") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    reload_override(&mut s);
+    let map = docket_core::Repository::write(&root, |repo| {
+        super::proposed_task(repo, "Map research".into(), None)
+    })
+    .unwrap();
+    let plain = docket_core::Repository::write(&root, |repo| {
+        super::proposed_task(repo, "Plain build".into(), None)
+    })
+    .unwrap();
+    let ticket = root.join("tickets").join(format!("{}.md", map.id));
+    let source = fs::read_to_string(&ticket).unwrap();
+    assert!(source.contains("labels: []"), "{source}");
+    fs::File::create(&ticket)
+        .unwrap()
+        .write_all(
+            source
+                .replace("labels: []", "labels: [wayfinder:research]")
+                .as_bytes(),
+        )
+        .unwrap();
+    reload_override(&mut s);
+    let mut repo = docket_core::Repository::load(&root).unwrap();
+    repo.edit_go(&map.id, true, Some(docket_core::Role::Owner))
+        .unwrap();
+    repo.edit_go(&plain.id, true, Some(docket_core::Role::Owner))
+        .unwrap();
+    for _ in 0..3 {
+        reload_override(&mut s);
+    }
+    // The new-ticket decision notice names every filed ticket; only ready wakes are barred.
+    let ready: Vec<_> = messages()
+        .lines()
+        .filter(|line| line.contains("[docket] ready:"))
+        .map(str::to_owned)
+        .collect();
+    assert!(
+        ready.iter().any(|line| line.contains(&plain.id)),
+        "{ready:?}"
+    );
+    assert!(
+        ready.iter().all(|line| !line.contains(&map.id)),
+        "{ready:?}"
+    );
 }
 
 fn approve_while_idle() -> (Session, String) {

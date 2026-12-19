@@ -174,26 +174,42 @@ impl Limits {
     }
 }
 
-/// Longest wait for the config lock. It outlasts a fork-to-exec window (a concurrent
-/// fork can hold a copy of the lock descriptor, since flock is per open file
-/// description) by orders of magnitude, and stays short for window handlers.
-const CONFIG_LOCK_WAIT: Duration = Duration::from_secs(2);
-const CONFIG_LOCK_RETRY: Duration = Duration::from_millis(5);
+/// Longest wait for a docket lock file. A concurrent fork can hold a copy of the
+/// descriptor until its exec (flock is per open file description), which is far
+/// shorter than this; a competing writer that outlasts it is refused. Short enough
+/// for window handlers.
+pub(crate) const LOCK_WAIT: Duration = Duration::from_secs(2);
+/// Longest wait for a foreign read's shared lock. Long enough for a fork-to-exec
+/// window to close; short enough that a read never stalls behind a real writer.
+pub(crate) const READ_LOCK_WAIT: Duration = Duration::from_millis(50);
+const LOCK_RETRY: Duration = Duration::from_millis(5);
 
 /// Take an exclusive lock, retrying `try_lock` until `bound`. A lock still held
 /// after `bound` is a competing writer and fails with `WouldBlock`.
 pub(crate) fn lock_within(file: &fs::File, bound: Duration) -> io::Result<()> {
+    retry_within(bound, || file.try_lock()).map_err(|e| match e {
+        fs::TryLockError::WouldBlock => io::Error::other(fs::TryLockError::WouldBlock),
+        fs::TryLockError::Error(error) => error,
+    })
+}
+
+/// Shared variant of `lock_within` for reads. A refusal keeps the plain
+/// `try_lock_shared` error shape (`WouldBlock` kind) that readers already report.
+pub(crate) fn lock_shared_within(file: &fs::File, bound: Duration) -> io::Result<()> {
+    retry_within(bound, || file.try_lock_shared()).map_err(io::Error::from)
+}
+
+fn retry_within(
+    bound: Duration,
+    attempt: impl Fn() -> Result<(), fs::TryLockError>,
+) -> Result<(), fs::TryLockError> {
     let start = Instant::now();
     loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(()),
+        match attempt() {
             Err(fs::TryLockError::WouldBlock) if start.elapsed() < bound => {
-                thread::sleep(CONFIG_LOCK_RETRY);
+                thread::sleep(LOCK_RETRY);
             }
-            Err(fs::TryLockError::WouldBlock) => {
-                return Err(io::Error::other(fs::TryLockError::WouldBlock));
-            }
-            Err(fs::TryLockError::Error(error)) => return Err(error),
+            result => return result,
         }
     }
 }
@@ -212,7 +228,7 @@ pub(crate) fn edit_config(
         .truncate(false)
         .write(true)
         .open(dir.join("config.lock"))?;
-    lock_within(&lock, CONFIG_LOCK_WAIT)?;
+    lock_within(&lock, LOCK_WAIT)?;
     if path.is_symlink() {
         return Err(io::Error::other("cannot replace symlinked config"));
     }
@@ -247,4 +263,66 @@ fn table<'a>(parent: &'a mut dyn TableLike, key: &str) -> io::Result<&'a mut dyn
         .or_insert(Item::Table(Table::new()))
         .as_table_like_mut()
         .ok_or_else(|| io::Error::other(format!("expected a table for {key}")))
+}
+
+#[cfg(test)]
+mod lock_within_tests {
+    use super::{LOCK_WAIT, READ_LOCK_WAIT, lock_shared_within, lock_within};
+    use std::time::Duration;
+    use std::{fs, io, path::Path, thread};
+
+    fn open(dir: &Path) -> fs::File {
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join("lock"))
+            .unwrap()
+    }
+
+    #[test]
+    fn lock_within_refuses_a_lock_held_past_the_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let holder = open(dir.path());
+        holder.lock().unwrap();
+        let error = lock_within(&open(dir.path()), Duration::ZERO).unwrap_err();
+        assert!(format!("{error:?}").contains("WouldBlock"), "{error:?}");
+    }
+
+    #[test]
+    fn lock_within_takes_a_lock_released_during_the_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let holder = open(dir.path());
+        holder.lock().unwrap();
+        let waiter = open(dir.path());
+        let caller = thread::spawn(move || lock_within(&waiter, LOCK_WAIT));
+        drop(holder);
+        caller
+            .join()
+            .unwrap()
+            .expect("a briefly held lock is taken within the bound");
+    }
+
+    #[test]
+    fn shared_wait_refuses_an_exclusive_lock_held_past_the_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let holder = open(dir.path());
+        holder.lock().unwrap();
+        let error = lock_shared_within(&open(dir.path()), Duration::ZERO).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "{error:?}");
+    }
+
+    #[test]
+    fn shared_wait_takes_a_lock_released_during_the_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let holder = open(dir.path());
+        holder.lock().unwrap();
+        let reader = open(dir.path());
+        let caller = thread::spawn(move || lock_shared_within(&reader, READ_LOCK_WAIT));
+        drop(holder);
+        caller
+            .join()
+            .unwrap()
+            .expect("a lock released within the read bound is taken");
+    }
 }

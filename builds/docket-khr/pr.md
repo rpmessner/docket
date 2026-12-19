@@ -32,7 +32,7 @@ After this is installed: press + after the machines. Name gets focus; Tab moves 
 
 ## Evidence
 
-Captured: BASE HEAD
+Captured: eeeefc11849af2fe92570869cc8eb4d13b2c4b0b 1fe61bcd38dfab212a2b3658c137d05eb8bf3c7f
 
 Offscreen renders of the top of the window with made-up machines and projects. "Before" is the same data on the code before this change; each picture stacks three states.
 

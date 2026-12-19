@@ -38,15 +38,17 @@ impl Pull {
         }
         let mut status = self.status().0;
         if !approved && !matches!(status, State::Failing | State::Conflicts) {
-            let local_blocked = self.review.source.is_local()
-                && self.evidence.pictures().iter().any(|p| {
-                    matches!(
-                        p.state,
-                        super::design::picture::State::Missing
-                            | super::design::picture::State::Replace
-                    )
-                });
-            if !self.review.gaps.is_empty() || local_blocked {
+            // Failures only the owner or coordinator can fix. Pictures still
+            // Checking, Trying or Setup wait instead.
+            let picture_blocked = self.evidence.pictures().iter().any(|p| {
+                matches!(
+                    p.state,
+                    super::design::picture::State::Missing
+                        | super::design::picture::State::Replace
+                        | super::design::picture::State::Retry
+                )
+            });
+            if !self.review.gaps.is_empty() || picture_blocked {
                 status = State::MissingEvidence;
             } else if !self.evidence.available() {
                 status = State::Checking;
@@ -126,6 +128,39 @@ mod tests {
         assert!(step(State::OtherTarget, Event::Approve).is_err());
         assert!(step(State::OtherTarget, Event::SendBack).is_err());
         assert!(step(State::OtherTarget, Event::Retry).is_err());
+    }
+
+    #[test]
+    fn owner_cannot_fix_a_picture_failure_so_send_back_is_offered() {
+        use super::super::design::Evidence;
+        use docket_core::design_review::Capture;
+        let capture = Capture {
+            key: "album".into(),
+            side: "After",
+            url: "https://example.org/After.png".into(),
+        };
+        let with = |evidence: Evidence| {
+            let mut pull = super::super::forge::parse(super::super::tests::SAMPLE.as_bytes())
+                .unwrap()
+                .pop()
+                .unwrap();
+            pull.evidence = evidence;
+            pull
+        };
+        // Outside the picture viewer: a coordinator fix is needed, not a wait.
+        let pull = with(Evidence::outside_fixture(&capture));
+        assert_eq!(pull.decision(false, Scope::Allowed), State::MissingEvidence);
+        assert!(pull.waiting(false, Scope::Allowed));
+        assert!(step(State::MissingEvidence, Event::Approve).is_err());
+        assert!(step(State::MissingEvidence, Event::SendBack).is_ok());
+        // Download failed: Send back is offered until a retry is in flight.
+        let pull = with(Evidence::download_fixture(&capture, false));
+        assert_eq!(pull.decision(false, Scope::Allowed), State::MissingEvidence);
+        // A retry in flight is still loading: wait, no Send back.
+        let pull = with(Evidence::download_fixture(&capture, true));
+        assert_eq!(pull.decision(false, Scope::Allowed), State::Checking);
+        assert!(pull.waiting(false, Scope::Allowed));
+        assert!(super::action(State::Checking, None).is_none());
     }
 
     #[test]

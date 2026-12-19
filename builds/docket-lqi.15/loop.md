@@ -1,0 +1,23 @@
+# Loop: docket-lqi.15
+
+- Build name: docket-macchrome
+- Tickets: docket-lqi.15
+- Worktree: ~/dev/utils/docket-macchrome
+- Branch: feat/docket-lqi.15-native-chrome
+- Base SHA: ea9ef12f677fba1a61ea8a9ca5c19265b242c379
+- Model: openai-codex/gpt-6.3-astra
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Coordinator: t1fx
+- Brief: ~/dev/utils/docket/builds/docket-lqi.15/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-lqi.15/report-r2.md
+- Fix rounds: 1
+- Round HEAD: c661f1f156fe865cc0b87076f3b3d7a8e74b52e5
+- Previous terminal: t1st
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t23r
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0

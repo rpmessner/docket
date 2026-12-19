@@ -20,7 +20,7 @@ No assertion was dropped and no test is skipped on the Mac. The last row removes
 ## Evidence
 
 - Linux: the 69 affected tests pass in forced light mode and normally; `scripts/gate.sh` exited 0 (592 window tests).
-- Mac: GitHub's full macOS run on this branch, https://github.com/rpmessner/docket/actions/runs/49953597793. I will not merge until it passes.
+- Mac: GitHub's full macOS run on this branch passed with no failures (before: 21 failed in run 49947670288): https://github.com/rpmessner/docket/actions/runs/49953597793
 
 Nothing to try: tests only.
 

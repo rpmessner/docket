@@ -269,6 +269,8 @@ pub enum Pickup {
     WaitingOnYou,
     WaitingForSlot,
     WaitingForUndo,
+    /// Wayfinder work for the owner's map session. Never a build, slot or wake.
+    Map,
     Unclaimed,
 }
 
@@ -292,12 +294,15 @@ impl Pickup {
 
     #[must_use]
     pub fn at(self, ticket: &crate::Ticket, now: jiff::Timestamp) -> Self {
-        if self == Self::Unclaimed
-            && ticket
-                .owner_request()
-                .is_some_and(|r| r.phase(now) == crate::owner_request::State::Waiting)
+        if self != Self::Unclaimed {
+            self
+        } else if ticket
+            .owner_request()
+            .is_some_and(|r| r.phase(now) == crate::owner_request::State::Waiting)
         {
             Self::WaitingForUndo
+        } else if map_work(ticket) {
+            Self::Map
         } else {
             self
         }
@@ -314,7 +319,7 @@ impl Pickup {
             Self::WaitingOnYou => "waiting_on_you",
             Self::WaitingForSlot => "waiting_for_slot",
             Self::WaitingForUndo => "waiting_for_undo",
-            Self::Building | Self::Held | Self::Unclaimed => self.label(),
+            Self::Building | Self::Held | Self::Unclaimed | Self::Map => self.label(),
         }
     }
     #[must_use]
@@ -331,8 +336,26 @@ impl Pickup {
             Self::WaitingForSlot => "waiting for a slot",
             Self::WaitingForUndo => "waiting for Undo",
             Self::Unclaimed => "unclaimed",
+            Self::Map => "map",
         }
     }
+}
+
+/// Labels of the wayfinder ticket types that the owner's map session works, not a build.
+const MAP_LABELS: [&str; 4] = [
+    "wayfinder:research",
+    "wayfinder:prototype",
+    "wayfinder:grilling",
+    "wayfinder:task",
+];
+
+/// Map work is claimed by the owner's map session, so it never waits for a build slot.
+#[must_use]
+pub fn map_work(ticket: &crate::Ticket) -> bool {
+    ticket
+        .labels
+        .iter()
+        .any(|label| MAP_LABELS.contains(&label.as_str()))
 }
 
 /// Owner handoff and machine-condition holds end a claim's building fallback, not a live build.

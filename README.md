@@ -847,6 +847,17 @@ the default branch. Docket never fetches: the answer is only as fresh as the
 last fetch. It requires `origin`, a resolvable cached `origin/HEAD` and a
 cached remote branch for any configured target.
 
+If the work branch must be named before `docket.toml` can reach the default
+branch (for example, the default branch is `production` and work lands on
+`staging`), the owner runs `docket work-branch staging --owner` in any checkout
+of that clone. The name is stored in `docket/work-branch` under the Git common
+directory: every worktree of the clone shares it, it is never committed and a
+second clone or machine needs its own. Once `docket.toml` on the default branch
+sets `work_branch`, the two must agree or `docket branch` refuses; the owner
+then runs `docket work-branch --clear --owner`. A registered branch missing from
+cached `origin` is refused, never replaced by the default branch. Linked
+projects ignore the registration and keep `work_branch` in `docket.toml`.
+
 Run `docket repo status` in the checkout to see `none`, `Requested`, `Added`,
 `Declined` or `Withdrawn`. Only repos listed in config count as `Added`.
 To confirm the window has a pending request, look for its path in the `requests`

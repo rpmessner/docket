@@ -1,0 +1,4754 @@
+{
+ "scenarios": {
+  "A": {
+   "rule": "new",
+   "limit": 5,
+   "eligible": "early",
+   "label": "New rule, limit 5 + 3 guaranteed = 8 total"
+  },
+  "B": {
+   "rule": "new",
+   "limit": 8,
+   "eligible": "early",
+   "label": "New rule, limit 8 + 3 guaranteed = 11 total"
+  },
+  "T": {
+   "rule": "today",
+   "limit": 8,
+   "eligible": "early",
+   "label": "Today's rule (approx.), limit 8, same eligibility as A/B"
+  },
+  "A-late": {
+   "rule": "new",
+   "limit": 5,
+   "eligible": "late",
+   "label": "New rule, limit 5 + 3, each job eligible only at its actual start"
+  }
+ },
+ "rows": [
+  {
+   "ticket": "docket-lqi.14",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797279715.142633,
+   "actual": 22.66297649085522,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797361301.858,
+   "A": 22.703852879736157,
+   "B": 22.66297649085522,
+   "T": 22.68194843530655,
+   "A-late": 22.703852879736157,
+   "actual_mark": 22.66297649085522,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-4wr.8",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797374226.389597,
+   "actual": 18.135462056398392,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797439514.053,
+   "A": 18.135462056398392,
+   "B": 18.135462056398392,
+   "T": 18.135462056398392,
+   "A-late": 18.135462056398392,
+   "actual_mark": 18.135462056398392,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-lqi.17",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797279715.142633,
+   "actual": 55.31641121308009,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797478854.223,
+   "A": 55.322002879712315,
+   "B": 55.31641121308009,
+   "T": 55.31641121308009,
+   "A-late": 55.322002879712315,
+   "actual_mark": 55.31641121308009,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-tn7",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797481122.519699,
+   "actual": 0.053142861392762926,
+   "eligible_why": "Go",
+   "eligible": 1797481122.519699,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.053142861392762926,
+   "actual_mark": 0.053142861392762926,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-3bm",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797473838.117258,
+   "actual": 2.1150957616170247,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797481452.462,
+   "A": 2.1150957616170247,
+   "B": 2.1150957616170247,
+   "T": 2.1150957616170247,
+   "A-late": 2.1150957616170247,
+   "actual_mark": 2.1150957616170247,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "dot-zng",
+   "project": "dotfiles",
+   "kind": "new",
+   "go": 1797474239.742972,
+   "actual": 2.009111118912697,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797481472.543,
+   "A": 2.009111118912697,
+   "B": 2.009111118912697,
+   "T": 2.009111118912697,
+   "A-late": 2.009111118912697,
+   "actual_mark": 2.009111118912697,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-qd0",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797482118.525954,
+   "actual": 0.015631679428948296,
+   "eligible_why": "Go",
+   "eligible": 1797482118.525954,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.015631679428948296,
+   "actual_mark": 0.015631679428948296,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "dot-td7",
+   "project": "dotfiles",
+   "kind": "new",
+   "go": 1797482283.204451,
+   "actual": 0.005813208023707072,
+   "eligible_why": "Go",
+   "eligible": 1797482283.204451,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.005813208023707072,
+   "actual_mark": 0.005813208023707072,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-s2a",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797482285.807075,
+   "actual": 0.010011923578050402,
+   "eligible_why": "Go",
+   "eligible": 1797482285.807075,
+   "A": 0.021973868078655666,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.010011923578050402,
+   "actual_mark": 0.010011923578050402,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-4xg",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797482917.029685,
+   "actual": 0.005441476371553209,
+   "eligible_why": "Go",
+   "eligible": 1797482917.029685,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.005441476371553209,
+   "actual_mark": 0.005441476371553209,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-4x9",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797483931.248223,
+   "actual": 0.003379104733467102,
+   "eligible_why": "Go",
+   "eligible": 1797483931.248223,
+   "A": 0.22954466025034587,
+   "B": 0.07202910469637977,
+   "T": 0.20161049359374575,
+   "A-late": 0.003379104733467102,
+   "actual_mark": 0.003379104733467102,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-h4m",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797485371.148026,
+   "actual": 0.0038491594791412354,
+   "eligible_why": "Go",
+   "eligible": 1797485371.148026,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.0038491594791412354,
+   "actual_mark": 0.0038491594791412354,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-tbe",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797485592.454046,
+   "actual": 0.004461931652492947,
+   "eligible_why": "Go",
+   "eligible": 1797485592.454046,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.004461931652492947,
+   "actual_mark": 0.004461931652492947,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-q2i",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797485575.349841,
+   "actual": 0.027330599692132737,
+   "eligible_why": "Go",
+   "eligible": 1797485575.349841,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.027330599692132737,
+   "actual_mark": 0.027330599692132737,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-vbl",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797306169.732895,
+   "actual": 50.07930891805225,
+   "eligible_why": "Go",
+   "eligible": 1797306169.732895,
+   "A": 0.20645419591002995,
+   "B": 0.0,
+   "T": 0.07044836249616411,
+   "A-late": 50.07930891805225,
+   "actual_mark": 50.07930891805225,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-v2q.1",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797485762.10217,
+   "actual": 0.3018785638941659,
+   "eligible_why": "Go",
+   "eligible": 1797485762.10217,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.3018785638941659,
+   "actual_mark": 0.3018785638941659,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-tzs",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797488275.47219,
+   "actual": 0.02542633612950643,
+   "eligible_why": "Go",
+   "eligible": 1797488275.47219,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.02542633612950643,
+   "actual_mark": 0.02542633612950643,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-v2q.2",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797488608.37108,
+   "actual": 0.01797581116358439,
+   "eligible_why": "Go",
+   "eligible": 1797488608.37108,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.01797581116358439,
+   "actual_mark": 0.01797581116358439,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-v2q.3",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797488610.770462,
+   "actual": 0.018243760532803004,
+   "eligible_why": "Go",
+   "eligible": 1797488610.770462,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.018243760532803004,
+   "actual_mark": 0.018243760532803004,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-v2q.5",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797489724.525618,
+   "actual": 0.013796772758165996,
+   "eligible_why": "Go",
+   "eligible": 1797489724.525618,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.013796772758165996,
+   "actual_mark": 0.013796772758165996,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-v2q.4",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797488755.410369,
+   "actual": 0.42100350863403746,
+   "eligible_why": "Go",
+   "eligible": 1797488755.410369,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.42100350863403746,
+   "actual_mark": 0.42100350863403746,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "dot-iiz",
+   "project": "dotfiles",
+   "kind": "new",
+   "go": 1797518529.11966,
+   "actual": 0.006832038892640008,
+   "eligible_why": "Go",
+   "eligible": 1797518529.11966,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.006832038892640008,
+   "actual_mark": 0.006832038892640008,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-4wr.11",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 9.941346111098925,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.1683668569061491,
+   "A-late": 9.941346111098925,
+   "actual_mark": 40.322904556393624,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "sk-d8n",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797520293.274417,
+   "actual": 0.007738495270411173,
+   "eligible_why": "Go",
+   "eligible": 1797520293.274417,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.007738495270411173,
+   "actual_mark": 0.007738495270411173,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-4wr.12",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 10.401865833335453,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.15776361114448972,
+   "B": 0.15776361114448972,
+   "T": 0.17026241640249887,
+   "A-late": 10.401865833335453,
+   "actual_mark": 40.78342427863015,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "sk-y87",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797522566.924019,
+   "actual": 0.004861661394437154,
+   "eligible_why": "Go",
+   "eligible": 1797522566.924019,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.004861661394437154,
+   "actual_mark": 0.004861661394437154,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-f0l",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797522836.265949,
+   "actual": 0.005256958603858948,
+   "eligible_why": "Go",
+   "eligible": 1797522836.265949,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.005256958603858948,
+   "actual_mark": 0.005256958603858948,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-b34",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797523376.791268,
+   "actual": 0.004061592221260071,
+   "eligible_why": "Go",
+   "eligible": 1797523376.791268,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.004061592221260071,
+   "actual_mark": 0.004061592221260071,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-lqi.25",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 11.22419138888518,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 11.22419138888518,
+   "actual_mark": 67.85887399084038,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-lqi.26",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797524412.750258,
+   "actual": 0.11277215056949191,
+   "eligible_why": "Go",
+   "eligible": 1797524412.750258,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.11277215056949191,
+   "actual_mark": 0.11277215056949191,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-wjy",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797525453.417718,
+   "actual": 0.005488411717944675,
+   "eligible_why": "Go",
+   "eligible": 1797525453.417718,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.005488411717944675,
+   "actual_mark": 0.005488411717944675,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-lqi.27",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 11.80279083331426,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 11.80279083331426,
+   "actual_mark": 68.43747343526947,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-jy1",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797527222.447771,
+   "actual": 0.15532089690367382,
+   "eligible_why": "Go",
+   "eligible": 1797527222.447771,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.15532089690367382,
+   "actual_mark": 0.15532089690367382,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-lqi.28",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 12.273898611134953,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.0005379680792490641,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 12.273898611134953,
+   "actual_mark": 68.90858121309016,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "sk-o52",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797523374.920035,
+   "actual": 1.2740858236286374,
+   "eligible_why": "Go",
+   "eligible": 1797523374.920035,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 1.2740858236286374,
+   "actual_mark": 1.2740858236286374,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-lqi.29",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797483600.0,
+   "actual": 12.488022222254012,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.11269749999046326,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 12.493004444440206,
+   "actual_mark": 69.12270482420921,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "dot-krt",
+   "project": "dotfiles",
+   "kind": "new",
+   "go": 1797529443.754612,
+   "actual": 0.008657885591189067,
+   "eligible_why": "Go",
+   "eligible": 1797529443.754612,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.008657885591189067,
+   "actual_mark": 0.008657885591189067,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-lqi.30",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 13.050800000031789,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.16404249999258252,
+   "B": 0.0,
+   "T": 0.0005379680792490641,
+   "A-late": 13.050800000031789,
+   "actual_mark": 69.68548260198699,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-iim",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797529925.864826,
+   "actual": 0.18609921501742469,
+   "eligible_why": "Go",
+   "eligible": 1797529925.864826,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.18609921501742469,
+   "actual_mark": 0.18609921501742469,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-pos",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797530478.674603,
+   "actual": 0.03795927696757846,
+   "eligible_why": "Go",
+   "eligible": 1797530478.674603,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.03795927696757846,
+   "actual_mark": 0.03795927696757846,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-uh3",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797531776.958766,
+   "actual": 0.006542565027872722,
+   "eligible_why": "Go",
+   "eligible": 1797531776.958766,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.006542565027872722,
+   "actual_mark": 0.006542565027872722,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-vyq",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797532291.999364,
+   "actual": 0.01106573224067688,
+   "eligible_why": "Go",
+   "eligible": 1797532291.999364,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.01106573224067688,
+   "actual_mark": 0.01106573224067688,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-2ht.1",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797532568.91041,
+   "actual": 0.020952108369933234,
+   "eligible_why": "Go",
+   "eligible": 1797532568.91041,
+   "A": 0.15805283135837978,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.2728707194328308,
+   "actual_mark": 0.020952108369933234,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-2ht.2",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797532568.91041,
+   "actual": 0.02196571946144104,
+   "eligible_why": "Go",
+   "eligible": 1797532568.91041,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.19601210832595825,
+   "actual_mark": 0.02196571946144104,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-rwl",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797534166.509565,
+   "actual": 0.007104009721014235,
+   "eligible_why": "Go",
+   "eligible": 1797534166.509565,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.007104009721014235,
+   "actual_mark": 0.007104009721014235,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-bmu",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797534961.05543,
+   "actual": 0.004826824996206495,
+   "eligible_why": "Go",
+   "eligible": 1797534961.05543,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.004826824996206495,
+   "actual_mark": 0.004826824996206495,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-2ht.4",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797532568.91041,
+   "actual": 0.9126476638846928,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797535854.442,
+   "A": 0.9126476638846928,
+   "B": 0.9126476638846928,
+   "T": 0.9126476638846928,
+   "A-late": 0.9126476638846928,
+   "actual_mark": 0.9126476638846928,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-2ht.5",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797532568.91041,
+   "actual": 0.9135440527730518,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797535857.669,
+   "A": 0.9135440527730518,
+   "B": 0.9135440527730518,
+   "T": 0.9135440527730518,
+   "A-late": 0.9135440527730518,
+   "actual_mark": 0.9135440527730518,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-v2q.6",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797485762.10217,
+   "actual": 13.999439675013225,
+   "eligible_why": "Go",
+   "eligible": 1797485762.10217,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 13.999439675013225,
+   "actual_mark": 13.999439675013225,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-hsb",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797536950.859555,
+   "actual": 0.013725679185655383,
+   "eligible_why": "Go",
+   "eligible": 1797536950.859555,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.013725679185655383,
+   "actual_mark": 0.013725679185655383,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-vce",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797537021.116823,
+   "actual": 0.01636338253815969,
+   "eligible_why": "Go",
+   "eligible": 1797537021.116823,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.01636338253815969,
+   "actual_mark": 0.01636338253815969,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-stz",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797538259.90593,
+   "actual": 0.09040751940674252,
+   "eligible_why": "Go",
+   "eligible": 1797538259.90593,
+   "A": 0.14683113051785363,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.10114168610837725,
+   "actual_mark": 0.09040751940674252,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-aie",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797537032.549472,
+   "actual": 0.4442620910538567,
+   "eligible_why": "Go",
+   "eligible": 1797537032.549472,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.4877634799480438,
+   "actual_mark": 0.4442620910538567,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-aic",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797539036.771684,
+   "actual": 0.0237698100010554,
+   "eligible_why": "Go",
+   "eligible": 1797539036.771684,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.0237698100010554,
+   "actual_mark": 0.0237698100010554,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-xt9",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797539766.189652,
+   "actual": 0.008937596678733825,
+   "eligible_why": "Go",
+   "eligible": 1797539766.189652,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.008937596678733825,
+   "actual_mark": 0.008937596678733825,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-2ht.3",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797532568.91041,
+   "actual": 2.18921571943495,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797540450.087,
+   "A": 2.18921571943495,
+   "B": 2.18921571943495,
+   "T": 2.18921571943495,
+   "A-late": 2.18921571943495,
+   "actual_mark": 2.18921571943495,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-e6j",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797541268.06301,
+   "actual": 0.01607888612482283,
+   "eligible_why": "Go",
+   "eligible": 1797541268.06301,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.01607888612482283,
+   "actual_mark": 0.01607888612482283,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-u1l",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797541364.292128,
+   "actual": 0.03954190883371565,
+   "eligible_why": "Go",
+   "eligible": 1797541364.292128,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.03954190883371565,
+   "actual_mark": 0.03954190883371565,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-v2x",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797531777.327889,
+   "actual": 3.1215441975328657,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797543014.887,
+   "A": 3.1215441975328657,
+   "B": 3.1215441975328657,
+   "T": 3.1215441975328657,
+   "A-late": 3.1215441975328657,
+   "actual_mark": 3.1215441975328657,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-3tw",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797531775.28651,
+   "actual": 3.1227631916602454,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797543017.234,
+   "A": 3.1227631916602454,
+   "B": 3.1227631916602454,
+   "T": 3.1227631916602454,
+   "A-late": 3.1227631916602454,
+   "actual_mark": 3.1227631916602454,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-giy",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797543171.314542,
+   "actual": 0.0097429049677319,
+   "eligible_why": "Go",
+   "eligible": 1797543171.314542,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.0097429049677319,
+   "actual_mark": 0.0097429049677319,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-lqi.31",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 16.59354833331373,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.17026241640249887,
+   "B": 0.0005379680792490641,
+   "T": 0.11269749999046326,
+   "A-late": 16.66561499999629,
+   "actual_mark": 73.22823093526893,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-lqi.32",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 16.594453611108992,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.21964380138450199,
+   "B": 0.11269749999046326,
+   "T": 0.16404249999258252,
+   "A-late": 16.696451111104754,
+   "actual_mark": 73.2291362130642,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-nm3",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797543711.30757,
+   "actual": 0.00921511948108673,
+   "eligible_why": "Go",
+   "eligible": 1797543711.30757,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.14256623056199816,
+   "actual_mark": 0.00921511948108673,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-56b",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797543710.990949,
+   "actual": 0.018869180878003437,
+   "eligible_why": "Go",
+   "eligible": 1797543710.990949,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.19287584755155776,
+   "actual_mark": 0.018869180878003437,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.1",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797545056.063028,
+   "actual": 0.02372999217775133,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.02372999217775133,
+   "actual_mark": 0.02372999217775133,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.2",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797545056.063028,
+   "actual": 0.024529436628023784,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.02533943666352166,
+   "actual_mark": 0.024529436628023784,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.4",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.0368513810634613,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.17764944447411432,
+   "B": 0.0173691588640213,
+   "T": 0.020804317129982843,
+   "A-late": 0.163370547691981,
+   "actual_mark": 0.0368513810634613,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.5",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797545056.063028,
+   "actual": 0.037376658850246006,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.18828720019923317,
+   "B": 0.020804317129982843,
+   "T": 0.1493675000137753,
+   "A-late": 0.20137943665186564,
+   "actual_mark": 0.037376658850246006,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.9",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.037880269951290554,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.420393325554,
+   "B": 0.18828720019923317,
+   "T": 0.2488147222333484,
+   "A-late": 0.5767111033863491,
+   "actual_mark": 0.037880269951290554,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.14",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.03841193662749397,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.4790588810708788,
+   "B": 0.2929332060284085,
+   "T": 0.33648081130451624,
+   "A-late": 0.6018949921925862,
+   "actual_mark": 0.03841193662749397,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-2ht.6",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797532568.91041,
+   "actual": 3.717690441674656,
+   "eligible_why": "blocker docket-2ht.3 closed",
+   "eligible": 1797545762.0,
+   "A": 3.7174682272805106,
+   "B": 3.7174682272805106,
+   "T": 3.747336988846461,
+   "A-late": 3.7646471083164217,
+   "actual_mark": 3.717690441674656,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.3",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.26312943663862015,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.17017181714375815,
+   "B": 0.0,
+   "T": 0.0173691588640213,
+   "A-late": 0.4551222144232856,
+   "actual_mark": 0.26312943663862015,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.6",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.2640291588836246,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.33816110332806903,
+   "B": 0.14677277776930067,
+   "T": 0.16414193663332197,
+   "A-late": 0.46801165892018215,
+   "actual_mark": 0.2640291588836246,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.7",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.26487804777092405,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.4050166667169995,
+   "B": 0.1493675000137753,
+   "T": 0.17764944447411432,
+   "A-late": 0.47350832555029126,
+   "actual_mark": 0.26487804777092405,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.8",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797545056.063028,
+   "actual": 0.2658019366529253,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.4076720949676302,
+   "B": 0.17764944447411432,
+   "T": 0.18828720019923317,
+   "A-late": 0.5341349921623866,
+   "actual_mark": 0.2658019366529253,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.10",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797545056.063028,
+   "actual": 0.26673082550366717,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.0173691588640213,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.4368872144487169,
+   "actual_mark": 0.26673082550366717,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.11",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797545056.063028,
+   "actual": 0.26775110330846574,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.020804317129982843,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.4521955477529102,
+   "actual_mark": 0.26775110330846574,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.12",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797545056.063028,
+   "actual": 0.26864082554976143,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.43552861114343006,
+   "B": 0.27524832553333706,
+   "T": 0.32197166668044197,
+   "A-late": 0.6015630477666855,
+   "actual_mark": 0.26864082554976143,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-mav",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797559197.431898,
+   "actual": 0.019590028325716654,
+   "eligible_why": "Go",
+   "eligible": 1797559197.431898,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.019590028325716654,
+   "actual_mark": 0.019590028325716654,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "dot-vu4",
+   "project": "dotfiles",
+   "kind": "new",
+   "go": 1797609343.514851,
+   "actual": 1.0154605969455508,
+   "eligible_why": "Go",
+   "eligible": 1797609343.514851,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 1.0154605969455508,
+   "actual_mark": 1.0154605969455508,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "dot-n2g",
+   "project": "dotfiles",
+   "kind": "new",
+   "go": 1797616356.065879,
+   "actual": 0.2786953113476435,
+   "eligible_why": "Go",
+   "eligible": 1797616356.065879,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.2786953113476435,
+   "actual_mark": 0.2786953113476435,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-y8q",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797618749.962506,
+   "actual": 0.15046124829186333,
+   "eligible_why": "Go",
+   "eligible": 1797618749.962506,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.15046124829186333,
+   "actual_mark": 0.15046124829186333,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-7r1",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797619238.293439,
+   "actual": 0.025437655846277874,
+   "eligible_why": "Go",
+   "eligible": 1797619238.293439,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.025437655846277874,
+   "actual_mark": 0.025437655846277874,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-xr6.2",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797616329.447364,
+   "actual": 1.1966368432839711,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797620637.34,
+   "A": 1.1966368432839711,
+   "B": 1.1966368432839711,
+   "T": 1.1966368432839711,
+   "A-late": 1.1966368432839711,
+   "actual_mark": 1.1966368432839711,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-xr6.3",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797616329.447364,
+   "actual": 1.1973068433337741,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797620639.752,
+   "A": 1.1973068433337741,
+   "B": 1.1973068433337741,
+   "T": 1.1973068433337741,
+   "A-late": 1.1973068433337741,
+   "actual_mark": 1.1973068433337741,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-kq3",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797620945.040439,
+   "actual": 0.004464322527249654,
+   "eligible_why": "Go",
+   "eligible": 1797620945.040439,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.004464322527249654,
+   "actual_mark": 0.004464322527249654,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-ko3",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797621452.208454,
+   "actual": 0.45856931838724346,
+   "eligible_why": "Go",
+   "eligible": 1797621452.208454,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.45856931838724346,
+   "actual_mark": 0.45856931838724346,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-69t",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797624664.216203,
+   "actual": 0.003490499191813999,
+   "eligible_why": "Go",
+   "eligible": 1797624664.216203,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.003490499191813999,
+   "actual_mark": 0.003490499191813999,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-sh3.7",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797570000.0,
+   "actual": 15.49884361108144,
+   "eligible_why": "Go",
+   "eligible": 1797570000.0,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 15.49884361108144,
+   "actual_mark": 22.843632004128562,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-jwf",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797617410.506802,
+   "actual": 2.444188943836424,
+   "eligible_why": "Go",
+   "eligible": 1797617410.506802,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 2.444188943836424,
+   "actual_mark": 2.444188943836424,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-iw7",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797618876.646907,
+   "actual": 2.0409314146969053,
+   "eligible_why": "Go",
+   "eligible": 1797618876.646907,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 2.0409314146969053,
+   "actual_mark": 2.0409314146969053,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-web",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797614696.35689,
+   "actual": 3.313124752773179,
+   "eligible_why": "Go",
+   "eligible": 1797614696.35689,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 3.313124752773179,
+   "actual_mark": 3.313124752773179,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-xr6.4",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797616329.447364,
+   "actual": 2.9261587877406012,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797626863.619,
+   "A": 2.9261587877406012,
+   "B": 2.9261587877406012,
+   "T": 2.9261587877406012,
+   "A-late": 2.9261587877406012,
+   "actual_mark": 2.9261587877406012,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-bv2",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797627722.030595,
+   "actual": 0.011682056917084589,
+   "eligible_why": "Go",
+   "eligible": 1797627722.030595,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.011682056917084589,
+   "actual_mark": 0.011682056917084589,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-usp",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797629414.032644,
+   "actual": 0.042965376642015246,
+   "eligible_why": "Go",
+   "eligible": 1797629414.032644,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.042965376642015246,
+   "actual_mark": 0.042965376642015246,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-f9v",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797616248.105586,
+   "actual": 5.275732059412532,
+   "eligible_why": "Go",
+   "eligible": 1797616248.105586,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 5.275732059412532,
+   "actual_mark": 5.275732059412532,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-yzw",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797616248.750995,
+   "actual": 5.276453612513012,
+   "eligible_why": "Go",
+   "eligible": 1797616248.750995,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 5.276453612513012,
+   "actual_mark": 5.276453612513012,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-8cn",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797617052.32339,
+   "actual": 5.054152391685379,
+   "eligible_why": "Go",
+   "eligible": 1797617052.32339,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 5.054152391685379,
+   "actual_mark": 5.054152391685379,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-g33",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797626151.411352,
+   "actual": 2.5275599022706348,
+   "eligible_why": "Go",
+   "eligible": 1797626151.411352,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 2.5275599022706348,
+   "actual_mark": 2.5275599022706348,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "dot-xpw",
+   "project": "dotfiles",
+   "kind": "new",
+   "go": 1797652941.697019,
+   "actual": 0.009611939125590854,
+   "eligible_why": "Go",
+   "eligible": 1797652941.697019,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.009611939125590854,
+   "actual_mark": 0.009611939125590854,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-em2",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797652944.986962,
+   "actual": 0.015558899442354838,
+   "eligible_why": "Go",
+   "eligible": 1797652944.986962,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.015558899442354838,
+   "actual_mark": 0.015558899442354838,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-s8y",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797622585.35332,
+   "actual": 8.485764355593258,
+   "eligible_why": "Go",
+   "eligible": 1797622585.35332,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 8.485764355593258,
+   "actual_mark": 8.485764355593258,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-8pu",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797652947.411468,
+   "actual": 0.05435598108503554,
+   "eligible_why": "Go",
+   "eligible": 1797652947.411468,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.05435598108503554,
+   "actual_mark": 0.05435598108503554,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-bc4",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797652947.933583,
+   "actual": 0.055173726942804126,
+   "eligible_why": "Go",
+   "eligible": 1797652947.933583,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.055173726942804126,
+   "actual_mark": 0.055173726942804126,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-3yv",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797652944.531546,
+   "actual": 0.056472070548269485,
+   "eligible_why": "Go",
+   "eligible": 1797652944.531546,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.056472070548269485,
+   "actual_mark": 0.056472070548269485,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-ivw",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797652948.341779,
+   "actual": 0.05615450580914815,
+   "eligible_why": "started before blocker closed (stacked)",
+   "eligible": 1797653150.498,
+   "A": 0.05615450580914815,
+   "B": 0.05615450580914815,
+   "T": 0.05615450580914815,
+   "A-late": 0.05615450580914815,
+   "actual_mark": 0.05615450580914815,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-qih",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797627722.666381,
+   "actual": 7.177887949744861,
+   "eligible_why": "Go",
+   "eligible": 1797627722.666381,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 7.177887949744861,
+   "actual_mark": 7.177887949744861,
+   "created_after_mark": false
+  }
+ ],
+ "go_in_window": {
+  "docket": 108,
+  "skills": 53,
+  "dotfiles": 11
+ },
+ "per_project": {
+  "docket": {
+   "actual": [
+    0.2635792977611224,
+    13.145663967529934
+   ],
+   "A": [
+    0.0,
+    0.9127373027735287
+   ],
+   "B": [
+    0.0,
+    0.9127373027735287
+   ],
+   "T": [
+    0.0,
+    0.9127373027735287
+   ],
+   "A-late": [
+    0.44454138110081354,
+    13.145663967529934
+   ]
+  },
+  "skills": {
+   "actual": [
+    0.019590028325716654,
+    2.9261587877406012
+   ],
+   "A": [
+    0.0,
+    1.1973068433337741
+   ],
+   "B": [
+    0.0,
+    1.1973068433337741
+   ],
+   "T": [
+    0.0,
+    1.1973068433337741
+   ],
+   "A-late": [
+    0.019590028325716654,
+    2.9261587877406012
+   ]
+  },
+  "dotfiles": {
+   "actual": [
+    0.009611939125590854,
+    1.4129208057324096
+   ],
+   "A": [
+    0.0,
+    0.8036444475650795
+   ],
+   "B": [
+    0.0,
+    0.8036444475650795
+   ],
+   "T": [
+    0.0,
+    0.8036444475650795
+   ],
+   "A-late": [
+    0.009611939125590854,
+    1.4129208057324096
+   ]
+  }
+ },
+ "top10": [
+  {
+   "ticket": "docket-vbl",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797306169.732895,
+   "actual": 50.07930891805225,
+   "eligible_why": "Go",
+   "eligible": 1797306169.732895,
+   "A": 0.20645419591002995,
+   "B": 0.0,
+   "T": 0.07044836249616411,
+   "A-late": 50.07930891805225,
+   "actual_mark": 50.07930891805225,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-lqi.31",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 16.59354833331373,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.17026241640249887,
+   "B": 0.0005379680792490641,
+   "T": 0.11269749999046326,
+   "A-late": 16.66561499999629,
+   "actual_mark": 73.22823093526893,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-lqi.32",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 16.594453611108992,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.21964380138450199,
+   "B": 0.11269749999046326,
+   "T": 0.16404249999258252,
+   "A-late": 16.696451111104754,
+   "actual_mark": 73.2291362130642,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-sh3.7",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797570000.0,
+   "actual": 15.49884361108144,
+   "eligible_why": "Go",
+   "eligible": 1797570000.0,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 15.49884361108144,
+   "actual_mark": 22.843632004128562,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-v2q.6",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797485762.10217,
+   "actual": 13.999439675013225,
+   "eligible_why": "Go",
+   "eligible": 1797485762.10217,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 13.999439675013225,
+   "actual_mark": 13.999439675013225,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-lqi.30",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 13.050800000031789,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.16404249999258252,
+   "B": 0.0,
+   "T": 0.0005379680792490641,
+   "A-late": 13.050800000031789,
+   "actual_mark": 69.68548260198699,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-lqi.29",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797483600.0,
+   "actual": 12.488022222254012,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.11269749999046326,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 12.493004444440206,
+   "actual_mark": 69.12270482420921,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-lqi.28",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 12.273898611134953,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.0005379680792490641,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 12.273898611134953,
+   "actual_mark": 68.90858121309016,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-lqi.27",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 11.80279083331426,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 11.80279083331426,
+   "actual_mark": 68.43747343526947,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-lqi.25",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 11.22419138888518,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 11.22419138888518,
+   "actual_mark": 67.85887399084038,
+   "created_after_mark": true
+  }
+ ],
+ "top10_T_A": [
+  {
+   "ticket": "docket-xg4.7",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.26487804777092405,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.4050166667169995,
+   "B": 0.1493675000137753,
+   "T": 0.17764944447411432,
+   "A-late": 0.47350832555029126,
+   "actual_mark": 0.26487804777092405,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.8",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797545056.063028,
+   "actual": 0.2658019366529253,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.4076720949676302,
+   "B": 0.17764944447411432,
+   "T": 0.18828720019923317,
+   "A-late": 0.5341349921623866,
+   "actual_mark": 0.2658019366529253,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.6",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.2640291588836246,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.33816110332806903,
+   "B": 0.14677277776930067,
+   "T": 0.16414193663332197,
+   "A-late": 0.46801165892018215,
+   "actual_mark": 0.2640291588836246,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.9",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.037880269951290554,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.420393325554,
+   "B": 0.18828720019923317,
+   "T": 0.2488147222333484,
+   "A-late": 0.5767111033863491,
+   "actual_mark": 0.037880269951290554,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-4wr.11",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 9.941346111098925,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.1683668569061491,
+   "A-late": 9.941346111098925,
+   "actual_mark": 40.322904556393624,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-lqi.30",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 13.050800000031789,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.16404249999258252,
+   "B": 0.0,
+   "T": 0.0005379680792490641,
+   "A-late": 13.050800000031789,
+   "actual_mark": 69.68548260198699,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-2ht.1",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797532568.91041,
+   "actual": 0.020952108369933234,
+   "eligible_why": "Go",
+   "eligible": 1797532568.91041,
+   "A": 0.15805283135837978,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.2728707194328308,
+   "actual_mark": 0.020952108369933234,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.4",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.0368513810634613,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.17764944447411432,
+   "B": 0.0173691588640213,
+   "T": 0.020804317129982843,
+   "A-late": 0.163370547691981,
+   "actual_mark": 0.0368513810634613,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.3",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.26312943663862015,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.17017181714375815,
+   "B": 0.0,
+   "T": 0.0173691588640213,
+   "A-late": 0.4551222144232856,
+   "actual_mark": 0.26312943663862015,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "sk-stz",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797538259.90593,
+   "actual": 0.09040751940674252,
+   "eligible_why": "Go",
+   "eligible": 1797538259.90593,
+   "A": 0.14683113051785363,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.10114168610837725,
+   "actual_mark": 0.09040751940674252,
+   "created_after_mark": false
+  }
+ ],
+ "top10_T_B": [
+  {
+   "ticket": "sk-4wr.11",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 9.941346111098925,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.1683668569061491,
+   "A-late": 9.941346111098925,
+   "actual_mark": 40.322904556393624,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "sk-4x9",
+   "project": "skills",
+   "kind": "new",
+   "go": 1797483931.248223,
+   "actual": 0.003379104733467102,
+   "eligible_why": "Go",
+   "eligible": 1797483931.248223,
+   "A": 0.22954466025034587,
+   "B": 0.07202910469637977,
+   "T": 0.20161049359374575,
+   "A-late": 0.003379104733467102,
+   "actual_mark": 0.003379104733467102,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.5",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797545056.063028,
+   "actual": 0.037376658850246006,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.18828720019923317,
+   "B": 0.020804317129982843,
+   "T": 0.1493675000137753,
+   "A-late": 0.20137943665186564,
+   "actual_mark": 0.037376658850246006,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-lqi.31",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 16.59354833331373,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.17026241640249887,
+   "B": 0.0005379680792490641,
+   "T": 0.11269749999046326,
+   "A-late": 16.66561499999629,
+   "actual_mark": 73.22823093526893,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-vbl",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797306169.732895,
+   "actual": 50.07930891805225,
+   "eligible_why": "Go",
+   "eligible": 1797306169.732895,
+   "A": 0.20645419591002995,
+   "B": 0.0,
+   "T": 0.07044836249616411,
+   "A-late": 50.07930891805225,
+   "actual_mark": 50.07930891805225,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.9",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.037880269951290554,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.420393325554,
+   "B": 0.18828720019923317,
+   "T": 0.2488147222333484,
+   "A-late": 0.5767111033863491,
+   "actual_mark": 0.037880269951290554,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-lqi.32",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797483600.0,
+   "actual": 16.594453611108992,
+   "eligible_why": "Go",
+   "eligible": 1797483600.0,
+   "A": 0.21964380138450199,
+   "B": 0.11269749999046326,
+   "T": 0.16404249999258252,
+   "A-late": 16.696451111104754,
+   "actual_mark": 73.2291362130642,
+   "created_after_mark": true
+  },
+  {
+   "ticket": "docket-xg4.12",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797545056.063028,
+   "actual": 0.26864082554976143,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.43552861114343006,
+   "B": 0.27524832553333706,
+   "T": 0.32197166668044197,
+   "A-late": 0.6015630477666855,
+   "actual_mark": 0.26864082554976143,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.14",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.03841193662749397,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.4790588810708788,
+   "B": 0.2929332060284085,
+   "T": 0.33648081130451624,
+   "A-late": 0.6018949921925862,
+   "actual_mark": 0.03841193662749397,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-2ht.6",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797532568.91041,
+   "actual": 3.717690441674656,
+   "eligible_why": "blocker docket-2ht.3 closed",
+   "eligible": 1797545762.0,
+   "A": 3.7174682272805106,
+   "B": 3.7174682272805106,
+   "T": 3.747336988846461,
+   "A-late": 3.7646471083164217,
+   "actual_mark": 3.717690441674656,
+   "created_after_mark": false
+  }
+ ],
+ "top10_late": [
+  {
+   "ticket": "docket-xg4.14",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.03841193662749397,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.4790588810708788,
+   "B": 0.2929332060284085,
+   "T": 0.33648081130451624,
+   "A-late": 0.6018949921925862,
+   "actual_mark": 0.03841193662749397,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.9",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.037880269951290554,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.420393325554,
+   "B": 0.18828720019923317,
+   "T": 0.2488147222333484,
+   "A-late": 0.5767111033863491,
+   "actual_mark": 0.037880269951290554,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.12",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797545056.063028,
+   "actual": 0.26864082554976143,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.43552861114343006,
+   "B": 0.27524832553333706,
+   "T": 0.32197166668044197,
+   "A-late": 0.6015630477666855,
+   "actual_mark": 0.26864082554976143,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.8",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797545056.063028,
+   "actual": 0.2658019366529253,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.4076720949676302,
+   "B": 0.17764944447411432,
+   "T": 0.18828720019923317,
+   "A-late": 0.5341349921623866,
+   "actual_mark": 0.2658019366529253,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-2ht.1",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797532568.91041,
+   "actual": 0.020952108369933234,
+   "eligible_why": "Go",
+   "eligible": 1797532568.91041,
+   "A": 0.15805283135837978,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.2728707194328308,
+   "actual_mark": 0.020952108369933234,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.7",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.26487804777092405,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.4050166667169995,
+   "B": 0.1493675000137753,
+   "T": 0.17764944447411432,
+   "A-late": 0.47350832555029126,
+   "actual_mark": 0.26487804777092405,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.6",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.2640291588836246,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.33816110332806903,
+   "B": 0.14677277776930067,
+   "T": 0.16414193663332197,
+   "A-late": 0.46801165892018215,
+   "actual_mark": 0.2640291588836246,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.3",
+   "project": "docket",
+   "kind": "design_round",
+   "go": 1797545056.063028,
+   "actual": 0.26312943663862015,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.17017181714375815,
+   "B": 0.0,
+   "T": 0.0173691588640213,
+   "A-late": 0.4551222144232856,
+   "actual_mark": 0.26312943663862015,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-xg4.11",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797545056.063028,
+   "actual": 0.26775110330846574,
+   "eligible_why": "Go",
+   "eligible": 1797545056.063028,
+   "A": 0.020804317129982843,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.4521955477529102,
+   "actual_mark": 0.26775110330846574,
+   "created_after_mark": false
+  },
+  {
+   "ticket": "docket-2ht.2",
+   "project": "docket",
+   "kind": "new",
+   "go": 1797532568.91041,
+   "actual": 0.02196571946144104,
+   "eligible_why": "Go",
+   "eligible": 1797532568.91041,
+   "A": 0.0,
+   "B": 0.0,
+   "T": 0.0,
+   "A-late": 0.19601210832595825,
+   "actual_mark": 0.02196571946144104,
+   "created_after_mark": false
+  }
+ ],
+ "idle_A": [
+  {
+   "from": 1797204470.869,
+   "to": 1797204555.944,
+   "slots": 1,
+   "waiting": [
+    "docket-dnc.37.15"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797210323.433,
+   "to": 1797210323.439,
+   "slots": 1,
+   "waiting": [
+    "docket-pbu"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797210323.439,
+   "to": 1797210510.521,
+   "slots": 1,
+   "waiting": [
+    "docket-kaw",
+    "docket-pbu"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797210510.521,
+   "to": 1797210517.242,
+   "slots": 1,
+   "waiting": [
+    "docket-kaw"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797210860.7200003,
+   "to": 1797210928.798,
+   "slots": 1,
+   "waiting": [
+    "sk-t9u.3"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797212690.334,
+   "to": 1797212847.757,
+   "slots": 1,
+   "waiting": [
+    "dot-6el.15",
+    "dot-6el.17",
+    "dot-6el.18"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797212847.757,
+   "to": 1797212855.956,
+   "slots": 1,
+   "waiting": [
+    "dot-6el.15",
+    "dot-6el.17",
+    "dot-6el.18",
+    "dot-6el.19"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797212855.956,
+   "to": 1797212916.578,
+   "slots": 1,
+   "waiting": [
+    "dot-6el.15",
+    "dot-6el.17",
+    "dot-6el.18",
+    "dot-6el.19",
+    "dot-6el.20"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797212916.578,
+   "to": 1797212958.66,
+   "slots": 1,
+   "waiting": [
+    "dot-6el.15",
+    "dot-6el.18",
+    "dot-6el.19",
+    "dot-6el.20"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797212958.66,
+   "to": 1797212991.998,
+   "slots": 1,
+   "waiting": [
+    "docket-sjo",
+    "dot-6el.15",
+    "dot-6el.18",
+    "dot-6el.19",
+    "dot-6el.20"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797213897.2419999,
+   "to": 1797213960.445,
+   "slots": 1,
+   "waiting": [
+    "dot-6el.19",
+    "dot-6el.20",
+    "dot-6el.21",
+    "dot-hal"
+   ],
+   "idle_guaranteed": [
+    "docket"
+   ]
+  },
+  {
+   "from": 1797213960.445,
+   "to": 1797214026.4239998,
+   "slots": 1,
+   "waiting": [
+    "dot-6el.20",
+    "dot-6el.21",
+    "dot-hal"
+   ],
+   "idle_guaranteed": [
+    "docket"
+   ]
+  },
+  {
+   "from": 1797214026.4239998,
+   "to": 1797214069.857,
+   "slots": 1,
+   "waiting": [
+    "dot-6el.21",
+    "dot-hal"
+   ],
+   "idle_guaranteed": [
+    "docket"
+   ]
+  },
+  {
+   "from": 1797214069.857,
+   "to": 1797214181.428,
+   "slots": 1,
+   "waiting": [
+    "dot-6el.21"
+   ],
+   "idle_guaranteed": [
+    "docket"
+   ]
+  },
+  {
+   "from": 1797214221.746,
+   "to": 1797214275.986,
+   "slots": 1,
+   "waiting": [
+    "dot-6el.22"
+   ],
+   "idle_guaranteed": [
+    "docket"
+   ]
+  },
+  {
+   "from": 1797214275.986,
+   "to": 1797214313.145,
+   "slots": 1,
+   "waiting": [
+    "dot-6el.22",
+    "sk-nda.13"
+   ],
+   "idle_guaranteed": [
+    "docket"
+   ]
+  },
+  {
+   "from": 1797215024.714,
+   "to": 1797215025.664,
+   "slots": 1,
+   "waiting": [
+    "dot-6el.23"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797215682.717,
+   "to": 1797215872.292,
+   "slots": 1,
+   "waiting": [
+    "dot-v1l"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797218095.412,
+   "to": 1797218144.572,
+   "slots": 2,
+   "waiting": [
+    "sk-2f2.2"
+   ],
+   "idle_guaranteed": [
+    "docket",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797282209.278,
+   "to": 1797282217.424,
+   "slots": 1,
+   "waiting": [
+    "docket-4bo.11"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797282217.424,
+   "to": 1797282342.465,
+   "slots": 1,
+   "waiting": [
+    "docket-4bo.11",
+    "docket-lqi.2"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797282342.465,
+   "to": 1797282471.308,
+   "slots": 1,
+   "waiting": [
+    "docket-4bo.11"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797283015.749,
+   "to": 1797283017.106,
+   "slots": 1,
+   "waiting": [
+    "docket-9hn"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797283017.106,
+   "to": 1797283018.842,
+   "slots": 1,
+   "waiting": [
+    "docket-9hn",
+    "docket-rex"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797283018.842,
+   "to": 1797283077.787,
+   "slots": 1,
+   "waiting": [
+    "docket-9hn",
+    "docket-rex",
+    "docket-w6z"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797283077.787,
+   "to": 1797283198.063,
+   "slots": 1,
+   "waiting": [
+    "docket-rex",
+    "docket-w6z"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797283198.063,
+   "to": 1797283356.6899998,
+   "slots": 2,
+   "waiting": [
+    "docket-rex",
+    "docket-w6z"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797283356.6899998,
+   "to": 1797283429.961,
+   "slots": 2,
+   "waiting": [
+    "docket-w6z"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797283429.961,
+   "to": 1797283492.542,
+   "slots": 1,
+   "waiting": [
+    "docket-w6z"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797288232.09,
+   "to": 1797288255.736,
+   "slots": 2,
+   "waiting": [
+    "docket-lqi.13"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797288255.736,
+   "to": 1797288631.058,
+   "slots": 2,
+   "waiting": [
+    "docket-4bo.13",
+    "docket-lqi.13"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797288631.058,
+   "to": 1797288696.889,
+   "slots": 2,
+   "waiting": [
+    "docket-4bo.13"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797288743.526,
+   "to": 1797288766.875,
+   "slots": 2,
+   "waiting": [
+    "docket-akf.1"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797288766.875,
+   "to": 1797288769.717,
+   "slots": 2,
+   "waiting": [
+    "docket-akf.1",
+    "docket-lqi.15"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797288769.717,
+   "to": 1797288785.343,
+   "slots": 2,
+   "waiting": [
+    "docket-akf.1"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797288785.343,
+   "to": 1797288798.169,
+   "slots": 2,
+   "waiting": [
+    "docket-akf.1",
+    "docket-lqi.16"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797288798.169,
+   "to": 1797288819.059,
+   "slots": 2,
+   "waiting": [
+    "docket-lqi.16"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797288819.059,
+   "to": 1797288921.419,
+   "slots": 2,
+   "waiting": [
+    "docket-lqi.16",
+    "docket-lqi.19"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797288921.419,
+   "to": 1797288963.148,
+   "slots": 2,
+   "waiting": [
+    "docket-lqi.19"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797288963.148,
+   "to": 1797289255.424,
+   "slots": 2,
+   "waiting": [
+    "docket-lqi.19",
+    "docket-phy"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797289255.424,
+   "to": 1797289353.2640002,
+   "slots": 2,
+   "waiting": [
+    "docket-phy"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797303565.58,
+   "to": 1797303578.574,
+   "slots": 1,
+   "waiting": [
+    "sk-vyt"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797303860.117,
+   "to": 1797304147.899,
+   "slots": 1,
+   "waiting": [
+    "docket-kln"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797304147.899,
+   "to": 1797304153.2180002,
+   "slots": 2,
+   "waiting": [
+    "docket-kln"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797304239.037,
+   "to": 1797304321.875,
+   "slots": 2,
+   "waiting": [
+    "docket-yye"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797304321.875,
+   "to": 1797304538.065,
+   "slots": 2,
+   "waiting": [
+    "docket-axl",
+    "docket-yye"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797304538.065,
+   "to": 1797304636.139,
+   "slots": 2,
+   "waiting": [
+    "docket-axl"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797304638.265,
+   "to": 1797304817.189,
+   "slots": 2,
+   "waiting": [
+    "docket-ckt"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797305051.45,
+   "to": 1797305330.4349997,
+   "slots": 2,
+   "waiting": [
+    "docket-h46"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797305347.875,
+   "to": 1797305415.0449998,
+   "slots": 2,
+   "waiting": [
+    "docket-4bo.12"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797305456.333,
+   "to": 1797305598.106,
+   "slots": 2,
+   "waiting": [
+    "docket-yvy"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797305598.106,
+   "to": 1797305621.078,
+   "slots": 1,
+   "waiting": [
+    "docket-yvy"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797305671.453,
+   "to": 1797305783.904,
+   "slots": 1,
+   "waiting": [
+    "sk-1el"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797305806.219,
+   "to": 1797305859.911,
+   "slots": 1,
+   "waiting": [
+    "docket-1cb"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797305859.911,
+   "to": 1797305949.488,
+   "slots": 1,
+   "waiting": [
+    "docket-1cb",
+    "docket-2jf"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797305949.488,
+   "to": 1797306169.732895,
+   "slots": 2,
+   "waiting": [
+    "docket-1cb",
+    "docket-2jf"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797306169.732895,
+   "to": 1797306702.3319995,
+   "slots": 2,
+   "waiting": [
+    "docket-1cb",
+    "docket-2jf",
+    "docket-vbl"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797306702.3319995,
+   "to": 1797306788.543,
+   "slots": 2,
+   "waiting": [
+    "docket-2jf",
+    "docket-vbl"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797306788.543,
+   "to": 1797306876.874,
+   "slots": 2,
+   "waiting": [
+    "docket-vbl"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797306876.874,
+   "to": 1797306912.9680002,
+   "slots": 2,
+   "waiting": [
+    "docket-gkh",
+    "docket-vbl"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797306912.9680002,
+   "to": 1797306988.863,
+   "slots": 2,
+   "waiting": [
+    "docket-gkh"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797306988.863,
+   "to": 1797307014.349,
+   "slots": 1,
+   "waiting": [
+    "docket-gkh"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797307014.349,
+   "to": 1797307436.967,
+   "slots": 1,
+   "waiting": [
+    "docket-gkh",
+    "sk-mt0"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797307436.967,
+   "to": 1797307541.4090004,
+   "slots": 1,
+   "waiting": [
+    "docket-gkh"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797312795.245,
+   "to": 1797312897.048,
+   "slots": 1,
+   "waiting": [
+    "sk-etu"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797360405.049,
+   "to": 1797360458.507,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797360458.507,
+   "to": 1797360970.059,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.9",
+    "docket-lqi.4"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797360970.059,
+   "to": 1797360993.759,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797360993.759,
+   "to": 1797361174.452,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.9"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797361296.207,
+   "to": 1797361298.895,
+   "slots": 1,
+   "waiting": [
+    "docket-hp7.1"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797361298.895,
+   "to": 1797361301.858,
+   "slots": 1,
+   "waiting": [
+    "docket-hp7.1",
+    "docket-hp7.2"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797361301.858,
+   "to": 1797361370.157,
+   "slots": 1,
+   "waiting": [
+    "docket-hp7.1",
+    "docket-hp7.2",
+    "docket-lqi.14"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797361370.157,
+   "to": 1797361448.665,
+   "slots": 2,
+   "waiting": [
+    "docket-hp7.1",
+    "docket-hp7.2",
+    "docket-lqi.14"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797361448.665,
+   "to": 1797361449.013,
+   "slots": 2,
+   "waiting": [
+    "docket-hp7.2",
+    "docket-lqi.14"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797361449.013,
+   "to": 1797361483.984,
+   "slots": 2,
+   "waiting": [
+    "docket-hp7.2"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797361483.984,
+   "to": 1797361486.077,
+   "slots": 1,
+   "waiting": [
+    "docket-hp7.2"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797361486.077,
+   "to": 1797361491.622,
+   "slots": 1,
+   "waiting": [
+    "docket-hp7.2",
+    "sk-0va"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797361491.622,
+   "to": 1797361502.433,
+   "slots": 1,
+   "waiting": [
+    "sk-0va"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797361502.433,
+   "to": 1797361540.757,
+   "slots": 1,
+   "waiting": [
+    "docket-hp7.3",
+    "sk-0va"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797361540.757,
+   "to": 1797361565.718,
+   "slots": 1,
+   "waiting": [
+    "sk-0va"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797361565.718,
+   "to": 1797361936.575,
+   "slots": 1,
+   "waiting": [
+    "docket-hp7.4",
+    "sk-0va"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797361936.575,
+   "to": 1797361966.37,
+   "slots": 1,
+   "waiting": [
+    "docket-hp7.4"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797361991.428,
+   "to": 1797361993.64,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.8"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797361993.64,
+   "to": 1797362232.053,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.1",
+    "docket-4kb.8"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797362232.053,
+   "to": 1797362261.123,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.1",
+    "docket-4kb.8",
+    "sk-k1q"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797362261.123,
+   "to": 1797362272.534,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.1",
+    "docket-4kb.8",
+    "sk-k1q",
+    "sk-wf3"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797362272.534,
+   "to": 1797362342.591,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.1",
+    "sk-k1q",
+    "sk-wf3"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797362342.591,
+   "to": 1797362396.654,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.1",
+    "sk-wf3"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797362396.654,
+   "to": 1797362448.433,
+   "slots": 1,
+   "waiting": [
+    "sk-wf3"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797362448.433,
+   "to": 1797362526.493,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.4",
+    "sk-wf3"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797362526.493,
+   "to": 1797362680.136,
+   "slots": 1,
+   "waiting": [
+    "sk-wf3"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797362680.136,
+   "to": 1797362713.536,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.5",
+    "sk-wf3"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797362713.536,
+   "to": 1797362801.194,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.5",
+    "docket-4kb.7",
+    "sk-wf3"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797362801.194,
+   "to": 1797362836.567,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.5",
+    "docket-4kb.7"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797362836.567,
+   "to": 1797362999.49,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.7"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797362999.49,
+   "to": 1797363079.056,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.7"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797363661.0750003,
+   "to": 1797363704.1339998,
+   "slots": 2,
+   "waiting": [
+    "docket-vbl"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797364570.7080002,
+   "to": 1797364828.417,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.13"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797365735.4870002,
+   "to": 1797365901.695,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.13"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797365982.617,
+   "to": 1797366335.069,
+   "slots": 1,
+   "waiting": [
+    "docket-4kb.3"
+   ],
+   "idle_guaranteed": [
+    "skills"
+   ]
+  },
+  {
+   "from": 1797366335.069,
+   "to": 1797366375.867,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.3"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797366865.996,
+   "to": 1797366975.624,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.20"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797366975.624,
+   "to": 1797366976.79,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.2",
+    "docket-4kb.20"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797366976.79,
+   "to": 1797366978.025,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.14",
+    "docket-4kb.2",
+    "docket-4kb.20"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797366978.025,
+   "to": 1797367391.93,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.14",
+    "docket-4kb.15",
+    "docket-4kb.2",
+    "docket-4kb.20"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797367391.93,
+   "to": 1797367800.944,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.14",
+    "docket-4kb.15",
+    "docket-4kb.20"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797367800.944,
+   "to": 1797368228.599,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.14",
+    "docket-4kb.15",
+    "docket-4kb.19",
+    "docket-4kb.20"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797368228.599,
+   "to": 1797368295.242,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.14",
+    "docket-4kb.15",
+    "docket-4kb.19"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797368295.242,
+   "to": 1797368441.72,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.15",
+    "docket-4kb.19"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797368441.72,
+   "to": 1797368630.007,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.15",
+    "docket-4kb.19",
+    "docket-4kb.2"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797368630.007,
+   "to": 1797368655.6969998,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.15",
+    "docket-4kb.19"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797368655.6969998,
+   "to": 1797368881.2110002,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.19"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797369117.4710002,
+   "to": 1797369297.413,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.14"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797369297.413,
+   "to": 1797369299.3580003,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.14",
+    "docket-4kb.17"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797369299.3580003,
+   "to": 1797369413.3199997,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.17"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797369729.2359996,
+   "to": 1797369812.684,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.15"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797370146.423,
+   "to": 1797370178.0279999,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.19"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797370703.183,
+   "to": 1797370757.6179996,
+   "slots": 2,
+   "waiting": [
+    "docket-y88"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797370789.1769996,
+   "to": 1797370853.84,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.17"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797374265.52,
+   "to": 1797374374.168,
+   "slots": 1,
+   "waiting": [
+    "sk-4wr.1"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797478854.223,
+   "to": 1797478874.353,
+   "slots": 1,
+   "waiting": [
+    "docket-lqi.17"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797478903.894,
+   "to": 1797479026.395,
+   "slots": 1,
+   "waiting": [
+    "docket-8i6.4"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797479026.395,
+   "to": 1797479361.395,
+   "slots": 2,
+   "waiting": [
+    "docket-8i6.4"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797483600.0,
+   "to": 1797483601.936685,
+   "slots": 1,
+   "waiting": [
+    "docket-lqi.28",
+    "docket-lqi.29",
+    "docket-lqi.30",
+    "docket-lqi.31",
+    "docket-lqi.32",
+    "sk-4wr.12"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797483601.936685,
+   "to": 1797483931.248223,
+   "slots": 1,
+   "waiting": [
+    "docket-lqi.29",
+    "docket-lqi.30",
+    "docket-lqi.31",
+    "docket-lqi.32",
+    "sk-4wr.12"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797483931.248223,
+   "to": 1797484005.711,
+   "slots": 1,
+   "waiting": [
+    "docket-lqi.29",
+    "docket-lqi.30",
+    "docket-lqi.31",
+    "docket-lqi.32",
+    "sk-4wr.12",
+    "sk-4x9"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797484005.711,
+   "to": 1797484167.9490001,
+   "slots": 1,
+   "waiting": [
+    "docket-lqi.30",
+    "docket-lqi.31",
+    "docket-lqi.32",
+    "sk-4wr.12",
+    "sk-4x9"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797484167.9490001,
+   "to": 1797484190.553,
+   "slots": 1,
+   "waiting": [
+    "docket-lqi.30",
+    "docket-lqi.31",
+    "docket-lqi.32",
+    "sk-4x9"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797484190.553,
+   "to": 1797484212.944699,
+   "slots": 1,
+   "waiting": [
+    "docket-lqi.31",
+    "docket-lqi.32",
+    "sk-4x9"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797484212.944699,
+   "to": 1797484390.717685,
+   "slots": 1,
+   "waiting": [
+    "docket-lqi.32",
+    "sk-4x9"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797484390.717685,
+   "to": 1797484449.3180003,
+   "slots": 1,
+   "waiting": [
+    "sk-4x9"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797484449.3180003,
+   "to": 1797484702.5080001,
+   "slots": 1,
+   "waiting": [
+    "sk-4x9",
+    "sk-s2a"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797484702.5080001,
+   "to": 1797484757.609,
+   "slots": 1,
+   "waiting": [
+    "sk-4x9"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797532568.91041,
+   "to": 1797533137.9006028,
+   "slots": 2,
+   "waiting": [
+    "docket-2ht.1"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797537092.5787177,
+   "to": 1797537606.1416028,
+   "slots": 1,
+   "waiting": [
+    "docket-wjy"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797537606.1416028,
+   "to": 1797538180.7514722,
+   "slots": 1,
+   "waiting": [
+    "docket-2ht.1",
+    "docket-wjy"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797538180.7514722,
+   "to": 1797538241.0874724,
+   "slots": 1,
+   "waiting": [
+    "docket-2ht.1"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797538259.90593,
+   "to": 1797538613.908565,
+   "slots": 1,
+   "waiting": [
+    "sk-stz"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797538613.908565,
+   "to": 1797538760.890766,
+   "slots": 1,
+   "waiting": [
+    "sk-rwl",
+    "sk-stz"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797538760.890766,
+   "to": 1797538788.498,
+   "slots": 1,
+   "waiting": [
+    "sk-stz"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545056.063028,
+   "to": 1797545118.592,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.10",
+    "docket-xg4.11",
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.3",
+    "docket-xg4.4",
+    "docket-xg4.5",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545118.592,
+   "to": 1797545130.9585698,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.11",
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.3",
+    "docket-xg4.4",
+    "docket-xg4.5",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545130.9585698,
+   "to": 1797545247.532826,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.3",
+    "docket-xg4.4",
+    "docket-xg4.5",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545247.532826,
+   "to": 1797545621.9580002,
+   "slots": 2,
+   "waiting": [
+    "docket-iim",
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.3",
+    "docket-xg4.4",
+    "docket-xg4.5",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545621.9580002,
+   "to": 1797545668.6815698,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.3",
+    "docket-xg4.4",
+    "docket-xg4.5",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545668.6815698,
+   "to": 1797545695.6010282,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.4",
+    "docket-xg4.5",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545695.6010282,
+   "to": 1797545733.8969488,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.5",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545733.8969488,
+   "to": 1797545762.0,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545762.0,
+   "to": 1797545951.7960281,
+   "slots": 2,
+   "waiting": [
+    "docket-2ht.6",
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545951.7960281,
+   "to": 1797546059.81,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546059.81,
+   "to": 1797546183.192,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.13",
+    "docket-xg4.14",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546183.192,
+   "to": 1797546197.0635698,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.13",
+    "docket-xg4.14",
+    "docket-xg4.23",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546197.0635698,
+   "to": 1797546273.443,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.13",
+    "docket-xg4.14",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546273.443,
+   "to": 1797546514.1230283,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.13",
+    "docket-xg4.14",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546514.1230283,
+   "to": 1797546523.68257,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.13",
+    "docket-xg4.14",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546523.68257,
+   "to": 1797546569.479,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.13",
+    "docket-xg4.14",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546569.479,
+   "to": 1797546623.9660282,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.13",
+    "docket-xg4.14"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546623.9660282,
+   "to": 1797546650.7820282,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.13",
+    "docket-xg4.14"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546650.7820282,
+   "to": 1797546713.5609488,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.13",
+    "docket-xg4.14",
+    "docket-xg4.4"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546713.5609488,
+   "to": 1797546780.675,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.13",
+    "docket-xg4.14"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546780.675,
+   "to": 1797547033.6830282,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.13"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  }
+ ],
+ "idle_B": [
+  {
+   "from": 1797366978.025,
+   "to": 1797367391.93,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.15"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797367800.944,
+   "to": 1797367812.293,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.19"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797368025.414,
+   "to": 1797368149.553,
+   "slots": 2,
+   "waiting": [
+    "docket-4kb.2"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797483600.0,
+   "to": 1797483601.936685,
+   "slots": 1,
+   "waiting": [
+    "docket-lqi.31",
+    "docket-lqi.32",
+    "sk-4wr.12"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797483601.936685,
+   "to": 1797483931.248223,
+   "slots": 1,
+   "waiting": [
+    "docket-lqi.32",
+    "sk-4wr.12"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797483931.248223,
+   "to": 1797484005.711,
+   "slots": 1,
+   "waiting": [
+    "docket-lqi.32",
+    "sk-4wr.12",
+    "sk-4x9"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797484005.711,
+   "to": 1797484167.9490001,
+   "slots": 1,
+   "waiting": [
+    "sk-4wr.12",
+    "sk-4x9"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797484167.9490001,
+   "to": 1797484190.553,
+   "slots": 1,
+   "waiting": [
+    "sk-4x9"
+   ],
+   "idle_guaranteed": [
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545056.063028,
+   "to": 1797545118.592,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.4",
+    "docket-xg4.5",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545118.592,
+   "to": 1797545130.9585698,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.5",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545130.9585698,
+   "to": 1797545247.532826,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545247.532826,
+   "to": 1797545559.4290283,
+   "slots": 2,
+   "waiting": [
+    "docket-iim",
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545559.4290283,
+   "to": 1797545584.445028,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.6",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545584.445028,
+   "to": 1797545593.7860281,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.7",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545593.7860281,
+   "to": 1797545695.6010282,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.8",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545695.6010282,
+   "to": 1797545733.8969488,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14",
+    "docket-xg4.9"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545733.8969488,
+   "to": 1797545762.0,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545762.0,
+   "to": 1797545951.7960281,
+   "slots": 2,
+   "waiting": [
+    "docket-2ht.6",
+    "docket-xg4.12",
+    "docket-xg4.14"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797545951.7960281,
+   "to": 1797546046.957,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.12",
+    "docket-xg4.14"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546046.957,
+   "to": 1797546059.81,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.14"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546059.81,
+   "to": 1797546073.773,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.13",
+    "docket-xg4.14"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546073.773,
+   "to": 1797546091.677028,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.13",
+    "docket-xg4.14",
+    "docket-xg4.4"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546091.677028,
+   "to": 1797546110.6225698,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.13",
+    "docket-xg4.14"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546110.6225698,
+   "to": 1797546113.346028,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.13"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  },
+  {
+   "from": 1797546183.192,
+   "to": 1797546210.9140282,
+   "slots": 2,
+   "waiting": [
+    "docket-xg4.23"
+   ],
+   "idle_guaranteed": [
+    "skills",
+    "dotfiles"
+   ]
+  }
+ ]
+}

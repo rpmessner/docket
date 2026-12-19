@@ -2,7 +2,7 @@
 id: docket-8i6
 title: "Spec: one coordinator per epic"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-17
+close_reason: "All four tickets merged (PRs 276, 281, 286, 292); README pass merged as pull request 310."
 ---
 
 ## For you
@@ -30,3 +30,5 @@ No
 ## Notes
 - 2026-12-16 docket: Backlog: Deferred by request
 - 2026-12-16 user: Spec and design pack approved (docket-q-627a332bc926d3c7); ticket breakdown waits for the owner.
+- 2026-12-16 user: 2026-12-17: skills sk-e21 merged (skills pull request 145): coordinator-start --scope is live on this PC.
+- 2026-12-17 user: 2026-12-17: all four tickets merged (PRs 276, 281, 286, 292). README pass is pull request 310 (epic coordinators and waiting notices); close the epic when it merges.

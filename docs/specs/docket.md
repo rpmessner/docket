@@ -115,6 +115,11 @@ read, or whose view disagrees with its command line.
     `docket branch --json` resolves `default_branch` from cached `origin/HEAD` without fetching.
     If the file or key is absent, `work_branch` equals `default_branch`. An unreadable or invalid
     file or a missing cached target causes a refusal naming the file at the ref.
+    Without a link, the owner may register a work branch locally with `docket work-branch NAME
+    --owner` (`<git common dir>/docket/work-branch`, one name and a newline). It applies when
+    the cached default branch's `docket.toml` sets no `work_branch`; when both are set they must
+    match. A disagreement, an unreadable registration or a registered branch missing from cached
+    `origin` is refused, never resolved to the default branch. Linked projects ignore it.
 
 ### Local setup (docket-ftn)
 
@@ -511,8 +516,8 @@ Screen states and their words:
     PR #174 (docket-of9) replaced the old `pulls/` records with `approvals/OWNER/REPO/NUMBER/HEAD.json`.
     For `watch`, start at the platform's docket data directory. For `repos`, start at `<git common dir>/docket/`.
 
-    Worktrees share `go/<ticket-id>` (the JSON object above) and `build-limit` (a nonnegative
-    integer). The global limit stays in user config. Unlike tracked files or a records branch,
+    Worktrees share `go/<ticket-id>` (the JSON object above), `build-limit` (a nonnegative
+    integer) and `work-branch` (one branch name). The global limit stays in user config. Unlike tracked files or a records branch,
     these files need no commit or sync, cannot block a fast-forward and survive ticket merges.
     They have no Git history and do not travel to another clone. Plain files keep this small
     store inspectable without a database dependency.
@@ -613,6 +618,9 @@ Screen states and their words:
     coordinator attention, not a second dispatch. Show their labels on Board cards.
     The Board's Building lane groups claimed work, including **turn ended · awaiting
     coordinator**, while capacity counts only live turns, so the totals can differ.
+    `map` marks Go work labelled `wayfinder:research`, `wayfinder:prototype`, `wayfinder:grilling` or
+    `wayfinder:task`: the owner's map session takes it, so it is never `unclaimed`, never in `capacity.next`,
+    never a slot wait, and never a ready wake.
     Rank before filtering by status or type. Only `waiting_for_slot` adds `why` to
     `ready --go --json`: `limit_unset` without a global limit, otherwise `limit_reached`
     when the global or repo cap binds, including overflow behind higher-ranked IDs.
@@ -840,6 +848,7 @@ Screen states and their words:
     | Live build reporting `blocked` | `build_blocked`: terminal | `build_blocked` |
     | Live build reporting `done` or `idle` | `turn_ended`: terminal | `turn_ended` |
     | Otherwise unclaimed ready approval outside `capacity.next` with known liveness | `waiting_for_slot`: why (`limit_unset` or `limit_reached`) | `waiting_for_slot` with the same `why` in JSON |
+    | Otherwise unclaimed ready approval with a wayfinder label | not a slot wait; no build | `map` |
     | All unfinished blockers have Go and are outside Backlog | `blocked_by`: ticket and reason | omitted from ready |
     | Otherwise | `stalled`: root cause ID and why | `unclaimed` if ready |
 

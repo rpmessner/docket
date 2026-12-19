@@ -1,0 +1,23 @@
+# Loop: docket-lqi.6
+
+- Build name: docket-macwatch
+- Tickets: docket-lqi.6
+- Worktree: ~/dev/utils/docket-macwatch
+- Branch: feat/docket-lqi.6-idle-reload
+- Base SHA: ea9ef12f677fba1a61ea8a9ca5c19265b242c379
+- Model: openai-codex/gpt-6.3-astra
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Coordinator: t1fx
+- Brief: ~/dev/utils/docket/builds/docket-lqi.6/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-lqi.6/report-r2.md
+- Fix rounds: 1
+- Round HEAD: c8a917ee150aa444c60ec2d39d5fe72f8edcebed
+- Previous terminal: t1sk
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t23m
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0

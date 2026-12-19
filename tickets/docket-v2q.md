@@ -2,7 +2,7 @@
 id: docket-v2q
 title: "Remote window follow-ups"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "All tickets closed"
 ---
 
 ## For you
@@ -38,3 +38,4 @@ No
 
 ## Notes
 - 2026-12-17 docket: Backlog: Created without an approved epic
+- 2026-12-17 user: [instruction 916834bb2ce1] Owner (owner-chat, 2026-12-17 ~17:25 UTC): "merged a bunch manually, the remaining ones are conflicts". He merged PRs 296-313 by hand. Three open PRs into feat/docket-dnc.37.3-split-desk now conflict (mergeable CONFLICTING): 302 (docket-v2q.2 far select/copy), 305 (docket-v2q.5 far visual approvals), 306 (docket-v2q.4 far hc PATH). Instruction: bring each up to date with the work branch and resolve the conflicts (likely overlapping far-tab files from 297/300/304), rerun its gates, push, and tell owner-chat t2ct when each is mergeable again. A changed head needs fresh owner approval on the Pull requests screen; do not merge.

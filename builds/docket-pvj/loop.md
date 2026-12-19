@@ -1,0 +1,23 @@
+# Loop: docket-pvj
+
+- Build name: mappickup
+- Tickets: docket-pvj
+- Worktree: ~/dev/utils/mappickup
+- Branch: feat/docket-pvj-map-pickup
+- Base SHA: aac3ae3afcfcc9dfd3945785ec18ebafabac32f7
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-pvj/brief.md
+- Report: ~/dev/utils/docket/builds/docket-pvj/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-19T04:44:29Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name mappickup --branch feat/docket-pvj-map-pickup", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T04:44:29Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name mappickup --branch feat/docket-pvj-map-pickup", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t2wt
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T04:44:32Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-haiku-5-5", "evidence": "terminal t2wt", "foreman": "t2j6"}

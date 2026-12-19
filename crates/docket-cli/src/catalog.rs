@@ -258,7 +258,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "branch",
         "Show the branch to target for work in this checkout.",
         "",
-        "If the ticket main checkout's committed docket.toml sets code_repo, uses its required work_branch and the linked checkout's cached origin refs. Otherwise uses work_branch from the cached default branch's docket.toml, or the default branch if unset. Never fetches.",
+        "If the ticket main checkout's committed docket.toml sets code_repo, uses its required work_branch and the linked checkout's cached origin refs. Otherwise uses work_branch from the cached default branch's docket.toml or the owner's docket work-branch registration, or the default branch if neither is set. Refuses when both are set and differ, or when the work branch is missing from cached origin. Never fetches.",
         &[],
         ["branch", "branch --json"],
         "work_branch and default_branch as short branch names. Linked projects also return code_repo, the absolute checkout path."
@@ -592,6 +592,23 @@ pub(crate) static COMMANDS: &[Command] = &[
             "build-limit --repo --clear --owner"
         ],
         "The updated limit and prefix (null for global)."
+    ),
+    command!(
+        Write,
+        "work-branch",
+        "Register this project's work branch locally (owner only).",
+        "<branch> | --clear --owner",
+        "For a project whose default branch has no docket.toml naming its work branch yet. Shared by every checkout of this repo, never committed. The branch must be cached from origin. Linked projects keep work_branch in docket.toml. Agents must never change it.",
+        &[
+            ("--clear", "", "Remove the registration."),
+            (
+                "--owner",
+                "",
+                "Required. Only the owner may name the work branch."
+            )
+        ],
+        ["work-branch staging --owner", "work-branch --clear --owner"],
+        "The registered work_branch, or null when cleared."
     ),
     command!(
         Write,

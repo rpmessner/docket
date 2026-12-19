@@ -452,6 +452,11 @@ impl Receipts {
         delays: &'static [u64],
         cx: &Context<Shell>,
     ) {
+        if self.saved.is_none() {
+            return;
+        }
+        // A refused approval is saved straight to disk; the loaded book would miss it.
+        self.reload_other(&repo.root);
         let Some(book) = &self.saved else { return };
         let records = book.candidates(repo, model, pulls);
         if records.is_empty() || self.replay.apply(Event::Refresh) != Some(Effect::Start) {
@@ -494,6 +499,19 @@ impl Receipts {
                         }
                         Ok(Some(Wake::SentBack(record))) => {
                             shell.pulls.finish_fix(*record, true);
+                        }
+                        // Only a real paste returns Approved, so only a real send is journaled.
+                        Ok(Some(Wake::Approved(pull))) => {
+                            if let Some(log) = &shell.journal {
+                                log.record(
+                                    "window",
+                                    Some(crate::model::name(&root)),
+                                    None,
+                                    docket_wire::Detail::NoticeSent {
+                                        subject: format!("pull {pull}"),
+                                    },
+                                );
+                            }
                         }
                         Err(error) => {
                             shell.wake_failed(&root, "pending notice".into(), error.reason());

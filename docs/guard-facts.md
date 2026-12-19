@@ -10,7 +10,7 @@ Otherwise `checkout` is null. Reasons: `watch_only`, `unconfigured`, `ambiguous`
 
 ## `docket guard paths --json`
 
-- `git_common`: paths under the Git common directory, including the build-limit file.
+- `git_common`: paths under the Git common directory, including the build-limit and work-branch files.
 - `checkout`: legacy record directories under the main checkout.
 - `data`: paths under the absolute `data_root` for the current environment. `config` is the absolute user config file.
 - `owner_flags`: owner assertion spellings, including the deprecated alias. Keep checking flags even on unrecognized commands.
