@@ -47,6 +47,17 @@ impl Questions {
             .to_owned();
         Ok(Self { root, prefix })
     }
+    /// Open with a prefix already read, for callers holding the ticket store lock:
+    /// `Repository::load` would wait on that lock.
+    pub(crate) fn with_prefix(cwd: &Path, prefix: &str) -> Result<Option<Self>, RepositoryError> {
+        let Ok(root) = document_root(cwd, None) else {
+            return Ok(None);
+        };
+        Ok(root.join("docket.toml").is_file().then(|| Self {
+            root,
+            prefix: prefix.to_owned(),
+        }))
+    }
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
@@ -131,6 +142,12 @@ impl Questions {
     /// # Errors
     /// Refuses unknown tickets, invalid drafts, lock conflicts or publication errors.
     pub fn create(&self, draft: Draft) -> Result<Question, RepositoryError> {
+        if draft.kind == super::Kind::Review {
+            return Err(invalid(
+                &self.root,
+                "ask for a review with: docket review report <id> --note <path>",
+            ));
+        }
         Repository::with_write_lock(&self.root, || self.insert(draft, None, None))
     }
     /// Accept the displayed confirmation, including a legacy ticket question.
@@ -199,11 +216,16 @@ impl Questions {
         head: Option<&str>,
         design: Option<(super::DesignOptions, Option<String>)>,
     ) -> Result<Question, RepositoryError> {
-        if let Some(id) = &draft.ticket
-            && (!id.starts_with(&format!("{}-", self.prefix))
-                || Repository::load(&self.root)?.get(id).is_none())
-        {
-            return Err(invalid(&self.root, "unknown question ticket"));
+        if let Some(id) = &draft.ticket {
+            let repo = Repository::load(&self.root)?;
+            let Some(ticket) = repo
+                .get(id)
+                .filter(|_| id.starts_with(&format!("{}-", self.prefix)))
+            else {
+                return Err(invalid(&self.root, "unknown question ticket"));
+            };
+            // Checked under the write lock that every question write takes.
+            self.admit(ticket, &draft)?;
         }
         let dir = self.directory()?;
         let random = getrandom::u64().map_err(|e| invalid(&dir, e.to_string()))?;
@@ -223,6 +245,86 @@ impl Questions {
         }
         self.save(&q, None)?;
         Ok(q)
+    }
+    /// A research ticket's results are the owner's question: no second question
+    /// while they wait, and only `report` asks for a review.
+    fn admit(&self, ticket: &crate::Ticket, draft: &Draft) -> Result<(), RepositoryError> {
+        use super::review;
+        let rows = self.list()?;
+        let state = review::stage(&rows, &ticket.id);
+        if draft.kind != super::Kind::Review {
+            if review::holds_questions(state) {
+                return Err(invalid(
+                    &self.root,
+                    review::question_refusal(&ticket.id, state),
+                ));
+            }
+            return Ok(());
+        }
+        if !review::research(ticket) {
+            return Err(invalid(
+                &self.root,
+                format!(
+                    "nothing saved. {} is not research; mark it {} first.",
+                    ticket.id,
+                    review::RESEARCH
+                ),
+            ));
+        }
+        if ticket.status() == crate::Status::Closed {
+            return Err(invalid(
+                &self.root,
+                format!("nothing saved. {} is closed.", ticket.id),
+            ));
+        }
+        match review::step(state, review::Event::Report) {
+            Ok(_) => Ok(()),
+            Err(review::Refused::AlreadyWaiting) => Err(invalid(
+                &self.root,
+                format!(
+                    "nothing saved. {} already has results waiting for the owner's review.",
+                    ticket.id
+                ),
+            )),
+            Err(_) => Err(invalid(
+                &self.root,
+                format!(
+                    "nothing saved. The owner already accepted {}'s results.",
+                    ticket.id
+                ),
+            )),
+        }
+    }
+    /// Ask the owner to review a research build's notes.
+    /// # Errors
+    /// Refuses tickets that are not open research, a review already waiting or accepted,
+    /// and evidence that does not name note files.
+    pub fn report(
+        &self,
+        ticket: &str,
+        title: String,
+        ask: String,
+        notes: Vec<String>,
+        asked_by: Option<super::Asker>,
+    ) -> Result<Question, RepositoryError> {
+        if notes.is_empty() || !notes.iter().all(|n| super::review::is_note(n)) {
+            return Err(invalid(
+                &self.root,
+                "expected --note with a note path relative to the checkout, e.g. notes/research/topic.md",
+            ));
+        }
+        let draft = Draft {
+            ticket: Some(ticket.to_owned()),
+            pull: None,
+            title,
+            kind: super::Kind::Review,
+            options: Vec::new(),
+            recommendation: None,
+            asked_by,
+            ask,
+            evidence: notes,
+        };
+        Repository::with_write_lock(&self.root, || self.insert(draft, None, None))
     }
     /// Only the window or an explicit CLI flag asserts the owner role.
     /// The caller may deliver the returned notification to `header.asked_by`.
@@ -318,6 +420,12 @@ impl Questions {
     ) -> Result<Change, RepositoryError> {
         if question.header.kind == super::Kind::Design && !self.current(&question)? {
             return Err(invalid(&self.root, "superseded design is read-only"));
+        }
+        if let Action::Review(verdict) = &action
+            && verdict.decision == super::review::Decision::Accept
+            && !super::review::unreadable(&self.root, &question.evidence).is_empty()
+        {
+            return Err(invalid(&self.root, "Accept needs a readable note."));
         }
         let id = question.header.id.clone();
         let path = self.directory()?.join(format!("{id}.md"));

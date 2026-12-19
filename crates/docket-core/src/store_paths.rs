@@ -18,6 +18,7 @@ stores! {
         HOLD = "hold",
         KEPT = "kept",
         MIGRATED = "migrated",
+        REVIEW = "review",
         WORK_BRANCH = "work-branch",
     }
     GIT_AND_CHECKOUT {

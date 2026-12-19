@@ -62,6 +62,8 @@ pub enum Action {
     AddEvidence(Vec<String>),
     Reopen,
     Withdraw,
+    /// The owner's finished review of research results.
+    Review(review::Verdict),
 }
 
 impl State {

@@ -110,6 +110,7 @@ impl Repository {
             Self::write_locked(root, dir, |repo| {
                 let mut ticket = edit(repo)?;
                 let previous = repo.get(&ticket.id);
+                crate::question::review::check_write(root, repo, previous, &ticket)?;
                 if ticket.is_backlogged() && previous.and_then(Ticket::own_go).is_some() {
                     return Err(std::io::Error::other(format!(
                         "Only the owner can park marked work. Run docket triage {} park --owner",
@@ -161,6 +162,7 @@ impl Repository {
             let history = go.join("history");
             let (ticket, _) = Self::write_locked(root, dir, |repo| {
                 let mut t = create(repo)?;
+                crate::question::review::check_write(root, repo, None, &t)?;
                 let state = if repo.get(&t.id).is_some()
                     || go.join(&t.id).try_exists()?
                     || history.join(&t.id).try_exists()?

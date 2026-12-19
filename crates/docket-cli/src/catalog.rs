@@ -75,6 +75,23 @@ macro_rules! fields {
 ] };
 }
 const FIELDS: &[Flag] = fields!();
+const REPORT: &[Flag] = &[
+    (
+        "--note",
+        "PATH",
+        "Required. Repeat for each note, relative to the main checkout.",
+    ),
+    (
+        "--title",
+        "TEXT",
+        "What the results are about. Default: the ticket title.",
+    ),
+    (
+        "--ask",
+        "TEXT",
+        "A line for the owner. Default: Results from <id>.",
+    ),
+];
 const ASK: &[Flag] = &[
     ("--ticket", "ID", "Required. Ticket this decision concerns."),
     (
@@ -1010,6 +1027,32 @@ pub(crate) static COMMANDS: &[Command] = &[
         [
             "question new --ticket app-1 --kind choice --title 'Format' \\\n    --ask 'Which format?' --option CSV --option JSON --recommend CSV --evidence app-1",
             "question new --ticket app-1 --kind confirm --title 'Ship?' \\\n    --ask 'Release v2?' --recommend yes --evidence app-1"
+        ],
+        QUESTION
+    ),
+    command!(
+        Questions,
+        "review",
+        "Send research results to the owner for review.",
+        "<command>",
+        GROUP,
+        &[],
+        [
+            "review report app-7 --note notes/research/live-delays.md",
+            "review report app-7 --note notes/research/live-delays.md --json"
+        ],
+        GROUP_OUT
+    ),
+    command!(
+        Questions,
+        "review report",
+        "Send a research ticket's notes to the owner for review.",
+        "<id> --note PATH [--note PATH ...] [--title TEXT] [--ask TEXT]",
+        "For tickets labelled wayfinder:research. Run it when the research build reports,\ninstead of closing the ticket. The owner reads the notes in the window's Results tab\nand accepts or sends them back with comments. Until the owner accepts, docket refuses\nfollow-up work drawn from the ticket: tickets with --discovered-from, questions about\nit, and briefs or builds for its children. Accept closes the ticket.",
+        REPORT,
+        [
+            "review report app-7 --note notes/research/live-delays.md",
+            "review report app-7 --note notes/research/a.md --note notes/research/b.md \\\n    --title 'How other apps show live delays'"
         ],
         QUESTION
     ),

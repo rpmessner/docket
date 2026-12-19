@@ -65,18 +65,6 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
         })?;
         return output::ticket(&ticket, args.json).map_err(CliError::Stdout);
     }
-    if args.cmd.path == "new"
-        && let Some(source) = args
-            .options
-            .get("--discovered-from")
-            .and_then(|value| update::nullable(value))
-        && let Ok(store) = docket_core::question::Questions::open(root)
-    {
-        let questions = store.list()?;
-        if docket_core::question::review::waiting_review(&questions, &source).is_some() {
-            return Err(usage(&docket_core::question::review::refusal(&source)).into());
-        }
-    }
     if matches!(args.cmd.path, "park" | "unpark") {
         use docket_core::coordinator::parking::{self, Event};
         if !args.options.contains_key("--owner") {

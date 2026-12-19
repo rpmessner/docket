@@ -1,64 +1,56 @@
 #[cfg(unix)]
 mod executable;
+mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
+    use docket_core::question::review::{Comment, Decision, Verdict};
+    use docket_core::question::{Action, Questions};
     use std::{
         fs,
-        path::{Path, PathBuf},
+        path::PathBuf,
         process::{Command, Output},
     };
     use tempfile::TempDir;
 
-    const REVIEW: &str = r#"---
-{
-  "id": "test-q-0123456789abcdef",
-  "ticket": "test-1",
-  "title": "Results of research test-1",
-  "kind": "review",
-  "options": [],
-  "recommendation": null,
-  "asked_by": null,
-  "status": "open",
-  "created": "2026-12-18T10:00:00Z",
-  "answered": null,
-  "answer": null
-}
----
-
-Read the note.
-
-## Evidence
-
-## History
-"#;
+    const NOTE: &str = "notes/research/live-delays.md";
 
     struct Repo {
         _dir: TempDir,
         cwd: PathBuf,
     }
 
+    fn ticket(id: &str, parent: &str, labels: &str, status: &str) -> String {
+        format!(
+            "---\nid: {id}\ntitle: \"Research: live delays\"\ntype: task\nstatus: {status}\npriority: 2\nparent: {parent}\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: [{labels}]\ncreated: 2026-12-12\nclosed: null\nclose_reason: null\n---\n\n{}",
+            super::fixtures::proposal()
+        )
+    }
+
     impl Repo {
-        fn new(review: bool) -> Self {
+        /// test-1 is research with a child test-1.1; test-2 is ordinary work.
+        fn new() -> Self {
             let dir = tempfile::tempdir().expect("scratch");
             let cwd = dir.path().to_owned();
             let repo = Self { _dir: dir, cwd };
             repo.git(&["init", "-q"]);
-            fs::create_dir(repo.cwd.join("tickets")).expect("tickets");
+            fs::create_dir_all(repo.cwd.join("tickets")).expect("tickets");
+            fs::create_dir_all(repo.cwd.join("notes/research")).expect("notes");
+            let write = |name: &str, text: String| {
+                fs::write(repo.cwd.join("tickets").join(name), text).expect("ticket");
+            };
+            write(
+                "test-1.md",
+                ticket("test-1", "null", "wayfinder:research", "in_progress"),
+            );
+            write("test-1.1.md", ticket("test-1.1", "test-1", "", "open"));
+            write("test-2.md", ticket("test-2", "null", "", "open"));
             fs::write(
-                repo.cwd.join("tickets/test-1.md"),
-                include_str!("../../docket-core/tests/fixtures/canonical.ticket"),
+                repo.cwd.join(NOTE),
+                "# Live delays\n\n## Summary\n\nText.\n",
             )
-            .expect("ticket");
+            .expect("note");
             fs::write(repo.cwd.join("docket.toml"), "prefix = 'test'\n").expect("config");
-            if review {
-                fs::create_dir(repo.cwd.join("questions")).expect("questions");
-                fs::write(
-                    repo.cwd.join("questions/test-q-0123456789abcdef.md"),
-                    REVIEW,
-                )
-                .expect("review");
-            }
             repo
         }
 
@@ -84,32 +76,122 @@ Read the note.
                 .expect("docket")
         }
 
-        fn files(dir: &Path) -> usize {
-            fs::read_dir(dir).map_or(0, |entries| entries.count())
+        fn refused(&self, args: &[&str], words: &str) {
+            let before = self.records();
+            let out = self.docket(args);
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains(words), "{args:?}: {err}");
+            assert_eq!(self.records(), before, "{args:?} wrote a record");
+        }
+
+        fn ok(&self, args: &[&str]) -> String {
+            let out = self.docket(args);
+            assert!(out.status.success(), "{args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        }
+
+        fn records(&self) -> Vec<(String, String)> {
+            let mut all = Vec::new();
+            for dir in ["tickets", "questions"] {
+                let Ok(entries) = fs::read_dir(self.cwd.join(dir)) else {
+                    continue;
+                };
+                for entry in entries {
+                    let path = entry.expect("entry").path();
+                    all.push((
+                        path.display().to_string(),
+                        fs::read_to_string(&path).expect("record"),
+                    ));
+                }
+            }
+            all.sort();
+            all
+        }
+
+        fn report(&self) -> String {
+            let out = self.ok(&["review", "report", "test-1", "--note", NOTE, "--json"]);
+            let q: serde_json::Value = serde_json::from_str(&out).expect("json");
+            q["id"].as_str().expect("id").to_owned()
+        }
+
+        fn finish(&self, id: &str, decision: Decision) {
+            let store = Questions::open(&self.cwd).expect("store");
+            let card = store.show(id).expect("card");
+            let comments = vec![Comment {
+                note: NOTE.into(),
+                section: "Summary".into(),
+                text: "Split ferries out of this table".into(),
+            }];
+            store
+                .respond(
+                    &card,
+                    Action::Review(Verdict {
+                        decision,
+                        next: None,
+                        comments,
+                    }),
+                )
+                .expect("owner finishes the review");
         }
     }
 
-    #[test]
-    fn follow_up_ticket_is_refused_while_results_wait() {
-        let repo = Repo::new(true);
-        let before = Repo::files(&repo.cwd.join("tickets"));
-        let out = repo.docket(&[
+    fn new_from(source: &str) -> Vec<String> {
+        [
             "new",
             "Show the delay cause",
             "--discovered-from",
-            "test-1",
-        ]);
-        assert_eq!(out.status.code(), Some(2), "{out:?}");
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert!(err.contains("results waiting for the owner's review"), "{err}");
-        assert_eq!(Repo::files(&repo.cwd.join("tickets")), before);
+            source,
+            "--body",
+            super::fixtures::proposal(),
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    }
+
+    fn strs(v: &[String]) -> Vec<&str> {
+        v.iter().map(String::as_str).collect()
     }
 
     #[test]
-    fn gap_question_is_refused_while_results_wait() {
-        let repo = Repo::new(true);
-        let before = Repo::files(&repo.cwd.join("questions"));
-        let out = repo.docket(&[
+    fn report_asks_the_owner_and_refuses_a_second_report() {
+        let repo = Repo::new();
+        let id = repo.report();
+        let show = repo.ok(&["question", "show", &id]);
+        assert!(show.contains(NOTE), "{show}");
+        repo.refused(
+            &["review", "report", "test-1", "--note", NOTE],
+            "already has results waiting",
+        );
+        repo.refused(
+            &["review", "report", "test-2", "--note", NOTE],
+            "is not research",
+        );
+        repo.refused(
+            &["review", "report", "test-1", "--note", "../escape.md"],
+            "expected --note",
+        );
+    }
+
+    #[test]
+    fn follow_up_waits_for_accept_and_only_for_research() {
+        let repo = Repo::new();
+        let follow = new_from("test-1");
+        repo.refused(&strs(&follow), "not accepted yet");
+        repo.ok(&strs(&new_from("test-2")));
+        let id = repo.report();
+        repo.refused(&strs(&follow), "results waiting for the owner's review");
+        repo.finish(&id, Decision::SendBack);
+        repo.refused(&strs(&follow), "was sent back");
+        let second = repo.report();
+        repo.finish(&second, Decision::Accept);
+        repo.ok(&strs(&follow));
+    }
+
+    #[test]
+    fn questions_wait_only_while_results_are_under_review() {
+        let repo = Repo::new();
+        let ask = [
             "question",
             "new",
             "--ticket",
@@ -120,26 +202,91 @@ Read the note.
             "confirm",
             "--ask",
             "File them?",
-        ]);
-        assert_eq!(out.status.code(), Some(2), "{out:?}");
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains("do not ask a second one"),
+        ];
+        repo.ok(&ask);
+        let id = repo.report();
+        repo.refused(&ask, "do not ask a second one");
+        repo.finish(&id, Decision::SendBack);
+        repo.refused(&ask, "do not ask a second one");
+        repo.refused(
+            &[
+                "question", "new", "--ticket", "test-1", "--title", "Review", "--kind", "review",
+                "--ask", "Read",
+            ],
+            "expected confirm",
         );
-        assert_eq!(Repo::files(&repo.cwd.join("questions")), before);
     }
 
     #[test]
-    fn follow_up_is_allowed_when_no_review_is_open() {
-        let repo = Repo::new(false);
-        let body = "## For you\nSee the delay cause.\n## Why now\nOwner asked.\n## Touches\nDelays.\n## Leaves alone\nOther screens.\n## How to check\nOpen a departure.\n## Risk or cost\nLow.\n## Visual change\nNo\n";
-        let out = repo.docket(&[
-            "new",
-            "Show the delay cause",
-            "--discovered-from",
-            "test-1",
-            "--body",
-            body,
-        ]);
-        assert!(out.status.success(), "{out:?}");
+    fn children_wait_for_the_parent_review() {
+        let repo = Repo::new();
+        repo.refused(
+            &["doc", "path", "brief", "test-1.1", "--next"],
+            "test-1.1 waits for its parent test-1's review",
+        );
+        repo.refused(
+            &["doc", "path", "plan", "test-1.1"],
+            "waits for its parent test-1's review",
+        );
+        repo.refused(
+            &["update", "test-1.1", "--status", "in_progress"],
+            "Builds for a research ticket's children",
+        );
+        repo.ok(&["doc", "path", "brief", "test-1", "--next"]);
+        repo.ok(&["doc", "path", "report", "test-1.1"]);
+        repo.ok(&["doc", "path", "brief", "test-2", "--next"]);
+        let id = repo.report();
+        repo.finish(&id, Decision::Accept);
+        repo.ok(&["doc", "path", "brief", "test-1.1", "--next"]);
+        repo.ok(&["update", "test-1.1", "--status", "in_progress"]);
+    }
+
+    #[test]
+    fn research_closes_only_through_accept() {
+        let repo = Repo::new();
+        repo.refused(
+            &["close", "test-1", "--reason", "done"],
+            "it closes when the owner accepts",
+        );
+        let id = repo.report();
+        repo.refused(
+            &["close", "test-1", "--reason", "done"],
+            "it closes when the owner accepts",
+        );
+        repo.finish(&id, Decision::Accept);
+        repo.ok(&["close", "test-1", "--reason", "Results accepted"]);
+        repo.ok(&["close", "test-2", "--reason", "done"]);
+    }
+
+    #[test]
+    fn a_build_reads_its_send_back_comments() {
+        let repo = Repo::new();
+        let id = repo.report();
+        repo.finish(&id, Decision::SendBack);
+        let show: serde_json::Value =
+            serde_json::from_str(&repo.ok(&["question", "show", &id])).expect("json");
+        let verdict = &show["answer"]["review"];
+        assert_eq!(verdict["decision"], "send_back");
+        assert_eq!(verdict["comments"][0]["note"], NOTE);
+        assert_eq!(verdict["comments"][0]["section"], "Summary");
+        assert_eq!(
+            verdict["comments"][0]["text"],
+            "Split ferries out of this table"
+        );
+    }
+
+    #[test]
+    fn agents_cannot_finish_a_review_from_the_cli() {
+        let repo = Repo::new();
+        let id = repo.report();
+        let before = repo.records();
+        for args in [
+            vec!["question", "answer", id.as_str(), "--accept"],
+            vec!["question", "withdraw", id.as_str()],
+        ] {
+            let out = repo.docket(&args);
+            assert!(!out.status.success(), "{args:?}: {out:?}");
+        }
+        assert_eq!(repo.records(), before);
     }
 }
