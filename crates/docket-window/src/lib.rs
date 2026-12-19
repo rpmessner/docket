@@ -7,6 +7,7 @@ mod checkins;
 mod connection;
 mod control;
 mod issue_chat;
+mod jev;
 // HeadlessAppContext has no TestAppContext::debug_bounds. Observe real painted
 // bounds without adding a hitbox or a layout child to production windows.
 macro_rules! hit {
@@ -626,6 +627,7 @@ pub fn run() -> io::Result<()> {
 /// Returns setup and window creation failures.
 pub fn run_on(initial: Option<String>) -> io::Result<()> {
     let path = docket_platform::window_config()?;
+    jev::enable();
     let (result, failure) = mpsc::channel();
     docket_platform::application().run(move |cx: &mut App| {
         docket_platform::prepare_notifications(cx);

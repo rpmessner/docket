@@ -7,6 +7,8 @@ mod chrome;
 pub mod gate_locks;
 #[cfg(feature = "client")]
 pub mod herdr;
+#[cfg(feature = "client")]
+pub mod https;
 #[cfg(feature = "window")]
 pub use chrome::*;
 #[cfg(feature = "client")]

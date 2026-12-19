@@ -264,6 +264,9 @@ impl Shell {
         self.go.backlog_root = None;
         self.go.preview = Preview::Off;
         let result = self.persist_go(index, action);
+        if matches!(result, Ok(Some(_))) {
+            self.score_after_go(index);
+        }
         let event = match &result {
             Ok(Some(_)) => Event::Saved,
             Ok(None) => Event::Cleared,
@@ -318,6 +321,12 @@ impl Shell {
         repo.withdraw_approval(&request.id, true, live, Role::Owner)
             .map_err(|e| approval_error(&e))?;
         Ok(())
+    }
+
+    fn score_after_go(&self, index: usize) {
+        if let Some(checkout) = self.model.as_ref().and_then(|m| m.repos.get(index)) {
+            crate::jev::after_go(&checkout.root);
+        }
     }
 
     fn persist_go(&mut self, index: usize, action: &Action) -> Result<Option<Receipt>, String> {

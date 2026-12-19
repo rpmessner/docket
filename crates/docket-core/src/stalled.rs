@@ -513,8 +513,11 @@ fn waiting(
     })
 }
 
-/// The nearest ancestor labelled `wayfinder:map`, if the ticket has one.
+/// The nearest map at or above the ticket: the ticket itself when it is labelled `wayfinder:map`.
 fn map_epic(repo: &Repository, ticket: &Ticket) -> Option<String> {
+    if ticket.labels.iter().any(|label| label == "wayfinder:map") {
+        return Some(ticket.id.clone());
+    }
     let mut seen = BTreeSet::new();
     let mut parent = ticket.parent.as_deref();
     while let Some(id) = parent {

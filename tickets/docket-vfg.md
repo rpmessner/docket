@@ -2,7 +2,7 @@
 id: docket-vfg
 title: "Building glyph spins like Herdr's working indicator"
 type: task
-status: open
+status: in_progress
 priority: 3
 parent: null
 blocked_by: []
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-18
 closed: null
 close_reason: null
+stage: "publish"
 ---
 
 ## For you

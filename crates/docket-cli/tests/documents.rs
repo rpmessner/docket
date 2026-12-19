@@ -403,6 +403,86 @@ mod tests {
                 .any(|e| e.command.as_deref() == Some("docket doc path report ex-a.2 --next"))
         );
     }
+    fn allow_config(root: &Path, pattern: &str) {
+        put(
+            root.join("docket.toml"),
+            format!("prefix='ex'\n[docs]\nallow=['{pattern}']"),
+        )
+        .expect("config");
+    }
+    #[test]
+    fn listed_fixture_paths_pass_and_the_same_file_elsewhere_fails() {
+        let dir = fixture();
+        let root = dir.path();
+        allow_config(root, "evals/**/fixtures/**");
+        stage(
+            root,
+            &[
+                "evals/code-review/fixtures/SPEC.md",
+                "evals/code-review/fixtures/deep/REQUEST.md",
+                "evals/other/SPEC.md",
+            ],
+        );
+        let errors = result(&docket(root, &["check"]), 2).errors;
+        let files: Vec<&str> = errors.iter().map(|e| e.file.as_str()).collect();
+        assert_eq!(files, ["evals/other/SPEC.md"]);
+    }
+    #[test]
+    fn no_allow_setting_rejects_fixture_documents() {
+        let dir = fixture();
+        let root = dir.path();
+        stage(root, &["evals/code-review/fixtures/SPEC.md"]);
+        let errors = result(&docket(root, &["check"]), 2).errors;
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].file, "evals/code-review/fixtures/SPEC.md");
+    }
+    #[test]
+    fn allow_refuses_whole_repo_patterns_and_names_them() {
+        let dir = fixture();
+        let root = dir.path();
+        for pattern in [
+            "**",
+            "*",
+            "**/*",
+            "*/**",
+            "**/*.md",
+            "*.md",
+            "**/fixtures/**",
+            "",
+        ] {
+            allow_config(root, pattern);
+            let errors = result(&docket(root, &["check"]), 2).errors;
+            assert_eq!(errors.len(), 1, "{pattern:?}");
+            assert_eq!(errors[0].file, "docs.allow", "{pattern:?}");
+            assert!(
+                errors[0].reason.contains(&format!("{pattern:?}")),
+                "{pattern:?}: {}",
+                errors[0].reason
+            );
+        }
+    }
+    #[test]
+    fn allow_refuses_patterns_covering_document_directories() {
+        let dir = fixture();
+        let root = dir.path();
+        for pattern in [
+            "docs/**",
+            "builds/**",
+            "tickets/*",
+            "notes/**/*.md",
+            "README.md",
+        ] {
+            allow_config(root, pattern);
+            let errors = result(&docket(root, &["check"]), 2).errors;
+            assert_eq!(errors.len(), 1, "{pattern:?}");
+            assert_eq!(errors[0].file, "docs.allow", "{pattern:?}");
+            assert!(
+                errors[0].reason.contains(&format!("{pattern:?}")),
+                "{pattern:?}: {}",
+                errors[0].reason
+            );
+        }
+    }
     #[test]
     fn foreman_fallback_is_read_only_and_local_config_wins() {
         let repo = fixture();

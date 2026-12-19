@@ -1,0 +1,24 @@
+# docket's local differences from the shared house factory (OFS 0.2.0 import).
+# Check: python3 ~/dev/utils/skills/skills/dispatch/scripts/repo_factory.py --require
+source: rpmessner/skills
+path: factory
+workers:
+  include:
+    - coordinator
+    - builder
+
+x-house:
+  repo:
+    owner: rpmessner
+    name: docket
+  differences:
+    - stage: prepare
+      note: "Builds branch from the integration branch (work_branch in docket.toml) and open their pull request into it, never into main. Copy the ticket file from the integration branch's version when it exists there (docs/coordinator.md, Launching a build)."
+    - stage: build
+      note: "Gate: bash scripts/gate.sh (mise Rust stable, Python 3.11+, cargo-deny 0.22.3). A scratch window opens silently on Hyprland workspace 15 and is closed before the report."
+    - stage: review
+      note: "Mac check: a change to macOS behaviour (docs/specs/macos.md, docket-platform's macOS code, GPUI platform paths) needs a passing work_mac result for the exact pull request head. The work_mac docket session runs scripts/mac/check.sh --full and reports each step under a request ID (docs/specs/mac-routine.md). Docket never runs the hosted .github/workflows/macos.yml. A Verify (Mac) row (docs/specs/macos.md) is an owner step with --machine work_mac. Builds never open or capture a window on macOS."
+    - stage: review
+      note: "Protected files need the owner's approval: lint tables, guard/, scripts/, clippy.toml, deny.toml, rustfmt.toml and crates/docket-platform/tests/boundary.rs."
+    - stage: integrate
+      note: "Merge into the integration branch from its own worktree, then install with cargo install --path crates/docket-cli --locked there and relaunch the owner's window (confirm with docket ui state). The owner merges the integration pull request into main."
