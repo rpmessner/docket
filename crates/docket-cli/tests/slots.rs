@@ -642,4 +642,68 @@ esac
         assert_eq!(shown.granted.len(), 1, "{shown:?}");
         assert!(!home.join("sends").exists(), "no coordinator, no notice");
     }
+
+    /// Pack flow "An unused grant lapses", across processes. The grant made
+    /// at 14:22 is in the history; any read from 14:32 on lapses it.
+    #[test]
+    fn an_unused_grant_lapses_and_its_project_waits_for_its_coordinators_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let (a, b) = (home.join("a"), home.join("b"));
+        project(&home, &a, "apple");
+        project(&home, &b, "pear");
+        configure(&home, &[&a, &b], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let apple = go(&home, &a, &[]);
+        let pear = go(&home, &b, &[]);
+        let data = home.join(".local/share/docket");
+        std::fs::create_dir_all(&data).unwrap();
+        let mut history = File::create(data.join("wait-history.jsonl")).unwrap();
+        for event in ["startable", "waiting", "granted"] {
+            writeln!(
+                history,
+                r#"{{"at":"2026-12-19T14:22:00Z","event":"{event}","project":"apple","ticket":"{apple}","job":"new"}}"#
+            )
+            .unwrap();
+        }
+        drop(history);
+
+        // Pear's coordinator reads: apple's grant lapses and pear gets the slot.
+        let shown = read(&home, &b);
+        assert_eq!(shown.next, std::slice::from_ref(&pear));
+        let new: Vec<(String, String)> = lines(&home)
+            .into_iter()
+            .skip(3)
+            .map(|line| (line.event, line.ticket))
+            .collect();
+        let pair = |event: &str, ticket: &str| (event.to_owned(), ticket.to_owned());
+        assert!(new.starts_with(&[pair("lapsed", &apple)]), "{new:?}");
+        assert!(new.ends_with(&[pair("granted", &pear)]), "{new:?}");
+
+        // Pear's build runs and ends; the slot is free, but apple is paused.
+        herdr(&home, &[(&pear, "working")]);
+        read(&home, &b);
+        herdr(&home, &[(&pear, "done")]);
+        let shown = read(&home, &b);
+        assert!(shown.granted.is_empty(), "{shown:?}");
+        assert_eq!(shown.running, Some(0));
+        assert!(lines(&home).iter().all(|line| line.event != "seen"));
+
+        // Apple's coordinator reads its grants: seen, then granted.
+        let shown = read(&home, &a);
+        assert_eq!(shown.next, std::slice::from_ref(&apple));
+        let tail: Vec<(String, String)> = lines(&home)
+            .into_iter()
+            .rev()
+            .take(2)
+            .map(|line| (line.event, line.ticket))
+            .collect();
+        assert_eq!(tail, [pair("granted", &apple), pair("seen", &apple)]);
+        read(&home, &a);
+        let seen = lines(&home)
+            .into_iter()
+            .filter(|line| line.event == "seen")
+            .count();
+        assert_eq!(seen, 1, "seen once per pause");
+    }
 }
