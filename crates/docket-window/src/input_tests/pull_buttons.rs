@@ -308,9 +308,9 @@ fn owner_unfixable_picture_offers_send_back() {
     assert!(s.visible("Send back"));
     s.hit("Send back");
     s.draw();
-    let (url, head) = s.shell.read_with(&s.app, |shell, _| {
-        buttons::first_key(&shell.pulls, &root)
-    });
+    let (url, head) = s
+        .shell
+        .read_with(&s.app, |shell, _| buttons::first_key(&shell.pulls, &root));
     let saved = docket_core::pull::sent_back::read(&url, &head).unwrap();
     assert!(saved.is_some());
 }
