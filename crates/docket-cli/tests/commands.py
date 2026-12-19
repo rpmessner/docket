@@ -198,6 +198,10 @@ fi
                          dict(work_branch='team/next'))
         store = self.root / '.git/docket/work-branch'
         self.assertEqual(store.read_text(), 'team/next\n')
+        # Other readers of the shared store accept the new file.
+        self.put('test-1')
+        self.assertEqual([t['id'] for t in self.read('ls')], ['test-1'])
+        self.assertTrue(self.read('check')['valid'])
         for cwd in [self.root, self.root / 'build', self.root / 'tickets']:
             with self.subTest(cwd=cwd):
                 self.assertEqual(self.read('branch', '--json', cwd=cwd),
