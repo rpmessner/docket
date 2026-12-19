@@ -50,4 +50,6 @@ Made-up data, offscreen captures. The same ticket with a terminal whose turn has
 
 Every coordinator's Stop hook and dispatch scripts read `stalled --json` and `ready --go --json`. After install they will see three new values. A ticket whose build has stopped becomes "not accounted" in every repo at once, which is the intent, and may make coordinators that were idle with a stopped build start reporting it.
 
+Merging is safe; installing is not yet. The skills repo's `go-state.py` exits with an error on the new values until its fix (sk-06v, building) merges. The coordinator installs this only after the skills coordinator confirms.
+
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

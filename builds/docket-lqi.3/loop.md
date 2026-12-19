@@ -1,0 +1,23 @@
+# Loop: docket-lqi.3
+
+- Build name: docket-macdirs
+- Tickets: docket-lqi.3
+- Worktree: ~/dev/utils/docket-macdirs
+- Branch: feat/docket-lqi.3-share-dirs
+- Base SHA: ea9ef12f677fba1a61ea8a9ca5c19265b242c379
+- Model: openai-codex/gpt-6.3-astra
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Coordinator: t1fx
+- Brief: ~/dev/utils/docket/builds/docket-lqi.3/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-lqi.3/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 3bbc42af10ff3b9cb09a3c40c478df6bb33441ba
+- Previous terminal: t1sj
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t23k
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0

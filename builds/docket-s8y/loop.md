@@ -1,0 +1,23 @@
+# Loop: docket-s8y
+
+- Build name: hoverreflow
+- Tickets: docket-s8y
+- Worktree: ~/dev/utils/hoverreflow
+- Branch: fix/docket-s8y-hover-reflow
+- Base SHA: f538a2dcf0b12fc0f3e08a8d63c0d0cd4b5b2fb4
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-s8y/brief.md
+- Report: ~/dev/utils/docket/builds/docket-s8y/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-19T04:05:31Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name hoverreflow --branch fix/docket-s8y-hover-reflow", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T04:05:31Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name hoverreflow --branch fix/docket-s8y-hover-reflow", "foreman": "t2j6"}
+- Design: Specified: the owner described the look
+- Launch: attempted
+- Terminal: t2wh
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T04:05:34Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-haiku-5-5", "evidence": "terminal t2wh", "foreman": "t2j6"}

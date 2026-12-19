@@ -1,0 +1,23 @@
+# Loop: docket-2hu
+
+- Build name: footermenus
+- Tickets: docket-2hu
+- Worktree: ~/dev/utils/footermenus
+- Branch: fix/docket-2hu-footer-menus
+- Base SHA: f538a2dcf0b12fc0f3e08a8d63c0d0cd4b5b2fb4
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-2hu/brief.md
+- Report: ~/dev/utils/docket/builds/docket-2hu/report.md
+- Fix rounds: 0
+- Model policy: default
+- Stage log: {"at": "2026-12-19T04:20:55Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name footermenus --branch fix/docket-2hu-footer-menus", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T04:20:55Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name footermenus --branch fix/docket-2hu-footer-menus", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t2wq
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T04:20:58Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-haiku-5-5", "evidence": "terminal t2wq", "foreman": "t2j6"}

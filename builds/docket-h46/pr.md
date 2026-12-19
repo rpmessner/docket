@@ -31,17 +31,17 @@ Captured: 8dc1f5a891573b469f60122a7c6f22e3a9124c68 539b3f3b130f09ee211d88b70226a
 
 | Change | Before | After |
 | --- | --- | --- |
-| docket-h46/narrow | ![before](https://github.com/rpmessner/docket/blob/0a76868cdb998fb7891e8e4b07d65ffc096d6bb3/docket-h46/before/offscreen-fixture-658-pull-single.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/0a76868cdb998fb7891e8e4b07d65ffc096d6bb3/docket-h46/after/offscreen-fixture-658-pull-paired.png?raw=true) |
-| docket-h46/wide | ![before](https://github.com/rpmessner/docket/blob/0a76868cdb998fb7891e8e4b07d65ffc096d6bb3/docket-h46/before/offscreen-fixture-1198-pull-single.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/0a76868cdb998fb7891e8e4b07d65ffc096d6bb3/docket-h46/after/offscreen-fixture-1198-pull-paired.png?raw=true) |
-| docket-h46/narrow (design question) | ![before](https://github.com/rpmessner/docket/blob/0a76868cdb998fb7891e8e4b07d65ffc096d6bb3/docket-h46/before/offscreen-fixture-658-design-single.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/0a76868cdb998fb7891e8e4b07d65ffc096d6bb3/docket-h46/after/offscreen-fixture-658-design-paired.png?raw=true) |
-| docket-h46/wide (design question) | ![before](https://github.com/rpmessner/docket/blob/0a76868cdb998fb7891e8e4b07d65ffc096d6bb3/docket-h46/before/offscreen-fixture-1198-design-single.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/0a76868cdb998fb7891e8e4b07d65ffc096d6bb3/docket-h46/after/offscreen-fixture-1198-design-paired.png?raw=true) |
+| docket-h46/narrow | ![before](https://github.com/rpmessner/docket/blob/5f6084f999d918e320cf6ecb83e41c57972b9cbe/docket-h46/narrow/stack-before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/5f6084f999d918e320cf6ecb83e41c57972b9cbe/docket-h46/narrow/stack-after.png?raw=true) |
+| docket-h46/wide | ![before](https://github.com/rpmessner/docket/blob/5f6084f999d918e320cf6ecb83e41c57972b9cbe/docket-h46/wide/stack-before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/5f6084f999d918e320cf6ecb83e41c57972b9cbe/docket-h46/wide/stack-after.png?raw=true) |
+| docket-h46/narrow | ![before](https://github.com/rpmessner/docket/blob/5f6084f999d918e320cf6ecb83e41c57972b9cbe/docket-h46/narrow/design-before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/5f6084f999d918e320cf6ecb83e41c57972b9cbe/docket-h46/narrow/design-after.png?raw=true) |
+| docket-h46/wide | ![before](https://github.com/rpmessner/docket/blob/5f6084f999d918e320cf6ecb83e41c57972b9cbe/docket-h46/wide/design-before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/5f6084f999d918e320cf6ecb83e41c57972b9cbe/docket-h46/wide/design-after.png?raw=true) |
 
 New states:
 
 | State | 658 | 1198 |
 | --- | --- | --- |
-| A change with no Before | ![new](https://github.com/rpmessner/docket/blob/0a76868cdb998fb7891e8e4b07d65ffc096d6bb3/docket-h46/after/offscreen-fixture-658-pull-new.png?raw=true) | ![new](https://github.com/rpmessner/docket/blob/0a76868cdb998fb7891e8e4b07d65ffc096d6bb3/docket-h46/after/offscreen-fixture-1198-pull-new.png?raw=true) |
-| Cannot be paired | ![fallback](https://github.com/rpmessner/docket/blob/0a76868cdb998fb7891e8e4b07d65ffc096d6bb3/docket-h46/after/offscreen-fixture-658-pull-fallback.png?raw=true) | ![fallback](https://github.com/rpmessner/docket/blob/0a76868cdb998fb7891e8e4b07d65ffc096d6bb3/docket-h46/after/offscreen-fixture-1198-pull-fallback.png?raw=true) |
+| A change with no Before | ![new](https://github.com/rpmessner/docket/blob/5f6084f999d918e320cf6ecb83e41c57972b9cbe/docket-h46/narrow/new.png?raw=true) | ![new](https://github.com/rpmessner/docket/blob/5f6084f999d918e320cf6ecb83e41c57972b9cbe/docket-h46/wide/new.png?raw=true) |
+| Cannot be paired | ![fallback](https://github.com/rpmessner/docket/blob/5f6084f999d918e320cf6ecb83e41c57972b9cbe/docket-h46/narrow/fallback.png?raw=true) | ![fallback](https://github.com/rpmessner/docket/blob/5f6084f999d918e320cf6ecb83e41c57972b9cbe/docket-h46/wide/fallback.png?raw=true) |
 
 - Rendered tests at both widths cover switching modes, arrow navigation, the remembered choice, the new and fallback cases, and that switching a design option while paired never answers the question.
 - `scripts/gate.sh` exits 0 at this head, which includes the design question card (179).

@@ -38,6 +38,7 @@ Made-up data, offscreen captures:
 **Not verified:**
 - Nothing ran against the real Herdr or the owner's real limit.
 - Machine load is still not measured: capacity counts builds. Resource rules for builds (low priority, capped compiler jobs, one heavy suite at a time) belong in the dispatch brief template (skills repo) and in `scripts/gate.sh`, which is protected; neither is changed here.
+- Found in review after this was opened: a ticket that cannot start because the limit is unset or reached still reads `unclaimed` and is not accounted, so coordinators would be told to act on work they may not start. Filed as docket-8oi. Merging this is safe; installing it waits for docket-8oi and the matching skills change.
 - docket-cl2 (pull request 134) changes the same capacity code for scratch terminals; whichever merges second needs its conflict resolved.
 
 ## Merge Danger
