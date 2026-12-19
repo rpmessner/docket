@@ -721,6 +721,25 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "score",
+        "Show or override a ticket's Jev score.",
+        "<id> [--size small|medium|large] [--model haiku|sonnet|opus] --reason <text> | --clear",
+        "Without options, shows the stored score, any override, and the size and model ranking uses.\nJev scores an opted-in project's approved ticket at Go and after a text edit before it starts. A score below 0.55, or none, ranks as medium on the default builder.\nAn override needs a reason and a size or model, wins over the score and survives rescoring. Run it in a Herdr session.",
+        &[
+            ("--size", "SIZE", "small, medium or large."),
+            ("--model", "MODEL", "haiku, sonnet or opus."),
+            ("--reason", "TEXT", "Why the override is right."),
+            ("--clear", "", "Remove the override and keep the score.")
+        ],
+        [
+            "score app-1",
+            "score app-1 --size large --reason 'Touches every crate'",
+            "score app-1 --clear"
+        ],
+        "The ticket's size, model, score and override."
+    ),
+    command!(
+        Write,
         "dep",
         "Manage blockers.",
         "<command>",

@@ -45,6 +45,15 @@ pub enum Model {
 }
 
 impl Model {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Haiku => "haiku",
+            Self::Sonnet => "sonnet",
+            Self::Opus => "opus",
+        }
+    }
+
     /// # Errors
     /// Refuses anything but haiku, sonnet or opus.
     pub fn parse(text: &str) -> Result<Self, String> {

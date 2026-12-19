@@ -54,6 +54,17 @@ pub enum Size {
     Large,
 }
 
+impl Size {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+        }
+    }
+}
+
 /// A waiting job, with every input the tiers read.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Job {
