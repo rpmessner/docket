@@ -16,6 +16,12 @@ struct Entry {
 }
 
 #[derive(Debug, Serialize)]
+struct Takeover {
+    at: String,
+    coordinator: String,
+}
+
+#[derive(Debug, Serialize)]
 struct Unknown {
     line: usize,
     text: String,
@@ -32,6 +38,7 @@ pub struct LoopRecord {
     base_sha: Option<String>,
     coordinator: Option<String>,
     author: Option<String>,
+    takeover: Option<Takeover>,
     model: Option<String>,
     brief: Option<String>,
     report: Option<String>,
@@ -49,6 +56,34 @@ pub struct LoopRecord {
     state: Option<&'static str>,
     entries: Vec<Entry>,
     unknown: Vec<Unknown>,
+}
+
+/// Append a `Taken over` line to a build loop in the main checkout. Refuses a
+/// missing, invalid or already taken-over loop, so the newest record decides.
+/// # Errors
+/// Returns a path-specific error when the loop cannot take the line.
+pub fn take_over(main: &Path, ticket: &str, coordinator: &str) -> Result<(), RepositoryError> {
+    let at = jiff::Timestamp::now();
+    let record = read_loop_in(main, ticket)?;
+    let path = main.join("builds").join(ticket).join("loop.md");
+    if record.takeover_coordinator().is_some() {
+        return Err(invalid(&path, "loop is already taken over"));
+    }
+    if !terminal_address(coordinator) {
+        return Err(invalid(&path, "invalid coordinator terminal"));
+    }
+    let mut text = fs::read_to_string(&path).map_err(|e| io(&path, e))?;
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let line = format!("- Taken over: {at} by coordinator {coordinator}\n");
+    text.push_str(&line);
+    let mut temp =
+        tempfile::NamedTempFile::new_in(path.parent().unwrap_or(main)).map_err(|e| io(&path, e))?;
+    std::io::Write::write_all(&mut temp, text.as_bytes()).map_err(|e| io(&path, e))?;
+    temp.as_file().sync_all().map_err(|e| io(&path, e))?;
+    temp.persist(&path).map_err(|e| io(&path, e.error))?;
+    Ok(())
 }
 
 /// Read the main checkout's build loop without modifying it.
@@ -132,6 +167,30 @@ fn parse(ticket: &str, text: &str) -> Result<LoopRecord, String> {
     Ok(record)
 }
 
+fn takeover(value: &str) -> Result<Takeover, String> {
+    let (at, coordinator) = value
+        .split_once(" by coordinator ")
+        .ok_or("expected Taken over: <time> by coordinator <terminal>")?;
+    at.parse::<jiff::Timestamp>()
+        .map_err(|e| format!("invalid Taken over time: {e}"))?;
+    if !terminal_address(coordinator) {
+        return Err(format!("invalid terminal address: {coordinator}"));
+    }
+    Ok(Takeover {
+        at: at.into(),
+        coordinator: coordinator.into(),
+    })
+}
+
+fn terminal_address(token: &str) -> bool {
+    token.strip_prefix('t').is_some_and(|id| {
+        !id.is_empty()
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    })
+}
+
 impl LoopRecord {
     pub(crate) fn launcher(&self, ticket: &str, terminal: &str, cwd: &Path) -> Option<&str> {
         (self.terminal.as_deref() == Some(terminal)
@@ -146,6 +205,11 @@ impl LoopRecord {
 
     pub(crate) fn self_build_coordinator(&self) -> Option<&str> {
         (self.author.as_deref() == Some("coordinator")).then_some(self.coordinator.as_deref())?
+    }
+
+    /// The coordinator that took over this ticket after its build, if recorded.
+    pub(crate) fn takeover_coordinator(&self) -> Option<&str> {
+        self.takeover.as_ref().map(|t| t.coordinator.as_str())
     }
 
     fn consume(&mut self, line: &str, journal: bool, legacy: bool) -> Result<bool, String> {
@@ -174,6 +238,13 @@ impl LoopRecord {
             return Ok(false);
         };
         let value = raw.trim();
+        if key == "Taken over" {
+            if self.takeover.is_some() {
+                return Err("duplicate Taken over".into());
+            }
+            self.takeover = Some(takeover(value)?);
+            return Ok(true);
+        }
         let slot = match key {
             "Build name" | "Build" => &mut self.build_name,
             "Worktree" => &mut self.worktree,
