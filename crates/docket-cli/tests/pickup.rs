@@ -1,3 +1,4 @@
+mod executable;
 mod fixtures;
 mod support;
 #[cfg(test)]
@@ -177,6 +178,78 @@ mod tests {
         assert_eq!(rows[0].pickup, "unclaimed");
         assert!(!rows[0].pulls_checked);
         assert!(!root.join(".git/docket/hold").join(id).exists());
+    }
+
+    #[test]
+    fn wayfinder_work_is_map_pickup_not_a_build_slot() {
+        #[derive(Deserialize)]
+        struct Next {
+            next: Vec<String>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_repo(root);
+        let mut ids = Vec::new();
+        for labels in [Some("wayfinder:research"), None] {
+            let mut args = vec!["new", "Work", "--body", super::fixtures::proposal()];
+            args.extend(labels.map(|_| "--labels").into_iter());
+            args.extend(labels);
+            let id = serde_json::from_slice::<Created>(&run(root, &args))
+                .unwrap()
+                .id;
+            run(root, &["go", &id, "--owner"]);
+            ids.push(id);
+        }
+        let [map, plain] = [ids[0].as_str(), ids[1].as_str()];
+        // A scratch hc with no terminals, so liveness is known and a limit is set.
+        crate::executable::install(
+            &root.join("hc"),
+            "#!/bin/sh\ncase \"$1\" in ls) echo '{\"terminals\":[]}' ;; *) exit 1 ;; esac\n",
+            0o700,
+        );
+        run(root, &["build-limit", "2", "--owner"]);
+        let on_path = |args: &[&str]| {
+            let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .current_dir(root)
+                .envs(super::support::sandbox(root))
+                .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+                .args(args)
+                .arg("--json")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            out.stdout
+        };
+        let rows: Vec<Ready> = serde_json::from_slice(&on_path(&["ready", "--go"])).unwrap();
+        let pickup = |id: &str| rows.iter().find(|r| r.id == id).unwrap().pickup.as_str();
+        assert_eq!(pickup(map), "map");
+        assert_eq!(pickup(plain), "unclaimed");
+        let free: Vec<Ready> =
+            serde_json::from_slice(&on_path(&["ready", "--go", "--unclaimed"])).unwrap();
+        assert_eq!(
+            free.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            [plain]
+        );
+        let capacity: Next = serde_json::from_slice(&on_path(&["capacity"])).unwrap();
+        assert_eq!(capacity.next, [plain]);
+        // With no slots left, only the unlabelled ticket waits for one.
+        run(root, &["build-limit", "0", "--owner"]);
+        let rows: Vec<Ready> = serde_json::from_slice(&on_path(&["ready", "--go"])).unwrap();
+        let pickup = |id: &str| rows.iter().find(|r| r.id == id).unwrap().pickup.as_str();
+        assert_eq!(pickup(map), "map");
+        assert_eq!(pickup(plain), "waiting_for_slot");
+        let capacity: Next = serde_json::from_slice(&on_path(&["capacity"])).unwrap();
+        assert!(capacity.next.is_empty());
+        let stalled: StalledReport = serde_json::from_slice(&on_path(&["stalled"])).unwrap();
+        let kind = |id: &str| {
+            stalled
+                .tickets
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.accounted.kind.as_str())
+        };
+        assert_eq!(kind(plain), Some("waiting_for_slot"));
+        assert_ne!(kind(map), Some("waiting_for_slot"));
     }
 
     #[derive(Deserialize)]
