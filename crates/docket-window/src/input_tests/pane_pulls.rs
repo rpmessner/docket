@@ -1,7 +1,7 @@
 use super::*;
 
 mod advisory;
-mod screenshots;
+pub(super) mod screenshots;
 pub(super) mod timeline;
 use crate::pulls::tests::{SAMPLE, stub};
 

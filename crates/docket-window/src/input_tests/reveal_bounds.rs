@@ -1,6 +1,9 @@
 //! Hover- and focus-revealed controls must not change any element's bounds.
 use super::*;
-use crate::input_tests::pane_pulls::timeline;
+use crate::input_tests::{
+    list_sign,
+    pane_pulls::{screenshots, timeline},
+};
 use docket_core::{Repository, Role, status::Event};
 use std::collections::BTreeMap;
 
@@ -154,4 +157,91 @@ fn finished_board_captures() {
             s.save_offscreen_fixture(&dir, &format!("{tone}-{width}"));
         }
     }
+}
+
+#[test]
+fn pull_cards_keep_bounds_on_hover() {
+    for width in [1198, 658] {
+        let mut s = screenshots::list(width, "Fixes test-1");
+        // The 658 px pane shows the linked card without its reveal; 1198 px does.
+        assert_eq!(
+            s.visible("Reveal number test-1"),
+            width == 1198,
+            "reveal at {width}"
+        );
+        assert_still_under_hover(&mut s, "pull row", &format!("pull cards {width}"));
+        pointer_away(&mut s);
+    }
+}
+
+#[test]
+fn topbar_chips_keep_bounds_on_hover() {
+    for width in [1198., 658.] {
+        let mut s = topbar::sample(width);
+        assert_still_under_hover(&mut s, "Local machine", &format!("topbar {width}"));
+        pointer_away(&mut s);
+    }
+}
+
+// A rail tab's selection underline is an overlay: selecting Local must not move its label.
+#[test]
+fn rail_tab_label_keeps_place_on_select() {
+    let mut s = Session::sized(658., 720.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fixture("list", vec![]);
+    });
+    s.draw();
+    s.hit("Local machine");
+    s.draw();
+    let selected = (s.bounds("Local label"), s.bounds("Local machine"));
+    s.list_key("right");
+    s.draw();
+    assert_eq!(s.state().machine, "work_mac");
+    let unselected = (s.bounds("Local label"), s.bounds("Local machine"));
+    // The label is exact. The tab box keeps its size; its one-pixel rise is the existing design.
+    assert_eq!(selected.0, unselected.0);
+    assert_eq!(selected.1.size, unselected.1.size);
+}
+
+// Whole-window shots of the five evidence views, named by side: DOCKET_EVIDENCE_OUT=dir,
+// DOCKET_EVIDENCE_SIDE=before|after. Made-up fixture data only.
+fn set_tone(s: &mut Session, appearance: docket_platform::Appearance) {
+    s.shell.update(&mut s.app, |shell, _| {
+        if let Some(model) = shell.model.as_mut() {
+            model.theme = crate::theme::Theme::default()
+                .resolve(Some(appearance))
+                .pinned();
+        }
+    });
+    s.draw();
+}
+
+fn whole_window(s: &mut Session, path: &std::path::Path) {
+    let png = s.shell.update(&mut s.app, |shell, _| {
+        let (reply, bytes) = shell.request(docket_wire::Request::Shot);
+        assert!(!bytes.is_empty(), "{reply:?}");
+        bytes
+    });
+    docket_platform::save_capture(path, &png).expect("write evidence shot");
+}
+
+#[test]
+fn evidence_shots() {
+    let Some(dir) = std::env::var_os("DOCKET_EVIDENCE_OUT") else {
+        return;
+    };
+    let side = std::env::var("DOCKET_EVIDENCE_SIDE").expect("DOCKET_EVIDENCE_SIDE");
+    fs::create_dir_all(&dir).unwrap();
+    let out = |view: &str| std::path::Path::new(&dir).join(format!("{side}-{view}.png"));
+    use docket_platform::Appearance::{Dark, Light};
+    for (width, tone, appearance) in [(1198., "dark", Dark), (658., "light", Light)] {
+        let mut s = finished_board(width, Some(appearance));
+        whole_window(&mut s, &out(&format!("board-finished-{width:.0}-{tone}")));
+        let mut s = crate::input_tests::pane_pulls::timeline::chart(width, 907., false);
+        set_tone(&mut s, appearance);
+        whole_window(&mut s, &out(&format!("timeline-triage-{width:.0}-{tone}")));
+    }
+    let mut s = list_sign::fixture(1198.);
+    set_tone(&mut s, Light);
+    whole_window(&mut s, &out("list-1198-light"));
 }

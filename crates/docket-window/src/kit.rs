@@ -76,8 +76,8 @@ fn pressed<S: Styled>(d: S, t: Theme, kind: Kind, hue: u32) -> S {
     };
     let d = d.bg(rgb(fill)).text_color(rgb(ink));
     match kind {
-        Kind::Primary | Kind::Secondary | Kind::Check => d,
-        Kind::Tab => d.border_b_2().border_color(rgb(hue)),
+        // A tab's selection underline is an overlay (see rail_tab); pressing it never changes its border.
+        Kind::Primary | Kind::Secondary | Kind::Check | Kind::Tab => d,
         Kind::Status | Kind::Sort | Kind::Tool | Kind::Link | Kind::Menu => {
             d.border_color(rgb(fill))
         }
@@ -560,7 +560,28 @@ pub(crate) fn rail_tab(
     let state = State::from(selected);
     let button = face(t, Kind::Tab, t.accent, state)
         .px(px(if compact { 4. } else { 10. }))
-        .when(selected, |d| d.border_0().border_b_2())
+        .relative()
+        // Drawn inside the tab, so selecting it never moves the label.
+        // Selection keeps the old width (no side borders) and rise (one pixel up). The rise is an
+        // offset, and the extra top padding keeps the label where the unselected tab puts it.
+        .when(selected, |d| {
+            d.border_l_0()
+                .border_r_0()
+                .relative()
+                .top(px(-1.))
+                .left(px(1.))
+                .pt(px(2.))
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        // One pixel into the border, where the old 2 px bottom border was drawn.
+                        .bottom(px(-1.))
+                        .h(px(2.))
+                        .bg(rgb(t.accent)),
+                )
+        })
         .id(id)
         .role(Role::Tab)
         .aria_label(label)
