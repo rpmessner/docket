@@ -57,7 +57,9 @@ fn building_session() -> Session {
 
 fn frame(s: &mut Session) -> image::RgbaImage {
     s.draw();
-    docket_platform::headless_frame(&mut s.app, s.handle.into()).expect("screenshot")
+    s.app
+        .capture_screenshot(s.handle.into())
+        .expect("screenshot")
 }
 
 // Each view names a Building ticket; its frame must change 400 ms later.
@@ -66,7 +68,10 @@ fn turns_in(view: &str, open: impl FnOnce(&mut Session)) {
     open(&mut s);
     let first = frame(&mut s);
     s.wait(400);
-    let later = docket_platform::headless_frame(&mut s.app, s.handle.into()).expect("screenshot");
+    let later = s
+        .app
+        .capture_screenshot(s.handle.into())
+        .expect("screenshot");
     assert_ne!(
         first.as_raw(),
         later.as_raw(),
