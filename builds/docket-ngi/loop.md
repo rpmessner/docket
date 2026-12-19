@@ -1,0 +1,22 @@
+# Loop: docket-ngi
+
+- Build name: gatewait
+- Tickets: docket-ngi
+- Worktree: ~/dev/utils/gatewait
+- Branch: perf/docket-ngi-gate-wait
+- Base SHA: 5cf1ebd33cd9c206b39aa89dd656e4e6031d1427
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-opus-5-5
+- Brief: ~/dev/utils/docket/builds/docket-ngi/brief.md
+- Report: ~/dev/utils/docket/builds/docket-ngi/report.md
+- Fix rounds: 0
+- Model policy: complex
+- Stage log: {"at": "2026-12-19T10:25:57Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name gatewait --branch perf/docket-ngi-gate-wait", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T10:25:58Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name gatewait --branch perf/docket-ngi-gate-wait", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t2y7
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T10:35:00Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-opus-5-5", "evidence": "terminal t2y7", "foreman": "t2j6"}

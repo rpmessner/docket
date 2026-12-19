@@ -47,7 +47,7 @@ In `~/.config/docket/config.toml` (`$XDG_CONFIG_HOME/docket/config.toml`):
 ```toml
 [jev]
 projects = ["docket", "sk", "dot"]   # ticket prefixes allowed to send ticket text; one entry per project
-key_file = "~/.ssh/<your TypeSafe key file>"  # a file containing only the key; ~ is expanded
+key_file = "<path to your TypeSafe key file>"  # a file containing only the key; ~ is expanded
 ```
 
 - Keys are `jev.projects` (a list of ticket prefixes, compared with each repo's prefix) and `jev.key_file` (a path).
