@@ -2,7 +2,7 @@
 id: docket-to0
 title: "Docket stops using foreman's registry, author and lock names"
 type: task
-status: open
+status: in_progress
 priority: 2
 parent: null
 blocked_by: []
@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-19
 closed: null
 close_reason: null
-stage: "prepare"
+stage: "build"
 ---
 
 ## For you
