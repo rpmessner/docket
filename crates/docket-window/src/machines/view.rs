@@ -220,43 +220,42 @@ impl Shell {
         let local_label = local
             .as_ref()
             .map_or_else(|| "Local".to_owned(), |n| format!("Local  {n}"));
-        kit::group(t)
-            .p_0()
-            .relative()
-            .child(
-                kit::rail_tab(
-                    t,
-                    "machine-local",
-                    "Local".into(),
-                    grouped && selected.is_none(),
-                    grouped,
-                    self.compact_bar(),
-                )
-                .when(!grouped, |b| b.role(gpui::Role::Label))
-                .when_some(
-                    self.picker
-                        .machine_focus
-                        .as_ref()
-                        .filter(|_| grouped && selected.is_none()),
-                    InteractiveElement::track_focus,
-                )
-                .child(Icon::Monitor.draw(
-                    15.,
-                    if grouped && selected.is_none() {
-                        t.accent
-                    } else {
-                        t.muted
-                    },
-                ))
-                .child("Local")
-                .child(Theme::spot(t.colors[1]))
-                .when_some(local.filter(|n| n != "0"), |b, n| b.child(t.dot(n)))
-                .map(crate::hit!("Local machine"))
-                .map(crate::hit!(local_label))
-                .when(selected.is_some(), |b| {
-                    b.on_click(cx.listener(|s, _, w, cx| s.switch(None, w, cx)))
-                }),
+        let group = kit::group(t).p_0().child(
+            kit::rail_tab(
+                t,
+                "machine-local",
+                "Local".into(),
+                grouped && selected.is_none(),
+                grouped,
+                self.compact_bar(),
             )
+            .when(!grouped, |b| b.role(gpui::Role::Label))
+            .when_some(
+                self.picker
+                    .machine_focus
+                    .as_ref()
+                    .filter(|_| grouped && selected.is_none()),
+                InteractiveElement::track_focus,
+            )
+            .child(Icon::Monitor.draw(
+                15.,
+                if grouped && selected.is_none() {
+                    t.accent
+                } else {
+                    t.muted
+                },
+            ))
+            .child("Local")
+            .child(Theme::spot(t.colors[1]))
+            .when_some(local.filter(|n| n != "0"), |b, n| b.child(t.dot(n)))
+            .map(crate::hit!("Local machine"))
+            .map(crate::hit!(local_label))
+            .when(selected.is_some(), |b| {
+                b.on_click(cx.listener(|s, _, w, cx| s.switch(None, w, cx)))
+            }),
+        );
+        group
+            .relative()
             .children(self.revision_marker(t, cx))
             .children(self.revision_card(t, cx))
     }
