@@ -191,3 +191,58 @@ The `refuse()` footer ("Only the owner can approve this PR…") stays: it shows 
 check_gate docket-0my: ok
 gates feat/docket-0my-records-merge: ok
 ```
+
+---
+
+# Round 2: `builds/` counts as records (owner answer docket-q-1accdba2dd1b728a, "A: tickets/ and builds/")
+
+Passing HEAD is `9a7b9d52752f44356200dba604631645b3162f92`, which merges integration tip `63717604`. Not pushed, and ticket status is unchanged.
+
+Round-2 commits:
+- `cbfea9bf`: builds/ counts as records.
+- `1eed7e10`: build fixes after the merge. The `Rules::WorkBranch` pattern in `recorded.rs` needed `..`, and the three `capacity.rs` `BTreeMap` paths that clippy flagged are now unqualified.
+- Merges: `71c376d5` (8d8483a8), `4fc21111` (d84186e2), `a56512e7` (41e73bb4), `52cc6f3b` (0f10ad63), `f7fdb67f` (775bfab0), `2c03228e` (5773459f), `9a7b9d52` (63717604).
+- Conflicts:
+  - verify-merge `SKILL.md` / `verify-merge.py`: kept both sides.
+  - `tickets/docket-0my.md`: took integration's `stage: "merge-approval"`.
+- I aborted the earlier 550e856a merge as instructed and never committed it.
+
+## What changed
+- `pull/records.rs`: a records path is one inside `tickets/` or `builds/`, with no empty, `.` or `..` component. A list may mix the two trees. Any other path, including the old side of a rename, means the change is not records-only.
+- The text verdict now reads "records only: every change is under tickets/ or builds/ and required checks pass".
+- Doc comments, the README, `docs/specs/docket.md` decision 13 (citing the owner decision), `pull-approval.md` and the verify-merge `SKILL.md` now say `tickets/` or `builds/`.
+
+## Tests added
+- **Unit:** `builds/x` qualifies and `builds`, `builds/`, `Builds/a.md`, `buildsx/a.md`, `builds/../src/main.rs` and `docs/builds/a.md` do not. A `builds/`-only list qualifies, a mixed `tickets/` + `builds/` list (with a rename inside `builds/`) qualifies, and adding `src/main.rs` disqualifies it. A rename from `docs/` into `builds/` also disqualifies.
+- **Model** (`records_merge.rs`): three new file kinds, `Builds`, `TicketsAndBuilds` and `BuildsPlusOther`. The model now covers 9,072 states: 96 `records_only`, 594 `owner_approved`, 0 mismatches.
+- **CLI** (`receipt.rs`): a `builds/`-only change is `records_only`; 250 ticket files plus `builds/` files is `records_only`; the same plus `src/main.rs` is `unrecorded`.
+- **verify-merge:** `records-builds` and `records-tickets-builds` are allowed; `records-builds-plus-other` is refused (`unrecorded`). The receipt case count is now 68. The expected model summary is updated to (9072, 96, 594).
+
+## Evidence
+- The final gate passed at 9a7b9d52, run without the outer flock as you instructed (`check_gate docket-0my: ok`, `gates feat/docket-0my-records-merge: ok`). The run was `python3 ~/dev/utils/skills/skills/dispatch/scripts/closeout.py gate docket-0my --gate-timeout 3400`, from the main checkout, with these gates in order:
+  1. `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh`
+  2. `python3 -B -m unittest discover -s .agents/skills/verify-merge`
+  3. `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 /usr/sbin/mise exec -- sh -c "PATH=$HOME/.local/share/mise/installs/shfmt/3.14.1:$PATH python3 .agents/skills/verify-merge/verify-merge.py $HOME/dev/dotfiles/agents/claude-hooks $HOME/dev/utils/skills/pi/house-guard/index.ts"`
+- The **installed** guards now include dotfiles `513bec4` (dot-27u, accepts `records_only`). Direct verify-merge output at 2c03228e (the run before the last tip):
+  ```
+  records model: 9072 states (96 records only, 594 owner), 0 mismatches
+  docket: 68 receipt cases, 0 mismatches
+  Python/shell/Pi: switched
+  Python/shell/Pi records merge: enabled
+  441 file sets (3 approve, 202 invalid), 137 command checks (0 conservative denials); 0 discrepancies
+  ```
+  That means the landed guards allow exactly the records cases, including the new `builds/` ones, and refuse `records-builds-plus-other`. They need no change for `builds/`, because the path rule lives only in docket.
+- **Refusal seen once:** at 2c03228e, the skills closeout refused with `refused at check_gate docket-0my: expected default branch main`, because the main checkout is on `feat/docket-dnc.37.3-split-desk`. I changed nothing for it. Run directly at the same head, `scripts/gate.sh` and verify-merge both passed. At 9a7b9d52 the same closeout command passed.
+
+## Review (this round)
+- **Standards:** one constant list `RECORDS`; I added no new abstractions. Clippy and fmt are clean in the gate.
+- **Spec:** `builds/` alone and mixed changes qualify, and one outside file disqualifies, as asked. Everything else is unchanged.
+- **Risk:** this widens what the owner opted into. `builds/` holds build documents, not code. Any path outside the two trees still disqualifies, and so does a rename out of code.
+- **Weakenings:** the paths weakening (`any` instead of `all`) still applies to the shared `only_records`. The new `records-builds-plus-other` and model `BuildsPlusOther` cases also catch it. I did not rerun the seven weakenings this round, because the change touches only `is_record`'s tree list.
+
+## Re-gate at the new head (coordinator request)
+Head `9a7b9d52752f44356200dba604631645b3162f92`.
+
+Merge note: this head already merges tip `63717604` (#409–#413), through merge commit `9a7b9d52`, so `git merge FETCH_HEAD` reported "Already up to date" and made no new commit.
+
+I reran the three recorded gates through `closeout.py gate docket-0my` at this head: gate.sh, the verify-merge unittest and the full verify-merge. The result was `check_gate docket-0my: ok`, `gates feat/docket-0my-records-merge: ok`. Not pushed.

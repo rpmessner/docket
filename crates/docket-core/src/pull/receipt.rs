@@ -10,12 +10,15 @@ use super::{
     valid_head,
 };
 use serde::{Deserialize, Serialize};
-pub use store::{PairedPublish, Store};
+pub use store::{Allowed, PairedPublish, Store};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     OwnerApproved,
+    /// docket-0my: every changed path is under `tickets/` or `builds/`, into the work branch, required
+    /// checks pass and the project turned records merges on. No owner approval.
+    RecordsOnly,
     Missing,
     Malformed,
     UnsupportedVersion,
@@ -39,6 +42,12 @@ pub enum Verdict {
 /// One GitHub `statusCheckRollup` entry (`CheckRun` or `StatusContext`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct CheckRollup {
+    /// `CheckRun` name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `StatusContext` context.
+    #[serde(default)]
+    pub context: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
     #[serde(default)]
