@@ -2,7 +2,7 @@
 id: docket-web
 title: "Board epic cards clip titles and the close confirmation in a narrow pane"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 369."
 ---
 
 ## For you

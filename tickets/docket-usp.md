@@ -2,7 +2,7 @@
 id: docket-usp
 title: "README: machines follow desktop installs (epic docket-2ht closed)"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 371."
 ---
 
 ## For you

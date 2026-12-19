@@ -125,7 +125,7 @@ impl Attempt {
             .truncate(false)
             .write(true)
             .open(file.with_extension("lock"))?;
-        lock.try_lock().map_err(io::Error::other)?;
+        crate::capacity::lock_within(&lock, crate::capacity::LOCK_WAIT)?;
         if read(&record.pull, &record.head)?.as_ref() != previous
             || previous.is_some_and(|r| matches!(r.delivery, Delivery::Sent(_)))
         {
