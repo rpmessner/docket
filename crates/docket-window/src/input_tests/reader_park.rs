@@ -13,6 +13,14 @@ fn write(path: &Path, text: &str) {
         .unwrap();
 }
 
+// The reader open on the long-title ticket, as the reader header tests see it.
+pub(super) fn fixture_for_reveal(width: f32) -> Session {
+    let mut s = timetable(width, 900., TITLE);
+    s.hit(ID);
+    s.draw();
+    s
+}
+
 fn timetable(width: f32, height: f32, title: &str) -> Session {
     let mut s = Session::sized(width, height);
     let root = s.dir.path().join("alpha");
