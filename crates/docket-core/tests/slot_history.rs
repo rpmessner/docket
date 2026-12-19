@@ -6,7 +6,8 @@ mod tests {
     use docket_core::slots::{
         Job, JobKind, Lending, Occupied, ProjectSlots, Size, Slot, SlotSettings, Tier, Why,
         history::{Event, History, WaitLine},
-        reading::{Reading, Seen, read},
+        lifecycle,
+        reading::{Action, Reading, Refusal, Seen, Standing, UNGRANTED, act_on, read, standings},
     };
     use jiff::Timestamp;
     use std::{
@@ -148,14 +149,30 @@ mod tests {
     struct World {
         working: Vec<&'static str>,
         startable: Vec<&'static str>,
+        /// Design rounds that may join.
+        design: Vec<&'static str>,
         staying: Vec<&'static str>,
+        review: Vec<&'static str>,
         done: Vec<&'static str>,
+        built: Vec<&'static str>,
         /// The project whose coordinator reads; none for the window.
         coordinator: Option<&'static str>,
     }
 
     fn read_at(now: &str, history: &[WaitLine], slots: &SlotSettings, world: &World) -> Reading {
-        let working: BTreeSet<String> = world.working.iter().map(|id| (*id).into()).collect();
+        act_at(now, history, slots, world, None).unwrap()
+    }
+
+    fn act_at(
+        now: &str,
+        history: &[WaitLine],
+        slots: &SlotSettings,
+        world: &World,
+        action: Option<Action<'_>>,
+    ) -> Result<Reading, Refusal> {
+        let ids =
+            |list: &[&str]| -> BTreeSet<String> { list.iter().map(|id| (*id).into()).collect() };
+        let working = ids(&world.working);
         let running: Vec<Occupied> = world
             .working
             .iter()
@@ -164,22 +181,35 @@ mod tests {
                 project: id.split_once('-').unwrap().0.into(),
             })
             .collect();
-        let startable: Vec<Job> = world.startable.iter().map(|id| job(id)).collect();
+        let startable: Vec<Job> = world
+            .startable
+            .iter()
+            .map(|id| job(id))
+            .chain(world.design.iter().map(|id| Job {
+                kind: JobKind::DesignRound,
+                ..job(id)
+            }))
+            .collect();
         let staying: Vec<Job> = world.staying.iter().map(|id| job(id)).collect();
-        let done: BTreeSet<String> = world.done.iter().map(|id| (*id).into()).collect();
-        read(
-            history,
-            &Seen {
-                now: at(now),
-                settings: slots,
-                working: &working,
-                running: &running,
-                startable: &startable,
-                staying: &staying,
-                done: &done,
-                coordinator: world.coordinator,
-            },
-        )
+        let review: Vec<Job> = world.review.iter().map(|id| job(id)).collect();
+        let done = ids(&world.done);
+        let built = ids(&world.built);
+        let seen = Seen {
+            now: at(now),
+            settings: slots,
+            working: &working,
+            running: &running,
+            startable: &startable,
+            staying: &staying,
+            review: &review,
+            done: &done,
+            built: &built,
+            coordinator: world.coordinator,
+        };
+        match action {
+            None => Ok(read(history, &seen)),
+            Some(action) => act_on(history, &seen, action),
+        }
     }
 
     fn events(lines: &[WaitLine]) -> Vec<(&str, Event)> {
@@ -378,37 +408,32 @@ mod tests {
         );
     }
 
+    /// The finishing ask replaced nwi.11's interim rule: a stopped build waits
+    /// for its coordinator's ask, terminal or not. Only a done build's ticket
+    /// waits again by itself, as a new job.
     #[test]
-    fn a_done_or_terminal_less_stopped_build_waits_again_as_a_new_job() {
+    fn a_stopped_build_waits_for_its_coordinators_ask() {
         let slots = settings(2, &[]);
         let history = vec![
             line("docket-1", Event::Granted),
             line("docket-1", Event::Started),
             line("docket-1", Event::Freed),
         ];
-        let stopped = World {
+        let no_terminal = World {
             startable: vec!["docket-1"],
             ..World::default()
         };
-        assert_eq!(
-            events(&read_at("2026-12-19T11:00:00Z", &history, &slots, &stopped).lines),
-            [
-                ("docket-1", Event::Startable),
-                ("docket-1", Event::Waiting),
-                ("docket-1", Event::Granted),
-            ],
-            "interim until nwi.13: with no build terminal left it rejoins as a new start"
+        assert!(
+            read_at("2026-12-19T11:00:00Z", &history, &slots, &no_terminal)
+                .lines
+                .is_empty(),
+            "a stopped build with no terminal left does not rejoin as a new start"
         );
         let running = &history[..2];
         assert_eq!(
-            events(&read_at("2026-12-19T11:00:00Z", running, &slots, &stopped).lines),
-            [
-                ("docket-1", Event::Freed),
-                ("docket-1", Event::Startable),
-                ("docket-1", Event::Waiting),
-                ("docket-1", Event::Granted),
-            ],
-            "a build whose terminal is gone is freed and rejoins in one read"
+            events(&read_at("2026-12-19T11:00:00Z", running, &slots, &no_terminal).lines),
+            [("docket-1", Event::Freed)],
+            "a build whose terminal is gone is freed and waits for the ask"
         );
         let idle_terminal = World {
             staying: vec!["docket-1"],
@@ -417,8 +442,7 @@ mod tests {
         assert!(
             read_at("2026-12-19T11:00:00Z", &history, &slots, &idle_terminal)
                 .lines
-                .is_empty(),
-            "a stopped build with an idle terminal waits for its coordinator's ask"
+                .is_empty()
         );
         let closed_then_reopened = World {
             startable: vec!["docket-1"],
@@ -440,6 +464,399 @@ mod tests {
                 ("docket-1", Event::Waiting),
                 ("docket-1", Event::Granted),
             ]
+        );
+    }
+
+    fn ask(ticket: &str, job: JobKind) -> Option<Action<'_>> {
+        Some(Action::Ask { ticket, job })
+    }
+
+    #[test]
+    fn a_finishing_ask_on_a_ticket_with_no_build_is_refused() {
+        let slots = settings(4, &[]);
+        let world = World {
+            startable: vec!["docket-abc"],
+            ..World::default()
+        };
+        let refused = act_at(
+            "2026-12-19T10:00:00Z",
+            &[],
+            &slots,
+            &world,
+            ask("docket-abc", JobKind::FixRound),
+        )
+        .unwrap_err();
+        assert_eq!(refused, Refusal::NoBuild);
+        assert_eq!(
+            refused.message("docket-abc"),
+            "No build exists for docket-abc; it starts as new work when granted."
+        );
+        assert_eq!(
+            act_at(
+                "2026-12-19T10:00:00Z",
+                &[],
+                &slots,
+                &world,
+                ask("docket-abc", JobKind::New)
+            )
+            .unwrap_err(),
+            Refusal::NotFinishing
+        );
+    }
+
+    /// Spec acceptance "Guarantee and order": a dotfiles fix round goes before
+    /// a docket new start, and the round sent into the live terminal counts.
+    #[test]
+    fn an_asked_fix_round_goes_first_and_counts_when_sent_into_its_live_terminal() {
+        // Total 4: every project's guaranteed slot is busy, one shared slot is free.
+        let slots = settings(4, &[]);
+        let stopped = vec![
+            WaitLine::new(
+                at("2026-12-19T09:00:00Z"),
+                Event::Started,
+                "dotfiles",
+                "dotfiles-fix",
+                JobKind::New,
+            ),
+            WaitLine::new(
+                at("2026-12-19T09:30:00Z"),
+                Event::Freed,
+                "dotfiles",
+                "dotfiles-fix",
+                JobKind::New,
+            ),
+        ];
+        let world = World {
+            working: vec!["docket-run", "skills-run", "dotfiles-run"],
+            startable: vec!["docket-new"],
+            staying: vec!["dotfiles-fix"],
+            ..World::default()
+        };
+        let mut history = stopped;
+        let asked = act_at(
+            "2026-12-19T10:00:00Z",
+            &history,
+            &slots,
+            &world,
+            ask("dotfiles-fix", JobKind::FixRound),
+        )
+        .unwrap();
+        // The running builds' first read logs them started (the history starts at install).
+        let shown: Vec<(&str, Event, JobKind)> = asked
+            .lines
+            .iter()
+            .filter(|line| line.event != Event::Started)
+            .map(|line| (line.ticket.as_str(), line.event, line.job))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("docket-new", Event::Startable, JobKind::New),
+                ("docket-new", Event::Waiting, JobKind::New),
+                ("dotfiles-fix", Event::Startable, JobKind::FixRound),
+                ("dotfiles-fix", Event::Waiting, JobKind::FixRound),
+                ("dotfiles-fix", Event::Granted, JobKind::FixRound),
+            ],
+            "the finishing tier puts it ahead of docket-new"
+        );
+        assert_eq!(
+            asked.lines.last().unwrap().why,
+            Some(Why::Tier(Tier::Finishing))
+        );
+        assert_eq!(asked.waiting[0].ticket, "docket-new");
+        history.extend(asked.lines);
+        let again = act_at(
+            "2026-12-19T10:01:00Z",
+            &history,
+            &slots,
+            &world,
+            ask("dotfiles-fix", JobKind::FixRound),
+        );
+        assert_eq!(
+            again.unwrap_err(),
+            Refusal::Queued(lifecycle::State::Granted)
+        );
+
+        // The coordinator sends the round into the idle terminal: it starts on its grant.
+        let sent = World {
+            working: vec!["docket-run", "skills-run", "dotfiles-run", "dotfiles-fix"],
+            startable: vec!["docket-new"],
+            ..World::default()
+        };
+        let started = read_at("2026-12-19T10:02:00Z", &history, &slots, &sent);
+        assert_eq!(events(&started.lines), [("dotfiles-fix", Event::Started)]);
+        assert!(!started.lines[0].ungranted);
+        assert_eq!(started.lines[0].job, JobKind::FixRound);
+        assert!(
+            started
+                .ungranted
+                .iter()
+                .all(|run| run.ticket != "dotfiles-fix"),
+            "the round started on its grant; only builds older than the history are ungranted"
+        );
+    }
+
+    #[test]
+    fn a_build_seen_outside_the_history_or_in_review_may_be_asked_for() {
+        let slots = settings(4, &[]);
+        let in_review = World {
+            review: vec!["docket-pr"],
+            done: vec!["docket-pr"],
+            built: vec!["docket-pr"],
+            ..World::default()
+        };
+        let asked = act_at(
+            "2026-12-19T10:00:00Z",
+            &[],
+            &slots,
+            &in_review,
+            ask("docket-pr", JobKind::FixRound),
+        )
+        .unwrap();
+        assert_eq!(asked.granted[0].ticket, "docket-pr");
+        assert_eq!(asked.granted[0].job, JobKind::FixRound);
+        let mut history = asked.lines;
+        let later = read_at("2026-12-19T10:01:00Z", &history, &slots, &in_review);
+        assert!(
+            later.lines.is_empty(),
+            "a fix round keeps its grant while the pull request is open"
+        );
+        history.extend(later.lines);
+        let held = World {
+            built: vec!["docket-pr"],
+            ..World::default()
+        };
+        assert_eq!(
+            act_at(
+                "2026-12-19T10:00:00Z",
+                &[],
+                &slots,
+                &held,
+                ask("docket-pr", JobKind::Resume)
+            )
+            .unwrap_err(),
+            Refusal::NotOpen,
+            "a held or Go-less ticket can't wait"
+        );
+    }
+
+    #[test]
+    fn a_design_round_joins_by_itself_and_counts() {
+        let slots = settings(4, &[]);
+        let world = World {
+            design: vec!["docket-pic"],
+            ..World::default()
+        };
+        let first = read_at("2026-12-19T10:00:00Z", &[], &slots, &world);
+        let jobs: Vec<(Event, JobKind)> = first.lines.iter().map(|l| (l.event, l.job)).collect();
+        assert_eq!(
+            jobs,
+            [
+                (Event::Startable, JobKind::DesignRound),
+                (Event::Waiting, JobKind::DesignRound),
+                (Event::Granted, JobKind::DesignRound),
+            ]
+        );
+        let mut history = first.lines;
+        let working = World {
+            working: vec!["docket-pic"],
+            ..World::default()
+        };
+        let started = read_at("2026-12-19T10:01:00Z", &history, &slots, &working);
+        assert_eq!(
+            started
+                .lines
+                .iter()
+                .map(|l| (l.event, l.job, l.ungranted))
+                .collect::<Vec<_>>(),
+            [(Event::Started, JobKind::DesignRound, false)]
+        );
+        history.extend(started.lines);
+        // The round reports; the owner's pick is pending, so the round is done.
+        let pending = World {
+            done: vec!["docket-pic"],
+            ..World::default()
+        };
+        let freed = read_at("2026-12-19T11:00:00Z", &history, &slots, &pending);
+        assert_eq!(events(&freed.lines), [("docket-pic", Event::Freed)]);
+        history.extend(freed.lines);
+        // The owner sends it back: a new design round joins by itself.
+        let again = read_at("2026-12-19T12:00:00Z", &history, &slots, &world);
+        assert_eq!(
+            again
+                .lines
+                .iter()
+                .map(|l| (l.event, l.job))
+                .collect::<Vec<_>>(),
+            [
+                (Event::Startable, JobKind::DesignRound),
+                (Event::Waiting, JobKind::DesignRound),
+                (Event::Granted, JobKind::DesignRound),
+            ]
+        );
+        history.extend(again.lines);
+        // After an approved pick, the build after the pick is asked for.
+        let approved = World {
+            startable: vec!["docket-pic"],
+            ..World::default()
+        };
+        let after = read_at("2026-12-19T12:01:00Z", &history, &slots, &approved);
+        assert!(after.lines.is_empty(), "the granted round keeps its grant");
+    }
+
+    #[test]
+    fn a_self_build_takes_its_grant_and_holds_the_slot_until_release() {
+        let slots = settings(1, &[]);
+        let world = World {
+            startable: vec!["docket-me", "docket-next"],
+            ..World::default()
+        };
+        assert_eq!(
+            act_at(
+                "2026-12-19T10:00:00Z",
+                &[],
+                &slots,
+                &World {
+                    startable: vec!["docket-next"],
+                    ..World::default()
+                },
+                Some(Action::TakeSelf {
+                    ticket: "docket-me"
+                })
+            )
+            .unwrap_err(),
+            Refusal::NoGrant
+        );
+        let mut history = read_at("2026-12-19T10:00:00Z", &[], &slots, &world).lines;
+        let taken = act_at(
+            "2026-12-19T10:01:00Z",
+            &history,
+            &slots,
+            &world,
+            Some(Action::TakeSelf {
+                ticket: "docket-me",
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            taken
+                .lines
+                .iter()
+                .map(|l| (l.ticket.as_str(), l.event, l.job, l.ungranted))
+                .collect::<Vec<_>>(),
+            [("docket-me", Event::Started, JobKind::SelfBuild, false)]
+        );
+        assert_eq!(taken.self_builds.len(), 1);
+        history.extend(taken.lines);
+        // No terminal works for it, yet it keeps its slot: nothing else is granted.
+        let quiet = read_at("2026-12-19T10:30:00Z", &history, &slots, &world);
+        assert!(quiet.lines.is_empty(), "{:?}", quiet.lines);
+        assert_eq!(quiet.self_builds[0].ticket, "docket-me");
+        assert!(quiet.granted.is_empty());
+        let released = act_at(
+            "2026-12-19T11:00:00Z",
+            &history,
+            &slots,
+            &world,
+            Some(Action::Release {
+                ticket: "docket-me",
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            events(&released.lines),
+            [("docket-me", Event::Freed), ("docket-next", Event::Granted)]
+        );
+        assert!(released.self_builds.is_empty());
+        assert_eq!(
+            act_at(
+                "2026-12-19T11:00:00Z",
+                &history,
+                &slots,
+                &world,
+                Some(Action::Release {
+                    ticket: "docket-next"
+                })
+            )
+            .unwrap_err(),
+            Refusal::NotSelf
+        );
+        // Review frees a self build by itself.
+        let review = World {
+            startable: vec!["docket-next"],
+            done: vec!["docket-me"],
+            ..World::default()
+        };
+        assert_eq!(
+            events(&read_at("2026-12-19T11:00:00Z", &history, &slots, &review).lines),
+            [("docket-me", Event::Freed), ("docket-next", Event::Granted)]
+        );
+    }
+
+    #[test]
+    fn an_ungranted_turn_counts_over_the_total_and_warns() {
+        let slots = settings(1, &[]);
+        let history = read_at(
+            "2026-12-19T10:00:00Z",
+            &[],
+            &slots,
+            &World {
+                working: vec!["docket-run"],
+                ..World::default()
+            },
+        )
+        .lines;
+        let over = read_at(
+            "2026-12-19T10:01:00Z",
+            &history,
+            &slots,
+            &World {
+                working: vec!["docket-run", "skills-x"],
+                startable: vec!["dotfiles-1"],
+                ..World::default()
+            },
+        );
+        assert!(
+            over.lines
+                .iter()
+                .any(|l| l.ticket == "skills-x" && l.event == Event::Started && l.ungranted)
+        );
+        let ungranted: Vec<&str> = over.ungranted.iter().map(|o| o.ticket.as_str()).collect();
+        assert_eq!(
+            ungranted,
+            ["docket-run", "skills-x"],
+            "both count, two over a total of one less one"
+        );
+        assert!(over.granted.is_empty(), "nothing is granted over the total");
+        assert_eq!(UNGRANTED, "Started without a slot grant");
+    }
+
+    #[test]
+    fn standings_read_waits_grants_and_self_builds_from_the_history() {
+        let mut granted = line("docket-g", Event::Granted);
+        granted.slot = Some(Slot::Shared);
+        let history = vec![
+            line("docket-w", Event::Waiting),
+            granted,
+            WaitLine::new(
+                at("2026-12-19T10:00:00Z"),
+                Event::Started,
+                "docket",
+                "docket-s",
+                JobKind::SelfBuild,
+            ),
+            line("docket-r", Event::Started),
+        ];
+        let now = standings(&history, at("2026-12-19T10:05:00Z"));
+        assert_eq!(now.get("docket-w"), Some(&Standing::Waiting));
+        assert_eq!(now.get("docket-g"), Some(&Standing::Granted));
+        assert_eq!(now.get("docket-s"), Some(&Standing::SelfBuild));
+        assert_eq!(now.get("docket-r"), None);
+        let later = standings(&history, at("2026-12-19T10:10:00Z"));
+        assert_eq!(
+            later.get("docket-g"),
+            Some(&Standing::Waiting),
+            "a lapsed grant waits"
         );
     }
 

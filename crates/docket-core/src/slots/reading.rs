@@ -32,8 +32,15 @@ pub struct Seen<'a> {
     /// Jobs that may keep a wait or a grant but not join: the same, except a
     /// build terminal is open and not working (starting up or ended).
     pub staying: &'a [Job],
-    /// Tickets whose stopped build is done: in review or closed.
+    /// Tickets in review. A finishing job may wait, be granted or be asked
+    /// for on one; a new start may not.
+    pub review: &'a [Job],
+    /// Tickets whose stopped build is done: in review, closed, or a design
+    /// round whose owner pick is pending.
     pub done: &'a BTreeSet<String>,
+    /// Tickets with a build the history may not show: an open build terminal
+    /// or a build report. With a logged start, a finishing ask may name them.
+    pub built: &'a BTreeSet<String>,
     /// The project whose coordinator is reading its grants: a capacity read
     /// from its checkout. It lifts that project's pause from an earlier read.
     /// `None` for a read that is not a coordinator's, such as the window's.
@@ -77,6 +84,69 @@ pub struct Reading {
     pub granted: Vec<Live>,
     /// Every waiting job on this machine, in line order.
     pub waiting: Vec<Queued>,
+    /// `--self` builds holding a slot with no working terminal: they count as running.
+    pub self_builds: Vec<Occupied>,
+    /// Running jobs that started without a grant: they count, with a warning.
+    pub ungranted: Vec<Occupied>,
+}
+
+/// The warning for a running job that started without a grant.
+pub const UNGRANTED: &str = "Started without a slot grant";
+
+/// A coordinator's request, applied under the machine lock in the same read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action<'a> {
+    /// Ask for a finishing job (fix round, resume, step-up, after pick) on a
+    /// ticket whose build exists. It waits in the finishing tier.
+    Ask { ticket: &'a str, job: JobKind },
+    /// A `--self` build takes its ticket's live grant and holds it as running.
+    TakeSelf { ticket: &'a str },
+    /// A `--self` build gives its slot back.
+    Release { ticket: &'a str },
+}
+
+/// Why docket refused an [`Action`]. Nothing is logged.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Refusal {
+    /// Only fix rounds, resumes, step-ups and the build after a pick are asked for.
+    NotFinishing,
+    /// No logged start, open build terminal or build report.
+    NoBuild,
+    /// The job already waits, holds a grant or runs.
+    Queued(State),
+    /// The ticket cannot wait now: no Go, not ready, held, waiting on the owner or parked.
+    NotOpen,
+    /// A `--self` build needs a live grant for its ticket.
+    NoGrant,
+    /// Only a running `--self` build is released.
+    NotSelf,
+}
+
+impl Refusal {
+    /// What the coordinator reads, for `ticket`.
+    #[must_use]
+    pub fn message(self, ticket: &str) -> String {
+        match self {
+            Self::NotFinishing => format!(
+                "Ask for fix_round, resume, step_up or after_pick on {ticket}; new starts and design rounds join by themselves."
+            ),
+            Self::NoBuild => {
+                format!("No build exists for {ticket}; it starts as new work when granted.")
+            }
+            Self::Queued(State::Waiting) => format!("{ticket} already waits for a slot."),
+            Self::Queued(State::Granted) => {
+                format!("{ticket} already has a slot granted: start it.")
+            }
+            Self::Queued(_) => format!("{ticket} is already running."),
+            Self::NotOpen => format!(
+                "{ticket} can't wait for a slot now: it needs Go and must be ready, not held, not waiting on the owner and not parked."
+            ),
+            Self::NoGrant => format!(
+                "No slot is granted for {ticket}; start it when docket capacity lists its grant."
+            ),
+            Self::NotSelf => format!("{ticket} holds no --self build slot."),
+        }
+    }
 }
 
 /// One job as its history lines leave it.
@@ -87,6 +157,26 @@ struct Record {
     job: JobKind,
     go_at: Option<Timestamp>,
     granted: Option<(Timestamp, Slot)>,
+    /// Running since a start with no grant.
+    ungranted: bool,
+}
+
+impl Record {
+    fn new(id: &str) -> Self {
+        Self {
+            state: State::NotStartable,
+            project: prefix(id).to_owned(),
+            job: JobKind::New,
+            go_at: None,
+            granted: None,
+            ungranted: false,
+        }
+    }
+
+    /// A running `--self` build: its slot is held until release, review or close.
+    fn holds_self(&self) -> bool {
+        self.state == State::Running && self.job == JobKind::SelfBuild
+    }
 }
 
 /// The project a ticket ID names: its prefix.
@@ -138,6 +228,8 @@ struct Replayed {
     records: Records,
     starts: Starts,
     pauses: Pauses,
+    /// Tickets with a logged start.
+    built: BTreeSet<String>,
 }
 
 /// Job records, each project's last build start and pauses, from the history.
@@ -145,6 +237,7 @@ fn replay(history: &[WaitLine]) -> Replayed {
     let mut records: BTreeMap<String, Record> = BTreeMap::new();
     let mut last_start: BTreeMap<String, Timestamp> = BTreeMap::new();
     let mut pauses = Pauses::new();
+    let mut built = BTreeSet::new();
     for line in history {
         let state = match line.event {
             Line::Startable | Line::Waiting | Line::Lapsed => State::Waiting,
@@ -165,6 +258,7 @@ fn replay(history: &[WaitLine]) -> Replayed {
             lapse(&mut pauses, &line.project, &line.ticket, line.job);
         }
         if line.event == Line::Started {
+            built.insert(line.ticket.clone());
             let last = last_start.entry(line.project.clone()).or_insert(line.at);
             *last = (*last).max(line.at);
         }
@@ -177,6 +271,7 @@ fn replay(history: &[WaitLine]) -> Replayed {
                 go_at: line.go_at,
                 granted: (line.event == Line::Granted)
                     .then(|| (line.at, line.slot.unwrap_or(Slot::Shared))),
+                ungranted: line.event == Line::Started && line.ungranted,
             },
         );
     }
@@ -184,6 +279,7 @@ fn replay(history: &[WaitLine]) -> Replayed {
         records,
         starts: last_start,
         pauses,
+        built,
     }
 }
 
@@ -229,6 +325,8 @@ struct Now {
     open: bool,
     /// It may join the line.
     joins: bool,
+    /// A `--self` build holds its slot with no working turn.
+    held: bool,
     /// When its grant, if any, lapses.
     expires: Option<Timestamp>,
     /// The time of this read.
@@ -243,6 +341,7 @@ fn event(state: State, now: Now) -> Option<Event> {
         return (state != State::Running).then_some(Event::TurnWorking);
     }
     match state {
+        State::Running if now.held => None,
         State::Running => Some(Event::Freed),
         State::Waiting | State::Granted if !now.open => Some(Event::Left),
         State::Granted if now.expires.is_some_and(|expires| now.at >= expires) => {
@@ -257,8 +356,78 @@ fn event(state: State, now: Now) -> Option<Event> {
 
 /// Jobs that may wait now, by ticket, and the ones among them that may join.
 struct Open<'a> {
+    /// New starts and design rounds that may join, and jobs that may stay.
     jobs: BTreeMap<&'a str, &'a Job>,
     joins: BTreeSet<&'a str>,
+    /// Tickets in review: open to finishing jobs only.
+    review: BTreeMap<&'a str, &'a Job>,
+}
+
+impl<'a> Open<'a> {
+    fn new(seen: &Seen<'a>) -> Self {
+        let by_ticket = |jobs: &'a [Job]| jobs.iter().map(|job| (job.ticket.as_str(), job));
+        Self {
+            jobs: by_ticket(seen.startable)
+                .chain(by_ticket(seen.staying))
+                .collect(),
+            joins: seen
+                .startable
+                .iter()
+                .map(|job| job.ticket.as_str())
+                .collect(),
+            review: by_ticket(seen.review).collect(),
+        }
+    }
+
+    /// The ticket's rank inputs when a job of `kind` may wait on it now.
+    fn job(&self, id: &str, kind: JobKind) -> Option<&'a Job> {
+        self.jobs
+            .get(id)
+            .or_else(|| kind.finishing().then(|| self.review.get(id)).flatten())
+            .copied()
+    }
+
+    /// Whether a job of `kind` that is not startable joins now. A new start
+    /// or design round joins by itself; finishing work rejoins once its
+    /// ticket can wait again.
+    fn joins(&self, id: &str, kind: JobKind) -> bool {
+        if kind.finishing() {
+            self.job(id, kind).is_some()
+        } else {
+            self.joins.contains(id)
+        }
+    }
+}
+
+/// Log `step`'s effects for one job and move it.
+fn apply(
+    record: &mut Record,
+    id: &str,
+    step: &lifecycle::Step,
+    now: Timestamp,
+    starts: &mut Starts,
+    pauses: &mut Pauses,
+) -> Vec<WaitLine> {
+    let mut lines = Vec::new();
+    for effect in step.effects {
+        let Some(mark) = logged(*effect) else {
+            continue;
+        };
+        let mut line = WaitLine::new(now, mark, &record.project, id, record.job);
+        line.go_at = record.go_at;
+        if mark == Line::Started {
+            line.ungranted = step.effects.contains(&Effect::LogUngranted);
+            starts.insert(record.project.clone(), now);
+        }
+        lines.push(line);
+    }
+    if step.effects.contains(&Effect::PauseProject) {
+        lapse(pauses, &record.project, id, record.job);
+    }
+    record.state = step.to;
+    record.granted = None;
+    record.ungranted = step.effects.contains(&Effect::LogUngranted);
+    lines
 }
 
 /// Fire each job's event from what is seen now and log the step's effects.
@@ -268,6 +437,7 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
         records,
         starts,
         pauses,
+        ..
     } = replayed;
     let tickets: BTreeSet<String> = records
         .keys()
@@ -278,41 +448,51 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
     let mut lines = Vec::new();
     for id in &tickets {
         let working = seen.working.contains(id);
-        let mut record = records.get(id).cloned().unwrap_or_else(|| Record {
-            state: State::NotStartable,
-            project: prefix(id).to_owned(),
-            job: JobKind::New,
-            go_at: None,
-            granted: None,
-        });
-        if let Some(job) = open.jobs.get(id.as_str()) {
+        let mut record = records.get(id).cloned().unwrap_or_else(|| Record::new(id));
+        if let Some(job) = open.job(id, record.job) {
             record.project.clone_from(&job.project);
             record.go_at = Some(job.go_at);
         }
-        // A freed build may rejoin in the same read, so step until quiet.
+        // A ticket that needs a design round again (sent back, or its design
+        // went missing) ends its stopped build: the round joins by itself
+        // (decision 20), not by an ask.
+        let redesign = open
+            .joins
+            .contains(id.as_str())
+            .then(|| open.jobs.get(id.as_str()))
+            .flatten()
+            .is_some_and(|job| job.kind == JobKind::DesignRound);
+        let done = seen.done.contains(id) || redesign;
+        // A freed build may be done in the same read, so step until quiet.
         // Each step moves forward (running, stopped, not startable, waiting).
         for _ in 0..3 {
-            // A done build's ticket starts a new job if it waits again.
-            // Interim until docket-nwi.13's finishing ask replaces it: a stopped
-            // build whose ticket has no build terminal at all and can start again
-            // counts as done too, so it rejoins as a new start as it did before
-            // slots. A stopped build with an idle terminal still waits for the ask.
-            let restarts = open.joins.contains(id.as_str());
+            // A done build's ticket starts a new job if it waits again. A
+            // stopped build that is not done waits for its coordinator's ask.
             if !working
-                && (seen.done.contains(id) || restarts)
+                && done
                 && lifecycle::step(record.state, Event::Finished).is_ok_and(|s| s.to == State::Done)
             {
-                record.state = State::NotStartable;
-                record.job = JobKind::New;
+                record = Record {
+                    project: record.project,
+                    go_at: record.go_at,
+                    ..Record::new(id)
+                };
             }
-            let expires = record.granted.map(|(at, _)| expiry(at));
+            let joins = record.state == State::NotStartable && open.joins(id, record.job);
+            if joins && !record.job.finishing() {
+                // A new start or design round joins as what its ticket needs now.
+                if let Some(job) = open.jobs.get(id.as_str()) {
+                    record.job = job.kind;
+                }
+            }
             let fired = event(
                 record.state,
                 Now {
                     working,
-                    open: open.jobs.contains_key(id.as_str()),
-                    joins: open.joins.contains(id.as_str()),
-                    expires,
+                    open: open.job(id, record.job).is_some(),
+                    joins,
+                    held: record.job == JobKind::SelfBuild && !done,
+                    expires: record.granted.map(|(at, _)| expiry(at)),
                     at: seen.now,
                 },
             );
@@ -321,27 +501,71 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
             else {
                 break;
             };
-            for effect in step.effects {
-                let Some(mark) = logged(*effect) else {
-                    continue;
-                };
-                let mut line = WaitLine::new(seen.now, mark, &record.project, id, record.job);
-                line.go_at = record.go_at;
-                if mark == Line::Started {
-                    line.ungranted = step.effects.contains(&Effect::LogUngranted);
-                    starts.insert(record.project.clone(), seen.now);
-                }
-                lines.push(line);
-            }
-            if step.effects.contains(&Effect::PauseProject) {
-                lapse(pauses, &record.project, id, record.job);
-            }
-            record.state = step.to;
-            record.granted = None;
+            lines.extend(apply(&mut record, id, &step, seen.now, starts, pauses));
         }
         records.insert(id.clone(), record);
     }
     lines
+}
+
+/// Apply a coordinator's action to the jobs as this read left them.
+fn act(
+    replayed: &mut Replayed,
+    seen: &Seen<'_>,
+    open: &Open<'_>,
+    action: Action<'_>,
+) -> Result<Vec<WaitLine>, Refusal> {
+    let Replayed {
+        records,
+        starts,
+        pauses,
+        built,
+    } = replayed;
+    let (ticket, event) = match action {
+        Action::Ask { ticket, job } => {
+            if !job.finishing() {
+                return Err(Refusal::NotFinishing);
+            }
+            if !built.contains(ticket) && !seen.built.contains(ticket) {
+                return Err(Refusal::NoBuild);
+            }
+            (ticket, Event::FinishingAsked)
+        }
+        Action::TakeSelf { ticket } => (ticket, Event::TurnWorking),
+        Action::Release { ticket } => (ticket, Event::Freed),
+    };
+    let mut record = records
+        .get(ticket)
+        .cloned()
+        .unwrap_or_else(|| Record::new(ticket));
+    match action {
+        Action::Ask { job, .. } => {
+            if matches!(
+                record.state,
+                State::Waiting | State::Granted | State::Running
+            ) {
+                return Err(Refusal::Queued(record.state));
+            }
+            let inputs = open.job(ticket, job).ok_or(Refusal::NotOpen)?;
+            record.job = job;
+            record.project.clone_from(&inputs.project);
+            record.go_at = Some(inputs.go_at);
+        }
+        Action::TakeSelf { .. } if record.state == State::Granted => {
+            record.job = JobKind::SelfBuild;
+        }
+        Action::TakeSelf { .. } => return Err(Refusal::NoGrant),
+        Action::Release { .. } if record.holds_self() => {}
+        Action::Release { .. } => return Err(Refusal::NotSelf),
+    }
+    let step = lifecycle::step(record.state, event).map_err(|_refused| match action {
+        Action::Ask { .. } => Refusal::Queued(record.state),
+        Action::TakeSelf { .. } => Refusal::NoGrant,
+        Action::Release { .. } => Refusal::NotSelf,
+    })?;
+    let lines = apply(&mut record, ticket, &step, seen.now, starts, pauses);
+    records.insert(ticket.to_owned(), record);
+    Ok(lines)
 }
 
 /// The history line an effect writes. The started line carries
@@ -465,46 +689,70 @@ fn lift(pauses: &mut Pauses, seen: &Seen<'_>) -> Option<WaitLine> {
 /// what is seen now, rank, and report.
 #[must_use]
 pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
+    run(history, seen, None).unwrap_or_default()
+}
+
+/// One read with a coordinator's action applied after what is seen now and
+/// before the rank, so an asked job can be granted in the same read.
+/// # Errors
+/// Refuses the action; nothing is logged then.
+pub fn act_on(
+    history: &[WaitLine],
+    seen: &Seen<'_>,
+    action: Action<'_>,
+) -> Result<Reading, Refusal> {
+    run(history, seen, Some(action))
+}
+
+fn run(
+    history: &[WaitLine],
+    seen: &Seen<'_>,
+    action: Option<Action<'_>>,
+) -> Result<Reading, Refusal> {
     let mut replayed = replay(history);
     let mut lines: Vec<WaitLine> = lift(&mut replayed.pauses, seen).into_iter().collect();
-    let open = Open {
-        jobs: seen
-            .startable
-            .iter()
-            .chain(seen.staying)
-            .map(|job| (job.ticket.as_str(), job))
-            .collect(),
-        joins: seen
-            .startable
-            .iter()
-            .map(|job| job.ticket.as_str())
-            .collect(),
-    };
+    let open = Open::new(seen);
     lines.extend(observe(&mut replayed, seen, &open));
+    if let Some(action) = action {
+        lines.extend(act(&mut replayed, seen, &open, action)?);
+    }
     let Replayed {
         mut records,
         starts,
         pauses,
+        ..
     } = replayed;
 
     let waiting: Vec<Job> = records
         .iter()
         .filter(|(_, record)| record.state == State::Waiting)
         .filter_map(|(id, record)| {
-            let mut job = (*open.jobs.get(id.as_str())?).clone();
+            let mut job = open.job(id, record.job)?.clone();
             job.kind = record.job;
             Some(job)
         })
         .collect();
+    let occupant = |(id, record): (&String, &Record)| Occupied {
+        ticket: id.clone(),
+        project: record.project.clone(),
+    };
+    let self_builds: Vec<Occupied> = records
+        .iter()
+        .filter(|(id, record)| record.holds_self() && !seen.working.contains(*id))
+        .map(occupant)
+        .collect();
+    let ungranted: Vec<Occupied> = records
+        .iter()
+        .filter(|(_, record)| record.state == State::Running && record.ungranted)
+        .map(occupant)
+        .collect();
     let mut occupied: Vec<Occupied> = seen.running.to_vec();
+    occupied.extend(self_builds.iter().cloned());
     occupied.extend(
         records
             .iter()
             .filter(|(_, record)| record.state == State::Granted)
-            .map(|(id, record)| Occupied {
-                ticket: id.clone(),
-                project: record.project.clone(),
-            }),
+            .map(occupant),
     );
     let places: BTreeMap<&str, usize> = line(&waiting, &occupied, seen.settings, &starts)
         .into_iter()
@@ -535,9 +783,47 @@ pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
         .into_iter()
         .filter(|job| !grants.iter().any(|grant| grant.ticket == job.ticket))
         .collect();
-    Reading {
+    Ok(Reading {
         lines,
         granted: live(&records),
         waiting: queue(&line(&left, &occupied, seen.settings, &starts)),
-    }
+        self_builds,
+        ungranted,
+    })
+}
+
+/// Where a job stands in the history, for pickup data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Standing {
+    /// Waiting for a slot, in line.
+    Waiting,
+    /// Holding a live grant, not started.
+    Granted,
+    /// A running `--self` build.
+    SelfBuild,
+}
+
+/// Each job's standing as the history last left it, without ranking or
+/// observing: a grant past its expiry reads as waiting, as its lapse would.
+/// For pickup data read with no lock; `docket capacity` ranks.
+#[must_use]
+pub fn standings(history: &[WaitLine], now: Timestamp) -> BTreeMap<String, Standing> {
+    replay(history)
+        .records
+        .into_iter()
+        .filter_map(|(id, record)| {
+            let standing = match record.state {
+                State::Waiting => Standing::Waiting,
+                State::Granted if record.granted.is_some_and(|(at, _)| now >= expiry(at)) => {
+                    Standing::Waiting
+                }
+                State::Granted => Standing::Granted,
+                State::Running if record.job == JobKind::SelfBuild => Standing::SelfBuild,
+                State::NotStartable | State::Running | State::Stopped | State::Done => {
+                    return None;
+                }
+            };
+            Some((id, standing))
+        })
+        .collect()
 }
