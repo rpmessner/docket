@@ -406,7 +406,8 @@ open question or owner step, active hold, or open pull request naming the ticket
 branch, title or body. A re-scope hold older than an hour counts as stalled.
 A stalled blocker stalls the whole chain. The report groups those
 tickets under the cause. Waiting for a Backlog ticket counts as accounted for; waiting for
-a legacy unmarked ticket does not. The window shows the nonzero count beside Builds.
+a legacy unmarked ticket does not. Wayfinder work (`wayfinder:*` labels) is accounted for as
+`map`, naming its `wayfinder:map` epic when it has one. The window shows the nonzero count beside Builds.
 
 For scripts, `docket stalled --json` returns every open non-epic ticket with direct or inherited
 Go. Check `skipped` for unavailable Herdr or pull request reads before acting. Missing data

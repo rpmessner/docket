@@ -848,7 +848,7 @@ Screen states and their words:
     | Live build reporting `blocked` | `build_blocked`: terminal | `build_blocked` |
     | Live build reporting `done` or `idle` | `turn_ended`: terminal | `turn_ended` |
     | Otherwise unclaimed ready approval outside `capacity.next` with known liveness | `waiting_for_slot`: why (`limit_unset` or `limit_reached`) | `waiting_for_slot` with the same `why` in JSON |
-    | Otherwise unclaimed ready approval with a wayfinder label | not a slot wait; no build | `map` |
+    | Otherwise unclaimed ready approval with a wayfinder label | `map`: `map` ID of the nearest `wayfinder:map` ancestor, or no ID | `map`; not a slot wait; no build |
     | All unfinished blockers have Go and are outside Backlog | `blocked_by`: ticket and reason | omitted from ready |
     | Otherwise | `stalled`: root cause ID and why | `unclaimed` if ready |
 
