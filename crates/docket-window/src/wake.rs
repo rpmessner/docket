@@ -194,6 +194,7 @@ fn subjects(notice: &Wake) -> String {
         Wake::Merged(_, n) | Wake::Closed(_, n) => format!("#{n}"),
         Wake::Unparked(project) => project.clone(),
         Wake::Granted { ticket, .. } => ticket.clone(),
+        Wake::ResultsAccepted { ticket, .. } => ticket.clone(),
     }
 }
 
@@ -677,7 +678,9 @@ impl Shell {
                 return Self::attempt_wake(notice, Some(target), route);
             }
             Wake::Closed(..) | Wake::Advisory { .. } | Wake::SentBack(_) => routes.ticket(ticket),
-            Wake::Triage(id, _) | Wake::RemovedGo(id) => routes.ticket(Some(id)),
+            Wake::Triage(id, _)
+            | Wake::RemovedGo(id)
+            | Wake::ResultsAccepted { ticket: id, .. } => routes.ticket(Some(id)),
             Wake::Proposal(problem) => routes.ticket(Some(&problem.id)),
             Wake::Unparked(_) => {
                 return routes.repo.address().map(|_| notice.attempt(&routes.repo));

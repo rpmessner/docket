@@ -133,6 +133,20 @@ mod tests {
     }
 
     #[test]
+    fn key_sources_are_exclusive_and_the_reference_must_be_op() {
+        let both = "[jev]\nprojects = [\"test\"]\nkey_ref = \"op://V/I/f\"\nkey_file = \"/x\"\n";
+        assert!(Settings::parse(both).is_err());
+        let not_op = "[jev]\nprojects = [\"test\"]\nkey_ref = \"dummy-test-key\"\n";
+        assert!(Settings::parse(not_op).is_err());
+    }
+
+    #[test]
+    fn a_key_reference_without_the_opt_in_reads_nothing() {
+        let settings = Settings::parse("[jev]\nkey_ref = \"op://V/I/f\"\n").expect("settings");
+        assert!(!settings.has_key());
+    }
+
+    #[test]
     fn scores_once_at_go_and_again_only_after_a_body_edit_before_start() {
         let dir = repo(&["test-1", "test-2"]);
         let mut fake = Fake::answering(answer(Size::Small, 0.9));

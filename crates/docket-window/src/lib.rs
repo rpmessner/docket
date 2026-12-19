@@ -53,6 +53,7 @@ mod paired;
 mod prose;
 mod pulls;
 mod questions;
+mod results;
 mod revision;
 mod scope;
 mod scroll_cue;
@@ -117,6 +118,7 @@ struct Shell {
     document: Option<String>,
     drawer: drawer::Sections,
     inbox: questions::Inbox,
+    results: results::Results,
     steps: steps::Panel,
     go: go::Panel,
     backlog: backlog::Panel,
@@ -301,6 +303,7 @@ impl Shell {
             document: None,
             drawer: drawer::Sections::default(),
             inbox: questions::Inbox::default(),
+            results: results::Results::default(),
             steps: steps::Panel::default(),
             go: go::Panel::default(),
             backlog: backlog::Panel::default(),

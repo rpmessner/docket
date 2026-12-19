@@ -75,7 +75,7 @@ fn card_text(text: impl IntoElement, compact: bool) -> Div {
 fn title_line(t: Theme, kind: Kind, title: impl IntoElement, first_line: bool) -> Div {
     let icon = match kind {
         Kind::Confirm => Icon::Approved,
-        Kind::Design | Kind::Choice | Kind::Multi => Icon::Layers,
+        Kind::Design | Kind::Choice | Kind::Multi | Kind::Review => Icon::Layers,
         Kind::Text => Icon::Pen,
     };
     div()
@@ -135,6 +135,7 @@ fn answer(a: &Action) -> String {
         Action::RequestEvidence => "Asked for more evidence".into(),
         Action::Reopen => "Reopened".into(),
         Action::Withdraw => "Withdrawn".into(),
+        Action::Review(verdict) => crate::results::verdict_label(verdict),
     }
 }
 pub(super) fn receipt(action: &Action) -> String {
@@ -151,7 +152,8 @@ pub(super) fn receipt(action: &Action) -> String {
         | Action::RequestEvidence
         | Action::AddEvidence(_)
         | Action::Reopen
-        | Action::Withdraw => answer(action),
+        | Action::Withdraw
+        | Action::Review(_) => answer(action),
     }
 }
 
