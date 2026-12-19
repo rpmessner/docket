@@ -7,7 +7,7 @@ use crate::{
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     fs,
-    io::ErrorKind,
+    io::{ErrorKind, Write as _},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -66,17 +66,131 @@ fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, RepositoryError> 
         Err(e) => Err(io(path, e)),
     }
 }
+const REGISTRY: [&str; 2] = ["projects.toml", "projects.local.toml"];
+const LEGACY_REGISTRY: [&str; 2] = ["foreman.toml", "foreman.local.toml"];
+
+/// One registry file as read; `None` when it is absent.
+#[derive(Debug)]
+struct RegistryFile {
+    name: &'static str,
+    text: Option<String>,
+}
+
+/// One registry location: the shared file and its machine-local overlay.
+#[derive(Debug)]
+struct RegistryFiles {
+    dir: PathBuf,
+    shared: RegistryFile,
+    local: RegistryFile,
+}
+
+impl RegistryFiles {
+    fn read(dir: PathBuf, [shared, local]: [&'static str; 2]) -> Result<Self, RepositoryError> {
+        let file = |name: &'static str| {
+            let path = dir.join(name);
+            match fs::read_to_string(&path) {
+                Ok(text) => Ok(RegistryFile {
+                    name,
+                    text: Some(text),
+                }),
+                // A file where the config folder should be means no registry there.
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                    Ok(RegistryFile { name, text: None })
+                }
+                Err(e) => Err(io(&path, e)),
+            }
+        };
+        let (shared, local) = (file(shared)?, file(local)?);
+        Ok(Self { dir, shared, local })
+    }
+
+    fn present(&self) -> bool {
+        self.shared.text.is_some() || self.local.text.is_some()
+    }
+
+    fn same_contents(&self, other: &Self) -> bool {
+        self.shared.text == other.shared.text && self.local.text == other.local.text
+    }
+
+    fn repos(&self, file: &RegistryFile) -> Result<Vec<Registration>, RepositoryError> {
+        let Some(text) = &file.text else {
+            return Ok(Vec::new());
+        };
+        toml::from_str::<Registry>(text)
+            .map(|registry| registry.repos)
+            .map_err(|e| invalid(&self.dir.join(file.name), e.to_string()))
+    }
+}
+
+/// Choose the registry to read and the notice to print once about it.
+/// Docket's files win; foreman's are used only when docket has none, and never written.
+fn choose_registry(
+    docket: Option<RegistryFiles>,
+    legacy: impl FnOnce() -> Result<Option<RegistryFiles>, RepositoryError>,
+    docket_dir: Option<&Path>,
+) -> Result<(Option<RegistryFiles>, Option<String>), RepositoryError> {
+    if let Some(docket) = docket.filter(RegistryFiles::present) {
+        // Foreman's files only feed the notice, so they cannot break docket's.
+        let notice = if let Ok(Some(legacy)) = legacy()
+            && legacy.present()
+            && !legacy.same_contents(&docket)
+        {
+            Some(format!(
+                "docket: using the project registry in {} and ignoring foreman's in {}, which differs",
+                docket.dir.display(),
+                legacy.dir.display()
+            ))
+        } else {
+            None
+        };
+        return Ok((Some(docket), notice));
+    }
+    let Some(legacy) = legacy()?.filter(RegistryFiles::present) else {
+        return Ok((None, None));
+    };
+    let target = docket_dir.map_or_else(
+        || "the folder named by DOCKET_CONFIG_DIR".to_owned(),
+        |dir| dir.display().to_string(),
+    );
+    let copies: Vec<String> = [(&legacy.shared, REGISTRY[0]), (&legacy.local, REGISTRY[1])]
+        .into_iter()
+        .filter(|(file, _)| file.text.is_some())
+        .map(|(file, name)| {
+            format!(
+                "{} to {}",
+                legacy.dir.join(file.name).display(),
+                Path::new(&target).join(name).display()
+            )
+        })
+        .collect();
+    let notice = format!(
+        "docket: reading foreman's project registry; copy {} to stop depending on foreman",
+        copies.join(" and ")
+    );
+    Ok((Some(legacy), Some(notice)))
+}
+
 fn registry() -> Result<Vec<Registration>, RepositoryError> {
-    let Some(dir) = docket_platform::registry_dir() else {
+    static NOTICE: std::sync::Once = std::sync::Once::new();
+    let docket_dir = docket_platform::registry_dir();
+    let docket = docket_dir
+        .clone()
+        .map(|dir| RegistryFiles::read(dir, REGISTRY))
+        .transpose()?;
+    let legacy = || {
+        docket_platform::legacy_registry_dir()
+            .map(|dir| RegistryFiles::read(dir, LEGACY_REGISTRY))
+            .transpose()
+    };
+    let (files, notice) = choose_registry(docket, legacy, docket_dir.as_deref())?;
+    let Some(files) = files else {
         return Ok(Vec::new());
     };
-    let mut repos = read::<Registry>(&dir.join("foreman.toml"))?
-        .unwrap_or_default()
-        .repos;
-    for local in read::<Registry>(&dir.join("foreman.local.toml"))?
-        .unwrap_or_default()
-        .repos
-    {
+    if let Some(notice) = notice {
+        NOTICE.call_once(|| drop(writeln!(std::io::stderr().lock(), "{notice}")));
+    }
+    let mut repos = files.repos(&files.shared)?;
+    for local in files.repos(&files.local)? {
         if let Some(base) = repos.iter_mut().find(|r| r.key == local.key) {
             base.path = local.path.or(base.path.take());
             base.code_path = local.code_path.or(base.code_path.take());
