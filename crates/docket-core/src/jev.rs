@@ -13,6 +13,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
     fmt, fs,
     io::ErrorKind,
@@ -272,6 +273,9 @@ pub struct Settings {
     pub key_ref: Option<String>,
     #[serde(skip)]
     key: Option<Key>,
+    /// This action's one 1Password read, failed or not, so a locked app is asked once per action.
+    #[serde(skip)]
+    op_read: OnceCell<Option<(Key, Duration)>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -337,7 +341,7 @@ impl Settings {
         }
         match (&self.key, &self.key_ref) {
             (Some(key), _) => Some((key.clone(), Duration::ZERO)),
-            (None, Some(reference)) => op_key(reference),
+            (None, Some(reference)) => self.op_read.get_or_init(|| op_key(reference)).clone(),
             (None, None) => None,
         }
     }
@@ -372,23 +376,24 @@ fn key_file(path: &Path) -> Option<Key> {
     }
 }
 
-/// Keys read through `op`, once per process and reference. A failed read is
-/// remembered too: nothing is retried within the process.
-static OP_KEYS: Mutex<BTreeMap<String, Option<Key>>> = Mutex::new(BTreeMap::new());
+/// Keys read through `op`, kept once a read succeeds, for the rest of the
+/// process. A failure is not kept here: the next action asks again.
+static OP_KEYS: Mutex<BTreeMap<String, Key>> = Mutex::new(BTreeMap::new());
 
 /// The key from 1Password and the time this call took. A cached read took no
 /// time now. A missing, locked or slow 1Password is no key: nothing is sent.
 fn op_key(reference: &str) -> Option<(Key, Duration)> {
-    let Ok(mut keys) = OP_KEYS.lock() else {
-        return None;
-    };
     let started = Instant::now();
-    if let Some(key) = keys.get(reference) {
-        return key.clone().map(|key| (key, Duration::ZERO));
+    if let Ok(keys) = OP_KEYS.lock()
+        && let Some(key) = keys.get(reference)
+    {
+        return Some((key.clone(), Duration::ZERO));
     }
-    let key = read_op_key(reference);
-    keys.insert(reference.to_owned(), key.clone());
-    key.map(|key| (key, started.elapsed()))
+    let key = read_op_key(reference)?;
+    if let Ok(mut keys) = OP_KEYS.lock() {
+        keys.insert(reference.to_owned(), key.clone());
+    }
+    Some((key, started.elapsed()))
 }
 
 fn read_op_key(reference: &str) -> Option<Key> {

@@ -338,4 +338,19 @@ mod tests {
         assert!(!op_called(&repo));
         assert_eq!(repo.calls().len(), 0);
     }
+
+    #[test]
+    fn a_failed_read_is_asked_again_by_a_later_action_and_scores_once() {
+        let repo = Repo::new(&op_settings("test"), &replying());
+        // Locked: the Go action asks once, gets nothing, and sends nothing.
+        fake_op(&repo, "exit 1");
+        let out = repo.run(&["go", "test-1", "--owner"]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(repo.calls().len(), 0);
+        // Unlocked: a later action reads the key and scores the ticket once.
+        fake_op(&repo, &format!("printf '{OP_KEY}'"));
+        repo.ok(&["check"]);
+        assert_eq!(repo.calls().len(), 1, "scores once after unlock");
+        assert_eq!(repo.score().size, "large");
+    }
 }
