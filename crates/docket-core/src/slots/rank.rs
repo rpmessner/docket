@@ -48,9 +48,10 @@ fn order(a: &Candidate<'_>, b: &Candidate<'_>) -> Ordering {
 }
 
 /// Whether a project with this cap gets its guaranteed slot. Caps apply
-/// after the guarantee (decision 12), so even a cap of 0 does.
-const fn guaranteed_under(_cap: Option<usize>) -> bool {
-    true
+/// after the guarantee (decision 12), except that a cap of 0 pauses the
+/// project's builds (owner, docket-q-77502238506bfe38).
+const fn guaranteed_under(cap: Option<usize>) -> bool {
+    !matches!(cap, Some(0))
 }
 
 /// Grants to record now, in the order made.

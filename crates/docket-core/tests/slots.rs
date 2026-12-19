@@ -434,11 +434,9 @@ mod tests {
             ids(&g),
             [("d1", Slot::Guaranteed), ("s1", Slot::Guaranteed)]
         );
+        // A cap of 0 pauses the project, guarantee included (docket-q-77502238506bfe38).
         slots.projects[0].cap = Some(0);
-        assert_eq!(
-            ids(&run(&queue[..1], &[], &slots)),
-            [("d1", Slot::Guaranteed)]
-        );
+        assert_eq!(ids(&run(&queue[..1], &[], &slots)), []);
     }
 
     #[test]
@@ -562,6 +560,8 @@ mod tests {
                 let hungry: BTreeSet<&str> = jobs
                     .iter()
                     .filter(|j| eligible(j) && !occupied.iter().any(|o| o.project == j.project))
+                    // A cap of 0 pauses the project, guarantee included.
+                    .filter(|j| config(&j.project).and_then(|p| p.cap) != Some(0))
                     .map(|j| j.project.as_str())
                     .collect();
                 let served: BTreeSet<&str> = grants[..first].iter().map(|g| g.project.as_str()).collect();

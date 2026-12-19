@@ -15,7 +15,7 @@ use docket_core::{
         reading::{self, Reading, Seen},
     },
 };
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{Timestamp, Unit, tz::TimeZone};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -319,7 +319,7 @@ fn rank(
     reading::read(
         history,
         &Seen {
-            now: Timestamp::now(),
+            now: whole_second(Timestamp::now()),
             settings,
             working: &working,
             running: &running,
@@ -350,4 +350,9 @@ fn job(
     zone: &TimeZone,
 ) -> Option<Job> {
     inputs::job(repos, &ticket.id, JobKind::New, size, unblocks, zone)
+}
+
+/// History lines carry whole seconds, as the pack's shape shows.
+fn whole_second(now: Timestamp) -> Timestamp {
+    now.round(Unit::Second).unwrap_or(now)
 }
