@@ -38,7 +38,8 @@ class Commands(unittest.TestCase):
         for client in clients:
             self.assertFalse(Path(client).exists(), f'fixture PATH exposes {client}')
         self.enterContext(patch.dict(os.environ, PATH='/usr/bin', HOME=str(self.root), XDG_RUNTIME_DIR=str(self.root),
-                                     XDG_CONFIG_HOME=str(self.root)))
+                                     XDG_CONFIG_HOME=str(self.root),
+                                     XDG_DATA_HOME=str(self.root / '.local/share')))
         subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
         (self.root / "tickets").mkdir()
 
@@ -68,6 +69,12 @@ fi
         result = self.run_cli(*args, cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def fresh_capacity(self, cwd=None):
+        # Ranking on read keeps grants between reads (docket-nwi.11). These
+        # checks pin what one read grants from an empty wait history.
+        (self.root / '.local/share/docket/wait-history.jsonl').unlink(missing_ok=True)
+        return self.read('capacity', '--json', cwd=cwd)
 
     def branch_remote(self, config=None, root=None):
         root = root or self.root
@@ -648,14 +655,14 @@ fi
         for repo_limit in [None, 2]:
             if repo_limit:
                 self.read('build-limit', str(repo_limit), '--repo', '--owner')
-            result = self.read('capacity', '--json')
+            result = self.fresh_capacity()
             self.assertEqual(result['status'], 'global limit unset')
             self.assertIsNone(result['limit'])
             self.assertIsNone(result['remaining'])
             self.assertEqual(result['next'], [])
         for limit, status, ids in [(1, 'available', ['test-1']), (0, 'limit reached', [])]:
             self.read('build-limit', str(limit), '--owner')
-            result = self.read('capacity', '--json')
+            result = self.fresh_capacity()
             self.assertEqual((result['status'], result['remaining'], result['next']),
                              (status, limit, ids))
 
@@ -683,7 +690,7 @@ esac
                 self.read('build-limit', repo, '--repo', '--owner')
                 if slots is None:
                     hc.write_text('#!/bin/sh\nexit 1\n')
-                cap = self.read('capacity', '--json')
+                cap = self.fresh_capacity()
                 ready = self.read('ready', '--go', '--json')
                 stalled = self.read('stalled', '--json')['tickets']
                 accounts = {r['id']: r['accounted'] for r in stalled}
@@ -716,7 +723,7 @@ esac
                          ['turn_ended', 'waiting_for_slot'])
         self.assertEqual({r['id']: r['accounted']['kind'] for r in self.read('stalled', '--json')['tickets']},
                          {'test-1': 'turn_ended', 'test-2': 'waiting_for_slot', 'test-3': 'blocked_by'})
-        counts = self.read('capacity', '--json')['excluded']
+        counts = self.fresh_capacity()['excluded']
         self.assertEqual((counts['turn_ended'], counts['waiting_for_slot']), (1, 1))
 
     @unittest.skipUnless(os.name == 'posix', 'PTY requires POSIX')
@@ -740,7 +747,7 @@ esac
         row, = self.read('ready', '--go')
         self.assertEqual(row['pickup'], 'held')
         self.assertNotIn('why', row)
-        self.assertEqual(self.read('capacity')['excluded']['needs_design'], 0)
+        self.assertEqual(self.fresh_capacity()['excluded']['needs_design'], 0)
 
     def test_design_dispatch_across_worktrees(self):
         self.capacity_fixture()
@@ -774,7 +781,7 @@ esac
                                    None if reason else 'limit_reached', False)])
                 self.assertEqual(self.read('ready', '--go', '--unclaimed', cwd=cwd),
                                  [rows[1 if reason else 0]])
-                cap = self.read('capacity', '--json', cwd=cwd)
+                cap = self.fresh_capacity(cwd=cwd)
                 self.assertEqual(cap['next'], [plain if reason else marked])
                 self.assertEqual(cap['excluded'], dict(building=0, held=0, in_review=0, waiting_on_you=0,
                                  needs_design=int(bool(reason)), waiting_for_slot=int(not reason)))
@@ -830,7 +837,7 @@ esac
         self.assertEqual([t['id'] for t in free], ['test-5', 'test-6'])
         for slots, expected in [(1, ['test-5']), (0, [])]:
             self.read('build-limit', str(slots), '--repo', '--owner')
-            result = self.read('capacity', '--json')
+            result = self.fresh_capacity()
             self.assertEqual(result['next'], expected)
             self.assertEqual(result['excluded'], dict(held=1, in_review=0, waiting_on_you=2, building=1, needs_design=0,
                                                       waiting_for_slot=2 - slots))
@@ -847,9 +854,9 @@ esac
         self.put('test-1', blocked_by=['other-1'])
         self.read('build-limit', '1', '--owner')
         self.read('go', 'test-1', '--owner')
-        self.assertEqual(self.read('capacity')['next'], [])
+        self.assertEqual(self.fresh_capacity()['next'], [])
         self.read('close', 'other-1', '--reason', 'Done', cwd=other)
-        self.assertEqual(self.read('capacity')['next'], ['test-1'])
+        self.assertEqual(self.fresh_capacity()['next'], ['test-1'])
 
     def test_capacity_counts_distinct_builds_and_applies_both_limits(self):
         from unittest.mock import patch
@@ -866,7 +873,7 @@ get:t3) echo '{"state":"live","labels":{"ticket":"other-1"}}' ;;
 esac
 ''')
         with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), PATH=f'{self.root}:/usr/bin'):
-            result = self.read('capacity')
+            result = self.fresh_capacity()
             self.assertIsNone(result['limit'])
             self.assertIsNone(result['remaining'])
             self.assertEqual(result['running'], 2)
@@ -882,18 +889,18 @@ esac
             self.assertIn('owner', self.run_cli('build-limit', '4').stderr)
             self.assertEqual(config.read_text(), original)
             self.read('build-limit', '3', '--owner')
-            result = self.read('capacity')
+            result = self.fresh_capacity()
             self.assertEqual((result['limit'], result['remaining'], result['next']), (3, 1, ['test-3']))
             self.read('build-limit', '1', '--repo', '--owner')
             expected = tomllib.loads(original)
             expected['builds'] = {'global': 3}
             self.assertEqual(tomllib.loads(config.read_text()), expected)
-            result = self.read('capacity')
+            result = self.fresh_capacity()
             self.assertEqual((result['repo_limit'], result['repo_running']), (1, 1))
             self.assertEqual((result['remaining'], result['next']), (0, []))
             self.read('build-limit', '--clear', '--repo', '--owner')
             self.read('build-limit', '0', '--owner')
-            self.assertEqual(self.read('capacity')['remaining'], 0)
+            self.assertEqual(self.fresh_capacity()['remaining'], 0)
             self.assertIn(original, config.read_text())
             self.read('build-limit', '--clear', '--owner')
             cleared = tomllib.loads(config.read_text())
@@ -902,7 +909,7 @@ esac
             hc.unlink()
             (self.root / 'git').symlink_to('/usr/bin/git')
             os.environ['PATH'] = str(self.root)
-            result = self.read('capacity')
+            result = self.fresh_capacity()
             self.assertIsNone(result['running'])
             self.assertIsNone(result['excluded'])
             fallback = self.run_cli('ready', '--go')

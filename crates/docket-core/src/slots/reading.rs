@@ -37,7 +37,7 @@ pub struct Seen<'a> {
 }
 
 /// A live grant.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct Live {
     pub ticket: String,
     pub project: String,
@@ -48,7 +48,7 @@ pub struct Live {
 }
 
 /// A job ahead of a waiting one.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct Ahead {
     pub ticket: String,
     pub project: String,
@@ -56,7 +56,7 @@ pub struct Ahead {
 }
 
 /// A waiting job's place in the machine's line, 1 first.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct Queued {
     pub ticket: String,
     pub project: String,
@@ -197,27 +197,37 @@ fn observe(
             go_at: None,
             granted: None,
         });
-        // A done build's ticket starts a new job if it waits again.
-        if !working
-            && seen.done.contains(id)
-            && lifecycle::step(record.state, Event::Finished).is_ok_and(|s| s.to == State::Done)
-        {
-            record.state = State::NotStartable;
-            record.job = JobKind::New;
-        }
         if let Some(job) = open.jobs.get(id.as_str()) {
             record.project.clone_from(&job.project);
             record.go_at = Some(job.go_at);
         }
-        let fired = event(
-            record.state,
-            working,
-            open.jobs.contains_key(id.as_str()),
-            open.joins.contains(id.as_str()),
-        );
-        if let Some(step) =
-            fired.and_then(|event| lifecycle::step(record.state, event).into_iter().next())
-        {
+        // A freed build may rejoin in the same read, so step until quiet.
+        // Each step moves forward (running, stopped, not startable, waiting).
+        for _ in 0..3 {
+            // A done build's ticket starts a new job if it waits again.
+            // Interim until docket-nwi.13's finishing ask replaces it: a stopped
+            // build whose ticket has no build terminal at all and can start again
+            // counts as done too, so it rejoins as a new start as it did before
+            // slots. A stopped build with an idle terminal still waits for the ask.
+            let restarts = open.joins.contains(id.as_str());
+            if !working
+                && (seen.done.contains(id) || restarts)
+                && lifecycle::step(record.state, Event::Finished).is_ok_and(|s| s.to == State::Done)
+            {
+                record.state = State::NotStartable;
+                record.job = JobKind::New;
+            }
+            let fired = event(
+                record.state,
+                working,
+                open.jobs.contains_key(id.as_str()),
+                open.joins.contains(id.as_str()),
+            );
+            let Some(step) =
+                fired.and_then(|event| lifecycle::step(record.state, event).into_iter().next())
+            else {
+                break;
+            };
             for effect in step.effects {
                 let Some(mark) = logged(*effect) else {
                     continue;

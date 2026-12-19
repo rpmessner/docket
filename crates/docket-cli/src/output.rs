@@ -507,7 +507,12 @@ impl Facts {
         let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&observed.builds));
         Ok(facts.with_slots(repo, &capacity))
     }
-    fn base_pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
+    /// Attach the live terminals from a snapshot taken after `read`.
+    pub(super) fn observe(&mut self, repo: &Repository, snapshot: &docket_core::herdr::Snapshot) {
+        self.terminals = snapshot.terminals_for(repo);
+    }
+    /// The pickup before any slot wait.
+    pub(super) fn base_pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
         let hold = self.holds.get(&ticket.id);
         let turn = self.terminals.get(&ticket.id).map(|build| build.turn);
         let reviewed = self

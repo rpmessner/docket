@@ -1,0 +1,336 @@
+//! Ranking on read for `docket capacity` (docs/specs/build-slots.md, decision
+//! 21). Every configured project is loaded; then, under one machine lock, the
+//! reader reads Herdr and the wait history, ranks, and appends the new lines.
+use crate::output::Facts;
+use docket_core::{
+    Repository, Status, Ticket,
+    capacity::{BuildSettings, Limits},
+    coordinator::Config,
+    herdr::{self, Snapshot},
+    pickup::Pickup,
+    slots::{
+        Job, JobKind, Occupied, SlotSettings,
+        history::History,
+        inputs,
+        reading::{self, Reading, Seen},
+    },
+};
+use jiff::{Timestamp, tz::TimeZone};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// Longest wait for another reader's read, rank and append. It covers a full
+/// Herdr snapshot, which is taken under the lock.
+const LOCK_WAIT: Duration = Duration::from_secs(15);
+
+/// What this read did with slots.
+#[derive(Debug)]
+pub(super) enum Slots {
+    /// No total is set, or Herdr is unavailable: nothing is ranked or granted, as before.
+    Unranked,
+    /// The history could not be read or saved: nothing is granted.
+    Paused(String),
+    Ranked(Reading),
+}
+
+impl Slots {
+    /// "Slots paused: history not saved (reason)", when paused.
+    pub(super) fn paused(&self) -> Option<String> {
+        match self {
+            Self::Paused(reason) => Some(format!("Slots paused: history not saved ({reason})")),
+            Self::Unranked | Self::Ranked(_) => None,
+        }
+    }
+}
+
+/// One project as the rank sees it.
+struct Project<'a> {
+    repo: &'a Repository,
+    parked: bool,
+    facts: Facts,
+}
+
+/// Every configured project, loaded. The reader's own checkout stands in for
+/// its project; a reader that is not configured joins as an unlisted project.
+pub(super) struct Machine {
+    others: Vec<(PathBuf, Repository)>,
+    /// Configured roots that did not load. They keep their guaranteed slot, with no work.
+    unread: Vec<PathBuf>,
+    /// The reader's configured root, if any.
+    reader_root: Option<PathBuf>,
+}
+
+impl Machine {
+    /// # Errors
+    /// Refuses two projects with one ticket prefix: the rank keys projects by prefix.
+    pub(super) fn load(reader: &Repository, config: &Config) -> io::Result<Self> {
+        let mut machine = Self {
+            others: Vec::new(),
+            unread: Vec::new(),
+            reader_root: None,
+        };
+        let mut seen: BTreeMap<String, PathBuf> = BTreeMap::new();
+        if let Some(prefix) = reader.prefix() {
+            seen.insert(prefix.to_owned(), reader.root.clone());
+        }
+        let mut roots: Vec<PathBuf> = Vec::new();
+        for root in config
+            .repos
+            .iter()
+            .cloned()
+            .map(docket_platform::expand_home)
+        {
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+        for root in roots {
+            let Ok(repo) = Repository::load(&root) else {
+                machine.unread.push(root);
+                continue;
+            };
+            let Some(prefix) = repo.prefix().map(str::to_owned) else {
+                machine.unread.push(root);
+                continue;
+            };
+            if reader.prefix() == Some(prefix.as_str()) && machine.reader_root.is_none() {
+                machine.reader_root = Some(root);
+                continue;
+            }
+            if let Some(first) = seen.insert(prefix.clone(), root.clone()) {
+                return Err(io::Error::other(format!(
+                    "{} and {} both use ticket prefix {prefix}; slots need one prefix per project",
+                    first.display(),
+                    root.display()
+                )));
+            }
+            machine.others.push((root, repo));
+        }
+        Ok(machine)
+    }
+
+    /// Every project's optional cap, by root.
+    pub(super) fn caps(&self, reader: &Repository) -> BTreeMap<PathBuf, u32> {
+        let reader_cap = reader.repo_limit.map(|cap| (self.reader(reader), cap));
+        self.others
+            .iter()
+            .filter_map(|(root, repo)| Some((root.clone(), repo.repo_limit?)))
+            .chain(reader_cap)
+            .collect()
+    }
+
+    fn reader(&self, reader: &Repository) -> PathBuf {
+        self.reader_root
+            .clone()
+            .unwrap_or_else(|| reader.root.clone())
+    }
+
+    /// The rank's settings: the configured projects, plus the reader when it
+    /// is not configured. A project that did not load is named by its root.
+    fn rank_settings(
+        &self,
+        reader: &Repository,
+        settings: &BuildSettings,
+    ) -> io::Result<SlotSettings> {
+        let mut settings = settings.clone();
+        let root = self.reader(reader);
+        if !settings.repos.contains(&root) {
+            settings.repos.push(root.clone());
+        }
+        let mut names: BTreeMap<PathBuf, String> = self
+            .others
+            .iter()
+            .filter_map(|(root, repo)| Some((root.clone(), repo.prefix()?.to_owned())))
+            .collect();
+        names.extend(
+            self.unread
+                .iter()
+                .map(|root| (root.clone(), root.display().to_string())),
+        );
+        names.insert(
+            root.clone(),
+            reader
+                .prefix()
+                .map_or_else(|| root.display().to_string(), str::to_owned),
+        );
+        settings
+            .slot_settings(&names)
+            .map_err(|root| io::Error::other(format!("{} has no ticket prefix", root.display())))
+    }
+
+    fn projects<'a>(
+        &'a self,
+        reader: &'a Repository,
+        config: &Config,
+    ) -> io::Result<Vec<Project<'a>>> {
+        let mut projects = vec![Project {
+            parked: config.is_parked(&reader.root),
+            repo: reader,
+            facts: Facts::read(reader, None)?,
+        }];
+        for (root, repo) in &self.others {
+            projects.push(Project {
+                repo,
+                parked: config.is_parked(root),
+                facts: Facts::read(repo, None)?,
+            });
+        }
+        Ok(projects)
+    }
+
+    /// Rank on read. Returns the Herdr snapshot taken under the lock, the
+    /// reader's facts with it, and what happened to slots.
+    /// # Errors
+    /// Fails when a project's records cannot be read.
+    pub(super) fn read(
+        &self,
+        reader: &Repository,
+        config: &Config,
+        settings: &BuildSettings,
+    ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
+        let mut projects = self.projects(reader, config)?;
+        // The snapshot is taken under the lock, so readers see builds in order.
+        let locked = docket_platform::data_dir().and_then(|dir| {
+            let history = History::new(&dir);
+            let lock = history.lock(LOCK_WAIT)?;
+            Ok((history, lock))
+        });
+        let Ok(snapshot) = herdr::snapshot() else {
+            return Ok((None, reader_facts(projects), Slots::Unranked));
+        };
+        for project in &mut projects {
+            project.facts.observe(project.repo, &snapshot);
+        }
+        let slots = match locked {
+            Err(error) => Slots::Paused(error.to_string()),
+            Ok((history, lock)) => {
+                let settings = self.rank_settings(reader, settings)?;
+                let outcome = match history.read() {
+                    Err(error) => Slots::Paused(error.to_string()),
+                    Ok(lines) => {
+                        let reading = rank(&projects, &snapshot, &settings, &lines);
+                        match history.append(&reading.lines) {
+                            Ok(()) => Slots::Ranked(reading),
+                            Err(error) => Slots::Paused(error.to_string()),
+                        }
+                    }
+                };
+                drop(lock);
+                outcome
+            }
+        };
+        Ok((Some(snapshot), reader_facts(projects), slots))
+    }
+}
+
+/// The reader's facts: the first project is always the reader.
+fn reader_facts(projects: Vec<Project<'_>>) -> Facts {
+    projects
+        .into_iter()
+        .next()
+        .map_or_else(Facts::default, |p| p.facts)
+}
+
+/// What the rank sees now, from every project's facts and the snapshot.
+fn rank(
+    projects: &[Project<'_>],
+    snapshot: &Snapshot,
+    settings: &SlotSettings,
+    history: &[docket_core::slots::history::WaitLine],
+) -> Reading {
+    let repos: Vec<&Repository> = projects.iter().map(|p| p.repo).collect();
+    let unblocks = inputs::unblock_counts(&repos);
+    let zone = TimeZone::system();
+    let mut startable = Vec::new();
+    let mut staying = Vec::new();
+    let mut done = BTreeSet::new();
+    for project in projects {
+        let sizes = sizes(&project.repo.root);
+        for ticket in project.repo.list(None, None) {
+            if ticket.status() == Status::Closed
+                || project.facts.base_pickup(ticket) == Pickup::InReview
+            {
+                done.insert(ticket.id.clone());
+            }
+        }
+        if project.parked {
+            continue;
+        }
+        let none = BTreeSet::new();
+        for ticket in project.repo.ready_go_with_live(None, None, Some(&none)) {
+            let into = match project.facts.base_pickup(ticket) {
+                Pickup::Unclaimed => &mut startable,
+                Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => &mut staying,
+                Pickup::Building
+                | Pickup::Held
+                | Pickup::NeedsDesign
+                | Pickup::InReview
+                | Pickup::WaitingOnYou
+                | Pickup::WaitingForSlot
+                | Pickup::WaitingForUndo
+                | Pickup::Map => continue,
+            };
+            if let Some(job) = job(
+                &repos,
+                ticket,
+                sizes.get(&ticket.id).copied(),
+                &unblocks,
+                &zone,
+            ) {
+                into.push(job);
+            }
+        }
+    }
+    let working = herdr::building_ids(&snapshot.builds);
+    let running: Vec<Occupied> = Limits::default()
+        .capacity(None, None, Some(&snapshot.builds))
+        .ids
+        .unwrap_or_default()
+        .into_iter()
+        .map(|ticket| Occupied {
+            project: ticket
+                .split_once('-')
+                .map_or(ticket.as_str(), |(p, _)| p)
+                .to_owned(),
+            ticket,
+        })
+        .collect();
+    reading::read(
+        history,
+        &Seen {
+            now: Timestamp::now(),
+            settings,
+            working: &working,
+            running: &running,
+            startable: &startable,
+            staying: &staying,
+            done: &done,
+        },
+    )
+}
+
+/// Stored Jev sizes. Reading capacity never scores; unreadable records rank as medium.
+fn sizes(root: &Path) -> BTreeMap<String, docket_core::slots::Size> {
+    match docket_core::jev::load(root) {
+        Ok(records) => records
+            .into_iter()
+            .map(|(id, record)| (id, record.size()))
+            .collect(),
+        Err(_unreadable) => BTreeMap::new(),
+    }
+}
+
+/// A new start's rank inputs.
+fn job(
+    repos: &[&Repository],
+    ticket: &Ticket,
+    size: Option<docket_core::slots::Size>,
+    unblocks: &BTreeMap<String, u32>,
+    zone: &TimeZone,
+) -> Option<Job> {
+    inputs::job(repos, &ticket.id, JobKind::New, size, unblocks, zone)
+}

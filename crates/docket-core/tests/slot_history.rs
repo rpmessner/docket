@@ -238,7 +238,7 @@ mod tests {
         let started = read_at("2026-12-19T10:03:00Z", &history, &slots, &working);
         assert_eq!(events(&started.lines), [("docket-abc", Event::Started)]);
         assert!(!started.lines[0].ungranted);
-        assert!(started.granted.is_empty());
+        assert_eq!(started.granted, Vec::new());
         history.extend(started.lines);
 
         let ended = read_at("2026-12-19T11:00:00Z", &history, &slots, &World::default());
@@ -376,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn a_done_build_waits_again_as_a_new_job() {
+    fn a_done_or_terminal_less_stopped_build_waits_again_as_a_new_job() {
         let slots = settings(2, &[]);
         let history = vec![
             line("docket-1", Event::Granted),
@@ -387,11 +387,35 @@ mod tests {
             startable: vec!["docket-1"],
             ..World::default()
         };
+        assert_eq!(
+            events(&read_at("2026-12-19T11:00:00Z", &history, &slots, &stopped).lines),
+            [
+                ("docket-1", Event::Startable),
+                ("docket-1", Event::Waiting),
+                ("docket-1", Event::Granted),
+            ],
+            "interim until nwi.13: with no build terminal left it rejoins as a new start"
+        );
+        let running = &history[..2];
+        assert_eq!(
+            events(&read_at("2026-12-19T11:00:00Z", running, &slots, &stopped).lines),
+            [
+                ("docket-1", Event::Freed),
+                ("docket-1", Event::Startable),
+                ("docket-1", Event::Waiting),
+                ("docket-1", Event::Granted),
+            ],
+            "a build whose terminal is gone is freed and rejoins in one read"
+        );
+        let idle_terminal = World {
+            staying: vec!["docket-1"],
+            ..World::default()
+        };
         assert!(
-            read_at("2026-12-19T11:00:00Z", &history, &slots, &stopped)
+            read_at("2026-12-19T11:00:00Z", &history, &slots, &idle_terminal)
                 .lines
                 .is_empty(),
-            "a stopped build waits for its coordinator's ask"
+            "a stopped build with an idle terminal waits for its coordinator's ask"
         );
         let closed_then_reopened = World {
             startable: vec!["docket-1"],
