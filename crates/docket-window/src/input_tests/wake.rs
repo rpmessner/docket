@@ -3,6 +3,7 @@ use crate::pulls::tests::{SAMPLE, stub};
 use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
+mod approval_retry;
 mod backlog;
 mod chrome;
 #[path = "../../../test-support/executable.rs"]
@@ -50,6 +51,7 @@ if test "$*" = 'server status --json'; then
   echo '{"pid":123}'
   exit 0
 fi
+if test "$1 $2" = 'get t99' && test -f "$TMPDIR/unreachable"; then exit 1; fi
 if test -f "$TMPDIR/scoped"; then
   if test "$1" = ls && test -f "$TMPDIR/slow-list"; then
     /bin/mv "$TMPDIR/slow-list" "$TMPDIR/delayed" || exit 1
