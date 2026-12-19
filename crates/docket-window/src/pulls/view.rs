@@ -355,7 +355,7 @@ impl Shell {
             State::Unrecorded => "Managed on GitHub",
             State::Stacked => "Waiting on parent",
         };
-        let target = if cache.linked() {
+        let target = if cache.restricted() {
             format!(" · → {}", p.base_ref_name)
         } else {
             String::new()
@@ -878,7 +878,7 @@ impl Shell {
     ) -> Div {
         let (status, reason) = p.status();
         let muted = cache.is_some_and(|c| c.scope(p) != decision::Scope::Allowed);
-        let show_target = cache.is_some_and(super::Cache::linked);
+        let show_target = cache.is_some_and(super::Cache::restricted);
         let color = if muted {
             t.muted
         } else {

@@ -112,8 +112,12 @@ impl Pull {
     ) -> io::Result<()> {
         let changed = || io::Error::other("Pull or design changed. Review it again.");
         let designs = Designs::load(root).map_err(io::Error::other)?;
-        let link = docket_core::Repository::code_link(root);
-        let recorded = if link.is_some() {
+        let rules = docket_core::pull::rules::Rules::resolve(root);
+        if rules.error().is_some() {
+            return Err(io::Error::other("Work branch unknown: run docket branch"));
+        }
+        let work_branch = rules.work_branch();
+        let recorded = if work_branch.is_some() {
             Some(
                 docket_core::pull::recorded::Recorded::load(root)
                     .map_err(|_error| io::Error::other("Cannot read recorded pull requests"))?,
@@ -121,8 +125,8 @@ impl Pull {
         } else {
             None
         };
-        if link.as_ref().is_some_and(|link| {
-            link.branch != self.base_ref_name
+        if work_branch.is_some_and(|branch| {
+            branch != self.base_ref_name
                 || recorded
                     .as_ref()
                     .is_some_and(|r| !r.recognizes_pull(&self.url, &self.head_ref_name))
@@ -141,13 +145,13 @@ impl Pull {
             .into_iter()
             .find(|row| row.url == self.url)
             .ok_or_else(changed)?;
-        let scope = if let Some(link) = &link {
+        let scope = if let Some(branch) = work_branch {
             if recorded
                 .as_ref()
                 .is_some_and(|r| !r.recognizes_pull(&live.url, &live.head_ref_name))
             {
                 decision::Scope::Unrecorded
-            } else if link.branch != live.base_ref_name {
+            } else if branch != live.base_ref_name {
                 decision::Scope::OtherTarget
             } else {
                 decision::Scope::Allowed
