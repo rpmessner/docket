@@ -583,6 +583,7 @@ impl Shell {
         }
         self.prepare_graph(start, window, cx);
         self.prepare_editors(t, window, cx);
+        self.prepare_results(t, window, cx);
         self.prepare_search(t, window, cx);
         self.prepare_divider(window, cx);
         self.prepare_timeline(window, cx);

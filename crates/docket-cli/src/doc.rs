@@ -55,7 +55,20 @@ pub(super) fn run(words: &[&str], next: bool, json: bool) -> Result<(), CliError
                 slug,
             )?
         }
-        [kind, id] => build_path(&cwd, kind, id, next)?,
+        [kind, id] => {
+            // Briefs start builds and design rounds; plans start specs and wayfinding.
+            if matches!(*kind, "brief" | "plan")
+                && let Some(drawn) = docket_core::question::review::document_holder(&cwd, id)?
+            {
+                return Err(usage(&docket_core::question::review::drawn_refusal(
+                    id,
+                    &drawn,
+                    "Briefs and design rounds",
+                ))
+                .into());
+            }
+            build_path(&cwd, kind, id, next)?
+        }
         _ => {
             return Err(usage(
                 "expected doc path <kind> <ticket-id> [--next] or doc path note <kind> <slug>",

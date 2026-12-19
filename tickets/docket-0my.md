@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-18
 closed: null
 close_reason: null
-stage: "build"
+stage: "merge-approval"
 ---
 
 ## For you
@@ -33,3 +33,4 @@ No
 
 ## Notes
 - 2026-12-18 docket: Backlog: Created without an approved epic
+- 2026-12-19 user: Coordinator instruction 2026-12-19: owner picked A on docket-q-1accdba2dd1b728a. Records-only merges cover tickets/ and builds/; anything else disqualifies. Tests for builds/-only, mixed, and one outside file. Then republish to #396; the owner approves the new head.

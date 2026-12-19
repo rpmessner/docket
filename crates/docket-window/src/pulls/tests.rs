@@ -1027,3 +1027,42 @@ fn linked_cache_classifies_unrecorded_stacked_and_other_target() {
         assert!(unlinked.waiting(p));
     }
 }
+
+#[test]
+fn ticket_reviews_count_branch_title_and_ticket_files_not_the_body() {
+    let row = |number: u64, branch: &str, title: &str, body: &str, files: &str| {
+        format!(
+            r#"{{"number":{number},"body":"{body}","files":[{files}],"title":"{title}","headRefName":"{branch}","headRefOid":"{HEAD}","baseRefName":"main","url":"https://github.com/demo/app/pull/{number}","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}}"#
+        )
+    };
+    let json = format!(
+        "[{},{},{},{}]",
+        row(
+            21,
+            "feat/other",
+            "Unrelated",
+            "Tickets: test-1.1. See test-1.2.",
+            ""
+        ),
+        row(22, "feat/test-1.3-index", "Unrelated", "", ""),
+        row(23, "feat/other", "Ship test-1.4", "", ""),
+        row(
+            24,
+            "feat/other",
+            "Docs",
+            "",
+            r#"{"path":"tickets/test-1.5.md","changeType":"MODIFIED"}"#
+        ),
+    );
+    let root = Path::new("/repo");
+    let mut feed = super::Feed::default();
+    let mut cache = super::Cache::new(super::Instant::now());
+    cache.rows = Some(parse(json.as_bytes()).unwrap());
+    feed.listings.insert(root.to_owned(), cache);
+    let reviews = feed.ticket_reviews(root);
+    assert_eq!(reviews.get("test-1.1"), None);
+    assert_eq!(reviews.get("test-1.2"), None);
+    assert_eq!(reviews.get("test-1.3"), Some(&22));
+    assert_eq!(reviews.get("test-1.4"), Some(&23));
+    assert_eq!(reviews.get("test-1.5"), Some(&24));
+}

@@ -300,7 +300,7 @@ impl Question {
                 || self
                     .history
                     .iter()
-                    .any(|e| e.by.is_some() || e.proposal.is_some())
+                    .any(|e| (e.by.is_some() && h.kind != Kind::Review) || e.proposal.is_some())
             {
                 return Err(Error::other("unexpected design metadata"));
             }
@@ -325,7 +325,8 @@ impl Question {
                 | Action::RequestEvidence
                 | Action::Reopen
                 | Action::SetAside
-                | Action::Accept => None,
+                | Action::Accept
+                | Action::Review(_) => None,
             };
             if entry.proposal != expected {
                 return Err(Error::other("stale design proposal"));
