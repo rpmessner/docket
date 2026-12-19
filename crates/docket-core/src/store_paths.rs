@@ -16,6 +16,7 @@ stores! {
         BUILD_LIMIT = "build-limit",
         GO = "go",
         HOLD = "hold",
+        JEV = "jev",
         KEPT = "kept",
         MIGRATED = "migrated",
         REVIEW = "review",
