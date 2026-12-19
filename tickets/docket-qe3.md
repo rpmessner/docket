@@ -4,7 +4,7 @@ title: "Start a missing chat session on another machine"
 type: task
 status: closed
 priority: 2
-parent: null
+parent: docket-v2q
 blocked_by: []
 related: ["docket-tc8"]
 supersedes: []
