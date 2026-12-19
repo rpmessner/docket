@@ -14,6 +14,7 @@ mod output;
 mod pull;
 mod question;
 mod remote;
+mod slots;
 mod stalled;
 mod steps;
 mod ui;

@@ -19,8 +19,8 @@ mod tests {
         let run = |args: &[&str]| {
             let result = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(&root)
-                .env("XDG_DATA_HOME", dir.path().join("data"))
                 .envs(super::support::sandbox(&dir.path().join("config")))
+                .env("XDG_DATA_HOME", dir.path().join("data"))
                 .env("XDG_RUNTIME_DIR", dir.path().join("run"))
                 .env("HC_TERMINAL_ID", "t99")
                 .args(args)
@@ -85,8 +85,8 @@ mod tests {
         let run = |args: &[&str]| {
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(root)
-                .env("XDG_DATA_HOME", root)
                 .envs(super::support::sandbox(root))
+                .env("XDG_DATA_HOME", root)
                 .env("HC_TERMINAL_ID", "t99")
                 .args(args)
                 .output()
