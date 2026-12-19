@@ -276,11 +276,9 @@ fn selected_in_place() {
         assert_eq!(picker.top() > local.bottom(), width == 658);
         let board = s.bounds(if width == 658 { "Tickets" } else { "Board" });
         assert_eq!(board.top(), if width == 658 { px(107.) } else { px(63.) });
-        let visible_repos: &[&str] = if width == 658 {
-            &["skills", "herdr", "docket"]
-        } else {
-            &["skills", "herdr", "docket", "form-engine-next", "jazz"]
-        };
+        // At 1198 the Pairing icon leaves form-engine-next and jazz to "+2 more"
+        // (`hidden_tabs_open_from_more`).
+        let visible_repos: &[&str] = &["skills", "herdr", "docket"];
         for &name in visible_repos {
             let tab = s.bounds(&format!("repo frame {name}"));
             assert!(tab.left() >= edge && tab.right() <= picker.left());
@@ -664,7 +662,9 @@ fn arrows_traverse_pinned_all_projects_tab() {
     s.list_key("left");
     s.draw();
     assert!(!s.state().all_projects);
-    assert_eq!(s.state().repo.as_deref(), Some("form-bench"));
+    // Left from All wraps to the last visible tab. At 1198 the Pairing icon leaves
+    // form-bench to "+1 more" (`hidden_tabs_open_from_more`), so herald is last.
+    assert_eq!(s.state().repo.as_deref(), Some("herald"));
 }
 
 #[test]
@@ -841,4 +841,19 @@ impl crate::pairing::Peer for DesignInbox {
             code: "7F3A-9C14-2B8E-4D01 A5E2-6C90-18FB-3D4A".into(),
         })
     }
+}
+
+/// Tabs the Pairing button leaves off the 1198 bar (docket-6wr) still open from "+N more".
+#[test]
+fn hidden_tabs_open_from_more() {
+    for name in ["form-engine-next", "jazz"] {
+        let mut s = sample(1198.);
+        s.opens_from_more("+2 more need you", name, true);
+    }
+    let (shell, dir) = chips_evidence::fixture_shell();
+    let mut s = Session::with_shell(shell, dir, 1198., 720.);
+    s.draw();
+    s.hit("dockyard");
+    s.draw();
+    s.opens_from_more("+1 more need you", "form-bench", true);
 }
