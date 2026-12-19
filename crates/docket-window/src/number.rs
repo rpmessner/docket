@@ -67,14 +67,10 @@ impl RenderOnce for RailNumber {
             .items_center()
             .flex_none()
             .gap_1()
-            // Center the 32 px target on the number without sizing the line to it.
+            // The 32 px target centres on the 18 px line. Hidden is opacity only: the slot keeps its width.
             .h(px(18.))
             .when(!focus.contains_focused(w, cx), |d| {
-                d.absolute()
-                    .w_0()
-                    .overflow_x_hidden()
-                    .opacity(0.)
-                    .group_hover(group, |s| s.relative().w_auto().opacity(1.))
+                d.opacity(0.).group_hover(group, |s| s.opacity(1.))
             })
             .when(with_id, |d| {
                 d.child(
@@ -98,7 +94,7 @@ pub(super) fn timeline_copy(id: &str, shown: bool, theme: Theme) -> Div {
     div()
         .flex_none()
         .map(crate::hit!(format!("Number area {id}")))
-        .when(!shown, |d| d.absolute().w_0().overflow_hidden().opacity(0.))
+        .when(!shown, |d| d.opacity(0.))
         .child(CopyIcon {
             id: id.to_owned(),
             theme,

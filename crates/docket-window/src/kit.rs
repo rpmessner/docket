@@ -43,6 +43,9 @@ pub(crate) enum Kind {
     Tab,
 }
 
+// Layout rule: a hover- or focus-revealed control keeps its box at rest and hides by opacity only.
+// Never reveal with absolute, w_0, overflow clipping or a border that appears on reveal. Outlines
+// use `ring` (a box-shadow) or a colour on the border the box already has. Tests: input_tests/reveal_bounds.rs.
 pub(crate) fn ring<S: Styled>(d: S, t: Theme) -> S {
     d.border_color(rgb(t.foreground)).shadow(vec![
         gpui::BoxShadow::new(px(0.), px(0.), rgb(t.accent).into()).spread_radius(px(2.)),
