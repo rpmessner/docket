@@ -28,6 +28,7 @@ mod menu;
 mod messages;
 mod pane_pulls;
 mod projects;
+mod reveal_bounds;
 mod scroll_cue;
 mod selection;
 mod topbar;
