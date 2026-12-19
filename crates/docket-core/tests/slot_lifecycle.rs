@@ -1,0 +1,103 @@
+//! The job slot lifecycle against the spec's table, row for row.
+#[cfg(test)]
+mod tests {
+    use docket_core::slots::lifecycle::{
+        Effect::{self, *},
+        Event::{self, *},
+        Refused,
+        State::{self, *},
+        Step, TABLE, mermaid, step,
+    };
+    use std::fmt::Write;
+
+    const STATES: [State; 6] = [NotStartable, Waiting, Granted, Running, Stopped, Done];
+    const EVENTS: [Event; 9] = [
+        BecomesStartable,
+        FinishingAsked,
+        Ranked,
+        Left,
+        TurnWorking,
+        Lapsed,
+        Freed,
+        Finished,
+        SlotNeeded,
+    ];
+
+    fn to(to: State, effects: &'static [Effect]) -> Result<Step, Refused> {
+        let step = Step { to, effects };
+        Ok(step).map_err(|never: Refused| never)
+    }
+
+    /// docs/specs/build-slots.md, "A job's slot lifecycle", in table order.
+    fn spec() -> Vec<(&'static [State], Event, Result<Step, Refused>)> {
+        let wait = &[LogStartable, LogWaiting][..];
+        vec![
+            (&[NotStartable], BecomesStartable, to(Waiting, wait)),
+            (&[NotStartable], FinishingAsked, to(Waiting, wait)),
+            (&[Waiting], Ranked, to(Granted, &[LogGranted, Notify])),
+            (&[Waiting], Left, to(NotStartable, &[LogLeft])),
+            (&[Granted], TurnWorking, to(Running, &[LogStarted])),
+            (&[Granted], Lapsed, to(Waiting, &[LogLapsed, PauseProject])),
+            (&[Granted], Left, to(NotStartable, &[LogLeft, Rerank])),
+            (&[Running], Freed, to(Stopped, &[LogFreed, Rerank])),
+            (&[Stopped], FinishingAsked, to(Waiting, wait)),
+            (&[Stopped], Finished, to(Done, &[])),
+            (
+                &[NotStartable, Waiting, Stopped],
+                TurnWorking,
+                to(Running, &[LogStarted, LogUngranted, Warn]),
+            ),
+            (&[Granted], Ranked, Err(Refused::OneGrantPerJob)),
+            (&[Running], Ranked, Err(Refused::NoPreemption)),
+            (&[Running], SlotNeeded, Err(Refused::NoPreemption)),
+        ]
+    }
+
+    #[test]
+    fn every_spec_row_holds_and_nothing_else_moves_a_job() {
+        let rows = spec();
+        for (from, event, result) in &rows {
+            for state in *from {
+                assert_eq!(step(*state, *event), *result, "{state:?} {event:?}");
+            }
+        }
+        for state in STATES {
+            for event in EVENTS {
+                let listed = rows
+                    .iter()
+                    .any(|(from, e, _)| from.contains(&state) && *e == event);
+                let result = step(state, event);
+                assert!(
+                    listed || result.is_err(),
+                    "{state:?} {event:?} moves outside the spec"
+                );
+                assert!(TABLE.iter().any(|row| row.from.contains(&state)
+                    && row.event == event
+                    && row.result == result));
+            }
+        }
+    }
+
+    #[test]
+    fn running_builds_are_never_stopped_and_done_is_final() {
+        for event in [Ranked, SlotNeeded, Left] {
+            assert_eq!(step(Running, event), Err(Refused::NoPreemption));
+        }
+        for event in EVENTS {
+            assert_eq!(step(Done, event), Err(Refused::Ended));
+        }
+    }
+
+    #[test]
+    fn matrix_and_diagram_are_pinned() {
+        let mut matrix = String::new();
+        for row in TABLE {
+            for from in row.from {
+                writeln!(matrix, "{from:?} {:?}: {:?}", row.event, row.result).expect("format");
+            }
+        }
+        assert_eq!(matrix.lines().count(), STATES.len() * EVENTS.len());
+        assert_eq!(matrix, include_str!("fixtures/slots/lifecycle.matrix"));
+        assert_eq!(mermaid(), include_str!("fixtures/slots/lifecycle.mmd"));
+    }
+}

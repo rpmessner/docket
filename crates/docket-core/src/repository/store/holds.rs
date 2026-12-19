@@ -87,6 +87,20 @@ impl Repository {
             .then_some(hold)
     }
 
+    /// Holds an open ticket keeps on another ticket, as (holder, target), for
+    /// slot ranking. A hold made against a Go that is no longer present is not kept.
+    pub fn ticket_holds(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.holds
+            .records
+            .iter()
+            .filter(|(id, hold)| {
+                HoldKind::parse(&hold.waits_on) == Some(HoldKind::Ticket)
+                    && self.get(id).is_some_and(|t| t.status() != Status::Closed)
+                    && self.holds.approvals.contains(&hold.approved_at)
+            })
+            .map(|(id, hold)| (id.as_str(), hold.waits_on.as_str()))
+    }
+
     /// Reflect a published outcome in this snapshot only, never a replacement hold.
     pub fn observe_step_outcome(&mut self, step: &crate::steps::OwnerStep) {
         if step.state != crate::steps::State::Open
