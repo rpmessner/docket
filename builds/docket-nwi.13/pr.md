@@ -58,7 +58,8 @@ The interim rule from nwi.11 is gone. A stopped build no longer rejoins as a new
 
 **Blast Radius:** every project's launches
 
-- **Merge after skills sk-vk9.** Until skills accepts it, `go-state.py` raises "unknown pickup" on `granted`, and `launch.py` refuses granted fix rounds and resumes. sk-vk9 also makes rounds, resumes, step-ups and post-pick builds call `docket slot ask` and start only on the grant.
+- **Skills is ready:** sk-vk9 has merged (skills PR 239). Dispatch reads the `granted` pickup, asks for build, round and step-up slots through `docket slot`, and releases its own slot at retire. It uses `docket slot` only once this docket is installed.
+- **Merged with the tip:** this head merges the tip through #421. #414's grant notices and #418's grant totals are kept on every grant line, including those `docket slot ask` writes.
 - **Behaviour changes:**
   - **Stopped builds stay stopped:** a stopped build doesn't come back as a new start; its coordinator must ask.
   - **Design rounds take slots by themselves:** they may be granted ahead of other new starts.

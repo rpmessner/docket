@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-19
 closed: null
 close_reason: null
-stage: "build"
+stage: "merge-approval"
 ---
 
 ## For you
@@ -57,3 +57,4 @@ Draft ID D5. Spec: docs/specs/build-slots.md; pack: docs/specs/build-slots.desig
 4) Yes, in scope: add 'free' (total - running - live grants) to the JSON and a 'Granted, not started: <id> (<project>)' text line naming every project's unstarted grants. Leave 'remaining' as is for the launcher.
 - 2026-12-19 user: Coordinator, 2026-12-19: merge order. Skills must first accept pickup 'granted' (go-state.py PICKUPS) and let check_round_pickup accept granted/waiting_for_slot for asked finishing jobs. Asked skills (t2j7) to ticket it. Hold this PR's merge until that lands.
 - 2026-12-19 user: Coordinator: one addition in your area, found live. 'docket stalled' (docket-core stalled.rs account_at → capacity.slot_waits) takes slot waits from the old count pass, which skips prepared, claimed tickets, so a briefed ticket waiting in the slot history reads 'stalled' (Nothing is working on this). Coordinators then held such tickets to quiet the Stop hook, and a hold logs 'left', which drops them from the queue. Make stalled account any ticket with a waiting row in the slot history as waiting_for_slot (with its place), whether or not it's prepared. Same source as your ready --go pickup. Add a test: a claimed, briefed ticket at place 3 is waiting_for_slot, not stalled.
+- 2026-12-19 user: Coordinator, 2026-12-19: resumed in t31b for the #415 conflict round (merge the tip, keep #414 grant notices and #418 grant totals, regate, report-r2). sk-vk9 merged, hold released.
