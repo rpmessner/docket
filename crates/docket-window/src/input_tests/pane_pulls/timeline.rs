@@ -204,7 +204,8 @@ fn triage_column_layout() {
         assert_eq!(row, s.bounds(LONG_ID));
         assert_eq!(track, cell(&mut s, "track"));
         let title = cell(&mut s, "title");
-        assert!(title.size.width < full_title.size.width);
+        // The actions reserve their width at rest, so hover leaves the title where it was.
+        assert_eq!(title, full_title);
         check_ellipsis(&mut s, title);
         let mut right = title.right();
         for action in ["Still wanted", "Move to Backlog", "Close as stale"] {

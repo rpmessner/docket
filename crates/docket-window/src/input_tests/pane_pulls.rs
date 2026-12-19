@@ -215,7 +215,8 @@ fn timeline_rows() {
             s.bounds(key);
         }
         let row = s.bounds("test-1");
-        assert!(s.bounds("test-1 title").size.width >= row.size.width - px(160.));
+        // Row actions reserve their width at rest, so the title ends before them.
+        assert!(s.bounds("test-1 title").right() <= s.bounds("test-1 Still wanted").left());
         s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position: row.center(),
             ..Default::default()
