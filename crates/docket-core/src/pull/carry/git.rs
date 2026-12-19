@@ -18,6 +18,8 @@ use std::{
 
 /// Git's empty tree: no `.gitattributes` from any tree applies.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+/// An empty file in the scratch repository.
+const EMPTY: &str = "empty";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const SMALL: u64 = 1 << 20;
 const LARGE: u64 = 1 << 24;
@@ -83,6 +85,8 @@ impl GitGraph {
         fs::create_dir(root.join("refs"))?;
         fs::create_dir_all(root.join("objects/info"))?;
         create(&root.join("HEAD"), b"ref: refs/heads/carry\n")?;
+        // Stands in for the global config and attributes files.
+        create(&root.join(EMPTY), b"")?;
         let mut alternates = objects.into_os_string().into_encoded_bytes();
         alternates.push(b'\n');
         create(&root.join("objects/info/alternates"), &alternates)?;
@@ -95,13 +99,15 @@ impl GitGraph {
 
     fn git(&self, limit: u64, args: &[&str]) -> io::Result<Output> {
         let root = self.scratch.path();
+        let empty = root.join(EMPTY);
         let mut git: Command = Repository::checkout_git(root);
         git.env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", &empty)
             .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("GIT_ATTR_SOURCE", EMPTY_TREE)
             .arg(format!("--git-dir={}", root.display()))
-            .args(["-c", "core.attributesFile=/dev/null"])
+            .arg("-c")
+            .arg(format!("core.attributesFile={}", empty.display()))
             .args(args);
         checkout::run(root, None, TIMEOUT, limit, git)
     }
