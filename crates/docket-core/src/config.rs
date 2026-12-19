@@ -4,6 +4,7 @@ use crate::{
     repository::{invalid, io},
     valid_id,
 };
+use docket_platform::REGISTRY_FILES as REGISTRY;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     fs,
@@ -50,6 +51,9 @@ struct Registration {
     code_path: Option<PathBuf>,
     prefix: Option<String>,
     docs: Option<Docs>,
+    #[serde(rename = "type")]
+    project_type: Option<toml::Value>,
+    protected_paths: Option<toml::Value>,
 }
 #[derive(Default, Deserialize)]
 struct Registry {
@@ -66,7 +70,6 @@ fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, RepositoryError> 
         Err(e) => Err(io(path, e)),
     }
 }
-const REGISTRY: [&str; 2] = ["projects.toml", "projects.local.toml"];
 const LEGACY_REGISTRY: [&str; 2] = ["foreman.toml", "foreman.local.toml"];
 
 /// One registry file as read; `None` when it is absent.
@@ -189,6 +192,10 @@ fn registry() -> Result<Vec<Registration>, RepositoryError> {
     if let Some(notice) = notice {
         NOTICE.call_once(|| drop(writeln!(std::io::stderr().lock(), "{notice}")));
     }
+    merge_registry(&files)
+}
+
+fn merge_registry(files: &RegistryFiles) -> Result<Vec<Registration>, RepositoryError> {
     let mut repos = files.repos(&files.shared)?;
     for local in files.repos(&files.local)? {
         if let Some(base) = repos.iter_mut().find(|r| r.key == local.key) {
@@ -196,6 +203,8 @@ fn registry() -> Result<Vec<Registration>, RepositoryError> {
             base.code_path = local.code_path.or(base.code_path.take());
             base.prefix = local.prefix.or(base.prefix.take());
             base.docs = local.docs.or(base.docs.take());
+            base.project_type = local.project_type.or(base.project_type.take());
+            base.protected_paths = local.protected_paths.or(base.protected_paths.take());
         } else {
             repos.push(local);
         }
@@ -206,6 +215,40 @@ fn registry() -> Result<Vec<Registration>, RepositoryError> {
     }
     Ok(repos)
 }
+
+/// Only an unambiguous project registry entry may opt a checkout into type rules.
+pub(crate) fn project_merge_settings(main: &Path) -> Option<(String, Vec<String>)> {
+    // Foreman's migration fallback still supplies prefixes and paths, never merge policy.
+    let Ok(files) = RegistryFiles::read(docket_platform::registry_dir()?, REGISTRY) else {
+        return None;
+    };
+    let Ok(repos) = merge_registry(&files) else {
+        return None;
+    };
+    let mut matches = repos.into_iter().filter(|repo| {
+        repo.path.as_ref().is_some_and(|path| {
+            path.is_absolute() && path.canonicalize().is_ok_and(|path| path == main)
+        })
+    });
+    let repo = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let protected = match repo.protected_paths {
+        None => Vec::new(),
+        Some(paths) => {
+            let Ok(paths) = paths.try_into() else {
+                return None;
+            };
+            paths
+        }
+    };
+    let toml::Value::String(kind) = repo.project_type? else {
+        return None;
+    };
+    Some((kind, protected))
+}
+
 impl Repository {
     /// Set up a new ticket repository without replacing existing data.
     /// # Errors

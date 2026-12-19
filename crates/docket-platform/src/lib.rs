@@ -114,6 +114,9 @@ pub fn expand_home(path: PathBuf) -> PathBuf {
     path
 }
 
+/// The shared project registry and its machine-local overlay, in merge order.
+pub const REGISTRY_FILES: [&str; 2] = ["projects.toml", "projects.local.toml"];
+
 /// Docket's project registry: `DOCKET_CONFIG_DIR`, else the folder holding the window config.
 #[must_use]
 pub fn registry_dir() -> Option<PathBuf> {

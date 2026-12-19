@@ -6,8 +6,8 @@ use docket_core::{
     pull::{
         Approval,
         receipt::{
-            Allowed, BaseFreshness, CheckRollup, CheckStatus, LiveCheck, Refused, Store, Verdict,
-            evaluate_base_comparison, evaluate_checks,
+            Allowed, BaseFreshness, CheckRollup, CheckStatus, LiveCheck, PullChanges, Refused,
+            Store, Verdict, evaluate_base_comparison, evaluate_checks,
         },
         records::{ChangedFile, FileList},
     },
@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Live {
     url: String,
@@ -31,6 +31,10 @@ struct Live {
     status_check_rollup: Option<Vec<CheckRollup>>,
     #[serde(default)]
     changed_files: Option<u64>,
+    #[serde(default)]
+    base_ref_oid: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -155,17 +159,8 @@ struct Lookup {
     detail: Option<String>,
 }
 
-fn lookup(url: &str) -> Result<Lookup, Verdict> {
-    let store = resolve(url)?;
-    let fields = if store.is_linked() {
-        "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup"
-    } else if store.rules().records_merge().is_some() {
-        "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup,changedFiles"
-    } else {
-        "url,state,headRefOid,headRefName,baseRefName"
-    };
+fn read_live(store: &Store<'_>, url: &str, fields: &str) -> Result<Live, Verdict> {
     let command = forge::command(&["pr", "view", url, "--json", fields]);
-    let started = std::time::SystemTime::now();
     let bytes = forge::response(docket_platform::checkout::run(
         store.checkout(),
         None,
@@ -177,7 +172,38 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return Err(Verdict::Unavailable);
     }
-    let live: Live = serde_json::from_slice(&bytes).map_err(|_error| Verdict::Unavailable)?;
+    serde_json::from_slice(&bytes).map_err(|_error| Verdict::Unavailable)
+}
+
+fn read_changes<'a>(store: &Store<'_>, url: &str, fields: &str, live: &'a Live) -> PullChanges<'a> {
+    let files = read_files(store, url, live.changed_files);
+    if store.has_type_rule()
+        && matches!(files, FileList::Complete(_))
+        // GitHub's files endpoint is not pinned to a SHA. Recheck the live head, target,
+        // base tip, door, check status and count after pagination, before using its paths.
+        && (live.base_ref_oid.is_none() || !read_live(store, url, fields).is_ok_and(|after| after == *live))
+    {
+        return FileList::Unreadable.into();
+    }
+    PullChanges {
+        body: live.body.as_deref(),
+        files,
+    }
+}
+
+fn lookup(url: &str) -> Result<Lookup, Verdict> {
+    let store = resolve(url)?;
+    let fields = if store.has_type_rule() {
+        "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup,changedFiles,baseRefOid,body"
+    } else if store.is_linked() {
+        "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup"
+    } else if store.rules().records_merge().is_some() {
+        "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup,changedFiles"
+    } else {
+        "url,state,headRefOid,headRefName,baseRefName"
+    };
+    let started = std::time::SystemTime::now();
+    let live = read_live(&store, url, fields)?;
     if live.url != url {
         return Err(Verdict::WrongPull);
     }
@@ -187,9 +213,13 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
             let freshness = if store.is_linked() {
                 let checks = evaluate_checks(live.status_check_rollup.as_deref().unwrap_or(&[]));
                 let base = if checks == CheckStatus::Passed
-                    && store
+                    && (store
                         .approval_pull(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name)
                         .is_ok()
+                        || (store.has_type_rule()
+                            && store
+                                .allows_pull(&live.head_ref_name, &live.base_ref_name)
+                                .is_ok()))
                 {
                     read_base_freshness(&store, &live.head_ref_oid)
                 } else {
@@ -205,13 +235,15 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
                 &live.base_ref_name,
                 freshness,
                 live.status_check_rollup.as_deref().unwrap_or(&[]),
-                || read_files(&store, url, live.changed_files),
+                || read_changes(&store, url, fields, &live),
             ) {
                 Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string()), None),
                 Ok(Allowed::Carried { head, at }) => {
                     (Verdict::ApprovalCarried, Some(at.to_string()), Some(head))
                 }
                 Ok(Allowed::Records) => (Verdict::RecordsOnly, None, None),
+                Ok(Allowed::Personal) => (Verdict::TypePersonal, None, None),
+                Ok(Allowed::Prototyping) => (Verdict::TypePrototyping, None, None),
                 Err(Refused::Blocked(open)) => {
                     blockers = Some(open);
                     (Verdict::Blocked, None, None)
@@ -284,7 +316,11 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         head,
         approved: matches!(
             reason,
-            Verdict::OwnerApproved | Verdict::ApprovalCarried | Verdict::RecordsOnly
+            Verdict::OwnerApproved
+                | Verdict::ApprovalCarried
+                | Verdict::RecordsOnly
+                | Verdict::TypePersonal
+                | Verdict::TypePrototyping
         ),
         approved_at,
         reason,
@@ -299,7 +335,10 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
             writeln!(out, "{url}: legacy window approval at {}", record.at)
                 .map_err(CliError::Stdout)?;
         }
-        if reason == Verdict::RecordsOnly {
+        if matches!(
+            reason,
+            Verdict::RecordsOnly | Verdict::TypePersonal | Verdict::TypePrototyping
+        ) {
             writeln!(
                 out,
                 "{url}: Allowed without owner approval for {}: {}",
@@ -332,6 +371,8 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
             Verdict::OwnerApproved
                 | Verdict::ApprovalCarried
                 | Verdict::RecordsOnly
+                | Verdict::TypePersonal
+                | Verdict::TypePrototyping
                 | Verdict::Missing
                 | Verdict::Stale
                 | Verdict::Blocked
@@ -566,6 +607,8 @@ fn message(reason: Verdict) -> &'static str {
             "records only: every change is under tickets/ or builds/ and required checks pass"
         }
         Verdict::ApprovalCarried => "every commit since is a clean merge of the base branch",
+        Verdict::TypePersonal => "personal rule: gate and clean review at this head",
+        Verdict::TypePrototyping => "prototyping rule: build and tests passed at this head",
         Verdict::Missing => "no approval record",
         Verdict::Stale => "head changed",
         Verdict::Blocked => "the pull request's ticket waits on an open ticket",

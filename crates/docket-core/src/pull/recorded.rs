@@ -26,7 +26,7 @@ pub struct Recorded {
     tickets: BTreeSet<String>,
 }
 
-fn main_root(root: &Path) -> Result<PathBuf, Verdict> {
+pub(super) fn main_root(root: &Path) -> Result<PathBuf, Verdict> {
     if root.join(".git").is_file() {
         Repository::main_checkout(root).map_err(|_error| Verdict::Unavailable)
     } else {
