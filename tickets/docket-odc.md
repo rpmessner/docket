@@ -2,7 +2,7 @@
 id: docket-odc
 title: "docket stalled accounts map pickup work to its map, not 'Nothing is working on this'"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 390."
+stage: "end"
 ---
 
 ## For you
