@@ -951,7 +951,10 @@ esac"#,
                 "Open Filters. You should see Saved.",
             ],
         );
-        fs::write(root.join("pull"), "branch match").unwrap();
+        fs::File::create_new(root.join("pull"))
+            .unwrap()
+            .write_all(b"branch match")
+            .unwrap();
         let flagged =
             || run(root, &["stalled", "--json"]).contains(r#""pull_request_is_the_ask":true"#);
         assert!(!flagged());
@@ -1122,7 +1125,10 @@ esac"#,
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
-        fs::write(root.join("pull"), "branch match").unwrap();
+        fs::File::create_new(root.join("pull"))
+            .unwrap()
+            .write_all(b"branch match")
+            .unwrap();
         let pulls = report(root, "in_review");
         assert_eq!(pulls.skipped.len(), 1);
         assert!(pulls.tickets.iter().any(|r| r.accounted.pull == Some(7)));
@@ -1169,7 +1175,10 @@ cat listing.json"#,
             ),
             (pull("feat/docket-dnc.37.31-index", "", "", ""), "stalled"),
         ] {
-            fs::write(root.join("listing.json"), listing).unwrap();
+            fs::File::create(root.join("listing.json"))
+                .unwrap()
+                .write_all(listing.as_bytes())
+                .unwrap();
             report(root, kind);
         }
     }
