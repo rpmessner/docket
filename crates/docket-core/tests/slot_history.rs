@@ -1,0 +1,480 @@
+//! The wait history (append-only JSON lines) and ranking on read
+//! (docs/specs/build-slots.md, decisions 21 and 24, and the pack's flow
+//! "A new start: Go to running to freed").
+#[cfg(test)]
+mod tests {
+    use docket_core::slots::{
+        Job, JobKind, Lending, Occupied, ProjectSlots, Size, Slot, SlotSettings, Tier, Why,
+        history::{Event, History, WaitLine},
+        reading::{Reading, Seen, read},
+    };
+    use jiff::Timestamp;
+    use std::{
+        collections::BTreeSet,
+        fs,
+        io::Write,
+        sync::{Arc, Barrier},
+        thread,
+        time::Duration,
+    };
+
+    fn at(text: &str) -> Timestamp {
+        text.parse().expect("instant")
+    }
+
+    #[test]
+    fn a_line_has_the_pack_shape() {
+        let mut line = WaitLine::new(
+            at("2026-12-19T14:22:05Z"),
+            Event::Granted,
+            "docket",
+            "docket-abc",
+            JobKind::FixRound,
+        );
+        line.slot = Some(Slot::Guaranteed);
+        line.place = Some(1);
+        line.why = Some(Why::Tier(Tier::Finishing));
+        line.go_at = Some(at("2026-12-19T09:00:00Z"));
+        assert_eq!(
+            serde_json::to_string(&line).unwrap(),
+            r#"{"at":"2026-12-19T14:22:05Z","event":"granted","project":"docket","ticket":"docket-abc","job":"fix_round","slot":"guaranteed","place":1,"why":"finishing","go_at":"2026-12-19T09:00:00Z"}"#
+        );
+        let started = WaitLine {
+            ungranted: true,
+            ..WaitLine::new(
+                at("2026-12-19T14:30:00Z"),
+                Event::Started,
+                "skills",
+                "skills-1",
+                JobKind::SelfBuild,
+            )
+        };
+        assert_eq!(
+            serde_json::to_string(&started).unwrap(),
+            r#"{"at":"2026-12-19T14:30:00Z","event":"started","project":"skills","ticket":"skills-1","job":"self","ungranted":true}"#
+        );
+        let guarantee: WaitLine = serde_json::from_str(
+            r#"{"at":"2026-12-19T14:22:05Z","event":"granted","project":"d","ticket":"d-1","job":"new","why":"guarantee"}"#,
+        )
+        .unwrap();
+        assert_eq!(guarantee.why, Some(Why::Guarantee));
+    }
+
+    fn line(ticket: &str, event: Event) -> WaitLine {
+        WaitLine::new(
+            at("2026-12-19T10:00:00Z"),
+            event,
+            "docket",
+            ticket,
+            JobKind::New,
+        )
+    }
+
+    #[test]
+    fn appends_never_rewrite_and_a_cut_short_last_line_is_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::new(dir.path());
+        assert!(history.read().unwrap().is_empty(), "no file is no history");
+        history
+            .append(&[line("docket-1", Event::Startable)])
+            .unwrap();
+        let before = fs::read(history.path()).unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(history.path())
+            .unwrap()
+            .write_all(br#"{"at":"2026-12-19T10:00:00Z","event":"wai"#)
+            .unwrap();
+        assert_eq!(
+            history.read().unwrap(),
+            [line("docket-1", Event::Startable)],
+            "the cut-short line is skipped, not fatal"
+        );
+        history.append(&[line("docket-1", Event::Waiting)]).unwrap();
+        let after = fs::read(history.path()).unwrap();
+        assert!(after.starts_with(&before), "earlier bytes are untouched");
+        assert_eq!(
+            history.read().unwrap(),
+            [
+                line("docket-1", Event::Startable),
+                line("docket-1", Event::Waiting)
+            ],
+            "the next append starts its own line"
+        );
+    }
+
+    #[test]
+    fn the_machine_lock_admits_one_reader_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::new(dir.path());
+        let held = history.lock(Duration::ZERO).unwrap();
+        let busy = history.lock(Duration::from_millis(20)).unwrap_err();
+        assert!(busy.to_string().contains("slot lock"), "{busy}");
+        drop(held);
+        history.lock(Duration::ZERO).unwrap();
+    }
+
+    const ORDER: [&str; 3] = ["docket", "skills", "dotfiles"];
+
+    fn settings(total: usize, parked: &[&str]) -> SlotSettings {
+        SlotSettings {
+            total,
+            projects: ORDER
+                .iter()
+                .map(|name| ProjectSlots {
+                    name: (*name).into(),
+                    parked: parked.contains(name),
+                    cap: None,
+                })
+                .collect(),
+            lending: Lending::On,
+        }
+    }
+
+    fn job(ticket: &str) -> Job {
+        Job {
+            ticket: ticket.into(),
+            project: ticket.split_once('-').unwrap().0.into(),
+            kind: JobKind::New,
+            priority: 2,
+            size: Size::Medium,
+            go_at: at("2026-12-19T09:00:00Z"),
+            unblocks: 0,
+        }
+    }
+
+    /// What a reader sees, as owned data.
+    #[derive(Default)]
+    struct World {
+        working: Vec<&'static str>,
+        startable: Vec<&'static str>,
+        staying: Vec<&'static str>,
+        done: Vec<&'static str>,
+    }
+
+    fn read_at(now: &str, history: &[WaitLine], slots: &SlotSettings, world: &World) -> Reading {
+        let working: BTreeSet<String> = world.working.iter().map(|id| (*id).into()).collect();
+        let running: Vec<Occupied> = world
+            .working
+            .iter()
+            .map(|id| Occupied {
+                ticket: (*id).into(),
+                project: id.split_once('-').unwrap().0.into(),
+            })
+            .collect();
+        let startable: Vec<Job> = world.startable.iter().map(|id| job(id)).collect();
+        let staying: Vec<Job> = world.staying.iter().map(|id| job(id)).collect();
+        let done: BTreeSet<String> = world.done.iter().map(|id| (*id).into()).collect();
+        read(
+            history,
+            &Seen {
+                now: at(now),
+                settings: slots,
+                working: &working,
+                running: &running,
+                startable: &startable,
+                staying: &staying,
+                done: &done,
+            },
+        )
+    }
+
+    fn events(lines: &[WaitLine]) -> Vec<(&str, Event)> {
+        lines
+            .iter()
+            .map(|line| (line.ticket.as_str(), line.event))
+            .collect()
+    }
+
+    /// Pack flow "A new start: Go to running to freed": every event of this
+    /// ticket's scope writes its line, each read appending only what changed.
+    #[test]
+    fn a_new_start_logs_startable_waiting_granted_started_and_freed() {
+        let slots = settings(4, &[]);
+        let mut history = Vec::new();
+        let go = World {
+            startable: vec!["docket-abc"],
+            ..World::default()
+        };
+        let first = read_at("2026-12-19T10:00:00Z", &history, &slots, &go);
+        assert_eq!(
+            events(&first.lines),
+            [
+                ("docket-abc", Event::Startable),
+                ("docket-abc", Event::Waiting),
+                ("docket-abc", Event::Granted),
+            ]
+        );
+        let granted = &first.lines[2];
+        assert_eq!(
+            (granted.slot, granted.place, granted.why, granted.go_at),
+            (
+                Some(Slot::Guaranteed),
+                Some(1),
+                Some(Why::Guarantee),
+                Some(at("2026-12-19T09:00:00Z"))
+            )
+        );
+        assert_eq!(first.lines[1].place, Some(1));
+        assert_eq!(first.granted.len(), 1);
+        assert_eq!(first.granted[0].expires, at("2026-12-19T10:10:00Z"));
+        history.extend(first.lines);
+
+        let again = read_at("2026-12-19T10:01:00Z", &history, &slots, &go);
+        assert!(again.lines.is_empty(), "{:?}", again.lines);
+        assert_eq!(again.granted[0].at, at("2026-12-19T10:00:00Z"));
+
+        // The launcher opens the terminal: idle at first, then working.
+        let starting = World {
+            staying: vec!["docket-abc"],
+            ..World::default()
+        };
+        let idle = read_at("2026-12-19T10:02:00Z", &history, &slots, &starting);
+        assert!(idle.lines.is_empty(), "a starting terminal keeps its grant");
+        let working = World {
+            working: vec!["docket-abc"],
+            ..World::default()
+        };
+        let started = read_at("2026-12-19T10:03:00Z", &history, &slots, &working);
+        assert_eq!(events(&started.lines), [("docket-abc", Event::Started)]);
+        assert!(!started.lines[0].ungranted);
+        assert_eq!(started.granted, Vec::new());
+        history.extend(started.lines);
+
+        let ended = read_at("2026-12-19T11:00:00Z", &history, &slots, &World::default());
+        assert_eq!(events(&ended.lines), [("docket-abc", Event::Freed)]);
+        history.extend(ended.lines);
+        let quiet = read_at("2026-12-19T11:01:00Z", &history, &slots, &World::default());
+        assert!(quiet.lines.is_empty(), "{:?}", quiet.lines);
+    }
+
+    #[test]
+    fn a_wait_or_grant_that_can_no_longer_wait_logs_left() {
+        let slots = settings(3, &[]);
+        let world = World {
+            startable: vec!["docket-1", "docket-2", "docket-3", "docket-4"],
+            ..World::default()
+        };
+        let history = read_at("2026-12-19T10:00:00Z", &[], &slots, &world).lines;
+        let granted: Vec<&str> = history
+            .iter()
+            .filter(|line| line.event == Event::Granted)
+            .map(|line| line.ticket.as_str())
+            .collect();
+        assert_eq!(granted, ["docket-1", "docket-2", "docket-3"]);
+        let held = World {
+            startable: vec!["docket-1", "docket-3"],
+            ..World::default()
+        };
+        let next = read_at("2026-12-19T10:01:00Z", &history, &slots, &held);
+        assert_eq!(
+            events(&next.lines),
+            [("docket-2", Event::Left), ("docket-4", Event::Left),],
+            "a grant and a wait both leave; the freed slot has no one to take it"
+        );
+    }
+
+    #[test]
+    fn a_start_with_no_grant_counts_and_is_logged_ungranted() {
+        let slots = settings(1, &[]);
+        let world = World {
+            working: vec!["skills-9"],
+            startable: vec!["docket-1"],
+            ..World::default()
+        };
+        let reading = read_at("2026-12-19T10:00:00Z", &[], &slots, &world);
+        assert_eq!(
+            events(&reading.lines),
+            [
+                ("docket-1", Event::Startable),
+                ("docket-1", Event::Waiting),
+                ("skills-9", Event::Started),
+            ],
+            "the one slot is running, so nothing is granted"
+        );
+        assert!(reading.lines[2].ungranted);
+        assert_eq!(reading.waiting[0].place, 1);
+    }
+
+    /// Parking ends waits and releases grants; running builds still count.
+    #[test]
+    fn parking_releases_a_grant_and_its_running_builds_still_count() {
+        let open = settings(4, &[]);
+        let world = World {
+            working: vec!["docket-run"],
+            startable: vec!["docket-1", "docket-2", "skills-1", "skills-2"],
+            ..World::default()
+        };
+        let mut history = read_at("2026-12-19T10:00:00Z", &[], &open, &world).lines;
+        let granted: Vec<&str> = history
+            .iter()
+            .filter(|line| line.event == Event::Granted)
+            .map(|line| line.ticket.as_str())
+            .collect();
+        assert_eq!(granted, ["skills-1", "docket-1", "docket-2"]);
+        // Parked: docket's tickets are no longer startable (the reader drops them).
+        let parked = settings(4, &["docket"]);
+        let after = World {
+            working: vec!["docket-run"],
+            startable: vec!["skills-1", "skills-2"],
+            ..World::default()
+        };
+        let reading = read_at("2026-12-19T10:05:00Z", &history, &parked, &after);
+        assert_eq!(
+            events(&reading.lines),
+            [
+                ("docket-1", Event::Left),
+                ("docket-2", Event::Left),
+                ("skills-2", Event::Granted),
+            ],
+            "docket-run still holds a slot: 4 total, 1 running, skills-1 granted, one free"
+        );
+        history.extend(reading.lines);
+        assert_eq!(
+            reading
+                .granted
+                .iter()
+                .map(|grant| grant.ticket.as_str())
+                .collect::<Vec<_>>(),
+            ["skills-1", "skills-2"]
+        );
+    }
+
+    #[test]
+    fn waiting_jobs_report_their_place_and_who_is_ahead() {
+        let slots = settings(1, &[]);
+        let world = World {
+            working: vec!["dotfiles-run"],
+            startable: vec!["docket-1", "skills-1", "docket-2"],
+            ..World::default()
+        };
+        let reading = read_at("2026-12-19T10:00:00Z", &[], &slots, &world);
+        let line: Vec<(&str, usize, Vec<&str>)> = reading
+            .waiting
+            .iter()
+            .map(|queued| {
+                (
+                    queued.ticket.as_str(),
+                    queued.place,
+                    queued
+                        .ahead
+                        .iter()
+                        .map(|ahead| ahead.ticket.as_str())
+                        .collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            line,
+            [
+                ("docket-1", 1, vec![]),
+                ("skills-1", 2, vec!["docket-1"]),
+                ("docket-2", 3, vec!["docket-1", "skills-1"]),
+            ],
+            "the guarantee pass serves each idle project before the tiers"
+        );
+    }
+
+    #[test]
+    fn a_done_or_terminal_less_stopped_build_waits_again_as_a_new_job() {
+        let slots = settings(2, &[]);
+        let history = vec![
+            line("docket-1", Event::Granted),
+            line("docket-1", Event::Started),
+            line("docket-1", Event::Freed),
+        ];
+        let stopped = World {
+            startable: vec!["docket-1"],
+            ..World::default()
+        };
+        assert_eq!(
+            events(&read_at("2026-12-19T11:00:00Z", &history, &slots, &stopped).lines),
+            [
+                ("docket-1", Event::Startable),
+                ("docket-1", Event::Waiting),
+                ("docket-1", Event::Granted),
+            ],
+            "interim until nwi.13: with no build terminal left it rejoins as a new start"
+        );
+        let running = &history[..2];
+        assert_eq!(
+            events(&read_at("2026-12-19T11:00:00Z", running, &slots, &stopped).lines),
+            [
+                ("docket-1", Event::Freed),
+                ("docket-1", Event::Startable),
+                ("docket-1", Event::Waiting),
+                ("docket-1", Event::Granted),
+            ],
+            "a build whose terminal is gone is freed and rejoins in one read"
+        );
+        let idle_terminal = World {
+            staying: vec!["docket-1"],
+            ..World::default()
+        };
+        assert!(
+            read_at("2026-12-19T11:00:00Z", &history, &slots, &idle_terminal)
+                .lines
+                .is_empty(),
+            "a stopped build with an idle terminal waits for its coordinator's ask"
+        );
+        let closed_then_reopened = World {
+            startable: vec!["docket-1"],
+            done: vec!["docket-1"],
+            ..World::default()
+        };
+        assert_eq!(
+            events(
+                &read_at(
+                    "2026-12-19T11:00:00Z",
+                    &history,
+                    &slots,
+                    &closed_then_reopened
+                )
+                .lines
+            ),
+            [
+                ("docket-1", Event::Startable),
+                ("docket-1", Event::Waiting),
+                ("docket-1", Event::Granted),
+            ]
+        );
+    }
+
+    /// Two readers at once with one free slot record exactly one grant: each
+    /// holds the machine lock across read, rank and append.
+    #[test]
+    fn two_readers_with_one_free_slot_record_one_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = Arc::new(Barrier::new(2));
+        let readers: Vec<_> = (0..2)
+            .map(|_| {
+                let history = History::new(dir.path());
+                let start = Arc::clone(&start);
+                thread::spawn(move || {
+                    start.wait();
+                    let _held = history.lock(Duration::from_secs(10)).unwrap();
+                    let lines = history.read().unwrap();
+                    thread::sleep(Duration::from_millis(50));
+                    let world = World {
+                        working: vec!["skills-run", "dotfiles-run"],
+                        startable: vec!["docket-1", "docket-2"],
+                        ..World::default()
+                    };
+                    let reading =
+                        read_at("2026-12-19T10:00:00Z", &lines, &settings(3, &[]), &world);
+                    history.append(&reading.lines).unwrap();
+                })
+            })
+            .collect();
+        for reader in readers {
+            reader.join().unwrap();
+        }
+        let grants = History::new(dir.path())
+            .read()
+            .unwrap()
+            .into_iter()
+            .filter(|line| line.event == Event::Granted)
+            .count();
+        assert_eq!(grants, 1);
+    }
+}
