@@ -18,7 +18,7 @@ struct Ordered {
     order: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 struct Shown {
     total: Option<u32>,
     guaranteed: usize,

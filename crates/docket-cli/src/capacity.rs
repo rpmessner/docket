@@ -15,19 +15,14 @@ use std::{
 };
 
 /// The total, guaranteed and shared builds. Only for a set total.
-fn total_line(slots: &SlotSettings) -> String {
-    let total = slots.total.unwrap_or_default();
-    let guaranteed = slots.guaranteed();
+fn total_line(total: u32, guaranteed: usize, shared: u32) -> String {
     let crowded = usize::try_from(total).unwrap_or(usize::MAX) < guaranteed;
     let note = if crowded {
         format!(" Unparked projects ({guaranteed}) share {total} slots.")
     } else {
         String::new()
     };
-    format!(
-        "Builds: {total} in total · {guaranteed} guaranteed · {} shared.{note}",
-        slots.shared().unwrap_or_default()
-    )
+    format!("Builds: {total} in total · {guaranteed} guaranteed · {shared} shared.{note}")
 }
 
 #[derive(Serialize)]
@@ -116,54 +111,64 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             excluded,
         })
     } else {
-        let mut out = io::stdout().lock();
-        let count =
-            |value: Option<usize>| value.map_or_else(|| "unknown".into(), |n| n.to_string());
-        let limit = |value: Option<u32>| {
-            value.map_or_else(|| "no limit configured".into(), |n| n.to_string())
-        };
-        if let Some(total) = slots.total {
-            writeln!(out, "{}", total_line(&slots))?;
-            writeln!(
-                out,
-                "In use: {} of {total}. Repo: {} / {}.",
-                count(capacity.running),
-                count(capacity.repo_running),
-                limit(capacity.repo_limit)
-            )?;
-        } else {
-            writeln!(
-                out,
-                "Builds: {} / {}. Repo: {} / {}.",
-                count(capacity.running),
-                limit(capacity.limit),
-                count(capacity.repo_running),
-                limit(capacity.repo_limit)
-            )?;
-            writeln!(out, "Waiting for the owner to set the global build limit.")?;
-        }
-        if let Some(ids) = capacity.ids {
-            writeln!(out, "Running: {}", ids.join(", "))?;
-            writeln!(
-                out,
-                "Remaining: {}",
-                capacity
-                    .remaining
-                    .map_or_else(|| "global limit unset".into(), |n| n.to_string())
-            )?;
-        } else {
-            writeln!(
-                out,
-                "Herdr unavailable. Remaining slots unknown; wait before dispatch."
-            )?;
-        }
-        if parked {
-            writeln!(out, "Project parked. Do not start new builds.")
-        } else {
-            writeln!(out, "Next: {}", next.join(", "))
-        }
+        text(&capacity, &slots, parked, &next)
     }
     .map_err(CliError::Stdout)
+}
+
+fn text(capacity: &Capacity, slots: &SlotSettings, parked: bool, next: &[&str]) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    let count = |value: Option<usize>| value.map_or_else(|| "unknown".into(), |n| n.to_string());
+    let limit =
+        |value: Option<u32>| value.map_or_else(|| "no limit configured".into(), |n| n.to_string());
+    if let Some(total) = slots.total {
+        writeln!(
+            out,
+            "{}",
+            total_line(
+                total,
+                slots.guaranteed(),
+                slots.shared().unwrap_or_default()
+            )
+        )?;
+        writeln!(
+            out,
+            "In use: {} of {total}. Repo: {} / {}.",
+            count(capacity.running),
+            count(capacity.repo_running),
+            limit(capacity.repo_limit)
+        )?;
+    } else {
+        writeln!(
+            out,
+            "Builds: {} / {}. Repo: {} / {}.",
+            count(capacity.running),
+            limit(capacity.limit),
+            count(capacity.repo_running),
+            limit(capacity.repo_limit)
+        )?;
+        writeln!(out, "Waiting for the owner to set the global build limit.")?;
+    }
+    if let Some(ids) = capacity.ids.as_ref() {
+        writeln!(out, "Running: {}", ids.join(", "))?;
+        writeln!(
+            out,
+            "Remaining: {}",
+            capacity
+                .remaining
+                .map_or_else(|| "global limit unset".into(), |n| n.to_string())
+        )?;
+    } else {
+        writeln!(
+            out,
+            "Herdr unavailable. Remaining slots unknown; wait before dispatch."
+        )?;
+    }
+    if parked {
+        writeln!(out, "Project parked. Do not start new builds.")
+    } else {
+        writeln!(out, "Next: {}", next.join(", "))
+    }
 }
 
 pub(super) fn set(args: &Args<'_>) -> Result<(), CliError> {
@@ -268,26 +273,11 @@ pub(super) fn order(args: &Args<'_>) -> Result<(), CliError> {
 #[cfg(test)]
 mod tests {
     use super::total_line;
-    use docket_core::capacity::{Limits, SlotSettings};
-    use docket_core::coordinator::Config;
-    use std::{collections::BTreeMap, path::PathBuf};
-
-    fn slots(total: u32, unparked: usize) -> SlotSettings {
-        let limits: Limits =
-            serde_json::from_value(serde_json::json!({ "global": total })).unwrap();
-        let config = Config {
-            repos: (0..unparked)
-                .map(|n| PathBuf::from(format!("/nope/{n}")))
-                .collect(),
-            ..Config::default()
-        };
-        SlotSettings::new(&limits, &config, BTreeMap::new())
-    }
 
     #[test]
     fn total_guaranteed_and_shared_read_as_one_line() {
         assert_eq!(
-            total_line(&slots(8, 3)),
+            total_line(8, 3, 5),
             "Builds: 8 in total · 3 guaranteed · 5 shared."
         );
     }
@@ -295,7 +285,7 @@ mod tests {
     #[test]
     fn more_unparked_than_total_say_the_projects_share_the_total() {
         assert_eq!(
-            total_line(&slots(3, 4)),
+            total_line(3, 4, 0),
             "Builds: 3 in total · 4 guaranteed · 0 shared. Unparked projects (4) share 3 slots."
         );
     }
