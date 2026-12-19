@@ -75,6 +75,23 @@ macro_rules! fields {
 ] };
 }
 const FIELDS: &[Flag] = fields!();
+const REPORT: &[Flag] = &[
+    (
+        "--note",
+        "PATH",
+        "Required. Repeat for each note, relative to the main checkout.",
+    ),
+    (
+        "--title",
+        "TEXT",
+        "What the results are about. Default: the ticket title.",
+    ),
+    (
+        "--ask",
+        "TEXT",
+        "A line for the owner. Default: Results from <id>.",
+    ),
+];
 const ASK: &[Flag] = &[
     ("--ticket", "ID", "Required. Ticket this decision concerns."),
     (
@@ -190,12 +207,12 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Read,
         "pull show",
-        "Check the live pull and show watched approval history.",
+        "Check whether the live pull request may merge.",
         "<url>",
-        "Only an owner receipt for the exact open URL and current head counts.\nQuestions and legacy watch receipts are history only.",
+        "Questions and legacy watch receipts are history only.\nReasons that allow a merge: owner_approved, approval_carried, records_only.\nRefusals: blocked, missing, stale, closed, unconfigured, unavailable, malformed, unsupported_version, wrong_pull, wrong_target, unrecorded, work_branch_unresolved, checks_missing, checks_pending, checks_failed, base_behind, not_owner, not_window, ambiguous.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
-        "version, pull, head, approved, approved_at (RFC 3339 UTC or null) and reason. Require version 1, exact URL and head, approved true and reason owner_approved."
+        "version (1), pull, head, approved, approved_at (RFC 3339 UTC or null), and reason. approval_carried adds approved_head (the earlier approved commit); blocked adds blockers (open ticket IDs) and sets approved to false."
     ),
     command!(
         Read,
@@ -268,10 +285,20 @@ pub(crate) static COMMANDS: &[Command] = &[
         "capacity",
         "Check build slots before dispatching go work.",
         "",
-        "Counts each primary ticket once. Without a global build limit or a live Herdr count, no tickets can start. The owner sets the limit in Builds.",
+        "Counts each primary ticket once. The global limit is the machine's total builds: each unparked project has one guaranteed slot inside it. Without a total or a live Herdr count, no tickets can start. The owner sets the total in Builds or with capacity set.",
         &[],
         ["capacity", "capacity --json"],
-        "Global and repo limits, running counts, IDs, remaining slots and next go IDs."
+        "Total, guaranteed and shared builds (shared = total minus unparked projects, never below zero), global and repo limits, running counts (with --self builds), IDs, remaining slots, free slots (total minus running and live grants), next go IDs, grants, waits and ungranted runs."
+    ),
+    command!(
+        Read,
+        "capacity report",
+        "Report slot waits and idle time from the wait history.",
+        "",
+        "Read only the machine's wait history, so it works after close and outside a repository. Measures: slot wait is from waiting for a slot to its grant; Go to start is from the ticket's Go time to its start; idle minutes are minutes with a free slot while some job was waiting, using the total on the latest granted line. Minutes before any granted line records a total are unmeasured, not idle. Median is the middle value (mean of the two middle values when even); p90 is nearest rank. Groups by project and job kind; idle is machine-wide.",
+        &[],
+        ["capacity report", "capacity report --json"],
+        "Per project and job kind: wait count, median and p90; Go to start count, median and p90, in seconds in JSON. Machine-wide idle and unmeasured seconds."
     ),
     command!(
         Read,
@@ -517,7 +544,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[(
             "--actor",
             "NAME",
-            "Author. Defaults to FOREMAN_ACTOR, then user."
+            "Author. Defaults to DOCKET_ACTOR, then FOREMAN_ACTOR, then user."
         )],
         [
             "note app-1 'Tests pass'",
@@ -571,6 +598,88 @@ pub(crate) static COMMANDS: &[Command] = &[
         )],
         ["unpark --owner", "unpark --owner --json"],
         "True if parked."
+    ),
+    command!(
+        Write,
+        "capacity set",
+        "Set or clear the machine's total builds (owner only).",
+        "<number> | --clear [--repo] --owner",
+        "Same as build-limit: the global value is the total, and each unparked project's guaranteed slot is counted inside it. Agents must never change limits.",
+        &[
+            (
+                "--repo",
+                "",
+                "Apply to the current repo instead of the total."
+            ),
+            ("--clear", "", "Remove this limit."),
+            ("--owner", "", "Required. Only the owner may change limits.")
+        ],
+        ["capacity set 8 --owner", "capacity set --clear --owner"],
+        "The updated total, or the repo limit with its prefix."
+    ),
+    command!(
+        Write,
+        "capacity order",
+        "Set the project order that ranks waiting work (owner only).",
+        "<project-root>... | --clear --owner",
+        "Lists projects from the owner's docket config, top first. Projects not listed rank last in config order. Repeating a project or naming one that is not configured is refused. Agents must never change the order.",
+        &[
+            (
+                "--clear",
+                "",
+                "Remove the order; every project ranks in config order."
+            ),
+            (
+                "--owner",
+                "",
+                "Required. Only the owner may change the order."
+            )
+        ],
+        [
+            "capacity order ~/dev/utils/docket ~/dev/utils/skills --owner",
+            "capacity order --clear --owner"
+        ],
+        "The saved order, top first."
+    ),
+    command!(
+        Write,
+        "slot",
+        "Ask for, take or give back a build slot.",
+        "<command>",
+        GROUP,
+        &[],
+        ["slot ask app-1 fix_round", "slot self app-1"],
+        GROUP_OUT
+    ),
+    command!(
+        Write,
+        "slot ask",
+        "Queue a finishing job on a ticket whose build exists.",
+        "<id> fix_round|resume|step_up|after_pick",
+        "A fix round, resume, model step-up or the build after a design pick waits in the finishing tier, ahead of new starts. Refused unless a build exists: a logged start, an open build terminal or a build report. New starts and design rounds join by themselves. Start the job only when docket capacity lists its grant.",
+        &[],
+        ["slot ask app-1 fix_round", "slot ask app-1 resume --json"],
+        "The job, with its grant and expiry or its place in line."
+    ),
+    command!(
+        Write,
+        "slot self",
+        "Start a --self build on its ticket's live grant.",
+        "<id>",
+        "The coordinator's own build holds the slot as running until slot release, review or close. Refused without a live grant for the ticket.",
+        &[],
+        ["slot self app-1", "slot self app-1 --json"],
+        "The running job."
+    ),
+    command!(
+        Write,
+        "slot release",
+        "Give back a --self build's slot.",
+        "<id>",
+        "Frees the slot for the next waiting job. A later round on the ticket is a finishing job: ask for it.",
+        &[],
+        ["slot release app-1", "slot release app-1 --json"],
+        "The freed job."
     ),
     command!(
         Write,
@@ -718,6 +827,25 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[("--clear", "", "Remove the stage instead of setting a name.")],
         ["stage app-1 'In review'", "stage app-1 --clear"],
         TICKET
+    ),
+    command!(
+        Write,
+        "score",
+        "Show or override a ticket's Jev score.",
+        "<id> [--size small|medium|large] [--model haiku|sonnet|opus] --reason <text> | --clear",
+        "Without options, shows the stored score, any override, and the size and model ranking uses.\nJev scores an opted-in project's approved ticket at Go and after a text edit before it starts. A score below 0.55, or none, ranks as medium on the default builder.\nAn override needs a reason and a size or model, wins over the score and survives rescoring. Run it in a Herdr session.",
+        &[
+            ("--size", "SIZE", "small, medium or large."),
+            ("--model", "MODEL", "haiku, sonnet or opus."),
+            ("--reason", "TEXT", "Why the override is right."),
+            ("--clear", "", "Remove the override and keep the score.")
+        ],
+        [
+            "score app-1",
+            "score app-1 --size large --reason 'Touches every crate'",
+            "score app-1 --clear"
+        ],
+        "The ticket's size, model, score and override."
     ),
     command!(
         Write,
@@ -1010,6 +1138,32 @@ pub(crate) static COMMANDS: &[Command] = &[
         [
             "question new --ticket app-1 --kind choice --title 'Format' \\\n    --ask 'Which format?' --option CSV --option JSON --recommend CSV --evidence app-1",
             "question new --ticket app-1 --kind confirm --title 'Ship?' \\\n    --ask 'Release v2?' --recommend yes --evidence app-1"
+        ],
+        QUESTION
+    ),
+    command!(
+        Questions,
+        "review",
+        "Send research results to the owner for review.",
+        "<command>",
+        GROUP,
+        &[],
+        [
+            "review report app-7 --note notes/research/live-delays.md",
+            "review report app-7 --note notes/research/live-delays.md --json"
+        ],
+        GROUP_OUT
+    ),
+    command!(
+        Questions,
+        "review report",
+        "Send a research ticket's notes to the owner for review.",
+        "<id> --note PATH [--note PATH ...] [--title TEXT] [--ask TEXT]",
+        "For tickets labelled wayfinder:research. Run it when the research build reports,\ninstead of closing the ticket. The owner reads the notes in the window's Results tab\nand accepts or sends them back with comments. Until the owner accepts, docket refuses\nfollow-up work drawn from the ticket: tickets with --discovered-from, questions about\nit, and briefs or builds for its children. Accept closes the ticket.",
+        REPORT,
+        [
+            "review report app-7 --note notes/research/live-delays.md",
+            "review report app-7 --note notes/research/a.md --note notes/research/b.md \\\n    --title 'How other apps show live delays'"
         ],
         QUESTION
     ),

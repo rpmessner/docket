@@ -109,7 +109,8 @@ pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
     if asking {
         return Err(help::error(current, &"unexpected help argument"));
     }
-    if cmd.path != "ui" && help::children(cmd.path).next().is_some() {
+    // `ui` and `capacity` run bare; their subcommands are optional.
+    if !matches!(cmd.path, "ui" | "capacity") && help::children(cmd.path).next().is_some() {
         return Err(help::error(current, &"missing subcommand"));
     }
     if prefix.first().is_some_and(|word| filter(word)) && !matches!(cmd.path, "ls" | "ready") {
@@ -267,7 +268,9 @@ impl Args<'_> {
                 self.words.is_empty() && !self.options.contains_key("--clear")
             }
             "pull verify-design" | "pull show" | "pull unpair" | "ui shot" | "show" | "update"
-            | "reopen" | "go" | "close" => self.words.len() == 1,
+            | "reopen" | "go" | "close" | "score" | "slot self" | "slot release" => {
+                self.words.len() == 1
+            }
             "stage" => {
                 matches!(self.words.as_slice(), [_] if self.options.contains_key("--clear"))
                     || matches!(self.words.as_slice(), [_,_] if self.options.is_empty())
@@ -276,7 +279,7 @@ impl Args<'_> {
                 self.words.len() == 1
                     || (self.words.is_empty() && self.options.contains_key("--title"))
             }
-            "note" | "dep add" | "dep rm" => self.words.len() == 2,
+            "note" | "dep add" | "dep rm" | "slot ask" => self.words.len() == 2,
             _ => true,
         };
         if !valid {

@@ -270,6 +270,7 @@ fn watched_checkouts(s: &Session) {
                 .expect("remote")
                 .success()
         );
+        super::kit::cache_origin(&root);
     }
 }
 
@@ -1105,8 +1106,9 @@ fn check_timeline_tabs(s: &mut Session) {
             s.list_key("tab");
             s.draw();
             s.bounds(&format!("Tooltip {label}"));
+            // Focus reveals the actions in reserved space: the title does not move.
             let shown = s.bounds(&format!("{id} title"));
-            assert!(shown.size.width < title.size.width);
+            assert_eq!(shown, title);
             for action in ["Still wanted", "Move to Backlog", "Close as stale"] {
                 assert!(s.bounds(&format!("{id} {action}")).left() > shown.right());
             }

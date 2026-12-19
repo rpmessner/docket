@@ -121,6 +121,15 @@ pub enum Accounted {
     },
     WaitingForSlot {
         why: crate::capacity::SlotWait,
+        /// Its place in the machine's line, when the wait history logged one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        place: Option<usize>,
+    },
+    /// Wayfinder work for the owner's map session. `map` is the nearest ancestor
+    /// labelled `wayfinder:map`, when there is one.
+    Map {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        map: Option<String>,
     },
     WaitingForUndo,
     BlockedBy {
@@ -204,6 +213,7 @@ impl Accounted {
             | Self::Held { .. }
             | Self::InReview { .. }
             | Self::WaitingForSlot { .. }
+            | Self::Map { .. }
             | Self::WaitingForUndo
             | Self::BlockedBy { .. } => return None,
         };
@@ -290,7 +300,18 @@ pub fn board_account_at(
     evidence: &Evidence<'_>,
     now: jiff::Timestamp,
 ) -> (BTreeMap<String, Accounted>, Vec<StaleHold>) {
-    let states = account_at(repo, evidence, now);
+    board_account_slotted(repo, evidence, now, &Slotted::new())
+}
+
+/// [`board_account_at`] with where jobs stand in the wait history.
+#[must_use]
+pub fn board_account_slotted(
+    repo: &Repository,
+    evidence: &Evidence<'_>,
+    now: jiff::Timestamp,
+    slots: &Slotted,
+) -> (BTreeMap<String, Accounted>, Vec<StaleHold>) {
+    let states = account_slotted(repo, evidence, now, slots);
     let mut stale = Vec::new();
     let Some(holds) = evidence.holds else {
         return (states, stale);
@@ -453,6 +474,7 @@ fn waiting(
             Some(Held { reason, .. }) => format!("held: {reason}"),
             Some(InReview { pull }) => format!("pull request #{pull}"),
             Some(Accounted::WaitingForSlot { .. }) => "waiting for a slot".into(),
+            Some(Accounted::Map { .. }) => "waiting for map work".into(),
             Some(Accounted::WaitingForUndo) => "waiting for Undo".into(),
             Some(BlockedBy { ticket, .. }) => format!("blocked by {ticket}"),
             None => match repo
@@ -505,6 +527,26 @@ fn waiting(
     })
 }
 
+/// The nearest map at or above the ticket: the ticket itself when it is labelled `wayfinder:map`.
+fn map_epic(repo: &Repository, ticket: &Ticket) -> Option<String> {
+    if ticket.labels.iter().any(|label| label == "wayfinder:map") {
+        return Some(ticket.id.clone());
+    }
+    let mut seen = BTreeSet::new();
+    let mut parent = ticket.parent.as_deref();
+    while let Some(id) = parent {
+        if !seen.insert(id) {
+            return None;
+        }
+        let ancestor = repo.get(id)?;
+        if ancestor.labels.iter().any(|label| label == "wayfinder:map") {
+            return Some(ancestor.id.clone());
+        }
+        parent = ancestor.parent.as_deref();
+    }
+    None
+}
+
 /// Resolve each blocker once, before its dependants. Direct evidence wins over
 /// dependencies. Report a stalled Go blocker once, not again for every dependant.
 #[must_use]
@@ -518,6 +560,51 @@ pub fn account_at(
     repo: &Repository,
     evidence: &Evidence<'_>,
     now: jiff::Timestamp,
+) -> BTreeMap<String, Accounted> {
+    account_slotted(repo, evidence, now, &Slotted::new())
+}
+
+/// Where jobs stand in the machine's wait history, by ticket.
+pub type Slotted = BTreeMap<String, crate::slots::reading::Standing>;
+
+/// A job waiting in the wait history waits for a slot, prepared or not,
+/// unless a build works, the owner is asked or a hold speaks for it. A
+/// stopped terminal or an open pull waits for its asked finishing job.
+/// It keeps the per-repo pass's reason, `known`, when it has one.
+fn in_line(
+    slots: &Slotted,
+    ticket: &Ticket,
+    direct: Option<&Accounted>,
+    known: Option<crate::capacity::SlotWait>,
+) -> Option<Accounted> {
+    use crate::slots::reading::Standing;
+    let Some(Standing::Waiting { job, place }) = slots.get(&ticket.id) else {
+        return None;
+    };
+    let waits = match direct {
+        None
+        | Some(
+            Accounted::TurnEnded { .. }
+            | Accounted::BuildBlocked { .. }
+            | Accounted::BuildError { .. }
+            | Accounted::UsageLimit { .. },
+        ) => true,
+        Some(Accounted::InReview { .. }) => job.finishing(),
+        Some(_) => false,
+    };
+    (waits && !crate::pickup::map_work(ticket)).then_some(Accounted::WaitingForSlot {
+        why: known.unwrap_or(crate::capacity::SlotWait::InLine),
+        place: *place,
+    })
+}
+
+/// [`account_at`] with where jobs stand in the wait history.
+#[must_use]
+pub fn account_slotted(
+    repo: &Repository,
+    evidence: &Evidence<'_>,
+    now: jiff::Timestamp,
+    slots: &Slotted,
 ) -> BTreeMap<String, Accounted> {
     // The Undo interval accounts for otherwise idle work before slot ranking.
     let direct = |ticket: &Ticket| {
@@ -537,6 +624,24 @@ pub fn account_at(
                 )
         })
     });
+    // Evidence that settles a ticket before its blockers are read: direct, then slot, then map.
+    let early = |ticket: &Ticket| {
+        let found = direct(ticket);
+        let known = waits.as_ref().and_then(|w| w.get(&ticket.id).copied());
+        in_line(slots, ticket, found.as_ref(), known)
+            .or(found)
+            .or_else(|| {
+                waits
+                    .as_ref()?
+                    .get(&ticket.id)
+                    .map(|&why| Accounted::WaitingForSlot { why, place: None })
+            })
+            .or_else(|| {
+                crate::pickup::map_work(ticket).then(|| Accounted::Map {
+                    map: map_epic(repo, ticket),
+                })
+            })
+    };
     let mut known = BTreeMap::new();
     let mut visiting = BTreeSet::new();
     let mut stack: Vec<_> = repo.approved_work().map(|t| (t, false)).collect();
@@ -553,10 +658,8 @@ pub fn account_at(
                 id.clone(),
                 waiting(repo, ticket, &known, evidence.terminals.is_none()),
             );
-        } else if let Some(value) = direct(ticket) {
+        } else if let Some(value) = early(ticket) {
             known.insert(id.clone(), value);
-        } else if let Some(&why) = waits.as_ref().and_then(|map| map.get(id)) {
-            known.insert(id.clone(), Accounted::WaitingForSlot { why });
         } else if visiting.insert(id) {
             stack.push((ticket, true));
             stack.extend(

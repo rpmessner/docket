@@ -50,6 +50,7 @@ impl Shell {
             document: self.document.clone(),
             drawer: std::mem::take(&mut self.drawer),
             inbox: self.inbox.snapshot(),
+            results: self.results.snapshot(),
             steps: self.steps.snapshot(),
             viewer: self.viewer.clone(),
             screenshot_mode: self.screenshot_mode,
@@ -70,6 +71,7 @@ impl Shell {
             checkins: self.checkins.snapshot(),
             scroll: self.scroll.copy(),
             update: self.update.snapshot(),
+            revision: self.revision.clone(),
             ..Self::empty(None)
         };
         docket_platform::capture_with_renderer(

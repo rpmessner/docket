@@ -4,6 +4,7 @@ pub mod delivery;
 pub(crate) mod design;
 pub use design::{DesignOptions, DesignVerdict, design_wait};
 mod record;
+pub mod review;
 pub(crate) use record::local_evidence;
 mod store;
 pub use record::{Asker, Draft, Entry, Header, Question, pull_identity};
@@ -46,6 +47,8 @@ pub enum Kind {
     Design,
     Multi,
     Text,
+    /// Owner review of a research ticket's results (docket-u0h).
+    Review,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -59,6 +62,8 @@ pub enum Action {
     AddEvidence(Vec<String>),
     Reopen,
     Withdraw,
+    /// The owner's finished review of research results.
+    Review(review::Verdict),
 }
 
 impl State {

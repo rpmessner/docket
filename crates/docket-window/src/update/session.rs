@@ -71,7 +71,9 @@ fn nav_event(screen: &str) -> Option<NavEvent> {
     match screen {
         "Dashboard" | "Reading" | "Document" => Some(NavEvent::Home),
         "Graph" | "GraphReading" | "GraphDocument" => Some(NavEvent::ShowGraph),
-        "Questions" | "Evidence" | "Inbox" | "Answered" => Some(NavEvent::ShowQuestions),
+        "Questions" | "Evidence" | "Inbox" | "Answered" | "Results" => {
+            Some(NavEvent::ShowQuestions)
+        }
         "Steps" => Some(NavEvent::ShowSteps),
         "Timeline" | "TimelineReading" | "TimelineDocument" => Some(NavEvent::ShowTimeline),
         "Backlog" | "BacklogReading" | "BacklogDocument" => Some(NavEvent::ShowBacklog),

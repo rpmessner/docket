@@ -1,5 +1,7 @@
 //! Host services shared by the command line and the optional desktop window.
 #[cfg(feature = "client")]
+mod bounded;
+#[cfg(feature = "client")]
 pub mod checkout;
 #[cfg(feature = "window")]
 mod chrome;
@@ -7,6 +9,10 @@ mod chrome;
 pub mod gate_locks;
 #[cfg(feature = "client")]
 pub mod herdr;
+#[cfg(feature = "client")]
+pub mod https;
+#[cfg(feature = "client")]
+pub mod op;
 #[cfg(feature = "window")]
 pub use chrome::*;
 #[cfg(feature = "client")]
@@ -24,6 +30,8 @@ pub mod launcher;
 mod protected_reads;
 #[cfg(all(feature = "window", test, target_os = "linux"))]
 pub mod protected_reads;
+#[cfg(feature = "window")]
+pub mod window_relaunch;
 #[cfg(any(
     all(feature = "client", not(feature = "window"), unix),
     all(feature = "window", target_os = "macos")
@@ -106,8 +114,20 @@ pub fn expand_home(path: PathBuf) -> PathBuf {
     path
 }
 
+/// Docket's project registry: `DOCKET_CONFIG_DIR`, else the folder holding the window config.
 #[must_use]
 pub fn registry_dir() -> Option<PathBuf> {
+    env::var_os("DOCKET_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| match window_config() {
+            Ok(mut dir) => dir.pop().then_some(dir),
+            Err(_) => None,
+        })
+}
+
+/// Foreman's registry, read only while machines move to [`registry_dir`] (removed by docket-m5x).
+#[must_use]
+pub fn legacy_registry_dir() -> Option<PathBuf> {
     env::var_os("FOREMAN_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| env::home_dir().map(|home| home.join(".config/foreman")))

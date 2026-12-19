@@ -75,3 +75,20 @@ fn offscreen_fixture() {
         "dark offscreen fixture missing well {r:02x}{g:02x}{b:02x}"
     );
 }
+
+/// `docket ui shot` renders a copy of the shell; the revision mark must be in it.
+#[test]
+fn shot_carries_the_revision_mark() {
+    let render = |relation| {
+        let mut shell = Shell::empty(None);
+        shell.size = size(px(1194.), px(672.));
+        shell.model = Some(crate::Model::default());
+        shell.revision.relation = relation;
+        shell.shot().expect("offscreen shot")
+    };
+    assert_ne!(
+        render(None),
+        render(Some(docket_wire::Relation::CliNewer)),
+        "the revision mark is missing from the shot"
+    );
+}

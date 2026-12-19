@@ -120,6 +120,22 @@ read, or whose view disagrees with its command line.
     the cached default branch's `docket.toml` sets no `work_branch`; when both are set they must
     match. A disagreement, an unreadable registration or a registered branch missing from cached
     `origin` is refused, never resolved to the default branch. Linked projects ignore it.
+    (docket-nu9) Wherever the resolved work branch is not the default branch, approval and the
+    merge guard admit only recorded pull requests into it, as for linked projects; checks and
+    base freshness stay linked-only. An unresolved work branch refuses approval
+    (`work_branch_unresolved`).
+    (docket-0my) `records_merge = true` in that same cached `origin/<default>:docket.toml`
+    (default false, never the working tree; ignored by linked projects and where the
+    work branch is the default branch) lets a pull request without an owner approval
+    for its head (`missing`, `stale` or `unrecorded`) merge into the resolved work
+    branch when its complete GitHub file list at the live head (paged, count equal to
+    `changedFiles`, at most 3000; both sides of a rename) is non-empty and entirely
+    under `tickets/` or `builds/` (owner decision docket-q-1accdba2dd1b728a), and its
+    required checks pass: all checks except `advisory_checks`
+    from the same blob (decision 38). `pull show` answers `records_only` with
+    `approved: true` and `approved_at: null`. An unreadable list is `unavailable`;
+    failing, pending or missing required checks give `checks_*`; anything else keeps
+    the owner verdict.
 
 ### Local setup (docket-ftn)
 
@@ -848,7 +864,7 @@ Screen states and their words:
     | Live build reporting `blocked` | `build_blocked`: terminal | `build_blocked` |
     | Live build reporting `done` or `idle` | `turn_ended`: terminal | `turn_ended` |
     | Otherwise unclaimed ready approval outside `capacity.next` with known liveness | `waiting_for_slot`: why (`limit_unset` or `limit_reached`) | `waiting_for_slot` with the same `why` in JSON |
-    | Otherwise unclaimed ready approval with a wayfinder label | not a slot wait; no build | `map` |
+    | Otherwise unclaimed ready approval with a wayfinder label | `map`: `map` ID of the nearest `wayfinder:map` ancestor, or no ID | `map`; not a slot wait; no build |
     | All unfinished blockers have Go and are outside Backlog | `blocked_by`: ticket and reason | omitted from ready |
     | Otherwise | `stalled`: root cause ID and why | `unclaimed` if ready |
 

@@ -20,6 +20,19 @@ enum Proposal {
     Exempt,
 }
 
+/// Per-checkout write locks, taken in this order and released in reverse.
+const WRITE_LOCKS: [&str; 2] = [".docket-write-lock", ".foreman-write-lock"];
+
+impl RepositoryError {
+    /// Another writer holds this checkout's write lock.
+    #[must_use]
+    pub fn is_write_locked(&self) -> bool {
+        matches!(self, Self::Io { path, source }
+            if source.kind() == std::io::ErrorKind::AlreadyExists
+                && WRITE_LOCKS.iter().any(|name| path.ends_with(name)))
+    }
+}
+
 const CODES: u32 = 46_656;
 
 fn code(bytes: [u8; 4]) -> String {
@@ -110,6 +123,7 @@ impl Repository {
             Self::write_locked(root, dir, |repo| {
                 let mut ticket = edit(repo)?;
                 let previous = repo.get(&ticket.id);
+                crate::question::review::check_write(root, repo, previous, &ticket)?;
                 if ticket.is_backlogged() && previous.and_then(Ticket::own_go).is_some() {
                     return Err(std::io::Error::other(format!(
                         "Only the owner can park marked work. Run docket triage {} park --owner",
@@ -161,6 +175,7 @@ impl Repository {
             let history = go.join("history");
             let (ticket, _) = Self::write_locked(root, dir, |repo| {
                 let mut t = create(repo)?;
+                crate::question::review::check_write(root, repo, None, &t)?;
                 let state = if repo.get(&t.id).is_some()
                     || go.join(&t.id).try_exists()?
                     || history.join(&t.id).try_exists()?
@@ -276,10 +291,22 @@ impl Repository {
         root: &Path,
         operation: impl FnOnce() -> Result<T, RepositoryError>,
     ) -> Result<T, RepositoryError> {
-        let lock = Self::git_dir(root)?.join(".foreman-write-lock");
-        fs::create_dir(&lock).map_err(|error| io(&lock, error))?;
+        let dir = Self::git_dir(root)?;
+        // Always in this order. The foreman name keeps out older docket and foreman writers
+        // until docket-m5x drops it.
+        let locks = WRITE_LOCKS.map(|name| dir.join(name));
+        for (taken, lock) in locks.iter().enumerate() {
+            if let Err(error) = fs::create_dir(lock) {
+                for held in locks.iter().take(taken).rev() {
+                    fs::remove_dir(held).map_err(|e| io(held, e))?;
+                }
+                return Err(io(lock, error));
+            }
+        }
         let result = operation();
-        fs::remove_dir(&lock).map_err(|error| io(&lock, error))?;
+        for lock in locks.iter().rev() {
+            fs::remove_dir(lock).map_err(|error| io(lock, error))?;
+        }
         result
     }
 

@@ -1,10 +1,10 @@
-//! Recorded pull requests for linked code repositories.
+//! Recorded pull requests for projects whose work branch is not the default branch.
 //!
 //! A pull request counts as from Docket when its head branch follows
 //! `<kind>/<prefix>-<ticket id>-<slug>` and names an existing ticket in the
 //! ticket folder, or when the owner deliberately recorded its canonical URL
 //! in the committed `recorded-pulls.txt` file in the ticket folder.
-use super::receipt::Verdict;
+use super::{receipt::Verdict, rules::Rules};
 use crate::{
     Repository, RepositoryError,
     forge::pull_identity,
@@ -50,9 +50,33 @@ fn parse_committed(bytes: &[u8]) -> Result<BTreeSet<String>, Verdict> {
     Ok(urls)
 }
 
-fn read_committed_bytes(main: &Path) -> Result<Option<Vec<u8>>, Verdict> {
+/// The revision whose committed `recorded-pulls.txt` counts. Linked projects and
+/// projects whose work branch is the default read the main checkout's `HEAD`. Another
+/// unlinked work branch reads its own local ref, so the checkout's branch cannot hide
+/// a record. A missing local ref has no committed records (`None`); it never falls back
+/// to `HEAD`.
+fn record_revision(main: &Path) -> Result<Option<String>, Verdict> {
+    match Rules::resolve(main) {
+        Rules::WorkBranch {
+            branch,
+            linked: false,
+            ..
+        } => {
+            let reference = format!("refs/heads/{branch}");
+            let exists = Repository::checkout_git(main)
+                .args(["show-ref", "--verify", "--quiet", &reference])
+                .status()
+                .map_err(|_error| Verdict::Unavailable)?;
+            Ok(exists.success().then_some(reference))
+        }
+        Rules::Unresolved(_) => Err(Verdict::WorkBranchUnresolved),
+        Rules::Open | Rules::WorkBranch { linked: true, .. } => Ok(Some("HEAD".to_owned())),
+    }
+}
+
+fn read_committed_bytes(main: &Path, rev: &str) -> Result<Option<Vec<u8>>, Verdict> {
     let entry = Repository::checkout_git(main)
-        .args(["ls-tree", "--full-tree", "HEAD", "--", FILE])
+        .args(["ls-tree", "--full-tree", rev, "--", FILE])
         .output()
         .map_err(|_error| Verdict::Unavailable)?;
     if !entry.status.success() {
@@ -104,6 +128,29 @@ fn read_ticket_ids(main: &Path) -> Result<BTreeSet<String>, Verdict> {
     Ok(ids)
 }
 
+fn ticket_prefix(main: &Path) -> Result<Option<String>, Verdict> {
+    Ok(match Repository::code_link(main) {
+        Some(link) => link.prefix,
+        // The project is its own ticket folder.
+        None => {
+            crate::config::Config::load(main)
+                .map_err(|_error| Verdict::Unavailable)?
+                .prefix
+        }
+    })
+}
+
+/// The ticket file a head branch names (`<kind>/<prefix>-<ticket id>-<slug>`), whether or not
+/// it exists, or `None` when the branch names no ticket.
+/// # Errors
+/// The main checkout or its prefix cannot be read.
+pub(crate) fn branch_ticket(root: &Path, branch: &str) -> Result<Option<PathBuf>, Verdict> {
+    let main = main_root(root)?;
+    Ok(ticket_prefix(&main)?
+        .and_then(|prefix| branch_ticket_id(branch, &prefix))
+        .map(|id| main.join("tickets").join(format!("{id}.md"))))
+}
+
 fn branch_ticket_id(branch: &str, prefix: &str) -> Option<String> {
     let (kind, rest) = branch.split_once('/')?;
     if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_lowercase()) || rest.contains('/') {
@@ -142,12 +189,17 @@ impl Recorded {
 
     /// Load committed recorded URLs, repo prefix, and existing ticket IDs from the ticket folder.
     /// # Errors
-    /// Fails closed on malformed/symlinked `HEAD:recorded-pulls.txt` or unreadable git/tickets.
+    /// Fails closed on a malformed or symlinked committed `recorded-pulls.txt` (on `HEAD`, or on
+    /// an unlinked work branch's ref), an unresolved work branch, or unreadable git/tickets. A
+    /// missing work-branch ref has no committed records.
     pub fn load(root: &Path) -> Result<Self, Verdict> {
         let main = main_root(root)?;
-        let prefix = Repository::code_link(&main).and_then(|link| link.prefix);
-        let urls = match read_committed_bytes(&main)? {
-            Some(bytes) => parse_committed(&bytes)?,
+        let prefix = ticket_prefix(&main)?;
+        let urls = match record_revision(&main)? {
+            Some(rev) => match read_committed_bytes(&main, &rev)? {
+                Some(bytes) => parse_committed(&bytes)?,
+                None => BTreeSet::new(),
+            },
             None => BTreeSet::new(),
         };
         let tickets = read_ticket_ids(&main)?;
@@ -224,32 +276,90 @@ fn rollback(main: &Path, file: &Path, committed: Option<&[u8]>) {
     }
 }
 
-/// Deliberately record one pull request URL in the ticket folder's committed
-/// `recorded-pulls.txt` file. Owner window action only.
-/// # Errors
-/// Fails closed if the repo is not linked, the URL doesn't match the linked remote,
-/// `recorded-pulls.txt` is malformed/symlinked/dirty, or the commit fails.
-pub fn record_pull(root: &Path, url: &str) -> Result<(), RepositoryError> {
-    let Some((slug, number)) = pull_identity(url) else {
-        return Err(invalid(root, "Expected a canonical pull request URL"));
+/// The main checkout's current branch, or `None` when detached.
+fn current_branch(main: &Path) -> Result<Option<String>, RepositoryError> {
+    let out = Repository::checkout_git(main)
+        .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .output()
+        .map_err(|e| repo_io(main, e))?;
+    if !out.status.success() {
+        return Ok(None);
+    }
+    String::from_utf8(out.stdout)
+        .map(|name| Some(name.trim_end_matches('\n').to_owned()))
+        .map_err(|_encoding| invalid(main, "Cannot read the current branch"))
+}
+
+/// Where a record may land: `None` for a linked ticket checkout, or the work
+/// branch an unlinked project's main checkout must be on.
+fn record_target(main: &Path, slug: &str) -> Result<Option<String>, RepositoryError> {
+    let (remote, work_branch) = match Repository::code_link(main) {
+        Some(link) => (link.remote, None),
+        None => match Rules::resolve(main) {
+            Rules::WorkBranch { branch, .. } => (Repository::code_remote(main), Some(branch)),
+            Rules::Open => {
+                return Err(invalid(
+                    main,
+                    "Recording pull requests requires a work branch other than the default branch",
+                ));
+            }
+            Rules::Unresolved(error) => {
+                return Err(invalid(main, format!("Work branch unknown: {error}")));
+            }
+        },
     };
-    let main = Repository::main_checkout(root)?;
-    let link = Repository::code_link(&main)
-        .ok_or_else(|| invalid(&main, "Recording pull requests requires a linked repo"))?;
-    let matches_remote = link
-        .remote
+    let matches_remote = remote
         .as_ref()
         .and_then(crate::forge::Remote::repo)
         .is_some_and(|repo| repo.slug().eq_ignore_ascii_case(slug));
     if !matches_remote {
         return Err(invalid(
-            &main,
-            "Pull request does not match the linked code repo",
+            main,
+            if work_branch.is_some() {
+                "Pull request does not match this project's origin"
+            } else {
+                "Pull request does not match the linked code repo"
+            },
         ));
     }
+    Ok(work_branch)
+}
+
+/// Never commit a record onto any branch but the work branch.
+fn require_branch(main: &Path, branch: &str) -> Result<(), RepositoryError> {
+    let head = current_branch(main)?;
+    if head.as_deref() == Some(branch) {
+        return Ok(());
+    }
+    // Short enough for the window's one-line error under Record.
+    let on = head.map_or_else(|| "a detached HEAD".to_owned(), |name| format!("{name:?}"));
+    Err(invalid(
+        main,
+        format!("On {on}, not work branch {branch:?}."),
+    ))
+}
+
+/// Deliberately record one pull request URL in the ticket folder's committed
+/// `recorded-pulls.txt` file. Owner window action only. A linked project commits in
+/// its ticket checkout. Any other project commits only while its main checkout is
+/// on the resolved work branch, never onto the default branch.
+/// # Errors
+/// Fails closed if the work branch is the default branch or unresolved, the main
+/// checkout of an unlinked project is not on the work branch, the URL doesn't match
+/// the project's remote, `recorded-pulls.txt` is malformed/symlinked/dirty, or the
+/// commit fails.
+pub fn record_pull(root: &Path, url: &str) -> Result<(), RepositoryError> {
+    let Some((slug, number)) = pull_identity(url) else {
+        return Err(invalid(root, "Expected a canonical pull request URL"));
+    };
+    let main = Repository::main_checkout(root)?;
+    let work_branch = record_target(&main, slug)?;
     let file = main.join(FILE);
     Repository::with_write_lock(&main, || {
-        let committed = read_committed_bytes(&main).map_err(|why| {
+        if let Some(branch) = &work_branch {
+            require_branch(&main, branch)?;
+        }
+        let committed = read_committed_bytes(&main, "HEAD").map_err(|why| {
             invalid(
                 &file,
                 if why == Verdict::Malformed {

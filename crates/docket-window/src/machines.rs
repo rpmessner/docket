@@ -568,6 +568,7 @@ impl Machines {
         Some(docket_wire::WindowState {
             machine,
             source_sha: docket_wire::SOURCE_SHA.map(str::to_owned),
+            generation: crate::revision::window_generation(),
             pid: std::process::id(),
             size,
             screen: finder.map_or_else(|| screen.clone(), |view| format!("{view:?}")),

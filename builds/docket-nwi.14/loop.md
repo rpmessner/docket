@@ -1,0 +1,32 @@
+# Loop: docket-nwi.14
+
+- Build name: slotholds
+- Tickets: docket-nwi.14
+- Worktree: ~/dev/utils/slotholds
+- Branch: feat/docket-nwi.14-refuse-slot-holds
+- Base SHA: 5cf1ebd33cd9c206b39aa89dd656e4e6031d1427
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Model policy: default
+- Stage log: {"at": "2026-12-19T10:35:30Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name slotholds --branch feat/docket-nwi.14-refuse-slot-holds", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T10:35:30Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name slotholds --branch feat/docket-nwi.14-refuse-slot-holds", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T10:35:33Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-haiku-5-5", "evidence": "terminal t2y9", "foreman": "t2j6"}
+- Coordinator: t2j6
+- Brief: ~/dev/utils/docket/builds/docket-nwi.14/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-nwi.14/report-r2.md
+- Fix rounds: 1
+- Round HEAD: cbb9f86987c48a73bc9ae0d72e8e527e23008013
+- Previous terminal: t2y9
+- Launch: attempted
+- Terminal: t2y9
+- Startup: state=live status=working turn=1
+- Stage log: {"at": "2026-12-19T10:46:38Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-nwi.14/brief-r2.md", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T10:46:38Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-nwi.14/brief-r2.md", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-nwi.14/report-r2.md at 2026-12-19T10:56:41Z
+- Stage log: {"at": "2026-12-19T10:56:42Z", "kind": "stage", "from": "correct", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head ce6aed439410ebb1662273eed88e0e313c7f6509", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T10:56:42Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head ce6aed439410ebb1662273eed88e0e313c7f6509", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T10:56:49Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/399 at ce6aed439410ebb1662273eed88e0e313c7f6509", "foreman": "t2j6"}

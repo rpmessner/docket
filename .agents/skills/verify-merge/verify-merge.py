@@ -15,6 +15,12 @@ ID = 'test-q-0000000000000001'
 AT = '2026-01-01T00:00:00Z'
 HEAD = 'a' * 40
 MERGE = f'gh pr merge {A} --match-head-commit {HEAD}'
+RECEIPT_ALLOWS = ('current', 'unlinked-other-target', 'linked-on-target', 'linked-recorded',
+                  'work-on-target', 'work-checks-failed', 'work-registered-on-target',
+                  'work-record-elsewhere', 'order-closed')
+# docket-0my: allowed by docket without a receipt; guards allow them only once they accept records_only.
+RECORDS_ALLOWS = ('records-allowed', 'records-advisory-failed', 'records-rename', 'records-builds',
+                  'records-tickets-builds')
 
 
 def record(kind, evidence, status, actions, head=None, **changes):
@@ -111,6 +117,11 @@ def scratch(home, hooks):
     gh = bin_dir / 'gh'
     gh.write_text(f'''#!/bin/sh
 case "$*" in
+  'api repos/example/project/pulls/42/files?per_page=100&page='*)
+    page=${{2##*page=}}
+    [ -f "$PWD/pages/$page.json" ] || exit 1
+    cat "$PWD/pages/$page.json"
+    exit 0 ;;
   'api '*)
     [ -f "$PWD/compare" ] && [ -s "$PWD/compare" ] || exit 1
     cat "$PWD/compare"
@@ -141,6 +152,88 @@ esac
                 HOUSE_GUARD_HOOKS_DIR=str(hooks), GIT_CONFIG_NOSYSTEM='1')
 
 
+def commit(repo, env, *args):
+    run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'seed', *args],
+        cwd=repo, env=env)
+
+
+def work_branch_repo(repo, env, name):
+    # docket-nu9: an unlinked project whose work branch (develop) is not its default (main).
+    if name == 'unlinked-no-origin-head':
+        run(['git', 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD'], cwd=repo, env=env)
+        return
+    if name.startswith('work-registered') or name == 'work-unresolved':
+        store = repo / '.git/docket'
+        store.mkdir(parents=True, exist_ok=True)
+        (store / 'work-branch').write_text('staging\n' if name == 'work-unresolved' else 'develop\n')
+    else:
+        (repo / 'docket.toml').write_text("prefix = 'test'\nwork_branch = 'develop'\n")
+        run(['git', 'add', 'docket.toml', 'tickets'], cwd=repo, env=env)
+        commit(repo, env)
+        run(['git', 'update-ref', 'refs/remotes/origin/main', 'HEAD'], cwd=repo, env=env)
+    if name == 'work-record-elsewhere':
+        # docket-40o: the record is committed on develop while the main checkout stays on main.
+        run(['git', 'checkout', '-q', '-b', 'develop'], cwd=repo, env=env)
+        (repo / 'recorded-pulls.txt').write_text(f'{A}\n')
+        run(['git', 'add', 'recorded-pulls.txt'], cwd=repo, env=env)
+        commit(repo, env)
+        run(['git', 'checkout', '-q', '-'], cwd=repo, env=env)
+    run(['git', 'update-ref', 'refs/remotes/origin/develop', 'HEAD'], cwd=repo, env=env)
+
+
+def records_repo(repo, env, name):
+    # docket-0my: work branch develop; records_merge and advisory mac committed on cached origin/main.
+    setting = '' if name in ('records-setting-off', 'records-local-only') else 'records_merge = true\n'
+    (repo / 'docket.toml').write_text(f"prefix = 'test'\nwork_branch = 'develop'\n{setting}advisory_checks = ['mac']\n")
+    run(['git', 'add', 'docket.toml'], cwd=repo, env=env)
+    commit(repo, env)
+    run(['git', 'update-ref', 'refs/remotes/origin/main', 'HEAD'], cwd=repo, env=env)
+    run(['git', 'update-ref', 'refs/remotes/origin/develop', 'HEAD'], cwd=repo, env=env)
+    if name == 'records-local-only':
+        (repo / 'docket.toml').write_text("prefix = 'test'\nwork_branch = 'develop'\nrecords_merge = true\n")
+    changed = [dict(filename=f'tickets/test-{n}.md', previous_filename=None) for n in range(150)]
+    if name == 'records-other-path':
+        changed[-1] = dict(filename='src/main.rs', previous_filename=None)
+    elif name == 'records-rename':
+        changed[0] = dict(filename='tickets/test-new.md', previous_filename='tickets/test-1.md')
+    elif name == 'records-builds':
+        changed = [dict(filename=f'builds/test-{n}/report.md', previous_filename=None) for n in range(3)]
+    elif name in ('records-tickets-builds', 'records-builds-plus-other'):
+        changed[1] = dict(filename='builds/test-1/pr.md', previous_filename='builds/test-1/brief.md')
+        if name == 'records-builds-plus-other':
+            changed.append(dict(filename='README.md', previous_filename=None))
+    elif name == 'records-rename-out':
+        changed[0] = dict(filename='tickets/test-new.md', previous_filename='src/main.rs')
+    pages = repo / 'pages'
+    pages.mkdir()
+    for number in (1, 2):
+        if name == 'records-unreadable' and number == 2:
+            continue
+        (pages / f'{number}.json').write_text(json.dumps(changed[(number - 1) * 100:number * 100]))
+    return len(changed)
+
+
+def ticket(id, status='open', blocked_by=()):
+    text = (ROOT / 'crates/docket-core/tests/fixtures/canonical.ticket').read_text().replace('test-1', id)
+    text = text.replace('blocked_by: []', 'blocked_by: ' + json.dumps(list(blocked_by)))
+    if status == 'closed':
+        text = text.replace('closed: null\nclose_reason: null', 'closed: 2026-01-02\nclose_reason: "done"')
+    return text.replace('status: open', f'status: {status}')
+
+
+def order_repo(home, repo, env, name):
+    # docket-p9m.10: test-1 waits on other-1 in another project. Returns the configured repos.
+    (repo / 'tickets/test-1.md').write_text(ticket('test-1', 'in_progress', ['other-1']))
+    other = home / f'{name}-other'
+    other.mkdir()
+    run(['git', 'init', '-q', other], env=env)
+    (other / 'tickets').mkdir()
+    (other / 'docket.toml').write_text("prefix = 'other'\n")
+    status = 'closed' if name == 'order-closed' else 'open'
+    (other / 'tickets/other-1.md').write_text(ticket('other-1', status))
+    return [repo] if name == 'order-unreadable' else [repo, other]
+
+
 def repositories(root, env):
     template = root.parent / 'template'
     run(['git', 'init', '-q', template], env=env)
@@ -150,6 +243,10 @@ def repositories(root, env):
     (template / 'questions').mkdir()
     (template / 'docket.toml').write_text("prefix = 'test'\n")
     shutil.copy(ROOT / 'crates/docket-core/tests/fixtures/canonical.ticket', template / 'tickets/test-1.md')
+    # A clone caches origin/HEAD; without it the work branch is unresolved and approval fails closed.
+    commit(template, env, '--allow-empty')
+    run(['git', 'update-ref', 'refs/remotes/origin/main', 'HEAD'], cwd=template, env=env)
+    run(['git', 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], cwd=template, env=env)
     for name, text in files():
         repo = shutil.copytree(template, root / name)
         (repo / f'questions/{ID}.md').write_text(text)
@@ -229,9 +326,21 @@ def parse_linked_model(output):
         if line.startswith('linked-model '):
             _, states, allowed = line.split()
             summary = (int(states), int(allowed))
-    if summary != (4032, 338):
+    if summary != (10080, 386):
         raise RuntimeError(f'unexpected linked_merge model summary: {summary}')
     return summary
+
+
+def records_model():
+    output = run(['cargo', 'test', '--locked', '-p', 'docket-core', '--test', 'records_merge',
+                  '--', '--nocapture'], stdout=subprocess.PIPE).stdout
+    summary = None
+    for line in output.splitlines():
+        if line.startswith('records-model '):
+            summary = tuple(int(x) for x in line.split()[1:])
+    if summary != (9072, 96, 594):
+        raise RuntimeError(f'unexpected records_merge model summary: {summary}')
+    print(f'records model: {summary[0]} states ({summary[1]} records only, {summary[2]} owner), 0 mismatches')
 
 
 def linked_model():
@@ -248,6 +357,8 @@ def receipt_cases(home, env):
     receipt = dict(version=1, pull=A, head=HEAD, by='owner', source='window', at=AT)
     live = dict(url=A, state='OPEN', headRefOid=HEAD, headRefName='feat/test-1-work', baseRefName='main')
     passing_checks = [dict(status='COMPLETED', conclusion='SUCCESS'), dict(state='SUCCESS')]
+    records_checks = [dict(name='tests', status='COMPLETED', conclusion='SUCCESS')]
+    records_live = dict(live, headRefName='chore/records', baseRefName='develop', statusCheckRollup=records_checks)
     linked_live = dict(live, baseRefName='develop', statusCheckRollup=passing_checks)
     fresh_compare = dict(status='ahead', behind_by=0, base_sha=base_tip, merge_base_sha=base_tip)
     behind_compare = dict(status='diverged', behind_by=1, base_sha=base_tip, merge_base_sha=older_base)
@@ -299,6 +410,23 @@ def receipt_cases(home, env):
         ('linked-base-behind', receipt, linked_live, behind_compare, 'base_behind', 0),
         ('linked-compare-error', receipt, linked_live, None, 'unavailable', 1),
         ('linked-compare-inconsistent', receipt, linked_live, inconsistent_compare, 'unavailable', 1),
+        ('work-on-target', receipt, dict(live, baseRefName='develop'), None, 'owner_approved', 0),
+        ('work-checks-failed', receipt,
+         dict(live, baseRefName='develop', statusCheckRollup=[dict(status='COMPLETED', conclusion='FAILURE')]),
+         None, 'owner_approved', 0),
+        ('work-off-target', receipt, live, None, 'wrong_target', 0),
+        ('work-unrecorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
+         None, 'unrecorded', 0),
+        ('work-missing-ticket', receipt, dict(live, headRefName='feat/test-999-missing', baseRefName='develop'),
+         None, 'unrecorded', 0),
+        ('work-stacked', receipt, dict(live, headRefName='feat/test-1-child', baseRefName='feat/test-1-work'),
+         None, 'wrong_target', 0),
+        ('work-registered-on-target', receipt, dict(live, baseRefName='develop'), None, 'owner_approved', 0),
+        ('work-registered-off-target', receipt, live, None, 'wrong_target', 0),
+        ('work-record-elsewhere', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
+         None, 'owner_approved', 0),
+        ('work-unresolved', receipt, dict(live, baseRefName='staging'), None, 'work_branch_unresolved', 0),
+        ('unlinked-no-origin-head', receipt, live, None, 'work_branch_unresolved', 0),
         ('missing', None, live, None, 'missing', 0),
         ('wrong-url', dict(receipt, pull=B), live, None, 'wrong_pull', 1),
         ('other-owner', dict(receipt, by='agent'), live, None, 'not_owner', 1),
@@ -310,15 +438,46 @@ def receipt_cases(home, env):
         ('changed', receipt, dict(live, headRefOid=other), None, 'stale', 0),
         ('wrong-live', receipt, dict(live, url=B), None, 'wrong_pull', 1),
         ('empty-error', receipt, None, None, 'unavailable', 1),
+        ('records-allowed', None, records_live, None, 'records_only', 0),
+        ('records-advisory-failed', None,
+         dict(records_live, statusCheckRollup=[*records_checks, dict(name='mac', status='COMPLETED', conclusion='FAILURE')]),
+         None, 'records_only', 0),
+        ('records-rename', None, records_live, None, 'records_only', 0),
+        ('records-other-path', None, records_live, None, 'unrecorded', 0),
+        ('records-builds', None, records_live, None, 'records_only', 0),
+        ('records-tickets-builds', None, records_live, None, 'records_only', 0),
+        ('records-builds-plus-other', None, records_live, None, 'unrecorded', 0),
+        ('records-rename-out', None, records_live, None, 'unrecorded', 0),
+        ('records-other-branch', None, dict(records_live, baseRefName='main'), None, 'unrecorded', 0),
+        ('records-checks-failed', None,
+         dict(records_live, statusCheckRollup=[dict(name='tests', status='COMPLETED', conclusion='FAILURE'),
+                                               dict(name='mac', status='COMPLETED', conclusion='SUCCESS')]),
+         None, 'checks_failed', 0),
+        ('records-checks-pending', None,
+         dict(records_live, statusCheckRollup=[dict(name='tests', status='IN_PROGRESS', conclusion=None)]),
+         None, 'checks_pending', 0),
+        ('records-checks-missing', None,
+         dict(records_live, statusCheckRollup=[dict(name='mac', status='COMPLETED', conclusion='SUCCESS')]),
+         None, 'checks_missing', 0),
+        ('records-setting-off', None, records_live, None, 'unrecorded', 0),
+        ('records-local-only', None, records_live, None, 'unrecorded', 0),
+        ('records-unreadable', None, records_live, None, 'unavailable', 1),
+        ('records-not-owner', dict(receipt, by='agent'), dict(records_live, headRefName='feat/test-1-work'),
+         None, 'not_owner', 1),
+        ('order-blocked', receipt, live, None, 'blocked', 0),
+        ('order-closed', receipt, live, None, 'owner_approved', 0),
+        ('order-unreadable', receipt, live, None, 'unavailable', 1),
     ]:
         linked = name.startswith('linked-')
         if linked:
             repo = home / name
+            repos = [repo]
             repo.mkdir()
             run(['git', 'init', '-q', repo], env=env)
             (repo / 'tickets').mkdir()
-            (repo / 'tickets/test-1.md').write_text('ticket 1\n')
-            (repo / 'tickets/test-2.md').write_text('ticket 2\n')
+            # Valid tickets: the merge verdict reads the head branch's ticket for blockers.
+            (repo / 'tickets/test-1.md').write_text(ticket('test-1'))
+            (repo / 'tickets/test-2.md').write_text(ticket('test-2'))
             (repo / 'docket.toml').write_text("prefix = 'test'\ncode_repo = './code'\nwork_branch = 'develop'\n")
             committed = ['docket.toml', 'tickets']
             if name in ('linked-recorded', 'linked-recorded-stacked'):
@@ -351,10 +510,18 @@ def receipt_cases(home, env):
                     cwd=code, env=env)
         else:
             repo = shutil.copytree(home / 'template', home / name)
+            repos = [repo]
+            if name.startswith('order-'):
+                repos = order_repo(home, repo, env, name)
+            elif name.startswith('work-') or name == 'unlinked-no-origin-head':
+                work_branch_repo(repo, env, name)
+            elif name.startswith('records-'):
+                snapshot = dict(snapshot, changedFiles=records_repo(repo, env, name))
         watch = name in ('watch', 'linked-watch')
         config = repo / '.config/docket/config.toml'
         config.parent.mkdir(parents=True)
-        config.write_text(('watch' if watch else 'repos') + ' = ' + json.dumps([str(repo)]))
+        config.write_text(('watch' if watch else 'repos') + ' = '
+                          + json.dumps([str(path) for path in repos]))
         base = Path(env['XDG_DATA_HOME']) if watch else repo / '.git'
         if data:
             file = base / 'docket/approvals/example/project/42' / f'{HEAD}.json'
@@ -368,14 +535,16 @@ def receipt_cases(home, env):
         expected_head = (snapshot['headRefOid']
                          if reason != 'unconfigured' and snapshot and snapshot['url'] == A else None)
         expected = dict(version=1, pull=A, head=expected_head,
-                        approved=reason == 'owner_approved',
+                        approved=reason in ('owner_approved', 'records_only'),
                         approved_at=AT if reason == 'owner_approved' else None,
                         reason=reason)
+        if reason == 'blocked':
+            expected['blockers'] = ['other-1']
         if result.returncode != status or json.loads(result.stdout) != expected:
             raise RuntimeError(f'{name}: expected {expected} exit {status}, got {result}')
-        cases.append((repo, MERGE, name in ('current', 'unlinked-other-target', 'linked-on-target', 'linked-recorded')))
+        cases.append((repo, MERGE, name in RECEIPT_ALLOWS or name in RECORDS_ALLOWS))
     print(f'docket: {len(cases)} receipt cases, 0 mismatches')
-    for target in (home / 'current', home / 'linked-on-target'):
+    for target in (home / 'current', home / 'linked-on-target', home / 'records-allowed'):
         for command in (MERGE.replace(HEAD, other), MERGE + f' --match-head-commit={HEAD}',
                         MERGE + f' --match-head-commit {other}', MERGE + ' --auto',
                         MERGE.split(' --')[0]):
@@ -531,7 +700,129 @@ def linked_transitions(home, hooks, guard, node, env):
     finally:
         stacked_live.write_text(json.dumps(stacked_before))
 
+    # 4. docket-nu9: a separate work branch without a link refuses a racing retarget to the default branch.
+    work = home / 'work-on-target'
+    work_live = work / 'live'
+    work_before = json.loads(work_live.read_text())
+    try:
+        work_live.write_text(json.dumps(dict(work_before, baseRefName='main')))
+        retargeted = exercise(home, hooks, guard, node, env, [(work, MERGE, False)], 1)
+        if any(any(side) for side in retargeted):
+            raise RuntimeError('work branch racing retarget to main: merge allowed')
+    finally:
+        work_live.write_text(json.dumps(work_before))
+
     print('linked transitions: code cwd, racing push, racing retarget, live checks/base and stacked parent-merge verified')
+    print('work branch transitions: racing retarget to the default branch refused')
+
+
+def records_mode(expected, side):
+    # The direct Python side covers only the leading pinned merges.
+    if side == expected[:len(side)]:
+        return 'enabled'
+    return 'not enabled' if not any(side) else 'mismatch'
+
+
+def records_merge(home, hooks, guard, node, env, records):
+    # docket-0my: a guard either still refuses every records_only verdict (not enabled) or
+    # allows exactly the records cases docket allows. Anything else is a mismatch.
+    direct = [p for p in records if p[1] == MERGE]
+    records = direct + [p for p in records if p not in direct]
+    answers = exercise(home, hooks, guard, node, env, records, len(direct))
+    expected = [allowed for _, _, allowed in records]
+    if not any(expected) or all(expected):
+        raise RuntimeError('records merge: harness fault, cases all allow or all refuse')
+    modes = []
+    for label, side in zip(('Python', 'shell', 'Pi'), answers, strict=True):
+        mode = records_mode(expected, side)
+        print(f'{label} records merge: {mode}')
+        modes.append(mode)
+        if mode == 'mismatch':
+            for (repo, command, want), actual in zip(records, side):
+                if actual != want:
+                    print(f'{label}: {repo.name} {command!r} expected={want} got={actual}')
+    return len(set(modes)) == 1 and 'mismatch' not in modes
+
+
+def carry_repo(repo, env, name):
+    # docket-p9m.8: approved at A, main moves, the coordinator merges the cached tip. Returns (A, head).
+    def git(*args):
+        return run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org', *args],
+                   cwd=repo, env=env, capture_output=True).stdout.strip()
+
+    base = git('rev-parse', 'HEAD')
+    git('checkout', '-q', '-b', 'pr')
+    (repo / 'pr.txt').write_text('pull request\n')
+    git('add', 'pr.txt')
+    git('commit', '-qm', 'pull request')
+    approved = git('rev-parse', 'HEAD')
+    git('checkout', '-q', '--detach', base)
+    (repo / 'main.txt').write_text('main moves\n')
+    git('add', 'main.txt')
+    git('commit', '-qm', 'main moves')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git('checkout', '-q', 'pr')
+    git('merge', '--no-ff', '--no-edit', '-q', 'refs/remotes/origin/main')
+    if name == 'carry-extra-commit':
+        (repo / 'pr.txt').write_text('more\n')
+        git('commit', '-qam', 'more')
+    elif name == 'carry-rebase':
+        git('reset', '-q', '--hard', approved)
+        git('rebase', '-q', 'refs/remotes/origin/main')
+    return approved, git('rev-parse', 'HEAD')
+
+
+def carry_cases(home, env):
+    # docket-p9m.8: docket answers approval_carried only for a clean tip merge since the approved head.
+    receipt = dict(version=1, pull=A, by='owner', source='window', at=AT)
+    live = dict(url=A, state='OPEN', headRefName='feat/test-1-work', baseRefName='main')
+    cases = []
+    for name, reason in [('carry-clean', 'approval_carried'), ('carry-extra-commit', 'stale'),
+                         ('carry-rebase', 'stale')]:
+        repo = shutil.copytree(home / 'template', home / name)
+        approved, head = carry_repo(repo, env, name)
+        config = repo / '.config/docket/config.toml'
+        config.parent.mkdir(parents=True)
+        config.write_text('repos = ' + json.dumps([str(repo)]))
+        file = repo / '.git/docket/approvals/example/project/42' / f'{approved}.json'
+        file.parent.mkdir(parents=True)
+        file.write_text(json.dumps(dict(receipt, head=approved)))
+        (repo / 'live').write_text(json.dumps(dict(live, headRefOid=head)))
+        result = subprocess.run(['docket', 'pull', 'show', A, '--json'], cwd=repo, capture_output=True,
+                                env=dict(env, XDG_CONFIG_HOME=str(repo / '.config')))
+        carried = reason == 'approval_carried'
+        expected = dict(version=1, pull=A, head=head, approved=carried,
+                        approved_at=AT if carried else None, reason=reason)
+        if carried:
+            expected['approved_head'] = approved
+        if result.returncode or json.loads(result.stdout) != expected:
+            raise RuntimeError(f'{name}: expected {expected}, got {result}')
+        merge = f'gh pr merge {A} --match-head-commit '
+        cases.append((repo, merge + head, carried))
+        # The approved head is not the live head: never a valid pin.
+        cases.append((repo, merge + approved, False))
+        if carried:
+            cases.append((repo, merge + head + ' --auto', False))
+    print(f'docket: {len(cases) // 2} carry cases, 0 mismatches')
+    return cases
+
+
+def carry_merge(home, hooks, guard, node, env, cases):
+    # docket-p9m.8: like records merge, a guard either refuses every approval_carried verdict
+    # (not enabled) or allows exactly the carried pins. The Python side is not run directly:
+    # it pins HEAD, and the shell wrapper reaches the same policy.
+    _, wrapper, pi = exercise(home, hooks, guard, node, env, cases, 0)
+    expected = [allowed for _, _, allowed in cases]
+    modes = []
+    for label, side in (('shell', wrapper), ('Pi', pi)):
+        mode = 'enabled' if side == expected else 'not enabled' if not any(side) else 'mismatch'
+        print(f'{label} carried approval: {mode}')
+        modes.append(mode)
+        if mode == 'mismatch':
+            for (repo, command, want), actual in zip(cases, side, strict=True):
+                if actual != want:
+                    print(f'{label}: {repo.name} {command!r} expected={want} got={actual}')
+    return len(set(modes)) == 1 and 'mismatch' not in modes
 
 
 def compare(home, hooks, guard, node, previous=None):
@@ -547,8 +838,11 @@ def compare(home, hooks, guard, node, previous=None):
         config.write_text('repos = ' + json.dumps([str(repo)], ensure_ascii=False))
     matrix = reader_matrix()
     linked_model()
+    records_model()
     probes = receipt_cases(home, env)
     probes.append((root / 'same-head', MERGE, False))
+    records = [p for p in probes if p[0].name.startswith('records-')]
+    probes = [p for p in probes if p not in records]
     # Direct require_approval assumes the wrapper has selected a tracked checkout.
     direct = [p for p in probes if p[0].name not in ('watch', 'linked-watch') and p[1] == MERGE]
     probes = direct + [p for p in probes if p not in direct]
@@ -561,6 +855,7 @@ def compare(home, hooks, guard, node, previous=None):
             'unlinked-other-target': 'Receipt',
             'linked-on-target': 'Receipt',
             'linked-recorded': 'Receipt',
+            **{name: 'Receipt' for name in RECEIPT_ALLOWS},
             'watch': 'Watch',
             'linked-watch': 'Watch',
         }
@@ -575,6 +870,10 @@ def compare(home, hooks, guard, node, previous=None):
                 if actual != expected:
                     print(f'{label}: {repo.name} {command!r} expected={expected} got={actual}')
     if len(set(modes)) != 1 or 'mismatch' in modes:
+        return 1
+    if not records_merge(home, hooks, guard, node, env, records):
+        return 1
+    if not carry_merge(home, hooks, guard, node, env, carry_cases(home, env)):
         return 1
     switched = modes[0] == 'switched'
     if switched:

@@ -14,6 +14,8 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Read, "stalled"),
         (Read, "branch"),
         (Read, "capacity"),
+        (Read, "capacity report"),
+        (Read, "capacity report --json"),
         (Read, "ready"),
         (Read, "ready --unmarked"),
         (Read, "ls"),
@@ -35,6 +37,11 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "close ID --reason done"),
         (Write, "reopen ID"),
         (Write, "build-limit 2 --owner"),
+        (Write, "capacity set 2 --owner"),
+        (Write, "capacity order /a /b --owner"),
+        (Write, "slot ask ID fix_round"),
+        (Write, "slot self ID"),
+        (Write, "slot release ID"),
         (Write, "work-branch staging --owner"),
         (Write, "work-branch --clear --owner"),
         (Write, "park-unmarked"),
@@ -48,6 +55,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "go ID --clear --owner"),
         (Write, "go --migrate --owner"),
         (Write, "stage ID review"),
+        (Write, "score ID --size large --reason big"),
         (Write, "dep add ID OTHER"),
         (Write, "dep rm ID OTHER"),
         (Write, "step create task --then verify"),
@@ -84,6 +92,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Questions, "question withdraw ID"),
         (Questions, "question reopen ID --owner"),
         (Questions, "question wait ID"),
+        (Questions, "review report ID --note notes/a.md"),
         (Window, "ui"),
         (Window, "ui install-launcher"),
         (Window, "ui state"),
@@ -113,7 +122,7 @@ fn catalog_routes_keep_their_jobs() {
         assert!(matches!(parse(&input), Ok(Request::Help(Some(c))) if std::ptr::eq(cmd, c)));
         if !matches!(
             cmd.path,
-            "pull" | "repo" | "dep" | "doc" | "step" | "question" | "message"
+            "pull" | "repo" | "dep" | "doc" | "step" | "question" | "message" | "review" | "slot"
         ) {
             assert!(covered.contains(cmd.path), "{}", cmd.path);
         }

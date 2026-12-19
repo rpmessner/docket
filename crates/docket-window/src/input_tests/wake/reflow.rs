@@ -262,31 +262,24 @@ fn row_reflow() {
         for (open, row, next, target, copy) in cases {
             let mut s = open(width);
             let measure = |s: &mut Session| (s.bounds(row), s.bounds(next).origin);
-            let area = format!("Number area {copy}");
-            let shown = |s: &mut Session| s.visible(&area) && s.bounds(&area).size.width > px(0.);
+            // Reveal is opacity only, so the area's presence is the same at rest and hovered; the
+            // bounds checks below are what proves no reflow.
             let rest = measure(&mut s);
             assert!(rest.0.bottom() <= rest.1.y, "{rest:?}");
-            assert!(!shown(&mut s));
             let position = s.bounds(target).center();
             pointer(&mut s, position);
-            assert!(shown(&mut s), "hover {area}");
             assert_eq!(rest, measure(&mut s), "hover {row} at {width}");
             let button = s.bounds(&format!("Copy number {copy}"));
             pointer(&mut s, button.center());
-            assert!(shown(&mut s), "copy {row} at {width}");
             assert_eq!(rest, measure(&mut s), "copy {row} at {width}");
             pointer(&mut s, gpui::point(px(1.), px(1.)));
-            assert!(!shown(&mut s));
             for _ in 0..60 {
                 s.app
                     .update_window(s.handle.into(), |_, w, cx| w.focus_next(cx))
                     .unwrap();
                 s.draw();
-                if shown(&mut s) {
-                    break;
-                }
+                assert_eq!(rest, measure(&mut s), "focus step {row} at {width}");
             }
-            assert!(shown(&mut s), "focus {area}");
             assert_eq!(rest, measure(&mut s), "focus {row} at {width}");
         }
     }

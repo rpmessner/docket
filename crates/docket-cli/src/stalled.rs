@@ -7,7 +7,7 @@ use docket_core::{
     forge::{self, pull_identity},
     herdr,
     question::Questions,
-    stalled::{Accounted, Evidence, account},
+    stalled::{Accounted, Evidence},
     steps::Steps,
 };
 use docket_platform::checkout;
@@ -28,7 +28,13 @@ struct Pull {
     #[serde(default)]
     head_ref_oid: String,
     title: String,
-    body: String,
+    #[serde(default)]
+    files: Vec<ChangedFile>,
+}
+
+#[derive(Deserialize)]
+struct ChangedFile {
+    path: String,
 }
 
 pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
@@ -68,7 +74,8 @@ fn pull_index(root: &Path) -> Option<PullIndex> {
                 Ok(Some(_))
             );
         if !sent_back {
-            for id in forge::pull_tickets(&p.head_ref_name, &p.title, &p.body) {
+            let paths = p.files.iter().map(|f| f.path.as_str());
+            for id in forge::review_tickets(&p.head_ref_name, &p.title, paths) {
                 reviews.insert(id, p.number);
             }
         }
@@ -182,6 +189,10 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         holds: Some(&holds),
         pulls: pulls.mentions,
     };
+    // A job waiting in the wait history waits for a slot, prepared or not.
+    let slots = crate::slots::standings(&docket_core::capacity::Limits::read(
+        &docket_platform::window_config()?,
+    )?);
     let (states, board) = if json {
         board::observe(
             repo,
@@ -190,9 +201,13 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
             live.as_ref(),
             (pulls.branches.as_ref(), pull_skip),
             &owns,
+            &slots,
         )?
     } else {
-        (account(repo, &evidence), Board::default())
+        (
+            docket_core::stalled::account_slotted(repo, &evidence, jiff::Timestamp::now(), &slots),
+            Board::default(),
+        )
     };
     let tickets = states
         .into_iter()

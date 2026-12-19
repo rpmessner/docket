@@ -295,6 +295,7 @@ impl Shell {
                 .editor
                 .as_ref()
                 .is_some_and(|editor| editor.read(cx).focus.is_focused(window))
+                || s.composer_focused(window, cx)
             {
                 return;
             }
@@ -495,6 +496,7 @@ impl Render for Shell {
         self.selection.frame(t.border);
         if let Some(name) = self.machines.selected.clone() {
             self.checkins.close();
+            self.prepare_limits(cx);
             window.set_window_title(&format!("docket · {name}"));
             return self
                 .machine_screen(&name, t, window, cx)
@@ -588,10 +590,12 @@ impl Shell {
         }
         self.prepare_graph(start, window, cx);
         self.prepare_editors(t, window, cx);
+        self.prepare_results(t, window, cx);
         self.prepare_search(t, window, cx);
         self.prepare_divider(window, cx);
         self.prepare_timeline(window, cx);
         self.prepare_checkins(cx);
+        self.prepare_limits(cx);
         self.refresh_pulls(cx);
         self.check_start(cx);
     }
@@ -616,9 +620,11 @@ impl Shell {
                             if s.menu_press(e, w, cx) {
                                 return;
                             }
-                            if !remote && s.checkins.open() && !s.checkins.inside(e.position) {
-                                s.checkins.close();
-                                cx.notify();
+                            if s.footer_menu_press(e, cx) {
+                                return;
+                            }
+                            if s.revision_press(e, cx) {
+                                return;
                             }
                             // The picker and divider can occlude the root hitbox.
                             if let gpui::MouseButton::Navigate(direction) = e.button {
@@ -748,6 +754,8 @@ impl Shell {
         if self.popup.open() || self.machine_form_focused(window, cx) {
             return root;
         }
+        let root = root.capture_key_down(cx.listener(Self::limits_key));
+        let root = root.capture_key_down(cx.listener(Self::revision_key));
         let root = root.capture_key_down(cx.listener(Self::checkins_key));
         let root = root.capture_key_down(cx.listener(Self::text_key));
         self.reader_keys(root, window, cx)

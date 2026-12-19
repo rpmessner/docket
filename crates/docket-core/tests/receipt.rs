@@ -299,12 +299,11 @@ mod tests {
         let check_run = |status: &str, conclusion: Option<&str>| CheckRollup {
             status: Some(status.into()),
             conclusion: conclusion.map(Into::into),
-            state: None,
+            ..CheckRollup::default()
         };
         let status_ctx = |state: &str| CheckRollup {
-            status: None,
-            conclusion: None,
             state: Some(state.into()),
+            ..CheckRollup::default()
         };
 
         assert_eq!(evaluate_checks(&[]), CheckStatus::Missing);

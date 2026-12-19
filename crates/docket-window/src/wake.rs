@@ -193,6 +193,7 @@ fn subjects(notice: &Wake) -> String {
         Wake::Ready(ids) | Wake::NewTickets(ids) => ids.join(" "),
         Wake::Merged(_, n) | Wake::Closed(_, n) => format!("#{n}"),
         Wake::Unparked(project) => project.clone(),
+        Wake::Granted { ticket, .. } | Wake::ResultsAccepted { ticket, .. } => ticket.clone(),
     }
 }
 
@@ -676,13 +677,16 @@ impl Shell {
                 return Self::attempt_wake(notice, Some(target), route);
             }
             Wake::Closed(..) | Wake::Advisory { .. } | Wake::SentBack(_) => routes.ticket(ticket),
-            Wake::Triage(id, _) | Wake::RemovedGo(id) => routes.ticket(Some(id)),
+            Wake::Triage(id, _)
+            | Wake::RemovedGo(id)
+            | Wake::ResultsAccepted { ticket: id, .. } => routes.ticket(Some(id)),
             Wake::Proposal(problem) => routes.ticket(Some(&problem.id)),
             Wake::Unparked(_) => {
                 return routes.repo.address().map(|_| notice.attempt(&routes.repo));
             }
             // Approvals are queued and replayed from the store, never sent here.
-            Wake::Approved(_) => return None,
+            // Grant notices go out from the slot read that wrote the grant.
+            Wake::Approved(_) | Wake::Granted { .. } => return None,
         };
         deferred::attempt(checkout, notice, address, live, ticket)
     }

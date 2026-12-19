@@ -16,8 +16,10 @@ stores! {
         BUILD_LIMIT = "build-limit",
         GO = "go",
         HOLD = "hold",
+        JEV = "jev",
         KEPT = "kept",
         MIGRATED = "migrated",
+        REVIEW = "review",
         WORK_BRANCH = "work-branch",
     }
     GIT_AND_CHECKOUT {

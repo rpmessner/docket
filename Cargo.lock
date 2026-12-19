@@ -1291,6 +1291,7 @@ dependencies = [
  "docket-platform",
  "docket-window",
  "docket-wire",
+ "jiff",
  "serde",
  "serde_json",
  "tempfile",
@@ -1372,6 +1373,7 @@ dependencies = [
  "docket-platform",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

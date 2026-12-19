@@ -241,6 +241,21 @@ pub(super) fn running_sha() -> io::Result<Window> {
     })
 }
 
+/// The running window's state for the CLI's revision warning: bounded to a
+/// short wait, and `None` when no window socket exists.
+pub(super) fn probe_state() -> io::Result<Option<Box<docket_wire::WindowState>>> {
+    const PROBE_WAIT: Duration = Duration::from_millis(100);
+    let Some((pid, socket)) = docket_platform::control::discover(selected_pid()?)? else {
+        return Ok(None);
+    };
+    let socket = socket.with_read_cap(PROBE_WAIT);
+    docket_wire::write(&socket, &Request::State, &[])?;
+    match docket_wire::read::<Reply>(&socket)?.0 {
+        Reply::State(state) if state.pid == pid => Ok(Some(state)),
+        Reply::State(_) | Reply::Shot(_) | Reply::Events(_) | Reply::Error(_) => Ok(None),
+    }
+}
+
 fn answering_window(selected: Option<u32>) -> io::Result<Option<Box<docket_wire::WindowState>>> {
     let Some((pid, socket)) = docket_platform::control::discover(selected)? else {
         return Ok(None);

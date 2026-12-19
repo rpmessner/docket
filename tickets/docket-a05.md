@@ -2,7 +2,7 @@
 id: docket-a05
 title: "Warn when the CLI and the window run different revisions"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-19
+close_reason: "Merged as pull request 406."
+stage: "end"
 ---
 
 ## For you

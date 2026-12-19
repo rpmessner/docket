@@ -29,18 +29,24 @@ mod tests {
                 .expect("file")
                 .write_all(ORIGINAL.as_bytes())
                 .expect("seed");
-            write!(
-                fs::File::create_new(root.join("foreman.toml")).expect("config"),
-                "[[repos]]\nkey = 'test'\npath = '{}'\nprefix = 'test'\ntickets = 'files'\n",
-                root.display()
-            )
-            .expect("config");
+            // The same registry under both names, so a foreman comparison run reads it too.
+            for name in ["projects.toml", "foreman.toml"] {
+                write!(
+                    fs::File::create_new(root.join(name)).expect("config"),
+                    "[[repos]]\nkey = 'test'\npath = '{}'\nprefix = 'test'\ntickets = 'files'\n",
+                    root.display()
+                )
+                .expect("config");
+            }
             Self(dir)
         }
         fn run(&self, bin: &str, args: &[&str]) -> Output {
             self.run_in_zone(bin, args, "UTC")
         }
         fn run_in_zone(&self, bin: &str, args: &[&str], zone: &str) -> Output {
+            self.command(bin, args, zone).output().expect("CLI")
+        }
+        fn command(&self, bin: &str, args: &[&str], zone: &str) -> Command {
             let mut command = Command::new(bin);
             if bin == env!("CARGO_BIN_EXE_docket") {
                 command.envs(super::support::sandbox(self.0.path()));
@@ -49,11 +55,12 @@ mod tests {
                 .args(args)
                 .current_dir(self.0.path())
                 .env("TZ", zone)
+                .env("DOCKET_CONFIG_DIR", self.0.path())
                 .env("FOREMAN_CONFIG_DIR", self.0.path())
                 .env("XDG_CONFIG_HOME", self.0.path())
-                .env_remove("FOREMAN_ACTOR")
-                .output()
-                .expect("CLI")
+                .env_remove("DOCKET_ACTOR")
+                .env_remove("FOREMAN_ACTOR");
+            command
         }
         fn ok(&self, args: &[&str]) -> String {
             let output = self.run(env!("CARGO_BIN_EXE_docket"), args);
@@ -62,6 +69,35 @@ mod tests {
         }
         fn file(&self, id: &str) -> String {
             fs::read_to_string(self.0.path().join(format!("tickets/{id}.md"))).expect("ticket")
+        }
+    }
+
+    #[test]
+    fn note_author_prefers_docket_actor_then_foreman_actor() {
+        let repo = Repo::new();
+        let bin = env!("CARGO_BIN_EXE_docket");
+        for (envs, text, author) in [
+            (&[][..], "plain", "user"),
+            (&[("FOREMAN_ACTOR", "old")][..], "legacy", "old"),
+            (
+                &[("DOCKET_ACTOR", "new"), ("FOREMAN_ACTOR", "old")][..],
+                "both",
+                "new",
+            ),
+        ] {
+            let output = repo
+                .command(bin, &["note", "test-1", text], "UTC")
+                .envs(envs.iter().copied())
+                .output()
+                .expect("CLI");
+            assert!(output.status.success(), "{output:?}");
+            assert!(
+                repo.file("test-1")
+                    .lines()
+                    .any(|line| line.ends_with(&format!(" {author}: {text}"))),
+                "{text}: {}",
+                repo.file("test-1")
+            );
         }
     }
 
@@ -643,16 +679,26 @@ mod tests {
     #[test]
     fn busy_lock_and_invalid_options_do_not_change_files() {
         let repo = Repo::new();
-        let lock = repo.0.path().join(".git/.foreman-write-lock");
-        fs::create_dir(&lock).expect("lock");
         let bin = env!("CARGO_BIN_EXE_docket");
-        assert!(
-            !repo
-                .run(bin, &["stage", "test-1", "stale"])
-                .status
-                .success()
-        );
-        fs::remove_dir(lock).expect("lock still present");
+        let git = repo.0.path().join(".git");
+        // Either name alone keeps a writer out: the foreman one is all an older writer takes.
+        for (held, other) in [
+            (".foreman-write-lock", ".docket-write-lock"),
+            (".docket-write-lock", ".foreman-write-lock"),
+        ] {
+            let lock = git.join(held);
+            fs::create_dir(&lock).expect("lock");
+            let output = repo.run(bin, &["stage", "test-1", "stale"]);
+            assert!(!output.status.success(), "{held}: {output:?}");
+            assert!(
+                String::from_utf8(output.stderr)
+                    .expect("stderr")
+                    .contains(held),
+                "{held}"
+            );
+            assert!(!git.join(other).exists(), "{other} left behind");
+            fs::remove_dir(lock).expect("lock still present");
+        }
         for (key, value) in [
             ("--status", "parked"),
             ("--priority", "5"),
@@ -667,6 +713,9 @@ mod tests {
             );
         }
         assert_eq!(repo.file("test-1"), ORIGINAL);
+        repo.ok(&["stage", "test-1", "fresh"]);
+        assert!(!git.join(".docket-write-lock").exists());
+        assert!(!git.join(".foreman-write-lock").exists());
     }
 
     #[test]

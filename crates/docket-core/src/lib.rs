@@ -14,6 +14,7 @@ pub mod forge;
 pub mod graph;
 pub mod herdr;
 pub mod issue_chat;
+pub mod jev;
 mod layout;
 pub mod onboarding;
 pub mod owner_request;
@@ -22,6 +23,7 @@ pub mod pull;
 pub mod question;
 pub mod remote;
 mod repository;
+pub mod slots;
 pub mod stalled;
 pub mod status;
 pub mod store_paths;
@@ -31,6 +33,7 @@ pub mod updater_schedule;
 pub mod work_approval;
 
 pub use codec::{ParseError, parse, print};
+pub use config::RecordsMerge;
 pub use config::link::{CodeLink, LinkError};
 pub use repository::{ForeignBlocker, message, steps};
 pub use repository::{

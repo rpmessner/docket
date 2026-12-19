@@ -1,9 +1,5 @@
 use super::{Accounted, CliError, Evidence, Repository, output};
-use docket_core::{
-    Approval, Decision, Status, TicketType,
-    pickup::Pickup,
-    stalled::{StaleHold, board_account},
-};
+use docket_core::{Approval, Decision, Status, TicketType, pickup::Pickup, stalled::StaleHold};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -151,6 +147,7 @@ pub(super) fn observe<'a>(
     live: Option<&BTreeSet<String>>,
     pulls: (Option<&BTreeSet<String>>, Option<&'static str>),
     owns: &dyn Fn(&str) -> bool,
+    slots: &docket_core::stalled::Slotted,
 ) -> Result<(BTreeMap<String, Accounted>, Board<'a>), CliError> {
     observe_with(
         repo,
@@ -159,7 +156,7 @@ pub(super) fn observe<'a>(
         live,
         pulls,
         owns,
-        board_account(repo, evidence),
+        docket_core::stalled::board_account_slotted(repo, evidence, jiff::Timestamp::now(), slots),
     )
 }
 
@@ -234,6 +231,7 @@ fn observe_with<'a>(
             | Pickup::WaitingOnYou
             | Pickup::WaitingForUndo
             | Pickup::WaitingForSlot
+            | Pickup::Granted
             | Pickup::Map => {}
         }
     }
@@ -310,6 +308,7 @@ fn record_attention(
             | Accounted::Held { .. }
             | Accounted::InReview { .. }
             | Accounted::WaitingForSlot { .. }
+            | Accounted::Map { .. }
             | Accounted::WaitingForUndo
             | Accounted::BlockedBy { .. }
             | Accounted::Stalled { .. } => {}
