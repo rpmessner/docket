@@ -312,6 +312,11 @@ pub enum Wake {
     RemovedGo(String),
     Proposal(std::sync::Arc<crate::work_approval::Incomplete>),
     Ready(Vec<String>),
+    Granted {
+        ticket: String,
+        job: crate::slots::JobKind,
+        start_by: String,
+    },
     NewTickets(Vec<String>),
     Merged(String, u64),
     Closed(String, u64),
@@ -423,6 +428,16 @@ impl Wake {
             Self::Ready(ids) if !ids.is_empty() && ids.iter().all(|id| crate::valid_id(id)) => {
                 format!("[docket] ready: {}", ids.join(" "))
             }
+            Self::Granted {
+                ticket,
+                job,
+                start_by,
+            } if crate::valid_id(ticket) && crate::slots::notice::valid_start_by(start_by) => {
+                format!(
+                    "[docket] {}",
+                    crate::slots::notice::text(ticket, *job, start_by)
+                )
+            }
             Self::Advisory { pull, head, check }
                 if crate::forge::pull_identity(pull).is_some()
                     && crate::pull::valid_head(head)
@@ -458,6 +473,7 @@ impl Wake {
             | Self::RemovedGo(_)
             | Self::Proposal(_)
             | Self::Ready(_)
+            | Self::Granted { .. }
             | Self::NewTickets(_)
             | Self::Merged(..)
             | Self::Advisory { .. }
@@ -548,6 +564,16 @@ mod tests {
             Wake::Unparked("..".into()),
             Wake::Unparked("alpha; next".into()),
             Wake::Unparked("alpha\nnext".into()),
+            Wake::Granted {
+                ticket: "alpha; next".into(),
+                job: crate::slots::JobKind::New,
+                start_by: "14:32".into(),
+            },
+            Wake::Granted {
+                ticket: "alpha-1".into(),
+                job: crate::slots::JobKind::New,
+                start_by: "14:32\nnext".into(),
+            },
             Wake::Advisory {
                 pull: "https://github.com/demo/alpha/pull/7".into(),
                 head: "a".repeat(40),

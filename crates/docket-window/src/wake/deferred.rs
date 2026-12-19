@@ -116,8 +116,12 @@ fn subjects(notice: &Wake, ticket: Option<&str>) -> Vec<Subject> {
             ticket.map(str::to_owned),
         ),
         // Ready has its own receipts. A merger replacement is never owed a copy.
-        // Unparked is best-effort only.
-        Wake::Ready(_) | Wake::Merged(..) | Wake::Unparked(_) | Wake::Approved(_) => {
+        // Unparked is best-effort only. Grants are sent by the slot read, not here.
+        Wake::Ready(_)
+        | Wake::Granted { .. }
+        | Wake::Merged(..)
+        | Wake::Unparked(_)
+        | Wake::Approved(_) => {
             return Vec::new();
         }
     }]
