@@ -800,16 +800,29 @@ class UndoTests(unittest.TestCase):
         self.assertNotIn(self.shared_dir, runner.removed_dirs)
         self.assertIn(managed, runner.removed_files)
 
-    def test_undo_dry_run_makes_no_changes_and_cli_refuses_non_root_apply(self):
+    def test_undo_dry_run_proceeds_when_stub_reports_no_agent_processes(self):
+        self._write_manifest()
+        runner = RecordingRunner()
+        lines = agent_user.run_undo(
+            self.manifest, apply=False, system=self._system(procs=[]), runner=runner
+        )
+        self.assertIn('dry-run', lines[0].lower())
+        self.assertIn('userdel --remove agent', '\n'.join(lines))
+        self.assertEqual(runner.commands, [])
+        self.assertTrue(self.manifest.exists())
+
+    def test_undo_dry_run_refuses_when_stub_reports_agent_processes(self):
+        self._write_manifest()
+        system = self._system(procs=[agent_user.ProcessInfo(555, self.agent_uid, 'herdr-core')])
+        runner = RecordingRunner()
+        with self.assertRaises(ValueError):
+            agent_user.run_undo(self.manifest, apply=False, system=system, runner=runner)
+        self.assertEqual(runner.commands, [])
+        self.assertTrue(self.manifest.exists())
+
+    def test_undo_cli_refuses_non_root_apply(self):
         self._write_manifest()
         script = Path(__file__).with_name('agent-user-undo')
-        dry = subprocess.run(
-            [str(script), '--manifest', str(self.manifest)],
-            text=True, capture_output=True, timeout=10,
-        )
-        self.assertEqual(dry.returncode, 0, dry.stderr)
-        self.assertIn('dry-run', dry.stdout.lower())
-        self.assertTrue(self.manifest.exists())
         if os.geteuid() != 0:
             applied = subprocess.run(
                 [str(script), '--manifest', str(self.manifest), '--apply'],
