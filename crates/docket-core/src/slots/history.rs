@@ -55,6 +55,11 @@ pub struct WaitLine {
     /// A start seen with no grant.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ungranted: bool,
+    /// The machine's total builds when a grant was made. Added after the first
+    /// history lines, so older granted lines lack it and their minutes are
+    /// unmeasured in the capacity report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<usize>,
 }
 
 impl WaitLine {
@@ -72,6 +77,7 @@ impl WaitLine {
             why: None,
             go_at: None,
             ungranted: false,
+            total: None,
         }
     }
 }

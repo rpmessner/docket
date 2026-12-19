@@ -7,6 +7,7 @@ pub mod inputs;
 pub mod lifecycle;
 mod rank;
 pub mod reading;
+pub mod report;
 
 pub use rank::{TIERS, rank};
 
