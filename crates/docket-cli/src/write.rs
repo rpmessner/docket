@@ -91,6 +91,9 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
         }
         .map_err(CliError::Stdout);
     }
+    if let ("score", [id]) = (args.cmd.path, args.words.as_slice()) {
+        return score(root, id, &args.options, args.json);
+    }
     if let ("note", [id, text]) = (args.cmd.path, args.words.as_slice()) {
         let ticket = Repository::note(root, id, &note::actor(&args.options)?, text)?;
         return output::ticket(&ticket, args.json).map_err(CliError::Stdout);
@@ -282,6 +285,81 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         writeln!(io::stderr().lock(), "{notice}")?;
     }
     output::ticket(&ticket, args.json).map_err(CliError::Stdout)
+}
+
+/// Show a ticket's stored Jev record, or set or clear its override.
+fn score(root: &Path, id: &str, options: &Options<'_>, json: bool) -> Result<(), CliError> {
+    use docket_core::jev::{self, JevScore, Model, Override, parse_size};
+    #[derive(serde::Serialize)]
+    struct Shown<'a> {
+        id: &'a str,
+        size: docket_core::slots::Size,
+        model: Option<Model>,
+        #[serde(flatten)]
+        record: &'a JevScore,
+    }
+    let size = options.get("--size").map(|s| parse_size(s)).transpose();
+    let model = options.get("--model").map(|s| Model::parse(s)).transpose();
+    let (size, model) = (size.map_err(|e| usage(&e))?, model.map_err(|e| usage(&e))?);
+    let reason = options.get("--reason").copied();
+    let record = if options.contains_key("--clear") {
+        if size.is_some() || model.is_some() || reason.is_some() {
+            return Err(usage("use --clear alone").into());
+        }
+        jev::set_override(root, id, None)?
+    } else if size.is_some() || model.is_some() || reason.is_some() {
+        let reason = reason.ok_or_else(|| usage("an override requires --reason"))?;
+        let by = std::env::var("HC_TERMINAL_ID")
+            .map_err(|_missing| usage("run score overrides in a Herdr terminal"))?;
+        let value = Override::new(size, model, reason, &by).map_err(|e| usage(&e))?;
+        jev::set_override(root, id, Some(value))?
+    } else {
+        Repository::load(root)?
+            .get(id)
+            .ok_or_else(|| usage("ticket not found"))?;
+        jev::load(root)?.remove(id).unwrap_or_default()
+    };
+    let shown = Shown {
+        id,
+        size: record.size(),
+        model: record.model(),
+        record: &record,
+    };
+    if json {
+        return output::json(&shown).map_err(CliError::Stdout);
+    }
+    print_score(&mut io::stdout().lock(), id, &record).map_err(CliError::Stdout)
+}
+
+fn print_score(
+    out: &mut impl io::Write,
+    id: &str,
+    record: &docket_core::jev::JevScore,
+) -> io::Result<()> {
+    use docket_core::jev::Model;
+    writeln!(
+        out,
+        "{id}: ranks {}, {}.",
+        record.size().as_str(),
+        record.model().map_or("default builder", Model::as_str)
+    )?;
+    match &record.score {
+        Some(s) => writeln!(
+            out,
+            "Jev {} at {}: size {} ({:.2}), model {} ({:.2}).",
+            s.jev_model,
+            s.at,
+            s.size_pick.as_str(),
+            s.size_confidence,
+            s.model_pick.as_str(),
+            s.model_confidence
+        )?,
+        None => writeln!(out, "No Jev score.")?,
+    }
+    if let Some(o) = &record.r#override {
+        writeln!(out, "Override by {} at {}: {}", o.by, o.at, o.reason)?;
+    }
+    Ok(())
 }
 
 fn existing(repo: &Repository, id: &str) -> io::Result<Ticket> {

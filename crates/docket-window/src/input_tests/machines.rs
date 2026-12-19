@@ -1373,3 +1373,67 @@ fn assert_signed_refusals_and_keyboard(s: &mut Session, width: u16) {
         "Enter must activate Approve on desktop at width {width}"
     );
 }
+
+#[test]
+fn far_pull_card_opens_github() {
+    for width in [658_u16, 1198] {
+        let mut s = Session::sized(f32::from(width), 1040.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.restart_answers(s.dir.path());
+            shell.machines.fixture("list", vec![]);
+        });
+        s.draw();
+        s.hit("work_mac");
+        s.shell
+            .update(&mut s.app, |shell, _| shell.machines.pull_fixture(false));
+        s.draw();
+        s.hit("Pull requests");
+        s.draw();
+        assert!(s.visible("Open on GitHub ↗"));
+        s.hit("Open on GitHub ↗");
+        // The far machines view returns its own state without recorded_open,
+        // so read the opener's record from the shell.
+        let opened = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.evidence.recorded.clone());
+        assert_eq!(
+            opened.as_deref(),
+            Some("https://github.com/demo/alpha/pull/42")
+        );
+    }
+}
+
+#[test]
+fn far_pull_card_shots() {
+    let Some(dir) = std::env::var_os("DOCKET_FAR_PULL_SHOTS") else {
+        return;
+    };
+    let suffix =
+        std::env::var("DOCKET_FAR_PULL_SHOT_SUFFIX").unwrap_or_else(|_| "after".to_owned());
+    for width in [1198_u16, 658] {
+        for (theme_name, appearance) in [
+            ("dark", docket_platform::Appearance::Dark),
+            ("light", docket_platform::Appearance::Light),
+        ] {
+            let mut s = Session::sized(f32::from(width), 1040.);
+            s.shell.update(&mut s.app, |shell, _| {
+                shell.machines.restart_answers(s.dir.path());
+                shell.machines.fixture("list", vec![]);
+            });
+            s.draw();
+            s.hit("work_mac");
+            s.shell.update(&mut s.app, |shell, _| {
+                shell.machines.pull_fixture(false);
+                if let Some(model) = shell.model.as_mut() {
+                    model.theme = crate::theme::Theme::default()
+                        .resolve(Some(appearance))
+                        .pinned();
+                }
+            });
+            s.draw();
+            s.hit("Pull requests");
+            s.draw();
+            s.save_offscreen_fixture(&dir, &format!("far-pull-{width}-{theme_name}-{suffix}"));
+        }
+    }
+}

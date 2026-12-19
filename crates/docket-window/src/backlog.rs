@@ -239,7 +239,12 @@ impl Shell {
                                 Some(seen),
                                 Role::Owner,
                             )
-                            .map(|(ticket, saved)| (Some(saved), ticket.is_backlogged()))
+                            .map(|(ticket, saved)| {
+                                if a == Triage::MarkGo {
+                                    crate::jev::after_go(&target);
+                                }
+                                (Some(saved), ticket.is_backlogged())
+                            })
                             .map_err(|e| crate::go::approval_error(&e))
                         }
                         None => receipt

@@ -1,0 +1,31 @@
+# Loop: docket-u0h
+
+- Build name: resultstab
+- Tickets: docket-u0h
+- Worktree: ~/dev/utils/resultstab
+- Branch: feat/docket-u0h-results-tab
+- Base SHA: 5cf1ebd33cd9c206b39aa89dd656e4e6031d1427
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Model policy: default
+- Stage log: {"at": "2026-12-19T05:24:25Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name researchreview --branch design/docket-u0h-research-review", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T05:24:26Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name researchreview --branch design/docket-u0h-research-review", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T05:24:28Z", "kind": "stage", "from": "prepare", "to": "design", "graph": "allowed", "reason": "pi build started on anthropic/claude-opus-5-5", "evidence": "terminal t2wz", "foreman": "t2j6"}
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T11:32:14Z", "kind": "stage", "from": "design", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-haiku-5-5", "evidence": "terminal t2yg", "foreman": "t2j6"}
+- Switch model: anthropic/claude-opus-5-5
+- Coordinator: t2j6
+- Brief: ~/dev/utils/docket/builds/docket-u0h/brief-r3.md
+- Report: ~/dev/utils/docket/builds/docket-u0h/report-r3.md
+- Fix rounds: 1
+- Round HEAD: 8fc6f3b2459dd3c59e78f174edfbc501a4842983
+- Previous terminal: t2yg
+- Launch: attempted
+- Terminal: t2yg
+- Startup: state=live status=working turn=3
+- Stage log: {"at": "2026-12-19T11:37:34Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-u0h/brief-r3.md", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T11:37:34Z", "kind": "stage", "from": "review", "to": "correct", "graph": "allowed", "reason": "review findings sent as a fix round", "evidence": "~/dev/utils/docket/builds/docket-u0h/brief-r3.md", "foreman": "t2j6"}
+- Design: docket-u0h docket-q-9ab70292733a4a86 db82cdfd06cb6ba8c3c246b1450a27d1b2453fa88182a6bdc359eb456e277d0b As built
+- Design replaced: docket-u0h docket-q-58309254ebccc15c 94b7a2e3b5ae0dd86a4936cf060404fa0e1ea5e8bdf6ac6a4e531835fbccd504 Results tab at 2026-12-19T16:22:49Z

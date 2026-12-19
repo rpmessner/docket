@@ -268,10 +268,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "capacity",
         "Check build slots before dispatching go work.",
         "",
-        "Counts each primary ticket once. Without a global build limit or a live Herdr count, no tickets can start. The owner sets the limit in Builds.",
+        "Counts each primary ticket once. The global limit is the machine's total builds: each unparked project has one guaranteed slot inside it. Without a total or a live Herdr count, no tickets can start. The owner sets the total in Builds or with capacity set.",
         &[],
         ["capacity", "capacity --json"],
-        "Global and repo limits, running counts, IDs, remaining slots and next go IDs."
+        "Total, guaranteed and shared builds (shared = total minus unparked projects, never below zero), global and repo limits, running counts, IDs, remaining slots and next go IDs."
     ),
     command!(
         Read,
@@ -574,6 +574,48 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "capacity set",
+        "Set or clear the machine's total builds (owner only).",
+        "<number> | --clear [--repo] --owner",
+        "Same as build-limit: the global value is the total, and each unparked project's guaranteed slot is counted inside it. Agents must never change limits.",
+        &[
+            (
+                "--repo",
+                "",
+                "Apply to the current repo instead of the total."
+            ),
+            ("--clear", "", "Remove this limit."),
+            ("--owner", "", "Required. Only the owner may change limits.")
+        ],
+        ["capacity set 8 --owner", "capacity set --clear --owner"],
+        "The updated total, or the repo limit with its prefix."
+    ),
+    command!(
+        Write,
+        "capacity order",
+        "Set the project order that ranks waiting work (owner only).",
+        "<project-root>... | --clear --owner",
+        "Lists projects from the owner's docket config, top first. Projects not listed rank last in config order. Repeating a project or naming one that is not configured is refused. Agents must never change the order.",
+        &[
+            (
+                "--clear",
+                "",
+                "Remove the order; every project ranks in config order."
+            ),
+            (
+                "--owner",
+                "",
+                "Required. Only the owner may change the order."
+            )
+        ],
+        [
+            "capacity order ~/dev/utils/docket ~/dev/utils/skills --owner",
+            "capacity order --clear --owner"
+        ],
+        "The saved order, top first."
+    ),
+    command!(
+        Write,
         "build-limit",
         "Set or clear a build limit (owner only).",
         "<number> | --clear [--repo] --owner",
@@ -718,6 +760,25 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[("--clear", "", "Remove the stage instead of setting a name.")],
         ["stage app-1 'In review'", "stage app-1 --clear"],
         TICKET
+    ),
+    command!(
+        Write,
+        "score",
+        "Show or override a ticket's Jev score.",
+        "<id> [--size small|medium|large] [--model haiku|sonnet|opus] --reason <text> | --clear",
+        "Without options, shows the stored score, any override, and the size and model ranking uses.\nJev scores an opted-in project's approved ticket at Go and after a text edit before it starts. A score below 0.55, or none, ranks as medium on the default builder.\nAn override needs a reason and a size or model, wins over the score and survives rescoring. Run it in a Herdr session.",
+        &[
+            ("--size", "SIZE", "small, medium or large."),
+            ("--model", "MODEL", "haiku, sonnet or opus."),
+            ("--reason", "TEXT", "Why the override is right."),
+            ("--clear", "", "Remove the override and keep the score.")
+        ],
+        [
+            "score app-1",
+            "score app-1 --size large --reason 'Touches every crate'",
+            "score app-1 --clear"
+        ],
+        "The ticket's size, model, score and override."
     ),
     command!(
         Write,

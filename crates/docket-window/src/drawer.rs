@@ -217,7 +217,11 @@ impl Shell {
         };
         Repository::discover(&repo.root)
             .and_then(|_| repo.edit_go(id, enabled, Some(docket_core::Role::Owner)))
-            .map_err(|e| format!("Go not saved. {}. Try again.", crate::model::cause(&e)))
+            .map_err(|e| format!("Go not saved. {}. Try again.", crate::model::cause(&e)))?;
+        if enabled {
+            crate::jev::after_go(&repo.root);
+        }
+        Ok(())
     }
 
     pub(super) fn go_marker(repo: &Repository, id: &str, t: Theme) -> Option<Div> {
