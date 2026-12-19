@@ -189,11 +189,19 @@ impl Machine {
                 .collect()
         });
         let mut projects = Vec::new();
-        for ((root, repo), facts) in repos.into_iter().zip(facts) {
+        for (index, ((root, repo), facts)) in repos.into_iter().zip(facts).enumerate() {
+            // The reader's own errors stop the read. Another project's records
+            // that cannot be read leave it with no startable work, like a
+            // project that did not load; its builds still count.
+            let facts = match facts {
+                Ok(facts) => facts,
+                Err(error) if index == 0 => return Err(error),
+                Err(_unreadable) => continue,
+            };
             projects.push(Project {
                 parked: config.is_parked(root),
                 repo,
-                facts: facts?,
+                facts,
             });
         }
         Ok(projects)
