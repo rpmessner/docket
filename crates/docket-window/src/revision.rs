@@ -26,7 +26,7 @@ pub(crate) fn window_generation() -> Option<u64> {
     })
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Mark {
     /// `None` when the installed revision matches this window (no mark).
     pub(crate) relation: Option<Relation>,
