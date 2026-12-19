@@ -262,7 +262,6 @@ fn row_reflow() {
         for (open, row, next, target, copy) in cases {
             let mut s = open(width);
             let measure = |s: &mut Session| (s.bounds(row), s.bounds(next).origin);
-            let area = format!("Number area {copy}");
             // Reveal is opacity only, so the area's presence is the same at rest and hovered; the
             // bounds checks below are what proves no reflow.
             let rest = measure(&mut s);
