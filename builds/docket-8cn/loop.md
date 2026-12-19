@@ -1,0 +1,21 @@
+# Loop: docket-8cn
+
+- Build name: docket-noticeloss
+- Tickets: docket-8cn
+- Worktree: ~/dev/utils/docket-noticeloss
+- Branch: fix/docket-8cn-notice-loss
+- Base SHA: 453743d6434c5a369d2aeb4b9cf9c73bd67c987b
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-8cn/brief.md
+- Report: ~/dev/utils/docket/builds/docket-8cn/report.md
+- Fix rounds: 0
+- Model policy: default
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t2wc
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Reviewed: ~/dev/utils/docket/builds/docket-8cn/report.md at 2026-12-18T23:42:52Z

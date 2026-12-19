@@ -7,7 +7,7 @@ use super::{
 use docket_core::{Repository, Status, Triage, coordinator::Route};
 use gpui::{AppContext, Context};
 use serde::{Deserialize, Serialize};
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{io, path::Path, sync::Arc, time::Duration};
 
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 enum Subject {
@@ -18,13 +18,21 @@ enum Subject {
     Closed(String, u64, Option<String>),
     SentBack(String, String, Option<String>),
     Advisory(String, String, String, Option<String>),
+    // The pull, its head, and whether it was a watched pull (routed by the pull route).
+    Approval(String, String, bool),
 }
 
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct Record {
     subject: Subject,
     outcome: Outcome,
+    // Resends after an uncertain approval paste; absent in books written before the cap.
+    #[serde(default)]
+    resends: u8,
 }
+
+// An uncertain approval is resent on refresh this many times, then reported undelivered.
+const MAX_RESENDS: u8 = 3;
 
 impl Subject {
     fn ticket(&self) -> Option<&str> {
@@ -35,6 +43,7 @@ impl Subject {
             Self::Closed(_, _, id) | Self::SentBack(_, _, id) | Self::Advisory(_, _, _, id) => {
                 id.as_deref()
             }
+            Self::Approval(..) => None,
         }
     }
 
@@ -83,6 +92,7 @@ impl Subject {
                 head: head.clone(),
                 check: check.clone(),
             }),
+            Self::Approval(pull, _, _) => Some(Wake::Approved(pull.clone())),
         }
     }
 }
@@ -107,7 +117,9 @@ fn subjects(notice: &Wake, ticket: Option<&str>) -> Vec<Subject> {
         ),
         // Ready has its own receipts. A merger replacement is never owed a copy.
         // Unparked is best-effort only.
-        Wake::Ready(_) | Wake::Merged(..) | Wake::Unparked(_) => return Vec::new(),
+        Wake::Ready(_) | Wake::Merged(..) | Wake::Unparked(_) | Wake::Approved(_) => {
+            return Vec::new();
+        }
     }]
 }
 
@@ -127,12 +139,75 @@ pub(super) fn queue_sent_back(
             book.other.push(Record {
                 subject,
                 outcome: Outcome::Waiting,
+                resends: 0,
             });
             return true;
         }
         false
     })
     .unwrap_or(false)
+}
+
+fn is_approval(row: &Record, url: &str, head: &str, watched: bool) -> bool {
+    matches!(&row.subject, Subject::Approval(u, h, w) if u == url && h == head && *w == watched)
+}
+
+/// Keep a failed approval until a paste is confirmed. Refused and uncertain sends
+/// wait for the next refresh; an uncertain send gives up after `MAX_RESENDS`.
+/// Returns true when that cap is reached. A confirmed paste drops any kept copy,
+/// and a clean approval never touches local state.
+pub(super) fn record_approval(
+    root: &Path,
+    url: &str,
+    head: &str,
+    watched: bool,
+    result: &Result<(), DeliveryError>,
+) -> io::Result<bool> {
+    let book = store::load(root)?;
+    let prior = book
+        .other
+        .iter()
+        .find(|r| is_approval(r, url, head, watched))
+        .map(|r| r.resends);
+    let (next, resends, exhausted) = match result {
+        Ok(()) => (None, 0, false),
+        Err(DeliveryError::Refused(_)) => (Some(Outcome::Waiting), prior.unwrap_or(0), false),
+        Err(DeliveryError::Uncertain(_)) => match prior.unwrap_or(0) {
+            resends if resends < MAX_RESENDS => {
+                (Some(Outcome::Waiting), resends.saturating_add(1), false)
+            }
+            resends => (Some(Outcome::Uncertain), resends, true),
+        },
+        Err(DeliveryError::Invalid(reason)) => (
+            Some(Outcome::Dropped(reason.clone())),
+            prior.unwrap_or(0),
+            false,
+        ),
+    };
+    let stored = prior.is_some();
+    match next {
+        None if !stored => {}
+        None => store::update(root, |book| {
+            book.other.retain(|r| !is_approval(r, url, head, watched));
+        })?,
+        Some(outcome) => store::update(root, |book| {
+            if let Some(row) = book
+                .other
+                .iter_mut()
+                .find(|r| is_approval(r, url, head, watched))
+            {
+                row.outcome = outcome;
+                row.resends = resends;
+            } else {
+                book.other.push(Record {
+                    subject: Subject::Approval(url.to_owned(), head.to_owned(), watched),
+                    outcome,
+                    resends,
+                });
+            }
+        })?,
+    }
+    Ok(exhausted)
 }
 
 pub(super) fn attempt(
@@ -157,6 +232,7 @@ pub(super) fn attempt(
                             book.other.push(Record {
                                 subject,
                                 outcome: Outcome::Waiting,
+                                resends: 0,
                             });
                         }
                     }
@@ -234,6 +310,22 @@ impl Record {
         }
         let result = notice.attempt(route);
         self.apply(root, Receipt::Sending, super::response(&result, true))?;
+        let result = if let Subject::Approval(url, head, watched) = &self.subject {
+            {
+                let exhausted = record_approval(root, url, head, *watched, &result)
+                    .map_err(|e| DeliveryError::Invalid(format!("Could not save notice: {e}")))?;
+                match result {
+                    Err(DeliveryError::Uncertain(reason)) if exhausted => {
+                        Err(DeliveryError::Uncertain(format!(
+                            "undelivered after {MAX_RESENDS} resends: {reason}"
+                        )))
+                    }
+                    other => other,
+                }
+            }
+        } else {
+            result
+        };
         if result.is_ok()
             && let Wake::SentBack(record) = &mut notice
             && let Some(address) = route.address()
@@ -266,10 +358,15 @@ fn replay_round(
     records
         .into_iter()
         .map(|(record, stale)| {
-            let route = record
-                .subject
-                .ticket()
-                .map_or(&pull, |id| routes.ticket(Some(id)));
+            // An unwatched approval goes to the repo coordinator, like its first paste.
+            let route = if matches!(record.subject, Subject::Approval(_, _, false)) {
+                &routes.repo
+            } else {
+                record
+                    .subject
+                    .ticket()
+                    .map_or(&pull, |id| routes.ticket(Some(id)))
+            };
             record.replay(root, route, stale)
         })
         .collect()
@@ -330,7 +427,8 @@ impl store::Book {
                 Subject::Decision(_)
                 | Subject::Triage(..)
                 | Subject::Removed(_)
-                | Subject::Proposal(_) => false,
+                | Subject::Proposal(_)
+                | Subject::Approval(..) => false,
             };
             let address = row.subject.ticket().map_or_else(
                 || model.pull_coordinator(root),
@@ -445,6 +543,57 @@ mod tests {
     use crate::wake::{Receipt, Response};
 
     #[test]
+    fn approval_is_kept_on_failure_and_dropped_on_delivery() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        let (url, head) = ("https://github.com/o/r/pull/7", "abc123");
+        let refused = Err(DeliveryError::Refused("terminal busy".into()));
+        record_approval(root, url, head, true, &refused).unwrap();
+        record_approval(root, url, head, true, &refused).unwrap();
+        assert_eq!(store::load(root).unwrap().other.len(), 1);
+        assert_eq!(
+            store::load(root).unwrap().other[0].outcome,
+            Outcome::Waiting
+        );
+        let uncertain = Err(DeliveryError::Uncertain("timed out".into()));
+        record_approval(root, url, head, true, &uncertain).unwrap();
+        assert_eq!(
+            store::load(root).unwrap().other[0].outcome,
+            Outcome::Waiting
+        );
+        assert_eq!(store::load(root).unwrap().other[0].resends, 1);
+        for _ in 0..2 {
+            record_approval(root, url, head, true, &uncertain).unwrap();
+        }
+        assert!(record_approval(root, url, head, true, &uncertain).unwrap());
+        assert_eq!(
+            store::load(root).unwrap().other[0].outcome,
+            Outcome::Uncertain
+        );
+        assert_eq!(store::load(root).unwrap().other[0].resends, 3);
+        record_approval(root, url, head, true, &Ok(())).unwrap();
+        assert!(store::load(root).unwrap().other.is_empty());
+        // A fresh approval after a confirmed one starts its resend count again.
+        assert!(!record_approval(root, url, head, true, &uncertain).unwrap());
+        assert_eq!(store::load(root).unwrap().other[0].resends, 1);
+    }
+
+    #[test]
+    fn clean_approval_writes_no_local_state() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        record_approval(root, "https://github.com/o/r/pull/7", "abc", true, &Ok(())).unwrap();
+        assert!(
+            !root
+                .join(".git")
+                .join(docket_core::store_paths::ROOT)
+                .exists()
+        );
+    }
+
+    #[test]
     fn only_one_reader_can_reserve_a_paste() {
         let repo = tempfile::tempdir().unwrap();
         let root = repo.path();
@@ -452,6 +601,7 @@ mod tests {
         let mut first = Record {
             subject: Subject::Decision("test-1".into()),
             outcome: Outcome::Waiting,
+            resends: 0,
         };
         store::update(root, |book| book.other.push(first.clone())).unwrap();
         let mut second = first.clone();

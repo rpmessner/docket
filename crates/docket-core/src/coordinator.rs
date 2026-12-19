@@ -354,7 +354,7 @@ impl Config {
         }
         Some(match candidates {
             [] => return None,
-            [(address, terminal)] if terminal.agent().is_ok() => Route::Label {
+            [(address, terminal)] if terminal.agent_or_child() => Route::Label {
                 address: (*address).clone(),
             },
             [(address, _)] => match fallback {
@@ -595,6 +595,33 @@ mod tests {
         assert_eq!(link(None, &live).ended.unwrap().address, "t1");
         assert_eq!(link(Some("app-a"), &live).ended.unwrap().address, "t2");
         assert!(link(Some("app-b"), &live).ended.is_none());
+    }
+
+    #[test]
+    fn busy_coordinator_running_a_child_command_stays_reachable() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let config = Config {
+            repos: vec![root.clone()],
+            watch: vec![root.clone()],
+            ..Config::default()
+        };
+        // The agent runs a child command, so its foreground program is not the agent.
+        let mut t: crate::herdr::Terminal = serde_json::from_str(r#"{"state":"live","labels":{"role":"coordinator"},"foreground":{"name":"git"},"status":{"app":"pi","state":"working"}}"#).unwrap();
+        t.cwd = Some(root.clone());
+        let mut snapshot = Snapshot::default();
+        snapshot.terminals.insert("t1".into(), t);
+        let live = Ok(snapshot);
+        assert_eq!(config.resolve(&root, &live).own_address(), Some("t1"));
+        assert_eq!(config.resolve_pull(&root, &live).own_address(), Some("t1"));
     }
 
     #[test]

@@ -160,6 +160,15 @@ impl Terminal {
         Ok(&status.state)
     }
 
+    /// A coordinator running a child command still owns its agent. Delivery re-checks its state.
+    pub(crate) fn agent_or_child(&self) -> bool {
+        self.agent().is_ok()
+            || matches!(
+                self.foreground_agent(),
+                Err("agent no longer in foreground")
+            )
+    }
+
     pub(crate) fn agent(&self) -> Result<&str, &'static str> {
         match self.foreground_agent()? {
             state @ ("idle" | "working" | "done" | "error") => Ok(state),
