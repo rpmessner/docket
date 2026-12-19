@@ -111,7 +111,7 @@ fn unset_total_keeps_the_no_limit_path() {
     let me = root.display().to_string();
     checkout(&root, "", &[&me, SIBLINGS[0]]);
     let value = json(&root);
-    assert!(value.total.is_none() && value.shared.is_none(), "{value}");
+    assert!(value.total.is_none() && value.shared.is_none(), "{value:?}");
     assert_eq!(value.guaranteed, 2);
 }
 
