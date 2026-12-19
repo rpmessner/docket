@@ -567,8 +567,10 @@ pub(crate) fn rail_tab(
         .when(selected, |d| {
             d.border_l_0()
                 .border_r_0()
+                .border_b_0()
+                .h(px(31.))
                 .relative()
-                .top(px(-1.))
+                .top(px(-1.5))
                 .left(px(1.))
                 .pt(px(2.))
                 .child(
