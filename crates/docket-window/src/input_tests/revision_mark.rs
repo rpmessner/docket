@@ -1,6 +1,6 @@
 //! The Local tab's revision mark: the dot's presence and the card's open state.
 use super::*;
-use crate::revision::Mark;
+use crate::revision::{DRAFTS_FAILED, Failure, Mark, START_FAILED};
 use docket_wire::{InstalledRevision, Relation};
 
 const INSTALLED: &str = "2222222222222222222222222222222222222222";
@@ -50,31 +50,57 @@ fn clearing_the_mark_closes_the_card() {
     );
 }
 
-/// The owner's copy, docket-q-b0a52a002a21cce2: the card never shows the path
-/// or the `--version` failure; those go to the window's log.
-#[test]
-fn failed_relaunch_shows_the_owner_copy_and_logs_the_path() {
-    let reason = "/home/viewer/.cargo/bin/docket --version failed";
+/// Shows `failure`'s copy after a relaunch that left the window open, and
+/// returns every painted name.
+fn fail_relaunch(failure: Failure, reason: &str) -> (Session, Vec<String>) {
     let mut s = Session::sized(1200., 800.);
     set_mark(&mut s, Some(Relation::CliNewer));
     s.shell.update(&mut s.app, Shell::toggle_revision);
     s.shell.update(&mut s.app, |shell, _| {
-        shell.relaunch_did_not_start(reason.into());
+        shell.relaunch_failed(failure, reason.into());
     });
     s.draw();
-    assert!(s.visible(crate::revision::START_FAILED));
-    let painted: Vec<String> = s
+    let painted = s
         .app
         .update(|cx| cx.global::<Targets>().0.keys().cloned().collect());
+    (s, painted)
+}
+
+fn logged(s: &mut Session, reason: &str) -> bool {
+    s.records()
+        .iter()
+        .any(|r| matches!(&r.detail, Detail::RelaunchFailed { reason: logged } if logged == reason))
+}
+
+/// docket-q-b0a52a002a21cce2: the card never shows the path or the
+/// `--version` failure; those go to the window's log.
+#[test]
+fn failed_relaunch_shows_the_owner_copy_and_logs_the_path() {
+    let reason = "/home/viewer/.cargo/bin/docket --version failed";
+    let (mut s, painted) = fail_relaunch(Failure::Start, reason);
+    assert!(s.visible(START_FAILED));
     assert!(
         painted
             .iter()
             .all(|name| !name.contains("/home/viewer") && !name.contains("--version")),
         "a path reached the card: {painted:?}"
     );
-    let records = s.records();
-    assert!(records.iter().any(|r| matches!(
-        &r.detail,
-        Detail::RelaunchFailed { reason: logged } if logged == reason
-    )));
+    assert!(logged(&mut s, reason));
+}
+
+/// docket-q-72d8b235fb91c7ba: a drafts-save failure shows its own copy; the
+/// raw error goes to the window's log only.
+#[test]
+fn drafts_save_failure_shows_the_owner_copy_and_logs_the_error() {
+    let reason = "Cannot save drafts: cannot preserve drafts without state directory";
+    let (mut s, painted) = fail_relaunch(Failure::Drafts, reason);
+    assert!(s.visible(DRAFTS_FAILED));
+    assert!(!s.visible(START_FAILED));
+    assert!(
+        painted
+            .iter()
+            .all(|name| !name.contains("Cannot save drafts") && !name.contains("state directory")),
+        "the raw error reached the card: {painted:?}"
+    );
+    assert!(logged(&mut s, reason));
 }

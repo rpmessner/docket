@@ -140,22 +140,26 @@ impl Mark {
 pub(crate) const START_FAILED: &str =
     "Couldn't relaunch: the installed docket didn't start. Reinstall it, then try again.";
 
-/// Why Relaunch to update left the window open.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The owner's copy for a relaunch stopped because open drafts could not be
+/// saved (docket-q-72d8b235fb91c7ba).
+pub(crate) const DRAFTS_FAILED: &str =
+    "Couldn't relaunch: your drafts couldn't be saved, so the window stayed open.";
+
+/// Why Relaunch to update left the window open. Either way the raw reason
+/// goes to the window's log only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
-    /// The installed docket did not start. The raw reason, with its path, is
-    /// in the window's log only.
+    /// The installed docket did not start.
     Start,
-    /// Open drafts could not be saved first. Shown as written until the owner
-    /// picks copy for it (docket-q-72d8b235fb91c7ba).
-    Drafts(String),
+    /// Open drafts could not be saved first.
+    Drafts,
 }
 
 impl Failure {
-    fn copy(&self) -> &str {
+    const fn copy(self) -> &'static str {
         match self {
             Self::Start => START_FAILED,
-            Self::Drafts(message) => message,
+            Self::Drafts => DRAFTS_FAILED,
         }
     }
 }
@@ -230,8 +234,7 @@ impl Shell {
             return;
         }
         if let Err(e) = self.save_relaunch_session(cx) {
-            self.revision
-                .fail(Failure::Drafts(format!("Cannot save drafts: {e}")));
+            self.relaunch_failed(Failure::Drafts, format!("Cannot save drafts: {e}"));
             cx.notify();
             return;
         }
@@ -246,16 +249,16 @@ impl Shell {
         match result {
             Ok(()) => cx.quit(),
             Err(reason) => {
-                self.relaunch_did_not_start(reason);
+                self.relaunch_failed(Failure::Start, reason);
                 cx.notify();
             }
         }
     }
 
-    /// Logs the raw reason and shows the owner's copy, never the path.
-    pub(crate) fn relaunch_did_not_start(&mut self, reason: String) {
+    /// Logs the raw reason and shows the owner's copy, never the reason.
+    pub(crate) fn relaunch_failed(&mut self, failure: Failure, reason: String) {
         self.record(docket_wire::Detail::RelaunchFailed { reason });
-        self.revision.fail(Failure::Start);
+        self.revision.fail(failure);
     }
 
     pub(crate) fn revision_marker(&self, t: Theme, cx: &Context<Self>) -> Option<Stateful<Div>> {
@@ -370,7 +373,6 @@ impl Shell {
         if let Some(failure) = self
             .revision
             .failure
-            .as_ref()
             .filter(|_| self.revision.card == State::Failed)
         {
             let copy = failure.copy().to_owned();
@@ -450,11 +452,11 @@ mod tests {
         mark.transition(Event::Toggle);
         mark.fail(Failure::Start);
         assert_eq!(
-            (mark.card, mark.failure.clone()),
+            (mark.card, mark.failure),
             (State::Failed, Some(Failure::Start))
         );
         mark.transition(Event::Dismiss);
-        assert_eq!((mark.card, mark.failure.clone()), (State::Closed, None));
+        assert_eq!((mark.card, mark.failure), (State::Closed, None));
         // A failure reported after the card closed is not shown.
         mark.fail(Failure::Start);
         assert_eq!((mark.card, mark.failure), (State::Closed, None));
