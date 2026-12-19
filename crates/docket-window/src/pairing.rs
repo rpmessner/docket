@@ -133,6 +133,8 @@ pub(crate) struct Sheet {
     pub(crate) error: Option<String>,
     pub(crate) peer_confirmed: bool,
     pub(crate) deadline: Option<Instant>,
+    /// Set by the render pass before the top bar; the Pairing button shows its icon when true.
+    pub(crate) collapsed: bool,
     /// Transcript and epoch of the pairing shown in `Paired`, `UnpairConfirm` or `RevocationPending`.
     pub(crate) pair: Option<(String, u64)>,
     /// Trust store root; `None` is the protected default location.
@@ -153,6 +155,7 @@ impl Default for Sheet {
             error: None,
             peer_confirmed: false,
             deadline: None,
+            collapsed: false,
             pair: None,
             root: None,
             peer: Arc::new(Unavailable),

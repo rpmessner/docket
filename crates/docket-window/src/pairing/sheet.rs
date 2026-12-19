@@ -5,7 +5,10 @@ use crate::{Shell, kit, theme::Theme};
 use docket_core::pull::signed::{
     ApprovalJournal, Direction, PairStatus, PairingRecord, UnavailableKeyProvider,
 };
-use gpui::{Div, KeyDownEvent, ParentElement as _, Styled as _, Window, div, prelude::*, px, rgb};
+use gpui::{
+    AvailableSpace, Div, KeyDownEvent, ParentElement as _, Styled as _, Window, div, prelude::*,
+    px, rgb, size,
+};
 use std::{sync::Arc, time::Duration, time::Instant};
 
 /// What a sheet button does. Effects run in `Shell`, outside the table.
@@ -234,87 +237,22 @@ impl Shell {
         }
     }
 
-    /// Whether the Pairing button is on the local bar. The project budget reserves its width
-    /// only when this is true.
+    /// The Pairing button is on the local top bar on every local screen.
     pub(crate) fn pairing_button_shown(&self) -> bool {
-        if self.machines.selected.is_some() {
-            return false;
-        }
-        // Design round 2 (docket-6wr): B shows the bar button only while a request waits.
-        if cfg!(test) && design_option().is_some_and(|o| o.starts_with('B')) {
-            return self.pairing_waiting() || self.pairing_recording_paired();
-        }
-        true
+        self.machines.selected.is_none()
     }
 
-    fn pairing_waiting(&self) -> bool {
-        self.pairing.peer.incoming().is_some()
-    }
-
-    fn pairing_recording_paired(&self) -> bool {
-        self.pairing
-            .records()
-            .iter()
-            .any(|r| r.local_role == Direction::Recording && matches!(r.status, PairStatus::Active))
-    }
-
-    /// Entry in the + machine menu: opens the recording comparison when a request waits.
-    pub(crate) fn pairing_menu_entry(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let status = if self.pairing_waiting() {
-            "A pairing request is waiting."
-        } else {
-            "No pairing requests waiting."
-        };
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(rgb(t.muted))
-                    .child(status),
-            )
-            .child(
-                kit::secondary(t, "pairing-menu", "Pairing".into(), kit::State::Rest)
-                    .aria_label("Pairing")
-                    .map(crate::hit!("Pairing menu"))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.pairing_open_local();
-                        cx.notify();
-                    })),
-            )
-    }
-
-    /// The Pairing button on the local top bar, with a waiting badge for an incoming request
-    /// and a count of this machine's recording pairings.
+    /// Pairing button on the local top bar, collapsed to its icon when the project tabs would
+    /// have no room left after the words (`docket-q-238ab94e4228bfdc`, option A). The collapse
+    /// decision is measured in `project_room`, which has the mutable context measuring needs.
     pub(crate) fn pairing_button(&self, bar: Div, t: Theme, cx: &Context<Self>) -> Div {
         if !self.pairing_button_shown() {
             return bar;
         }
-        // MOCK for design round 2: option A collapses on a long project list, test builds only.
-        let collapse = cfg!(test)
-            && design_option().is_some_and(|o| o == "A")
-            && self.model.as_ref().is_some_and(|m| m.repos.len() > 4);
-        let label = if collapse {
+        let label = if self.pairing.collapsed {
             "⇆".to_owned()
-        } else if self.pairing.peer.incoming().is_some() {
-            "Pairing".to_owned()
         } else {
-            let paired = self
-                .pairing
-                .records()
-                .iter()
-                .filter(|r| {
-                    r.local_role == Direction::Recording && matches!(r.status, PairStatus::Active)
-                })
-                .count();
-            if paired == 0 {
-                "Pairing".to_owned()
-            } else {
-                format!("Pairing ({paired})")
-            }
+            self.pairing_words()
         };
         let waiting = self.pairing.peer.incoming().is_some();
         let button = kit::secondary(t, "pairing-local", label, kit::State::Rest)
@@ -343,6 +281,53 @@ impl Shell {
                     )
                 }),
         )
+    }
+
+    /// The words label: `Pairing`, or `Pairing (n)` for recording pairings on this machine.
+    fn pairing_words(&self) -> String {
+        let paired = self
+            .pairing
+            .records()
+            .iter()
+            .filter(|r| {
+                r.local_role == Direction::Recording && matches!(r.status, PairStatus::Active)
+            })
+            .count();
+        if paired == 0 {
+            "Pairing".to_owned()
+        } else {
+            format!("Pairing ({paired})")
+        }
+    }
+
+    /// Collapse when the words would leave the project tabs no room at all: the room left
+    /// after the words button must still hold the Projects control and its gap. Stores the
+    /// decision for `pairing_button`.
+    pub(crate) fn pairing_measure_collapse(
+        &self,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let base = self.project_room_base(t, window, cx);
+        let words = measure(
+            div().child(kit::secondary(
+                t,
+                "pairing-measure",
+                self.pairing_words(),
+                kit::State::Rest,
+            )),
+            window,
+            cx,
+        );
+        let chrome = measure(
+            div().child(crate::view::projects_button(t, false)),
+            window,
+            cx,
+        );
+        base.saturating_sub(words.saturating_add(8))
+            .saturating_sub(chrome.saturating_add(10))
+            == 0
     }
 
     /// Check desktop: close only once the pairing is no longer pending on disk.
@@ -779,11 +764,12 @@ impl Shell {
     }
 }
 
-/// Design round 2 switch (docket-6wr). Callers check `cfg!(test)` first, so production never
-/// reads it; the option pictures use the real code path.
-pub(crate) fn design_option() -> Option<String> {
-    let Ok(option) = std::env::var("DOCKET_6WR_OPTION") else {
-        return None;
-    };
-    Some(option)
+/// Width of an element laid out at its natural size, as the top bar measures chips.
+fn measure(el: Div, window: &mut Window, cx: &mut Context<Shell>) -> u32 {
+    let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+    let mut element = el
+        .font_family(crate::theme::font(cx))
+        .text_size(px(13.))
+        .into_any_element();
+    u32::from(element.layout_as_root(space, window, cx).width.ceil())
 }

@@ -491,6 +491,7 @@ impl Render for Shell {
             .map_or_else(Theme::default, |m| m.theme)
             .for_window(window);
         self.picker.wrapped = self.wrap_bar(t, window, cx);
+        self.pairing.collapsed = self.pairing_measure_collapse(t, window, cx);
         self.selection.frame(t.border);
         if let Some(name) = self.machines.selected.clone() {
             self.checkins.close();

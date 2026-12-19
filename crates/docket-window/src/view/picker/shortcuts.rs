@@ -189,17 +189,27 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> u32 {
+        let room = self.project_room_base(t, window, cx);
+        // The Pairing button shares this row on the local screen; reserve its width too.
+        if self.pairing_button_shown() {
+            room.saturating_sub(width(self.pairing_button(row(), t, cx), window, cx))
+                .saturating_sub(8)
+        } else {
+            room
+        }
+    }
+    /// Room for the project tabs before the Pairing button is placed.
+    pub(crate) fn project_room_base(
+        &self,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u32 {
         let mut room = self.single_width().saturating_sub(2 * Theme::HEADER_GUTTER);
         if !self.picker.wrapped {
             room = room
                 .saturating_sub(width(self.machine_row(t, cx), window, cx))
                 .saturating_sub(8);
-            // The Pairing button shares this row on the local screen; reserve its width too.
-            if self.pairing_button_shown() {
-                room = room
-                    .saturating_sub(width(self.pairing_button(row(), t, cx), window, cx))
-                    .saturating_sub(8);
-            }
             if let Some(requests) = self.request_strip(t, cx) {
                 let request_cluster = row().child(requests).child(top_bar_divider(t));
                 room = room
