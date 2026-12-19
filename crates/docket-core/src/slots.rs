@@ -1,0 +1,152 @@
+//! Build slots: which waiting job gets the next one (docs/specs/build-slots.md).
+//!
+//! No IO and no clock. The caller loads repositories, the live snapshot, the
+//! settings and the wait history, and applies the grants and lifecycle effects.
+pub mod inputs;
+pub mod lifecycle;
+mod rank;
+
+pub use rank::{TIERS, rank};
+
+use jiff::Timestamp;
+
+/// What a job asks a slot for. Design rounds and `--self` builds rank as new starts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum JobKind {
+    New,
+    DesignRound,
+    FixRound,
+    Resume,
+    StepUp,
+    AfterPick,
+    SelfBuild,
+}
+
+impl JobKind {
+    /// Finishing work is a job on a ticket whose build already exists (decision 7).
+    #[must_use]
+    pub const fn finishing(self) -> bool {
+        match self {
+            Self::FixRound | Self::Resume | Self::StepUp | Self::AfterPick => true,
+            Self::New | Self::DesignRound | Self::SelfBuild => false,
+        }
+    }
+}
+
+/// Jev's size bucket. A missing or low-confidence score counts as medium.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Size {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+/// A waiting job, with every input the tiers read.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Job {
+    pub ticket: String,
+    /// The repository's ticket prefix.
+    pub project: String,
+    pub kind: JobKind,
+    pub priority: u8,
+    pub size: Size,
+    /// The Go clock of decision 14.
+    pub go_at: Timestamp,
+    /// Open Go tickets waiting on this one (decision 10).
+    pub unblocks: u32,
+}
+
+/// A granted or running job. Both hold a slot.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Occupied {
+    pub ticket: String,
+    pub project: String,
+}
+
+/// Whether an idle project's guaranteed slot goes to other work (decision 5).
+/// `Off` is the nwi.7 prototype's rule, kept to replay it against the real one.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Lending {
+    #[default]
+    On,
+    Off,
+}
+
+/// One configured project.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectSlots {
+    /// The repository's ticket prefix.
+    pub name: String,
+    pub parked: bool,
+    /// Optional per-project ceiling, applied after the guarantee (decision 12).
+    pub cap: Option<usize>,
+}
+
+/// The machine's slot settings. Until the settings file lands this is a plain
+/// value the caller builds.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SlotSettings {
+    /// Total builds on this machine (decision 18).
+    pub total: usize,
+    /// Configured projects in project order, top first; unlisted ones already
+    /// appended in `repos` order (decision 13).
+    pub projects: Vec<ProjectSlots>,
+    pub lending: Lending,
+}
+
+impl SlotSettings {
+    /// Shared limit = total − unparked projects, never below 0.
+    #[must_use]
+    pub fn shared(&self) -> usize {
+        self.total.saturating_sub(self.unparked().count())
+    }
+
+    fn unparked(&self) -> impl Iterator<Item = &ProjectSlots> {
+        self.projects.iter().filter(|project| !project.parked)
+    }
+}
+
+/// Which slot a grant takes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Slot {
+    /// Its project's own slot, outside the shared limit.
+    Guaranteed,
+    /// The shared limit.
+    Shared,
+    /// An idle project's guaranteed slot, lent until that project has work.
+    Lent,
+}
+
+/// One ranking tier of decision 9, highest first in [`TIERS`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Tier {
+    Finishing,
+    Unblocker,
+    UnblockCount,
+    ProjectOrder,
+    Priority,
+    Size,
+    TimeSinceGo,
+    TicketId,
+}
+
+/// Why a job got its grant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Why {
+    /// Its project had waiting work and nothing granted or running.
+    Guarantee,
+    /// The tier that put it ahead of the best job still waiting.
+    Tier(Tier),
+    /// No eligible job was left waiting for room.
+    Room,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Grant {
+    pub ticket: String,
+    pub project: String,
+    pub kind: JobKind,
+    pub slot: Slot,
+    pub why: Why,
+}
