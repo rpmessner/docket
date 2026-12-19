@@ -37,6 +37,25 @@ pub(crate) struct Mark {
     pub(crate) card: Option<Bounds<Pixels>>,
 }
 
+/// The card's sentence for a mismatch, and whether it offers Relaunch to update
+/// (the approved pictures show it only when relaunching can help).
+#[must_use]
+pub(crate) fn card_copy(relation: Relation) -> Option<(&'static str, bool)> {
+    match relation {
+        Relation::CliNewer => Some(("The CLI is newer than this window.", true)),
+        Relation::Different => Some((
+            "The window and CLI are different revisions: relaunch to update",
+            true,
+        )),
+        Relation::Unknown => Some(("Window revision unknown: relaunch to check", false)),
+        Relation::WindowNewer => Some((
+            "This window is newer than the CLI: reinstall the CLI",
+            false,
+        )),
+        Relation::Same => None,
+    }
+}
+
 /// The mark for this window against the installed revision. `None` means no
 /// receipt to compare with, or the same revision.
 #[must_use]
@@ -168,7 +187,8 @@ impl Shell {
                 .id("revision-marker")
                 .absolute()
                 .top(px(-3.))
-                .right(px(-3.))
+                // Inside the Local tab's top-right corner, as in the approved picture.
+                .right(px(9.))
                 .size(px(8.))
                 .rounded(px(4.))
                 .bg(rgb(ink))
@@ -181,7 +201,7 @@ impl Shell {
         )
     }
 
-    pub(crate) fn revision_card(&self, t: Theme, cx: &Context<Self>) -> Option<Stateful<Div>> {
+    pub(crate) fn revision_card(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Deferred> {
         if !self.revision.open {
             return None;
         }
@@ -194,19 +214,7 @@ impl Shell {
             .installed
             .as_ref()
             .map_or_else(|| "unknown".into(), |i| short(&i.source_sha).to_owned());
-        let (line, action) = match relation {
-            Relation::CliNewer => ("The CLI is newer than this window.", true),
-            Relation::Different => (
-                "The window and CLI are different revisions: relaunch to update",
-                true,
-            ),
-            Relation::Unknown => ("Window revision unknown: relaunch to check", true),
-            Relation::WindowNewer => (
-                "This window is newer than the CLI: reinstall the CLI",
-                false,
-            ),
-            Relation::Same => return None,
-        };
+        let (line, action) = card_copy(relation)?;
         let border = if relation == Relation::CliNewer {
             amber
         } else {
@@ -224,8 +232,8 @@ impl Shell {
         let mut card = div()
             .id("revision-card")
             .absolute()
-            .top(px(40.))
-            .left(px(0.))
+            .top(px(39.))
+            .left(px(1.))
             .w(px(300.))
             .p(px(12.))
             .flex()
@@ -240,6 +248,8 @@ impl Shell {
             .child(probe)
             .child(
                 div()
+                    .text_size(px(13.))
+                    .line_height(px(20.))
                     .text_color(rgb(t.muted))
                     .child(format!("window {window_sha} · CLI {cli_sha}")),
             )
@@ -248,9 +258,10 @@ impl Shell {
             card = card.child(
                 t.pill(green)
                     .id("revision-relaunch")
-                    .h(px(28.))
-                    .px(px(12.))
-                    .rounded(px(14.))
+                    .w_full()
+                    .h(px(26.))
+                    .px(px(10.))
+                    .rounded(px(13.))
                     .border_1()
                     .border_color(rgb(green))
                     .cursor_pointer()
@@ -265,7 +276,9 @@ impl Shell {
         if let Some(error) = &self.revision.error {
             card = card.child(div().text_color(rgb(red)).child(error.clone()));
         }
-        Some(card)
+        // Painted after the panes so it sits over the board, and occluding so a
+        // press on it never reaches what is underneath.
+        Some(gpui::deferred(card.occlude()))
     }
 }
 
@@ -303,6 +316,33 @@ mod tests {
             mark(Some(&at(OTHER, 2)), (Some(WINDOW), None)),
             Some(Relation::Different)
         );
+    }
+
+    #[test]
+    fn card_copy_matches_the_design_and_offers_relaunch_only_where_it_helps() {
+        assert_eq!(
+            card_copy(Relation::CliNewer),
+            Some(("The CLI is newer than this window.", true))
+        );
+        assert_eq!(
+            card_copy(Relation::WindowNewer),
+            Some((
+                "This window is newer than the CLI: reinstall the CLI",
+                false
+            ))
+        );
+        assert_eq!(
+            card_copy(Relation::Unknown),
+            Some(("Window revision unknown: relaunch to check", false))
+        );
+        assert_eq!(
+            card_copy(Relation::Different),
+            Some((
+                "The window and CLI are different revisions: relaunch to update",
+                true
+            ))
+        );
+        assert_eq!(card_copy(Relation::Same), None);
     }
 
     #[test]
