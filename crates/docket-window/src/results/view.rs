@@ -392,6 +392,7 @@ fn composer_box(t: Theme, heading: &str, composer: &super::Composer, cx: &Contex
         .border_1()
         .border_color(rgb(t.accent))
         .map(crate::hit!("Comment composer"))
+        .capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| s.composer_key(e, w, cx)))
         .child(small(
             format!("Comment on \u{201c}{heading}\u{201d}"),
             t.muted,

@@ -2,7 +2,7 @@
 id: docket-to0
 title: "Docket stops using foreman's registry, author and lock names"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "prepare"
+closed: 2026-12-19
+close_reason: "Merged as pull request 419."
+stage: "end"
 ---
 
 ## For you

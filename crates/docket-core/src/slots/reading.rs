@@ -619,6 +619,7 @@ fn grant(
     grants: &[super::Grant],
     places: &BTreeMap<&str, usize>,
     now: Timestamp,
+    total: usize,
 ) -> Vec<WaitLine> {
     let mut lines = Vec::new();
     for grant in grants {
@@ -640,6 +641,7 @@ fn grant(
             line.place = places.get(grant.ticket.as_str()).copied();
             line.why = Some(grant.why);
             line.go_at = record.go_at;
+            line.total = Some(total);
             lines.push(line);
         }
         record.state = step.to;
@@ -811,6 +813,7 @@ fn rank_and_report(
         &grants,
         &places,
         seen.now,
+        seen.settings.total,
     ));
     let left: Vec<Job> = waiting
         .into_iter()

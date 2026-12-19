@@ -294,6 +294,7 @@ impl Shell {
                 .editor
                 .as_ref()
                 .is_some_and(|editor| editor.read(cx).focus.is_focused(window))
+                || s.composer_focused(window, cx)
             {
                 return;
             }

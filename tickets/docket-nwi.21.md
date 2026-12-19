@@ -2,7 +2,7 @@
 id: docket-nwi.21
 title: "Slot-wait report from the history"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: ["docket-nwi.11"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "prepare"
+closed: 2026-12-19
+close_reason: "Merged as pull request 418."
+stage: "end"
 ---
 
 ## For you
@@ -44,3 +44,4 @@ Draft ID D13. Spec: docs/specs/build-slots.md; pack: docs/specs/build-slots.desi
 
 ## Notes
 - 2026-12-19 docket: Backlog: Deferred by request
+- 2026-12-19 user: Coordinator: A. Add an additive total to granted lines (serde default, so old lines count as unmeasured), and say in the report how many minutes were unmeasured. Carry the last known total forward between grants. Name the history format addition in your report's Merge Danger.

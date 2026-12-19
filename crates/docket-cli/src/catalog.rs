@@ -292,6 +292,16 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "capacity report",
+        "Report slot waits and idle time from the wait history.",
+        "",
+        "Read only the machine's wait history, so it works after close and outside a repository. Measures: slot wait is from waiting for a slot to its grant; Go to start is from the ticket's Go time to its start; idle minutes are minutes with a free slot while some job was waiting, using the total on the latest granted line. Minutes before any granted line records a total are unmeasured, not idle. Median is the middle value (mean of the two middle values when even); p90 is nearest rank. Groups by project and job kind; idle is machine-wide.",
+        &[],
+        ["capacity report", "capacity report --json"],
+        "Per project and job kind: wait count, median and p90; Go to start count, median and p90, in seconds in JSON. Machine-wide idle and unmeasured seconds."
+    ),
+    command!(
+        Read,
         "ready",
         "Find unblocked work in priority order.",
         "[options]",
@@ -534,7 +544,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[(
             "--actor",
             "NAME",
-            "Author. Defaults to FOREMAN_ACTOR, then user."
+            "Author. Defaults to DOCKET_ACTOR, then FOREMAN_ACTOR, then user."
         )],
         [
             "note app-1 'Tests pass'",

@@ -1065,4 +1065,305 @@ mod tests {
         );
         refused(root, false, "unavailable");
     }
+
+    /// docket-0my: an unlinked work-branch project with no receipt. `gh` answers the
+    /// records field list from `live.json` and each files page from `pages/N.json`.
+    fn records_project(config: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = dir.path();
+        checkout(root);
+        put(&root.join("tickets/demo-1.md"), "ticket 1\n");
+        put(&root.join("docket.toml"), config);
+        git(root, &["add", "docket.toml", "tickets"]);
+        cache_origin(root);
+        git(root, &["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+        put(
+            &root.join("docket/config.toml"),
+            &format!("repos = [{root:?}]"),
+        );
+        crate::executable::install(
+            &root.join("gh"),
+            &format!(
+                concat!(
+                    "#!/bin/sh\n",
+                    "case \"$*\" in\n",
+                    "  'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName,statusCheckRollup,changedFiles') cat live.json ;;\n",
+                    "  'api repos/demo/app/pulls/42/files?per_page=100&page='*' --hostname github.com --jq [.[] | {{filename, previous_filename}}]')\n",
+                    "    page=${{2##*page=}}; cat \"pages/$page.json\" ;;\n",
+                    "  *) exit 1 ;;\n",
+                    "esac\n"
+                ),
+                URL = URL
+            ),
+            0o755,
+        );
+        dir
+    }
+
+    fn records_pull(root: &Path, base: &str, checks: &str, files: &[String]) {
+        put(
+            &root.join("live.json"),
+            &format!(
+                r#"{{"url":"{URL}","state":"OPEN","headRefOid":"{HEAD}","headRefName":"chore/records","baseRefName":"{base}","statusCheckRollup":{checks},"changedFiles":{}}}"#,
+                files.len()
+            ),
+        );
+        let _gone = fs::remove_dir_all(root.join("pages"));
+        for (number, page) in (1..).zip(files.chunks(100)) {
+            put(
+                &root.join(format!("pages/{number}.json")),
+                &format!("[{}]", page.join(",")),
+            );
+        }
+    }
+
+    fn changed(path: &str) -> String {
+        format!(r#"{{"filename":"{path}","previous_filename":null}}"#)
+    }
+
+    #[test]
+    fn records_only_pull_merges_into_the_work_branch_without_approve() {
+        const PASSING: &str = r#"[{"name":"tests","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"mac","status":"COMPLETED","conclusion":"FAILURE"}]"#;
+        let dir = records_project(
+            "prefix = 'demo'\nwork_branch = 'develop'\nrecords_merge = true\nadvisory_checks = ['mac']\n",
+        );
+        let root = dir.path();
+        let tickets: Vec<String> = (0..250)
+            .map(|n| changed(&format!("tickets/demo-{n}.md")))
+            .collect();
+
+        // Allowed: 250 ticket files over three pages, required checks pass, advisory mac fails.
+        records_pull(root, "develop", PASSING, &tickets);
+        let allowed = show(root, true);
+        assert_eq!(
+            allowed,
+            Decision {
+                version: 1,
+                pull: URL.into(),
+                head: Some(HEAD.into()),
+                approved: true,
+                approved_at: None,
+                reason: "records_only".into(),
+            }
+        );
+        let text = show_text(root);
+        assert!(
+            text.contains("Allowed without owner approval for ")
+                && text.contains("records only: every change is under tickets/ or builds/"),
+            "{text}"
+        );
+
+        // builds/ alone, and tickets/ mixed with builds/, qualify too.
+        let builds: Vec<String> = (0..3)
+            .map(|n| changed(&format!("builds/demo-{n}/report.md")))
+            .collect();
+        records_pull(root, "develop", PASSING, &builds);
+        assert_eq!(show(root, true).reason, "records_only");
+        let mut both = tickets.clone();
+        both.extend(builds.iter().cloned());
+        records_pull(root, "develop", PASSING, &both);
+        assert_eq!(show(root, true).reason, "records_only");
+        // One file outside both trees disqualifies.
+        both.push(changed("src/main.rs"));
+        records_pull(root, "develop", PASSING, &both);
+        refused(root, true, "unrecorded");
+
+        // Any path outside the record trees, including the old side of a rename: as today.
+        let mut mixed = tickets.clone();
+        mixed.push(changed("docket.toml"));
+        records_pull(root, "develop", PASSING, &mixed);
+        refused(root, true, "unrecorded");
+        records_pull(
+            root,
+            "develop",
+            PASSING,
+            &[r#"{"filename":"tickets/demo-1.md","previous_filename":"src/main.rs"}"#.into()],
+        );
+        refused(root, true, "unrecorded");
+
+        // Another target branch: as today.
+        records_pull(root, "main", PASSING, &tickets);
+        refused(root, true, "unrecorded");
+
+        // A failing, pending or missing required check refuses.
+        for (checks, reason) in [
+            (
+                r#"[{"name":"tests","status":"COMPLETED","conclusion":"FAILURE"}]"#,
+                "checks_failed",
+            ),
+            (
+                r#"[{"name":"tests","status":"IN_PROGRESS","conclusion":null}]"#,
+                "checks_pending",
+            ),
+            (
+                r#"[{"name":"mac","status":"COMPLETED","conclusion":"SUCCESS"}]"#,
+                "checks_missing",
+            ),
+            ("[]", "checks_missing"),
+        ] {
+            records_pull(root, "develop", checks, &tickets);
+            refused(root, true, reason);
+        }
+
+        // A file list that cannot be read in full refuses as a failed lookup.
+        records_pull(root, "develop", PASSING, &tickets);
+        fs::remove_file(root.join("pages/3.json")).expect("drop page");
+        refused(root, false, "unavailable");
+        records_pull(root, "develop", PASSING, &tickets);
+        put(
+            &root.join("pages/3.json"),
+            &format!("[{}]", tickets[..49].join(",")),
+        );
+        refused(root, false, "unavailable");
+        let mut huge = tickets;
+        huge.resize(3001, changed("tickets/demo-x.md"));
+        records_pull(root, "develop", PASSING, &huge);
+        refused(root, false, "unavailable");
+    }
+
+    /// The tip of a git command's output, in the fixture's identity.
+    fn git_out(root: &Path, args: &[&str]) -> String {
+        let result = Command::new("git")
+            .current_dir(root)
+            .env_clear()
+            .env("HOME", root)
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.org")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.org")
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout)
+            .expect("utf8")
+            .trim()
+            .to_owned()
+    }
+
+    #[derive(Deserialize, Debug, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Carried {
+        version: u8,
+        pull: String,
+        head: String,
+        approved: bool,
+        approved_at: String,
+        reason: String,
+        approved_head: String,
+    }
+
+    /// docket-p9m.8: approved at A, then main moves and the coordinator merges the tip.
+    #[test]
+    fn a_clean_tip_merge_carries_the_approval_and_names_the_approved_head() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = dir.path();
+        checkout(root);
+        put(&root.join(".gitignore"), "docket/\ngh\nlive.json\n");
+        put(&root.join("a.txt"), "a1\n");
+        git_out(root, &["add", "-A"]);
+        git_out(root, &["commit", "-qm", "seed"]);
+        git_out(root, &["branch", "-M", "main"]);
+        git_out(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git_out(
+            root,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        git_out(root, &["checkout", "-qb", "pr"]);
+        put(&root.join("a.txt"), "a1 pr\n");
+        git_out(root, &["commit", "-qam", "pull request"]);
+        let approved = git_out(root, &["rev-parse", "HEAD"]);
+        receipt(&root.join(".git"), &approved, &approved);
+        git_out(root, &["checkout", "-q", "main"]);
+        put(&root.join("b.txt"), "b1\n");
+        git_out(root, &["add", "-A"]);
+        git_out(root, &["commit", "-qm", "main moves"]);
+        git_out(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git_out(root, &["checkout", "-q", "pr"]);
+        git_out(
+            root,
+            &["merge", "--no-ff", "--no-edit", "-q", "origin/main"],
+        );
+        let merged = git_out(root, &["rev-parse", "HEAD"]);
+        put(
+            &root.join("docket/config.toml"),
+            &format!("repos = [{root:?}]"),
+        );
+        crate::executable::install(
+            &root.join("gh"),
+            &format!(
+                "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName' ] || exit 1\ncat live.json\n"
+            ),
+            0o755,
+        );
+        let live = |head: &str| {
+            put(
+                &root.join("live.json"),
+                &format!(
+                    r#"{{"url":"{URL}","state":"OPEN","headRefOid":"{head}","headRefName":"feat/demo-1-work","baseRefName":"main"}}"#
+                ),
+            );
+        };
+        live(&merged);
+        let output = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .env("HOME", root)
+            .env("XDG_DATA_HOME", root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .args(["pull", "show", URL, "--json"])
+            .output()
+            .expect("show");
+        assert!(output.status.success(), "{output:?}");
+        let carried: Carried = serde_json::from_slice(&output.stdout).expect("json");
+        assert_eq!(
+            carried,
+            Carried {
+                version: 1,
+                pull: URL.into(),
+                head: merged.clone(),
+                approved: true,
+                approved_at: "2026-12-15T00:00:00Z".into(),
+                reason: "approval_carried".into(),
+                approved_head: approved.clone(),
+            }
+        );
+        let text = show_text(root);
+        assert!(
+            text.contains(&format!(
+                "Approved by owner for {approved}, carried to {merged}"
+            )),
+            "{text}"
+        );
+
+        // An extra commit after the merge: stale, with the six keys unchanged.
+        put(&root.join("b.txt"), "b1 more\n");
+        git_out(root, &["commit", "-qam", "more"]);
+        live(&git_out(root, &["rev-parse", "HEAD"]));
+        refused(root, true, "stale");
+        // The approved head itself still reads owner_approved, without approved_head.
+        live(&approved);
+        let exact = show(root, true);
+        assert_eq!(exact.reason, "owner_approved");
+    }
+
+    #[test]
+    fn records_merge_is_off_unless_committed_on_the_default_branch() {
+        let dir = records_project("prefix = 'demo'\nwork_branch = 'develop'\n");
+        let root = dir.path();
+        // The old field list, as before docket-0my.
+        set_unlinked_pr(root, "chore/records", "develop");
+        refused(root, true, "unrecorded");
+        // Turning it on in the working tree changes nothing.
+        put(
+            &root.join("docket.toml"),
+            "prefix = 'demo'\nwork_branch = 'develop'\nrecords_merge = true\n",
+        );
+        refused(root, true, "unrecorded");
+    }
 }

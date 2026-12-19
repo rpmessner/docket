@@ -498,7 +498,7 @@ fi
             self.assertTrue(any(r.returncode == 0 for r in results))
             for result in results:
                 if result.returncode:
-                    self.assertRegex(result.stderr, 'Ticket changed|foreman-write-lock: File exists')
+                    self.assertRegex(result.stderr, 'Ticket changed|(docket|foreman)-write-lock: File exists')
                 else:
                     self.assertEqual(json.loads(result.stdout)['go'], winner)
             with tempfile.TemporaryDirectory() as clone:

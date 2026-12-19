@@ -2,7 +2,7 @@
 id: docket-bvz
 title: "Review composer: Esc cancels, Ctrl-Enter saves"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: docket-u0h
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-19
+close_reason: "Merged as pull request 417."
+stage: "end"
 ---
 
 ## For you
