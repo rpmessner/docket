@@ -5,6 +5,8 @@
 pub mod history;
 pub mod inputs;
 pub mod lifecycle;
+pub mod notice;
+pub mod pause;
 mod rank;
 pub mod reading;
 

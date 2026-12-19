@@ -1,6 +1,7 @@
 //! Durable, local pull decisions. Never open a question store.
 pub mod receipt;
 pub mod recorded;
+pub mod records;
 pub mod rules;
 pub mod sent_back;
 pub mod signed;

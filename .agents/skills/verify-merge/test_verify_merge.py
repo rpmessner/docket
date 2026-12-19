@@ -10,6 +10,7 @@ class Verdicts(unittest.TestCase):
         mod = runpy.run_path(str(Path(__file__).with_name('verify-merge.py')))
         self.report = mod['report']
         self.parse_linked_model = mod['parse_linked_model']
+        self.records_mode = mod['records_mode']
         self.results = {Path('none'): 'deny', Path('first'): 'allow'}
         self.cases = [(repo, 'literal', verdict == 'allow') for repo, verdict in self.results.items()]
         self.sides = {name: [False, True] for name in ('python', 'wrapper', 'pi')}
@@ -20,6 +21,15 @@ class Verdicts(unittest.TestCase):
             with self.subTest(bad=bad):
                 with self.assertRaises(RuntimeError):
                     self.parse_linked_model(bad)
+
+    def test_records_guard_is_off_or_exact(self):
+        expected = [True, False, True, False]
+        self.assertEqual(self.records_mode(expected, [True, False, True, False]), 'enabled')
+        self.assertEqual(self.records_mode(expected, [True, False]), 'enabled')
+        self.assertEqual(self.records_mode(expected, [False] * 4), 'not enabled')
+        for side in ([True, True, True, False], [True, False, False, False], [False, True, False, False]):
+            with self.subTest(side=side):
+                self.assertEqual(self.records_mode(expected, side), 'mismatch')
 
     def test_constant_side_is_a_fault_not_discrepancies(self):
         for side in self.sides:

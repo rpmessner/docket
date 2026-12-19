@@ -60,6 +60,7 @@ fn record_revision(main: &Path) -> Result<Option<String>, Verdict> {
         Rules::WorkBranch {
             branch,
             linked: false,
+            ..
         } => {
             let reference = format!("refs/heads/{branch}");
             let exists = Repository::checkout_git(main)

@@ -124,6 +124,18 @@ read, or whose view disagrees with its command line.
     merge guard admit only recorded pull requests into it, as for linked projects; checks and
     base freshness stay linked-only. An unresolved work branch refuses approval
     (`work_branch_unresolved`).
+    (docket-0my) `records_merge = true` in that same cached `origin/<default>:docket.toml`
+    (default false, never the working tree; ignored by linked projects and where the
+    work branch is the default branch) lets a pull request without an owner approval
+    for its head (`missing`, `stale` or `unrecorded`) merge into the resolved work
+    branch when its complete GitHub file list at the live head (paged, count equal to
+    `changedFiles`, at most 3000; both sides of a rename) is non-empty and entirely
+    under `tickets/` or `builds/` (owner decision docket-q-1accdba2dd1b728a), and its
+    required checks pass: all checks except `advisory_checks`
+    from the same blob (decision 38). `pull show` answers `records_only` with
+    `approved: true` and `approved_at: null`. An unreadable list is `unavailable`;
+    failing, pending or missing required checks give `checks_*`; anything else keeps
+    the owner verdict.
 
 ### Local setup (docket-ftn)
 
