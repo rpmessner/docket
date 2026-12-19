@@ -6,6 +6,7 @@ use crate::{
     Repository,
     coordinator::Config,
     forge::Remote,
+    pull::carry::{GitGraph, NoCarry, carry},
     pull::rules::Rules,
     pull::signed::{ApprovalJournal, KeyProvider, SignedApproveRequest, TrustLock, TrustStore},
 };
@@ -80,10 +81,13 @@ fn matches_url(url: &str, slug: &str) -> bool {
 }
 
 /// Why an open pull request may merge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Allowed {
     /// The owner approved this exact head at this time.
     Owner(jiff::Timestamp),
+    /// docket-p9m.8: the owner approved the earlier `head` at this time, and every commit
+    /// since is a clean tip merge (`pull::carry`).
+    Carried { head: String, at: jiff::Timestamp },
     /// docket-0my: records only, without the owner.
     Records,
 }
@@ -324,9 +328,10 @@ impl<'a> Store<'a> {
     }
 
     /// The whole merge verdict for an open pull request: the owner's approval at this
-    /// head first, then the records-only rule (`allows_records`).
+    /// head, else carried from an earlier head (`approval_pull`), then live freshness, then
+    /// the records-only rule (`allows_records`).
     /// # Errors
-    /// The refusal from `approved_at_pull` or `allows_records`.
+    /// The refusal from `approval_pull`, `allows_freshness` or `allows_records`.
     pub fn merge_verdict(
         &self,
         head: &str,
@@ -336,12 +341,90 @@ impl<'a> Store<'a> {
         checks: &[super::CheckRollup],
         files: impl FnOnce() -> crate::pull::records::FileList,
     ) -> Result<Allowed, Verdict> {
-        match self.approved_at_pull(head, head_ref_name, base_ref_name, live) {
-            Ok(at) => Ok(Allowed::Owner(at)),
+        let approval = self
+            .approval_pull(head, head_ref_name, base_ref_name)
+            .and_then(|allowed| self.allows_freshness(live).map(|()| allowed));
+        match approval {
+            Ok(allowed) => Ok(allowed),
             Err(refused) => self
                 .allows_records(refused, base_ref_name, checks, files)
                 .map(|()| Allowed::Records),
         }
+    }
+
+    /// The owner's approval for this pull request at `head` before live freshness: exactly
+    /// at `head` (`Allowed::Owner`), else at an earlier head carried by clean tip merges
+    /// (`Allowed::Carried`, docket-p9m.8). A head that carries nothing stays `Stale`.
+    /// # Errors
+    /// The refusal from `provenance_pull`.
+    pub fn approval_pull(
+        &self,
+        head: &str,
+        head_ref_name: &str,
+        base_ref_name: &str,
+    ) -> Result<Allowed, Verdict> {
+        match self.provenance_pull(head, head_ref_name, base_ref_name) {
+            Ok(provenance) => Ok(Allowed::Owner(provenance.at())),
+            Err(Verdict::Stale) => self
+                .carried(head, head_ref_name, base_ref_name)
+                .map_err(|_no_carry| Verdict::Stale),
+            Err(refused) => Err(refused),
+        }
+    }
+
+    /// The earlier approved head that `head` carries, and its approval.
+    /// # Errors
+    /// Why it carries nothing.
+    pub fn carried(
+        &self,
+        head: &str,
+        head_ref_name: &str,
+        base_ref_name: &str,
+    ) -> Result<Allowed, NoCarry> {
+        let receipts = self
+            .receipts_with_lock(None)
+            .map_err(|_refused| NoCarry::Unreadable)?;
+        let repo = match Repository::code_link(&self.checkout) {
+            Some(link) => link.checkout.map_err(|_error| NoCarry::Unreadable)?,
+            None => self.checkout.clone(),
+        };
+        let mut graph =
+            GitGraph::open(&repo, base_ref_name).map_err(|_error| NoCarry::Unreadable)?;
+        let approved = carry(
+            &mut graph,
+            head,
+            |oid| receipts.iter().any(|(key, _)| key == oid),
+            || self.visual(head_ref_name),
+        )?;
+        let (_, provenance) = receipts
+            .into_iter()
+            .find(|(key, _)| *key == approved)
+            .ok_or(NoCarry::Unreadable)?;
+        Ok(Allowed::Carried {
+            head: approved,
+            at: provenance.at(),
+        })
+    }
+
+    /// Whether the ticket the head branch names may need new pictures (decision 12). A branch
+    /// naming no ticket is not visual; a named ticket counts unless it reads `Visual change: No`.
+    fn visual(&self, head_ref_name: &str) -> bool {
+        use crate::work_approval::{Visual, check};
+        let Ok(found) = super::super::recorded::branch_ticket(&self.checkout, head_ref_name) else {
+            return true;
+        };
+        let Some(path) = found else {
+            return false;
+        };
+        let ticket = match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() => fs::read_to_string(&path),
+            Ok(_) => return true,
+            Err(error) => Err(error),
+        };
+        let Ok(Ok(ticket)) = ticket.map(|text| crate::codec::parse(&text)) else {
+            return true;
+        };
+        !matches!(check(&ticket).visual, Some(Visual::No))
     }
 
     /// docket-0my: after the owner path refused with `refused`, may this open pull request
@@ -472,13 +555,34 @@ impl<'a> Store<'a> {
         head: &str,
         trust_lock: Option<&TrustLock<'_>>,
     ) -> Result<Option<(String, Provenance)>, Verdict> {
+        let mut best: Option<(bool, jiff::Timestamp, String, Provenance)> = None;
+        for (key, provenance) in self.receipts_with_lock(trust_lock)? {
+            let at = provenance.at();
+            let candidate_key = (key == head, at, key.clone());
+            let replace = match &best {
+                None => true,
+                Some((b_match, b_at, b_key, _)) => candidate_key > (*b_match, *b_at, b_key.clone()),
+            };
+            if replace {
+                best = Some((key == head, at, key, provenance));
+            }
+        }
+        Ok(best.map(|(_, _, key, provenance)| (key, provenance)))
+    }
+
+    /// Every valid receipt for this pull, keyed by head. Any malformed or unreadable entry
+    /// invalidates the entire listing.
+    fn receipts_with_lock(
+        &self,
+        trust_lock: Option<&TrustLock<'_>>,
+    ) -> Result<Vec<(String, Provenance)>, Verdict> {
         let dir = match self.directory(false) {
-            Err(Verdict::Missing) => return Ok(None),
+            Err(Verdict::Missing) => return Ok(Vec::new()),
             other => other?,
         };
         let unavailable = |_: io::Error| Verdict::Unavailable;
         let trust = self.trust_and_journal();
-        let mut best: Option<(bool, jiff::Timestamp, String, Provenance)> = None;
+        let mut receipts = Vec::new();
         for entry in fs::read_dir(dir).map_err(unavailable)? {
             let entry = entry.map_err(unavailable)?;
             let name = entry.file_name();
@@ -504,17 +608,9 @@ impl<'a> Store<'a> {
                 Err(Verdict::Stale) => return Err(Verdict::Ambiguous),
                 result => result?,
             };
-            let at = provenance.at();
-            let candidate_key = (key == head, at, key.to_owned());
-            let replace = match &best {
-                None => true,
-                Some((b_match, b_at, b_key, _)) => candidate_key > (*b_match, *b_at, b_key.clone()),
-            };
-            if replace {
-                best = Some((key == head, at, key.to_owned(), provenance));
-            }
+            receipts.push((key.to_owned(), provenance));
         }
-        Ok(best.map(|(_, _, key, provenance)| (key, provenance)))
+        Ok(receipts)
     }
 
     fn check_with_lock(&self, head: &str, trust_lock: Option<&TrustLock<'_>>) -> Verdict {
