@@ -254,6 +254,8 @@ mod tests {
         let record = jev::set_override(dir.path(), "test-1", Some(set)).expect("override");
         assert!(record.score.is_none());
         assert_eq!(jev::size(scores(dir.path()).get("test-1")), Size::Large);
+        jev::set_override(dir.path(), "test-1", None).expect("clear");
+        assert!(scores(dir.path()).is_empty(), "nothing left to keep");
         assert!(
             jev::set_override(dir.path(), "test-9", None).is_err(),
             "unknown ticket"

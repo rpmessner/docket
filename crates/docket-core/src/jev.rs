@@ -459,7 +459,15 @@ pub fn set_override(
     locked(root, |dir| {
         let mut record = load(root)?.remove(id).unwrap_or_default();
         record.r#override = value;
-        save(dir, id, &record)?;
+        if record == JevScore::default() {
+            let path = dir.join(id);
+            match fs::remove_file(&path) {
+                Err(e) if e.kind() != ErrorKind::NotFound => return Err(io(&path, e)),
+                Ok(()) | Err(_) => {}
+            }
+        } else {
+            save(dir, id, &record)?;
+        }
         Ok(record)
     })
 }
