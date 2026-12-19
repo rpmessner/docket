@@ -716,11 +716,14 @@ fn wayfinder_go_sends_no_ready_wake() {
     let ticket = root.join("tickets").join(format!("{}.md", map.id));
     let source = fs::read_to_string(&ticket).unwrap();
     assert!(source.contains("labels: []"), "{source}");
-    fs::write(
-        &ticket,
-        source.replace("labels: []", "labels: [wayfinder:research]"),
-    )
-    .unwrap();
+    fs::File::create(&ticket)
+        .unwrap()
+        .write_all(
+            source
+                .replace("labels: []", "labels: [wayfinder:research]")
+                .as_bytes(),
+        )
+        .unwrap();
     reload_override(&mut s);
     let mut repo = docket_core::Repository::load(&root).unwrap();
     repo.edit_go(&map.id, true, Some(docket_core::Role::Owner))

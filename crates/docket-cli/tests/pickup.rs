@@ -192,8 +192,9 @@ mod tests {
         let mut ids = Vec::new();
         for labels in [Some("wayfinder:research"), None] {
             let mut args = vec!["new", "Work", "--body", super::fixtures::proposal()];
-            args.extend(labels.map(|_| "--labels").into_iter());
-            args.extend(labels);
+            if let Some(labels) = labels {
+                args.extend(["--labels", labels]);
+            }
             let id = serde_json::from_slice::<Created>(&run(root, &args))
                 .unwrap()
                 .id;
@@ -239,7 +240,7 @@ mod tests {
         assert_eq!(pickup(map), "map");
         assert_eq!(pickup(plain), "waiting_for_slot");
         let capacity: Next = serde_json::from_slice(&on_path(&["capacity"])).unwrap();
-        assert!(capacity.next.is_empty());
+        assert_eq!(capacity.next, Vec::<String>::new());
         let stalled: StalledReport = serde_json::from_slice(&on_path(&["stalled"])).unwrap();
         let kind = |id: &str| {
             stalled
