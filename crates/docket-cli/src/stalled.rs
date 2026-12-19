@@ -7,7 +7,7 @@ use docket_core::{
     forge::{self, pull_identity},
     herdr,
     question::Questions,
-    stalled::{Accounted, Evidence, account},
+    stalled::{Accounted, Evidence},
     steps::Steps,
 };
 use docket_platform::checkout;
@@ -189,6 +189,10 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         holds: Some(&holds),
         pulls: pulls.mentions,
     };
+    // A job waiting in the wait history waits for a slot, prepared or not.
+    let slots = crate::slots::standings(&docket_core::capacity::Limits::read(
+        &docket_platform::window_config()?,
+    )?);
     let (states, board) = if json {
         board::observe(
             repo,
@@ -197,9 +201,13 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
             live.as_ref(),
             (pulls.branches.as_ref(), pull_skip),
             &owns,
+            &slots,
         )?
     } else {
-        (account(repo, &evidence), Board::default())
+        (
+            docket_core::stalled::account_slotted(repo, &evidence, jiff::Timestamp::now(), &slots),
+            Board::default(),
+        )
     };
     let tickets = states
         .into_iter()

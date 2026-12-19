@@ -159,6 +159,8 @@ struct Record {
     granted: Option<(Timestamp, Slot)>,
     /// Running since a start with no grant.
     ungranted: bool,
+    /// The place in line the last line logged, if it logged one.
+    place: Option<usize>,
 }
 
 impl Record {
@@ -170,6 +172,7 @@ impl Record {
             go_at: None,
             granted: None,
             ungranted: false,
+            place: None,
         }
     }
 
@@ -272,6 +275,7 @@ fn replay(history: &[WaitLine]) -> Replayed {
                 granted: (line.event == Line::Granted)
                     .then(|| (line.at, line.slot.unwrap_or(Slot::Shared))),
                 ungranted: line.event == Line::Started && line.ungranted,
+                place: line.place,
             },
         );
     }
@@ -538,15 +542,21 @@ fn act(
         .get(ticket)
         .cloned()
         .unwrap_or_else(|| Record::new(ticket));
+    let mut lines = Vec::new();
     match action {
         Action::Ask { job, .. } => {
-            if matches!(
-                record.state,
-                State::Waiting | State::Granted | State::Running
-            ) {
+            let queued = matches!(record.state, State::Waiting | State::Granted);
+            if record.state == State::Running || (queued && record.job.finishing()) {
                 return Err(Refusal::Queued(record.state));
             }
             let inputs = open.job(ticket, job).ok_or(Refusal::NotOpen)?;
+            if queued {
+                // A ticket whose build predates the history may already wait as
+                // a new start: that job leaves, and the finishing job joins.
+                let left = lifecycle::step(record.state, Event::Left)
+                    .map_err(|_refused| Refusal::Queued(record.state))?;
+                lines.extend(apply(&mut record, ticket, &left, seen.now, starts, pauses));
+            }
             record.job = job;
             record.project.clone_from(&inputs.project);
             record.go_at = Some(inputs.go_at);
@@ -563,7 +573,7 @@ fn act(
         Action::TakeSelf { .. } => Refusal::NoGrant,
         Action::Release { .. } => Refusal::NotSelf,
     })?;
-    let lines = apply(&mut record, ticket, &step, seen.now, starts, pauses);
+    lines.extend(apply(&mut record, ticket, &step, seen.now, starts, pauses));
     records.insert(ticket.to_owned(), record);
     Ok(lines)
 }
@@ -795,10 +805,11 @@ fn run(
 /// Where a job stands in the history, for pickup data.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Standing {
-    /// Waiting for a slot, in line.
-    Waiting,
+    /// Waiting for a slot. `place` is its place in line when the history
+    /// last logged one (1 first).
+    Waiting { job: JobKind, place: Option<usize> },
     /// Holding a live grant, not started.
-    Granted,
+    Granted(JobKind),
     /// A running `--self` build.
     SelfBuild,
 }
@@ -813,11 +824,17 @@ pub fn standings(history: &[WaitLine], now: Timestamp) -> BTreeMap<String, Stand
         .into_iter()
         .filter_map(|(id, record)| {
             let standing = match record.state {
-                State::Waiting => Standing::Waiting,
+                State::Waiting => Standing::Waiting {
+                    job: record.job,
+                    place: record.place,
+                },
                 State::Granted if record.granted.is_some_and(|(at, _)| now >= expiry(at)) => {
-                    Standing::Waiting
+                    Standing::Waiting {
+                        job: record.job,
+                        place: None,
+                    }
                 }
-                State::Granted => Standing::Granted,
+                State::Granted => Standing::Granted(record.job),
                 State::Running if record.job == JobKind::SelfBuild => Standing::SelfBuild,
                 State::NotStartable | State::Running | State::Stopped | State::Done => {
                     return None;

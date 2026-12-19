@@ -277,7 +277,8 @@ impl Args<'_> {
                 self.words.len() == 1
                     || (self.words.is_empty() && self.options.contains_key("--title"))
             }
-            "note" | "dep add" | "dep rm" => self.words.len() == 2,
+            "note" | "dep add" | "dep rm" | "slot ask" => self.words.len() == 2,
+            "slot self" | "slot release" => self.words.len() == 1,
             _ => true,
         };
         if !valid {

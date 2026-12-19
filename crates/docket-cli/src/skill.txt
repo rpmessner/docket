@@ -71,6 +71,15 @@ override set them; a missing ticket is medium on the default builder. To
 correct one, run `docket score <id> --size <small|medium|large>` and/or
 `--model <haiku|sonnet|opus>` with `--reason <text>`.
 
+A fix round, resume, model step-up or the build after a design pick is a
+finishing job: run `docket slot ask <id> fix_round|resume|step_up|after_pick`
+and start it only once `granted` in `docket capacity --json` lists it.
+Docket refuses the ask when no build exists. New starts and design rounds
+join by themselves. A `--self` build takes its ticket's grant with
+`docket slot self <id>` and holds the slot until `docket slot release <id>`,
+review or close. A turn working without a grant still counts; capacity
+lists it in `ungranted` and warns "Started without a slot grant".
+
     docket ready
     docket show app-1
     docket update app-1 --status in_progress

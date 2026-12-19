@@ -3,19 +3,22 @@
 //! reader reads Herdr and the wait history, ranks, and appends the new lines.
 use crate::output::Facts;
 use docket_core::{
-    Repository, Status, Ticket,
+    Repository, Status,
     capacity::{BuildSettings, Limits},
     coordinator::Config,
     herdr::{self, Snapshot},
     pickup::Pickup,
     slots::{
-        Job, JobKind, Occupied, SlotSettings,
+        JobKind, Occupied, SlotSettings,
         history::History,
         inputs,
-        reading::{self, Reading, Seen},
+        reading::{self, Action, Reading, Refusal, Seen},
     },
 };
 use jiff::{Timestamp, Unit, tz::TimeZone};
+
+/// `design_wait`'s reason while the owner's pick is pending.
+const PICK_PENDING: &str = "pending";
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -34,6 +37,8 @@ pub(super) enum Slots {
     Unranked,
     /// The history could not be read or saved: nothing is granted.
     Paused(String),
+    /// A coordinator's action was refused: nothing was logged.
+    Refused(Refusal),
     Ranked(Reading),
 }
 
@@ -42,9 +47,22 @@ impl Slots {
     pub(super) fn paused(&self) -> Option<String> {
         match self {
             Self::Paused(reason) => Some(format!("Slots paused: history not saved ({reason})")),
-            Self::Unranked | Self::Ranked(_) => None,
+            Self::Unranked | Self::Refused(_) | Self::Ranked(_) => None,
         }
     }
+}
+
+/// Where jobs stand in the machine's wait history, read with no lock and no
+/// ranking, for pickup data and `stalled`. Empty with no total set (nothing
+/// is ranked) or an unreadable history, which leaves the old per-repo pass.
+pub(super) fn standings(limits: &Limits) -> docket_core::stalled::Slotted {
+    if limits.global.is_none() {
+        return BTreeMap::new();
+    }
+    docket_platform::data_dir()
+        .and_then(|dir| History::new(&dir).read())
+        .map(|lines| reading::standings(&lines, Timestamp::now()))
+        .unwrap_or_default()
 }
 
 /// One project as the rank sees it.
@@ -216,7 +234,15 @@ impl Machine {
         reader: &Repository,
         config: &Config,
         settings: &BuildSettings,
+        action: Option<Action<'_>>,
     ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
+        // A finishing ask may name a build that left only its report.
+        let mut built = BTreeSet::new();
+        if let Some(Action::Ask { ticket, .. }) = action
+            && reported(reader, ticket)?
+        {
+            built.insert(ticket.to_owned());
+        }
         let mut projects = self.projects(reader, config)?;
         // The snapshot is taken under the lock, so readers see builds in order.
         let locked = docket_platform::data_dir().and_then(|dir| {
@@ -238,11 +264,20 @@ impl Machine {
                     Err(error) => Slots::Paused(error.to_string()),
                     Ok(lines) => {
                         // A capacity read from a checkout is its coordinator reading its grants.
-                        let reading =
-                            rank(&projects, &snapshot, &settings, &lines, reader.prefix());
-                        match history.append(&reading.lines) {
-                            Ok(()) => Slots::Ranked(reading),
-                            Err(error) => Slots::Paused(error.to_string()),
+                        match rank(
+                            &projects,
+                            &snapshot,
+                            &settings,
+                            &lines,
+                            reader.prefix(),
+                            action,
+                            &built,
+                        ) {
+                            Err(refusal) => Slots::Refused(refusal),
+                            Ok(reading) => match history.append(&reading.lines) {
+                                Ok(()) => Slots::Ranked(reading),
+                                Err(error) => Slots::Paused(error.to_string()),
+                            },
                         }
                     }
                 };
@@ -252,6 +287,12 @@ impl Machine {
         };
         Ok((Some(snapshot), reader_facts(projects), slots))
     }
+}
+
+/// Whether the ticket's build folder in the main checkout holds a report.
+fn reported(reader: &Repository, ticket: &str) -> io::Result<bool> {
+    let main = Repository::main_checkout(&reader.root).map_err(io::Error::other)?;
+    docket_core::doc::has_report(&main, ticket)
 }
 
 /// The reader's facts: the first project is always the reader.
@@ -269,20 +310,30 @@ fn rank(
     settings: &SlotSettings,
     history: &[docket_core::slots::history::WaitLine],
     coordinator: Option<&str>,
-) -> Reading {
+    action: Option<Action<'_>>,
+    built: &BTreeSet<String>,
+) -> Result<Reading, Refusal> {
     let repos: Vec<&Repository> = projects.iter().map(|p| p.repo).collect();
     let unblocks = inputs::unblock_counts(&repos);
     let zone = TimeZone::system();
     let mut startable = Vec::new();
     let mut staying = Vec::new();
+    let mut review = Vec::new();
     let mut done = BTreeSet::new();
+    let mut built = built.clone();
     for project in projects {
         let sizes = sizes(&project.repo.root);
         for ticket in project.repo.list(None, None) {
+            let pickup = project.facts.base_pickup(ticket);
+            // A design round whose owner pick is pending has reported.
             if ticket.status() == Status::Closed
-                || project.facts.base_pickup(ticket) == Pickup::InReview
+                || pickup == Pickup::InReview
+                || project.facts.design(ticket) == Some(PICK_PENDING)
             {
                 done.insert(ticket.id.clone());
+            }
+            if project.facts.terminal(ticket) {
+                built.insert(ticket.id.clone());
             }
         }
         if project.parked {
@@ -290,21 +341,36 @@ fn rank(
         }
         let none = BTreeSet::new();
         for ticket in project.repo.ready_go_with_live(None, None, Some(&none)) {
-            let into = match project.facts.base_pickup(ticket) {
-                Pickup::Unclaimed => &mut startable,
-                Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => &mut staying,
+            let terminal = project.facts.terminal(ticket);
+            let (into, kind) = match project.facts.base_pickup(ticket) {
+                Pickup::Unclaimed => (&mut startable, JobKind::New),
+                Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => {
+                    (&mut staying, JobKind::New)
+                }
+                // Decision 20: a design round joins by itself, not while the owner's pick is pending.
+                Pickup::NeedsDesign if project.facts.design_round(ticket) => {
+                    let into = if terminal {
+                        &mut staying
+                    } else {
+                        &mut startable
+                    };
+                    (into, JobKind::DesignRound)
+                }
+                // Only finishing work waits on a ticket in review.
+                Pickup::InReview => (&mut review, JobKind::New),
                 Pickup::Building
                 | Pickup::Held
                 | Pickup::NeedsDesign
-                | Pickup::InReview
                 | Pickup::WaitingOnYou
                 | Pickup::WaitingForSlot
+                | Pickup::Granted
                 | Pickup::WaitingForUndo
                 | Pickup::Map => continue,
             };
-            if let Some(job) = job(
+            if let Some(job) = inputs::job(
                 &repos,
-                ticket,
+                &ticket.id,
+                kind,
                 sizes.get(&ticket.id).copied(),
                 &unblocks,
                 &zone,
@@ -327,19 +393,22 @@ fn rank(
             ticket,
         })
         .collect();
-    reading::read(
-        history,
-        &Seen {
-            now: whole_second(Timestamp::now()),
-            settings,
-            working: &working,
-            running: &running,
-            startable: &startable,
-            staying: &staying,
-            done: &done,
-            coordinator,
-        },
-    )
+    let seen = Seen {
+        now: whole_second(Timestamp::now()),
+        settings,
+        working: &working,
+        running: &running,
+        startable: &startable,
+        staying: &staying,
+        review: &review,
+        done: &done,
+        built: &built,
+        coordinator,
+    };
+    match action {
+        None => Ok(reading::read(history, &seen)),
+        Some(action) => reading::act_on(history, &seen, action),
+    }
 }
 
 /// Stored Jev sizes. Reading capacity never scores; unreadable records rank as medium.
@@ -351,17 +420,6 @@ fn sizes(root: &Path) -> BTreeMap<String, docket_core::slots::Size> {
             .collect(),
         Err(_unreadable) => BTreeMap::new(),
     }
-}
-
-/// A new start's rank inputs.
-fn job(
-    repos: &[&Repository],
-    ticket: &Ticket,
-    size: Option<docket_core::slots::Size>,
-    unblocks: &BTreeMap<String, u32>,
-    zone: &TimeZone,
-) -> Option<Job> {
-    inputs::job(repos, &ticket.id, JobKind::New, size, unblocks, zone)
 }
 
 /// History lines carry whole seconds, as the pack's shape shows.

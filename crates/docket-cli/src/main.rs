@@ -245,6 +245,7 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             capacity::set(&args)?;
         }
         Job::Write if args.cmd.path == "capacity order" => capacity::order(&args)?,
+        Job::Write if args.cmd.path.starts_with("slot ") => capacity::slot(&args)?,
         Job::Write if args.cmd.path == "work-branch" => work_branch::set(&args)?,
         Job::Write if args.cmd.path == "doc takeover" => doc::takeover(&checkout()?, &args.words)?,
         Job::Write if args.cmd.path == "repo add" => return check::run(&checkout()?, &args),

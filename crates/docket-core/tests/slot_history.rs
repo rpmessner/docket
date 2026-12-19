@@ -848,14 +848,23 @@ mod tests {
             line("docket-r", Event::Started),
         ];
         let now = standings(&history, at("2026-12-19T10:05:00Z"));
-        assert_eq!(now.get("docket-w"), Some(&Standing::Waiting));
-        assert_eq!(now.get("docket-g"), Some(&Standing::Granted));
+        assert_eq!(
+            now.get("docket-w"),
+            Some(&Standing::Waiting {
+                job: JobKind::New,
+                place: None
+            })
+        );
+        assert_eq!(now.get("docket-g"), Some(&Standing::Granted(JobKind::New)));
         assert_eq!(now.get("docket-s"), Some(&Standing::SelfBuild));
         assert_eq!(now.get("docket-r"), None);
         let later = standings(&history, at("2026-12-19T10:10:00Z"));
         assert_eq!(
             later.get("docket-g"),
-            Some(&Standing::Waiting),
+            Some(&Standing::Waiting {
+                job: JobKind::New,
+                place: None
+            }),
             "a lapsed grant waits"
         );
     }
