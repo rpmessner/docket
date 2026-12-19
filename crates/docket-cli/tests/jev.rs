@@ -241,4 +241,96 @@ mod tests {
         repo.ok(&["score", "test-1", "--clear"]);
         assert_eq!(repo.score().size, "large");
     }
+
+    const OP_KEY: &str = "fixture-op-not-a-key-2c9d";
+    const OP_REF: &str = "op://Private/TypeSafe/key";
+
+    /// A fake `op` on the scratch PATH. It records its arguments in `opcalls/`
+    /// and then runs `then`.
+    fn fake_op(repo: &Repo, then: &str) {
+        let op = repo.root().join("bin/op");
+        put(
+            &op,
+            &format!(
+                "#!/bin/sh\nmkdir -p {calls}\nprintf '%s\\n' \"$@\" > {calls}/argv\n{then}\n",
+                calls = repo.root().join("opcalls").display()
+            ),
+        );
+        fs::set_permissions(&op, fs::Permissions::from_mode(0o700)).expect("chmod");
+    }
+
+    fn op_called(repo: &Repo) -> bool {
+        repo.root().join("opcalls/argv").exists()
+    }
+
+    fn op_settings(projects: &str) -> String {
+        format!("[jev]\nprojects = [\"{projects}\"]\nkey_ref = \"{OP_REF}\"\n")
+    }
+
+    #[test]
+    fn a_1password_reference_supplies_the_key_without_a_key_file() {
+        let repo = Repo::new(&op_settings("test"), &replying());
+        fake_op(&repo, &format!("printf '%s' '{OP_KEY}'"));
+        let out = repo.run(&["go", "test-1", "--owner"]);
+        assert!(out.status.success());
+        assert!(!String::from_utf8_lossy(&out.stderr).contains(OP_KEY));
+        let argv = fs::read_to_string(repo.root().join("opcalls/argv")).expect("argv");
+        assert_eq!(argv, format!("read\n--no-newline\n{OP_REF}\n"));
+        let [config] = repo.calls().try_into().expect("one request");
+        let sent = fs::read_to_string(config).expect("config");
+        assert!(sent.contains(&format!("Authorization: Bearer {OP_KEY}")));
+        assert_eq!(repo.score().size, "large");
+        let record =
+            fs::read_to_string(repo.root().join(".git/docket/jev/test-1")).expect("record");
+        assert!(!record.contains(OP_KEY));
+        assert!(!repo.ok(&["score", "test-1"]).contains(OP_KEY));
+    }
+
+    #[test]
+    fn a_failing_1password_read_sends_nothing_and_go_still_succeeds() {
+        let repo = Repo::new(&op_settings("test"), &replying());
+        fake_op(&repo, &format!("printf '{OP_KEY}' >&2\nexit 1"));
+        let out = repo.run(&["go", "test-1", "--owner"]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains(OP_KEY));
+        assert!(!String::from_utf8_lossy(&out.stderr).contains(OP_KEY));
+        assert!(repo.calls().is_empty());
+        let shown: Ticket =
+            serde_json::from_str(&repo.ok(&["show", "test-1", "--json"])).expect("json");
+        assert!(shown.go.is_some(), "Go is saved");
+        let score = repo.score();
+        assert!(score.score.is_none());
+        assert_eq!(score.size, "medium");
+    }
+
+    #[test]
+    fn a_slow_1password_read_cannot_hold_go_past_the_deadline() {
+        let repo = Repo::new(&op_settings("test"), &replying());
+        fake_op(&repo, "exec sleep 30");
+        let started = Instant::now();
+        repo.ok(&["go", "test-1", "--owner"]);
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(repo.calls().is_empty());
+        assert_eq!(repo.score().size, "medium");
+    }
+
+    #[test]
+    fn key_ref_and_key_file_together_are_refused_before_anything_runs() {
+        let settings = format!("{}key_file = \"KEY_FILE\"\n", op_settings("test"));
+        let repo = Repo::new(&settings, &replying());
+        fake_op(&repo, &format!("printf '{OP_KEY}'"));
+        repo.ok(&["go", "test-1", "--owner"]);
+        assert!(!op_called(&repo), "op must not run");
+        assert!(repo.calls().is_empty());
+        assert_eq!(repo.score().size, "medium");
+    }
+
+    #[test]
+    fn op_is_not_run_without_the_opt_in() {
+        let repo = Repo::new(&op_settings("other"), &replying());
+        fake_op(&repo, &format!("printf '{OP_KEY}'"));
+        repo.ok(&["go", "test-1", "--owner"]);
+        assert!(!op_called(&repo));
+        assert!(repo.calls().is_empty());
+    }
 }

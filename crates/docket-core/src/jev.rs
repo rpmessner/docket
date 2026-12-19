@@ -17,7 +17,8 @@ use std::{
     fmt, fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    time::Duration,
+    sync::Mutex,
+    time::{Duration, Instant},
 };
 
 mod wire;
@@ -242,12 +243,16 @@ impl fmt::Debug for Key {
 #[derive(Debug)]
 pub struct Jev {
     key: Key,
+    /// Time spent reading the key just now; the request gets the rest of
+    /// the deadline.
+    spent: Duration,
 }
 
 impl Scorer for Jev {
     fn score(&mut self, state: &str) -> Result<Answer, String> {
         let body = wire::request(state).map_err(|e| e.to_string())?;
-        let reply = docket_platform::https::post_json(URL, &self.key.0, &body, DEADLINE)
+        let deadline = DEADLINE.saturating_sub(self.spent);
+        let reply = docket_platform::https::post_json(URL, &self.key.0, &body, deadline)
             .map_err(|e| e.to_string())?;
         wire::answer(&reply)
     }
@@ -262,6 +267,9 @@ pub struct Settings {
     pub projects: BTreeSet<String>,
     /// A file holding only the `TypeSafe` key, kept outside every repository.
     pub key_file: Option<PathBuf>,
+    /// A 1Password secret reference (`op://vault/item/field`) holding the key.
+    /// Only the reference is stored here, never the key.
+    pub key_ref: Option<String>,
     #[serde(skip)]
     key: Option<Key>,
 }
@@ -285,19 +293,25 @@ impl Settings {
     }
 
     /// Parse settings and, when any project opted in, read the key file.
+    /// The 1Password reference is read on first use, see [`Settings::has_key`].
     /// # Errors
-    /// Malformed TOML or unknown `[jev]` keys.
+    /// Malformed TOML, unknown `[jev]` keys, both key sources set, or a
+    /// `key_ref` that is not an `op://` reference.
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut settings = toml::from_str::<File>(text).map_err(|e| e.to_string())?.jev;
+        if settings.key_ref.is_some() && settings.key_file.is_some() {
+            return Err("[jev] set key_ref or key_file, not both".into());
+        }
+        if let Some(reference) = &settings.key_ref
+            && !reference.starts_with("op://")
+        {
+            return Err("[jev] key_ref must be an op:// secret reference".into());
+        }
+        // A key_ref is read lazily, only for an opted-in repository.
         if !settings.projects.is_empty()
             && let Some(path) = &settings.key_file
         {
-            let path = docket_platform::expand_home(path.clone());
-            // A missing or unreadable key file is no key: nothing is sent.
-            settings.key = match fs::read_to_string(path) {
-                Ok(text) if !text.trim().is_empty() => Some(Key(text.trim().to_owned())),
-                Ok(_) | Err(_) => None,
-            };
+            settings.key = key_file(path);
         }
         Ok(settings)
     }
@@ -309,19 +323,78 @@ impl Settings {
         self
     }
 
+    /// Whether a key is available. Reads the 1Password reference when no key
+    /// file was given, so call it only for an opted-in repository.
     #[must_use]
-    pub const fn has_key(&self) -> bool {
-        self.key.is_some()
+    pub fn has_key(&self) -> bool {
+        self.key().is_some()
+    }
+
+    /// The key and the time this call spent reading it.
+    fn key(&self) -> Option<(Key, Duration)> {
+        if self.projects.is_empty() {
+            return None;
+        }
+        match (&self.key, &self.key_ref) {
+            (Some(key), _) => Some((key.clone(), Duration::ZERO)),
+            (None, Some(reference)) => op_key(reference),
+            (None, None) => None,
+        }
     }
 
     /// The hosted scorer, when a key was found.
     #[must_use]
     pub fn jev(&self) -> Option<Jev> {
-        self.key.clone().map(|key| Jev { key })
+        self.key().map(|(key, spent)| Jev { key, spent })
+    }
+
+    /// Whether the repository's ticket prefix opted in.
+    #[must_use]
+    pub fn opted_in(&self, root: &Path) -> bool {
+        let Ok(main) = Repository::main_checkout(root) else {
+            return false;
+        };
+        Repository::load(&main)
+            .is_ok_and(|repo| repo.prefix().is_some_and(|p| self.projects.contains(p)))
     }
 
     fn sends(&self, prefix: Option<&str>) -> bool {
-        self.key.is_some() && prefix.is_some_and(|p| self.projects.contains(p))
+        prefix.is_some_and(|p| self.projects.contains(p)) && self.has_key()
+    }
+}
+
+/// A missing or unreadable key file is no key: nothing is sent.
+fn key_file(path: &Path) -> Option<Key> {
+    let path = docket_platform::expand_home(path.to_path_buf());
+    match fs::read_to_string(path) {
+        Ok(text) if !text.trim().is_empty() => Some(Key(text.trim().to_owned())),
+        Ok(_) | Err(_) => None,
+    }
+}
+
+/// Keys read through `op`, once per process and reference. A failed read is
+/// remembered too: nothing is retried within the process.
+static OP_KEYS: Mutex<BTreeMap<String, Option<Key>>> = Mutex::new(BTreeMap::new());
+
+/// The key from 1Password and the time this call took. A cached read took no
+/// time now. A missing, locked or slow 1Password is no key: nothing is sent.
+fn op_key(reference: &str) -> Option<(Key, Duration)> {
+    let Ok(mut keys) = OP_KEYS.lock() else {
+        return None;
+    };
+    let started = Instant::now();
+    if let Some(key) = keys.get(reference) {
+        return key.clone().map(|key| (key, Duration::ZERO));
+    }
+    let key = read_op_key(reference);
+    keys.insert(reference.to_owned(), key.clone());
+    key.map(|key| (key, started.elapsed()))
+}
+
+fn read_op_key(reference: &str) -> Option<Key> {
+    match docket_platform::op::read_secret(reference, DEADLINE) {
+        Ok(text) if !text.trim().is_empty() => Some(Key(text.trim().to_owned())),
+        Ok(_) | Err(_) => None,
     }
 }
 
@@ -479,6 +552,10 @@ pub fn after_write(root: &Path) {
     else {
         return;
     };
+    // Ask for the key only once this repository is known to be opted in.
+    if !settings.opted_in(root) {
+        return;
+    }
     if let Some(mut jev) = settings.jev() {
         drop(refresh(root, &settings, &mut jev));
     }
