@@ -561,10 +561,27 @@ impl Shell {
         let label = format!("Finished · {count} closed");
         match state {
             Some(State::Writing | State::Done) => None,
+            // The text gets the card width (min_w_0) and wraps; the decision pair sits below it.
             Some(State::Confirming) => Some(
-                line.child("Close epic? Undo reopens without restoring approval.")
-                    .child(button("Confirm", Event::Confirm))
-                    .child(button("Cancel", Event::Cancel)),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .text_xs()
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .map(crate::hit!(format!("close confirmation {id}")))
+                            .child("Close epic? Undo reopens without restoring approval."),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("Confirm", Event::Confirm))
+                            .child(button("Cancel", Event::Cancel)),
+                    ),
             ),
             _ if !with_count => Some(line.child(button("Close epic", Event::Close))),
             _ => Some(

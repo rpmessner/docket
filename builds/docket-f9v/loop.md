@@ -1,0 +1,21 @@
+# Loop: docket-f9v
+
+- Build name: docket-closeoutclaim
+- Tickets: docket-f9v
+- Worktree: ~/dev/utils/docket-closeoutclaim
+- Branch: fix/docket-f9v-coordinator-claim
+- Base SHA: 453743d6434c5a369d2aeb4b9cf9c73bd67c987b
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-f9v/brief.md
+- Report: ~/dev/utils/docket/builds/docket-f9v/report.md
+- Fix rounds: 0
+- Model policy: default
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t2w9
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Reviewed: ~/dev/utils/docket/builds/docket-f9v/report.md at 2026-12-18T23:32:09Z

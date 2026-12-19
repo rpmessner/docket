@@ -98,3 +98,34 @@ fn malformed_builds_fail_closed() {
         assert!(parse("ex-42", &bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn taken_over_line_names_the_coordinator_and_rejects_bad_lines() {
+    let text = format!("{ROUND}- Taken over: 2026-12-18T10:00:00Z by coordinator t7\n");
+    let record = parse("ex-42", &text).unwrap();
+    assert_eq!(record.takeover_coordinator(), Some("t7"));
+    assert!(record.unknown.is_empty());
+    assert!(
+        parse(
+            "ex-42",
+            &format!("{ROUND}- Taken over: soon by coordinator t7\n")
+        )
+        .is_err()
+    );
+    assert!(
+        parse(
+            "ex-42",
+            &format!("{ROUND}- Taken over: 2026-12-18T10:00:00Z by t7\n")
+        )
+        .is_err()
+    );
+    assert!(
+        parse(
+            "ex-42",
+            &format!("{ROUND}- Taken over: 2026-12-18T10:00:00Z by coordinator x\n")
+        )
+        .is_err()
+    );
+    let twice = format!("{text}- Taken over: 2026-12-18T11:00:00Z by coordinator t8\n");
+    assert!(parse("ex-42", &twice).is_err());
+}

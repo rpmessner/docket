@@ -186,7 +186,7 @@ impl Entry {
 
 fn subjects(notice: &Wake) -> String {
     match notice {
-        Wake::Advisory { pull, .. } => pull.clone(),
+        Wake::Advisory { pull, .. } | Wake::Approved(pull) => pull.clone(),
         Wake::SentBack(record) => record.pull.clone(),
         Wake::Triage(id, _) | Wake::RemovedGo(id) => id.clone(),
         Wake::Proposal(problem) => problem.id.clone(),
@@ -238,6 +238,17 @@ pub(super) fn queue_sent_back(
     ticket: Option<String>,
 ) -> bool {
     deferred::queue_sent_back(root, pull, head, ticket)
+}
+
+/// Keep a failed approval for retry; a confirmed one leaves no record.
+pub(super) fn record_approval(
+    root: &Path,
+    url: &str,
+    head: &str,
+    watched: bool,
+    result: &Result<(), DeliveryError>,
+) -> std::io::Result<bool> {
+    deferred::record_approval(root, url, head, watched, result)
 }
 
 pub(super) fn left_listing(still_listed: bool) -> bool {
@@ -670,6 +681,8 @@ impl Shell {
             Wake::Unparked(_) => {
                 return routes.repo.address().map(|_| notice.attempt(&routes.repo));
             }
+            // Approvals are queued and replayed from the store, never sent here.
+            Wake::Approved(_) => return None,
         };
         deferred::attempt(checkout, notice, address, live, ticket)
     }

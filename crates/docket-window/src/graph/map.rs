@@ -144,9 +144,16 @@ impl Shell {
                     .children(self.epic_message(repo, t, cx))
                     .child(map.group_tiles(
                         &tiles,
-                        |p| {
+                        |p, selected| {
                             div()
-                                .child(graph_tile(&p.summary, p.title.clone(), 100, t))
+                                .child(graph_tile(
+                                    &p.summary,
+                                    p.id(),
+                                    p.title.clone(),
+                                    100,
+                                    selected,
+                                    t,
+                                ))
                                 .children(self.finished_action(repo, p.id(), t, cx))
                         },
                         &repo.root,
@@ -272,12 +279,31 @@ impl Item for Diagram {
     fn group(&self) -> EpicGroup {
         self.summary.group
     }
-    fn content(&self, t: Theme, _: Option<Div>) -> Div {
-        graph_tile(&self.summary, self.title.clone(), self.light, t)
+    fn content(&self, t: Theme, _: Option<Div>, selected: bool) -> Div {
+        graph_tile(
+            &self.summary,
+            &self.id,
+            self.title.clone(),
+            self.light,
+            selected,
+            t,
+        )
     }
 }
-fn graph_tile(summary: &docket_core::graph::Summary, title: String, light: u64, t: Theme) -> Div {
-    let mut heading = div().flex().items_center().gap_2();
+fn graph_tile(
+    summary: &docket_core::graph::Summary,
+    id: &str,
+    title: String,
+    light: u64,
+    selected: bool,
+    t: Theme,
+) -> Div {
+    let finished = summary.group == EpicGroup::Finished;
+    let mut heading = div()
+        .flex()
+        .gap_2()
+        .when(finished, Styled::items_start)
+        .when(!finished, Styled::items_center);
     if summary.group == EpicGroup::Active {
         let opacity = std::time::Duration::from_millis(light)
             .div_duration_f32(std::time::Duration::from_millis(100));
@@ -290,24 +316,50 @@ fn graph_tile(summary: &docket_core::graph::Summary, title: String, light: u64, 
                 .opacity(opacity),
         );
     }
-    heading = heading.child(div().flex_1().min_w_0().child(title));
-    if summary.group == EpicGroup::Finished {
-        heading.child(
-            div()
-                .text_color(rgb(t.muted))
-                .child(summary.total.to_string()),
-        )
+    heading = heading.child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .map(crate::hit!(format!("tile title {id}")))
+            .child(title),
+    );
+    let id_row = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_xs()
+        .child(t.ticket_id_cached(div(), true).child(id.to_owned()))
+        .child(crate::number::tile_copy(id, selected, t));
+    if finished {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                heading.child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(t.muted))
+                        .child(Theme::count_bracket(summary.total)),
+                ),
+            )
+            .child(id_row)
     } else {
+        let counts = format!(
+            "{}/{} done · {} ready · {} approved",
+            summary.closed, summary.total, summary.ready, summary.go
+        );
         div().flex().flex_col().gap_1().child(heading).child(
             div()
                 .flex()
                 .flex_wrap()
-                .gap_2()
+                .justify_between()
+                .items_center()
+                .gap_x_2()
                 .text_xs()
                 .text_color(rgb(t.muted))
-                .child(format!("{}/{} done", summary.closed, summary.total))
-                .child(format!("{} ready", summary.ready))
-                .child(format!("{} approved", summary.go)),
+                .child(div().child(counts))
+                .child(id_row),
         )
     }
 }

@@ -1,0 +1,21 @@
+# Loop: docket-usp
+
+- Build name: docket-readme-updater
+- Tickets: docket-usp
+- Worktree: ~/dev/utils/docket-readme-updater
+- Branch: docs/docket-usp-readme-updater
+- Base SHA: b092a32ddb796481fee95d2b77dde2bdcf5c67ed
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-usp/brief.md
+- Report: ~/dev/utils/docket/builds/docket-usp/report.md
+- Fix rounds: 0
+- Model policy: default
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t2w8
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Reviewed: ~/dev/utils/docket/builds/docket-usp/report.md at 2026-12-18T22:28:57Z

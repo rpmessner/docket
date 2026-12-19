@@ -287,3 +287,88 @@ fn graph_capture() {
         }
     }
 }
+
+#[test]
+fn graph_counts_follow_board_order_with_done() {
+    for width in [658., 1198.] {
+        let mut s = graph(width);
+        s.draw();
+        let order = ["Blocked", "Ready", "Building", "Done"].map(|label| {
+            let b = s.bounds(&format!("Graph count {label}"));
+            (label, b.left())
+        });
+        for pair in order.windows(2) {
+            assert!(pair[0].1 < pair[1].1, "{order:?} at {width}");
+        }
+        assert!(s.bounds("Graph counts").right() <= px(width));
+    }
+}
+
+#[test]
+fn graph_toolbar_capture() {
+    use docket_platform::Appearance::{Dark, Light};
+    let Some(dir) = std::env::var_os("DOCKET_TOOLBAR_SHOTS") else {
+        return;
+    };
+    let prefix = std::env::var("DOCKET_TOOLBAR_PREFIX").unwrap_or_else(|_| "after".into());
+    let root = std::path::PathBuf::from(dir);
+    fs::create_dir_all(&root).unwrap();
+    for (width, layout, name) in [
+        (
+            1198.,
+            Some(crate::desk::State::SplitTickets),
+            "graph-1198-split",
+        ),
+        (658., Some(crate::desk::State::NarrowTickets), "graph-658"),
+        (1400., None, "graph-1400"),
+    ] {
+        for (theme_name, appearance) in [("dark", Dark), ("light", Light)] {
+            if name == "graph-1400" && theme_name == "light" {
+                continue;
+            }
+            let mut s = graph(width);
+            s.shell.update(&mut s.app, |shell, cx| {
+                if let Some(layout) = layout {
+                    shell.desk.layout = layout;
+                }
+                if let Some(model) = shell.model.as_mut() {
+                    model.theme = crate::theme::Theme::default()
+                        .resolve(Some(appearance))
+                        .pinned();
+                }
+                shell.graph.invalidate();
+                cx.notify();
+            });
+            s.draw();
+            let folder = root.join(format!("{name}-{theme_name}"));
+            fs::create_dir_all(&folder).unwrap();
+            let png = s
+                .shell
+                .update(&mut s.app, |shell, _| {
+                    shell.scale = 1.;
+                    shell.graph.capture_motion = Some(false);
+                    let result = shell.shot();
+                    shell.graph.capture_motion = None;
+                    result
+                })
+                .unwrap();
+            docket_platform::save_capture(&folder.join(format!("{prefix}.png")), &png).unwrap();
+            if name == "graph-1400" {
+                s.hit("1 of 6");
+                let png = s
+                    .shell
+                    .update(&mut s.app, |shell, _| {
+                        shell.scale = 1.;
+                        shell.graph.capture_motion = Some(false);
+                        let result = shell.shot();
+                        shell.graph.capture_motion = None;
+                        result
+                    })
+                    .unwrap();
+                let folder = root.join("jump-menu-1400-dark");
+                fs::create_dir_all(&folder).unwrap();
+                docket_platform::save_capture(&folder.join(format!("{prefix}.png")), &png).unwrap();
+            }
+        }
+    }
+}

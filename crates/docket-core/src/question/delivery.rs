@@ -59,13 +59,17 @@ pub fn coordinator(address: &crate::coordinator::Route, id: &str) -> Result<(), 
 
 /// Notify the coordinator without including any pull title or body.
 /// # Errors
-/// Refuses malformed URLs and reports failed delivery.
-pub fn watched_pull(address: &crate::coordinator::Route, url: &str) -> Result<(), String> {
+/// Refuses malformed URLs and reports failed delivery with its kind, so a
+/// refusal before any paste stays safe to retry.
+pub fn watched_pull(address: &crate::coordinator::Route, url: &str) -> Result<(), DeliveryError> {
     if crate::forge::pull_identity(url).is_none() || url.len() > 4000 {
-        return Err("Invalid pull URL".into());
+        return Err(DeliveryError::Invalid("Invalid pull URL".into()));
     }
-    let line = format!("[docket pull] Approved. Verify: docket pull show {url} --json");
-    pull_notice(address, &line)
+    pull_notice_result(address, &approved_line(url))
+}
+
+fn approved_line(url: &str) -> String {
+    format!("[docket pull] Approved. Verify: docket pull show {url} --json")
 }
 
 /// Inform the build owner without delegating a merge.
@@ -318,6 +322,7 @@ pub enum Wake {
         head: String,
         check: String,
     },
+    Approved(String),
 }
 
 #[derive(Debug)]
@@ -431,6 +436,11 @@ impl Wake {
             Self::SentBack(record) => {
                 sent_back_line(record).map_err(|reason| DeliveryError::Invalid(reason.into()))?
             }
+            Self::Approved(url)
+                if crate::forge::pull_identity(url).is_some() && url.len() <= 4000 =>
+            {
+                approved_line(url)
+            }
             Self::Merged(repo, number) | Self::Closed(repo, number)
                 if *number > 0 && valid_repo(repo) =>
             {
@@ -451,6 +461,7 @@ impl Wake {
             | Self::NewTickets(_)
             | Self::Merged(..)
             | Self::Advisory { .. }
+            | Self::Approved(_)
             | Self::Closed(..)
             | Self::Unparked(_) => {
                 return Err(DeliveryError::Invalid("invalid wake identifier".into()));
@@ -531,6 +542,7 @@ mod tests {
         for notice in [
             Wake::Ready(vec!["test-1\nnext".into()]),
             Wake::Closed("alpha; next".into(), 1),
+            Wake::Approved("https://github.com/o/r/pull/7; next".into()),
             Wake::Unparked(String::new()),
             Wake::Unparked(".".into()),
             Wake::Unparked("..".into()),

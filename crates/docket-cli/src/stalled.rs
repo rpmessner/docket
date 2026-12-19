@@ -4,7 +4,7 @@ use board::Board;
 use docket_core::{
     Repository,
     coordinator::Config,
-    forge::{self, mentions, pull_identity},
+    forge::{self, pull_identity},
     herdr,
     question::Questions,
     stalled::{Accounted, Evidence, account},
@@ -68,10 +68,8 @@ fn pull_index(root: &Path) -> Option<PullIndex> {
                 Ok(Some(_))
             );
         if !sent_back {
-            for text in [&p.head_ref_name, &p.title, &p.body] {
-                for id in mentions(text) {
-                    reviews.insert(id, p.number);
-                }
+            for id in forge::pull_tickets(&p.head_ref_name, &p.title, &p.body) {
+                reviews.insert(id, p.number);
             }
         }
         if let Some(names) = &mut branches {

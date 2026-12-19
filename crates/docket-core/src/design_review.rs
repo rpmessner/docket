@@ -311,8 +311,38 @@ impl Review {
         {
             self.gap("", "Captured", "stale or duplicate");
         }
-        if self.images.len() > 16 {
-            self.gap("", "screenshots", "more than 16");
+        if self.images.len() > evidence::PICTURE_LIMIT {
+            self.gap(
+                "",
+                "screenshots",
+                &format!("more than {}", evidence::PICTURE_LIMIT),
+            );
+        }
+        // The viewer shows only the body's first pictures; a capture past them cannot be checked.
+        let shown = evidence::picture_order(body.pictures.iter().map(String::as_str), self.source);
+        let late: Vec<_> = self
+            .images
+            .iter()
+            .filter_map(|capture| {
+                let position = shown.iter().position(|url| url == &capture.url)?;
+                (position >= evidence::PICTURE_LIMIT).then(|| {
+                    (
+                        capture.key.clone(),
+                        capture.side,
+                        position.saturating_add(1),
+                    )
+                })
+            })
+            .collect();
+        for (key, side, picture) in late {
+            self.gap(
+                &key,
+                side,
+                &format!(
+                    "beyond the window's first {}, picture {picture}",
+                    evidence::PICTURE_LIMIT
+                ),
+            );
         }
     }
 

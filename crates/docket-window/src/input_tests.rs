@@ -16,6 +16,7 @@ mod colours;
 mod design;
 mod divider;
 mod dock;
+mod docket_web_shots;
 mod finished;
 mod graph_input;
 mod history;

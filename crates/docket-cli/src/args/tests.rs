@@ -60,6 +60,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "step cannot-do ID --reason busy --owner"),
         (Documents, "doc path brief ID"),
         (Documents, "doc show loop ID --json"),
+        (Write, "doc takeover ID"),
         (
             Questions,
             "question new --ticket ID --kind text --title test --ask why",
