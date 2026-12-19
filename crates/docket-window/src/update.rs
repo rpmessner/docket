@@ -356,7 +356,8 @@ impl Shell {
         let observed = read_observed(&root, docket_wire::SOURCE_SHA);
         let now = self.update.now();
         let busy = self.update_write_in_flight();
-        if self.update.apply(observed, now, busy) {
+        let changed = self.update.apply(observed, now, busy);
+        if self.refresh_revision() || changed {
             cx.notify();
         }
     }

@@ -52,6 +52,7 @@ mod paired;
 mod prose;
 mod pulls;
 mod questions;
+mod revision;
 mod scope;
 mod scroll_cue;
 mod selection;
@@ -142,6 +143,7 @@ struct Shell {
     connections: connection::Actions,
     installed: Option<Instant>,
     update: update::UpdatePill,
+    revision: revision::Mark,
     pending_session: Option<update::RelaunchSession>,
 }
 impl Shell {
@@ -320,6 +322,7 @@ impl Shell {
             installed: None,
             pending_session,
             update: update::UpdatePill::default(),
+            revision: revision::Mark::default(),
         }
     }
     fn install(&mut self, mut model: Model, started: Instant, cx: &mut Context<Self>) -> bool {
@@ -624,6 +627,8 @@ pub fn run_on(initial: Option<String>) -> io::Result<()> {
     let (result, failure) = mpsc::channel();
     docket_platform::application().run(move |cx: &mut App| {
         docket_platform::prepare_notifications(cx);
+        // Pin this window's install generation before any reinstall can change it.
+        revision::window_generation();
         let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         Shell::bind_shortcuts(cx);

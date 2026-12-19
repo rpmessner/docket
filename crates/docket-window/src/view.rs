@@ -615,6 +615,9 @@ impl Shell {
                             if s.footer_menu_press(e, cx) {
                                 return;
                             }
+                            if s.revision_press(e, cx) {
+                                return;
+                            }
                             // The picker and divider can occlude the root hitbox.
                             if let gpui::MouseButton::Navigate(direction) = e.button {
                                 cx.stop_propagation();
@@ -743,6 +746,7 @@ impl Shell {
             return root;
         }
         let root = root.capture_key_down(cx.listener(Self::limits_key));
+        let root = root.capture_key_down(cx.listener(Self::revision_key));
         let root = root.capture_key_down(cx.listener(Self::checkins_key));
         let root = root.capture_key_down(cx.listener(Self::text_key));
         self.reader_keys(root, window, cx)

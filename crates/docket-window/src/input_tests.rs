@@ -29,6 +29,7 @@ mod menu;
 mod messages;
 mod pane_pulls;
 mod projects;
+mod revision_mark;
 mod scroll_cue;
 mod selection;
 mod topbar;
