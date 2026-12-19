@@ -1,10 +1,9 @@
 //! Hover- and focus-revealed controls must not change any element's bounds.
 use super::*;
-use crate::input_tests::{
-    list_sign,
-    pane_pulls::{screenshots, timeline},
-};
+use crate::input_tests::pane_pulls::{screenshots, timeline};
 use docket_core::{Repository, Role, status::Event};
+use docket_platform::Appearance::{Dark, Light};
+use docket_wire::Request;
 use std::collections::BTreeMap;
 
 const TITLE: &str = "Second look pass: icon controls, Board, Timeline and Graph controls";
@@ -218,7 +217,7 @@ fn set_tone(s: &mut Session, appearance: docket_platform::Appearance) {
 
 fn whole_window(s: &mut Session, path: &std::path::Path) {
     let png = s.shell.update(&mut s.app, |shell, _| {
-        let (reply, bytes) = shell.request(docket_wire::Request::Shot);
+        let (reply, bytes) = shell.request(Request::Shot);
         assert!(!bytes.is_empty(), "{reply:?}");
         bytes
     });
@@ -233,11 +232,10 @@ fn evidence_shots() {
     let side = std::env::var("DOCKET_EVIDENCE_SIDE").expect("DOCKET_EVIDENCE_SIDE");
     fs::create_dir_all(&dir).unwrap();
     let out = |view: &str| std::path::Path::new(&dir).join(format!("{side}-{view}.png"));
-    use docket_platform::Appearance::{Dark, Light};
     for (width, tone, appearance) in [(1198., "dark", Dark), (658., "light", Light)] {
         let mut s = finished_board(width, Some(appearance));
         whole_window(&mut s, &out(&format!("board-finished-{width:.0}-{tone}")));
-        let mut s = crate::input_tests::pane_pulls::timeline::chart(width, 907., false);
+        let mut s = timeline::chart(width, 907., false);
         set_tone(&mut s, appearance);
         whole_window(&mut s, &out(&format!("timeline-triage-{width:.0}-{tone}")));
     }
