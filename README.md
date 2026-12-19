@@ -851,20 +851,37 @@ For a new repo use `docket init --prefix app` instead. Skip init if `docket.toml
 already exists. Adoption writes only `docket.toml`. It needs at least one ticket
 and one common ID prefix. Fix any check failures before requesting access.
 
-To land work on an integration branch, add `work_branch = "team/next"` at the
-top of `docket.toml` in a pull request to the default branch. After merging,
-fetch from `origin`, then run `docket branch --json` in any worktree.
-Docket reads `work_branch` from the cached `origin/<default>` copy, so local
-edits have no effect. Only this setting, `records_merge` and the advisory checks
-it uses come from the remote branch.
-If the file or key is absent, `work_branch` and `default_branch` both name
-the default branch. Docket never fetches: the answer is only as fresh as the
-last fetch. It requires `origin`, a resolvable cached `origin/HEAD` and a
-cached remote branch for any configured target.
+Work lands on the default branch unless an epic must land all at once. To use one
+branch for that epic, add these keys to `docket.toml` in a pull request to the
+default branch:
+
+```toml
+work_branch = "feat/app-42-import"
+work_branch_epic = "app-42"
+work_branch_until = "epic-close" # or a YYYY-MM-DD date (UTC)
+release_branches = ["staging"] # optional; never list the work branch here
+```
+
+After merging, fetch from `origin`, then run `docket branch --json` in any
+worktree. Branch settings and the records-merge policy come from cached
+`origin/<default>`, not local edits. Linked projects read branch settings from
+the ticket main checkout's committed `docket.toml`. Docket never fetches.
+Branch resolution requires `origin`, cached `origin/HEAD` and a cached ref for
+the work branch. Without a configured or registered work branch, work targets
+the default branch.
+
+`docket check` and the `warnings` array in `docket branch --json` flag an
+unrecorded epic branch, a closed epic or reached end date, and drift. Drift means
+the oldest missing first-parent commit on the default branch is more than 72 hours
+old. An ended branch keeps warning until the pull request into the default branch
+merges and removes the `work_branch*` keys. Declared release branches never warn
+and agents never merge into them. For an otherwise eligible pull request into a
+release branch, `docket pull show URL --json` returns `release_branch` with
+`approved: false`. `docket check` rejects a release branch used as the work branch
+or an end condition other than a date or `epic-close`.
 
 If the work branch must be named before `docket.toml` can reach the default
-branch (for example, the default branch is `production` and work lands on
-`staging`), the owner runs `docket work-branch staging --owner` in any checkout
+branch, the owner runs `docket work-branch feat/app-42-import --owner` in any checkout
 of that clone. The name is stored in `docket/work-branch` under the Git common
 directory: every worktree of the clone shares it, it is never committed and a
 second clone or machine needs its own. Once `docket.toml` on the default branch
@@ -891,9 +908,9 @@ every changed path, both sides of a rename included, is under `tickets/` or
 `approved: true`, `approved_at: null`, `reason: "records_only"`. It reads the
 pull request's complete file list at that head and refuses as `unavailable` if
 the list cannot be read in full. Any other path, another target, failing,
-pending or missing checks, or the setting off keep today's answer. Linked
-projects and projects whose work branch is the default branch ignore it. Merge
-guards allow `records_only` only after they are updated to accept it.
+pending or missing checks, or leaving the setting off still prevents the exemption.
+It also applies when the default branch is the work branch, but never in linked
+projects. Merge guards allow `records_only` only after they are updated to accept it.
 
 Run `docket repo status` in the checkout to see `none`, `Requested`, `Added`,
 `Declined` or `Withdrawn`. Only repos listed in config count as `Added`.

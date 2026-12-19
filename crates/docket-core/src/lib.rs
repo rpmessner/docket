@@ -33,8 +33,8 @@ pub mod updater_schedule;
 pub mod work_approval;
 
 pub use codec::{ParseError, parse, print};
-pub use config::RecordsMerge;
 pub use config::link::{CodeLink, LinkError};
+pub use config::{BranchPolicy, RecordsMerge};
 pub use repository::{ForeignBlocker, message, steps};
 pub use repository::{
     GoReceipt, Repository, RepositoryError, Tree, Triage, TriageReceipt, Withdrawal,
