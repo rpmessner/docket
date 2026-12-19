@@ -239,8 +239,9 @@ mod tests {
         let pickup = |id: &str| rows.iter().find(|r| r.id == id).unwrap().pickup.as_str();
         assert_eq!(pickup(map), "map");
         assert_eq!(pickup(plain), "waiting_for_slot");
+        // The earlier read granted it a slot; a lower total never takes a grant back.
         let capacity: Next = serde_json::from_slice(&on_path(&["capacity"])).unwrap();
-        assert_eq!(capacity.next, Vec::<String>::new());
+        assert_eq!(capacity.next, [plain]);
         let stalled: StalledReport = serde_json::from_slice(&on_path(&["stalled"])).unwrap();
         let kind = |id: &str| {
             stalled

@@ -10,8 +10,8 @@ mod tests {
         let run = |args: &[&str]| {
             let result = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(data.path())
-                .env("XDG_DATA_HOME", data.path())
                 .envs(super::support::sandbox(data.path()))
+                .env("XDG_DATA_HOME", data.path())
                 .args(args)
                 .arg("--json")
                 .output()
@@ -100,8 +100,8 @@ mod tests {
         let show = |url: &str| {
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(data.path())
-                .env("XDG_DATA_HOME", data.path())
                 .envs(super::support::sandbox(data.path()))
+                .env("XDG_DATA_HOME", data.path())
                 .args(["pull", "show", url, "--json"])
                 .output()
                 .expect("show")

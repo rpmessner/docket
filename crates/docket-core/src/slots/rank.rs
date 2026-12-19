@@ -47,6 +47,13 @@ fn order(a: &Candidate<'_>, b: &Candidate<'_>) -> Ordering {
     deciding(a, b).map_or(Ordering::Equal, |tier| by(tier, a, b))
 }
 
+/// Whether a project with this cap gets its guaranteed slot. Caps apply
+/// after the guarantee (decision 12), except that a cap of 0 pauses the
+/// project's builds (owner, docket-q-77502238506bfe38).
+const fn guaranteed_under(cap: Option<usize>) -> bool {
+    !matches!(cap, Some(0))
+}
+
 /// Grants to record now, in the order made.
 ///
 /// `occupied` is every granted or running job on this machine, any project.
@@ -107,7 +114,10 @@ pub fn rank(
     let mut hungry: Vec<&Candidate<'_>> = Vec::new();
     for candidate in &candidates {
         let project = candidate.job.project.as_str();
-        if !held.contains_key(project) && !hungry.iter().any(|best| best.job.project == project) {
+        if !held.contains_key(project)
+            && !hungry.iter().any(|best| best.job.project == project)
+            && guaranteed_under(settings.projects.get(candidate.place).and_then(|p| p.cap))
+        {
             hungry.push(candidate);
         }
     }
