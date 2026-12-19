@@ -1372,6 +1372,7 @@ dependencies = [
  "docket-platform",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
