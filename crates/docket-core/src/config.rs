@@ -31,8 +31,8 @@ struct BranchConfig {
     work_branch: Option<String>,
     #[serde(default)]
     records_merge: bool,
-    #[serde(default)]
-    advisory_checks: std::collections::BTreeSet<String>,
+    // Read only when `records_merge` is on, so it cannot break the work branch otherwise.
+    advisory_checks: Option<toml::Value>,
 }
 
 /// docket-0my: a pull request changing only `tickets/` may merge into the work branch
@@ -237,9 +237,15 @@ impl Repository {
             let path = PathBuf::from(format!("origin/{default_branch}:docket.toml"));
             let cached = cached_config(root, &default_branch, &path)?;
             let committed = cached.as_ref().and_then(|c| c.work_branch.clone());
-            records_merge = cached.filter(|c| c.records_merge).map(|c| RecordsMerge {
-                advisory_checks: c.advisory_checks,
-            });
+            if let Some(config) = cached.filter(|c| c.records_merge) {
+                let advisory_checks = match config.advisory_checks {
+                    None => std::collections::BTreeSet::new(),
+                    Some(value) => value
+                        .try_into()
+                        .map_err(|e: toml::de::Error| invalid(&path, e.to_string()))?,
+                };
+                records_merge = Some(RecordsMerge { advisory_checks });
+            }
             match (committed, crate::repository::work_branch::registered(root)?) {
                 (committed, None) => (path, committed.unwrap_or_else(|| default_branch.clone())),
                 (None, Some(registered)) => registered,

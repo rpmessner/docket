@@ -449,6 +449,51 @@ mod model {
             Verdict::ChecksFailed
         );
 
+        // A malformed advisory list matters only with the setting on.
+        for (setting, expected) in [
+            ("", Verdict::Unrecorded),
+            ("records_merge = true\n", Verdict::WorkBranchUnresolved),
+        ] {
+            let root = dir.path().join(format!("advisory-{}", setting.len()));
+            make_repo(&root, Repo::WorkOff);
+            put(
+                &root.join("docket.toml"),
+                &format!(
+                    "prefix = 'test'\nwork_branch = 'develop'\n{setting}advisory_checks = 'mac'\n"
+                ),
+            );
+            git(
+                &root,
+                &[
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@e.org",
+                    "commit",
+                    "-qam",
+                    "advisory",
+                ],
+            );
+            git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+            // The working tree's own config must stay readable for the ticket listing.
+            put(
+                &root.join("docket.toml"),
+                "prefix = 'test'\nwork_branch = 'develop'\n",
+            );
+            let store = Store::local(URL, &root, false).expect("store");
+            assert_eq!(
+                verdict(
+                    &store,
+                    "chore/records",
+                    "develop",
+                    &status,
+                    Files::Tickets,
+                    &mut read
+                ),
+                expected
+            );
+        }
+
         // A committed setting that is not a boolean leaves the work branch unresolved.
         let invalid = dir.path().join("invalid");
         make_repo(&invalid, Repo::WorkOff);
