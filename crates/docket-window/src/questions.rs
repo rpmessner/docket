@@ -451,18 +451,17 @@ impl Shell {
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
-                if let Err(reason) = &delivered
-                    && let Some(log) = &shell.journal
-                {
-                    log.record(
-                        "window",
-                        repo,
-                        None,
-                        docket_wire::Detail::NoticeFailed {
+                if let Some(log) = &shell.journal {
+                    let detail = match &delivered {
+                        Ok(()) => docket_wire::Detail::NoticeSent {
+                            subject: format!("question {id}"),
+                        },
+                        Err(reason) => docket_wire::Detail::NoticeFailed {
                             question: id.clone(),
                             reason: reason.clone(),
                         },
-                    );
+                    };
+                    log.record("window", repo, None, detail);
                 }
                 if let Some((inbox, _)) = shell.question_view_mut(&root)
                     && let Some(notice) = inbox
