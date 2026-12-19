@@ -75,7 +75,7 @@ fn card_text(text: impl IntoElement, compact: bool) -> Div {
 fn title_line(t: Theme, kind: Kind, title: impl IntoElement, first_line: bool) -> Div {
     let icon = match kind {
         Kind::Confirm => Icon::Approved,
-        Kind::Design | Kind::Choice | Kind::Multi => Icon::Layers,
+        Kind::Design | Kind::Choice | Kind::Multi | Kind::Review => Icon::Layers,
         Kind::Text => Icon::Pen,
     };
     div()

@@ -73,6 +73,17 @@ pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<
         evidence,
         recommendation,
     };
+    if let Some(ticket) = &draft.ticket
+        && draft.kind != Kind::Review
+    {
+        let questions = store.list()?;
+        if docket_core::question::review::waiting_review(&questions, ticket).is_some() {
+            return Err(usage(&format!(
+                "nothing saved. {ticket} has results waiting for the owner's review.\nQuestions about research results wait until the owner accepts them. The review\nitself is the owner's question; do not ask a second one."
+            ))
+            .into());
+        }
+    }
     if draft.evidence.is_empty() {
         writeln!(
             io::stderr().lock(),
