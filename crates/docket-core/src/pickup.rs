@@ -342,7 +342,8 @@ impl Pickup {
 }
 
 /// Labels of the wayfinder ticket types that the owner's map session works, not a build.
-const MAP_LABELS: [&str; 4] = [
+const MAP_LABELS: [&str; 5] = [
+    "wayfinder:map",
     "wayfinder:research",
     "wayfinder:prototype",
     "wayfinder:grilling",
