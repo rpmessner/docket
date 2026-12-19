@@ -2,7 +2,7 @@
 id: docket-2up
 title: "Foreign blocker reads fail at random during a fork"
 type: bug
-status: open
+status: in_progress
 priority: 3
 parent: null
 blocked_by: []
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-18
 closed: null
 close_reason: null
+stage: "build"
 ---
 
 ## For you
