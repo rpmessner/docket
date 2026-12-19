@@ -42,6 +42,7 @@ mod tests {
                 "docket/kept",
                 "docket/migrated",
                 "docket/questions",
+                "docket/review",
                 "docket/steps",
                 "docket/work-branch"
             ]

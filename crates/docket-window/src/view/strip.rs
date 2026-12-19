@@ -225,6 +225,30 @@ impl Shell {
         let visible = self.strip.visible(&widths, self.repo, active, width);
         (active, snug, visible)
     }
+    fn pick_decision_tab(
+        &mut self,
+        label: &str,
+        event: Option<Nav>,
+        far: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.strip.state == State::Dragging {
+            return;
+        }
+        if far {
+            if let Some(event) = event {
+                self.far_decision(event, cx);
+            }
+        } else if label == "Inbox" {
+            self.show_messages(cx);
+        } else if label == "Results" {
+            self.show_results(cx);
+        } else if let Some(event) = event {
+            self.navigate(event, cx);
+        } else {
+            self.show_answers(cx);
+        }
+    }
     pub(crate) fn decision_tabs(
         &mut self,
         t: Theme,
@@ -249,8 +273,8 @@ impl Shell {
             .filter(|(i, _)| visible.contains(i))
         {
             let event = item.event;
-            let mail = item.label == "Inbox";
-            let disabled = far && (mail || event.is_none());
+            let label = item.label;
+            let disabled = far && (matches!(label, "Inbox" | "Results") || event.is_none());
             let button = item
                 .button(t, i == active && !reading)
                 .when(snug && i != 0, |d| {
@@ -268,20 +292,7 @@ impl Shell {
                 continue;
             }
             let button = button.on_click(cx.listener(move |s, _, _, cx| {
-                if s.strip.state == State::Dragging {
-                    return;
-                }
-                if far {
-                    if let Some(event) = event {
-                        s.far_decision(event, cx);
-                    }
-                } else if mail {
-                    s.show_messages(cx);
-                } else if let Some(event) = event {
-                    s.navigate(event, cx);
-                } else {
-                    s.show_answers(cx);
-                }
+                s.pick_decision_tab(label, event, far, cx);
             }));
             tabs = tabs.child(button);
         }

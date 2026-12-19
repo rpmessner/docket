@@ -207,6 +207,7 @@ impl Shell {
         let far = self.machines.decision_data();
         let watched = far.is_none() && self.watched();
         let answered = far.is_none()
+            && !self.desk.results
             && self.desk.answers != crate::answered::State::Waiting
             && matches!(self.desk.decision, State::Questions | State::Evidence);
         let [questions, steps, pulls, approvals] = if let Some((_, counts)) = far {
@@ -231,6 +232,7 @@ impl Shell {
                 "Questions",
                 Event::ShowQuestions,
                 !self.desk.mail.active
+                    && !self.desk.results
                     && !answered
                     && matches!(self.desk.decision, State::Questions | State::Evidence),
                 questions,
@@ -265,6 +267,19 @@ impl Shell {
             count,
         })
         .collect();
+        if far.is_none()
+            && let Some(count) = self.results_tab()
+        {
+            items.insert(
+                items.len().min(2),
+                super::strip::Item {
+                    label: "Results",
+                    event: Some(Event::ShowQuestions),
+                    active: self.desk.results && self.desk.decision == State::Questions,
+                    count,
+                },
+            );
+        }
         if !watched {
             items.push(super::strip::Item {
                 label: "Answered",
@@ -363,6 +378,9 @@ impl Shell {
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
         if self.desk.mail.active {
             return self.message_panel(t, cx);
+        }
+        if self.desk.results && self.desk.decision == State::Questions {
+            return self.results_pane(t, cx);
         }
         if self.all_projects()
             && let Some(body) = self.combined_body(t, cx)
