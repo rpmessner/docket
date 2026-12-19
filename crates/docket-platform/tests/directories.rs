@@ -2,7 +2,9 @@
 
 #[cfg(test)]
 mod tests {
-    use docket_platform::{control, data_dir, expand_home, registry_dir, window_config};
+    use docket_platform::{
+        control, data_dir, expand_home, legacy_registry_dir, registry_dir, window_config,
+    };
     use std::{env, path::PathBuf, process::Command};
 
     #[test]
@@ -29,12 +31,13 @@ mod tests {
                 expected(".local/state")
             );
             assert_eq!(expand_home("~/repos".into()), home.join("repos"));
-            let registry = if case == "missing" {
-                home.join(".config/foreman")
-            } else {
-                PathBuf::from("legacy")
+            let (registry, legacy) = match case.to_str().unwrap() {
+                "missing" => (home.join(".config/docket"), home.join(".config/foreman")),
+                "absolute" => (base.join("docket"), PathBuf::from("legacy")),
+                _ => (PathBuf::from("registry"), PathBuf::from("legacy")),
             };
             assert_eq!(registry_dir().unwrap(), registry);
+            assert_eq!(legacy_registry_dir().unwrap(), legacy);
             if absolute {
                 assert_eq!(control::runtime().unwrap(), base.join("docket"));
             } else if case == "relative" || cfg!(not(target_os = "macos")) {
@@ -52,6 +55,9 @@ mod tests {
                 .env("DOCKET_TEST_DIRECTORY_CASE", case);
             if case != "missing" {
                 test.env("FOREMAN_CONFIG_DIR", "legacy");
+                if case == "relative" {
+                    test.env("DOCKET_CONFIG_DIR", "registry");
+                }
                 let value = if case == "absolute" {
                     path.join("custom")
                 } else {
