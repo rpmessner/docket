@@ -893,7 +893,7 @@ pub(crate) fn revision_warning_line(
 /// Prints the revision warning, if any, to stderr. It never changes the exit
 /// code or stdout.
 pub(crate) fn revision_warning() {
-    let Ok(Some(window)) = super::ui::running_state() else {
+    let Ok(Some(window)) = super::ui::probe_state() else {
         return;
     };
     let Some(cli_sha) = docket_wire::SOURCE_SHA else {

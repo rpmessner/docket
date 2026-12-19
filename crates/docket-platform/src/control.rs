@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 pub struct Connection {
     socket: UnixStream,
     reading: std::sync::OnceLock<Instant>,
+    cap: std::sync::OnceLock<Duration>,
 }
 
 impl From<UnixStream> for Connection {
@@ -16,12 +17,13 @@ impl From<UnixStream> for Connection {
         Self {
             socket,
             reading: std::sync::OnceLock::new(),
+            cap: std::sync::OnceLock::new(),
         }
     }
 }
 
-fn remaining(start: Instant, seconds: u64) -> io::Result<Option<Duration>> {
-    let left = Duration::from_secs(seconds).saturating_sub(start.elapsed());
+fn remaining(start: Instant, cap: Duration) -> io::Result<Option<Duration>> {
+    let left = cap.saturating_sub(start.elapsed());
     if left.is_zero() {
         return Err(io::ErrorKind::TimedOut.into());
     }
@@ -29,9 +31,20 @@ fn remaining(start: Instant, seconds: u64) -> io::Result<Option<Duration>> {
 }
 
 impl Connection {
+    /// Caps how long reads may wait, counted from the first read. Without it
+    /// reads wait up to ten seconds.
+    #[must_use]
+    pub fn with_read_cap(self, cap: Duration) -> Self {
+        Self {
+            cap: std::sync::OnceLock::from(cap),
+            ..self
+        }
+    }
+
     fn bound_read(&self) -> io::Result<()> {
         let start = self.reading.get_or_init(Instant::now);
-        let result = self.socket.set_read_timeout(remaining(*start, 10)?);
+        let cap = self.cap.get().copied().unwrap_or(Duration::from_secs(10));
+        let result = self.socket.set_read_timeout(remaining(*start, cap)?);
         // XNU sosetoptlock refuses options after shutdown, even if the reply
         // is still queued. Drain it and EOF without risking a blocking read.
         #[cfg(target_os = "macos")]
@@ -65,7 +78,8 @@ impl io::Write for FrameWriter<'_> {
         if buf.len() > self.left {
             return Err(io::Error::other("oversized window message"));
         }
-        self.socket.set_write_timeout(remaining(self.start, 5)?)?;
+        self.socket
+            .set_write_timeout(remaining(self.start, Duration::from_secs(5))?)?;
         let n = self.socket.write(buf)?;
         self.left = self.left.saturating_sub(n);
         if self.header && n == buf.len() && buf.ends_with(b"\n") {
