@@ -2,7 +2,7 @@
 id: docket-iw7
 title: "Chat about this reports 'Could not focus the chat' when the chat did start"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "Merged as pull request 373."
 ---
 
 ## For you
