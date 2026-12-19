@@ -2,7 +2,7 @@
 id: docket-tc8
 title: "Start and Focus launch both coordinator and chat, and Focus goes to the chat"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: ["sk-mdw"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-16
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "Merged as pull request 278. Owner trial: Focus on dotfiles opened a new chat tab; verified one owner-chat session (t2cs) in the dotfiles space in a tab named chat, and still one dotfiles coordinator."
 ---
 
 ## For you
@@ -50,3 +50,4 @@ No
 ## Notes
 - 2026-12-16 docket: Backlog: Deferred by request
 - 2026-12-16 user: Launcher side is skills sk-mdw. Reply shapes agreed 2026-12-17: '--pair --headless --json' prints {"coordinator":{"address","role":"coordinator"},"chat":{"address","role":"owner-chat"}}; without --pair it stays {"address"}. '--pair --focus --expect ADDRESS' requires ADDRESS to be the repo's live coordinator, starts chat in the same space if missing, focuses chat. Tabs named 'coordinator' and 'chat'. Exit codes unchanged.
+- 2026-12-16 user: Merged as pull request 278 at b644ff4; installed and relaunched here; the paired Start and Focus are the owner's trial.

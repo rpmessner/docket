@@ -2,7 +2,7 @@
 id: docket-8pu
 title: "Journal every delivered notice; find the lost answer notice"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-18
+close_reason: "Merged as pull request 379."
+stage: "end"
 ---
 
 ## For you

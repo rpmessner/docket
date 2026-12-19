@@ -38,3 +38,4 @@ No
 
 ## Notes
 - 2026-12-17 docket: Backlog: Created without an approved epic
+- 2026-12-18 user: 2026-12-18: owner ran agent-user-setup on the desktop; agent-user-check reports Dual (user ready, owner records owner-only, no agent-user processes yet).
