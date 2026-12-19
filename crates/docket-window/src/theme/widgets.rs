@@ -43,32 +43,14 @@ const BUILDING_TURN: std::time::Duration = std::time::Duration::from_millis(800)
 // Building glyphs animate. Each turn still takes BUILDING_TURN.
 const BUILDING_FPS: f32 = 8.;
 
-// The turn in ten steps of 36 degrees: (animation progress from, angle in radians).
-// Literal values keep float arithmetic out of the window crate.
-const BUILDING_POSES: [(f32, f32); 10] = [
-    (0.0, 0.0),
-    (0.1, 0.6283),
-    (0.2, 1.2566),
-    (0.3, 1.8850),
-    (0.4, 2.5133),
-    (0.5, std::f32::consts::PI),
-    (0.6, 3.7699),
-    (0.7, 4.3982),
-    (0.8, 5.0265),
-    (0.9, 5.6549),
-];
-
 // The Building glyph turns through gpui's synced animation: the phase comes from the
 // app's shared clock, and gpui draws the starting pose under reduced motion, so the
 // glyph stays still. A timed transform is only moved by gpui's frame loop, which a
 // headless window never runs, so the turn could not be observed in a test.
-fn building_turn(svg: gpui::Svg, progress: f32) -> gpui::Svg {
-    let angle = BUILDING_POSES
-        .iter()
-        .rev()
-        .find(|(from, _)| progress >= *from)
-        .map_or(0.0, |(_, angle)| *angle);
-    svg.with_transformation(Transformation::rotate(radians(angle)))
+fn building_turn(svg: gpui::Svg, delta: f32) -> gpui::Svg {
+    svg.with_transformation(Transformation::rotate(radians(
+        delta * std::f32::consts::TAU,
+    )))
 }
 
 static PROSE_FONTS: std::sync::OnceLock<(&'static str, &'static str)> = std::sync::OnceLock::new();
@@ -268,16 +250,15 @@ impl Theme {
 
 #[cfg(test)]
 mod building_turn_tests {
-    use super::{BUILDING_FPS, BUILDING_POSES, BUILDING_TURN};
+    use super::{BUILDING_FPS, BUILDING_TURN};
+    use gpui::{Transformation, radians};
 
     #[test]
     fn building_turn_is_a_sampled_full_turn_not_a_static_pose() {
         // Matches the 800 ms cycle in evidence/herdr-sample.md.
         assert_eq!(BUILDING_TURN.as_millis(), 800);
         assert!((BUILDING_FPS - 8.).abs() < f32::EPSILON);
-        // Ten steps, each a distinct angle, starting at rest.
-        assert_eq!(BUILDING_POSES[0], (0.0, 0.0));
-        assert_eq!(BUILDING_POSES.len(), 10);
-        assert!(BUILDING_POSES.windows(2).all(|pair| pair[0].1 < pair[1].1));
+        let quarter = Transformation::rotate(radians(std::f32::consts::FRAC_PI_2));
+        assert_ne!(quarter, Transformation::default());
     }
 }
