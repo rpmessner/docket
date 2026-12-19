@@ -65,6 +65,8 @@ mod tests {
             facts.owner_commands,
             [
                 "build-limit",
+                "capacity order",
+                "capacity set",
                 "check",
                 "go",
                 "park",

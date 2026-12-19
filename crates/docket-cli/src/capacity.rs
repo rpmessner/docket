@@ -1,7 +1,7 @@
 use crate::{Args, CliError, output, usage};
 use docket_core::{
     Repository,
-    capacity::{Capacity, Limits, SlotSettings},
+    capacity::{BuildSettings, Capacity, Limits},
     coordinator::Config,
     herdr,
     pickup::Pickup,
@@ -57,7 +57,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         .map(|limit| (repo.root.clone(), limit))
         .into_iter()
         .collect::<BTreeMap<PathBuf, u32>>();
-    let slots = SlotSettings::new(&limits, &config, caps);
+    let slots = BuildSettings::new(&limits, &config, caps);
     let (snapshot, status) = match herdr::snapshot() {
         Ok(observed) => (Some(observed), "available"),
         Err(_unavailable) => (None, "running count unknown"),
@@ -116,7 +116,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     .map_err(CliError::Stdout)
 }
 
-fn text(capacity: &Capacity, slots: &SlotSettings, parked: bool, next: &[&str]) -> io::Result<()> {
+fn text(capacity: &Capacity, slots: &BuildSettings, parked: bool, next: &[&str]) -> io::Result<()> {
     let mut out = io::stdout().lock();
     let count = |value: Option<usize>| value.map_or_else(|| "unknown".into(), |n| n.to_string());
     let limit =
