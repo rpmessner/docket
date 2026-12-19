@@ -349,6 +349,11 @@ pub enum Detail {
         question: String,
         reason: String,
     },
+    /// Relaunch to update could not start the installed docket. The reason
+    /// (with its path) stays in this log; the window shows plain copy.
+    RelaunchFailed {
+        reason: String,
+    },
     /// A coordinator notice (approval or question answer) was delivered.
     /// `subject` names the question id or pull URL; never the notice text.
     NoticeSent {

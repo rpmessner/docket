@@ -55,7 +55,7 @@ pub(crate) struct Mark {
     pub(crate) installed: Option<InstalledRevision>,
     pub(crate) card: State,
     /// Why the last relaunch did not start; held only while `Failed`.
-    pub(crate) error: Option<String>,
+    pub(crate) failure: Option<Failure>,
     pub(crate) marker_bounds: Option<Bounds<Pixels>>,
     pub(crate) card_bounds: Option<Bounds<Pixels>>,
 }
@@ -66,7 +66,7 @@ impl Default for Mark {
             relation: None,
             installed: None,
             card: State::Closed,
-            error: None,
+            failure: None,
             marker_bounds: None,
             card_bounds: None,
         }
@@ -116,22 +116,46 @@ impl Mark {
         self.card != State::Closed
     }
 
-    /// Steps the card; refusals change nothing. Leaving `Failed` drops the error.
+    /// Steps the card; refusals change nothing. Leaving `Failed` drops the failure.
     pub(crate) fn transition(&mut self, event: Event) -> &'static [Effect] {
         let Ok(outcome) = step(self.card, event) else {
             return &[];
         };
         self.card = outcome.to;
         if self.card != State::Failed {
-            self.error = None;
+            self.failure = None;
         }
         outcome.effects
     }
 
-    fn fail(&mut self, message: String) {
+    fn fail(&mut self, failure: Failure) {
         self.transition(Event::Fail);
         if self.card == State::Failed {
-            self.error = Some(message);
+            self.failure = Some(failure);
+        }
+    }
+}
+
+/// The owner's copy for a relaunch whose installed docket did not start.
+pub(crate) const START_FAILED: &str =
+    "Couldn't relaunch: the installed docket didn't start. Reinstall it, then try again.";
+
+/// Why Relaunch to update left the window open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// The installed docket did not start. The raw reason, with its path, is
+    /// in the window's log only.
+    Start,
+    /// Open drafts could not be saved first. Shown as written until the owner
+    /// picks copy for it (docket-q-72d8b235fb91c7ba).
+    Drafts(String),
+}
+
+impl Failure {
+    fn copy(&self) -> &str {
+        match self {
+            Self::Start => START_FAILED,
+            Self::Drafts(message) => message,
         }
     }
 }
@@ -206,7 +230,8 @@ impl Shell {
             return;
         }
         if let Err(e) = self.save_relaunch_session(cx) {
-            self.revision.fail(format!("Cannot save drafts: {e}"));
+            self.revision
+                .fail(Failure::Drafts(format!("Cannot save drafts: {e}")));
             cx.notify();
             return;
         }
@@ -220,11 +245,17 @@ impl Shell {
             });
         match result {
             Ok(()) => cx.quit(),
-            Err(message) => {
-                self.revision.fail(message);
+            Err(reason) => {
+                self.relaunch_did_not_start(reason);
                 cx.notify();
             }
         }
+    }
+
+    /// Logs the raw reason and shows the owner's copy, never the path.
+    pub(crate) fn relaunch_did_not_start(&mut self, reason: String) {
+        self.record(docket_wire::Detail::RelaunchFailed { reason });
+        self.revision.fail(Failure::Start);
     }
 
     pub(crate) fn revision_marker(&self, t: Theme, cx: &Context<Self>) -> Option<Stateful<Div>> {
@@ -336,13 +367,19 @@ impl Shell {
                     .child("Relaunch to update"),
             );
         }
-        if let Some(error) = self
+        if let Some(failure) = self
             .revision
-            .error
+            .failure
             .as_ref()
             .filter(|_| self.revision.card == State::Failed)
         {
-            card = card.child(div().text_color(rgb(red)).child(error.clone()));
+            let copy = failure.copy().to_owned();
+            card = card.child(
+                div()
+                    .text_color(rgb(red))
+                    .map(crate::hit!(copy.clone()))
+                    .child(copy),
+            );
         }
         // Painted after the panes so it sits over the board, and occluding so a
         // press on it never reaches what is underneath.
@@ -408,19 +445,19 @@ mod tests {
     }
 
     #[test]
-    fn leaving_failed_drops_the_error() {
+    fn leaving_failed_drops_the_failure() {
         let mut mark = Mark::default();
         mark.transition(Event::Toggle);
-        mark.fail("could not start".into());
+        mark.fail(Failure::Start);
         assert_eq!(
-            (mark.card, mark.error.as_deref()),
-            (State::Failed, Some("could not start"))
+            (mark.card, mark.failure.clone()),
+            (State::Failed, Some(Failure::Start))
         );
         mark.transition(Event::Dismiss);
-        assert_eq!((mark.card, mark.error.as_deref()), (State::Closed, None));
+        assert_eq!((mark.card, mark.failure.clone()), (State::Closed, None));
         // A failure reported after the card closed is not shown.
-        mark.fail("late".into());
-        assert_eq!((mark.card, mark.error.as_deref()), (State::Closed, None));
+        mark.fail(Failure::Start);
+        assert_eq!((mark.card, mark.failure), (State::Closed, None));
     }
 
     #[test]

@@ -49,3 +49,32 @@ fn clearing_the_mark_closes_the_card() {
             .read_with(&s.app, |shell, _| shell.revision.relation.is_none())
     );
 }
+
+/// The owner's copy, docket-q-b0a52a002a21cce2: the card never shows the path
+/// or the `--version` failure; those go to the window's log.
+#[test]
+fn failed_relaunch_shows_the_owner_copy_and_logs_the_path() {
+    let reason = "/home/viewer/.cargo/bin/docket --version failed";
+    let mut s = Session::sized(1200., 800.);
+    set_mark(&mut s, Some(Relation::CliNewer));
+    s.shell.update(&mut s.app, Shell::toggle_revision);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.relaunch_did_not_start(reason.into());
+    });
+    s.draw();
+    assert!(s.visible(crate::revision::START_FAILED));
+    let painted: Vec<String> = s
+        .app
+        .update(|cx| cx.global::<Targets>().0.keys().cloned().collect());
+    assert!(
+        painted
+            .iter()
+            .all(|name| !name.contains("/home/viewer") && !name.contains("--version")),
+        "a path reached the card: {painted:?}"
+    );
+    let records = s.records();
+    assert!(records.iter().any(|r| matches!(
+        &r.detail,
+        Detail::RelaunchFailed { reason: logged } if logged == reason
+    )));
+}

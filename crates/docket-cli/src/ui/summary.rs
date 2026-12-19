@@ -61,6 +61,7 @@ fn action(record: &Record, repo: &str) -> Option<String> {
         Detail::NoticeFailed { question, reason } => {
             format!("{question}: notice not delivered: {reason}")
         }
+        Detail::RelaunchFailed { reason } => format!("could not relaunch: {reason}"),
         Detail::NoticeSent { subject } => format!("notice delivered: {subject}"),
         Detail::Search { results } => format!("searched tickets: {results} results"),
         Detail::Click { hit: None } => "click empty space".into(),
