@@ -2,7 +2,7 @@
 id: docket-4bo
 title: "Remote docket window: one window per machine, over Herdr's machine connections"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["wayfinder:map"]
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-16
+close_reason: "All tickets closed"
 ---
 
 ## Destination

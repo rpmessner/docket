@@ -2,7 +2,7 @@
 id: docket-2ht
 title: "Local updater: follow desktop installs on enrolled machines"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-18
+close_reason: "All tickets closed"
 ---
 
 ## For you
