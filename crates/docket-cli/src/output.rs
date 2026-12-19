@@ -872,3 +872,78 @@ pub(crate) fn repair(
 pub(crate) fn error(error: &impl std::fmt::Display) -> io::Result<()> {
     writeln!(io::stderr().lock(), "error: {error}")
 }
+
+/// The one warning line when the running window is older than this CLI; `None`
+/// when they match, the window is newer, or either side's ordering is unknown.
+#[must_use]
+pub(crate) fn revision_warning_line(
+    window: (Option<&str>, Option<u64>),
+    cli: (&str, Option<u64>),
+) -> Option<String> {
+    if docket_wire::relation(window, cli) != docket_wire::Relation::CliNewer {
+        return None;
+    }
+    Some(format!(
+        "warning: the running docket window is older than this CLI (window {}, CLI {}): relaunch the window",
+        window.0.map_or("unknown", docket_wire::short_sha),
+        docket_wire::short_sha(cli.0)
+    ))
+}
+
+/// Prints the revision warning, if any, to stderr. It never changes the exit
+/// code or stdout.
+pub(crate) fn revision_warning() {
+    let Ok(Some(window)) = super::ui::running_state() else {
+        return;
+    };
+    let Some(cli_sha) = docket_wire::SOURCE_SHA else {
+        return;
+    };
+    let receipt = match docket_platform::data_dir() {
+        Ok(dir) => docket_wire::read_install_receipt(&dir.join("install-receipt.json")),
+        Err(_) => None,
+    };
+    let cli_generation =
+        receipt.and_then(|receipt| (receipt.source_sha == cli_sha).then_some(receipt.generation));
+    if let Some(line) = revision_warning_line(
+        (window.source_sha.as_deref(), window.generation),
+        (cli_sha, cli_generation),
+    ) {
+        drop(writeln!(io::stderr().lock(), "{line}"));
+    }
+}
+
+#[cfg(test)]
+mod revision_warning_tests {
+    use super::revision_warning_line;
+
+    const OLD: &str = "1111111111111111111111111111111111111111";
+    const NEW: &str = "2222222222222222222222222222222222222222";
+
+    #[test]
+    fn warns_once_only_when_the_window_is_older() {
+        let line = revision_warning_line((Some(OLD), Some(1)), (NEW, Some(2))).expect("warning");
+        assert_eq!(
+            line,
+            "warning: the running docket window is older than this CLI (window 1111111, CLI 2222222): relaunch the window"
+        );
+        assert!(!line.contains('\n'));
+    }
+
+    #[test]
+    fn stays_quiet_when_matching_newer_or_unknown() {
+        assert_eq!(
+            revision_warning_line((Some(NEW), Some(2)), (NEW, Some(2))),
+            None
+        );
+        assert_eq!(
+            revision_warning_line((Some(OLD), Some(3)), (NEW, Some(2))),
+            None
+        );
+        assert_eq!(
+            revision_warning_line((Some(OLD), None), (NEW, Some(2))),
+            None
+        );
+        assert_eq!(revision_warning_line((None, Some(1)), (NEW, Some(2))), None);
+    }
+}

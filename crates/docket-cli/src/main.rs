@@ -147,6 +147,16 @@ fn run() -> Result<ExitCode, CliError> {
                 || (cmd.path == "build-limit"
                     && args.options.contains_key("--repo")
                     && args.options.contains_key("--owner"));
+            // Commands that already reach the window skip the probe: a second
+            // request to the same window is not a free check.
+            let reaches_window = cmd.path == "ui"
+                || cmd.path.starts_with("ui ")
+                || cmd.path == "check"
+                || cmd.path == "pull show"
+                || needs_window;
+            if !reaches_window {
+                output::revision_warning();
+            }
             let result = dispatch(args, &input);
             if let Err(CliError::Repository(error)) = &result
                 && let Some(problem) = error.incomplete()

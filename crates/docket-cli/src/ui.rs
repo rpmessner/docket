@@ -241,6 +241,11 @@ pub(super) fn running_sha() -> io::Result<Window> {
     })
 }
 
+/// The running window's state, when one answers: its revision and install generation.
+pub(super) fn running_state() -> io::Result<Option<Box<docket_wire::WindowState>>> {
+    answering_window(selected_pid()?)
+}
+
 fn answering_window(selected: Option<u32>) -> io::Result<Option<Box<docket_wire::WindowState>>> {
     let Some((pid, socket)) = docket_platform::control::discover(selected)? else {
         return Ok(None);
