@@ -1,0 +1,232 @@
+--- a/crates/docket-window/Cargo.toml
++++ b/crates/docket-window/Cargo.toml
+@@ -17,6 +17,7 @@
+ toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }
+ serde = { version = "1.0", features = ["derive"] }
+ gpui = "0.3"
++gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+ jiff = { version = "0.2.46", default-features = false, features = ["tz-system", "tzdb-zoneinfo"] }
+ pulldown-cmark = { version = "0.13", default-features = false }
+ serde_json = "1"
+--- a/crates/docket-window/src/input_tests.rs
++++ b/crates/docket-window/src/input_tests.rs
+@@ -505,7 +505,7 @@
+ 
+ struct Session {
+     app: HeadlessAppContext,
+-    handle: WindowHandle<Shell>,
++    handle: WindowHandle<gpui_kit::component::Root>,
+     shell: Entity<Shell>,
+     dir: tempfile::TempDir,
+ }
+@@ -571,10 +571,17 @@
+         docket_platform::save_capture(&path, &png).expect("write new offscreen fixture");
+     }
+     fn with_shell(shell: Shell, dir: tempfile::TempDir, width: f32, height: f32) -> Self {
+-        let mut app = HeadlessAppContext::new(docket_platform::headless_text_system());
++        let mut app = HeadlessAppContext::with_platform(
++            docket_platform::headless_text_system(),
++            std::sync::Arc::new(gpui_kit::assets::AllAssets),
++            docket_platform::current_headless_renderer,
++        );
++        app.update(crate::spike::init);
+         let shell = app.new(|_| shell);
+         let handle = app
+-            .open_window(size(px(width), px(height)), |_, _| shell.clone())
++            .open_window(size(px(width), px(height)), |w, cx| {
++                cx.new(|cx| gpui_kit::component::Root::new(shell.clone(), w, cx))
++            })
+             .expect("window");
+         let mut test = Self {
+             app,
+--- a/crates/docket-window/src/input_tests/pane_pulls.rs
++++ b/crates/docket-window/src/input_tests/pane_pulls.rs
+@@ -1,6 +1,57 @@
+ use super::*;
+ 
+ mod screenshots;
++#[test]
++fn spike_cards() {
++    for width in [658_u16, 1198] {
++        let mut s = Session::sized(f32::from(width), 480.);
++        s.app
++            .simulate_window_scale_factor_change(s.handle.into(), 1.);
++        stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
++        if width == 658 {
++            s.hit("Decisions");
++        }
++        s.reveal("Pull requests", "›");
++        s.hit("Pull requests");
++        s.draw();
++        s.shell.update(&mut s.app, |shell, cx| {
++            shell.model.as_mut().unwrap().theme = crate::spike::palette();
++            cx.notify();
++        });
++        s.draw();
++        let dir = std::path::PathBuf::from(std::env::var("SHOTS").unwrap());
++        let save = |s: &mut Session, name: &str| {
++            s.draw();
++            s.app
++                .capture_screenshot(s.handle.into())
++                .unwrap()
++                .save(dir.join(format!("{name}-{width}.png")))
++                .unwrap();
++        };
++        save(&mut s, "current");
++        s.app.update(|cx| cx.set_global(crate::spike::Kit));
++        save(&mut s, "kit");
++        let position = s.bounds("pull row").center();
++        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
++            position,
++            ..Default::default()
++        }));
++        s.dispatch(PlatformInput::MouseDown(MouseDownEvent {
++            button: MouseButton::Right,
++            position,
++            click_count: 1,
++            ..Default::default()
++        }));
++        s.dispatch(PlatformInput::MouseUp(MouseUpEvent {
++            button: MouseButton::Right,
++            position,
++            click_count: 1,
++            ..Default::default()
++        }));
++        s.draw();
++        save(&mut s, "menu");
++    }
++}
+ use crate::pulls::tests::{SAMPLE, stub};
+ 
+ fn capture(s: &mut Session, width: u32, view: &str) {
+--- a/crates/docket-window/src/lib.rs
++++ b/crates/docket-window/src/lib.rs
+@@ -42,6 +42,8 @@
+ mod selection;
+ mod server;
+ mod shot;
++#[cfg(test)]
++mod spike;
+ mod steps;
+ mod theme;
+ mod timeline;
+--- a/crates/docket-window/src/pulls/view.rs
++++ b/crates/docket-window/src/pulls/view.rs
+@@ -261,6 +261,11 @@
+                     list = list.child("Showing the newest 1,000 pull requests only. Counts exclude older requests.");
+                 }
+                 for p in rows {
++                    #[cfg(test)]
++                    if crate::spike::active(cx) {
++                        list = list.child(crate::spike::card(t, p.title.to_string()));
++                        continue;
++                    }
+                     let url = p.url.clone();
+                     list = list.child(
+                         self.pull_row(repo, p, t, cx, false)
+--- a/crates/docket-window/src/view/strip.rs
++++ b/crates/docket-window/src/view/strip.rs
+@@ -189,6 +189,24 @@
+             })
+             .collect();
+         let visible = self.strip.visible(&widths, self.repo, active, width);
++        #[cfg(test)]
++        if crate::spike::active(cx) {
++            let labels = items[visible.clone()].iter().map(|i| {
++                if i.count > 0 {
++                    format!("{} {}", i.label, i.count)
++                } else {
++                    i.label.to_owned()
++                }
++            });
++            let mut bar = gpui_kit::component::tab::TabBar::new("decisions")
++                .folder()
++                .children(labels)
++                .selected_index(active - visible.start);
++            if visible.end < items.len() {
++                bar = bar.suffix(edge(t, &items[visible.end..], true, cx));
++            }
++            return gpui::div().child(bar);
++        }
+         let mut tabs = group(t).flex_nowrap().map(crate::hit!("Decision strip"));
+         if let Some(hidden) = items.get(..visible.start).filter(|h| !h.is_empty()) {
+             tabs = tabs.child(edge(t, hidden, false, cx));
+--- /dev/null
++++ b/crates/docket-window/src/spike.rs
+@@ -0,0 +1,76 @@
++use gpui::{prelude::*, *};
++use gpui_kit::component::{
++    IconName, Theme, ThemeConfig,
++    badge::Badge,
++    button::{Button, ButtonVariants},
++    menu::{ContextMenuExt, PopupMenuItem},
++};
++pub(crate) struct Kit;
++impl Global for Kit {}
++pub(crate) fn active(cx: &App) -> bool {
++    cx.has_global::<Kit>()
++}
++pub(crate) fn palette() -> crate::theme::Theme {
++    crate::theme::Theme::parse(&std::fs::read_to_string(std::env::var("PALETTE").unwrap()).unwrap())
++}
++pub(crate) fn init(cx: &mut App) {
++    gpui_kit::init(cx);
++    let t = palette();
++    let hex = |x: u32| format!("#{x:06x}");
++    let config:ThemeConfig=serde_json::from_value(serde_json::json!({"mode":"dark","colors":{
++        "background":hex(t.background),"foreground":hex(t.foreground),"popover.background":hex(t.surface),"popover.foreground":hex(t.foreground),
++        "primary.background":hex(t.accent),"primary.foreground":hex(t.background),"secondary.background":hex(t.surface),"secondary.foreground":hex(t.foreground),
++        "accent.background":hex(t.border),"accent.foreground":hex(t.foreground),"border":hex(t.border),"muted.background":hex(t.surface),"muted.foreground":hex(t.muted),
++        "success.background":hex(t.colors[1]),"danger.background":hex(t.colors[2]),"warning.background":hex(t.colors[0]),"tab.active.background":hex(t.surface),"tab.active.foreground":hex(t.foreground)
++    }})).unwrap();
++    Theme::global_mut(cx).apply_config(&std::rc::Rc::new(config));
++    assert_eq!(Theme::global(cx).primary, Hsla::from(rgb(t.accent)));
++}
++pub(crate) fn card(t: crate::theme::Theme, title: String) -> impl IntoElement {
++    div()
++        .id("kit-card")
++        .map(crate::hit!("pull row"))
++        .bg(rgb(t.surface))
++        .rounded_md()
++        .p_3()
++        .flex()
++        .flex_col()
++        .gap_1()
++        .child(div().text_sm().child("Local · alpha"))
++        .child(div().text_sm().child(format!("GitHub · #7   {title}")))
++        .child(
++            div()
++                .flex()
++                .items_center()
++                .gap_3()
++                .child(
++                    Badge::new()
++                        .dot()
++                        .color(rgb(t.colors[1]))
++                        .child(div().pr_2().text_sm().child("Mergeable")),
++                )
++                .child(
++                    div()
++                        .text_sm()
++                        .text_color(rgb(t.muted))
++                        .child("Open  1d   feat/test-1.1-index"),
++                ),
++        )
++        .child(
++            div()
++                .flex()
++                .items_center()
++                .justify_between()
++                .child(div().text_sm().text_color(rgb(t.muted)).child("→ test-1.1"))
++                .child(
++                    Button::new("approve")
++                        .primary()
++                        .icon(IconName::Check)
++                        .label("Approve on Local"),
++                ),
++        )
++        .context_menu(|menu, _, _| {
++            menu.item(PopupMenuItem::new("Open on GitHub").icon(IconName::ExternalLink))
++                .item(PopupMenuItem::new("Copy link").icon(IconName::Copy))
++        })
++}

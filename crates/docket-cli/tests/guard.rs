@@ -41,7 +41,8 @@ mod tests {
                 "docket/kept",
                 "docket/migrated",
                 "docket/questions",
-                "docket/steps"
+                "docket/steps",
+                "docket/work-branch"
             ]
         );
         assert_eq!(facts.checkout, ["questions", "steps"]);
@@ -75,7 +76,8 @@ mod tests {
                 "step cannot-do",
                 "step done",
                 "triage",
-                "unpark"
+                "unpark",
+                "work-branch"
             ]
         );
         assert_eq!(facts.owner_ui_send, ["answer", "go", "ungo"]);

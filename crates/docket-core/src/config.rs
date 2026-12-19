@@ -217,9 +217,24 @@ impl Repository {
             (PathBuf::from("HEAD:docket.toml"), link.branch.clone())
         } else {
             let path = PathBuf::from(format!("origin/{default_branch}:docket.toml"));
-            let branch = cached_work_branch(root, &default_branch, &path)?
-                .unwrap_or_else(|| default_branch.clone());
-            (path, branch)
+            let committed = cached_work_branch(root, &default_branch, &path)?;
+            match (committed, crate::repository::work_branch::registered(root)?) {
+                (committed, None) => (path, committed.unwrap_or_else(|| default_branch.clone())),
+                (None, Some(registered)) => registered,
+                (Some(committed), Some((_, registered))) if committed == registered => {
+                    (path, committed)
+                }
+                // Neither answer wins: either could be the default branch the owner ruled out.
+                (Some(committed), Some((registered_path, registered))) => {
+                    return Err(invalid(
+                        &registered_path,
+                        format!(
+                            "The registered work branch {registered:?} differs from work_branch {committed:?} in {}.",
+                            path.display()
+                        ),
+                    ));
+                }
+            }
         };
         if work_branch != default_branch && !cached_branch(root, &work_branch)? {
             return Err(invalid(
@@ -271,7 +286,7 @@ fn cached_work_branch(
         .map_err(|e| invalid(path, e.to_string()))
 }
 
-fn cached_branch(root: &Path, name: &str) -> Result<bool, RepositoryError> {
+pub(crate) fn cached_branch(root: &Path, name: &str) -> Result<bool, RepositoryError> {
     if name == "HEAD" || name.contains('\0') {
         return Ok(false);
     }

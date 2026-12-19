@@ -17,6 +17,7 @@ mod remote;
 mod stalled;
 mod steps;
 mod ui;
+mod work_branch;
 mod write;
 
 use args::{Args, Request};
@@ -215,6 +216,7 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             ages::triage(&checkout()?, &args)?;
         }
         Job::Write if args.cmd.path == "build-limit" => capacity::set(&args)?,
+        Job::Write if args.cmd.path == "work-branch" => work_branch::set(&args)?,
         Job::Write if args.cmd.path == "doc takeover" => doc::takeover(&checkout()?, &args.words)?,
         Job::Write if args.cmd.path == "repo add" => return check::run(&checkout()?, &args),
         Job::Write => write::run(&checkout()?, args)?,

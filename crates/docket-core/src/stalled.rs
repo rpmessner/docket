@@ -530,6 +530,7 @@ pub fn account_at(
     let waits = evidence.capacity.as_ref().map(|capacity| {
         capacity.slot_waits(repo, |ticket| {
             direct(ticket).is_none()
+                && !crate::pickup::map_work(ticket)
                 && matches!(
                     crate::question::design_wait(ticket, evidence.questions),
                     Ok(None)

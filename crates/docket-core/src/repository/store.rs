@@ -8,6 +8,7 @@ mod holds;
 pub mod message;
 pub(crate) mod records;
 pub mod steps;
+pub(crate) mod work_branch;
 use crate::store_paths as paths;
 
 fn directory(path: &Path) -> Result<bool, RepositoryError> {
