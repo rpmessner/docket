@@ -2563,6 +2563,60 @@ fn delivered_answer_is_journaled_without_its_text() {
     );
 }
 #[test]
+fn resent_answer_is_journaled_once_when_it_is_delivered() {
+    use docket_core::question::Asker;
+    use docket_wire::{Action, Reply, Response};
+    let mut session = Session::open();
+    let (_store, id) = session.ask(Some(Asker {
+        address: "stub".into(),
+        name: None,
+    }));
+    let send = |s: &mut Shell, action| s.request(Request::Send(action)).0;
+    session.shell.update(&mut session.app, |s, cx| {
+        send(s, Action::Focus);
+        assert!(matches!(
+            send(s, Action::Question(id.clone())),
+            Reply::State(_)
+        ));
+        assert!(matches!(
+            send(s, Action::Evidence(id.clone(), 0)),
+            Reply::State(_)
+        ));
+        assert!(matches!(
+            send(s, Action::Answer(id.clone(), Response::Write("Yes".into()))),
+            Reply::State(_)
+        ));
+        s.deliver_using(cx, |_, _, _, _, _| {
+            ("stub".into(), Err("unreachable".into()))
+        });
+    });
+    session.app.run_until_parked();
+    session.shell.update(&mut session.app, |s, cx| {
+        assert!(matches!(
+            send(s, Action::Answer(id.clone(), Response::Resend)),
+            Reply::State(_)
+        ));
+        s.deliver_using(cx, |_, _, _, _, _| ("stub".into(), Ok(())));
+    });
+    session.app.run_until_parked();
+    let records = session.records();
+    let sent = format!("question {id}");
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| matches!(&r.detail, Detail::NoticeSent { subject } if subject == &sent))
+            .count(),
+        1
+    );
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| matches!(r.detail, Detail::NoticeFailed { .. }))
+            .count(),
+        1
+    );
+}
+#[test]
 fn hidden_document_command_cannot_open_an_external_file() {
     use docket_wire::{Action, Reply};
     let mut session = Session::open();
