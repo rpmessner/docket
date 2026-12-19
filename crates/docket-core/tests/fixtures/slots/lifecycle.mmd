@@ -1,0 +1,14 @@
+stateDiagram-v2
+    NotStartable --> Waiting: BecomesStartable / LogStartable, LogWaiting
+    NotStartable --> Waiting: FinishingAsked / LogStartable, LogWaiting
+    Stopped --> Waiting: FinishingAsked / LogStartable, LogWaiting
+    Waiting --> Granted: Ranked / LogGranted, Notify
+    Waiting --> NotStartable: Left / LogLeft
+    Granted --> Running: TurnWorking / LogStarted
+    Granted --> Waiting: Lapsed / LogLapsed, PauseProject
+    Granted --> NotStartable: Left / LogLeft, Rerank
+    Running --> Stopped: Freed / LogFreed, Rerank
+    Stopped --> Done: Finished
+    NotStartable --> Running: TurnWorking / LogStarted, LogUngranted, Warn
+    Waiting --> Running: TurnWorking / LogStarted, LogUngranted, Warn
+    Stopped --> Running: TurnWorking / LogStarted, LogUngranted, Warn
