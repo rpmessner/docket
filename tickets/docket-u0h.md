@@ -2,7 +2,7 @@
 id: docket-u0h
 title: "Research results come back to the owner for review before any follow-up work"
 type: feature
-status: open
+status: in_progress
 priority: 2
 parent: null
 blocked_by: []
@@ -13,6 +13,7 @@ labels: ["design"]
 created: 2026-12-18
 closed: null
 close_reason: null
+stage: "correct"
 ---
 
 ## For you
