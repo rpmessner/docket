@@ -407,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn paused_projects_get_no_grant_until_seen() {
+    fn paused_projects_get_no_grant() {
         let queue = [new("d1", "docket"), new("s1", "skills")];
         let paused = BTreeSet::from(["docket".to_owned()]);
         let g = rank(

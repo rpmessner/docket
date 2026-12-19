@@ -89,7 +89,7 @@ impl Repository {
 
     /// Holds an open ticket keeps on another ticket, as (holder, target), for
     /// slot ranking. A hold made against a Go that is no longer present is not kept.
-    pub fn ticket_holds(&self) -> impl Iterator<Item = (&str, &str)> {
+    pub(crate) fn ticket_holds(&self) -> impl Iterator<Item = (&str, &str)> {
         self.holds
             .records
             .iter()

@@ -13,7 +13,7 @@ pub type Waiters = BTreeMap<String, BTreeSet<String>>;
 /// Edges through `blocked_by` and through a kept hold whose wait target is a
 /// ticket, across all `repos`. Parent and child links are not edges.
 #[must_use]
-pub fn waiters(repos: &[&Repository]) -> Waiters {
+fn waiters(repos: &[&Repository]) -> Waiters {
     let mut edges = Waiters::new();
     for repo in repos {
         for ticket in repo.list(None, None) {
@@ -36,7 +36,7 @@ pub fn waiters(repos: &[&Repository]) -> Waiters {
 
 /// Tickets that count as waiters: open, with Go.
 #[must_use]
-pub fn open_go(repos: &[&Repository]) -> BTreeSet<String> {
+fn open_go(repos: &[&Repository]) -> BTreeSet<String> {
     repos
         .iter()
         .flat_map(|repo| {

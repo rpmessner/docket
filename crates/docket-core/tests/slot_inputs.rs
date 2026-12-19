@@ -87,7 +87,7 @@ mod tests {
             blocked("test-4", true, "test-3"),
             // Depth 4.
             blocked("test-5", true, "test-4"),
-            // A child of test-1's epic sibling: parent links never count.
+            // Children of epic test-7: parent links never count.
             (
                 "test-7".into(),
                 ticket("test-7", true, &[("type: task", "type: epic")]),

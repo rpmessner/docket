@@ -23,29 +23,32 @@ mod tests {
         SlotNeeded,
     ];
 
-    fn to(to: State, effects: &'static [Effect]) -> Result<Step, Refused> {
-        let step = Step { to, effects };
-        Ok(step).map_err(|never: Refused| never)
+    fn to(to: State, effects: &'static [Effect]) -> Step {
+        Step { to, effects }
     }
 
     /// docs/specs/build-slots.md, "A job's slot lifecycle", in table order.
     fn spec() -> Vec<(&'static [State], Event, Result<Step, Refused>)> {
         let wait = &[LogStartable, LogWaiting][..];
         vec![
-            (&[NotStartable], BecomesStartable, to(Waiting, wait)),
-            (&[NotStartable], FinishingAsked, to(Waiting, wait)),
-            (&[Waiting], Ranked, to(Granted, &[LogGranted, Notify])),
-            (&[Waiting], Left, to(NotStartable, &[LogLeft])),
-            (&[Granted], TurnWorking, to(Running, &[LogStarted])),
-            (&[Granted], Lapsed, to(Waiting, &[LogLapsed, PauseProject])),
-            (&[Granted], Left, to(NotStartable, &[LogLeft, Rerank])),
-            (&[Running], Freed, to(Stopped, &[LogFreed, Rerank])),
-            (&[Stopped], FinishingAsked, to(Waiting, wait)),
-            (&[Stopped], Finished, to(Done, &[])),
+            (&[NotStartable], BecomesStartable, Ok(to(Waiting, wait))),
+            (&[NotStartable], FinishingAsked, Ok(to(Waiting, wait))),
+            (&[Waiting], Ranked, Ok(to(Granted, &[LogGranted, Notify]))),
+            (&[Waiting], Left, Ok(to(NotStartable, &[LogLeft]))),
+            (&[Granted], TurnWorking, Ok(to(Running, &[LogStarted]))),
+            (
+                &[Granted],
+                Lapsed,
+                Ok(to(Waiting, &[LogLapsed, PauseProject])),
+            ),
+            (&[Granted], Left, Ok(to(NotStartable, &[LogLeft, Rerank]))),
+            (&[Running], Freed, Ok(to(Stopped, &[LogFreed, Rerank]))),
+            (&[Stopped], FinishingAsked, Ok(to(Waiting, wait))),
+            (&[Stopped], Finished, Ok(to(Done, &[]))),
             (
                 &[NotStartable, Waiting, Stopped],
                 TurnWorking,
-                to(Running, &[LogStarted, LogUngranted, Warn]),
+                Ok(to(Running, &[LogStarted, LogUngranted, Warn])),
             ),
             (&[Granted], Ranked, Err(Refused::OneGrantPerJob)),
             (&[Running], Ranked, Err(Refused::NoPreemption)),
