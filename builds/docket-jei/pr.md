@@ -35,6 +35,18 @@ What is new underneath
 
 After this is installed: open the Board, then Decisions, Pull requests and Work approvals. At the default width all four queues with their counts should fit; the orange total on a project opens its breakdown; clicking a work title still opens the ticket. Then switch your Omarchy theme: the window should follow.
 
+## Changed since you picked: the picture viewer's toolbar
+
+Not part of the option you picked, so look at these before approving. After the paired viewer (181) and rich steps (175) were merged, their controls had to fit this look's toolbar:
+
+- In the narrow split pane the Single / Paired switch moved up to the caption line, so the arrows, zoom, Open in browser and Close stay on one row. Before this, Close wrapped onto a second row.
+- Single / Paired and the Paired toolbar's buttons use the look's compact buttons and the same bar colour as Single, so the bar no longer changes size and colour when you switch mode.
+- Step command chips keep this look's style inside rich steps. Not looked at in a capture; the rich step tests pass.
+
+| Viewer in the split pane, Single (1198) | Viewer, Paired (1198) | Viewer, Single (658) |
+| --- | --- | --- |
+| ![single 1198](https://github.com/rpmessner/docket/blob/fd9ce73b904761b03256beabe6a0787470ac48f9/docket-jei/viewer/viewer-1198-single.png?raw=true) | ![paired 1198](https://github.com/rpmessner/docket/blob/fd9ce73b904761b03256beabe6a0787470ac48f9/docket-jei/viewer/viewer-1198-paired.png?raw=true) | ![single 658](https://github.com/rpmessner/docket/blob/fd9ce73b904761b03256beabe6a0787470ac48f9/docket-jei/viewer/viewer-658-single.png?raw=true) |
+
 ## Evidence
 
 Captured: 8dc1f5a891573b469f60122a7c6f22e3a9124c68 1f047d503091d1ede900d0c193c55a031e78ab98 (offscreen renders, made-up data, the same data and width on both sides of each pair).

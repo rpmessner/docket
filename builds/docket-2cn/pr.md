@@ -43,6 +43,8 @@ Made-up data, offscreen captures. In each image the top row is before and the bo
 | ![dark wide](https://github.com/rpmessner/docket/blob/5bc75d9d664ca143fb9958c4c184a894c8a07836/docket-2cn/dark-1198.png?raw=true) | ![light narrow](https://github.com/rpmessner/docket/blob/5bc75d9d664ca143fb9958c4c184a894c8a07836/docket-2cn/light-658.png?raw=true) |
 | ![dark narrow](https://github.com/rpmessner/docket/blob/5bc75d9d664ca143fb9958c4c184a894c8a07836/docket-2cn/dark-658.png?raw=true) | ![light wide](https://github.com/rpmessner/docket/blob/5bc75d9d664ca143fb9958c4c184a894c8a07836/docket-2cn/light-1198.png?raw=true) |
 
+- Since your first approval: merged the current integration tip, and fixed a compile error on that tip (the park edit returned nothing where the build-limit change now expects "changed or not"; one line in `coordinator/parking.rs`). The tip does not build until this or its sibling pull request merges. Gate exits 0 at this head.
+
 **Not verified:**
 - Only three palettes were rendered; your own theme is derived by the same rule but was not captured.
 - On a palette with very little contrast, readability wins: secondary and closed can come out the same tone.

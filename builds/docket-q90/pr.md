@@ -45,7 +45,7 @@ After this is installed: open Work approvals with a ticket waiting (docket-icl a
 
 ## Evidence
 
-Captured: BASE HEAD
+Captured: eeeefc11849af2fe92570869cc8eb4d13b2c4b0b 346a017a53d1797e4de36f6a744a94d2a510b09d
 
 Offscreen renders with made-up tickets, cropped to the card. "Before" is the same data on the code before this change.
 

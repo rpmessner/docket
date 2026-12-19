@@ -1,0 +1,148 @@
+package	version	declared license	all-target tree	Linux	Apple ARM
+accesskit	0.25.2	MIT OR Apache-2.0	no	no	no
+accesskit_atspi_common	0.21.2	MIT OR Apache-2.0	no	no	no
+accesskit_consumer	0.39.3	MIT OR Apache-2.0	no	no	no
+accesskit_macos	0.27.3	MIT OR Apache-2.0	no	no	no
+accesskit_unix	0.24.2	MIT OR Apache-2.0	no	no	no
+accesskit_windows	0.35.3	MIT OR Apache-2.0	no	no	no
+annotate-snippets	0.12.18	MIT OR Apache-2.0	yes	yes	yes
+arc-swap	1.9.5	MIT OR Apache-2.0	yes	yes	yes
+base62	2.2.6	MIT	yes	yes	yes
+base64	0.22.1	MIT OR Apache-2.0	yes	no	no
+bitflags	1.3.2	MIT/Apache-2.0	yes	yes	yes
+bstr	1.14.0	MIT OR Apache-2.0	yes	yes	yes
+cbindgen	0.29.4	MPL-2.0	no	no	no
+dirs	5.0.1	MIT OR Apache-2.0	no	no	no
+dirs-sys	0.4.1	MIT OR Apache-2.0	no	no	no
+encoding_rs	0.8.44	(Apache-2.0 OR MIT) AND BSD-3-Clause	yes	yes	yes
+encoding_rs_io	0.1.8	MIT OR Apache-2.0	yes	yes	yes
+enum-iterator	2.3.0	0BSD	yes	yes	yes
+enum-iterator-derive	1.5.0	0BSD	yes	yes	yes
+etagere	0.3.1	MIT OR Apache-2.0	no	no	no
+fluent-uri	0.1.4	MIT	yes	yes	yes
+futf	0.1.5	MIT / Apache-2.0	yes	yes	yes
+glob	0.3.4	MIT OR Apache-2.0	yes	yes	yes
+globset	0.4.22	Unlicense OR MIT	yes	yes	yes
+globwalk	0.8.1	MIT	yes	yes	yes
+gpui-base	1.0.0	Apache-2.0	yes	yes	yes
+gpui-component	1.0.0	Apache-2.0	yes	yes	yes
+gpui-component-macros	1.0.0	Apache-2.0	yes	yes	yes
+gpui-fast	0.1.23	Apache-2.0	no	no	no
+gpui-fast-apple	0.1.23	Apache-2.0	no	no	no
+gpui-fast-d3d11	0.1.23	Apache-2.0	no	no	no
+gpui-fast-ios	0.1.23	Apache-2.0	no	no	no
+gpui-fast-linux	0.1.23	Apache-2.0	no	no	no
+gpui-fast-macos	0.1.23	Apache-2.0	no	no	no
+gpui-fast-macros	0.1.23	Apache-2.0	no	no	no
+gpui-fast-platform	0.1.23	Apache-2.0	no	no	no
+gpui-fast-scheduler	0.1.23	Apache-2.0	no	no	no
+gpui-fast-web	0.1.23	Apache-2.0	no	no	no
+gpui-fast-wgpu	0.1.23	Apache-2.0	no	no	no
+gpui-fast-windows	0.1.23	Apache-2.0	no	no	no
+gpui-kit	1.0.0	Apache-2.0	yes	yes	yes
+gpui-kit-assets	1.0.0	Apache-2.0	yes	yes	yes
+gpui-pre-macros	0.3.16	Apache-2.0	yes	yes	yes
+granit-parser	1.3.0	MIT OR Apache-2.0	yes	yes	yes
+h2	0.4.21	MIT	yes	no	no
+html5ever	0.27.0	MIT OR Apache-2.0	yes	yes	yes
+http-body-util	0.1.5	MIT	yes	no	no
+httparse	1.10.1	MIT OR Apache-2.0	yes	no	no
+hyper	1.13.1	MIT	yes	no	no
+hyper-rustls	0.27.10	Apache-2.0 OR ISC OR MIT	yes	no	no
+hyper-util	0.1.22	MIT	yes	no	no
+ignore	0.4.35	Unlicense OR MIT	yes	yes	yes
+ipnet	2.12.3	MIT OR Apache-2.0	yes	no	no
+itertools	0.11.0	MIT OR Apache-2.0	yes	yes	yes
+jiff	1.1.1	Unlicense OR MIT	yes	yes	yes
+jiff-core	1.1.1	Unlicense OR MIT	yes	yes	yes
+jiff-static	1.1.1	Unlicense OR MIT	yes	no	no
+jiff-tzdb	1.0.0	Unlicense OR MIT	yes	no	no
+jiff-tzdb-platform	1.0.0	Unlicense OR MIT	yes	no	no
+lru-slab	0.1.3	MIT OR Apache-2.0 OR Zlib	no	no	no
+lsp-types	0.97.0	MIT	yes	yes	yes
+mac	0.1.1	MIT/Apache-2.0	yes	yes	yes
+mach2	0.8.1	BSD-2-Clause OR MIT OR Apache-2.0	no	no	no
+markdown	1.0.0	MIT	yes	yes	yes
+markup5ever	0.12.1	MIT OR Apache-2.0	yes	yes	yes
+markup5ever_rcdom	0.3.0	MIT OR Apache-2.0	yes	yes	yes
+mime	0.3.18	MIT OR Apache-2.0	yes	yes	yes
+mime_guess	2.0.5	MIT	yes	yes	yes
+multiversion_no_op	1.0.0	Apache-2.0 OR MIT	yes	yes	yes
+nohash-hasher	0.2.0	Apache-2.0 OR MIT	yes	yes	yes
+normpath	1.5.2	MIT OR Apache-2.0	yes	yes	yes
+notify	9.0.0	CC0-1.0	yes	yes	yes
+objc2-cloud-kit	0.3.2	Zlib OR Apache-2.0 OR MIT	yes	no	yes
+objc2-core-data	0.3.2	Zlib OR Apache-2.0 OR MIT	yes	no	yes
+objc2-core-image	0.3.2	Zlib OR Apache-2.0 OR MIT	yes	no	yes
+openssl-probe	0.2.2	MIT OR Apache-2.0	yes	no	no
+phf	0.11.3	MIT	yes	yes	yes
+phf	0.14.0	MIT	no	no	no
+phf_codegen	0.11.3	MIT	yes	yes	yes
+phf_generator	0.11.3	MIT	yes	yes	yes
+phf_generator	0.14.0	MIT	no	no	no
+phf_macros	0.14.0	MIT	no	no	no
+phf_shared	0.11.3	MIT	yes	yes	yes
+phf_shared	0.14.0	MIT	no	no	no
+pollster	1.0.3	MIT OR Apache-2.0	no	no	no
+precomputed-hash	0.1.1	MIT	yes	yes	yes
+quinn	0.11.12	MIT OR Apache-2.0	no	no	no
+quinn-proto	0.11.19	MIT OR Apache-2.0	no	no	no
+quinn-udp	0.5.16	MIT OR Apache-2.0	no	no	no
+rand_pcg	0.10.3	MIT OR Apache-2.0	no	no	no
+redox_users	0.4.6	MIT	no	no	no
+reqwest	0.12.28	MIT OR Apache-2.0	yes	no	no
+ring	0.17.14	Apache-2.0 AND ISC	yes	no	no
+ropey	2.0.0-beta.1	MIT OR Apache-2.0	yes	yes	yes
+rust-embed	8.14.0	MIT	yes	yes	yes
+rust-embed-impl	8.14.0	MIT	yes	yes	yes
+rust-embed-utils	8.14.0	MIT	yes	yes	yes
+rust-i18n	4.2.4	MIT	yes	yes	yes
+rust-i18n-macro	4.2.4	MIT	yes	yes	yes
+rust-i18n-support	4.2.4	MIT	yes	yes	yes
+rustls	0.23.49	Apache-2.0 OR ISC OR MIT	yes	no	no
+rustls-native-certs	0.8.5	Apache-2.0 OR ISC OR MIT	yes	no	no
+rustls-pki-types	1.16.0	MIT OR Apache-2.0	yes	no	no
+rustls-webpki	0.103.17	ISC	yes	no	no
+schannel	0.1.31	MIT	yes	no	no
+security-framework	3.7.0	MIT OR Apache-2.0	yes	no	no
+security-framework-sys	2.17.0	MIT OR Apache-2.0	yes	no	no
+serde-saphyr	1.3.0	MIT OR Apache-2.0	yes	yes	yes
+shellexpand	3.1.2	MIT/Apache-2.0	yes	yes	yes
+simdutf8	0.1.5	MIT OR Apache-2.0	yes	yes	yes
+similar	2.7.0	Apache-2.0	yes	yes	yes
+str_indices	0.4.4	MIT OR Apache-2.0	yes	yes	yes
+string_cache	0.8.9	MIT OR Apache-2.0	yes	yes	yes
+string_cache_codegen	0.5.4	MIT OR Apache-2.0	yes	yes	yes
+sync_wrapper	1.0.3	Apache-2.0	yes	no	no
+system-configuration	0.8.0	MIT OR Apache-2.0	yes	no	no
+system-configuration-sys	0.6.0	MIT OR Apache-2.0	yes	no	no
+tendril	0.4.3	MIT/Apache-2.0	yes	yes	yes
+tokio-rustls	0.26.6	MIT OR Apache-2.0	yes	no	no
+tokio-util	0.7.20	MIT	yes	no	no
+toml	0.9.12+spec-1.1.0	MIT OR Apache-2.0	no	no	no
+toml_datetime	0.7.5+spec-1.1.0	MIT OR Apache-2.0	no	no	no
+tower	0.5.3	MIT	yes	no	no
+tower-http	0.6.11	MIT	yes	no	no
+tower-layer	0.3.3	MIT	yes	no	no
+tower-service	0.3.3	MIT	yes	no	no
+triomphe	0.1.17	MIT OR Apache-2.0	yes	yes	yes
+try-lock	0.2.5	MIT	yes	no	no
+unicode-id	0.3.7	MIT OR Apache-2.0	yes	yes	yes
+untrusted	0.9.0	ISC	yes	no	no
+utf-8	0.7.6	MIT OR Apache-2.0	yes	yes	yes
+want	0.3.2	MIT	yes	no	no
+wasm-streams	0.4.2	MIT OR Apache-2.0	yes	no	no
+windows-sys	0.48.0	MIT OR Apache-2.0	no	no	no
+windows-sys	0.52.0	MIT OR Apache-2.0	yes	no	no
+windows-targets	0.48.5	MIT OR Apache-2.0	no	no	no
+windows_aarch64_gnullvm	0.48.5	MIT OR Apache-2.0	no	no	no
+windows_aarch64_msvc	0.48.5	MIT OR Apache-2.0	no	no	no
+windows_i686_gnu	0.48.5	MIT OR Apache-2.0	no	no	no
+windows_i686_msvc	0.48.5	MIT OR Apache-2.0	no	no	no
+windows_x86_64_gnu	0.48.5	MIT OR Apache-2.0	no	no	no
+windows_x86_64_gnullvm	0.48.5	MIT OR Apache-2.0	no	no	no
+windows_x86_64_msvc	0.48.5	MIT OR Apache-2.0	no	no	no
+xkbcommon	0.9.0	MIT	no	no	no
+xml5ever	0.18.1	MIT OR Apache-2.0	yes	yes	yes
+xxhash-rust	0.8.21	BSL-1.0	yes	yes	yes
+zed-font-kit	0.14.1-zed	MIT OR Apache-2.0	no	no	no

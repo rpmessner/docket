@@ -1,0 +1,81 @@
+warning[unmatched-wrapper]: direct parent 'gpui-base = 1.0.0' of banned crate 'anyhow = 1.0.105' was not marked as a wrapper
+   ┌─ $BASE_ONLY/deny.toml:13:14
+   │
+13 │   { crate = "anyhow", reason = "typed errors only", wrappers = [
+   │              ━━━━━━             ───────────────── reason
+   │              │                   
+   │              banned here
+   │
+   ├ anyhow v1.0.105
+     ├── gpui v0.3.0
+     │   ├── docket-platform v0.1.0
+     │   │   ├── docket-cli v0.1.0
+     │   │   ├── docket-core v0.1.0
+     │   │   │   ├── docket-cli v0.1.0 (*)
+     │   │   │   └── docket-window v0.1.0
+     │   │   │       └── docket-cli v0.1.0 (*)
+     │   │   ├── docket-window v0.1.0 (*)
+     │   │   └── docket-wire v0.1.0
+     │   │       ├── docket-cli v0.1.0 (*)
+     │   │       └── docket-window v0.1.0 (*)
+     │   ├── docket-window v0.1.0 (*)
+     │   ├── gpui-base v1.0.0
+     │   │   └── docket-window v0.1.0 (*)
+     │   ├── gpui_platform v0.3.0
+     │   │   ├── docket-platform v0.1.0 (*)
+     │   │   └── (dev) docket-window v0.1.0 (*)
+     │   ├── gpui_platform_apple v0.3.0
+     │   │   ├── docket-platform v0.1.0 (*)
+     │   │   ├── gpui_platform_ios v0.3.0
+     │   │   │   └── gpui_platform v0.3.0 (*)
+     │   │   └── gpui_platform_macos v0.3.0
+     │   │       └── gpui_platform v0.3.0 (*)
+     │   ├── gpui_platform_ios v0.3.0 (*)
+     │   ├── gpui_platform_linux v0.3.0
+     │   │   └── gpui_platform v0.3.0 (*)
+     │   ├── gpui_platform_macos v0.3.0 (*)
+     │   ├── gpui_platform_web v0.3.0
+     │   │   └── gpui_platform v0.3.0 (*)
+     │   ├── gpui_platform_windows v0.3.0
+     │   │   └── gpui_platform v0.3.0 (*)
+     │   ├── gpui_renderer_d3d11 v0.3.0
+     │   │   └── gpui_platform_windows v0.3.0 (*)
+     │   └── gpui_renderer_wgpu v0.3.0
+     │       ├── gpui_platform v0.3.0 (*)
+     │       ├── gpui_platform_linux v0.3.0 (*)
+     │       └── gpui_platform_web v0.3.0 (*)
+     ├── gpui-base v1.0.0 (*)
+     ├── gpui_http_client v0.3.0
+     │   ├── gpui v0.3.0 (*)
+     │   ├── gpui_platform_linux v0.3.0 (*)
+     │   └── gpui_platform_web v0.3.0 (*)
+     ├── gpui_platform v0.3.0 (*)
+     ├── gpui_platform_apple v0.3.0 (*)
+     ├── gpui_platform_ios v0.3.0 (*)
+     ├── gpui_platform_linux v0.3.0 (*)
+     ├── gpui_platform_macos v0.3.0 (*)
+     ├── gpui_platform_web v0.3.0 (*)
+     ├── gpui_platform_windows v0.3.0 (*)
+     ├── gpui_renderer_d3d11 v0.3.0 (*)
+     ├── gpui_renderer_wgpu v0.3.0 (*)
+     └── gpui_util v0.3.0
+         ├── gpui v0.3.0 (*)
+         ├── gpui_platform_apple v0.3.0 (*)
+         ├── gpui_platform_linux v0.3.0 (*)
+         ├── gpui_platform_macos v0.3.0 (*)
+         ├── gpui_platform_web v0.3.0 (*)
+         ├── gpui_platform_windows v0.3.0 (*)
+         ├── gpui_renderer_d3d11 v0.3.0 (*)
+         └── gpui_renderer_wgpu v0.3.0 (*)
+
+error[banned]: crate 'anyhow = 1.0.105' is explicitly banned
+   ┌─ $BASE_ONLY/deny.toml:13:14
+   │
+13 │   { crate = "anyhow", reason = "typed errors only", wrappers = [
+   │              ━━━━━━             ───────────────── reason
+   │              │                   
+   │              banned here
+   │
+   ├ anyhow v1.0.105 (*)
+
+advisories ok, bans FAILED, licenses ok, sources ok

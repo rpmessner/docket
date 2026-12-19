@@ -241,7 +241,8 @@ fn picture_reasons() {
             refresh(&mut s, &text);
             watch_shot(&mut s, &format!("{case}{width}"));
             assert!(!s.visible("Approve"));
-            assert!(!s.visible(FIX));
+            // The owner can't fix these pictures, so Send back asks the coordinator.
+            assert!(s.visible(FIX));
             for expanded in [false, true] {
                 if expanded {
                     s.hit("pull row");

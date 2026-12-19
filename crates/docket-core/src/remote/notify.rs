@@ -47,6 +47,7 @@ pub fn pickup(
     let unclaimed = |ticket: &Ticket| {
         let id = &ticket.id;
         !live.contains(id)
+            && !crate::pickup::map_work(ticket)
             && !holds.contains_key(id)
             && crate::pickup::open_question(questions, id).is_none()
             && matches!(crate::question::design_wait(ticket, questions), Ok(None))

@@ -1,6 +1,7 @@
 mod blockers;
 pub use blockers::ForeignBlocker;
 mod store;
+pub(crate) use store::work_branch;
 pub use store::{message, steps};
 pub(crate) use store::{read as read_record, records::Records};
 mod write;
