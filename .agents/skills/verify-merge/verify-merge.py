@@ -17,7 +17,7 @@ HEAD = 'a' * 40
 MERGE = f'gh pr merge {A} --match-head-commit {HEAD}'
 RECEIPT_ALLOWS = ('current', 'unlinked-other-target', 'linked-on-target', 'linked-recorded',
                   'work-on-target', 'work-checks-failed', 'work-registered-on-target',
-                  'work-record-elsewhere')
+                  'work-record-elsewhere', 'order-closed')
 # docket-0my: allowed by docket without a receipt; guards allow them only once they accept records_only.
 RECORDS_ALLOWS = ('records-allowed', 'records-advisory-failed', 'records-rename', 'records-builds',
                   'records-tickets-builds')
@@ -211,6 +211,27 @@ def records_repo(repo, env, name):
             continue
         (pages / f'{number}.json').write_text(json.dumps(changed[(number - 1) * 100:number * 100]))
     return len(changed)
+
+
+def ticket(id, status='open', blocked_by=()):
+    text = (ROOT / 'crates/docket-core/tests/fixtures/canonical.ticket').read_text().replace('test-1', id)
+    text = text.replace('blocked_by: []', 'blocked_by: ' + json.dumps(list(blocked_by)))
+    if status == 'closed':
+        text = text.replace('closed: null\nclose_reason: null', 'closed: 2026-01-02\nclose_reason: "done"')
+    return text.replace('status: open', f'status: {status}')
+
+
+def order_repo(home, repo, env, name):
+    # docket-p9m.10: test-1 waits on other-1 in another project. Returns the configured repos.
+    (repo / 'tickets/test-1.md').write_text(ticket('test-1', 'in_progress', ['other-1']))
+    other = home / f'{name}-other'
+    other.mkdir()
+    run(['git', 'init', '-q', other], env=env)
+    (other / 'tickets').mkdir()
+    (other / 'docket.toml').write_text("prefix = 'other'\n")
+    status = 'closed' if name == 'order-closed' else 'open'
+    (other / 'tickets/other-1.md').write_text(ticket('other-1', status))
+    return [repo] if name == 'order-unreadable' else [repo, other]
 
 
 def repositories(root, env):
@@ -443,15 +464,20 @@ def receipt_cases(home, env):
         ('records-unreadable', None, records_live, None, 'unavailable', 1),
         ('records-not-owner', dict(receipt, by='agent'), dict(records_live, headRefName='feat/test-1-work'),
          None, 'not_owner', 1),
+        ('order-blocked', receipt, live, None, 'blocked', 0),
+        ('order-closed', receipt, live, None, 'owner_approved', 0),
+        ('order-unreadable', receipt, live, None, 'unavailable', 1),
     ]:
         linked = name.startswith('linked-')
         if linked:
             repo = home / name
+            repos = [repo]
             repo.mkdir()
             run(['git', 'init', '-q', repo], env=env)
             (repo / 'tickets').mkdir()
-            (repo / 'tickets/test-1.md').write_text('ticket 1\n')
-            (repo / 'tickets/test-2.md').write_text('ticket 2\n')
+            # Valid tickets: the merge verdict reads the head branch's ticket for blockers.
+            (repo / 'tickets/test-1.md').write_text(ticket('test-1'))
+            (repo / 'tickets/test-2.md').write_text(ticket('test-2'))
             (repo / 'docket.toml').write_text("prefix = 'test'\ncode_repo = './code'\nwork_branch = 'develop'\n")
             committed = ['docket.toml', 'tickets']
             if name in ('linked-recorded', 'linked-recorded-stacked'):
@@ -484,14 +510,18 @@ def receipt_cases(home, env):
                     cwd=code, env=env)
         else:
             repo = shutil.copytree(home / 'template', home / name)
-            if name.startswith('work-') or name == 'unlinked-no-origin-head':
+            repos = [repo]
+            if name.startswith('order-'):
+                repos = order_repo(home, repo, env, name)
+            elif name.startswith('work-') or name == 'unlinked-no-origin-head':
                 work_branch_repo(repo, env, name)
             elif name.startswith('records-'):
                 snapshot = dict(snapshot, changedFiles=records_repo(repo, env, name))
         watch = name in ('watch', 'linked-watch')
         config = repo / '.config/docket/config.toml'
         config.parent.mkdir(parents=True)
-        config.write_text(('watch' if watch else 'repos') + ' = ' + json.dumps([str(repo)]))
+        config.write_text(('watch' if watch else 'repos') + ' = '
+                          + json.dumps([str(path) for path in repos]))
         base = Path(env['XDG_DATA_HOME']) if watch else repo / '.git'
         if data:
             file = base / 'docket/approvals/example/project/42' / f'{HEAD}.json'
@@ -508,6 +538,8 @@ def receipt_cases(home, env):
                         approved=reason in ('owner_approved', 'records_only'),
                         approved_at=AT if reason == 'owner_approved' else None,
                         reason=reason)
+        if reason == 'blocked':
+            expected['blockers'] = ['other-1']
         if result.returncode != status or json.loads(result.stdout) != expected:
             raise RuntimeError(f'{name}: expected {expected} exit {status}, got {result}')
         cases.append((repo, MERGE, name in RECEIPT_ALLOWS or name in RECORDS_ALLOWS))
