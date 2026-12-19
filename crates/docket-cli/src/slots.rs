@@ -167,16 +167,33 @@ impl Machine {
         reader: &'a Repository,
         config: &Config,
     ) -> io::Result<Vec<Project<'a>>> {
-        let mut projects = vec![Project {
-            parked: config.is_parked(&reader.root),
-            repo: reader,
-            facts: Facts::read(reader, None)?,
-        }];
-        for (root, repo) in &self.others {
+        // Each project's facts may wait on its forge for open pulls; read them side by side.
+        let repos: Vec<(&Path, &Repository)> = std::iter::once((reader.root.as_path(), reader))
+            .chain(
+                self.others
+                    .iter()
+                    .map(|(root, repo)| (root.as_path(), repo)),
+            )
+            .collect();
+        let facts: Vec<io::Result<Facts>> = std::thread::scope(|scope| {
+            let reads: Vec<_> = repos
+                .iter()
+                .map(|(_, repo)| scope.spawn(|| Facts::read(repo, None)))
+                .collect();
+            reads
+                .into_iter()
+                .map(|read| {
+                    read.join()
+                        .unwrap_or_else(|_panic| Err(io::Error::other("reading a project failed")))
+                })
+                .collect()
+        });
+        let mut projects = Vec::new();
+        for ((root, repo), facts) in repos.into_iter().zip(facts) {
             projects.push(Project {
-                repo,
                 parked: config.is_parked(root),
-                facts: Facts::read(repo, None)?,
+                repo,
+                facts: facts?,
             });
         }
         Ok(projects)
