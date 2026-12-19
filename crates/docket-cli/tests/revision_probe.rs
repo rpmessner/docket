@@ -7,6 +7,7 @@ mod tests {
     use super::support;
 
     use std::{
+        io::Write,
         os::unix::{fs::DirBuilderExt, net::UnixListener},
         process::Command,
         time::{Duration, Instant},
@@ -48,7 +49,10 @@ mod tests {
                 .success()
         );
         std::fs::create_dir(repo.join("tickets")).expect("tickets");
-        std::fs::write(repo.join("docket.toml"), "prefix = 'app'\n").expect("config");
+        std::fs::File::create_new(repo.join("docket.toml"))
+            .expect("config")
+            .write_all(b"prefix = 'app'\n")
+            .expect("prefix");
         let started = Instant::now();
         let output = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(&repo)
