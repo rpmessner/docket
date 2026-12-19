@@ -41,6 +41,8 @@ No
 ### Destination
 A spec plus design pack (`tight-spec` format) for how docket decides which waiting ticket in which project gets the next build slot: docket capacity and ranking, plus the dispatch go-queue. Ready for to-tickets. No code in this effort.
 
+Draft for owner approval: spec `docs/specs/build-slots.md`, design pack `docs/specs/build-slots.design.md` (slot lifecycle model files in `builds/docket-nwi/evidence/slots-model/`).
+
 ### Map notes
 - Skills: `grilling`, `domain-modeling`, `principles` (state-machine-skeleton for the ranking rule), `design-pack` at the end.
 - Owner decisions, round 1 (docket-q-1a4336b87308163c, all recommendations accepted):
@@ -59,9 +61,9 @@ A spec plus design pack (`tight-spec` format) for how docket decides which waiti
 - [What docket already knows for ranking waiting work across projects](docket-nwi.1): today each project ranks alone by priority, then ID. Rounds and design rounds bypass `next`, and `--self` builds aren't counted. Docket records no wait history (when a ticket became ready or got a slot). Docket's p90 from Go to start is 54 h.
 - [How unblock value is measured](docket-nwi.4): count the open Go tickets waiting through blocked_by or a hold, transitively to depth 3 and across projects. Unblockers form one tier ordered by count. Docket refuses holds that are really slot waits.
 - [Project priority for spare build slots](docket-nwi.8): each unparked project's guaranteed slot sits outside the build limit, so the total is the limit plus the number of unparked projects. This replaces nwi.5's counting. Spare slots go strictly by an owner-ordered project list, parked projects get none, and finishing work still goes first. The order is set in the window.
+- [Replay of last week's queue through the rule](docket-nwi.7): slots weren't the cause of last week's long waits; replayed, every project starts almost at once. Owner added: lend empty guaranteed slots, keep 8 in total, a build holds a slot only while its turn is working, record a per-machine wait history, start a child's clock at the later of its epic's Go and its filing, order docket > skills > dotfiles, and break the last tie by ticket ID.
 
 ### Not yet specified
-- Wait history: docket records no time a ticket became startable, waited for a slot or got one, and drops Go marks and holds after close or release. The replay (docket-nwi.7) and any later tuning need that history.
 - Counting everything: fix rounds, resumes, design rounds and rounds sent into live terminals start outside `next`, and `--self` builds don't count in `running` (docket-nwi.1).
 - Notices: how a coordinator learns that a slot it was granted is free, and how a ticket waiting for a slot is shown (design rounds included).
 - Grants that go unused: how long a granted slot is held for a coordinator that doesn't act, and what happens next.
@@ -73,3 +75,4 @@ A spec plus design pack (`tight-spec` format) for how docket decides which waiti
 
 ## Notes
 - 2026-12-18 user: 2026-12-19 owner-chat: owner asked for project priority (one slot per unparked project, the rest filled from the prioritized project). Not in docket-nwi.5's answer (spare slots go by global ticket rank, parked projects not addressed). Filed docket-nwi.8 as a grilling ticket; the replay (docket-nwi.7) now waits on it.
+- 2026-12-19 user: 2026-12-19 owner (docket-q-ed41066d8bd1d891): spec docs/specs/build-slots.md approved, yes to all five. Unblockers rank above project order (project order breaks ties within a tier); a lending project reclaims its slot before other projects' finishing work; the owner sets the total (8) and parking never changes it; Jev scores live beside the Go mark; ungranted working turns count with a warning.
