@@ -58,6 +58,8 @@ mod tests {
             );
             fs::create_dir(root.join("calls")).expect("calls");
             fs::set_permissions(&curl, fs::Permissions::from_mode(0o700)).expect("chmod");
+            // Existing fixture tests must neither read nor write the real keyring.
+            executable(&root.join("bin/keyctl"), "exit 1");
             Self(dir)
         }
 
@@ -65,16 +67,28 @@ mod tests {
             self.0.path()
         }
 
-        fn run(&self, args: &[&str]) -> Output {
+        fn command(&self, args: &[&str]) -> Command {
+            let docket = env!("CARGO_BIN_EXE_docket");
+            let mut cmd =
+                if cfg!(target_os = "linux") && std::env::var_os("DOCKET_TEST_KEYRING").is_some() {
+                    let mut command = Command::new("keyctl");
+                    // Do not possess the shared fixture ring: exercise its UID permissions.
+                    command.args(["session", "-", docket]);
+                    command
+                } else {
+                    Command::new(docket)
+                };
             let path = format!("{}:/usr/bin:/bin", self.root().join("bin").display());
-            Command::new(env!("CARGO_BIN_EXE_docket"))
-                .args(args)
+            cmd.args(args)
                 .current_dir(self.root())
                 .envs(super::support::sandbox(self.root()))
                 .env("PATH", path)
-                .env("HC_TERMINAL_ID", "t9")
-                .output()
-                .expect("docket")
+                .env("HC_TERMINAL_ID", "t9");
+            cmd
+        }
+
+        fn run(&self, args: &[&str]) -> Output {
+            self.command(args).output().expect("docket")
         }
 
         fn ok(&self, args: &[&str]) -> String {
@@ -244,6 +258,229 @@ mod tests {
 
     const OP_KEY: &str = "fixture-op-not-a-key-2c9d";
     const OP_REF: &str = "op://Private/TypeSafe/key";
+
+    fn executable(path: &Path, body: &str) {
+        put(path, &format!("#!/bin/sh\n{body}\n"));
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).expect("chmod");
+    }
+
+    #[cfg(target_os = "linux")]
+    fn in_scratch_keyring(test: &str) -> Option<String> {
+        const RING: &str = "DOCKET_TEST_KEYRING";
+        if let Ok(ring) = std::env::var(RING) {
+            assert!(ring.parse::<i32>().is_ok_and(|id| id > 0));
+            return Some(ring);
+        }
+        let probe = Command::new("/usr/bin/keyctl")
+            .args(["session", "-", "keyctl", "id", "@s"])
+            .output();
+        if !probe.is_ok_and(|output| output.status.success()) {
+            return None; // keyutils or kernel session keyrings aren't available here
+        }
+        let out = Command::new("/usr/bin/keyctl")
+            .args([
+                "session",
+                "-",
+                "sh",
+                "-c",
+                "DOCKET_TEST_KEYRING=$(keyctl id @s) && export DOCKET_TEST_KEYRING && \
+                 keyctl setperm \"$DOCKET_TEST_KEYRING\" 0x3f3f0000 && exec \"$@\"",
+                "sh",
+            ])
+            .arg(std::env::current_exe().expect("test binary"))
+            .args(["--exact", test])
+            .output()
+            .expect("run in isolated keyring");
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8(out.stdout)
+                .expect("test output")
+                .contains("1 passed")
+        );
+        None
+    }
+
+    #[cfg(target_os = "linux")]
+    fn use_scratch_keyring(repo: &Repo, ring: &str) {
+        executable(
+            &repo.root().join("bin/keyctl"),
+            &format!(
+                "if env | grep -Fq '{OP_KEY}'; then exit 1; fi\n\
+                 if [ \"$1\" = timeout ]; then printf '%s\\n' \"$3\" >> '{timeouts}'; fi\n\
+                 for arg do\n  shift\n  case \"$arg\" in *'{OP_KEY}'*) exit 1;; @us) arg={ring};; esac\n  set -- \"$@\" \"$arg\"\ndone\nexec /usr/bin/keyctl \"$@\"",
+                timeouts = repo.root().join("timeouts").display(),
+            ),
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn separate_docket_commands_share_one_successful_op_read() {
+        let Some(ring) =
+            in_scratch_keyring("tests::separate_docket_commands_share_one_successful_op_read")
+        else {
+            return;
+        };
+        let repo = Repo::new(&op_settings("test"), "exit 7");
+        use_scratch_keyring(&repo, &ring);
+        let curl = repo.root().join("bin/curl");
+        executable(&curl, "cat >/dev/null; exit 7");
+        fake_op(&repo, &format!("printf '%s' '{OP_KEY}'"));
+        let out = repo.run(&["go", "test-1", "--owner"]);
+        assert!(out.status.success());
+        assert!(op_called(&repo));
+        assert!(!leaks(&out.stdout) && !leaks(&out.stderr));
+        fs::remove_file(repo.root().join("opcalls/argv")).expect("reset call marker");
+        executable(
+            &curl,
+            &format!(
+                "grep -Fxq 'header = \"Authorization: Bearer {OP_KEY}\"' || exit 22\n{}",
+                replying()
+            ),
+        );
+        fake_op(&repo, "exit 1");
+        let out = repo.run(&["check"]);
+        assert!(out.status.success());
+        assert!(!leaks(&out.stdout) && !leaks(&out.stderr));
+        assert!(
+            !op_called(&repo),
+            "check should reuse the key without calling op"
+        );
+        assert_eq!(repo.score().size, "large", "the same key reaches Jev");
+        let described = Command::new("/usr/bin/keyctl")
+            .args(["list", &ring])
+            .output()
+            .expect("list fixture keyring");
+        assert!(described.status.success());
+        let expected_name =
+            "docket:jev:73505142f139df99071dd78b89e8293129a20398f117fe1de8e740598265db59";
+        let list = String::from_utf8(described.stdout).expect("keyring listing");
+        assert!(list.contains(expected_name) && !list.contains(OP_REF) && !list.contains(OP_KEY));
+        assert_eq!(
+            fs::read_to_string(repo.root().join("timeouts")).expect("recorded TTL"),
+            "28800\n",
+            "read does not extend the lifetime"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_expired_key_is_not_reused_and_locked_op_is_not_cached() {
+        let Some(ring) =
+            in_scratch_keyring("tests::an_expired_key_is_not_reused_and_locked_op_is_not_cached")
+        else {
+            return;
+        };
+        let repo = Repo::new(&op_settings("test"), "exit 7");
+        use_scratch_keyring(&repo, &ring);
+        executable(&repo.root().join("bin/curl"), "cat >/dev/null; exit 7");
+        fake_op(&repo, &format!("printf '%s' '{OP_KEY}'"));
+        repo.ok(&["go", "test-1", "--owner"]);
+        assert!(op_called(&repo));
+
+        // Compress eight hours to one second using the same real kernel timer.
+        let expired = Command::new("timeout")
+            .args([
+                "5",
+                "sh",
+                "-c",
+                "id=$(/usr/bin/keyctl rlist \"$1\") && \
+                /usr/bin/keyctl timeout \"$id\" 1 && \
+                while /usr/bin/keyctl pipe \"$id\" >/dev/null 2>&1; do sleep .05; done",
+                "sh",
+                &ring,
+            ])
+            .output()
+            .expect("expire throwaway key");
+        assert!(expired.status.success(), "{expired:?}");
+
+        fake_op(&repo, &format!("printf '%s' '{OP_KEY}' >&2; exit 1"));
+        for _ in 0..2 {
+            fs::remove_file(repo.root().join("opcalls/argv")).expect("reset call marker");
+            let out = repo.run(&["check"]);
+            assert!(out.status.success());
+            assert!(!leaks(&out.stdout) && !leaks(&out.stderr));
+            assert!(op_called(&repo), "each action asks op again when locked");
+        }
+        assert_eq!(
+            fs::read_to_string(repo.root().join("timeouts")).expect("recorded TTL"),
+            "28800\n",
+            "locked op does not publish a key"
+        );
+        assert!(repo.score().score.is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn simultaneous_commands_in_distinct_repos_ask_op_only_once() {
+        let Some(ring) =
+            in_scratch_keyring("tests::simultaneous_commands_in_distinct_repos_ask_op_only_once")
+        else {
+            return;
+        };
+        let left = Repo::new(&op_settings("test"), &replying());
+        let right = Repo::new(&op_settings("test"), &replying());
+        for repo in [&left, &right] {
+            use_scratch_keyring(repo, &ring);
+            fake_op(repo, &format!("sleep .4; printf '%s' '{OP_KEY}'"));
+            executable(
+                &repo.root().join("bin/curl"),
+                &format!("cat >/dev/null; {}", replying()),
+            );
+        }
+        let args = ["go", "test-1", "--owner"];
+        let first = left.command(&args).spawn().expect("start first");
+        let second = right.command(&args).spawn().expect("start second");
+        for child in [first, second] {
+            assert!(child.wait_with_output().expect("docket").status.success());
+        }
+        assert_ne!(
+            op_called(&left),
+            op_called(&right),
+            "exactly one op call across repos"
+        );
+        assert_eq!(left.score().size, "large");
+        assert_eq!(right.score().size, "large");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn jev_rejecting_a_cached_key_makes_the_next_command_ask_op() {
+        let Some(ring) =
+            in_scratch_keyring("tests::jev_rejecting_a_cached_key_makes_the_next_command_ask_op")
+        else {
+            return;
+        };
+        let repo = Repo::new(&op_settings("test"), "exit 7");
+        use_scratch_keyring(&repo, &ring);
+        let curl = repo.root().join("bin/curl");
+        executable(&curl, "cat >/dev/null; exit 7");
+        fake_op(&repo, &format!("printf '%s' '{OP_KEY}'"));
+        repo.ok(&["go", "test-1", "--owner"]);
+        fs::remove_file(repo.root().join("opcalls/argv")).expect("reset call marker");
+
+        executable(&curl, "cat >/dev/null; printf 401 >&2; exit 22");
+        let out = repo.run(&["check"]);
+        assert!(out.status.success());
+        assert!(!leaks(&out.stdout) && !leaks(&out.stderr));
+        assert!(!op_called(&repo), "the rejected key came from the cache");
+        assert!(repo.score().score.is_none());
+
+        fake_op(&repo, "printf fixture-replacement-key");
+        executable(
+            &curl,
+            &format!(
+                "grep -Fxq 'header = \"Authorization: Bearer fixture-replacement-key\"' || exit 22\n{}",
+                replying()
+            ),
+        );
+        repo.ok(&["check"]);
+        assert!(
+            op_called(&repo),
+            "the next action should ask op for a fresh key"
+        );
+        assert_eq!(repo.score().size, "large");
+    }
 
     /// A fake `op` on the scratch PATH. It records its arguments in `opcalls/`
     /// and then runs `then`.
