@@ -111,30 +111,29 @@ pub fn current_report(main: &Path, id: &str) -> std::io::Result<Option<CurrentRe
     }))
 }
 
-/// Whether `builds/<id>/` in the main checkout holds a report of any round.
+/// Newest numbered report in `builds/<id>/` in the main checkout; zero if none.
 /// # Errors
 /// Returns read failures of an existing build folder.
-pub fn has_report(main: &Path, id: &str) -> std::io::Result<bool> {
+pub fn latest_report_round(main: &Path, id: &str) -> std::io::Result<u64> {
     if !valid_id(id) {
-        return Ok(false);
+        return Ok(0);
     }
     let entries = match fs::read_dir(main.join("builds").join(id)) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
         Err(e) => return Err(e),
     };
+    let mut latest = 0;
     for entry in entries {
         let entry = entry?;
-        let report = entry
-            .file_name()
-            .to_str()
-            .and_then(parse_name)
-            .is_some_and(|(kind, _)| kind == "report");
-        if report && entry.file_type()?.is_file() {
-            return Ok(true);
+        if let Some(("report", round)) = entry.file_name().to_str().and_then(parse_name)
+            && round > latest
+            && entry.file_type()?.is_file()
+        {
+            latest = round;
         }
     }
-    Ok(false)
+    Ok(latest)
 }
 
 fn next_round(dir: &Path, kind: &str) -> Result<u64, RepositoryError> {
