@@ -76,6 +76,7 @@ const DATA: [(&str, &str, &str, [&str; 5]); 6] = [
     ),
 ];
 mod breadcrumb;
+mod finished_sections;
 mod initline;
 mod standalone;
 
@@ -273,6 +274,61 @@ fn check_cards(s: &mut Session, done: bool) {
 }
 
 #[test]
+fn board_filter_checks_match_visible_lanes() {
+    use docket_platform::Appearance::{Dark, Light};
+    for appearance in [Dark, Light] {
+        let mut s = fixture(1198., true);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.model.as_mut().unwrap().theme = crate::theme::Theme::default()
+                .resolve(Some(appearance))
+                .pinned();
+        });
+        s.hit("Show Done");
+        assert!(
+            !s.visible("Hide Done"),
+            "Done is showing, but the button says Hide Done"
+        );
+        s.bounds("Done (11)");
+        s.bounds("docket-dnc.37.21");
+        assert_filter_check(&mut s, "Show Done", true);
+        assert_filter_check(&mut s, "Blocked only", false);
+
+        s.hit("Show Done");
+        s.bounds("Done count (11)");
+        assert!(!s.visible("docket-dnc.37.21"));
+        assert_filter_check(&mut s, "Show Done", false);
+        assert_filter_check(&mut s, "Blocked only", false);
+
+        s.hit("Blocked only");
+        s.bounds("Done count (11)");
+        s.bounds("docket-dnc.37.17");
+        assert!(!s.visible("docket-dnc.37.18"));
+        assert!(!s.visible("docket-dnc.37.21"));
+        assert_filter_check(&mut s, "Show Done", false);
+        assert_filter_check(&mut s, "Blocked only", true);
+
+        s.hit("Blocked only");
+        s.bounds("docket-dnc.37.18");
+        assert_filter_check(&mut s, "Blocked only", false);
+    }
+}
+
+fn assert_filter_check(s: &mut Session, label: &str, checked: bool) {
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: point(px(5.), px(5.)),
+        ..Default::default()
+    }));
+    s.draw();
+    let check = format!("{label} check");
+    assert_eq!(s.visible(&check), checked, "{label} checkmark");
+    if checked {
+        s.assert_ink(&check, |theme| theme.accent);
+    } else {
+        s.assert_ink(label, crate::theme::Theme::control_border);
+    }
+}
+
+#[test]
 fn board_lanes() {
     for width in [658., 1198.] {
         let mut map = fixture(width, false);
@@ -302,10 +358,10 @@ fn board_lanes() {
         s.hit("Blocked only");
         assert!(!s.visible("docket-dnc.37.18"));
         s.bounds("docket-m8p.21");
-        s.hit("All work");
+        s.hit("Blocked only");
         s.hit("Show Done");
         check_cards(&mut s, true);
-        s.hit("Hide Done");
+        s.hit("Show Done");
         s.hit("Epic map");
         s.hit("tile-docket-dnc.37");
         if let Some(dir) = std::env::var_os("DOCKET_BOARD_SHOTS") {

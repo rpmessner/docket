@@ -10,13 +10,22 @@ mod tests {
     };
     use std::fmt::Write;
 
-    const STATES: [State; 6] = [NotStartable, Waiting, Granted, Running, Stopped, Done];
-    const EVENTS: [Event; 11] = [
+    const STATES: [State; 7] = [
+        NotStartable,
+        Waiting,
+        Granted,
+        Starting,
+        Running,
+        Stopped,
+        Done,
+    ];
+    const EVENTS: [Event; 12] = [
         BecomesStartable,
         FinishingAsked,
         Ranked,
         Left,
         TurnWorking,
+        StartSeenIdle,
         StartSeenStopped,
         LaunchTurnWorking,
         Lapsed,
@@ -38,6 +47,18 @@ mod tests {
             (&[Waiting], Ranked, Ok(to(Granted, &[LogGranted, Notify]))),
             (&[Waiting], Left, Ok(to(NotStartable, &[LogLeft]))),
             (&[Granted], TurnWorking, Ok(to(Running, &[LogStarted]))),
+            (&[Granted], StartSeenIdle, Ok(to(Starting, &[LogIdleStart]))),
+            (
+                &[Starting],
+                LaunchTurnWorking,
+                Ok(to(Running, &[LogContinued])),
+            ),
+            (&[Starting], Freed, Ok(to(Stopped, &[LogFreed, Rerank]))),
+            (
+                &[Starting],
+                TurnWorking,
+                Ok(to(Running, &[LogFreed, LogStarted, LogUngranted, Warn])),
+            ),
             (
                 &[Granted],
                 StartSeenStopped,
@@ -63,8 +84,8 @@ mod tests {
                 Ok(to(Running, &[LogStarted, LogUngranted, Warn])),
             ),
             (&[Granted], Ranked, Err(Refused::OneGrantPerJob)),
-            (&[Running], Ranked, Err(Refused::NoPreemption)),
-            (&[Running], SlotNeeded, Err(Refused::NoPreemption)),
+            (&[Starting, Running], Ranked, Err(Refused::NoPreemption)),
+            (&[Starting, Running], SlotNeeded, Err(Refused::NoPreemption)),
         ]
     }
 
@@ -95,8 +116,10 @@ mod tests {
 
     #[test]
     fn running_builds_are_never_stopped_and_done_is_final() {
-        for event in [Ranked, SlotNeeded, Left] {
-            assert_eq!(step(Running, event), Err(Refused::NoPreemption));
+        for state in [Starting, Running] {
+            for event in [Ranked, SlotNeeded, Left] {
+                assert_eq!(step(state, event), Err(Refused::NoPreemption));
+            }
         }
         for event in EVENTS {
             assert_eq!(step(Done, event), Err(Refused::Ended));

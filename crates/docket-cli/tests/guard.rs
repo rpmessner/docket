@@ -13,6 +13,8 @@ mod tests {
         data_root: PathBuf,
         data: Vec<String>,
         config: PathBuf,
+        projects: PathBuf,
+        projects_local: PathBuf,
         owner_flags: Vec<String>,
         owner_commands: Vec<String>,
         owner_ui_send: Vec<String>,
@@ -26,6 +28,7 @@ mod tests {
             .current_dir(root)
             .envs(super::support::sandbox(root))
             .env("XDG_DATA_HOME", root.join("data"))
+            .env_remove("DOCKET_CONFIG_DIR")
             .args(["guard", "paths", "--json"])
             .output()
             .unwrap();
@@ -61,6 +64,11 @@ mod tests {
             ]
         );
         assert_eq!(facts.config, root.join("docket/config.toml"));
+        assert_eq!(facts.projects, root.join("docket/projects.toml"));
+        assert_eq!(
+            facts.projects_local,
+            root.join("docket/projects.local.toml")
+        );
         // commands.py checks the deprecated spelling alongside its parser behavior.
         assert!(facts.owner_flags.iter().any(|flag| flag == "--owner"));
         assert_eq!(
@@ -87,5 +95,27 @@ mod tests {
         assert_eq!(facts.owner_ui_send, ["answer", "go", "ungo"]);
         assert!(!root.join("data").exists());
         assert!(!root.join("docket").exists());
+    }
+
+    #[test]
+    fn guard_registry_paths_follow_the_registry_override_and_stay_absolute() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .current_dir(root)
+            .envs(super::support::sandbox(root))
+            .env("DOCKET_CONFIG_DIR", "registry")
+            .args(["guard", "paths", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let facts: Facts = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(facts.config, root.join("docket/config.toml"));
+        assert_eq!(facts.projects, root.join("registry/projects.toml"));
+        assert_eq!(
+            facts.projects_local,
+            root.join("registry/projects.local.toml")
+        );
+        assert!(!root.join("registry").exists());
     }
 }
