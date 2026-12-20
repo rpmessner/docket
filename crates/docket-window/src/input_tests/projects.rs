@@ -121,7 +121,7 @@ fn ticket_filter_clicks() {
         let mut s = three_projects(width);
         s.hit("List");
         s.draw();
-        for label in ["Blocked", "Building"] {
+        for label in ["Blocked", "Building", "Stalled"] {
             s.hit(label);
             s.draw();
         }
