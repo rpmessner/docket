@@ -115,6 +115,25 @@ pub(super) fn text_target(name: &'static str, layout: gpui::TextLayout) -> impl 
     )
     .absolute()
 }
+#[derive(Default)]
+pub(super) struct PaintedTextStyles(
+    std::collections::BTreeMap<String, (gpui::TextStyle, gpui::Pixels)>,
+);
+impl gpui::Global for PaintedTextStyles {}
+
+pub(super) fn text_style_target(name: String) -> impl gpui::IntoElement {
+    use gpui::Styled;
+    gpui::canvas(
+        |_, _, _| (),
+        move |_, (), window, cx| {
+            cx.default_global::<PaintedTextStyles>()
+                .0
+                .insert(name, (window.text_style(), window.rem_size()));
+        },
+    )
+    .absolute()
+}
+
 impl gpui::Global for Targets {}
 pub(super) fn target(name: impl Into<String>) -> impl gpui::IntoElement {
     use gpui::Styled;

@@ -140,6 +140,13 @@ pub(crate) fn harbor_help_pair(feed: &mut Feed, root: &std::path::Path) {
     cache.error = None;
 }
 
+pub(crate) fn empty_read(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
+    feed.listings
+        .get_mut(root)
+        .unwrap()
+        .finish(Ok(Vec::new()), now);
+}
+
 pub(crate) fn set_empty(feed: &mut Feed, root: &std::path::Path) {
     let cache = feed.listings.get_mut(root).unwrap();
     cache.rows = Some(Vec::new());
@@ -361,7 +368,7 @@ fn seed_rows<'a>(
             "checking" => p.evidence = Evidence::Checking,
             "loading" => {
                 p.screenshots = 2;
-                feed.description.loading_fixture(&p);
+                feed.description.loading_fixture(root, &p);
             }
             "missing" => {
                 let r = Arc::make_mut(&mut p.review);

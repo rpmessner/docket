@@ -46,6 +46,7 @@ impl Diagram {
         epic: &graph::Epic<'_>,
         repo: &super::Repository,
         review: &super::BTreeSet<&str>,
+        live: Option<&super::BTreeSet<String>>,
     ) -> Self {
         let tracks = epic
             .edges
@@ -78,7 +79,11 @@ impl Diagram {
             .map(|n| Card {
                 id: n.ticket.id.clone(),
                 title: n.ticket.title.clone(),
-                state: n.state,
+                state: if n.ticket.ticket_type == docket_core::TicketType::Epic {
+                    n.state
+                } else {
+                    graph::display_state(repo, n.ticket, live)
+                },
                 finished: repo.finished_epic(&n.ticket.id).is_some(),
                 go: repo.finished_epic(&n.ticket.id).map_or_else(
                     || crate::go::wording(n.ticket).label,
