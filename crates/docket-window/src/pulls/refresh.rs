@@ -169,6 +169,9 @@ impl Cache {
                 && self.recorded.recognizes_target(&p.base_ref_name))
     }
     pub(super) fn scope(&self, p: &Pull) -> super::decision::Scope {
+        if p.explanation.release_target {
+            return super::decision::Scope::Release;
+        }
         if !self.restricted() {
             return super::decision::Scope::Allowed;
         }
