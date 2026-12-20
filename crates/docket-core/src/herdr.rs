@@ -10,8 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod mac;
-
 #[derive(Deserialize)]
 struct Listing {
     terminals: Vec<Summary>,
@@ -608,7 +606,7 @@ pub fn coordinator_snapshot() -> io::Result<Snapshot> {
 
 fn scan_deadline(normal: Duration) -> io::Result<Instant> {
     // Direct recorders test window behavior, not process startup speed under load.
-    let budget = if matches!(FIXTURE.get(), Some(Some(Recording::Direct(_)))) {
+    let budget = if matches!(FIXTURE.get(), Some(Some(_))) {
         Duration::from_secs(30)
     } else {
         normal
@@ -743,15 +741,15 @@ pub fn stopped_addresses() -> io::Result<BTreeSet<String>> {
 // retry one timeout, and cap each scan independently of the number of terminals.
 fn snapshot_query<T: DeserializeOwned>(hc: &Client, args: &[&str], end: Instant) -> io::Result<T> {
     // Direct recorders test window behavior, not process startup speed. Keep
-    // the scan deadline, but leave per-call retries to real and Mac clients.
-    if matches!(FIXTURE.get(), Some(Some(Recording::Direct(_)))) {
-        return run(hc.command().args(args), end, None);
+    // the scan deadline, but leave per-call retries to real clients.
+    if matches!(FIXTURE.get(), Some(Some(_))) {
+        return run(hc.command()?.args(args), end, None);
     }
     let read = |millis| {
         let deadline = Instant::now()
             .checked_add(Duration::from_millis(millis))
             .ok_or(io::ErrorKind::TimedOut)?;
-        run(hc.command().args(args), end.min(deadline), None)
+        run(hc.command()?.args(args), end.min(deadline), None)
     };
     match read(500) {
         Err(err) if err.kind() == io::ErrorKind::TimedOut => read(750),
@@ -760,7 +758,7 @@ fn snapshot_query<T: DeserializeOwned>(hc: &Client, args: &[&str], end: Instant)
 }
 
 fn snapshot_client() -> io::Result<Client> {
-    checked_client(
+    resolve_client(
         Instant::now()
             .checked_add(Duration::from_secs(1))
             .ok_or(io::ErrorKind::TimedOut)?,
@@ -836,31 +834,14 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
 
 // Integration tests link a non-cfg(test) copy of core. Pin the client once for
 // the entire process, including GPUI's background workers. Never fall back to PATH.
-#[derive(PartialEq, Eq)]
-enum Recording {
-    Direct(PathBuf),
-    Mac(PathBuf),
-}
-static FIXTURE: std::sync::OnceLock<Option<Recording>> = std::sync::OnceLock::new();
+static FIXTURE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
 
 /// Restrict this process to one recording client, or disable Herdr entirely.
 /// # Errors
 /// A process cannot change its client after isolation.
 #[doc(hidden)]
 pub fn isolate_client(client: Option<&Path>) -> io::Result<()> {
-    pin(client.map(|path| Recording::Direct(path.to_owned())))
-}
-
-/// Exercise the macOS preflight against the same pinned recorder on any host.
-/// # Errors
-/// A process cannot change its client or probe policy after isolation.
-#[doc(hidden)]
-pub fn isolate_mac_client(client: &Path) -> io::Result<()> {
-    pin(Some(Recording::Mac(client.to_owned())))
-}
-
-fn pin(client: Option<Recording>) -> io::Result<()> {
-    if let Err(requested) = FIXTURE.set(client)
+    if let Err(requested) = FIXTURE.set(client.map(Path::to_owned))
         && FIXTURE.get() != Some(&requested)
     {
         return Err(io::Error::other("Herdr fixture changed"));
@@ -878,44 +859,37 @@ pub fn missing_client(snapshot: &io::Result<Snapshot>) -> Option<&'static str> {
         .map(|_| "Herdr's hc not found at ~/.local/bin/hc or on PATH")
 }
 
-// Reuse a successful passive check within one operation, never across refreshes.
 #[derive(Debug)]
 enum Client {
-    Direct(PathBuf),
-    Desktop(std::ffi::OsString),
+    Recording(PathBuf),
+    Platform(docket_platform::herdr::Client),
 }
 
 impl Client {
-    fn command(&self) -> Command {
+    fn command(&self) -> io::Result<Command> {
         match self {
-            Self::Direct(program) => Command::new(program),
-            Self::Desktop(path) => {
-                let mut hc = Command::new("hc");
-                hc.env("PATH", path);
-                hc
-            }
+            Self::Recording(program) => Ok(Command::new(program)),
+            Self::Platform(client) => client.command(),
+        }
+    }
+
+    fn startable_command(&self) -> Command {
+        match self {
+            Self::Recording(program) => Command::new(program),
+            Self::Platform(client) => client.startable_command(),
         }
     }
 }
 
 fn client(deadline: Instant) -> io::Result<Command> {
-    Ok(checked_client(deadline)?.command())
+    resolve_client(deadline)?.command()
 }
 
-fn checked_client(deadline: Instant) -> io::Result<Client> {
+fn resolve_client(deadline: Instant) -> io::Result<Client> {
     remaining(deadline)?;
     match FIXTURE.get() {
-        Some(Some(Recording::Direct(path))) if path.is_absolute() => {
-            Ok(Client::Direct(path.clone()))
-        }
-        Some(Some(Recording::Mac(path))) if path.is_absolute() => {
-            mac::checked_client(Client::Direct(path.clone()), deadline)
-        }
-        None if !cfg!(test) => match docket_platform::herdr::desktop_path()? {
-            Some(path) => mac::checked_client(Client::Desktop(path), deadline),
-            None => Ok(docket_platform::herdr::client_path()?
-                .map_or_else(|| Client::Direct("hc".into()), Client::Desktop)),
-        },
+        Some(Some(path)) if path.is_absolute() => Ok(Client::Recording(path.clone())),
+        None if !cfg!(test) => docket_platform::herdr::Client::resolve().map(Client::Platform),
         _ => Err(io::ErrorKind::PermissionDenied.into()),
     }
 }
@@ -1022,7 +996,8 @@ pub fn add_machine(name: &str, target: &str) -> io::Result<()> {
     let end = Instant::now()
         .checked_add(Duration::from_secs(20))
         .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))?;
-    add_with(client(end)?, name, target, end)
+    // A deliberate registration can wake a core, unlike background reads.
+    add_with(resolve_client(end)?.startable_command(), name, target, end)
 }
 
 fn add_with(mut command: Command, name: &str, target: &str, deadline: Instant) -> io::Result<()> {

@@ -47,11 +47,6 @@ fn recording_herdr(bin: &Path) {
     executable::install_hc(
         &bin.join("hc"),
         r#"if test "$*" = 'ls --json' && test -f "$TMPDIR/listings"; then echo ls >> "$TMPDIR/listings"; fi
-if test "$*" = 'server status --json'; then
-  : > "$TMPDIR/preflight"
-  echo '{"pid":123}'
-  exit 0
-fi
 if test "$1 $2" = 'get t99' && test -f "$TMPDIR/unreachable"; then exit 1; fi
 if test -f "$TMPDIR/scoped"; then
   if test "$1" = ls && test -f "$TMPDIR/slow-list"; then
@@ -195,14 +190,7 @@ fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
     }
     let output = runner
         .args(["--exact", case])
-        .env(
-            "DOCKET_WAKE_TEST",
-            if test.starts_with("scoped::mac_") {
-                "mac"
-            } else {
-                "1"
-            },
-        )
+        .env("DOCKET_WAKE_TEST", "1")
         .env(
             "STATUS",
             if matches!(test, "pulls" | "approved_merge" | "send_back::watched") {

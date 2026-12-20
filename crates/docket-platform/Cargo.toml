@@ -10,7 +10,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-client = ["dep:tempfile", "dep:rustix"]
+client = ["dep:tempfile", "dep:rustix", "dep:serde", "dep:toml"]
 window = ["client", "dep:docket-fsm", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:gpui_platform_apple", "dep:image", "dep:notify-rust", "dep:notify", "dep:block2", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-user-notifications", "dep:async-channel", "dep:async-lock"]
 
 [dependencies]
@@ -19,7 +19,11 @@ async-io = { version = "2.6", optional = true }
 gpui = { version = "0.3", optional = true }
 gpui_platform = { version = "0.3", features = ["test-support"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
-rustix = { version = "1.1", features = ["fs", "process"], optional = true }
+rustix = { version = "1.1", features = ["fs", "net", "process"], optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+serde = { version = "1.0.228", features = ["derive"], optional = true }
+toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { version = "0.3", features = ["wayland"], optional = true }

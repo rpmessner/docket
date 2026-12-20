@@ -429,15 +429,14 @@ fn step_after_move() {
 }
 
 #[test]
-fn mac_step_after_move_with_slow_client() {
-    if !isolated("scoped::mac_step_after_move_with_slow_client") {
+fn step_after_move_with_slow_client() {
+    if !isolated("scoped::step_after_move_with_slow_client") {
         return;
     }
     let bin = env::temp_dir();
     fs::File::create(bin.join("slow-list")).unwrap();
     moved_step();
     assert!(bin.join("delayed").exists());
-    assert!(bin.join("preflight").exists());
 }
 
 fn moved_step() {

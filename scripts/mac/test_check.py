@@ -21,6 +21,7 @@ DEFAULT = [
     'target/cli/debug/docket show docket-lqi',
     'cargo test --workspace --locked --no-run',
     'cargo test --locked -p docket-platform --features window',
+    'cargo test --locked -p docket-core --test herdr_snapshot',
 ]
 EXTRA = [
     'cargo test --locked -p docket-core',
@@ -54,7 +55,7 @@ echo "$cmd" >> "$ROOT/log"
             return (root / 'log').read_text().splitlines(), result.stdout
 
     def test_default_and_full(self):
-        for args, commands, steps in [((), DEFAULT, 5), (('--full',), DEFAULT + EXTRA, 8)]:
+        for args, commands, steps in [((), DEFAULT, 6), (('--full',), DEFAULT + EXTRA, 9)]:
             calls, output = self.check(*args)
             self.assertEqual(calls, commands)
             self.assertEqual(output.count('PASS:'), steps)
@@ -63,12 +64,17 @@ echo "$cmd" >> "$ROOT/log"
         calls, output = self.check('--full', fail=DEFAULT[8], status=1)
         self.assertEqual(calls, DEFAULT[:9] + EXTRA)
         self.assertIn('FAIL: Build the window', output)
-        self.assertEqual(output.count('SKIP:'), 3)
+        self.assertEqual(output.count('SKIP:'), 4)
 
     def test_platform_failure_fails_default_run(self):
+        calls, output = self.check(fail=DEFAULT[-2], status=1)
+        self.assertEqual(calls, DEFAULT[:-1])
+        self.assertIn('FAIL: Platform tests', output)
+
+    def test_herdr_socket_failure_fails_default_run(self):
         calls, output = self.check(fail=DEFAULT[-1], status=1)
         self.assertEqual(calls, DEFAULT)
-        self.assertIn('FAIL: Platform tests', output)
+        self.assertIn('FAIL: Herdr reads require a listening socket', output)
 
     def test_full_failure_survives_later_success(self):
         calls, output = self.check('--full', fail=EXTRA[0], status=1)

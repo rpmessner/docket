@@ -44,6 +44,7 @@ mod routing {
         crate::executable::install(
             &hc,
             r#"#!/bin/sh
+if test -f stopped; then : > started; fi
 case "$1:$2" in
  ls:*) echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t5","state":"live"}]}' ;;
  get:t1) echo '{"address":"t1","state":"live","cwd":"/","labels":{"role":"global-coordinator"},"status":{"app":"pi","state":"idle"},"foreground":{"name":"pi","cwd":"/"}}' ;;
@@ -53,10 +54,11 @@ esac
 "#,
             0o700,
         );
-        let run = |args: &[&str]| {
+        let run = |args: &[&str], socket: &str| {
             let output = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(&root)
                 .envs(super::support::sandbox(&root))
+                .env("HC_SOCKET", root.join(socket))
                 .env(
                     "PATH",
                     std::env::join_paths([root.as_path(), std::path::Path::new("/usr/bin")])
@@ -69,15 +71,24 @@ esac
             String::from_utf8(output.stdout).unwrap()
         };
         let routes: BTreeMap<PathBuf, Route> =
-            serde_json::from_str(&run(&["coordinator", "--json"])).unwrap();
+            serde_json::from_str(&run(&["coordinator", "--json"], "hc.sock")).unwrap();
         let warning = "t5 cannot receive notices. Remove its role=coordinator label.";
         let repo = routes.get(&root).unwrap();
         assert_eq!(repo.source, "covered");
         assert_eq!(repo.global_address.as_deref(), Some("t1"));
         assert_eq!(repo.address, None);
         assert_eq!(repo.warning.as_deref(), Some(warning));
-        assert!(run(&["coordinator"]).contains(warning));
-        assert!(run(&["check", "--json"]).contains(warning));
+        assert!(run(&["coordinator"], "hc.sock").contains(warning));
+        assert!(run(&["check", "--json"], "hc.sock").contains(warning));
+
+        fs::File::create(root.join("stopped")).unwrap();
+        // A socket file can remain after its listener exits.
+        let stale = std::os::unix::net::UnixListener::bind(root.join("stale.sock")).unwrap();
+        drop(stale);
+        let routes: BTreeMap<PathBuf, Route> =
+            serde_json::from_str(&run(&["coordinator", "--json"], "stale.sock")).unwrap();
+        assert!(!root.join("started").exists(), "a read would start Herdr");
+        assert_eq!(routes[&root].source, "unreachable");
     }
 
     #[test]
