@@ -11,7 +11,7 @@ mod tests {
     };
     use jiff::{Timestamp, tz::TimeZone};
     use std::{
-        collections::BTreeSet,
+        collections::{BTreeMap, BTreeSet},
         fs,
         io::Write,
         sync::{Arc, Barrier},
@@ -207,6 +207,7 @@ mod tests {
             staying: &staying,
             review: &review,
             done: &done,
+            reports: &BTreeMap::new(),
             built: &built,
             coordinator: world.coordinator,
         };
@@ -825,6 +826,35 @@ mod tests {
             events(&read_at("2026-12-19T11:00:00Z", &history, &slots, &review).lines),
             [("docket-me", Event::Freed), ("docket-next", Event::Granted)]
         );
+    }
+
+    #[test]
+    fn a_legacy_self_fix_can_be_released_with_its_original_pull_open() {
+        let slots = settings(1, &[]);
+        let world = World {
+            startable: vec!["skills-next"],
+            review: vec!["docket-fix"],
+            done: vec!["docket-fix"],
+            ..World::default()
+        };
+        let started = at("2026-12-19T10:00:00Z");
+        let line = |event, job| WaitLine::new(started, event, "docket", "docket-fix", job);
+        let history = [
+            line(Event::Granted, JobKind::FixRound),
+            line(Event::Started, JobKind::SelfBuild),
+        ];
+        let released = act_at(
+            "2026-12-19T10:01:00Z",
+            &history,
+            &slots,
+            &world,
+            Some(Action::Release {
+                ticket: "docket-fix",
+            }),
+        )
+        .unwrap();
+        assert_eq!(released.self_builds, Vec::new());
+        assert_eq!(released.granted[0].ticket, "skills-next");
     }
 
     #[test]
