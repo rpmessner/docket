@@ -43,7 +43,7 @@ mod tests {
         "\"xdg-open\"",
         "\"notify-send\"",
         "notify_rust",
-        "\"DOCKET_CONFIG_DIR\"",
+        "\"FOREMAN_CONFIG_DIR\"",
         "\".config/",
         "\".local/state",
         "\".sock\"",
