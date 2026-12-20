@@ -393,8 +393,8 @@ esac
         run(&["step", "cannot-do", &s.id, "--reason", "Busy"], false);
         assert!(!root.join("messages").exists());
     }
-    fn invoke(root: &std::path::Path, who: &str, args: &[&str], ok: bool) -> Vec<u8> {
-        let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+    fn invoke_output(root: &std::path::Path, who: &str, args: &[&str]) -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
             .envs(super::support::sandbox(root))
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
@@ -405,7 +405,10 @@ esac
             .args(args)
             .arg("--json")
             .output()
-            .unwrap();
+            .unwrap()
+    }
+    fn invoke(root: &std::path::Path, who: &str, args: &[&str], ok: bool) -> Vec<u8> {
+        let out = invoke_output(root, who, args);
         assert_eq!(
             out.status.success(),
             ok,
@@ -414,6 +417,68 @@ esac
         );
         if ok { out.stdout } else { out.stderr }
     }
+    #[test]
+    fn unreadable_local_step_does_not_hide_or_block_readable_steps() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let create = |instruction| {
+            serde_json::from_slice::<Item>(&run(&[
+                "step",
+                "create",
+                instruction,
+                "--then",
+                "Verify",
+            ]))
+            .unwrap()
+            .id
+        };
+        let bad = create("Check maps");
+        let good = create("Check captions");
+        let path = root.join(format!(".git/docket/steps/{bad}.json"));
+        let original = fs::read_to_string(&path).unwrap();
+        fs::create_dir(root.join("steps")).unwrap();
+        let legacy = root.join(format!("steps/{bad}.json"));
+        fs::write(&legacy, &original).unwrap();
+        let corrupt = original.replacen("\"id\":", "\"future_field\": true, \"id\":", 1);
+        fs::write(&path, &corrupt).unwrap();
+
+        let out = invoke_output(root, "t42", &["step", "list"]);
+        let warnings = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{warnings}");
+        assert_eq!(
+            warnings,
+            format!("warning: step {bad:?} unreadable. Update docket to read it.\n")
+        );
+        let listed: Vec<Item> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, good);
+        assert_eq!(
+            serde_json::from_slice::<Item>(&run(&["step", "show", &good]))
+                .unwrap()
+                .id,
+            good
+        );
+        run(&["step", "done", &good, "--owner"]);
+        assert_eq!(
+            serde_json::from_slice::<Item>(&run(&["step", "show", &good]))
+                .unwrap()
+                .state,
+            "done"
+        );
+        for args in [
+            &["step", "show", bad.as_str()][..],
+            &["step", "done", &bad, "--owner"],
+            &["step", "cannot-do", &bad, "--reason", "Busy", "--owner"],
+        ] {
+            refused_command(root, args, "unknown field `future_field`");
+        }
+        assert_eq!(fs::read_to_string(path).unwrap(), corrupt);
+        assert_eq!(fs::read_to_string(legacy).unwrap(), original);
+    }
+
     #[test]
     fn legacy_steps_copy_once_and_local_outcomes_win() {
         let temp = tempfile::tempdir().unwrap();
