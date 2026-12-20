@@ -2,7 +2,7 @@
 id: docket-xg4.27
 title: "Withdrawn questions move to Answered"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-xg4
 blocked_by: ["docket-xg4.23"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-xg4.19
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged as pull request 448."
+stage: "end"
 ---
 
 ## For you
