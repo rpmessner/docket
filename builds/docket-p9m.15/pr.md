@@ -23,7 +23,8 @@ Exact-head approval, the records-only rule and the verdict JSON shape are unchan
   **After:** it returns the stale refusal. All 28 receipt tests pass. The fake `gh` shows one base read per chain and none for exact-head approvals, and rejects failed, malformed or mismatched pins.
 - Mutation: changing `all` to `any` in the first-parent check makes `a_carry_chain_requires_every_second_parent_on_github` fail. Restoring it clears the failure.
 - verify-merge: 4 unit tests, and the full run against the Claude hooks and Pi guard (5 carry and 71 receipt cases), with no mismatches.
-- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 3fc25abd on base 793ad202.
+- **Conflict round:** merged the work branch at 9d4c274f, which conflicted with p9m.18 (#427) in the receipt store, the pull CLI and the verify-merge skill. Both sides hold: p9m.18's release-target preflight and Git environment isolation, plus this PR's single GitHub base-ref read for a locally clean carry. No tests were dropped: carry 14 passed, receipt 30 passed, verify-merge unit tests 4 passed, and the full verify-merge run exited 0 (76 receipt cases, 5 carry cases, both state models with zero violations).
+- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 236ff254 on base 9d4c274f.
 
 ## Merge Danger
 
