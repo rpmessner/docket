@@ -13,6 +13,7 @@ mod onboarding;
 mod reflow;
 mod scoped;
 mod send_back;
+mod slots;
 
 // Run against a recording hc without touching the parent test runner's PATH.
 fn isolated(test: &str) -> bool {

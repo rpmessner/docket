@@ -109,6 +109,7 @@ impl Shell {
             .count();
         column()
             .p_3()
+            .map(crate::hit!("Nothing is waiting for your approval."))
             .child("Nothing is waiting for your approval.")
             .when(marked > 0, |c| {
                 c.child(

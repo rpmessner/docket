@@ -277,9 +277,9 @@ fn launch(initial: Option<String>) -> Result<(), CliError> {
         let claim = launcher::claim()?;
         let message = match decide(answering_window(None)?.map(|s| s.pid), claim.is_some()) {
             Launch::Start => {
-                return Ok(docket_window::run_on_with_allocation(
+                return Ok(docket_window::run_with_slots(
                     initial,
-                    crate::capacity::window_allocation,
+                    crate::slots::window,
                 )?);
             }
             Launch::Reuse(_) if initial.is_some() => {

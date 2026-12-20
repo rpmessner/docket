@@ -1,6 +1,8 @@
 use super::*;
 use crate::pulls::tests::{SAMPLE, stub};
 
+mod order;
+
 fn projects(width: f32, total: usize) -> Session {
     let mut s = Session::sized(width, 689.);
     s.shell.update(&mut s.app, |shell, _| {
@@ -708,7 +710,11 @@ fn twenty_projects() {
         assert_eq!(s.state().repo.as_deref(), Some("project-19"));
         s.hit("Project picker");
         s.draw();
+        s.list_key("1");
+        s.list_key("9");
         s.hit("Unpin project-19");
+        s.list_key("backspace");
+        s.list_key("backspace");
         s.list_key("down");
         s.list_key("enter");
         assert_eq!(s.state().repo.as_deref(), Some("alpha"));
