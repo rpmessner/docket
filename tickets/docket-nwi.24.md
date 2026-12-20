@@ -2,7 +2,7 @@
 id: docket-nwi.24
 title: "Slot grants: rounds that end between reads, and launches idle before working"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: ["docket-nwi.23"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-19
+close_reason: "Merged as pull request 434."
+stage: "end"
 ---
 
 ## For you
