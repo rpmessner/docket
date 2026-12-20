@@ -4,7 +4,7 @@ title: "Refuse an exact repeat of an answered question; standing answers"
 type: feature
 status: open
 priority: 3
-parent: null
+parent: docket-1ph
 blocked_by: []
 related: []
 supersedes: []
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-19
 closed: null
 close_reason: null
+stage: "build"
 ---
 
 ## For you
