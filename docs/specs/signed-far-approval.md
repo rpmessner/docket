@@ -44,6 +44,56 @@ No unsigned route, approval sync, GitHub review, merge button, queued click, aut
 
    **Release order:** keep signing off and pause merges during cutover. First stage v1+v2 readers everywhere including installed CLI, window, far service and sibling scans, with writers disabled for v2. Run both guards' compatibility fixtures and verify-merge including shell/Pi, plus separate closeout/queue tests against these readers. Deploy any required guard compatibility fixes together before enabling writers. Then enable the far verifier, then paired desktop capability only after isolation checks and an owner trial in a disposable repo. Mixed versions stay read-only for approval. On rollback disable issuance and signing, revoke, drain/retire and pause merges; retain dual readers and protected history. Old readers may reject an entire pull on a v2 sibling. Never downgrade receipts to v1, erase them to unblock or fall back to questions. Resume only after both guard paths agree.
 
+## Pairing transport operations (docket-6sw)
+
+The owner accepted this round in `docket-q-15bc8171a5fabe2e`, with the existing sheet wording.
+
+The approving window initiates the exchange through the selected Herdr route. A fixed `docket remote pair --json` command forwards typed messages to the live recording window's protected pairing endpoint. The command is a courier: it has no keys, cannot sign either confirmation, and cannot simulate a click. Do not add pairing to `act`, accept `--owner` as proof, or expose any approval operation here. Both windows require their local Rule 1 gate and key provider. Production remains closed, including capability discovery. No agent or generic window automation endpoint can grant local consent.
+
+Use the recording snapshot's `store` and opaque tracked project keys (`kind: repos`), never paths or display labels as authority. Each window gets its own name and stable endpoint ID from protected deployment identity, not the invocation environment, the other window or a Herdr alias. The two `PairContribution`s bind the names, IDs, keys, scope and roles into the compared transcript. The protected window reads `name` and `endpoint_id` from `identity.json` in its signed-approval trust root. A name is not proof of identity before comparison. Keep the selected route's Herdr machine/session identity fixed and check it before requests and after replies. A changed route aborts the in-flight exchange. If trusted local identity is unavailable, fail closed rather than pinning a fallback label.
+
+### Wire version 1
+
+Request: `{v:1, op, store, body}`. Reply: `{v:1, op, store, result}` where `result` is `{status:"ok", body}` or `{status:"refused", code}`. Refusal codes are fixed (`unavailable`, `invalid`, `scope_changed`, `busy`, `inactive`, `exchange_conflict`, `cancelled`, `expired`, `revoked`); no remote error strings in the sheet. Check the exact operation, store and exchange identity on replies. Strict typed objects reject duplicate, missing, unknown or wrong-type fields and versions. Cap decoded messages at 16 KiB, at most 32 distinct sorted project keys of at most 128 bytes each, and one live incoming exchange per recording window. Use canonical lowercase SHA-256 hex for digests and the existing strict encodings for contributions, proofs and nonces. Server-generated IDs and deadlines are not client input. Do not log full payloads or store provisional key material in a file.
+
+Only the approving side sends these operations. The recording owner sees incoming state through its own window and confirms or cancels there, not through a reverse remote command. `session` is a fresh random nonce for the life of the recording pairing endpoint; `id` is a fresh approving-side random nonce for one attempt. The pair `(session,id)` names one immutable attempt, not an authorization to pin. The `store` must match the live recording store on every operation.
+
+| `op` | Request `body` | Success `body` and effect |
+|---|---|---|
+| `hello` | `{}` | `{session,recording_endpoint_id}`. Available only with a live, enabled recording window. Old or disabled peers cannot pair. |
+| `offer` | `{session,id,projects,approving_commitment}` | `{session,id,recording_commitment,epoch,created_at}`. Resolve the exact tracked scope and allocate a recording epoch. Store the commitment and deadline before replying. Do not reveal either contribution yet. |
+| `reveal` | `{session,id,approving_contribution}` | `{session,id,recording_contribution,recording_possession}`. Check the approving commitment before revealing. Both sides build the same ordered `PairTranscript` using the recording epoch and time. Check the recording commitment and possession before proceeding. |
+| `possess` | `{session,id,transcript_id,approving_possession}` | `{session,id,transcript_id}`. Check approving possession. The recording sheet may now offer the code. The approving sheet may offer it after this reply. |
+| `status` | `{session,id,transcript_id}` | `{session,id,transcript_id,state,recording_confirmation,decision}`. State is `compare`, `confirmed`, or `committed`; confirmation and decision are null until present. No write. A confirmation by itself is not a commit. |
+| `commit` | `{session,id,transcript_id,approving_confirmation}` | Same shape as `status`. Accept only the explicit approving click's signature for the live transcript. If recording consent is absent, retain the verified approving confirmation and report `compare`. The second consent can commit; it must verify both possession proofs and both confirmations, scope, expiry and the absence of an active pin to replace. |
+| `cancel` | `{session,id}` | `{session,id,state}` with `state:"cancelled"`. Discard a live pre-commit attempt and destroy its provisional key. A committed attempt is not cancellable; use `status` to resolve it. |
+| `revoke` | `{notice}` using the existing `RevocationNotice` | `{transcript_id,epoch,acknowledgement}`. Match the historical record and verify the approving signature; serialize at the existing recording pairing lock with approval publication. Retire the epoch and destroy the recording key. Return an authenticated acknowledgement only after local revocation and key deletion succeed. |
+
+A commit decision is a signature by the recording key over `{v:1,store,session,id,transcript_id,epoch,accepted_at}` in the separate `docket-pair-committed/1` domain. Do not serve it until the recording pin is durable. A revocation acknowledgement signs `{v:1,store,transcript_id,epoch,notice_digest}` in `docket-pair-revoked/1`; prepare it before destroying the key, and release it only after success. An approving window verifies the acknowledgement using its pinned recording key. It disables signing and destroys its own key even when the recording acknowledgement is missing; then revocation remains pending. Recording can also revoke locally. Keep historical public keys, not signing keys. A provider error is not proof of deletion. With no verified hardware provider, refuse deletion and report that the platform cannot attest destruction. The existing `docket pull unpair` command still returns the revocation record and prints the deletion warning on stderr. Use the provider that generated the key in the scratch proof.
+
+### State table and race rules
+
+| State | Accepted event | Next state / effect |
+|---|---|---|
+| Idle | Valid offer | Offered; reserve the ID and epoch, commit to the recording contribution, arm deadline |
+| Offered | Valid reveal | Revealed; resolve transcript, return recording contribution and possession |
+| Revealed | Valid approving possession | Compare; make the transcript available to the recording sheet |
+| Compare | Approving click proof only / recording click only | Approving confirmed / recording confirmed; retain the verified consent in memory |
+| Approving confirmed | Recording click before expiry | Commit; verify both consents and pin at the recording lock |
+| Recording confirmed | Approving click proof before expiry | Commit; verify both consents and pin at the recording lock |
+| Commit | Durable recording pin | Committed; release authenticated decision |
+| Offered / Revealed / Compare / Either confirmed | Cancel, mismatch, changed scope, or deadline | Aborted; destroy provisional key, retain terminal ID, no new pin |
+| Committed | Authenticated status received at the approving window | Approving window verifies the exact decision and pins once with its own key |
+| Committed | Valid revoke or local recording unpair | Revoked; disable signing and revoke under the pairing lock, destroy key |
+
+Other state/event pairs refuse without mutation. Implement total pure transitions with `docket-fsm`; perform I/O outside the table. Serialize the recording decision with cancel, expiry and duplicate messages. The first offer sets a monotonic deadline at 120 seconds; no request or poll extends it. The approving side uses a conservative monotonic deadline starting before the offer. Recheck the deadline before recording publication. Expire on endpoint shutdown and fail closed on clock uncertainty. Allow exact repeats for completed stages of a live attempt without repeating side effects. A changed repeat refuses. Keep bounded terminal IDs for the endpoint session; if the budget fills, refuse new offers rather than permit ID reuse. A new endpoint session rejects old messages. Retain immutable committed decisions for bounded status recovery; never drive a pin from a status request on the recording side.
+
+Cancel or timeout before the recording decision wins means **neither** side pins. An attempt can consume an epoch even without producing a pin. Once the recording pin is durable, expiry or Cancel cannot undo it; that is unpair, not cancellation. The approving window keeps today's Waiting wording while it resolves a lost final reply with `status`, not a fresh offer or new consent. It releases the provisional key if the decision is still unknown two minutes after the comparison deadline. Independent trust stores cannot publish atomically across a crash or partition. If the decision cannot be recovered, the recording window may have a pin while the approving window has none; do not claim either rollback or success on the approving window. Revoke on the recording machine before re-pairing. Keep the existing sheet and copy; do not add a new displayed state without a design decision.
+
+### Check in scratch
+
+Run both production exchange adapters over the far command boundary with two scratch identities, separate trust roots and a key provider per end. Open the gate only in that test. Check matching displayed codes and names, no pin after either single confirmation, and matching pins after the second. Cancel or expire each side before decision and verify both trust stores stay empty. Check strict parsing, stale sessions and route/store/scope changes, replay and losing a commit reply. Check unpair by asserting the original key handle cannot sign on each revoked host, not just by reading the trust status. No approval or merge policy change and no real hardware-deletion claim from this test.
+
 ## State and card copy (proposed)
 
 | State | Event and guard | Next / effect |

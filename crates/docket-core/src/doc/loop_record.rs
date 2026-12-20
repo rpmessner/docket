@@ -113,7 +113,10 @@ pub fn read_loop(cwd: &Path, ticket: &str) -> Result<LoopRecord, RepositoryError
     read_loop_at(&path, ticket)
 }
 
-pub(crate) fn read_loop_in(main: &Path, ticket: &str) -> Result<LoopRecord, RepositoryError> {
+/// Read a ticket's build loop from an already resolved main checkout.
+/// # Errors
+/// Returns a path-specific error for missing, unreadable or malformed records.
+pub fn read_loop_in(main: &Path, ticket: &str) -> Result<LoopRecord, RepositoryError> {
     if !valid_id(ticket) {
         return Err(invalid(main, "invalid ticket id"));
     }
@@ -257,6 +260,16 @@ impl LoopRecord {
                         .as_deref()
                         .is_some_and(|evidence| evidence.starts_with("retire --"))
             })
+    }
+
+    /// The destination and off-graph flag of the last stage move. Events do not move a build.
+    #[must_use]
+    pub fn current_stage(&self) -> Option<(&str, bool)> {
+        let entry = self.stage_log.iter().rfind(|entry| entry.kind == "stage")?;
+        Some((
+            entry.to.as_deref()?,
+            entry.graph.as_deref() == Some("off-graph"),
+        ))
     }
 
     pub(crate) fn launcher(&self, ticket: &str, terminal: &str, cwd: &Path) -> Option<&str> {

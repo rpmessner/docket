@@ -608,6 +608,12 @@ pub fn account_slotted(
 ) -> BTreeMap<String, Accounted> {
     // The Undo interval accounts for otherwise idle work before slot ranking.
     let direct = |ticket: &Ticket| {
+        if repo.unreadable_hold(&ticket.id) {
+            return Some(Accounted::Held {
+                reason: crate::pickup::HOLD_UNREADABLE.into(),
+                clearable: None,
+            });
+        }
         evidence.direct(&ticket.id, now).or_else(|| {
             use crate::pickup::Pickup;
             (Pickup::Unclaimed.at(ticket, now) == Pickup::WaitingForUndo)

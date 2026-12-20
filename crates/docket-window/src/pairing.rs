@@ -1,10 +1,15 @@
 //! Window pairing ceremony for far approval (`docket-6wr`, protocol `docket-vbl`).
 //!
 //! The sheet's flow is one explicit table. Effects are data and run outside `step`.
-//! The exchange with the other window is behind [`Peer`]; production wires
-//! [`Unavailable`], so nothing is started until `docket-6sw` supplies a transport.
+//! The protected pairing transport is behind [`Peer`]. Rule 1 remains closed by default.
 
-use docket_core::pull::signed::{Direction, PairingRecord, TrustStore};
+use docket_core::pull::signed::{
+    Direction, PairingRecord, TrustStore,
+    exchange::{Comparison, Progress},
+    exchange_wire::{ProofTarget, Refusal},
+};
+pub(crate) mod live;
+mod live_ui;
 use std::{
     collections::BTreeSet,
     io,
@@ -15,7 +20,7 @@ use std::{
 
 docket_fsm::machine! {
     states { Closed, Start, Connecting, Compare, Waiting, Paired, UnpairConfirm, RevocationPending, Expired, Failed }
-    events { Open, Receive, Begin, Ready, Unreachable, Confirm, ConfirmAfterPeer, PeerConfirmed, Timeout, Cancel, ClickUnpair, ConfirmUnpair, ConfirmUnpairOffline, Retry }
+    events { Open, Receive, Begin, Ready, Unreachable, Confirm, ConfirmAfterPeer, PeerConfirmed, PairPinned, Timeout, Cancel, ClickUnpair, ConfirmUnpair, ConfirmUnpairOffline, Retry }
     effects { Exchange, Discard, SendConfirmation, PinConfirmedPair, RevokeAndDestroy, DisableSigningAndDestroyKey }
     refusals { AlreadyOpen, Inactive }
     transitions {
@@ -23,11 +28,12 @@ docket_fsm::machine! {
         Closed + Receive => Compare;
         Start + Begin => Connecting / [Exchange];
         Connecting + Ready => Compare;
-        Connecting + Unreachable => Failed / [Discard];
+        Connecting | Compare | Waiting + Unreachable => Failed / [Discard];
         Compare + Confirm => Waiting / [SendConfirmation];
         Compare + ConfirmAfterPeer => Paired / [SendConfirmation, PinConfirmedPair];
         Compare + PeerConfirmed => Compare;
         Waiting + PeerConfirmed => Paired / [PinConfirmedPair];
+        Waiting + PairPinned => Paired;
         Compare | Waiting + Timeout => Expired / [Discard];
         Start | Connecting | Compare | Waiting + Cancel => Closed / [Discard];
         Paired | RevocationPending | Expired | Failed + Cancel => Closed;
@@ -42,10 +48,11 @@ docket_fsm::machine! {
         Start | Connecting | Compare | Waiting | Paired | UnpairConfirm | RevocationPending | Expired | Failed + Receive => AlreadyOpen;
         Closed | Connecting | Compare | Waiting | Paired | UnpairConfirm | RevocationPending | Expired | Failed + Begin => Inactive;
         Closed | Start | Compare | Waiting | Paired | UnpairConfirm | RevocationPending | Expired | Failed + Ready => Inactive;
-        Closed | Start | Compare | Waiting | Paired | UnpairConfirm | RevocationPending | Expired | Failed + Unreachable => Inactive;
+        Closed | Start | Paired | UnpairConfirm | RevocationPending | Expired | Failed + Unreachable => Inactive;
         Closed | Start | Connecting | Waiting | Paired | UnpairConfirm | RevocationPending | Expired | Failed + Confirm => Inactive;
         Closed | Start | Connecting | Waiting | Paired | UnpairConfirm | RevocationPending | Expired | Failed + ConfirmAfterPeer => Inactive;
         Closed | Start | Connecting | Paired | UnpairConfirm | RevocationPending | Expired | Failed + PeerConfirmed => Inactive;
+        Closed | Start | Connecting | Compare | Paired | UnpairConfirm | RevocationPending | Expired | Failed + PairPinned => Inactive;
         Closed | Start | Connecting | Paired | UnpairConfirm | RevocationPending | Expired | Failed + Timeout => Inactive;
         Closed + Cancel => Inactive;
         Closed | Start | Connecting | Compare | Waiting | UnpairConfirm | RevocationPending | Expired | Failed + ClickUnpair => Inactive;
@@ -80,6 +87,40 @@ pub(crate) trait Peer {
     /// A pairing request from an approving window waiting for this machine to compare.
     /// Read-only and cheap; the badge on Pairing reads it on each frame.
     fn incoming(&self) -> Option<Incoming>;
+
+    fn live(&self) -> bool {
+        false
+    }
+    fn open_exchange(&self, _route: live::Route, _projects: &[String]) -> io::Result<Comparison> {
+        Err(Refusal::Unavailable.error())
+    }
+    fn comparison(&self) -> Option<Comparison> {
+        None
+    }
+    fn advance_exchange(
+        &self,
+        _action: ExchangeAction,
+        _role: Direction,
+        _at: &ProofTarget,
+    ) -> io::Result<Progress> {
+        Err(Refusal::Unavailable.error())
+    }
+    fn unpair_live(
+        &self,
+        _role: Direction,
+        _route: Option<&live::Route>,
+        _transcript: &str,
+        _epoch: u64,
+    ) -> io::Result<bool> {
+        Err(Refusal::Unavailable.error())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExchangeAction {
+    Confirm,
+    Status,
+    Cancel,
 }
 
 /// A pairing request received by the recording machine (`docket-6sw` fills this in).
@@ -140,6 +181,59 @@ pub(crate) struct Sheet {
     /// Trust store root; `None` is the protected default location.
     pub(crate) root: Option<PathBuf>,
     pub(crate) peer: Arc<dyn Peer + Send + Sync>,
+    route: Option<live::Route>,
+    target: Option<ProofTarget>,
+    work: Work,
+}
+
+#[derive(Clone, Copy)]
+enum Work {
+    Idle,
+    Running,
+    RunningThenConfirm,
+    RunningThenCancel,
+    ConfirmRequested,
+    CancelRequested,
+}
+
+impl Work {
+    fn running(self) -> bool {
+        matches!(
+            self,
+            Self::Running | Self::RunningThenConfirm | Self::RunningThenCancel
+        )
+    }
+    fn cancelling(self) -> bool {
+        matches!(self, Self::RunningThenCancel | Self::CancelRequested)
+    }
+    fn request_cancel(&mut self) {
+        *self = if self.running() {
+            Self::RunningThenCancel
+        } else {
+            Self::CancelRequested
+        };
+    }
+    fn request_confirm(&mut self) {
+        if matches!(self, Self::Running) {
+            *self = Self::RunningThenConfirm;
+        }
+    }
+    fn start(&mut self) {
+        *self = if self.cancelling() {
+            Self::RunningThenCancel
+        } else {
+            Self::Running
+        };
+    }
+    fn finish(&mut self) {
+        *self = if self.cancelling() {
+            Self::CancelRequested
+        } else if matches!(self, Self::RunningThenConfirm) {
+            Self::ConfirmRequested
+        } else {
+            Self::Idle
+        };
+    }
 }
 
 impl Default for Sheet {
@@ -159,6 +253,9 @@ impl Default for Sheet {
             pair: None,
             root: None,
             peer: Arc::new(Unavailable),
+            route: None,
+            target: None,
+            work: Work::Idle,
         }
     }
 }
@@ -250,6 +347,7 @@ impl Sheet {
 
     fn effect(&mut self, effect: Effect) {
         match effect {
+            Effect::Exchange | Effect::SendConfirmation if self.peer.live() => {}
             Effect::Exchange => match self.peer.begin(&self.selected()) {
                 Ok(code) => {
                     self.code = Some(code);
@@ -271,9 +369,10 @@ impl Sheet {
                 self.code = None;
                 self.deadline = None;
                 self.peer_confirmed = false;
+                self.target = None;
+                self.work = Work::Idle;
             }
-            // Pinning the verified transcript and destroying keys need the exchange
-            // (`docket-6sw`); the table records them so they cannot be skipped.
+            // The live peer drives validated pin and revocation outcomes asynchronously.
             Effect::PinConfirmedPair
             | Effect::RevokeAndDestroy
             | Effect::DisableSigningAndDestroyKey => {}

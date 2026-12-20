@@ -5,7 +5,7 @@ use crate::theme::Icon;
 use crate::{Event, Shell, list::mode, overview::Item, theme::Theme};
 use docket_core::graph::{
     EpicGroup, State,
-    dashboard::{Card, Scope, display_board, projects_with_waits},
+    dashboard::{BoardWaits, Card, Scope, Unreadable, display_board, projects_with_waits},
 };
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 
@@ -155,11 +155,14 @@ impl Shell {
         scope: Scope<'_>,
     ) -> Dashboard<'a> {
         let active = self.board_claims(repo, false);
-        let mut board = display_board(repo, active.as_ref(), scope, &self.slot_waits(repo));
+        let mut board = display_board(repo, active.as_ref(), scope, &self.board_waits(repo));
         let review: std::collections::BTreeSet<_> = repo.review_edges().map(|(_, id)| id).collect();
         for row in &mut board.rows {
             for (header, cell) in board.headers.iter().zip(&mut row.cells) {
                 for card in &mut cell.cards {
+                    if card.unreadable.is_some() {
+                        continue;
+                    }
                     if header.state != State::Closed
                         && let Some(build) = self.terminals.get(&card.ticket.id)
                         && build.turn != docket_core::herdr::Turn::Building
@@ -216,11 +219,36 @@ impl Shell {
         }
         Some(claims)
     }
+    fn board_waits(&self, repo: &docket_core::Repository) -> BoardWaits {
+        BoardWaits {
+            slots: self.slot_waits(repo),
+            unreadable_questions: self
+                .model
+                .iter()
+                .flat_map(|m| m.partial_questions(&repo.root))
+                .filter_map(|row| row.ticket.clone())
+                .collect(),
+        }
+    }
+
+    pub(super) fn unreadable_record(
+        &self,
+        repo: &docket_core::Repository,
+        ticket: &docket_core::Ticket,
+    ) -> Option<Unreadable> {
+        let question = self.model.as_ref().is_some_and(|m| {
+            m.partial_questions(&repo.root)
+                .iter()
+                .any(|row| row.ticket.as_ref() == Some(&ticket.id))
+        });
+        Unreadable::for_ticket(repo, ticket, question)
+    }
+
     fn board_tiles(&self, repo: &docket_core::Repository) -> Vec<Project> {
         projects_with_waits(
             repo,
             self.board_claims(repo, true).as_ref(),
-            &self.slot_waits(repo),
+            &self.board_waits(repo),
         )
     }
     pub(crate) fn board_view(
@@ -878,7 +906,8 @@ impl Theme {
     ) -> impl IntoElement + use<> {
         let color = self.color(state);
         let id = card.ticket.id.clone();
-        let stopped = card.ticket.status() != docket_core::Status::Closed
+        let stopped = card.unreadable.is_none()
+            && card.ticket.status() != docket_core::Status::Closed
             && shell
                 .terminals
                 .get(&id)
@@ -940,19 +969,47 @@ impl Theme {
                         .child(Board.plain(cx, reason.clone())),
                 )
             })
-            .when_some(
-                (state != State::Closed)
-                    .then(|| card.detail.split_once(" · "))
+            .children(
+                self.card_status(card, state, color, cx)
+                    .into_iter()
                     .flatten(),
-                |d, (_, detail)| {
-                    d.child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(rgb(color))
-                            .map(crate::hit!(format!("board {}", card.detail)))
-                            .child(Board.plain(cx, detail.to_owned())),
-                    )
-                },
             )
+    }
+
+    fn card_status(
+        self,
+        card: &Card<'_>,
+        state: State,
+        color: u32,
+        cx: &Context<Shell>,
+    ) -> [Option<Div>; 2] {
+        let color = if card.unreadable.is_some() {
+            self.muted
+        } else {
+            color
+        };
+        let detail = card
+            .detail
+            .split_once(" · ")
+            .filter(|_| state != State::Closed)
+            .map(|(_, detail)| {
+                div()
+                    .text_size(px(11.5))
+                    .text_color(rgb(color))
+                    .map(crate::hit!(format!("board {}", card.detail)))
+                    .child(Board.plain(cx, detail.to_owned()))
+            });
+        let warning = card.unreadable.map(|unreadable| {
+            div().flex().mt_1().child(
+                self.pill(self.needs_you)
+                    .map(crate::hit!(format!(
+                        "{} {}",
+                        unreadable.label(),
+                        card.ticket.id
+                    )))
+                    .child(unreadable.label()),
+            )
+        });
+        [detail, warning]
     }
 }

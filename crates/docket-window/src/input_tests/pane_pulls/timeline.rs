@@ -31,6 +31,10 @@ fn chart_mode(width: f32, height: f32, stress: bool, sample: bool) -> Session {
     model.add_repo(repo);
     model.timelines.insert(root, timeline);
     shell.model = Some(model);
+    show_chart(shell, dir, width, height)
+}
+
+fn show_chart(shell: Shell, dir: tempfile::TempDir, width: f32, height: f32) -> Session {
     let mut s = Session::with_shell(shell, dir, width, height);
     if s.visible("Hide decisions") {
         s.hit("Hide decisions");
@@ -147,6 +151,197 @@ fn chart_history(
             (i % 3 != 0 && age.saturating_sub(idle) > 2).then(|| day(age.saturating_sub(1)).into());
     }
     crate::timeline::Timeline::fixture(today, ages)
+}
+
+fn quiet_chart(width: f32) -> Session {
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("quiet");
+    let tickets = root.join("tickets");
+    fs::create_dir_all(&tickets).unwrap();
+    for (id, title, kind, parent, approved) in [
+        ("test-2ht", "Export reports", "epic", "null", true),
+        ("test-2ht.1", "Keep headings", "task", "test-2ht", false),
+        ("test-7kv", "Preserve filters", "task", "null", true),
+        ("test-8kp", "Print reports", "task", "null", false),
+    ] {
+        let mut text = COMPLETE
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace("type: task", &format!("type: {kind}"))
+            .replace("parent: null", &format!("parent: {parent}"));
+        if approved {
+            text = text.replace(
+                "close_reason: null",
+                "close_reason: null\ngo: {by: owner, at: '2026-12-11T01:02:03Z'}",
+            );
+        }
+        fs::File::create_new(tickets.join(format!("{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+    let repo = docket_core::Repository::load(&root).unwrap();
+    let today = docket_core::status::today();
+    let date: jiff::civil::Date = today.parse().unwrap();
+    let day = |n: i32| date.checked_sub(n.days()).unwrap().to_string();
+    let commit = day(9);
+    let mut ages = repo.ages(&today, None, None).unwrap();
+    for age in &mut ages {
+        let (created, idle) = match age.ticket.id.as_str() {
+            "test-2ht" => (13, 9),
+            "test-2ht.1" => (12, 4),
+            "test-7kv" => (11, 2),
+            _ => (3, 0),
+        };
+        age.age_days = created;
+        if idle != 0 {
+            age.idle_days = Some(idle);
+            age.effective_idle_days = Some(idle);
+        }
+        if age.ticket.id == "test-2ht" {
+            age.commits = Some(1);
+            age.last_commit = Some(commit.clone());
+            age.last_note = Some(&commit);
+            age.status_since = Some(day(13));
+        }
+    }
+    let timeline = crate::timeline::Timeline::fixture(&today, ages);
+    let mut model = Model::default();
+    model.add_repo(repo);
+    model.timelines.insert(root, timeline);
+    shell.model = Some(model);
+    show_chart(shell, dir, width, 800.)
+}
+
+#[test]
+fn quiet_timeline_aligns_titles_with_direct_inherited_and_no_approval() {
+    for width in [658., 1198.] {
+        let mut s = quiet_chart(width);
+        let epic = s.bounds("test-2ht title");
+        assert_eq!(epic.left(), s.bounds("test-2ht.1 title").left());
+        assert_eq!(epic.left(), s.bounds("test-7kv title").left());
+        assert_eq!(epic.left(), s.bounds("test-8kp title").left());
+        for (id, label) in [
+            ("test-7kv", "Approved"),
+            ("test-2ht.1", "Approved via test-2ht"),
+        ] {
+            let title = s.bounds(&format!("{id} title"));
+            let state = s.bounds(&format!("{id} state"));
+            let approval = s.bounds(&format!("{id} {label}"));
+            let track = s.bounds(&format!("{id} track"));
+            assert_eq!(approval.center().y, state.center().y);
+            assert!(title.bottom() <= approval.top());
+            assert!(state.right() <= approval.left() && approval.right() < track.left());
+        }
+    }
+}
+
+#[test]
+fn quiet_timeline_header_only_shows_one_line_of_legend() {
+    for width in [658., 1198.] {
+        let mut s = quiet_chart(width);
+        assert!(!s.visible("date range"));
+        assert!(!s.visible("4 open tickets"));
+        assert!(!s.visible("day 0"));
+        let header = s.bounds("Timeline legend");
+        assert_eq!(header.size.height, px(36.));
+        let mut end = header.left();
+        for label in ["Commit", "Idle", "No activity", "• Event"] {
+            let key = s.bounds(label);
+            assert_eq!(key.center().y, header.center().y);
+            assert!(key.left() >= end && key.right() <= header.right());
+            end = key.right();
+        }
+        assert!(header.bottom() <= s.bounds("test-2ht title").top());
+        hover_row(&mut s, "Timeline one commit");
+        s.wait(1000);
+        s.draw();
+        s.bounds("Tooltip ¹ One commit: idle since last note or creation");
+    }
+}
+
+#[test]
+fn quiet_timeline_paints_three_shapes_and_retains_exact_event_dates() {
+    let mut s = quiet_chart(1198.);
+    let track = s.bounds("test-2ht track");
+    let png = s.shell.update(&mut s.app, |shell, _| {
+        shell.scale = 1.;
+        shell.shot().unwrap()
+    });
+    let frame = image::load_from_memory(&png).unwrap().into_rgb8();
+    let y = u32::from(track.center().y);
+    let sample = |day: i32, dy: i32| {
+        let width = i32::try_from(u32::from(track.size.width)).unwrap();
+        let left = i32::try_from(u32::from(track.left())).unwrap();
+        let x = left + (width + 3) * (27 - 2 * day) / 28 - 1;
+        frame
+            .get_pixel(u32::try_from(x).unwrap(), y.saturating_add_signed(dy))
+            .0
+    };
+    assert_eq!(sample(9, -5), [0xb7, 0xd4, 0xff], "commit tile");
+    assert_eq!(
+        sample(9, 0),
+        [0x10, 0x10, 0x19],
+        "commit plus note has a dot"
+    );
+    assert_eq!(sample(5, -5), [0xe4, 0xb4, 0xa7], "full-height idle tile");
+    assert_eq!(sample(10, 0), [0xa0, 0xa6, 0xba], "neutral bar");
+    assert_ne!(sample(10, -5), sample(10, 0), "short neutral bar");
+    let idle = s.bounds("test-2ht day 5");
+    let tick_x = u32::from(idle.left()).saturating_add(4);
+    assert_eq!(frame.get_pixel(tick_x, y).0, [0x10, 0x10, 0x19]);
+    assert_eq!(
+        frame.get_pixel(tick_x, y.saturating_sub(5)).0,
+        [0xe4, 0xb4, 0xa7]
+    );
+    let date: jiff::civil::Date = docket_core::status::today().parse().unwrap();
+    let long = |n: i32| {
+        date.checked_sub(n.days())
+            .unwrap()
+            .strftime("%b %-d, %Y")
+            .to_string()
+    };
+    hover_row(&mut s, "test-2ht day 9");
+    s.wait(1000);
+    s.draw();
+    s.bounds(&format!("Tooltip {} · Commit · Last note", long(9)));
+
+    let mut s = quiet_chart(658.);
+    hover_row(&mut s, "test-2ht day 12");
+    s.wait(1000);
+    s.draw();
+    s.bounds(&format!(
+        "Tooltip {}–{} · No activity · Created ({}) · Status since ({})",
+        long(13),
+        long(12),
+        long(13),
+        long(13),
+    ));
+}
+
+#[test]
+fn quiet_timeline_uses_the_light_palette_at_both_widths() {
+    use docket_platform::Appearance::Light;
+    for width in [658., 1198.] {
+        let mut s = quiet_chart(width);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.scale = 1.;
+            shell.model.as_mut().unwrap().theme =
+                crate::theme::Theme::default().resolve(Some(Light)).pinned();
+        });
+        s.draw();
+        let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
+        let frame = image::load_from_memory(&png).unwrap().into_rgba8();
+        for (label, color) in [
+            ("day 9", 0x0018_3e82),
+            ("day 5", 0x0079_3d30),
+            ("day 0", 0x0079_3d30),
+        ] {
+            s.assert_frame_ink(&format!("test-2ht {label}"), &frame, color);
+        }
+        s.assert_frame_ink("test-2ht day 9", &frame, 0x00ff_ffff);
+        s.assert_frame_ink("test-2ht.1 day 12", &frame, 0x0061_6a7d);
+    }
 }
 
 fn hover_row(s: &mut Session, id: &str) {
@@ -318,14 +513,8 @@ fn measure_cards() {
         }
         assert!(title.right() < idle.left() && title.bottom() <= number.top());
         assert!(number.right() < state.left() && state.right() < track.left());
-        let mut right = s.bounds("date range").right();
-        for key in [
-            "Created",
-            "Status since",
-            "Last note",
-            "Last commit",
-            "Idle",
-        ] {
+        let mut right = row.left();
+        for key in ["Commit", "Idle", "No activity", "• Event"] {
             let b = s.bounds(key);
             assert!(
                 right < b.left() && b.right() <= row.right(),
@@ -338,8 +527,7 @@ fn measure_cards() {
 
 #[test]
 fn painted_days_match_the_facts() {
-    let mut s = chart(658., 3100., false);
-    let t = s.window_theme();
+    let mut s = chart(1198., 3100., false);
     let png = s.shell.update(&mut s.app, |shell, _| {
         shell.scale = 1.;
         shell.shot().unwrap()
@@ -350,7 +538,6 @@ fn painted_days_match_the_facts() {
         u32::from_be_bytes([0, red, green, blue])
     };
     let mut order = Vec::new();
-    let mut idle_fill = None;
     for i in (0..36).filter(|i| !matches!(i, 6 | 12 | 18)) {
         let id = key(i);
         let age = 13_i32.saturating_sub(i32::try_from(i / 3).unwrap());
@@ -363,39 +550,21 @@ fn painted_days_match_the_facts() {
         s.bounds(&format!("{id} {idle}d idle"));
         let y = u32::from(track.center().y);
         for n in 0_i32..14 {
-            let day = s.bounds(&format!("day {n}"));
+            let day = s.bounds(&format!("{id} day {n}"));
             let x = u32::from(day.center().x);
-            let fill = ink(x, y);
-            if n < idle {
-                assert_eq!(fill, *idle_fill.get_or_insert(fill));
-                assert!(![t.well, t.border, t.accent].contains(&fill));
-            } else {
-                assert_eq!(
-                    fill,
-                    if n == idle {
-                        t.accent
-                    } else if n > age {
-                        t.well
-                    } else {
-                        t.border
-                    },
-                    "{id} {n}"
-                );
-            }
+            let event = n == age
+                || i % 3 != 0 && age.saturating_sub(idle) > 2 && n == age.saturating_sub(1)
+                || i % 2 == 0 && n == idle.saturating_add(1).min(age);
+            let fill = match n.cmp(&idle) {
+                std::cmp::Ordering::Equal => 0x00b7_d4ff,
+                std::cmp::Ordering::Less => 0x00e4_b4a7,
+                std::cmp::Ordering::Greater => 0x00a0_a6ba,
+            };
+            assert_eq!(ink(x.saturating_add(6), y), fill, "fill {id} {n}");
             assert_eq!(
-                ink(u32::from(day.left()).saturating_add(1), y) == t.foreground,
-                n == age,
-                "created {id} {n}"
-            );
-            assert_eq!(
-                ink(x, y.saturating_sub(5)) == t.colors[1],
-                i % 3 != 0 && age.saturating_sub(idle) > 2 && n == age.saturating_sub(1),
-                "status {id} {n}"
-            );
-            assert_eq!(
-                ink(x, y.saturating_add(5)) == t.identity,
-                i % 2 == 0 && n == idle.saturating_add(1).min(age),
-                "note {id} {n}"
+                ink(x, y),
+                if event { 0x0010_1019 } else { fill },
+                "dot {id} {n}"
             );
         }
     }
@@ -407,14 +576,7 @@ fn painted_days_match_the_facts() {
 fn idle_cards() {
     for width in [520., 548., 658., 1198.] {
         let mut s = chart(width, 907., false);
-        s.bounds("33 open tickets");
-        for label in [
-            "Created",
-            "Status since",
-            "Last note",
-            "Last commit",
-            "Idle",
-        ] {
+        for label in ["Commit", "Idle", "No activity", "• Event"] {
             s.bounds(label);
         }
         assert!(

@@ -50,6 +50,33 @@ mod tests {
     }
 
     #[test]
+    fn partial_question_display_does_not_authorize_or_replace_a_pull_approval() {
+        let (dir, store) = fixture();
+        let url = "https://github.com/demo/alpha/pull/7";
+        let old_approval = store.approve_pull(url.into(), HEAD).unwrap();
+        let visible = store.create(draft()).unwrap();
+        let hidden = store.create(draft()).unwrap();
+        let path = dir
+            .path()
+            .join(format!(".git/docket/questions/{}.md", hidden.header.id));
+        let original = fs::read_to_string(&path).unwrap();
+        let newer = original.replacen("\"id\":", "\"future_field\": true,\n  \"id\":", 1);
+        put(&path, &newer);
+
+        let display = store.read_for_display().unwrap();
+        assert_eq!(display.questions, std::slice::from_ref(&visible));
+        assert_eq!(display.unreadable.len(), 1);
+        assert_eq!(display.unreadable[0].id, hidden.header.id);
+        assert_eq!(display.unreadable[0].ticket.as_deref(), Some("test-1"));
+        assert!(store.list().is_err());
+        assert!(store.approve_pull(url.into(), HEAD).is_err());
+        assert!(store.respond(&hidden, Action::Accept).is_err());
+        store.respond(&visible, Action::Accept).unwrap();
+        assert_eq!(store.show(&old_approval.header.id).unwrap(), old_approval);
+        assert_eq!(fs::read_to_string(path).unwrap(), newer);
+    }
+
+    #[test]
     fn pull_approval_is_published_once_and_reopening_revokes_it() {
         let (_dir, store) = fixture();
         let url = "https://github.com/demo/alpha/pull/7";

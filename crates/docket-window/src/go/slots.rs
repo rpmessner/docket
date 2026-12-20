@@ -132,7 +132,7 @@ impl Shell {
 
     pub(super) fn slot_detail(&self, repo: &Repository, ticket: &Ticket) -> Option<Detail> {
         let model = self.model.as_ref()?;
-        if model.parked.contains(&repo.root) {
+        if model.parked.contains(&repo.root) || self.unreadable_record(repo, ticket).is_some() {
             return None;
         }
         let id = &ticket.id;

@@ -1198,13 +1198,55 @@ mod tests {
         ));
         assert_eq!(stale_after.len(), 1);
         assert_eq!(stale_after[0].clearable, Some(true));
+    }
 
-        // Hand-tampered disk file containing derived fields is rejected.
-        let tampered = stored.replace('}', r#","clearable":true}"#);
+    #[test]
+    fn a_condition_hold_cannot_assert_its_own_clearability_on_disk() {
+        use docket_core::{
+            Role::Owner,
+            pickup::Recheck,
+            stalled::{Accounted, Evidence, board_account_at},
+        };
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).expect("load");
+        load().edit_go("test-1", true, Some(Owner)).expect("go");
+        let reset_at = "2026-12-18T20:00:00Z";
+        load()
+            .hold_with_recheck(
+                "test-1",
+                "Harness choice pending",
+                "condition:harness",
+                "t1",
+                Some(Recheck {
+                    command: None,
+                    reset_at: Some(reset_at.into()),
+                }),
+                &[],
+            )
+            .expect("condition hold");
+        let stored_path = root.join(".git/docket/hold/test-1");
+        let stored = fs::read_to_string(&stored_path).expect("stored");
+        let tampered = format!(
+            r#"{},"clearable":true}}"#,
+            stored.strip_suffix('}').unwrap()
+        );
         fs::File::create(&stored_path)
             .expect("tamper")
             .write_all(tampered.as_bytes())
             .expect("write");
-        assert!(Repository::load(root).is_err());
+        let repo = load();
+        assert!(repo.unreadable_hold("test-1"));
+        assert!(repo.observed_holds(&[]).is_empty());
+        let (states, stale) =
+            board_account_at(&repo, &Evidence::default(), reset_at.parse().unwrap());
+        assert!(matches!(
+            states.get("test-1"),
+            Some(Accounted::Held {
+                clearable: None,
+                ..
+            })
+        ));
+        assert!(stale.is_empty());
     }
 }

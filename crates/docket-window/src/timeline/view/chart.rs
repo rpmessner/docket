@@ -1,11 +1,16 @@
-use super::{Axis, Row, Shell, Theme, Timeline, pixels, strip};
+mod quiet;
+
+use super::{Axis, LOCAL_METADATA, Row, Shell, Theme, Timeline, pixels, strip};
 use crate::timeline::Viewport;
 use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 use jiff::{ToSpan, civil::Date};
+pub(super) use quiet::one_commit;
 use std::ops::Range;
 
-// Two 16px gutters, two 12px card insets, the number and state, and two gaps.
-const RESERVED: i32 = 2 * 16 + 2 * 12 + 152 + 72 + 2 * 12;
+// Two 16px gutters, two 12px card insets, and the gap before the track.
+const FRAME: i32 = 2 * 16 + 2 * 12 + 12;
+const REMOTE_RESERVED: i32 = FRAME + 152 + 72 + 12;
+const LOCAL_RESERVED: i32 = FRAME + LOCAL_METADATA;
 
 pub(super) struct Chart {
     axis: Axis,
@@ -115,8 +120,16 @@ fn legend(t: Theme, compact: bool) -> Div {
 }
 
 impl Chart {
-    pub(super) fn new(chart: &Timeline, width: i32, view: Viewport) -> Self {
-        let axis = chart.axis(width.saturating_sub(RESERVED).max(1), view);
+    pub(super) fn remote(chart: &Timeline, width: i32, view: Viewport) -> Self {
+        Self::with_reserved(chart, width, view, REMOTE_RESERVED)
+    }
+
+    pub(super) fn local(chart: &Timeline, width: i32, view: Viewport) -> Self {
+        Self::with_reserved(chart, width, view, LOCAL_RESERVED)
+    }
+
+    fn with_reserved(chart: &Timeline, width: i32, view: Viewport, reserved: i32) -> Self {
+        let axis = chart.axis(width.saturating_sub(reserved).max(1), view);
         // Bound the work by the pane, not the age of the oldest ticket. Each
         // bucket includes its newer endpoint; adjacent buckets share no day.
         let span = axis.days.saturating_add(1);
@@ -230,6 +243,18 @@ impl Chart {
             )
     }
 
+    fn fill(row: &Row, days: &Range<i32>) -> Fill {
+        if row.commit.is_some_and(|n| days.contains(&n)) {
+            Fill::Commit
+        } else if days.start > row.age {
+            Fill::BeforeCreation
+        } else if row.idle.is_some_and(|n| days.start < n) {
+            Fill::Idle
+        } else {
+            Fill::Neutral
+        }
+    }
+
     pub(super) fn track(&self, row: &Row, t: Theme) -> Div {
         strip()
             .map(crate::hit!(format!("{} track", row.id)))
@@ -240,15 +265,7 @@ impl Chart {
                     created: days.contains(&row.age),
                     since: row.since.is_some_and(|n| days.contains(&n)),
                     note: row.note.is_some_and(|n| days.contains(&n)),
-                    fill: if row.commit.is_some_and(|n| days.contains(&n)) {
-                        Fill::Commit
-                    } else if days.start > row.age {
-                        Fill::BeforeCreation
-                    } else if row.idle.is_some_and(|n| days.start < n) {
-                        Fill::Idle
-                    } else {
-                        Fill::Neutral
-                    },
+                    fill: Self::fill(row, days),
                 };
                 marks.tile(t).flex_1().when(marks.created, |d| {
                     d.map(crate::hit!(format!("{} created", row.id)))

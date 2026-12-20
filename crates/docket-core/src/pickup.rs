@@ -364,6 +364,8 @@ pub fn map_work(ticket: &crate::Ticket) -> bool {
         .any(|label| MAP_LABELS.contains(&label.as_str()))
 }
 
+pub const HOLD_UNREADABLE: &str = "Hold unreadable";
+
 /// Owner handoff and machine-condition holds end a claim's building fallback, not a live build.
 #[must_use]
 pub fn building(ticket: &crate::Ticket, hold: Option<&Hold>, live: bool) -> bool {

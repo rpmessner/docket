@@ -162,6 +162,8 @@ struct Row<'a> {
     id: &'a str,
     title: &'a str,
     accounted: Accounted,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unreadable_hold: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     send_back: Option<output::SendBack<'a>>,
 }
@@ -198,6 +200,15 @@ impl Report<'_> {
             }
         }
         for row in &self.tickets {
+            if row.unreadable_hold {
+                writeln!(
+                    out,
+                    "{} {} — held: {}",
+                    row.id,
+                    row.title,
+                    docket_core::pickup::HOLD_UNREADABLE
+                )?;
+            }
             if let Some(send_back) = &row.send_back {
                 send_back.human(&mut out, &format!("{}: ", row.id))?;
             }
@@ -294,6 +305,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
                 id: &ticket.id,
                 title: &ticket.title,
                 accounted,
+                unreadable_hold: repo.unreadable_hold(&id),
                 send_back: output::SendBack::for_ticket(&questions, &id),
             })
         })
@@ -397,6 +409,7 @@ mod tests {
                     id: &row.id,
                     title: &row.title,
                     accounted,
+                    unreadable_hold: repo.unreadable_hold(&id),
                     send_back: None,
                 })
             })

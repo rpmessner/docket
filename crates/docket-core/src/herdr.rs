@@ -937,6 +937,7 @@ pub enum Far<'a> {
     Act(&'a crate::remote::Request),
     Notify(&'a crate::remote::Request),
     Retire(&'a crate::remote::Key),
+    Pair(&'a [u8]),
 }
 
 /// Only these commands can cross the machine boundary.
@@ -985,6 +986,11 @@ fn far_command<T: DeserializeOwned>(
         Far::Act(request) => (&["act", "--owner"], serde_json::to_vec(request)?),
         Far::Notify(request) => (&["notify"], serde_json::to_vec(request)?),
         Far::Retire(key) => (&["retire"], serde_json::to_vec(key)?),
+        Far::Pair(bytes) => {
+            let _request: crate::pull::signed::exchange_wire::Request =
+                crate::pull::signed::exchange_wire::decode(bytes)?;
+            (&["pair"], bytes.to_vec())
+        }
     };
     run(
         command
@@ -1184,7 +1190,7 @@ exit 1"#,
     }
 
     #[test]
-    fn far_client_enumerates_only_four_verbs() {
+    fn far_client_enumerates_only_allowed_verbs() {
         use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let hc = dir.path().join("hc");
@@ -1240,6 +1246,7 @@ printf true
             Far::Act(&request),
             Far::Notify(&request),
             Far::Retire(&key),
+            Far::Pair(br#"{"v":1,"store":"s","op":"hello","body":{}}"#),
         ] {
             let verb = match op {
                 Far::Snapshot(_)
@@ -1250,6 +1257,7 @@ printf true
                 Far::Act(_) => "act --owner",
                 Far::Notify(_) => "notify",
                 Far::Retire(_) => "retire",
+                Far::Pair(_) => "pair",
             };
             let mut fake = Command::new("sh");
             fake.arg(&hc).env("VERB", verb);

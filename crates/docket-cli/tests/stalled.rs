@@ -180,6 +180,85 @@ echo '[{"number":7,"body":"Tickets: '"$body"'.","files":[],"title":"Rebuild inde
             }
         }
     }
+    #[test]
+    fn unreadable_hold_blocks_only_its_ticket_without_hiding_a_live_build() {
+        #[derive(Deserialize)]
+        struct ReadyHold {
+            id: String,
+            pickup: String,
+            #[serde(default)]
+            unreadable_hold: bool,
+        }
+        #[derive(Deserialize)]
+        struct Slots {
+            running: usize,
+            ids: Vec<String>,
+            next: Vec<String>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        crate::executable::install(
+            &root.join("hc"),
+            r#"#!/bin/sh
+case "$1" in
+ls) if [ -f live ]; then echo '{"terminals":[{"address":"t8","state":"live"}]}'; else echo '{"terminals":[]}'; fi ;;
+get) echo '{"address":"t8","state":"live","labels":{"ticket":"docket-dnc.37.3"},"status":{"state":"working"}}' ;;
+*) exit 1 ;;
+esac"#,
+            0o700,
+        );
+        let capacity =
+            || serde_json::from_str::<Slots>(&run(root, &["capacity", "--json"])).unwrap();
+        assert!(capacity().next.iter().any(|id| id == ROOT));
+        run(
+            root,
+            &[
+                "hold",
+                ROOT,
+                "--reason",
+                "Await another check",
+                "--waits-on",
+                "rescope",
+            ],
+        );
+        let path = root.join(".git/docket/hold").join(ROOT);
+        let record = fs::read_to_string(&path).unwrap();
+        let text = format!(
+            "{},\"future_field\":true}}",
+            record.strip_suffix('}').unwrap()
+        );
+        fs::File::create(&path)
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+
+        let ready: Vec<ReadyHold> =
+            serde_json::from_str(&run(root, &["ready", "--go", "--json"])).unwrap();
+        let held = ready.iter().find(|row| row.id == ROOT).unwrap();
+        assert_eq!(held.pickup, "held");
+        assert!(held.unreadable_hold);
+        let free: Vec<ReadyHold> =
+            serde_json::from_str(&run(root, &["ready", "--go", "--unclaimed", "--json"])).unwrap();
+        assert_eq!(
+            free.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            [LONE]
+        );
+        let stalled = report(root, "held");
+        let held = stalled.tickets.iter().find(|row| row.id == ROOT).unwrap();
+        assert_eq!(held.accounted.reason.as_deref(), Some("Hold unreadable"));
+        assert!(
+            run_human(root, &["stalled"])
+                .contains(&format!("{ROOT} Land integration — held: Hold unreadable"))
+        );
+        assert_eq!(capacity().next, [LONE]);
+        fs::File::create(root.join("live")).unwrap();
+        let working = capacity();
+        assert_eq!(working.running, 1);
+        assert_eq!(working.ids, [ROOT]);
+        assert_eq!(fs::read_to_string(path).unwrap(), text);
+    }
+
     fn scoped_fixture(root: &Path) {
         fixture(root);
         for (id, kind, parent) in [
