@@ -317,7 +317,30 @@ fn pairing_button_collapses_only_when_projects_overflow() {
     });
     s.draw();
     assert!(s.visible("⇆") && s.visible("+3 more need you"));
-    assert_eq!(s.bounds("Pairing").size.width, gpui::px(36.));
+    // Geist lacks ⇆, so native fallback determines its advance. The inset hit
+    // target includes the 14 px padding on each side, but not the borders.
+    let glyph_width = s
+        .app
+        .update_window(s.handle.into(), |_, window, cx| {
+            let glyph = "⇆";
+            let style = gpui::TextStyle {
+                font_family: crate::theme::font(cx).into(),
+                font_weight: gpui::FontWeight::MEDIUM,
+                ..gpui::TextStyle::default()
+            };
+            window
+                .text_system()
+                .shape_line(
+                    glyph.into(),
+                    gpui::px(12.5),
+                    &[style.to_run(glyph.len())],
+                    None,
+                )
+                .width
+                .ceil()
+        })
+        .unwrap();
+    assert_eq!(s.bounds("Pairing").size.width, glyph_width + gpui::px(28.));
 }
 
 #[test]
