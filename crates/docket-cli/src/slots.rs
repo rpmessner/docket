@@ -240,7 +240,7 @@ impl Machine {
         // A finishing ask may name a build that left only its report.
         let mut built = BTreeSet::new();
         if let Some(Action::Ask { ticket, .. }) = action
-            && reported(reader, ticket)?
+            && report_round(reader, ticket)? > 0
         {
             built.insert(ticket.to_owned());
         }
@@ -332,10 +332,10 @@ impl Machine {
     }
 }
 
-/// Whether the ticket's build folder in the main checkout holds a report.
-fn reported(reader: &Repository, ticket: &str) -> io::Result<bool> {
-    let main = Repository::main_checkout(&reader.root).map_err(io::Error::other)?;
-    docket_core::doc::has_report(&main, ticket)
+/// Latest report round in the ticket's build folder in the main checkout.
+fn report_round(repo: &Repository, ticket: &str) -> io::Result<u64> {
+    let main = Repository::main_checkout(&repo.root).map_err(io::Error::other)?;
+    docket_core::doc::latest_report_round(&main, ticket)
 }
 
 /// The reader's facts: the first project is always the reader.
@@ -436,6 +436,16 @@ fn rank(
             ticket,
         })
         .collect();
+    // Read the report baseline and its successors under the same lock as history.
+    // Unreadable reports are not evidence that a running round is done.
+    let reports = reading::report_tickets(history, action)
+        .into_iter()
+        .filter_map(|id| {
+            let (prefix, _) = id.split_once('-')?;
+            let repo = repos.iter().find(|repo| repo.prefix() == Some(prefix))?;
+            Some((id.to_owned(), report_round(repo, id).ok()?))
+        })
+        .collect();
     let seen = Seen {
         now: whole_second(Timestamp::now()),
         settings,
@@ -445,6 +455,7 @@ fn rank(
         staying: &staying,
         review: &review,
         done: &done,
+        reports: &reports,
         built: &built,
         coordinator,
     };
