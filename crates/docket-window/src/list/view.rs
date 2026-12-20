@@ -1,4 +1,4 @@
-use super::{COLUMNS, Filters, Row, Sort, State, mode};
+use super::{Filters, Row, Sort, State, mode};
 use crate::{
     Event, Shell,
     editor::Editor,
@@ -16,21 +16,13 @@ pub(crate) struct Search {
     pub(crate) focus: FocusHandle,
 }
 
-fn label(state: State) -> &'static str {
-    match state {
-        State::Blocked => "Blocked",
-        State::Ready => "Ready",
-        State::Building => "Building",
-        State::Closed => "Done",
-    }
-}
 fn row_status(
     repo: Option<&docket_core::Repository>,
     row: &Row,
     waiting: bool,
     t: Theme,
 ) -> (&'static str, u32) {
-    if waiting {
+    if row.is_epic && waiting {
         ("Waiting on you", t.needs_you)
     } else if repo
         .and_then(|r| r.get(&row.id))
@@ -38,14 +30,14 @@ fn row_status(
     {
         ("Backlog", t.muted)
     } else {
-        (label(row.state), t.color(row.state))
+        (row.state.label(), t.color(row.state))
     }
 }
 
 fn ticket_text(
     row: &Row,
     repo: Option<&docket_core::Repository>,
-    status: (&'static str, u32),
+    waiting: bool,
     approval: Option<String>,
     t: Theme,
     index: usize,
@@ -65,8 +57,12 @@ fn ticket_text(
         .filter(|_| !row.is_epic);
     let fallback = if row.is_epic { "Epic" } else { "No epic" };
     let epic = parent.map_or(fallback, |e| e.title.as_str());
-    let (status_label, color) = status;
-    let full = format!("{} · {epic}", row.id);
+    let (status_label, color) = row_status(repo, row, waiting, t);
+    let full = if waiting && !row.is_epic {
+        format!("{} · Waiting on you · {epic}", row.id)
+    } else {
+        format!("{} · {epic}", row.id)
+    };
     let id_len = row.id.len();
     let tail_len = full.len().saturating_sub(id_len);
     let runs = vec![
@@ -110,6 +106,7 @@ fn ticket_text(
                 .child(
                     t.pill(color)
                         .gap(px(4.))
+                        .map(crate::hit!(format!("List {} {status_label}", row.id)))
                         .child(mark)
                         .child(cell(1, status_label.to_owned())),
                 )
@@ -382,20 +379,27 @@ impl Shell {
         self.click(Some("List filters"));
         cx.notify();
     }
-    pub(crate) fn list_controls(t: Theme, f: &Filters, cx: &Context<Self>) -> Div {
+    pub(crate) fn list_controls(
+        t: Theme,
+        f: &Filters,
+        states: &[State],
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         use crate::kit;
         let mut controls = kit::group(t);
-        for state in COLUMNS {
+        for &state in states {
             controls = controls.child(
                 kit::status(
                     t,
-                    label(state),
+                    state.label(),
                     t.color(state),
                     f.status.contains(&state).into(),
                     state == State::Blocked,
                     state == State::Closed,
                 )
-                .map(crate::hit!(format!("List status {}", label(state))))
+                .when(compact, |button| button.px(px(5.)))
+                .map(crate::hit!(format!("List status {}", state.label())))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.change(
                         |f| {
@@ -429,8 +433,19 @@ impl Shell {
         line()
             .text_xs()
             .gap_x_4()
-            .child(line().child("Status").child(controls))
-            .child(line().child("Sort by").child(sorting))
+            .when(compact, Styled::gap_x_2)
+            .child(
+                line()
+                    .when(compact, Styled::gap_1)
+                    .child("Status")
+                    .child(controls),
+            )
+            .child(
+                line()
+                    .when(compact, Styled::gap_1)
+                    .child("Sort by")
+                    .child(sorting),
+            )
     }
     fn list_heading(t: Theme, filters: &Filters, matches: usize, cx: &Context<Self>) -> Div {
         let mut heading = line().child("List").child(
@@ -463,10 +478,10 @@ impl Shell {
             heading = heading.child(
                 t.filter("Status", true)
                     .flex()
-                    .child(format!(" · {} ×", label(*state)))
-                    .on_click(
-                        cx.listener(|s, _, _, cx| s.change(|f| f.status = COLUMNS.into(), cx)),
-                    ),
+                    .child(format!(" · {} ×", state.label()))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.change(|f| f.status = State::DISPLAY_ORDER.into(), cx);
+                    })),
             );
         }
         heading
@@ -519,7 +534,13 @@ impl Shell {
                             }),
                     ),
             )
-            .child(Self::list_controls(t, &filters, cx));
+            .child(Self::list_controls(
+                t,
+                &filters,
+                &State::DISPLAY_ORDER,
+                self.ticket_width() < 650,
+                cx,
+            ));
         if entries.is_empty() {
             return view.child(div().py_3().child(filters.empty(total)));
         }
@@ -584,7 +605,6 @@ impl Shell {
         let waiting = repo
             .and_then(|r| r.owner_hold(&id, self.live.as_ref()))
             .is_some();
-        let (status, color) = row_status(repo, r, waiting, t);
         let root = root.to_owned();
         let approval = repo
             .and_then(|repo| repo.get(&id))
@@ -612,15 +632,7 @@ impl Shell {
                 d.bg(rgb(t.surface))
             })
             .hover(|d| d.bg(rgb(t.surface)))
-            .child(ticket_text(
-                r,
-                repo,
-                (status, color),
-                approval,
-                t,
-                index,
-                cx,
-            ))
+            .child(ticket_text(r, repo, waiting, approval, t, index, cx))
             .child(
                 div()
                     .flex_none()

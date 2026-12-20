@@ -181,7 +181,7 @@ impl Panel {
 fn control(t: Theme, label: &'static str, selected: bool) -> gpui::Stateful<Div> {
     kit::control(
         t,
-        label,
+        SharedString::from(format!("needs-you-control:{label}")),
         label.into(),
         kit::Kind::Sort,
         t.accent,
@@ -412,6 +412,7 @@ impl Shell {
         for filter in Filter::ALL {
             filters = filters.child(
                 control(t, filter.label(), ledger.filter == filter)
+                    .map(crate::hit!(format!("Needs you filter {}", filter.label())))
                     .on_click(cx.listener(move |s, _, _, cx| s.ledger_filter(filter, cx))),
             );
         }
@@ -501,7 +502,8 @@ impl Shell {
             .when(!small, |d| {
                 d.line_clamp(2).text_ellipsis().line_height(px(13.))
             })
-            .child(entry.meta.clone());
+            .child(entry.meta.clone())
+            .map(crate::hit!(format!("decision metadata {}", entry.meta)));
         if small {
             stack().gap_0().min_w_0().flex_1().child(title).child(
                 row()

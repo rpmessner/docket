@@ -110,20 +110,21 @@ fn three_projects(width: f32) -> Session {
 fn ticket_filter_clicks() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 689.);
-        for label in ["Blocked only", "All work", "Show Done", "Hide Done"] {
+        for label in ["Blocked only", "Show Done"] {
+            let check = format!("{label} check");
             s.hit(label);
-            s.draw();
-            assert!(!s.visible(label));
+            assert!(s.visible(&check));
+            s.hit(label);
+            assert!(!s.visible(&check));
         }
         s.hit("Blocked only");
-        s.draw();
         s.hit("Clear filters");
-        s.draw();
         assert!(s.visible("Blocked only"));
+        assert!(!s.visible("Blocked only check"));
         let mut s = three_projects(width);
         s.hit("List");
         s.draw();
-        for label in ["Blocked", "Building"] {
+        for label in ["Blocked", "Building", "Stalled"] {
             s.hit(label);
             s.draw();
         }
@@ -858,10 +859,20 @@ fn all_projects_keeps_ticket_project_and_routes_decisions() {
     s.hit("Pull beta #7");
     s.draw();
     capture(&mut s, "beta-pull");
+    s.hit("Close");
+    s.draw();
+    let approve = s.bounds("Approve").center();
+    assert!(s.bounds("Pull beta #7").contains(&approve));
     s.hit("Approve");
     s.draw();
+    assert_eq!(s.state().decisions, "Pulls");
     let other = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
     assert_approved(&other, "https://github.com/demo/beta/pull/7", HEAD);
+    let alpha = docket_core::pull::receipt::Store::local(ALPHA_PULL, store.root(), false).unwrap();
+    assert_ne!(
+        alpha.check(HEAD),
+        docket_core::pull::receipt::Verdict::OwnerApproved
+    );
     assert_eq!(store.list().expect("alpha").len(), 1);
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
 }

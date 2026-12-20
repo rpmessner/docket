@@ -2,7 +2,7 @@
 id: docket-3gh
 title: "Window's Go ledger shows map work as Map, not 'Nothing is working on this'"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-20
+close_reason: "Merged as pull request 447."
+stage: "end"
 ---
 
 ## For you

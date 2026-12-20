@@ -17,6 +17,16 @@ use gpui::Context;
 use std::{collections::BTreeSet, time::Instant};
 pub(super) use view::epic;
 
+pub(crate) fn named_map<'a>(
+    repo: &'a Repository,
+    account: Option<&docket_core::stalled::Accounted>,
+) -> Option<&'a docket_core::Ticket> {
+    match account {
+        Some(docket_core::stalled::Accounted::Map { map: Some(id) }) => repo.get(id),
+        _ => None,
+    }
+}
+
 // Repository errors also feed the CLI and journal. Translate only for the window.
 pub(super) fn approval_error(error: &docket_core::RepositoryError) -> String {
     if let Some(problem) = error.incomplete() {

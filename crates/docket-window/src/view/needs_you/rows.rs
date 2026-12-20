@@ -185,6 +185,7 @@ fn go<'a>(shell: &'a Shell, repo: &'a docket_core::Repository, done: bool) -> Ve
                 Work::Owner(_) => "Waiting on you",
                 Work::InHand(..) => "In hand",
                 Work::Waiting(..) => "Blocked",
+                Work::Stuck(_) if crate::go::named_map(repo, accounts.get(id)).is_some() => "Map",
                 Work::Stuck(_) => "Stuck",
             };
             Some(Entry::new(

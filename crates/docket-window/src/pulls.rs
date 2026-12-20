@@ -313,9 +313,12 @@ impl Feed {
 }
 impl Shell {
     fn pull(&self, url: &str) -> Option<&Pull> {
+        self.pull_in(self.decision_root()?, url)
+    }
+    fn pull_in(&self, root: &Path, url: &str) -> Option<&Pull> {
         self.pulls
             .listings
-            .get(self.decision_root()?)?
+            .get(root)?
             .rows
             .as_ref()?
             .iter()
@@ -363,13 +366,20 @@ impl Shell {
     pub(super) fn activate_pulls(&mut self, cx: &mut Context<Self>) {
         self.fetch_pulls(Trigger::Activate, cx);
     }
+    fn combined_pull_queue(&self) -> bool {
+        self.all_projects() && self.desk.decision == crate::State::Pulls && self.decisions_visible()
+    }
+
     fn fetch_pulls(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
         let Some(model) = &self.model else { return };
+        let all = self.combined_pull_queue();
         let now = cx.background_executor().now();
         for (index, repo) in model.repos.iter().enumerate() {
             if !repo.lists_pulls()
                 || (trigger == Trigger::Switch && index != self.repo)
-                || (trigger == Trigger::Manual && self.decision_root() != Some(repo.root.as_path()))
+                || (trigger == Trigger::Manual
+                    && !all
+                    && self.decision_root() != Some(repo.root.as_path()))
             {
                 continue;
             }
@@ -714,11 +724,24 @@ impl Shell {
             && (!self.all_projects()
                 || matches!(self.combined_row(), crate::scope::Row::Pull(_, selected) if selected == url))
     }
+    fn pull_action_checkout(&self, root: &Path, url: &str) -> Option<&crate::model::Checkout> {
+        if self.combined_pull_queue() {
+            return self.model.as_ref()?.repos.iter().find(|repo| {
+                repo.root == root && repo.lists_pulls() && self.pull_in(root, url).is_some()
+            });
+        }
+        self.decision_checkout()
+            .filter(|_| self.pull_target(root, url))
+    }
+
     fn approve(&mut self, root: &Path, p: &Pull, cx: &mut Context<Self>) {
+        let Some(repo) = self.pull_action_checkout(root, &p.url) else {
+            return;
+        };
+        let watched = repo.watched();
         if !self.decisions_visible()
             || !self.desk.decision.pulls()
             || matches!(self.pulls.receipts.get(&p.url), Some(Receipt::Saving))
-            || !self.pull_target(root, &p.url)
             || !self.pulls.listings.get(root).is_some_and(|cache| {
                 cache.rows.as_ref().is_some_and(|rows| {
                     rows.iter().any(|row| {
@@ -736,9 +759,6 @@ impl Shell {
         let url = p.url.clone();
         let number = p.number;
         let head = p.head_ref_oid.clone();
-        let watched = self
-            .decision_checkout()
-            .is_some_and(crate::model::Checkout::watched);
         let pull = p.clone();
         let path = self.pulls.path.clone();
         let images = self.journal.as_ref().map(|j| j.0.join("pull-images"));

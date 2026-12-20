@@ -64,7 +64,162 @@ fn project_and_combined_order() {
             .collect::<Vec<_>>();
         seed(&mut s, project, &rows);
     }
-    order(&mut s, &expected, true);
+    order(&mut s, &[2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 5, 1], true);
+}
+
+fn combined(width: u16) -> Session {
+    combined_with(width, |_| {})
+}
+
+fn combined_with(width: u16, setup: impl FnOnce(&mut Session)) -> Session {
+    let (shell, dir) = Session::fixture_shell();
+    stub(dir.path(), "echo '[]'");
+    let mut s = Session::with_shell(shell, dir, f32::from(width), 1280.);
+    setup(&mut s);
+    s.hit("Project picker");
+    s.hit("All projects");
+    if width == 658 {
+        s.hit("Decisions");
+    }
+    s.reveal("Pull requests", "›");
+    s.hit("Pull requests");
+    s.app.run_until_parked();
+    s
+}
+
+#[test]
+fn all_projects_shows_oldest_waiting_then_sent_back_by_repo() {
+    for width in [1198, 658] {
+        let mut s = combined(width);
+        s.dispatch(gpui::PlatformInput::MouseMove(
+            gpui::MouseMoveEvent::default(),
+        ));
+        seed(&mut s, "alpha", &[(4, "ready"), (5, "sent")]);
+        seed(&mut s, "beta", &[(2, "conflict"), (1, "sent")]);
+        let rows = [
+            "Pull beta #2",
+            "Pull alpha #4",
+            "Pull alpha #5",
+            "Pull beta #1",
+        ];
+        let tops = rows.map(|label| s.bounds(label).top());
+        assert!(
+            tops.windows(2).all(|pair| pair[0] < pair[1]),
+            "queue at {width}: {tops:?}"
+        );
+        assert!(s.visible("2 waiting"));
+        assert!(s.visible("Conflicts") && s.visible("Mergeable"));
+        assert!(!s.visible("Ready"));
+        assert!(s.visible("Send back for a fix"));
+        assert!(s.visible("Approve"));
+        assert!(s.visible("sent back"));
+        assert!(s.visible("Repo chip alpha") && s.visible("Repo chip beta"));
+        assert!(s.bounds("Pull alpha #4").top() < s.bounds("Sent back in alpha").top());
+        assert!(s.bounds("Sent back in alpha").top() < s.bounds("Pull alpha #5").top());
+        assert!(s.bounds("Pull alpha #5").top() < s.bounds("Sent back in beta").top());
+        assert!(s.bounds("Sent back in beta").top() < s.bounds("Pull beta #1").top());
+    }
+}
+
+#[test]
+fn all_projects_refresh_reads_each_repo_and_shows_the_oldest_read() {
+    use std::time::Duration;
+    let mut s = combined(658);
+    let alpha = s.dir.path().join("alpha");
+    let beta = s.dir.path().join("beta");
+    s.shell.update(&mut s.app, |shell, cx| {
+        buttons::empty_read(&mut shell.pulls, &alpha, cx.background_executor().now());
+    });
+    s.app.advance_clock(Duration::from_secs(30));
+    s.shell.update(&mut s.app, |shell, cx| {
+        buttons::empty_read(&mut shell.pulls, &beta, cx.background_executor().now());
+    });
+    s.draw();
+    assert!(s.visible("read 30s ago"));
+    assert!(!s.visible("read 0s ago"));
+    assert!(s.visible("Nothing waiting") && !s.visible("0 waiting"));
+
+    let sample = crate::pulls::tests::SAMPLE;
+    let beta_sample = sample.replace("demo/alpha", "demo/beta");
+    stub(
+        s.dir.path(),
+        &format!(
+            "case \"$*\" in *--state*closed*) echo '[]';; *demo/beta*) echo '{beta_sample}';; *) echo '{sample}';; esac"
+        ),
+    );
+    s.hit("Refresh");
+    s.draw();
+    assert!(s.visible("Pull alpha #7") && s.visible("Pull beta #7"));
+    assert!(s.visible("2 waiting"));
+    assert!(!s.visible("read 30s ago"));
+}
+
+#[test]
+fn all_projects_opens_pictures_from_the_clicked_card() {
+    let mut s = combined(658);
+    let alpha_url = "https://github.com/user-attachments/assets/alpha";
+    let beta_url = "https://github.com/user-attachments/assets/beta";
+    let sample = crate::pulls::tests::SAMPLE;
+    let with_body =
+        |listing: &str, body: &str| listing.replace(r#""body":"""#, &format!(r#""body":"{body}""#));
+    let alpha = with_body(
+        sample,
+        &format!(
+            "![first]({alpha_url}) ![second](https://github.com/user-attachments/assets/second)"
+        ),
+    );
+    let beta = with_body(
+        &sample.replace("demo/alpha", "demo/beta").replace(
+            "feat/test-1.1-index",
+            &format!("feat/test-1.1-{}", "long-branch-".repeat(16)),
+        ),
+        &format!("![fixture]({beta_url})"),
+    );
+    let image = s.dir.path().join("picture.png");
+    image::RgbImage::new(32, 24).save(&image).unwrap();
+    stub(
+        s.dir.path(),
+        &format!(
+            "if [ \"$1\" = api ]; then exec /bin/cat '{}'; fi\ncase \"$*\" in *--state*closed*) echo '[]';; *demo/beta*) echo '{beta}';; *) echo '{alpha}';; esac",
+            image.display(),
+        ),
+    );
+    s.hit("Refresh");
+    s.draw();
+    let button = s.bounds("View 1 picture").center();
+    let card = s.bounds("Pull beta #7");
+    let chip = s.bounds("Repo chip beta");
+    assert!(card.contains(&button));
+    assert!(card.contains(&chip.origin) && chip.right() < card.right());
+    s.hit("View 1 picture");
+    s.draw();
+    assert_eq!(s.state().viewer.as_deref(), Some(beta_url));
+    assert_eq!(s.state().decisions, "Pulls");
+}
+
+#[test]
+fn all_projects_shows_each_cards_chat_state() {
+    let mut s = combined_with(1198, |s| {
+        s.hit("beta");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.chat_fixture("test-1.1", "reader-1198");
+        });
+        s.hit("alpha");
+    });
+    let alpha = crate::pulls::tests::SAMPLE;
+    let beta = alpha.replace("demo/alpha", "demo/beta");
+    stub(
+        s.dir.path(),
+        &format!(
+            "case \"$*\" in *--state*closed*) echo '[]';; *demo/beta*) echo '{beta}';; *) echo '{alpha}';; esac",
+        ),
+    );
+    s.hit("Refresh");
+    s.draw();
+    let open = s.bounds("Open chat").center();
+    assert!(s.bounds("Pull beta #7").contains(&open));
+    let start = s.bounds("Chat about this").center();
+    assert!(s.bounds("Pull alpha #7").contains(&start));
 }
 
 #[test]

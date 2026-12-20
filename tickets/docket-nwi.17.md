@@ -2,7 +2,7 @@
 id: docket-nwi.17
 title: "Go queue rows show slot state"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: ["docket-nwi.11","docket-nwi.12","docket-nwi.13"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-19
+close_reason: "Merged as pull request 436."
+stage: "end"
 ---
 
 ## For you

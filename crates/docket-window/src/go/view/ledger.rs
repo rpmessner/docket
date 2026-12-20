@@ -14,6 +14,13 @@ use docket_core::{
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 use std::collections::BTreeMap;
 
+fn with_header(rows: Vec<Div>, header: impl FnOnce(usize) -> Div) -> impl Iterator<Item = Div> {
+    (!rows.is_empty())
+        .then(|| header(rows.len()))
+        .into_iter()
+        .chain(rows)
+}
+
 impl Shell {
     pub(super) fn ledger(
         &self,
@@ -40,6 +47,7 @@ impl Shell {
             .is_some_and(|m| m.unreadable_questions.contains(&repo.root));
         let mut owner = Vec::new();
         let mut quiet = Vec::new();
+        let mut maps = Vec::new();
         let mut stuck = Vec::new();
         let mut waiting = BTreeMap::<_, Vec<_>>::new();
         for ticket in repo.list(None, None) {
@@ -51,8 +59,8 @@ impl Shell {
             {
                 continue;
             }
-            let base =
-                evidence.ledger_row(ticket, accounts.get(id), self.live.as_ref(), unreadable);
+            let account = accounts.get(id);
+            let base = evidence.ledger_row(ticket, account, self.live.as_ref(), unreadable);
             if !matches!(base, Row::Owner(Target::Question(_) | Target::Step(_)))
                 && let Some(slot) = self.slot_detail(repo, ticket)
             {
@@ -68,7 +76,13 @@ impl Shell {
                     quiet.push(self.quiet_row(repo, ticket, (label, why), t, cx));
                 }
                 Row::Waiting(root, why) => waiting.entry(root).or_default().push((ticket, why)),
-                Row::Stuck(why) => stuck.push(self.stuck_row(repo, ticket, why, t, cx)),
+                Row::Stuck(why) => {
+                    if let Some(map) = crate::go::named_map(repo, account) {
+                        maps.push(self.map_row(repo, ticket, &map.title, t, cx));
+                    } else {
+                        stuck.push(self.stuck_row(repo, ticket, why, t, cx));
+                    }
+                }
             }
         }
         let in_hand = waiting
@@ -77,21 +91,15 @@ impl Shell {
         let total = owner
             .len()
             .saturating_add(in_hand)
+            .saturating_add(maps.len())
             .saturating_add(stuck.len());
         if total == 0 {
             return Vec::new();
         }
         let mut out = vec![group("Approved", total, Icon::Approved, t.foreground, t)];
-        if !owner.is_empty() {
-            out.push(group(
-                "Waiting on you",
-                owner.len(),
-                Icon::Question,
-                t.needs_you,
-                t,
-            ));
-            out.extend(owner);
-        }
+        out.extend(with_header(owner, |n| {
+            group("Waiting on you", n, Icon::Question, t.needs_you, t)
+        }));
         if in_hand > 0 {
             out.push(group("In hand", in_hand, Icon::Layers, t.muted, t));
             out.extend(quiet);
@@ -111,16 +119,12 @@ impl Shell {
                 }
             }
         }
-        if !stuck.is_empty() {
-            out.push(group(
-                "Stuck · nobody on it",
-                stuck.len(),
-                Icon::Terminal,
-                t.colors[2],
-                t,
-            ));
-            out.extend(stuck);
-        }
+        out.extend(with_header(maps, |n| {
+            group("Map", n, Icon::Layers, t.muted, t)
+        }));
+        out.extend(with_header(stuck, |n| {
+            group("Stuck · nobody on it", n, Icon::Terminal, t.colors[2], t)
+        }));
         out
     }
     pub(super) fn waiting_group(
@@ -147,6 +151,36 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         self.work_summary(ticket, (state, why), t, cx, |d| {
+            d.children(self.trial_card(&ticket.id, GoText, t, cx))
+                .child(self.withdrawal_controls(repo, ticket, t, cx))
+        })
+    }
+    fn map_row(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+        map_name: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let title = div()
+            .truncate()
+            .map(crate::hit!(ticket.title.clone()))
+            .child(ticket.title.clone());
+        let attribution = div()
+            .truncate()
+            .text_size(px(12.))
+            .text_color(rgb(t.muted))
+            .map(crate::hit!(map_name.to_owned()))
+            .child(map_name.to_owned());
+        let content = line()
+            .min_w_0()
+            .flex_1()
+            .gap(px(6.))
+            .py_1()
+            .child(column().min_w_0().flex_1().child(title).child(attribution))
+            .child(number(ticket, t, cx).flex_none());
+        self.work_disclosure(ticket, content, None, t, cx, |d| {
             d.children(self.trial_card(&ticket.id, GoText, t, cx))
                 .child(self.withdrawal_controls(repo, ticket, t, cx))
         })

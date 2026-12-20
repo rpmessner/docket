@@ -16,6 +16,37 @@ pub(super) use strip::Strip;
 pub(super) const STALLED_TIP: &str = "See Decisions → Work approvals → Stuck.";
 
 #[derive(Clone, Copy)]
+pub(super) enum FooterDensity {
+    Legacy,
+    Full,
+    SearchPath,
+    ShortHerdr,
+    CheckinsIcon,
+    ShortSlots,
+    WholeWords,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FooterFit {
+    pub(super) density: FooterDensity,
+    pub(super) measuring: bool,
+}
+
+impl FooterFit {
+    pub(super) const LEGACY: Self = Self {
+        density: FooterDensity::Legacy,
+        measuring: false,
+    };
+
+    pub(super) fn checkins_icon(self) -> bool {
+        matches!(
+            self.density,
+            FooterDensity::CheckinsIcon | FooterDensity::ShortSlots | FooterDensity::WholeWords
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct WindowOps {
     pub(crate) close: fn(&mut Window),
     pub(crate) quit: fn(&gpui::App),
@@ -344,7 +375,7 @@ impl Shell {
             .on_key_down(crate::kit::tab_key)
             .map(crate::hit!("footer panel"))
     }
-    fn footer(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+    fn footer(&self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let mut footer = self.footer_panel(t);
         if !self.all_projects()
             && let Some(root) = self.checkout_root().filter(|r| self.parked(r))
@@ -370,7 +401,11 @@ impl Shell {
             footer = footer.h(px(58.));
             Some(line)
         } else {
-            self.connection_controls(self.checkout_root()?, t, cx)
+            let root = self.checkout_root()?;
+            if self.fit_offline_footer(root) {
+                return Some(self.local_footer(t, window, cx));
+            }
+            self.connection_controls(root, FooterFit::LEGACY, t, cx)
         };
         Some(self.finish_footer(
             footer.children(status),
@@ -380,22 +415,95 @@ impl Shell {
             cx,
         ))
     }
+    fn local_footer(&self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        use gpui::{AvailableSpace, size};
+        let stalled = self.repo().map_or(0, |repo| self.stalled(repo).len());
+        let build_row = |fit, cx: &Context<Self>| {
+            let status = self
+                .checkout_root()
+                .and_then(|root| self.connection_controls(root, fit, t, cx));
+            let panel =
+                self.footer_panel(t)
+                    .when(!self.compact_footer() && fit.checkins_icon(), |p| {
+                        p.gap(px(if matches!(fit.density, FooterDensity::WholeWords) {
+                            6.
+                        } else {
+                            8.
+                        }))
+                    });
+            self.footer_row(panel.children(status), false, || stalled, fit, t, cx)
+        };
+        let font = crate::theme::font(cx);
+        let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+        // Try the actual row with its controls, font, and padding before committing
+        // either status to a shorter label. The frame inset and border are not content.
+        let density = [
+            FooterDensity::Full,
+            FooterDensity::SearchPath,
+            FooterDensity::ShortHerdr,
+            FooterDensity::CheckinsIcon,
+            FooterDensity::ShortSlots,
+        ]
+        .into_iter()
+        .find(|&density| {
+            let mut probe = build_row(
+                FooterFit {
+                    density,
+                    measuring: true,
+                },
+                cx,
+            )
+            .mx(px(0.))
+            .font_family(font)
+            .into_any_element();
+            u32::from(probe.layout_as_root(space, window, cx).width.ceil()) <= self.single_width()
+        })
+        .unwrap_or(FooterDensity::WholeWords);
+        self.frame_footer(
+            build_row(
+                FooterFit {
+                    density,
+                    measuring: false,
+                },
+                cx,
+            ),
+            false,
+            t,
+            cx,
+        )
+    }
+
     pub(crate) fn finish_footer(
         &self,
-        mut footer: Div,
+        footer: Div,
         scoped: bool,
         stalled: impl FnOnce() -> usize,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        if let Some(indicator) = self.build_indicator(t, cx) {
+        let row = self.footer_row(footer, scoped, stalled, FooterFit::LEGACY, t, cx);
+        self.frame_footer(row, scoped, t, cx)
+    }
+
+    fn footer_row(
+        &self,
+        mut footer: Div,
+        scoped: bool,
+        stalled: impl FnOnce() -> usize,
+        fit: FooterFit,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        if let Some(indicator) = self.build_indicator(fit, t, cx) {
             footer = Self::stalled_chip(footer, stalled(), self.compact_footer(), t)
-                .child(div().flex_grow(1.));
-            if let Some(trigger) = self.checkins_footer_trigger(t, cx) {
-                footer = footer.child(trigger);
-            }
-            footer = footer.child(indicator.when(scoped, Styled::flex_none));
+                .child(div().flex_grow(1.))
+                .children(self.checkins_footer_trigger(fit, t, cx))
+                .child(indicator.when(scoped, Styled::flex_none));
         }
+        footer
+    }
+
+    fn frame_footer(&self, mut footer: Div, scoped: bool, t: Theme, cx: &Context<Self>) -> Div {
         if !scoped
             && self.machines.selected.is_none()
             && let Some(notice) = self.launch_notice(t, cx)
@@ -564,7 +672,7 @@ impl Render for Shell {
             .children(self.request_detail(t, cx))
             .child(notices)
             .child(body)
-            .children(self.footer(t, cx))
+            .children(self.footer(t, window, cx))
             .children(self.bottom_panels(t, cx))
             .children(self.pairing_sheet(t, cx))
             .child(monitor)

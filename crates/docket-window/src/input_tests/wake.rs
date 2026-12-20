@@ -1798,7 +1798,7 @@ fn board_map() {
         assert_eq!(s.state().epic.as_deref(), Some("test-2"));
         s.hit("Blocked only");
         assert!(s.visible("test-2.1"));
-        s.hit("All work");
+        s.hit("Blocked only");
         s.graph();
         assert_eq!(s.state().epic.as_deref(), Some("test-2"));
         s.hit("Board");
@@ -3585,7 +3585,7 @@ fn ended_turn_on_go_and_board() {
         let board = s
             .shell
             .update(&mut s.app, |shell, _| shell.dashboard(&repo));
-        let [_, ready, building, _] = &board.headers;
+        let [_, ready, building, _, _] = &board.headers;
         assert_eq!((ready.count, building.count), (0, 1));
         s.text_at("turn ended · awaiting coordinator", 0);
 
