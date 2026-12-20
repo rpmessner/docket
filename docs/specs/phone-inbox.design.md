@@ -1,6 +1,10 @@
 # Design pack: Docket phone inbox
 
-Spec: [phone-inbox.md](phone-inbox.md) · Docket source read at `793ad202` · Green/teal = proposed addition. No desktop or Herdr UI changes.
+Spec: [phone-inbox.md](phone-inbox.md) · Docket source checked through `9d4c274f` · Green/teal = proposed addition. No desktop or Herdr UI changes.
+
+- (user) Phone writes require an account and Herdr environment only the owner can use. Today's shared setup stays read-only, and the queue is shown there only if it preserves existing read access.
+- (user) Pictured design questions count as needs-you and say “Review in Docket on desktop”, with no phone pick. Other supported questions and step outcomes are actionable where writes are enabled. Pull requests still pass the window's checks.
+- The phone check gave no usable result. Foreground and background notices for a blocked terminal are unverified. The flows start with the owner opening Herdr's Inbox; none waits for a notice.
 
 ## Data
 
@@ -27,7 +31,7 @@ stateDiagram-v2
   }
 ```
 
-From the `docket_fsm::machine!` tables in `crates/docket-core/src/question.rs`, `crates/docket-core/src/repository/store/steps.rs`, and `crates/docket-window/src/pulls/decision.rs` at `793ad202`. Only the transitions the phone invokes are shown. The last group represents the local UI action gate, not the merge verdict; scope, current inputs and evidence also gate the window call. `Questions::respond` and `Steps::respond` guard against changed records. `Shell::approve` calls `Store::publish_checked`; the latter serializes receipt publication. The ordinary unmarked window path can return from its evidence check without a live PR fetch. The phone spec requires a live check in that case too, without weakening or changing the window path.
+From the `docket_fsm::machine!` tables in `crates/docket-core/src/question.rs`, `crates/docket-core/src/repository/store/steps.rs`, and `crates/docket-window/src/pulls/decision.rs` at `9d4c274f`. Only the transitions the phone invokes are shown. The last group represents the local UI action gate, not the merge verdict; scope, current inputs and evidence also gate the window call. `Questions::respond` and `Steps::respond` guard against changed records. `Shell::approve` calls `Store::publish_checked`; the latter serializes receipt publication. The ordinary unmarked window path can return from its evidence check without a live PR fetch. The phone spec requires a live check in that case too, without weakening or changing the window path.
 
 ### Proposed: inbox interaction
 
@@ -59,9 +63,9 @@ stateDiagram-v2
   class s4 teal
 ```
 
-Opening binds the displayed inputs; preparing opens Review only for a supported action and proved owner context. A refresh can invalidate Detail or Review. Confirm is the only route to Saving; there is no key or timer that submits again while Saving. Head movement, owner access loss, no-op input, and refreshes that stay in one visual state are not drawn. The flow below shows where these guards apply.
+Opening binds the displayed inputs; preparing opens Review only for a supported action and proved owner context. A refresh can invalidate Detail or Review. Confirm is the only route to Saving; there is no key or timer that submits again while Saving. The chart omits head movement before it is detected, the loss-of-access event itself, no-op input, and refreshes that stay in one visual state. The flow below shows where these guards apply.
 
-TLC explored 212 distinct states and 1,378 steps. Rules held: `OwnerOnly`, `PinnedAtValidation`, `ReviewThenWrite`, `SettleOnlyOnce`, `IncompleteIsNotIdle`, `NoDeadlock`. The model uses one selected item and two PR heads. It treats questions and steps as one ordinary action and publication as an effect after confirmation. It does not model true OS authority, the forge-to-disk race after the final read, or delivery from the phone; those need the scratch deployment and fixture tests in the spec.
+The round-two TLC rerun explored 212 distinct states and 1,378 steps. Rules held: `OwnerOnly`, `PinnedAtValidation`, `ReviewThenWrite`, `SettleOnlyOnce`, `IncompleteIsNotIdle`, `NoDeadlock`. The model uses one selected item and two PR heads. The owner flag starts as either true or false, and a pictured design row cannot enter Review. Questions and steps share one ordinary action in the model. It does not prove OS isolation, the forge-to-disk race after the final read, or phone behavior. Verify those separately as described in the spec.
 
 Scratch: `/tmp/docket-ynu-statechart.eUHHfM/`. Rerun locally with a fresh output folder:
 
@@ -86,23 +90,27 @@ sequenceDiagram
     Inbox->>Docket: Load questions, steps and pull candidates
     Docket-->>Inbox: Snapshots and health — read settles
     Inbox-->>Herdr: OSC 7501 blocked when rows need attention
-    Owner->>Herdr: Open terminal and choose a row — open
-    Herdr->>Inbox: Terminal input
-    Owner->>Inbox: Type or pick — prepare review
-    alt Owner access not proved or desktop-only item
-        Inbox-->>Owner: Explain refusal or desktop handoff, no write
-    else Owner explicitly sends
-        Owner->>Inbox: Confirm — Saving
-        Inbox->>Docket: Submit action with the shown revision or snapshot
-        alt Current and allowed
-            Docket->>Records: Question Answer or Step Complete or Decline
-            Docket-->>Inbox: Saved, with notification outcome
-        else Record changed or check refused
-            Docket-->>Inbox: Refused, nothing written
+    Owner->>Herdr: Open phone Inbox and select terminal, without waiting for a notice
+    Herdr->>Inbox: Terminal input — open row
+    alt Pictured design question
+        Inbox-->>Owner: Review in Docket on desktop — no pick
+    else Owner access not proved
+        Inbox-->>Owner: Owner access required — no editor or write
+    else Owner access proved and action supported
+        Owner->>Inbox: Prepare — Review
+        alt Owner explicitly confirms and access still holds
+            Owner->>Inbox: Confirm — Saving
+            Inbox->>Docket: Submit action with the shown revision or snapshot
+            alt Current and allowed
+                Docket->>Records: Question Answer or Step Complete or Decline
+                Docket-->>Inbox: Saved, with notice delivery result
+            else Record changed or check refused
+                Docket-->>Inbox: Refused, nothing written
+            end
+            Inbox-->>Owner: Settle, refresh list and update status
+        else Owner cancels, access is lost or refresh invalidates Review
+            Inbox-->>Owner: Leave Review without writing
         end
-        Inbox-->>Owner: Settle, refresh list and update status
-    else Owner cancels
-        Owner->>Inbox: Back — Detail or Queue, no write
     end
 ```
 
@@ -117,25 +125,29 @@ sequenceDiagram
     participant Store as Existing receipt store
     participant Guard as Existing merge guard
     Owner->>Inbox: Open PR — Detail with full head A
-    Owner->>Inbox: Prepare — Review A
-    alt Refresh detects changed or unreadable inputs before confirmation
-        Inbox-->>Owner: Return to Queue without writing
-    else Owner confirms while authorized
-        Owner->>Inbox: Approve this head — Saving
-        Inbox->>Approve: Pinned checkout, URL, A and evidence inputs
-        Approve->>Forge: Final live head and eligibility check under publication locks
-        alt Head is B or inputs fail recheck
-            Approve-->>Inbox: Refused, no receipt
-            Inbox-->>Owner: Settle and redraw, never select B for approval
-        else Head is A and all checks hold
-            Approve->>Store: Pull Approve — publish only for A
-            Approve-->>Inbox: Receipt outcome and existing notice path
-            Inbox-->>Owner: Settle and redraw
-            Guard->>Forge: Read current head at merge time
-            Guard->>Store: Use existing Docket verdict, not terminal state
+    alt Owner access not proved
+        Inbox-->>Owner: Owner access required — no Review or write
+    else Owner access proved
+        Owner->>Inbox: Prepare — Review A
+        alt Refresh detects changed or unreadable inputs before confirmation
+            Inbox-->>Owner: Return to Queue without writing
+        else Owner confirms while authorized
+            Owner->>Inbox: Approve this head — Saving
+            Inbox->>Approve: Pinned checkout, URL, A and evidence inputs
+            Approve->>Forge: Final live head and eligibility check under publication locks
+            alt Head is B or inputs fail recheck
+                Approve-->>Inbox: Refused, no receipt
+                Inbox-->>Owner: Settle and redraw, never select B for approval
+            else Head is A and all checks hold
+                Approve->>Store: Pull Approve — publish only for A
+                Approve-->>Inbox: Receipt outcome and existing notice path
+                Inbox-->>Owner: Settle and redraw
+                Guard->>Forge: Read current head at merge time
+                Guard->>Store: Use existing Docket verdict, not terminal state
+            end
+        else Owner cancels or owner access is lost
+            Inbox-->>Owner: Leave Review without writing
         end
-    else Owner cancels or owner access is lost
-        Inbox-->>Owner: No write
     end
 ```
 
@@ -165,7 +177,7 @@ PULL REQUESTS
 Up/Down Select   Enter Open   r Refresh
 ```
 
-The desktop-only row counts but offers no phone answer.
+The desktop-only row counts but offers no phone answer. The queue and needs-you status still work in a read-only session that preserves existing read access. The editors and Review screens below are available only in a verified owner-only setup.
 
 ```text
 Docket Inbox
