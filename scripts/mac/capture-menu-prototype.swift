@@ -47,11 +47,12 @@ struct CaptureMenuPrototype {
             guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else {
                 throw Refusal("Requires existing Accessibility and Screen Recording access; no settings were changed.")
             }
-            guard UserDefaults.standard.string(forKey: "AppleInterfaceStyle") != "Dark" else {
-                throw Refusal("Light-only capture: the Mac is currently in Dark appearance; no settings were changed.")
-            }
             let args = CommandLine.arguments
-            if args.count == 2, args[1] == "--preflight" { return }
+            if args.count == 2, args[1] == "--preflight" {
+                let style = UserDefaults.standard.string(forKey: "AppleInterfaceStyle")
+                print(style == "Dark" ? "dark" : "light")
+                return
+            }
             guard args.count == 4, let pid = pid_t(args[1]), pid > 1 else {
                 throw Refusal("Missing scratch PID, executable, or output directory.")
             }

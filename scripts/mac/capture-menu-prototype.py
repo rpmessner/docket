@@ -71,6 +71,13 @@ def capture(root, docket, helper):
                     app.wait()
 
 
+def appearance(helper):
+    style = subprocess.check_output([helper, '--preflight'], text=True, timeout=10).strip()
+    if style not in ('light', 'dark'):
+        raise RuntimeError('Could not determine the current macOS appearance.')
+    return style
+
+
 def interrupted(_number, _frame):
     raise KeyboardInterrupt
 
@@ -83,19 +90,22 @@ def main():
     # Unlike the window, Cargo needs the caller's toolchain and dependency cache.
     target = SOURCE / 'target/menu-bar-prototype'
     output = SOURCE / '.pi/design/docket-e8q'
-    rows = [(slug, output / slug / 'standard.png') for slug in MENUS]
-    if any(path.exists() for _, path in rows):
-        raise RuntimeError(f'Move the old captures out of {output} before rerunning.')
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='menu-') as directory:
         root = Path(directory).resolve()
         helper = root / 'capture-menu'
         subprocess.run(['/usr/bin/xcrun', 'swiftc', '-swift-version', '5', '-parse-as-library',
                         SOURCE / 'scripts/mac/capture-menu-prototype.swift', '-o', helper], check=True)
-        subprocess.run([helper, '--preflight'], check=True, timeout=10)
+        appearance(helper)
         jobs = str(max(1, (os.cpu_count() or 1) // 4))
         subprocess.run(['nice', '-n', '19', 'cargo', 'build', '--locked', '-p', 'docket-cli',
                         '--jobs', jobs, '--target-dir', target], cwd=SOURCE, check=True)
+        style = appearance(helper)
+        rows = [(slug, output / slug / f'standard-{style}.png') for slug in MENUS]
+        if any(path.exists() for _, path in rows):
+            raise RuntimeError(f'Move the old {style} captures out of {output} before rerunning.')
         capture(root, target / 'debug/docket', helper)
+        if appearance(helper) != style:
+            raise RuntimeError('macOS appearance changed during capture; no images were published.')
         for slug, path in rows:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open('xb') as image:
