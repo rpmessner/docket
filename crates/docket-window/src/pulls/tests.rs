@@ -493,6 +493,8 @@ fn rollup_and_identity() {
 
 #[test]
 fn collision_origin_does_not_change_pull_readiness() {
+    use super::decision::State;
+
     for (field, expected) in [
         ("", None),
         (r#""isCrossRepository":null,"#, None),
