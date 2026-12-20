@@ -24,11 +24,11 @@ Copy, section order, card height (243 px both sides) and actions are unchanged.
 
 Made-up data, native window in headless Sway, 1198 split and 658 single panes, dark and light.
 
-Captured: 9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc ed123a06e79b9950ccc5e1ecd1068c38f0b95037
+Captured: c22fcdb2ff331906118d90556d1d5f88254671a4 e3b7921291b073b5076b66bf2212bc2d8044baba
 
 - **Before:** `board_section_headings_share_the_outer_left_edge` measured `[31,31,31,23,31]` against `[23;5]`; `ready_pull_card_controls_share_a_sixteen_pixel_right_inset` measured `[12,20,12]` against `[16;3]`.
   **After:** both pass. The first gate caught the approval text a fraction of a pixel short at minimum width; the controls now shift without losing width.
-- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at ed123a06 on base 9d4c274f.
+- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at e3b79212 on base c22fcdb2. The one conflict (board.rs) kept the shared status labels and this change's right-only status padding; the new Finished heading in Ruled list lost its left inset to match.
 
 ## Merge Danger
 
