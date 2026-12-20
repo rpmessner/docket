@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -108,6 +109,88 @@ impl WaitLine {
 #[derive(Clone, Debug)]
 pub struct History {
     dir: PathBuf,
+}
+
+/// A window's derived read cursor for the append-only history. CLI reads and
+/// reports can still read from scratch; this is never a source of slot state.
+#[derive(Debug, Default)]
+pub struct Cursor {
+    stamp: Option<Stamp>,
+    complete_bytes: u64,
+    complete_lines: usize,
+    lines: Vec<WaitLine>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stamp {
+    file: (u64, u64),
+    changed: (i64, i64, i64, i64),
+    len: u64,
+}
+
+impl Cursor {
+    /// Return the same sequence as a fresh read, decoding only appended bytes
+    /// for a growing file. Re-read a trailing unterminated line in case a
+    /// writer was still appending it at the unlocked observation.
+    /// # Errors
+    /// Fails when the history exists but cannot be read.
+    pub fn read(&mut self, history: &History) -> io::Result<&[WaitLine]> {
+        let mut file = match fs::File::open(history.path()) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                *self = Self::default();
+                return Ok(&self.lines);
+            }
+            result => result?,
+        };
+        let meta = file.metadata()?;
+        let stamp = Stamp {
+            file: (meta.dev(), meta.ino()),
+            changed: (
+                meta.mtime(),
+                meta.mtime_nsec(),
+                meta.ctime(),
+                meta.ctime_nsec(),
+            ),
+            len: meta.len(),
+        };
+        if self.stamp == Some(stamp) {
+            return Ok(&self.lines);
+        }
+        let grew = self
+            .stamp
+            .is_some_and(|old| old.file == stamp.file && old.len < stamp.len);
+        let (offset, keep) = if grew {
+            (self.complete_bytes, self.complete_lines)
+        } else {
+            (0, 0)
+        };
+        if offset != 0 {
+            file.seek(SeekFrom::Start(offset))?;
+        }
+        let length = stamp
+            .len
+            .checked_sub(offset)
+            .ok_or_else(|| io::Error::other("invalid history length"))?;
+        let mut text = String::new();
+        if u64::try_from(file.take(length).read_to_string(&mut text)?) != Ok(length) {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "history changed during read",
+            ));
+        }
+        let end = text.rfind('\n').map_or(0, |i| i.saturating_add(1));
+        let (complete, tail) = text.split_at(end);
+        let tail_bytes = u64::try_from(tail.len()).map_err(io::Error::other)?;
+        self.lines.truncate(keep);
+        self.lines
+            .extend(complete.lines().flat_map(serde_json::from_str::<WaitLine>));
+        self.complete_lines = self.lines.len();
+        self.complete_bytes = stamp.len.saturating_sub(tail_bytes);
+        self.lines
+            .extend(tail.lines().flat_map(serde_json::from_str::<WaitLine>));
+        self.stamp = Some(stamp);
+        Ok(&self.lines)
+    }
 }
 
 /// Held while a reader reads, ranks and appends. Dropping it releases the lock.

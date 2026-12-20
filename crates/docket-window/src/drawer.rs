@@ -107,7 +107,11 @@ impl Shell {
         let Some(ticket) = self.ticket_id().and_then(|id| repo.get(id)) else {
             return;
         };
-        if let Some(watch) = self.model.as_ref().and_then(|m| m.watch.as_ref()) {
+        if let Some(watch) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.stage_feed.watch.as_ref())
+        {
             let dir = repo.root.join("builds").join(&ticket.id);
             for path in [&dir, &dir.join("evidence")] {
                 if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
