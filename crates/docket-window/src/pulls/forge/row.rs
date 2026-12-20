@@ -20,6 +20,10 @@ pub(in crate::pulls) struct Pull {
     #[serde(skip)]
     pub(in crate::pulls) sent_back: Option<Record>,
     #[serde(skip)]
+    pub(in crate::pulls) carried_from: Option<String>,
+    #[serde(skip)]
+    pub(in crate::pulls) explanation: docket_core::pull::receipt::RowExplanation,
+    #[serde(skip)]
     pub(in crate::pulls) sources: std::sync::Arc<Sources>,
     #[serde(skip)]
     pub(in crate::pulls) body: std::sync::Arc<str>,
@@ -56,6 +60,13 @@ impl Check {
     }
 }
 impl Pull {
+    pub(in crate::pulls) fn open_blockers(&self) -> &[String] {
+        match &self.explanation.open_blockers {
+            Ok(blockers) => blockers,
+            Err(_unavailable) => &[],
+        }
+    }
+
     pub(in crate::pulls) fn is_sent_back_at_head(&self) -> bool {
         self.sent_back
             .as_ref()
@@ -71,6 +82,23 @@ impl Pull {
                 .is_some_and(|name| !name.is_empty() && names.contains(name));
         }
     }
+    pub(super) fn check_rollup(&self) -> Vec<docket_core::pull::receipt::CheckRollup> {
+        self.status_check_rollup
+            .iter()
+            .flatten()
+            .map(|check| {
+                let run = &check.run;
+                docket_core::pull::receipt::CheckRollup {
+                    name: run.name.clone(),
+                    context: run.context.clone(),
+                    status: run.status.clone(),
+                    conclusion: run.conclusion.clone(),
+                    state: run.state.clone(),
+                }
+            })
+            .collect()
+    }
+
     pub(in crate::pulls) fn issues(&self) -> impl Iterator<Item = &Check> {
         self.status_check_rollup
             .iter()

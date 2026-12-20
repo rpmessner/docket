@@ -190,6 +190,79 @@ fn run(
     ))
 }
 
+pub(super) fn carried_head(
+    store: &docket_core::pull::receipt::Store<'_>,
+    pull: &Pull,
+    path: Option<&OsStr>,
+) -> Option<String> {
+    use docket_core::pull::{
+        receipt::{Allowed, BaseFreshness, CheckStatus, LiveCheck, PullHead, evaluate_checks},
+        records::FileList,
+    };
+    let read = |command| {
+        let Ok(bytes) = forge::response(checkout::run(
+            store.checkout(),
+            path,
+            Duration::from_secs(10),
+            65536,
+            command,
+        )) else {
+            return None;
+        };
+        Some(bytes)
+    };
+    let head = PullHead::new(&pull.head_ref_oid, &pull.head_ref_name, &pull.base_ref_name);
+    let checks = pull.check_rollup();
+    let verdict = store.merge_verdict(
+        head,
+        || {
+            let checks = evaluate_checks(&checks);
+            let base = if checks == CheckStatus::Passed {
+                store
+                    .target_branch()
+                    .and_then(|branch| forge::compare_command(store.slug(), branch, head.oid))
+                    .and_then(read)
+                    .and_then(|bytes| compare_freshness(&bytes))
+                    .unwrap_or(BaseFreshness::Unavailable)
+            } else {
+                BaseFreshness::Unavailable
+            };
+            LiveCheck { checks, base }
+        },
+        || {
+            let bytes = read(forge::base_ref_command(store.slug(), head.base)?)?;
+            forge::base_ref_tip(&bytes, head.base)
+        },
+        &checks,
+        // This display only consumes an owner carry, never a type or records-only allowance.
+        || FileList::Unreadable,
+    );
+    match verdict {
+        Ok(Allowed::Carried { head, .. }) => Some(head),
+        _ => None,
+    }
+}
+
+fn compare_freshness(bytes: &[u8]) -> Option<docket_core::pull::receipt::BaseFreshness> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Comparison {
+        status: String,
+        behind_by: u64,
+        base_sha: String,
+        merge_base_sha: String,
+    }
+    let Ok(compare) = serde_json::from_slice::<Comparison>(bytes) else {
+        return None;
+    };
+    Some(docket_core::pull::receipt::evaluate_base_comparison(
+        &compare.status,
+        compare.behind_by,
+        &compare.base_sha,
+        &compare.merge_base_sha,
+    ))
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub(super) enum Outcome {

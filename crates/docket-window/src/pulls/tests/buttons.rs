@@ -51,6 +51,46 @@ fn pull(state: &str, index: usize, ticket: &str) -> crate::pulls::Pull {
     p
 }
 
+pub(crate) fn carried(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
+    seed(feed, root, &["ready"], false, now);
+    let cache = feed.listings.get_mut(root).unwrap();
+    let row = cache.rows.as_mut().unwrap().first_mut().unwrap();
+    let earlier = format!("7b4c1e2{:033}", 0);
+    cache
+        .approvals
+        .insert(row.url.clone(), Saved::Receipt(earlier.clone()));
+    row.carried_from = Some(earlier);
+}
+
+pub(crate) fn blocked(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
+    seed(feed, root, &["ready"], false, now);
+    let row = feed
+        .listings
+        .get_mut(root)
+        .unwrap()
+        .rows
+        .as_mut()
+        .unwrap()
+        .first_mut()
+        .unwrap();
+    row.explanation.open_blockers = Ok(vec!["harbor-21".into()]);
+}
+
+pub(crate) fn release(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
+    seed(feed, root, &["ready"], false, now);
+    let row = feed
+        .listings
+        .get_mut(root)
+        .unwrap()
+        .rows
+        .as_mut()
+        .unwrap()
+        .first_mut()
+        .unwrap();
+    row.base_ref_name = "release".into();
+    row.explanation.release_target = true;
+}
+
 pub(crate) fn title() -> String {
     "A long pull title ".repeat(10).chars().take(160).collect()
 }

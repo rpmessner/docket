@@ -3,7 +3,7 @@ use super::Pull;
 use docket_core::pull::sent_back::{Delivery, Record};
 
 docket_fsm::machine! {
-    states { Mergeable, Pending, Draft, Failing, Conflicts, MissingEvidence, Checking, SentBack, Approved, OtherTarget, Unrecorded, Stacked }
+    states { Mergeable, Pending, Draft, Failing, Conflicts, MissingEvidence, Checking, SentBack, Approved, OtherTarget, Release, Unrecorded, Stacked }
     events { Approve, SendBack, Retry }
     effects { SaveApproval, RequestFix }
     refusals { Unavailable }
@@ -13,9 +13,9 @@ docket_fsm::machine! {
         SentBack + Retry => SentBack / [RequestFix];
     }
     refuse {
-        Failing | Conflicts | MissingEvidence | Checking | SentBack | Approved | OtherTarget | Unrecorded | Stacked + Approve => Unavailable;
-        Mergeable | Pending | Draft | Checking | SentBack | Approved | OtherTarget | Unrecorded | Stacked + SendBack => Unavailable;
-        Mergeable | Pending | Draft | Failing | Conflicts | MissingEvidence | Checking | Approved | OtherTarget | Unrecorded | Stacked + Retry => Unavailable;
+        Failing | Conflicts | MissingEvidence | Checking | SentBack | Approved | OtherTarget | Release | Unrecorded | Stacked + Approve => Unavailable;
+        Mergeable | Pending | Draft | Checking | SentBack | Approved | OtherTarget | Release | Unrecorded | Stacked + SendBack => Unavailable;
+        Mergeable | Pending | Draft | Failing | Conflicts | MissingEvidence | Checking | Approved | OtherTarget | Release | Unrecorded | Stacked + Retry => Unavailable;
     }
 }
 
@@ -26,6 +26,7 @@ pub(super) enum Scope {
     Unrecorded,
     Stacked,
     OtherTarget,
+    Release,
 }
 
 impl Pull {
@@ -34,7 +35,11 @@ impl Pull {
             Scope::Unrecorded => return State::Unrecorded,
             Scope::Stacked => return State::Stacked,
             Scope::OtherTarget => return State::OtherTarget,
+            Scope::Release => return State::Release,
             Scope::Allowed => {}
+        }
+        if self.carried_from.is_some() {
+            return State::Approved;
         }
         let mut status = self.status().0;
         if !approved && !matches!(status, State::Failing | State::Conflicts) {
