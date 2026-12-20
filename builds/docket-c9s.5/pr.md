@@ -26,7 +26,8 @@ Code moved from docket-core into docket-platform, where OS and socket handling b
 - **After, Herdr running:** `docket coordinator --json` matches the old build, and the core PID is unchanged.
 - Tests with real Unix listeners cover a stale socket, recovery on a new listener, snapshots and machine listing through the same check, and the server vanishing between two reads. `scripts/mac/check.sh` now runs that regression by default.
 - Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 5f4d6114 on base 40833877.
-- **Not verified:** a real Mac run at this head (requested from work_mac after this push). A tiny gap remains: if the server dies after the check and before `hc` connects, `hc` can start one; closing it needs an `hc` no-autostart option (owner question docket-q-4ed281138a08951a).
+- **Mac (work_mac, scratch home and runtime, made-up data, 5f4d6114):** `check.sh --full` passes the new 'Herdr reads require a listening socket' step; the other 11 failures are the known ones #474 fixes, which this branch doesn't contain. `docket coordinator --json` with no Herdr reported unreachable, and no herdr-core started. The live window, Herdr, enrollment and LaunchAgent were unchanged.
+- **Not verified:** a tiny gap remains: if the server dies after the check and before `hc` connects, `hc` can start one; closing it needs an `hc` no-autostart option (owner question docket-q-4ed281138a08951a).
 
 ## Merge Danger
 
