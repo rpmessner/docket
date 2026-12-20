@@ -73,12 +73,12 @@ mod tests {
     }
 
     #[test]
-    fn note_author_prefers_docket_actor_then_foreman_actor() {
+    fn note_author_ignores_foreman_actor() {
         let repo = Repo::new();
         let bin = env!("CARGO_BIN_EXE_docket");
         for (envs, text, author) in [
             (&[][..], "plain", "user"),
-            (&[("FOREMAN_ACTOR", "old")][..], "legacy", "old"),
+            (&[("FOREMAN_ACTOR", "old")][..], "legacy", "user"),
             (
                 &[("DOCKET_ACTOR", "new"), ("FOREMAN_ACTOR", "old")][..],
                 "both",
@@ -746,18 +746,17 @@ mod tests {
     }
 
     #[test]
-    fn live_writer_keeps_both_locks() {
+    fn live_writer_keeps_the_checkout_lock() {
         let repo = Repo::new();
         let writer = Writer::start(&repo);
-        let git = repo.0.path().join(".git");
-        let locks = [".docket-write-lock", ".foreman-write-lock"].map(|name| git.join(name));
+        let lock = repo.0.path().join(".git/.docket-write-lock");
         let output = repo.run(
             env!("CARGO_BIN_EXE_docket"),
             &["stage", "test-1", "blocked"],
         );
         assert!(!output.status.success());
         assert_eq!(repo.file("test-1"), ORIGINAL);
-        assert!(locks.iter().all(|lock| lock.is_dir()));
+        assert!(lock.is_dir());
         let error = String::from_utf8(output.stderr).expect("stderr");
         assert!(error.contains(".docket-write-lock"), "{error}");
         assert!(error.contains(&format!("PID {}", writer.0.id())), "{error}");
@@ -765,28 +764,43 @@ mod tests {
     }
 
     #[test]
+    fn write_holds_only_the_docket_lock() {
+        let repo = Repo::new();
+        let root = repo.0.path();
+        fs::File::create_new(root.join("docket.toml"))
+            .expect("config")
+            .write_all(b"prefix = 'test'\n")
+            .expect("write config");
+        let git = root.join(".git");
+        let docket_lock = git.join(".docket-write-lock");
+        let old_lock = git.join(".foreman-write-lock");
+        docket_core::Repository::write(root, |snapshot| {
+            assert!(docket_lock.is_dir());
+            assert!(!old_lock.exists(), "write took the retired lock");
+            let mut ticket = snapshot.get("test-1").expect("seed").clone();
+            ticket.stage = Some("fresh".into());
+            Ok(ticket)
+        })
+        .expect("write");
+        assert!(repo.file("test-1").contains("stage: \"fresh\""));
+        assert!(!docket_lock.exists());
+    }
+
+    #[test]
     fn busy_lock_and_invalid_options_do_not_change_files() {
         let repo = Repo::new();
         let bin = env!("CARGO_BIN_EXE_docket");
         let git = repo.0.path().join(".git");
-        // Either name alone keeps a writer out: the foreman one is all an older writer takes.
-        for (held, other) in [
-            (".foreman-write-lock", ".docket-write-lock"),
-            (".docket-write-lock", ".foreman-write-lock"),
-        ] {
-            let lock = git.join(held);
-            fs::create_dir(&lock).expect("lock");
-            let output = repo.run(bin, &["stage", "test-1", "stale"]);
-            assert!(!output.status.success(), "{held}: {output:?}");
-            assert!(
-                String::from_utf8(output.stderr)
-                    .expect("stderr")
-                    .contains(held),
-                "{held}"
-            );
-            assert!(!git.join(other).exists(), "{other} left behind");
-            fs::remove_dir(lock).expect("lock still present");
-        }
+        let lock = git.join(".docket-write-lock");
+        fs::create_dir(&lock).expect("lock");
+        let output = repo.run(bin, &["stage", "test-1", "stale"]);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8(output.stderr)
+                .expect("stderr")
+                .contains(".docket-write-lock")
+        );
+        fs::remove_dir(&lock).expect("lock still present");
         for (key, value) in [
             ("--status", "parked"),
             ("--priority", "5"),
@@ -801,9 +815,11 @@ mod tests {
             );
         }
         assert_eq!(repo.file("test-1"), ORIGINAL);
+        let old_lock = git.join(".foreman-write-lock");
+        fs::create_dir(&old_lock).expect("retired lock");
         repo.ok(&["stage", "test-1", "fresh"]);
-        assert!(!git.join(".docket-write-lock").exists());
-        assert!(!git.join(".foreman-write-lock").exists());
+        assert!(!lock.exists());
+        assert!(old_lock.is_dir());
     }
 
     #[test]
