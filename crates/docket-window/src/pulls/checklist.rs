@@ -272,7 +272,20 @@ impl Shell {
         }
     }
 
-    pub(super) fn evidence_panel(
+    pub(super) fn evidence_panel(&self, p: &Pull, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        self.render_evidence_panel(p, t, cx, false)
+    }
+
+    pub(super) fn aligned_evidence_panel(
+        &self,
+        p: &Pull,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        self.render_evidence_panel(p, t, cx, true)
+    }
+
+    fn render_evidence_panel(
         &self,
         p: &Pull,
         t: Theme,

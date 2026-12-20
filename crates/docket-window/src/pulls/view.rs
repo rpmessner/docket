@@ -383,7 +383,7 @@ impl Shell {
             ))
             .children(self.check_lines(p, t, false, cx))
             .child(div().line_clamp(2).text_ellipsis().child(p.title.clone()))
-            .children(self.evidence_panel(p, t, cx, false))
+            .children(self.evidence_panel(p, t, cx))
             .when_some(
                 match state {
                     State::OtherTarget => Some("You merge and deploy this one yourself."),
@@ -1016,6 +1016,7 @@ impl Shell {
             .gap_2()
             .min_w_0()
             .max_w(gpui::relative(0.78))
+            .mr_1()
             .my(gpui::px(-4.))
             .child(button)
             .when(failed > 0, |d| {
@@ -1171,7 +1172,7 @@ impl Shell {
             t,
             stripe,
             format!("Local · {}", crate::model::name(&repo.root)),
-            (!expanded && p.screenshots > 0).then(|| self.screenshot_button(p, t, cx).mr_1()),
+            (!expanded && p.screenshots > 0).then(|| self.screenshot_button(p, t, cx)),
         )
         .map(crate::hit!("measured pull"))
         .child(Self::pull_content(cx, pane, p, cache, t, expanded))
@@ -1188,7 +1189,7 @@ impl Shell {
                 )
                 .child(div().flex_1());
         }
-        if let Some(panel) = self.evidence_panel(p, t, cx, true) {
+        if let Some(panel) = self.aligned_evidence_panel(p, t, cx) {
             block = block.child(panel);
         }
         if !p.review.gaps.is_empty()
@@ -1212,11 +1213,18 @@ impl Shell {
             .and_then(|r| p.ticket_hint(r))
             .and_then(|id| self.local_chat(id, t, cx));
         // Chat follows the existing decision controls in keyboard order.
-        let row = row.children(chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()));
+        let row = row.children(chat.map(|button| {
+            button
+                .relative()
+                .right_1()
+                .tab_index(1)
+                .tab_stop(false)
+                .tab_group()
+        }));
         let actions = if state == State::Unrecorded && expanded {
             self.record_actions(repo, p, t, cx)
         } else {
-            self.pull_actions(repo, p, state, row.mr_1(), t, cx)
+            self.pull_actions(repo, p, state, row, t, cx)
         };
         block.child(actions)
     }
