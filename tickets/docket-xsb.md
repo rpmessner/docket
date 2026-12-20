@@ -2,7 +2,7 @@
 id: docket-xsb
 title: "Question card's 'Ask for more evidence' and 'Not now' lose their border in light"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 438."
+stage: "end"
 ---
 
 ## For you
