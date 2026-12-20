@@ -104,7 +104,7 @@ fn menu_pairs_at_both_widths() {
         if width == 658 {
             s.hit("Decisions");
         }
-        s.hit("Questions");
+        s.draw();
         let p = point(
             s.bounds("ask text").right(),
             s.bounds("evidence").center().y,
@@ -199,7 +199,7 @@ fn menu_cells_keep_the_ellipsis_before_the_shortcut() {
             if s.visible("Decisions") {
                 s.hit("Decisions");
             }
-            s.hit("Questions");
+            s.draw();
             s.right("ask text");
             let row = s.bounds(&format!("menu Open {name}"));
             let cell = s.bounds(&format!("menu label Open {name}"));
@@ -241,7 +241,7 @@ fn narrow_menu_fits_and_keyboard_inspects_without_answering() {
     fs::File::create_new(root.join(name)).expect("html");
     let (store, id) = s.ask_with_evidence(None, name);
     s.hit("Decisions");
-    s.hit("Questions");
+    s.draw();
     let mut p = s.bounds("ask text").center();
     p.x = s.bounds("ask text").right();
     s.right_at(p);
@@ -294,7 +294,8 @@ fn evidence_only_and_recheck_before_opening() {
     fs::File::create_new(root.join("index.html")).expect("html");
     let (store, id) = s.ask_with_evidence(None, "index.html");
     s.hit("Your steps");
-    s.hit("Questions");
+    s.right("Questions");
+    s.hit("menu Show Questions");
     s.right("ask text");
     assert!(s.visible("menu Open index.html"));
     assert!(!s.visible("menu Accept"));

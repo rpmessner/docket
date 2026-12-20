@@ -263,21 +263,19 @@ fn outcome_precedes_settled_ready_notice() {
 }
 
 fn queue_badges(s: &mut Session) {
-    s.hit("Needs you");
-    s.hit("All kinds");
     for name in [
-        "Your steps 6",
-        "Questions 1",
-        "Pull requests 1",
-        "Go approvals 3",
-        "Needs you badge 11",
+        "tab Your steps 6",
         "repo 0 needs you 11",
         "needs you beta",
+        "tab Questions 1",
+        "tab Pull requests 1",
     ] {
         s.bounds(name);
     }
+    s.reveal("Work approvals", "›");
+    s.bounds("tab Work approvals 3");
+    s.reveal("Questions", "‹");
     s.assert_ink("repo frame beta", |t| t.chrome);
-    s.hit("Your steps");
 }
 
 #[test]
@@ -302,9 +300,13 @@ fn clicks() {
                     .any(|line| line.starts_with("Agent's next step: Resume test-"))
             );
         });
-        let tab = s.bounds("Needs you");
-        assert!(tab.right() <= gpui::px(width));
-        assert!(!s.visible("›"));
+        let top = s.bounds("Questions").origin.y;
+        for label in ["Your steps", "Pull requests", "Work approvals", "Answered"] {
+            s.reveal(label, "›");
+            let bounds = s.bounds(label);
+            assert_eq!(bounds.origin.y, top, "{width}: {label}");
+            assert!(bounds.right() <= gpui::px(width));
+        }
         s.hit("Answered");
         assert_eq!(s.state().decisions, "Answered");
         s.reveal("Your steps", "‹");
@@ -336,7 +338,7 @@ fn clicks() {
             saved[1].reason.as_deref(),
             Some("The display is in storage.")
         );
-        s.bounds("Needs you badge 10");
+        s.bounds("tab Your steps 5");
         s.bounds("repo 0 needs you 10");
         s.hit(&format!("Done {first}"));
         s.draw();
@@ -356,7 +358,7 @@ fn clicks() {
             s.hit(&format!("Done {}", rows[i].id));
             s.draw();
         }
-        s.bounds("Needs you badge 5");
+        s.bounds("tab Your steps 0");
         s.bounds("Nothing needs you here.");
         s.reveal("Questions", "‹");
         s.hit("Questions");
@@ -454,36 +456,31 @@ fn decision_strip() {
     s.release(1580., 350.);
     assert_eq!(s.bounds("Divider").center().x, gpui::px(1580.));
     capture(&mut s, 300., "strip");
-    s.bounds("Needs you badge 11");
-    assert!(!s.visible("‹") && !s.visible("›"));
-    s.hit("Needs you");
-    let strip = s.bounds("Decision strip");
-    for label in [
-        "Open",
-        "Done",
-        "Saved",
-        "Dismissed",
-        "By age",
-        "Questions",
-        "Your steps",
-        "Go approvals",
-        "To read",
-    ] {
-        let filter = s.bounds(label);
-        assert!(
-            filter.left() >= strip.left() && filter.right() <= strip.right(),
-            "{label}"
-        );
-    }
+    s.bounds("› pending 10");
+    assert!(!s.visible("Answered"));
+    s.bounds("Inbox");
+    s.hit("›");
+    assert!(!s.visible("Inbox"));
+    s.bounds("› pending 4");
+    s.bounds("Questions");
+    s.hit("›");
+    assert_eq!(s.state().decisions, "Questions");
+    assert!(!s.visible("Questions"));
+    s.bounds("Your steps");
+    s.bounds("‹ active true");
+    s.bounds("‹ pending 1");
     capture(&mut s, 300., "strip-scrolled");
+    s.reveal("Answered", "›");
     s.hit("Answered");
     assert_eq!(s.state().decisions, "Answered");
-    s.bounds("Needs you badge 11");
+    s.bounds("‹ pending 8");
     capture(&mut s, 300., "strip-last");
     s.list_key("alt-left");
-    s.bounds("Done");
+    assert_eq!(s.state().decisions, "Questions");
+    s.bounds("Questions");
+    assert!(!s.visible("Answered"));
     s.list_key("alt-right");
-    assert_eq!(s.state().decisions, "Answered");
+    s.bounds("Answered");
 }
 #[test]
 fn offline_receipt_leaves_connection_detail_to_footer() {

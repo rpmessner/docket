@@ -224,11 +224,11 @@ fn open_from(s: &mut Session, route: &str) -> &'static str {
             "read backlog test-1.1"
         }
         "Questions" => {
-            let (_, id) = s.ask(None);
+            s.ask(None);
             s.hit("beta");
             s.hit("Project picker");
             s.hit("All projects");
-            s.hit(&format!("decision alpha {id}"));
+            s.hit("Question alpha");
             if s.visible("question ticket test-1.1") {
                 "question ticket test-1.1"
             } else {

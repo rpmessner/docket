@@ -94,8 +94,7 @@ pub(super) struct Desk {
     pub decision: navigation::State,
     pub question: Option<String>,
     pub mail: crate::view::messages::Panel,
-    pub needs_you: crate::view::needs_you::Panel,
-    /// Results is selected: a view of Questions.
+    /// Results is selected: a view of Questions, like Inbox and Answered.
     pub results: bool,
     pub answers: crate::answered::State,
     pub engaged: Option<String>,
@@ -113,7 +112,6 @@ impl Default for Desk {
             decision: navigation::State::Questions,
             question: None,
             mail: crate::view::messages::Panel::default(),
-            needs_you: crate::view::needs_you::Panel::default(),
             results: false,
             answers: crate::answered::State::Waiting,
             engaged: None,
@@ -417,7 +415,11 @@ impl Shell {
             self.viewer = None;
             self.desk.image_question = None;
         }
-        self.show_decision_state(event, next.to);
+        self.layout(Event::Decisions);
+        self.desk.step_preview.clear();
+        self.desk.mail.active = false;
+        self.desk.results = false;
+        self.desk.decision = next.to;
         if event == Nav::ShowSteps && !self.all_projects() {
             self.steps.focus(target.clone());
         } else if event == Nav::ShowQuestions {
@@ -493,20 +495,6 @@ impl Shell {
         }
         self.log_transition(from, event, hit, None);
         Ok(())
-    }
-    fn show_decision_state(&mut self, event: navigation::Event, screen: navigation::State) {
-        use navigation::Event as Nav;
-        self.layout(Event::Decisions);
-        self.desk.step_preview.clear();
-        self.desk.mail.active = false;
-        self.desk.results = false;
-        self.desk.decision = screen;
-        if matches!(
-            event,
-            Nav::ShowQuestions | Nav::ShowSteps | Nav::ShowPulls | Nav::ShowGo
-        ) {
-            self.desk.needs_you.inspect();
-        }
     }
     pub(super) fn layout(&mut self, event: Event) {
         if let Ok(next) = step(self.desk.layout, event) {

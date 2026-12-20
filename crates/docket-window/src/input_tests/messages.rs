@@ -151,18 +151,13 @@ fn message_actions() {
     shell.desk.layout = crate::desk::State::NarrowDecisions;
     let mut s = Session::with_shell(shell, dir, 658., 960.);
     let stalled = s.state().stalled_by_repo;
-    s.bounds("Needs you unread");
-    s.hit("Needs you");
-    s.click_target("To read");
-    let count_unread = |s: &Session| {
-        s.shell
-            .read_with(&s.app, |shell, _| shell.unread_messages())
-    };
-    assert_eq!(count_unread(&s), 5);
+    s.bounds("tab Inbox 5");
+    s.hit("Inbox");
+    s.bounds("tab Inbox 5");
     s.hit("mail Search now includes archived notes");
-    assert_eq!(count_unread(&s), 4);
+    s.bounds("tab Inbox 4");
     s.hit("Mark unread");
-    assert_eq!(count_unread(&s), 5);
+    s.bounds("tab Inbox 5");
     s.hit("mail Search now includes archived notes");
     s.hit("Save");
     s.hit("Undo Saved.");
@@ -189,24 +184,51 @@ fn inbox_folder_reselect() {
         let (mut shell, dir) = fixture();
         shell.desk.layout = layout;
         let mut s = Session::with_shell(shell, dir, width, 960.);
-        let tab = s.bounds("Needs you");
-        let saved = s.bounds("Saved");
-        let open = s.bounds("Open");
-        assert!(tab.bottom() <= open.top());
-        assert_eq!(open.top(), saved.top());
-        s.bounds("mail Search now includes archived notes");
+        let tab_bounds = s.bounds("Inbox");
+        s.hit("Inbox");
+        let saved_bounds = s.bounds("Saved");
+        let folder_inbox_bounds = s.bounds("Inbox");
+        assert_ne!(
+            folder_inbox_bounds.origin.y, tab_bounds.origin.y,
+            "expected Inbox folder button below tab row"
+        );
+        assert_eq!(
+            folder_inbox_bounds.origin.y, saved_bounds.origin.y,
+            "expected Inbox folder button in the same row as Saved"
+        );
+        assert!(s.visible("mail Search now includes archived notes"));
 
         s.hit("Saved");
+        assert!(
+            s.shell
+                .read_with(&s.app, |shell, _| shell.desk.mail.folder == Folder::Saved)
+        );
         assert!(!s.visible("mail Search now includes archived notes"));
-        s.bounds("mail Where the draft goes on restart");
+        assert!(s.visible("mail Where the draft goes on restart"));
 
-        s.hit("Open");
-        s.bounds("mail Search now includes archived notes");
-        assert!(!s.visible("mail Where the draft goes on restart"));
+        let p = s.bounds("Inbox").center();
+        s.click(p.x.into(), p.y.into());
+        assert!(
+            s.shell
+                .read_with(&s.app, |shell, _| shell.desk.mail.folder == Folder::Inbox),
+            "clicking Inbox folder after Saved should return to Folder::Inbox"
+        );
+        assert!(s.visible("mail Search now includes archived notes"));
+
         s.hit("Dismissed");
+        assert!(s.shell.read_with(&s.app, |shell, _| {
+            shell.desk.mail.folder == Folder::Dismissed
+        }));
         assert!(!s.visible("mail Search now includes archived notes"));
-        s.hit("Open");
-        s.bounds("mail Search now includes archived notes");
+
+        let p = s.bounds("Inbox").center();
+        s.click(p.x.into(), p.y.into());
+        assert!(
+            s.shell
+                .read_with(&s.app, |shell, _| shell.desk.mail.folder == Folder::Inbox),
+            "clicking Inbox folder after Dismissed should return to Folder::Inbox"
+        );
+        assert!(s.visible("mail Search now includes archived notes"));
     }
 }
 #[test]
@@ -214,14 +236,17 @@ fn message_keyboard_and_scroll() {
     let (mut shell, dir) = fixture();
     shell.desk.layout = crate::desk::State::NarrowDecisions;
     let mut s = Session::with_shell(shell, dir, 658., 960.);
-    s.hit("Needs you");
-    s.click_target("To read");
-    s.hit("mail Why two tabs show the same step");
-    s.hit("Back to list");
+    s.hit("Inbox");
+    for _ in 0..4 {
+        s.list_key("tab");
+    }
+    s.list_key("down");
+    s.list_key("down");
+    s.bounds("tab Inbox 5");
     s.list_key("enter");
     s.bounds("Read full message");
     s.hit("Read full message");
-    assert!(!s.visible("mail Why two tabs show the same step"));
+    let list = s.bounds("message list");
     let actions = s.bounds("message actions");
     let position = s.bounds("message reader").center();
     let code = s.bounds("code block");
@@ -231,9 +256,10 @@ fn message_keyboard_and_scroll() {
         ..Default::default()
     }));
     s.draw();
+    assert_eq!(s.bounds("message list"), list);
     assert_eq!(s.bounds("message actions"), actions);
     assert!(s.bounds("code block").origin.y < code.origin.y);
-    s.hit("Back to list");
+    s.list_key("escape");
     assert!(!s.visible("message reader"));
 }
 #[test]
@@ -259,18 +285,28 @@ fn message_measurements() {
                 .unwrap();
             let m = mail.rows.get_mut(1).unwrap();
             m.content.title = "W".repeat(length);
-            let subject = m.content.title.clone();
+            let key = m.id.clone();
+            shell.desk.mail.active = true;
+            shell.desk.mail.opened = Some(key.clone());
             let mut s = Session::with_shell(shell, dir, width, 960.);
-            s.hit("Needs you");
-            s.click_target("To read");
-            let row = s.bounds(&format!("mail {subject}"));
-            let title = s.bounds(&format!("decision title {subject}"));
-            assert!(row.contains(&title.center()) && title.size.width > px(12.));
-            s.hit(&format!("mail {subject}"));
+            let sender = s.bounds(&format!("sender {key}"));
+            let title = s.bounds(&format!("subject {key}"));
+            let time = s.bounds(&format!("time {key}"));
+            let list = s.bounds("message list");
             let actions = s.bounds("message actions");
+            let ticket = s.bounds("docket-dnc.37.17");
             let heading = s.bounds("message heading");
-            assert!(heading.origin.x >= row.origin.x && heading.right() <= row.right());
-            assert!(actions.bottom() <= px(916.) && actions.origin.y >= heading.bottom());
+            assert!(heading.origin.x >= list.origin.x && heading.right() <= list.right());
+            assert!(
+                sender.origin.x >= list.origin.x
+                    && sender.right() <= title.origin.x
+                    && title.size.width > px(12.)
+                    && title.right() <= time.origin.x
+                    && time.right() <= list.right()
+            );
+            assert!(title.origin.y >= list.origin.y && title.bottom() <= list.bottom());
+            assert!(ticket.origin.x >= list.origin.x && ticket.right() <= list.right());
+            assert!(actions.bottom() <= px(916.) && actions.origin.y >= list.bottom());
         }
     }
 }

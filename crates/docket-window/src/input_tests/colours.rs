@@ -97,19 +97,19 @@ fn decision_tabs_match_board() {
             s.app.update(|cx| cx.global::<super::Targets>().1[label])
         };
         let size = font(&mut s, "Board");
-        if !s.visible("Needs you") {
+        if !s.visible("Questions") {
             s.hit("Decisions");
         }
-        let tab = s.bounds("Needs you");
+        let tab = s.bounds("Questions");
         assert_eq!(tab.size.height, board.size.height);
-        assert_eq!(font(&mut s, "Needs you"), size);
+        assert_eq!(font(&mut s, "Questions"), size);
         assert_eq!(tab.bottom(), s.bounds("Decision strip").bottom());
-        s.assert_ink("Needs you", |t| t.background);
+        s.assert_ink("Questions", |t| t.background);
     }
 }
 
 #[test]
-fn default_split_keeps_the_ledger_tab_and_badge_whole() {
+fn default_split_keeps_whole_tabs_and_reveals_overflow() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::sized(1198., 720.);
     s.ask(None);
@@ -118,10 +118,18 @@ fn default_split_keeps_the_ledger_tab_and_badge_whole() {
     s.draw();
     s.draw();
     let strip = s.bounds("Decision strip");
-    let tab = s.bounds("Needs you");
-    assert!(tab.left() >= strip.left() && tab.right() <= strip.right());
-    assert!(tab.contains(&s.bounds("Needs you badge 3").center()));
-    assert!(!s.visible("›"));
+    s.bounds("Pull requests badge 1");
+    for name in [
+        "Questions",
+        "Your steps",
+        "Pull requests",
+        "Work approvals",
+        "Answered",
+    ] {
+        s.reveal(name, "›");
+        let tab = s.bounds(name);
+        assert!(tab.left() >= strip.left() && tab.right() <= strip.right());
+    }
 }
 
 #[test]
@@ -132,7 +140,7 @@ fn board_and_question_signals() {
     s.assert_ink("test-1.1", |t| t.colors[1]);
     s.hit("question badge");
     s.draw();
-    s.assert_ink("Needs you badge 2", |t| t.wash(t.needs_you, 15));
+    s.assert_ink("Questions badge 1", |t| t.wash(t.needs_you, 15));
     s.assert_ink("recommendation", |t| t.wash(t.accent, 15));
 }
 

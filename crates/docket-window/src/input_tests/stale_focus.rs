@@ -160,7 +160,7 @@ fn badge_click_keeps_tab_navigation_working() {
 fn stale_editor_focus_in_list_keeps_slash_search_working() {
     let mut s = Session::sized(1198., 720.);
     let (_, id) = s.ask(None);
-    s.hit("Questions");
+    s.draw();
     s.hit("List");
     s.draw();
 

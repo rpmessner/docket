@@ -249,6 +249,9 @@ fn open(s: &mut Session, narrow: bool, all: bool) {
     if narrow && s.visible("Decisions") {
         s.hit("Decisions");
     }
+    if !s.visible("Work approvals") {
+        s.hit("›");
+    }
     s.hit("Work approvals");
     let root = s.dir.path().join("docket");
     assert_eq!(s.state().go_by_repo[&root], 9);

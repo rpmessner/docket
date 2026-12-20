@@ -117,10 +117,11 @@ fn decision_strip_keeps_font_and_height_during_resize() {
     for x in [709., 710., 711., 900.] {
         s.drag_to(x);
         assert_eq!(s.divider_x(), px(x));
-        let font = s.app.update(|cx| cx.global::<Targets>().1["Needs you"]);
+        let font = s.app.update(|cx| cx.global::<Targets>().1["Questions"]);
         assert_eq!(font, px(12.5));
         let size = (
-            s.bounds("Needs you").size,
+            s.bounds("Inbox").size,
+            s.bounds("Questions").size.height,
             s.bounds("Decision strip").size.height,
         );
         assert_eq!(*baseline.get_or_insert(size), size);
@@ -129,10 +130,10 @@ fn decision_strip_keeps_font_and_height_during_resize() {
 }
 
 #[test]
-fn decision_tab_stays_visible_across_scroll_drag_and_resize() {
+fn decision_strip_scrolls_without_selecting_and_resize_reveals_selection() {
     let mut s = Session::open();
-    s.hit("Needs you");
-    let position = s.bounds("Needs you").center();
+    s.hit("Inbox");
+    let position = s.bounds("Questions").center();
     s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
         position,
         ..Default::default()
@@ -143,9 +144,11 @@ fn decision_tab_stays_visible_across_scroll_drag_and_resize() {
         ..Default::default()
     }));
     s.draw();
-    s.bounds("Needs you");
-    assert!(!s.visible("‹"));
-    assert!(!s.visible("›"));
+    assert!(!s.visible("tab Inbox 0"));
+    s.bounds("‹ active true");
+    assert!(!s.visible("‹ pending 0"));
+    s.hit("‹");
+    s.bounds("tab Inbox 0");
     s.press(position.x.into(), position.y.into());
     let mut moved = position;
     moved.x -= px(35.);
@@ -156,12 +159,12 @@ fn decision_tab_stays_visible_across_scroll_drag_and_resize() {
     }));
     s.draw();
     s.release(moved.x.into(), moved.y.into());
-    s.bounds("Needs you");
-    s.bounds("Open");
+    assert_eq!(s.state().decisions, "Inbox");
+    assert!(!s.visible("tab Inbox 0"));
     s.press(650., 350.);
     s.drag_to(700.);
     s.release(700., 350.);
-    s.bounds("Needs you");
+    s.bounds("tab Inbox 0");
     assert!(!s.visible("‹"));
 }
 

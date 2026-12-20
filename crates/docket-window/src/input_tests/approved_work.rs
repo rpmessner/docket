@@ -381,7 +381,7 @@ fn instruction_hold_shows_the_reason_without_a_step() {
     });
     s.draw();
     s.hit("Decisions");
-    assert!(!s.visible("Your steps 1"));
+    s.bounds("tab Your steps 0");
     s.hit("Work approvals");
     s.bounds("Held test-2");
     assert_eq!(
@@ -431,11 +431,8 @@ fn owner_wait_all_projects_requires_choosing_a_project_to_park() {
     s.hit("Project picker");
     s.hit("All projects");
     assert!(s.state().all_projects);
-    s.bounds("Needs you");
-    s.click_target("Questions");
-    s.bounds("Review questions");
-    s.click_target("Pull requests");
-    s.bounds("Review pull requests");
+    s.bounds("Questions");
+    s.bounds("Pull requests");
     s.hit("Work approvals");
     assert!(s.state().all_projects);
     s.hit("choose alpha");
@@ -476,11 +473,7 @@ fn approved_work() {
     for width in [658., 1198., 2398.] {
         let mut s = fixture(width);
         capture(&mut s, "approved", width);
-        let disclosure = s.bounds("expand test-6");
-        s.click(
-            (disclosure.left() + gpui::px(10.)).into(),
-            disclosure.center().y.into(),
-        );
+        s.hit("expand test-6");
         for label in [
             "Remove Go test-5",
             "Building test-6",
@@ -490,19 +483,12 @@ fn approved_work() {
             "View options test-8",
             "locked test-6",
         ] {
-            assert!(
-                s.visible(label),
-                "{width}px: {label}, disclosure {disclosure:?}, opened: {}",
-                s.visible("read go test-6")
-            );
+            assert!(s.visible(label), "{label}");
         }
         assert!(s.visible("Both actions are locked during a build."));
         assert!(!s.visible("Remove Go test-6"));
         assert!(!s.visible("Move to Backlog test-6"));
-        s.click(
-            (disclosure.left() + gpui::px(10.)).into(),
-            disclosure.center().y.into(),
-        );
+        s.hit("expand test-6");
         capture(&mut s, "queue", width);
         assert!(!s.visible("locked test-6"));
         let root = s.dir.path().join("alpha");

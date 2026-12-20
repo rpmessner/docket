@@ -3309,7 +3309,6 @@ fn parked_project_stays_quiet_with_a_live_coordinator() {
             cx,
         );
     });
-    s.hit("Questions");
     s.hit("Accept");
     s.draw();
     assert!(store.show(&id).unwrap().header.answer.is_some());

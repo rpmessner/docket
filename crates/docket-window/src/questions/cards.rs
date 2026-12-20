@@ -369,16 +369,6 @@ impl Shell {
         }
         list
     }
-    pub(crate) fn needs_you_question(&self, id: &str, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        let card = self
-            .inbox
-            .exits
-            .get(id)
-            .map(|exit| &exit.original)
-            .or_else(|| self.question(id))?;
-        Some(stack().p_3().child(self.waiting_card(card, t, cx)))
-    }
-
     fn waiting_card(&self, q: &Question, t: Theme, cx: &Context<Self>) -> gpui::AnyElement {
         let id = &q.header.id;
         let content = div().pt_3().child(self.question_card(q, t, cx));

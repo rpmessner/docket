@@ -274,37 +274,6 @@ impl Shell {
             .filter(|r| r.state == State::Open)
             .count()
     }
-    pub(crate) fn needs_you_step(
-        &self,
-        index: usize,
-        id: &str,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        let root = &self.model.as_ref()?.repos.get(index)?.root;
-        let record = self.owner_rows(index).iter().find(|step| step.id == id)?;
-        let route = self
-            .model
-            .as_ref()?
-            .routes
-            .get(root)
-            .filter(|route| route.route.address().is_none())
-            .map(|route| route.route.to_string());
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .px_4()
-                .children(self.result_list(root, route.as_deref(), t, cx))
-                .child(if record.state == State::Open {
-                    self.step_row(record, t, cx)
-                } else {
-                    history_row(record, t, cx).when_some(record.ticket.as_deref(), |row, id| {
-                        crate::number::named_line(row, &record.id, id, t)
-                    })
-                }),
-        )
-    }
     pub(super) fn step_list(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut list = div()
             .flex()
@@ -430,10 +399,8 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        let index = self.step_action_index()?;
-        let repo = self.model.as_ref()?.repos.get(index)?.readable()?;
-        let hold = repo.owner_hold(id, self.live.as_ref())?;
-        let step = self.owner_rows(index).iter().find(|s| {
+        let hold = self.repo()?.owner_hold(id, self.live.as_ref())?;
+        let step = self.owner_rows(self.repo).iter().find(|s| {
             s.ticket.as_deref() == Some(id) && s.created == hold.at && s.state == State::Open
         })?;
         let row = div()
@@ -476,12 +443,6 @@ impl Shell {
         link.on_click(cx.listener(move |s, event, _, cx| {
             if s.selection.is_click(event) {
                 if ticket {
-                    if let Some(root) = s.ledger_work_root().map(std::path::Path::to_owned)
-                        && s.all_projects()
-                        && !s.target_project(&root)
-                    {
-                        return;
-                    }
                     s.evidence.error = s.open_decision_ticket(&target).err();
                 } else {
                     s.open_step_link(&target);
@@ -562,7 +523,7 @@ impl Shell {
             .border_b_1()
             .border_color(rgb(t.border))
             .child(self.step_heading(r, text, t, cx))
-            .when_some(self.decision_root(), |d, root| {
+            .when_some(self.checkout_root(), |d, root| {
                 d.child(crate::menu::mark(
                     cx,
                     crate::menu::Subject::Step(root.to_owned(), r.id.clone()),
@@ -797,31 +758,21 @@ impl Shell {
         self.steps.editing = Some((key, kind));
         cx.notify();
     }
-    fn step_action_index(&self) -> Option<usize> {
-        if self.ledger_work_root().is_some() {
-            self.decision_index()
-        } else {
-            self.ticket_index()
-        }
-    }
     fn respond_step(
         &mut self,
         id: &str,
         response: Option<(Field, String)>,
         cx: &mut Context<Self>,
     ) {
-        let Some(index) = self.step_action_index() else {
+        let Some(root) = self.repo().map(|r| r.root.clone()) else {
             return;
         };
-        let Some(root) = self
-            .model
-            .as_ref()
-            .and_then(|model| model.repos.get(index))
-            .map(|repo| repo.root.clone())
+        let Some(seen) = self
+            .owner_rows(self.repo)
+            .iter()
+            .find(|r| r.id == id)
+            .cloned()
         else {
-            return;
-        };
-        let Some(seen) = self.owner_rows(index).iter().find(|r| r.id == id).cloned() else {
             return;
         };
         if let Some((kind, text)) = &response

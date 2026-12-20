@@ -40,9 +40,6 @@ fn order(s: &mut Session, expected: &[u64], all: bool) {
 fn project_and_combined_order() {
     let expected = [4, 6, 8, 2, 7, 9, 10, 1, 3, 5, 11, 12];
     let mut s = fixture(658, 3900.);
-    s.dispatch(gpui::PlatformInput::MouseMove(
-        gpui::MouseMoveEvent::default(),
-    ));
     seed(&mut s, "alpha", MIXED);
     order(&mut s, &expected, false);
     let (shell, dir) = Session::fixture_shell();
@@ -53,9 +50,6 @@ fn project_and_combined_order() {
     s.hit("Decisions");
     s.reveal("Pull requests", "›");
     s.hit("Pull requests");
-    s.dispatch(gpui::PlatformInput::MouseMove(
-        gpui::MouseMoveEvent::default(),
-    ));
     for (project, parity) in [("alpha", 1), ("beta", 0)] {
         let rows = MIXED
             .iter()
@@ -91,9 +85,6 @@ fn combined_with(width: u16, setup: impl FnOnce(&mut Session)) -> Session {
 fn all_projects_shows_oldest_waiting_then_sent_back_by_repo() {
     for width in [1198, 658] {
         let mut s = combined(width);
-        s.dispatch(gpui::PlatformInput::MouseMove(
-            gpui::MouseMoveEvent::default(),
-        ));
         seed(&mut s, "alpha", &[(4, "ready"), (5, "sent")]);
         seed(&mut s, "beta", &[(2, "conflict"), (1, "sent")]);
         let rows = [

@@ -33,7 +33,7 @@ fn new_backlog_decisions() {
         }
         assert!(s.visible("Needs your decision 2"));
         assert!(!s.visible("Show approved 0"));
-        assert!(s.visible("Needs you badge 2"));
+        assert!(s.visible("Work approvals"));
         assert!(s.visible("Approve all ready"));
         assert!(s.bounds("Keep in Backlog").bottom() < s.bounds("Approve all ready").top());
         assert!(s.bounds("read go test-1.1").bottom() < s.bounds("Move to Backlog").top());

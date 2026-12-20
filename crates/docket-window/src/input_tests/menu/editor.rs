@@ -53,7 +53,7 @@ fn focus_and_set(
 fn editor_menu_actions_enabled_states_and_focus_preservation() {
     let mut s = Session::sized(1198., 720.);
     let (_, id) = s.ask_with_evidence(None, "retention-policy.md");
-    s.hit("Questions");
+    s.draw();
     let editor = s
         .shell
         .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
@@ -167,7 +167,7 @@ fn editor_menu_opens_on_decision_and_backlog_editors() {
     {
         let mut s = Session::sized(1198., 720.);
         let (_, id) = s.ask(None);
-        s.hit("Questions");
+        s.draw();
         let editor = s
             .shell
             .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
@@ -299,7 +299,7 @@ fn editor_menu_click_outside_keyboard_unfocused_and_remote_machine() {
     {
         let mut s = Session::sized(1198., 720.);
         let (_, id) = s.ask(None);
-        s.hit("Questions");
+        s.draw();
         let editor = s
             .shell
             .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
@@ -391,7 +391,7 @@ fn editor_menu_click_outside_keyboard_unfocused_and_remote_machine() {
 fn editor_menu_shows_platform_modifier_hints() {
     let mut s = Session::sized(1198., 720.);
     let (_, id) = s.ask(None);
-    s.hit("Questions");
+    s.draw();
     let editor = s
         .shell
         .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
@@ -508,7 +508,7 @@ fn editor_menu_full_edit_captures() {
         if width == 658 && s.visible("Decisions") {
             s.hit("Decisions");
         }
-        s.hit("Questions");
+        s.draw();
         let editor = s
             .shell
             .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
@@ -550,7 +550,7 @@ fn editor_menu_opens_from_the_drawn_field_edges() {
     s.app
         .simulate_window_scale_factor_change(s.handle.into(), 1.);
     let (_, id) = s.ask(None);
-    s.hit("Questions");
+    s.draw();
     let editor = s
         .shell
         .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());

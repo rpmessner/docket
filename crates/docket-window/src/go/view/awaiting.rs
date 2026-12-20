@@ -267,12 +267,6 @@ impl Shell {
                 s.open_far_work(&target, cx);
                 return;
             }
-            if let Some(root) = s.ledger_work_root().map(std::path::Path::to_owned)
-                && s.all_projects()
-                && !s.target_project(&root)
-            {
-                return;
-            }
             if s.decision_transition(Event::Pick, Some(target.clone()))
                 .is_ok()
             {

@@ -399,7 +399,6 @@ impl Shell {
                     state == State::Closed,
                 )
                 .when(compact, |button| button.px(px(5.)))
-                .map(crate::hit!(format!("List status {}", state.label())))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.change(
                         |f| {

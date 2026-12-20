@@ -385,11 +385,7 @@ fn rail_measure_list() {
             "Age",
             "Last change",
         ] {
-            let b = s.bounds(if label == "Done" {
-                "List status Done"
-            } else {
-                label
-            });
+            let b = s.bounds(label);
             assert!(
                 b.left() >= px(16.) && b.right() <= end && b.size.height >= px(24.),
                 "{width} {label} {b:?}"

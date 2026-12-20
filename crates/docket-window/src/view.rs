@@ -1,5 +1,4 @@
 pub(crate) mod messages;
-pub(crate) mod needs_you;
 pub(crate) mod panes;
 mod picker;
 pub(super) use picker::{

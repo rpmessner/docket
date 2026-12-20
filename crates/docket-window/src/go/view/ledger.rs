@@ -7,7 +7,7 @@ use crate::{
 use docket_core::{
     Repository, Ticket,
     stalled::{
-        account,
+        Accounted, account,
         ledger::{Row, Target},
     },
 };
@@ -22,13 +22,7 @@ fn with_header(rows: Vec<Div>, header: impl FnOnce(usize) -> Div) -> impl Iterat
 }
 
 impl Shell {
-    pub(super) fn ledger(
-        &self,
-        repo: &Repository,
-        only: Option<&str>,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Vec<Div> {
+    pub(super) fn ledger(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Vec<Div> {
         let Some(evidence) = self.work_evidence(repo) else {
             return Vec::new();
         };
@@ -52,8 +46,7 @@ impl Shell {
         let mut waiting = BTreeMap::<_, Vec<_>>::new();
         for ticket in repo.list(None, None) {
             let id = &ticket.id;
-            if only.is_some_and(|selected| selected != id)
-                || ticket.owner_request().is_some()
+            if ticket.owner_request().is_some()
                 || repo.go_source(id).is_none()
                 || repo.finished_epic(id).is_some()
             {
@@ -77,7 +70,9 @@ impl Shell {
                 }
                 Row::Waiting(root, why) => waiting.entry(root).or_default().push((ticket, why)),
                 Row::Stuck(why) => {
-                    if let Some(map) = crate::go::named_map(repo, account) {
+                    if let Some(Accounted::Map { map: Some(id) }) = account
+                        && let Some(map) = repo.get(id)
+                    {
                         maps.push(self.map_row(repo, ticket, &map.title, t, cx));
                     } else {
                         stuck.push(self.stuck_row(repo, ticket, why, t, cx));
@@ -384,12 +379,7 @@ impl Shell {
                     {
                         return;
                     }
-                    if s.all_projects() {
-                        s.set_row(crate::scope::Row::Pull(root.clone(), url.clone()));
-                    }
-                    if s.selectable_pull(&url)
-                        && s.decision_transition(Event::Pick, Some(url)).is_ok()
-                    {
+                    if s.decision_transition(Event::Pick, Some(url)).is_ok() {
                         cx.notify();
                     }
                 }
@@ -424,9 +414,8 @@ impl Shell {
     ) -> Div {
         let trial = self.trial_card(&ticket.id, GoText, t, cx);
         let instruction = if let Target::Step(id) = &target {
-            self.decision_index()
-                .into_iter()
-                .flat_map(|index| self.owner_rows(index))
+            self.owner_rows(self.repo)
+                .iter()
                 .find(|s| s.id == *id)
                 .map(|s| s.instruction.clone())
         } else {

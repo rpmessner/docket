@@ -105,6 +105,10 @@ fn all_projects_combined_groups_unrecorded_and_stacks() {
     s.draw();
     s.hit("All projects");
     s.draw();
+    if !s.visible("Pull requests") {
+        s.hit("›");
+        s.draw();
+    }
     s.hit("Pull requests");
     s.draw();
     s.shell.update(&mut s.app, |shell, cx| {

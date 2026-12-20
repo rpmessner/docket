@@ -140,7 +140,7 @@ impl Shell {
         self.live.as_ref().map(|ids| ids.contains(id))
     }
 
-    pub(crate) fn work_evidence(
+    pub(super) fn work_evidence(
         &self,
         repo: &Repository,
     ) -> Option<docket_core::stalled::Evidence<'_>> {

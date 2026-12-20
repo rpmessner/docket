@@ -262,23 +262,15 @@ impl Shell {
         }
         out
     }
-    fn decisions(
-        &self,
-        repo: &Repository,
-        only: Option<&str>,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Vec<Div> {
+    fn decisions(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Vec<Div> {
         let mut sections = repo
             .new_tickets()
             .into_iter()
-            .filter(|ticket| only.is_none_or(|id| ticket.id == id))
             .map(|ticket| self.new_row(super::Source::Local(repo), ticket, t, cx))
             .collect::<Vec<_>>();
         sections.extend(
             repo.list(None, Some("epic"))
                 .into_iter()
-                .filter(|ticket| only.is_none_or(|id| ticket.id == id))
                 .filter_map(|ticket| {
                     let count = repo.finished_epic(&ticket.id)?;
                     let actions = self.finished_controls(repo, &ticket.id, false, t, cx)?;
@@ -291,10 +283,7 @@ impl Shell {
                     ))
                 }),
         );
-        let mut waiting = repo.waiting_go(self.live.as_ref());
-        if let Some(id) = only {
-            waiting.retain(|ticket| ticket.id == id);
-        }
+        let waiting = repo.waiting_go(self.live.as_ref());
         let count = sections.len().saturating_add(waiting.len());
         if count > 0 {
             sections.insert(
@@ -309,7 +298,7 @@ impl Shell {
             .into_iter()
             .map(|ticket| (ticket, check(ticket)))
             .collect();
-        if only.is_none() && ready > 0 {
+        if ready > 0 {
             let ids = rows
                 .iter()
                 .take(ready)
@@ -330,24 +319,6 @@ impl Shell {
         sections
     }
     pub(crate) fn go_panel(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
-        self.go_content(repo, None, t, cx)
-    }
-    pub(crate) fn needs_you_go(
-        &self,
-        repo: &Repository,
-        id: &str,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        self.go_content(repo, Some(id), t, cx)
-    }
-    fn go_content(
-        &self,
-        repo: &Repository,
-        only: Option<&str>,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
         let status = self.model.as_ref().and_then(|model| {
             if model.parked.contains(&repo.root) {
                 Some("Project parked")
@@ -361,9 +332,9 @@ impl Shell {
             .into_iter()
             .map(|message| column().p_3().map(crate::hit!(message)).child(message))
             .collect();
-        sections.extend(self.decisions(repo, only, t, cx));
-        sections.extend(self.requests(repo, only, t, cx));
-        sections.extend(self.ledger(repo, only, t, cx));
+        sections.extend(self.decisions(repo, t, cx));
+        sections.extend(self.requests(repo, t, cx));
+        sections.extend(self.ledger(repo, t, cx));
         if sections.is_empty() {
             sections.push(Self::empty_go(repo, t));
         }

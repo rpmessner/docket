@@ -149,7 +149,6 @@ fn list_id_selects_without_opening() {
 fn answered_row_drag_copies_without_opening_and_click_opens_selectable_card() {
     let mut s = Session::sized(1198., 720.);
     let (_, id) = s.ask(None);
-    s.hit("Questions");
     s.hit("Accept");
     s.reveal("Answered", "›");
     s.hit("Answered");
@@ -176,7 +175,7 @@ fn copy_question_and_pull_without_visiting() {
     let mut s = Session::open();
     s.ask(None);
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
-    s.hit("Questions");
+    s.draw();
     let before = s.shell.update(&mut s.app, |s, _| s.history.len());
     let start = s.text_at("Publish?", 0);
     let end = s.text_at("Publish?", 7);
