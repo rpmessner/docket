@@ -2,7 +2,6 @@ use super::{CHILD, LONG, Session, measure};
 use crate::{input_tests::kit, theme::Theme};
 use docket_core::question::{Action, Draft, Kind, Questions, State};
 use docket_platform::Appearance;
-use gpui::px;
 
 fn options() -> Vec<String> {
     ['A', 'B', 'C', 'D']
@@ -90,7 +89,6 @@ fn check_secondary_actions(s: &mut Session, appearance: Appearance, name: &str) 
         docket_platform::save_capture(&path, &png).unwrap();
     }
     let frame = image::load_from_memory(&png).unwrap().into_rgb8();
-    let pixel = |x, y| frame.get_pixel(u32::from(x), u32::from(y)).0;
     let ask = s.bounds("Ask for more evidence");
     let later = s.bounds("Not now");
     let light = appearance == Appearance::Light;
@@ -104,10 +102,10 @@ fn check_secondary_actions(s: &mut Session, appearance: Appearance, name: &str) 
     };
     let mut failures = Vec::new();
     for (label, bounds) in [("Ask for more evidence", ask), ("Not now", later)] {
-        let x = bounds.center().x;
-        let top = bounds.top().ceil() - if light { px(1.) } else { px(0.) };
-        let edge = pixel(x, top);
-        let fill = pixel(x, top + px(4.));
+        let x = u32::from(bounds.center().x);
+        let top = u32::from(bounds.top().ceil()).saturating_sub(u32::from(light));
+        let edge = frame.get_pixel(x, top).0;
+        let fill = frame.get_pixel(x, top.saturating_add(4)).0;
         if edge != want_edge || fill != want_fill {
             failures.push(format!(
                 "{name} {label}: edge {edge:?}, fill {fill:?}; expected {want_edge:?}, {want_fill:?}"
