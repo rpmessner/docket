@@ -4,7 +4,7 @@ title: "Merge Inbox and Work approvals into one tab"
 type: feature
 status: open
 priority: 2
-parent: null
+parent: docket-1ph
 blocked_by: []
 related: []
 supersedes: []
@@ -13,6 +13,7 @@ labels: ["design"]
 created: 2026-12-18
 closed: null
 close_reason: null
+stage: "correct"
 ---
 
 ## For you
