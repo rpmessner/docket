@@ -159,6 +159,15 @@ pub(super) fn list(
         })
 }
 
+pub(super) fn record_observed_pins(repo: &Repo, root: &Path, rows: &[Pull]) {
+    drop(docket_core::pull::observations::record(
+        root,
+        repo,
+        jiff::Timestamp::now(),
+        rows.iter().filter_map(Pull::collision_pin),
+    ));
+}
+
 fn run(
     root: &Path,
     path: Option<&OsStr>,

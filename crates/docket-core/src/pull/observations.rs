@@ -95,7 +95,7 @@ fn save(dir: &Path, path: &Path, observed: &Observation) -> io::Result<()> {
     if old
         .lines()
         .rev()
-        .find_map(|line| serde_json::from_str::<Observation>(line).ok())
+        .find_map(|line| serde_json::from_str::<Observation>(line).into_iter().next())
         .is_some_and(|last| last.at > observed.at || last.same_pin(observed))
     {
         return Ok(());

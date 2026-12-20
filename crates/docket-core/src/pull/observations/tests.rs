@@ -29,7 +29,7 @@ fn records_pin_changes_without_capacity_and_keeps_a_return_to_an_earlier_pin() {
         ("2026-12-20T03:00:00Z", different.clone()),
         ("2026-12-20T02:59:00Z", first.clone()),
         ("2026-12-20T04:00:00Z", base_move.clone()),
-        ("2026-12-20T05:00:00Z", first.clone()),
+        ("2026-12-20T05:00:00Z", first),
         (
             "2026-12-20T06:00:00Z",
             PullPin {
@@ -62,23 +62,24 @@ fn records_pin_changes_without_capacity_and_keeps_a_return_to_an_earlier_pin() {
         .unwrap();
     }
     let rows = fs::read_to_string(data.join("pull-observations/example/project/12.jsonl")).unwrap();
-    let rows: Vec<serde_json::Value> = rows
+    let rows: Vec<Observation> = rows
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(
-        rows,
-        [
-            serde_json::json!({"at": "2026-12-20T01:00:00Z", "pull": "https://github.com/example/project/pull/12",
-                          "head": "a".repeat(40), "target": "main", "base": "b".repeat(40)}),
-            serde_json::json!({"at": "2026-12-20T03:00:00Z", "pull": "https://github.com/example/project/pull/12",
-                          "head": "c".repeat(40), "target": "release", "base": "d".repeat(40)}),
-            serde_json::json!({"at": "2026-12-20T04:00:00Z", "pull": "https://github.com/example/project/pull/12",
-                          "head": "c".repeat(40), "target": "release", "base": "e".repeat(40)}),
-            serde_json::json!({"at": "2026-12-20T05:00:00Z", "pull": "https://github.com/example/project/pull/12",
-                          "head": "a".repeat(40), "target": "main", "base": "b".repeat(40)}),
-        ]
-    );
+    let expected = [
+        ("2026-12-20T01:00:00Z", "a", "main", "b"),
+        ("2026-12-20T03:00:00Z", "c", "release", "d"),
+        ("2026-12-20T04:00:00Z", "c", "release", "e"),
+        ("2026-12-20T05:00:00Z", "a", "main", "b"),
+    ];
+    assert_eq!(rows.len(), expected.len());
+    for (row, (at, head, target, base)) in rows.iter().zip(expected) {
+        assert_eq!(row.at.to_string(), at);
+        assert_eq!(row.pull, "https://github.com/example/project/pull/12");
+        assert_eq!(row.head, head.repeat(40));
+        assert_eq!(row.target, target);
+        assert_eq!(row.base, base.repeat(40));
+    }
     assert!(!data.join("wait-history.jsonl").exists());
     assert!(!data.join("pulls").exists());
 }

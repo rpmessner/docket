@@ -1277,6 +1277,13 @@ esac"#;
 }
 #[test]
 fn pull_refresh_records_pin_changes_without_reading_capacity() {
+    #[derive(serde::Deserialize)]
+    struct Pin {
+        pull: String,
+        head: String,
+        target: String,
+        base: String,
+    }
     if !isolated("pull_refresh_records_pin_changes_without_reading_capacity") {
         return;
     }
@@ -1302,19 +1309,20 @@ fn pull_refresh_records_pin_changes_without_reading_capacity() {
     let data = docket_platform::data_dir().expect("isolated data");
     let rows = fs::read_to_string(data.join("pull-observations/demo/alpha/7.jsonl"))
         .expect("observed listing pins");
-    let rows: Vec<serde_json::Value> = rows
+    let pins: Vec<Pin> = rows
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    for (row, head, target, base) in [
-        (&rows[0], super::HEAD, "main", base.as_str()),
-        (&rows[1], next_head.as_str(), "release", next_base.as_str()),
-    ] {
-        assert_eq!(row["pull"], "https://github.com/demo/alpha/pull/7");
-        assert_eq!(row["head"], head);
-        assert_eq!(row["target"], target);
-        assert_eq!(row["base"], base);
+    let expected = [
+        (super::HEAD, "main", base.as_str()),
+        (next_head.as_str(), "release", next_base.as_str()),
+    ];
+    assert_eq!(pins.len(), expected.len(), "{rows}");
+    for (pin, (head, target, base)) in pins.iter().zip(expected) {
+        assert_eq!(pin.pull, "https://github.com/demo/alpha/pull/7");
+        assert_eq!(pin.head, head);
+        assert_eq!(pin.target, target);
+        assert_eq!(pin.base, base);
     }
     assert!(!data.join("wait-history.jsonl").exists());
 }
