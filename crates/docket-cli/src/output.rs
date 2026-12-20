@@ -683,9 +683,7 @@ impl Facts {
     }
 }
 fn questions(repo: &Repository) -> io::Result<Vec<docket_core::question::Question>> {
-    docket_core::question::Questions::open(&repo.root)
-        .and_then(|q| q.list())
-        .map_err(io::Error::other)
+    docket_core::question::Questions::list_for(repo).map_err(io::Error::other)
 }
 
 fn design_waits(

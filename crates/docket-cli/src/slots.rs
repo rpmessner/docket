@@ -221,6 +221,10 @@ impl Machine {
             }
         }
         for root in roots {
+            if root == reader.root && machine.reader_root.is_none() && reader.prefix().is_some() {
+                machine.reader_root = Some(root);
+                continue;
+            }
             let Ok(repo) = Repository::load(&root) else {
                 machine.unread.push(root);
                 continue;
