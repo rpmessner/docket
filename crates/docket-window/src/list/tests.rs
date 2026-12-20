@@ -58,7 +58,7 @@ fn no_project_preset_excludes_epics_and_reaches_the_end_of_a_large_list() {
     let mut rows: Vec<_> = (0..2000)
         .map(|i| row(&format!("test-{i}"), Closed, 1, 7, 1))
         .collect();
-    rows[0].is_epic = true;
+    rows[0].progress = Some(EpicProgress::default());
     rows[1].epic = Some("test-0".into());
     let mut view = Filters::default();
     view.preset(None, Closed);
@@ -76,6 +76,6 @@ fn row(id: &str, state: State, priority: u8, age: i32, changed: i32) -> Row {
         age,
         changed,
         epic: None,
-        is_epic: false,
+        progress: None,
     }
 }

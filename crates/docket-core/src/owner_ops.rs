@@ -89,6 +89,12 @@ pub enum QuestionError {
     Save(RepositoryError),
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum QuestionRepeat {
+    Once,
+    Always,
+}
+
 #[derive(Debug)]
 pub struct QuestionResponse {
     pub question: Question,
@@ -112,11 +118,15 @@ pub fn respond_question(
     root: &Path,
     seen: &Question,
     action: Action,
+    repeat: QuestionRepeat,
     parked: bool,
 ) -> Result<QuestionResponse, QuestionError> {
     validate_question(&action)?;
     let change = Questions::open(root)
-        .and_then(|store| store.respond(seen, action))
+        .and_then(|store| match repeat {
+            QuestionRepeat::Once => store.respond(seen, action),
+            QuestionRepeat::Always => store.respond_always(seen, action),
+        })
         .map_err(QuestionError::Save)?;
     let notice = change
         .notification

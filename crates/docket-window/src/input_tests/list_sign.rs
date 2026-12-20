@@ -117,6 +117,7 @@ fn list_sign_geometry() {
             assert!(state.bounds().right() < meta.bounds().left());
             assert!((state.bounds().center().y - meta.bounds().center().y).abs() <= px(2.));
             let sign_name = format!("List sign {id}");
+            let epic_row = matches!(id, PARENT | "test-1");
             if matches!(id, CHILD | PARENT) {
                 let sign = s.bounds(&sign_name);
                 assert_eq!(sign.size.width, px(14.));
@@ -125,12 +126,17 @@ fn list_sign_geometry() {
                 assert!((sign.center().y - state.bounds().center().y).abs() <= px(2.));
             } else {
                 assert!(!s.visible(&sign_name));
-                assert!(
-                    meta.bounds().left() - state.bounds().right() <= px(16.),
-                    "{id}: unexpected gap between pill and id ({:?} vs {:?})",
-                    state.bounds(),
-                    meta.bounds()
-                );
+                if !epic_row {
+                    assert!(
+                        meta.bounds().left() - state.bounds().right() <= px(16.),
+                        "{id}: unexpected gap between pill and id ({:?} vs {:?})",
+                        state.bounds(),
+                        meta.bounds()
+                    );
+                }
+            }
+            if epic_row {
+                check_epic_meter(&mut s, id, state.bounds().right(), meta.bounds().left());
             }
             assert!(age.bounds().bottom() <= changed.bounds().top());
             assert!((age.bounds().right() - changed.bounds().right()).abs() <= px(2.));
@@ -144,6 +150,20 @@ fn list_sign_geometry() {
         }
         s.copy_number(PARENT);
     }
+}
+
+fn check_epic_meter(s: &mut Session, id: &str, id_right: gpui::Pixels, count_left: gpui::Pixels) {
+    let meter = s.bounds(&format!("{id} progress meter"));
+    let left = if id == PARENT {
+        s.bounds(&format!("List sign {id}")).right()
+    } else {
+        id_right
+    };
+    assert!(meter.left() > left && u32::from(meter.left()).saturating_sub(u32::from(left)) <= 16);
+    assert!(
+        count_left > meter.right()
+            && u32::from(count_left).saturating_sub(u32::from(meter.right())) <= 16
+    );
 }
 
 fn check_reveal(

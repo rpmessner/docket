@@ -50,14 +50,30 @@ fn a_stale_question_response_does_not_replace_the_saved_answer() {
             evidence: vec![],
         })
         .unwrap();
-    let saved = respond_question(dir.path(), &seen, Action::Write("Orchid".into()), false).unwrap();
+    let saved = respond_question(
+        dir.path(),
+        &seen,
+        Action::Write("Orchid".into()),
+        QuestionRepeat::Once,
+        false,
+    )
+    .unwrap();
     let on_disk = store.show(&seen.header.id).unwrap();
     assert_eq!(on_disk.header.status, State::Answered);
     assert_eq!(saved.question, on_disk);
     let (_, delivered) = saved.notice.unwrap().deliver(None);
     assert!(delivered.is_err());
     assert_eq!(store.show(&seen.header.id).unwrap(), on_disk);
-    assert!(respond_question(dir.path(), &seen, Action::Write("Iris".into()), false).is_err());
+    assert!(
+        respond_question(
+            dir.path(),
+            &seen,
+            Action::Write("Iris".into()),
+            QuestionRepeat::Once,
+            false
+        )
+        .is_err()
+    );
     assert_eq!(store.show(&seen.header.id).unwrap(), on_disk);
 }
 

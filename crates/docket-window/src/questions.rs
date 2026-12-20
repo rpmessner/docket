@@ -1,6 +1,6 @@
 use crate::{Effect, Event, Shell, State, answered, editor::Editor, navigation, theme::Theme};
 use docket_core::{
-    owner_ops::{self, QuestionError, QuestionNotice},
+    owner_ops::{self, QuestionError, QuestionNotice, QuestionRepeat},
     question::{Action, Asker, Kind, Question, Questions, State as Status, delivery},
 };
 use docket_wire::Response;
@@ -35,6 +35,7 @@ pub(super) struct Inbox {
     pub(super) editors: BTreeMap<String, Entity<Editor>>,
     editor_snapshots: BTreeMap<String, crate::editor::EditorSnapshot>,
     marked: BTreeMap<String, BTreeSet<usize>>,
+    always: BTreeMap<String, usize>,
     notices: BTreeMap<String, Notice>,
     pending: Option<String>,
     pub(super) error: Option<(String, String)>,
@@ -75,6 +76,7 @@ impl Inbox {
             design: self.design.clone(),
             answers: answered::Panel::restore(&self.answers.position()),
             marked: self.marked.clone(),
+            always: self.always.clone(),
             notices: self.notices.clone(),
             error: self.error.clone(),
             ..Self::default()
@@ -233,6 +235,7 @@ impl Shell {
             .map(|q| q.header.id.clone())
             .collect();
         self.inbox.editors.retain(|id, _| ids.contains(id));
+        self.inbox.always.retain(|id, _| ids.contains(id));
         self.inbox.heights.retain(|id, _| ids.contains(id));
         for id in ids {
             self.inbox.heights.entry(id.clone()).or_default();
@@ -408,7 +411,14 @@ impl Shell {
             return Err("Response already recorded. Wait for the card to move.".into());
         }
         let receipt = cards::receipt(&action);
-        let change = owner_ops::respond_question(&root, q, action, self.parked(&root))
+        let repeat = if matches!(action, Action::Write(_) | Action::Pick(_))
+            && self.inbox.always.get(id) == Some(&revision)
+        {
+            QuestionRepeat::Always
+        } else {
+            QuestionRepeat::Once
+        };
+        let change = owner_ops::respond_question(&root, q, action, repeat, self.parked(&root))
             .map_err(|e| response_error(&e))?;
         self.last_write = Some(Instant::now());
         self.inbox.notices.remove(id);
@@ -432,6 +442,7 @@ impl Shell {
         }
         self.inbox.editors.remove(id);
         self.inbox.marked.remove(id);
+        self.inbox.always.remove(id);
         Ok(())
     }
     pub(super) fn deliver(&mut self, cx: &mut Context<Self>) {
