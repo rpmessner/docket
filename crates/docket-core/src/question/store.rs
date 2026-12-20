@@ -30,39 +30,39 @@ pub(super) fn valid_question_id(id: &str) -> bool {
     })
 }
 
+fn newest_answer<'a>(questions: impl Iterator<Item = &'a Question>) -> Option<&'a Question> {
+    questions.max_by_key(|&q| {
+        (
+            q.header.answered.as_deref().map(|at| {
+                at.parse::<jiff::Timestamp>()
+                    .unwrap_or(jiff::Timestamp::MIN)
+            }),
+            &q.header.id,
+        )
+    })
+}
+
 fn repeat_answer(draft: &Draft, rows: &[Question]) -> Option<String> {
     use super::Kind;
     let checked = |kind: Kind| kind.allows_standing_answer() || kind == Kind::Confirm;
     if !checked(draft.kind) {
         return None;
     }
-    let (question, answer) = rows
-        .iter()
-        .filter(|q| {
-            checked(q.header.kind)
-                && q.header.status == State::Answered
-                && q.header.title.trim() == draft.title.trim()
-                && q.ask.trim() == draft.ask.trim()
-        })
-        .filter(|q| {
-            if q.has_standing_answer() {
-                draft.kind.allows_standing_answer()
-            } else {
-                q.header.ticket == draft.ticket
-            }
-        })
-        .filter_map(|q| Some((q, q.header.answer.as_ref()?)))
-        .max_by_key(|(q, _)| {
-            (
-                q.header.ticket == draft.ticket,
-                q.header.answered.as_deref().map(|at| {
-                    at.parse::<jiff::Timestamp>()
-                        .unwrap_or(jiff::Timestamp::MIN)
-                }),
-                &q.header.id,
-            )
-        })?;
-    let text = match answer {
+    let candidates = rows.iter().filter(|q| {
+        checked(q.header.kind)
+            && q.header.status == State::Answered
+            && q.header.title.trim() == draft.title.trim()
+            && q.ask.trim() == draft.ask.trim()
+            && (!q.has_standing_answer() || draft.kind.allows_standing_answer())
+    });
+    let earlier = newest_answer(
+        candidates
+            .clone()
+            .filter(|q| q.header.ticket == draft.ticket),
+    );
+    let standing = newest_answer(candidates.filter(|q| q.has_standing_answer()));
+    let question = standing.or(earlier)?;
+    let text = match question.header.answer.as_ref()? {
         Action::Accept => "accepted".to_owned(),
         Action::Write(text) => text.clone(),
         Action::Pick(items) => items.join(", "),
@@ -85,6 +85,10 @@ fn repeat_answer(draft: &Draft, rows: &[Question]) -> Option<String> {
         } else {
             reason.push(c);
         }
+    }
+    if let Some(previous) = earlier.filter(|q| q.header.id != question.header.id) {
+        reason.push_str("\nEarlier answer on this ticket: ");
+        reason.push_str(&previous.header.id);
     }
     Some(reason)
 }

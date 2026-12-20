@@ -157,6 +157,31 @@ mod tests {
         assert_eq!(repo.ok(&args).header.status, State::Open);
     }
     #[test]
+    fn a_standing_answer_wins_and_names_the_earlier_local_answer() {
+        let repo = Repo::new();
+        add_second_ticket(&repo);
+        let args = ask_text("test-1", "Export format", "Which format?");
+        let local = repo.ok(&args).header.id;
+        repo.ok(&["answer", &local, "--owner", "Use TSV"]);
+        let standing = repo
+            .ok(&ask_text("test-2", "Export format", "Which format?"))
+            .header
+            .id;
+        repo.ok(&["answer", &standing, "--owner", "--always", "Use CSV"]);
+
+        let out = repo.cmd(&args).output().expect("repeat");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let refusal = String::from_utf8(out.stderr).expect("refusal");
+        assert!(
+            refusal.contains(&format!("Standing answer ({standing}): Use CSV")),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains(&format!("Earlier answer on this ticket: {local}")),
+            "{refusal}"
+        );
+    }
+    #[test]
     fn near_matches_other_tickets_and_withdrawals_can_still_be_filed() {
         let repo = Repo::new();
         add_second_ticket(&repo);
