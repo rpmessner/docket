@@ -47,11 +47,15 @@ struct Loopback {
     scope: Scope,
     now: Mutex<Now>,
     drop_reply: AtomicBool,
+    last_commit: Mutex<Option<Vec<u8>>>,
 }
 
 impl Courier for Loopback {
     fn send(&self, request: &[u8]) -> io::Result<Vec<u8>> {
         let now = *self.now.lock().map_err(poison)?;
+        if matches!(wire::decode::<Request>(request)?.call, Call::Commit(_)) {
+            *self.last_commit.lock().map_err(poison)? = Some(request.to_owned());
+        }
         let response = self
             .recorder
             .lock()
@@ -100,6 +104,7 @@ impl Scratch {
             scope,
             now: Mutex::new(now),
             drop_reply: AtomicBool::new(false),
+            last_commit: Mutex::new(None),
         });
         let app = Approver::new(
             &gate,
@@ -338,6 +343,145 @@ fn lost_commit_reply_resolves_by_status_without_replaying_consent() {
             .expect("approving pin after status")
             .len(),
         1
+    );
+}
+
+#[test]
+fn changed_store_and_removed_project_cannot_complete_the_pending_transcript() {
+    let mut pair = Scratch::new();
+    let at = pair.begin().target;
+    pair.app.confirm(&at, pair.now).expect("approving click");
+    let mut request = Request {
+        v: VERSION,
+        store: "wrong-store".into(),
+        call: Call::Status(at.clone()),
+    };
+    let reply = pair
+        .link
+        .send(&wire::encode(&request).expect("request"))
+        .expect("typed refusal");
+    assert_eq!(
+        wire::unpack::<wire::Status>(&request, &reply)
+            .expect_err("wrong store")
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    let mut scope = pair.link.scope.clone();
+    scope.tracked.clear();
+    request.store = scope.store.clone();
+    let mut recorder = pair.link.recorder.lock().expect("recorder");
+    let reply = recorder
+        .receive(&wire::encode(&request).expect("request"), &scope, pair.now)
+        .expect("typed refusal");
+    assert_eq!(
+        wire::unpack::<wire::Status>(&request, &reply)
+            .expect_err("project removed")
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert!(
+        recorder
+            .confirm_local(&at, &pair.link.scope, pair.now)
+            .is_err()
+    );
+    pair.assert_empty();
+}
+
+#[test]
+fn exact_replay_returns_the_saved_decision_once_and_a_new_session_refuses_it() {
+    let mut pair = Scratch::new();
+    let at = pair.begin().target;
+    pair.confirm_rec(&at).expect("recording click");
+    assert!(matches!(
+        pair.app.confirm(&at, pair.now),
+        Ok(Progress::Paired { .. })
+    ));
+    let command = pair
+        .link
+        .last_commit
+        .lock()
+        .expect("original request")
+        .clone()
+        .expect("commit");
+    let replay = pair.link.send(&command).expect("decision lookup");
+    let request: Request = wire::decode(&command).expect("original commit");
+    assert_eq!(
+        wire::unpack::<wire::Status>(&request, &replay)
+            .expect("same decision")
+            .state,
+        wire::Stage::Committed
+    );
+    assert_eq!(pair.rec_trust.list().expect("one recording pin").len(), 1);
+    let mut restarted = Recorder::new(
+        &DeploymentGate::verified_for_provider("scratch"),
+        identity("my_mac"),
+        Arc::<MemoryKeyProvider>::clone(&pair.rec_keys),
+        pair.rec_trust.clone(),
+    )
+    .expect("new session");
+    let refused = restarted
+        .receive(&command, &pair.link.scope, pair.now)
+        .expect("typed refusal");
+    assert_eq!(
+        wire::unpack::<wire::Status>(&request, &refused)
+            .expect_err("stale session")
+            .kind(),
+        io::ErrorKind::NotFound
+    );
+    assert_eq!(
+        pair.rec_trust.list().expect("original recording pin").len(),
+        1
+    );
+}
+
+#[test]
+fn offline_unpair_destroys_the_approving_key_but_leaves_far_revocation_pending() {
+    struct Offline;
+    impl Courier for Offline {
+        fn send(&self, _: &[u8]) -> io::Result<Vec<u8>> {
+            Err(io::ErrorKind::NotConnected.into())
+        }
+    }
+    let mut pair = Scratch::new();
+    let at = pair.begin().target;
+    pair.confirm_rec(&at).expect("recording click");
+    let Progress::Paired {
+        transcript_id,
+        epoch,
+    } = pair.app.confirm(&at, pair.now).expect("paired")
+    else {
+        panic!("no pair")
+    };
+    assert!(
+        !unpair_approving(
+            &pair.app_trust,
+            &*pair.app_keys,
+            &Offline,
+            &transcript_id,
+            epoch,
+            pair.now
+        )
+        .expect("deleted locally")
+    );
+    let record = pair
+        .app_trust
+        .find_historical(&transcript_id, epoch)
+        .expect("trust store")
+        .expect("approving record");
+    assert!(matches!(
+        record.status,
+        super::super::PairStatus::RevocationPending { .. }
+    ));
+    assert!(
+        pair.app_keys
+            .sign(&record.key_handle, "deletion-check", b"scratch")
+            .is_err()
+    );
+    assert!(
+        pair.rec_trust
+            .find_active_recording(&transcript_id, epoch)
+            .expect("trust store")
+            .is_some()
     );
 }
 
