@@ -231,6 +231,7 @@ pub(super) struct Model {
     // optimistic drawer edit must not manufacture a second Go edge.
     pub queue: BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
+    pub stages: BTreeMap<PathBuf, crate::graph::stages::Stages>,
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
     pub messages: BTreeMap<PathBuf, docket_core::message::Mailbox>,
@@ -430,6 +431,7 @@ impl Model {
         self.observe(&store.join("migrated"));
         if main != root {
             self.observe(&Repository::git_dir(root)?);
+            self.observe(&main);
             self.observe(&main.join(".git"));
             self.observe(&main.join("tickets"));
         }
@@ -444,9 +446,39 @@ impl Model {
                 self.observe(&dir);
             }
         }
+        self.read_stages(&repo, &main);
         self.roots.insert(root.to_owned(), main);
         Ok(repo)
     }
+
+    fn read_stages(&mut self, repo: &docket_core::Repository, main: &Path) {
+        let builds = main.join("builds");
+        if !builds.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return;
+        }
+        let mut stages = BTreeMap::new();
+        for ticket in repo.list(None, None) {
+            if ticket.status() == docket_core::Status::Closed {
+                continue;
+            }
+            let folder = builds.join(&ticket.id);
+            if !folder.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                continue;
+            }
+            // Arm before reading, for both appends and atomic replacement of loop.md.
+            self.observe(&folder);
+            if let Ok(record) = docket_core::doc::read_loop_in(main, &ticket.id)
+                && let Some((stage, off_graph)) = record.current_stage()
+            {
+                stages.insert(
+                    ticket.id.clone(),
+                    crate::graph::stages::Stage::new(stage, off_graph),
+                );
+            }
+        }
+        self.stages.insert(repo.root.clone(), stages);
+    }
+
     fn read_requests(&mut self, data: &Config) {
         let requests = docket_platform::data_dir().and_then(|dir| {
             self.observe(&dir);

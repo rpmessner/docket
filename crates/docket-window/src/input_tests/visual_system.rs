@@ -450,10 +450,12 @@ fn status_vocabulary_graph_paints_two_pause_bars() {
         }
     }
     for (id, word) in ATLAS_STATES {
-        assert!(
-            s.visible(&format!("Graph node {id} {word}")),
-            "{id}: {word}"
-        );
+        let prefix = if word == "Building" {
+            "node"
+        } else {
+            "Graph node"
+        };
+        assert!(s.visible(&format!("{prefix} {id} {word}")), "{id}: {word}");
     }
 }
 

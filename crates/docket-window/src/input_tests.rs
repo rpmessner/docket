@@ -20,6 +20,7 @@ mod docket_web_shots;
 mod finished;
 mod footer_menus;
 mod graph_input;
+mod graph_stages;
 mod history;
 pub(crate) mod kit;
 mod list;
