@@ -2,7 +2,7 @@
 id: docket-p9m.17
 title: "An epic's closing pull request into main is a valid target"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-p9m
 blocked_by: ["docket-p9m.11"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 454."
+stage: "end"
 ---
 
 ## For you

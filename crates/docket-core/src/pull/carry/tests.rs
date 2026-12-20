@@ -1,5 +1,5 @@
 //! The carry walk over an in-memory graph. Real repositories: `tests/carry.rs`.
-use super::{Commit, Graph, MAX_CHAIN, Merged, NoCarry, carry};
+use super::{Carry, Commit, Graph, MAX_CHAIN, Merged, NoCarry, carry};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -59,7 +59,7 @@ fn clean(tree: &str) -> Merged {
 }
 
 fn walk(graph: &mut Fake, head: &str, visual: bool) -> Result<String, NoCarry> {
-    carry(graph, head, |oid| oid == "A", || visual)
+    carry(graph, head, |oid| oid == "A", || visual).map(|candidate| candidate.approved_head)
 }
 
 #[test]
@@ -71,7 +71,10 @@ fn one_and_several_clean_tip_merges_carry_the_nearest_approval() {
     assert_eq!(walk(&mut graph, "H2", true), Ok("A".into()));
     assert_eq!(
         carry(&mut graph, "H2", |oid| oid == "A" || oid == "H1", || false),
-        Ok("H1".into())
+        Ok(Carry {
+            approved_head: "H1".into(),
+            second_parents: ["m2".into()].into(),
+        })
     );
 }
 

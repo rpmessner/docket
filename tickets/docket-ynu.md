@@ -2,7 +2,7 @@
 id: docket-ynu
 title: "Docket's needs-you list and Approve in Herdr's phone app"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged as pull request 455."
+stage: "end"
 ---
 
 ## For you

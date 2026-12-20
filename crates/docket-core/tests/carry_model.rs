@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use docket_core::pull::carry::{Commit, Graph, Merged, carry};
+    use docket_core::pull::carry::{Carry, Commit, Graph, Merged, carry};
     use std::{collections::BTreeSet, io};
 
     const LIMIT: usize = 64;
@@ -198,7 +198,10 @@ mod tests {
         let pictures_allow = !pictures.visual
             || matches!((pictures.changed, pictures.own), (Paths::Names(changed), Paths::Names(own))
                 if changed.iter().all(|path| !own.contains(path)));
-        let expected = nearest.filter(|_| pictures_allow).map(head);
+        let expected = nearest.filter(|_| pictures_allow).map(|distance| Carry {
+            approved_head: head(distance),
+            second_parents: (0..distance).map(|step| format!("B{step}")).collect(),
+        });
         let mut spine = Spine { steps, pictures };
         let actual = carry(
             &mut spine,

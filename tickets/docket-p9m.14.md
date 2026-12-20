@@ -2,7 +2,7 @@
 id: docket-p9m.14
 title: "Formal check: carried approval only over clean tip merges"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-p9m
 blocked_by: ["docket-p9m.8"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged as pull request 453."
+stage: "end"
 ---
 
 ## For you
