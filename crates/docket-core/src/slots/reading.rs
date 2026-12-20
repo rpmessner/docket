@@ -86,6 +86,10 @@ pub struct Reading {
     pub granted: Vec<Live>,
     /// Every waiting job on this machine, in line order.
     pub waiting: Vec<Queued>,
+    /// Waiting tickets that lead with their project's guaranteed slot.
+    pub guaranteed_in_line: BTreeSet<String>,
+    /// The missed deadline of each currently waiting ticket whose grant lapsed.
+    pub lapsed: BTreeMap<String, Timestamp>,
     /// `--self` builds holding a slot with no working terminal: they count as running.
     pub self_builds: Vec<Occupied>,
     /// Running jobs that started without a grant: they count, with a warning.
@@ -159,6 +163,7 @@ struct Record {
     job: JobKind,
     go_at: Option<Timestamp>,
     granted: Option<(Timestamp, Slot)>,
+    lapsed: Option<Timestamp>,
     /// Running since a start with no grant.
     ungranted: bool,
     /// The place in line the last line logged, if it logged one.
@@ -173,6 +178,7 @@ impl Record {
             job: JobKind::New,
             go_at: None,
             granted: None,
+            lapsed: None,
             ungranted: false,
             place: None,
         }
@@ -267,6 +273,9 @@ fn replay(history: &[WaitLine]) -> Replayed {
             let last = last_start.entry(line.project.clone()).or_insert(line.at);
             *last = (*last).max(line.at);
         }
+        let lapsed = (line.event == Line::Lapsed)
+            .then(|| records.get(&line.ticket)?.granted.map(|(at, _)| expiry(at)))
+            .flatten();
         records.insert(
             line.ticket.clone(),
             Record {
@@ -276,6 +285,7 @@ fn replay(history: &[WaitLine]) -> Replayed {
                 go_at: line.go_at,
                 granted: (line.event == Line::Granted)
                     .then(|| (line.at, line.slot.unwrap_or(Slot::Shared))),
+                lapsed,
                 ungranted: line.event == Line::Started && line.ungranted,
                 place: line.place,
             },
@@ -296,7 +306,7 @@ fn line<'a>(
     occupied: &[Occupied],
     settings: &SlotSettings,
     last_start: &BTreeMap<String, Timestamp>,
-) -> Vec<&'a Job> {
+) -> Vec<(&'a Job, Slot)> {
     let open = SlotSettings {
         total: occupied.len().saturating_add(jobs.len()),
         projects: settings
@@ -312,7 +322,10 @@ fn line<'a>(
     };
     rank(jobs, occupied, &open, &BTreeSet::new(), last_start)
         .iter()
-        .filter_map(|grant| jobs.iter().find(|job| job.ticket == grant.ticket))
+        .filter_map(|grant| {
+            let job = jobs.iter().find(|job| job.ticket == grant.ticket)?;
+            Some((job, grant.slot))
+        })
         .collect()
 }
 
@@ -442,6 +455,11 @@ fn apply(
     if step.effects.contains(&Effect::PauseProject) {
         lapse(pauses, &record.project, id, record.job);
     }
+    record.lapsed = step
+        .effects
+        .contains(&Effect::PauseProject)
+        .then(|| record.granted.map(|(at, _)| expiry(at)))
+        .flatten();
     record.state = step.to;
     record.granted = None;
     record.ungranted = step.effects.contains(&Effect::LogUngranted);
@@ -662,8 +680,8 @@ fn grant(
 }
 
 /// Each job in `order` with its place and the jobs ahead of it.
-fn queue(order: &[&Job]) -> Vec<Queued> {
-    let ahead = |job: &&Job| Ahead {
+fn queue(order: &[(&Job, Slot)]) -> Vec<Queued> {
+    let ahead = |(job, _): &(&Job, Slot)| Ahead {
         ticket: job.ticket.clone(),
         project: job.project.clone(),
         job: job.kind,
@@ -671,7 +689,7 @@ fn queue(order: &[&Job]) -> Vec<Queued> {
     order
         .iter()
         .enumerate()
-        .map(|(index, job)| Queued {
+        .map(|(index, (job, _))| Queued {
             ticket: job.ticket.clone(),
             project: job.project.clone(),
             job: job.kind,
@@ -799,7 +817,7 @@ fn rank_and_report(
     let places: BTreeMap<&str, usize> = line(&waiting, &occupied, seen.settings, &starts)
         .into_iter()
         .zip(1_usize..)
-        .map(|(job, place)| (job.ticket.as_str(), place))
+        .map(|((job, _), place)| (job.ticket.as_str(), place))
         .collect();
     for line in &mut lines {
         if line.event == Line::Waiting {
@@ -826,10 +844,20 @@ fn rank_and_report(
         .into_iter()
         .filter(|job| !grants.iter().any(|grant| grant.ticket == job.ticket))
         .collect();
+    let order = line(&left, &occupied, seen.settings, &starts);
     Reading {
         lines,
         granted: live(&records),
-        waiting: queue(&line(&left, &occupied, seen.settings, &starts)),
+        waiting: queue(&order),
+        guaranteed_in_line: order
+            .iter()
+            .filter(|(_, slot)| *slot == Slot::Guaranteed)
+            .map(|(job, _)| job.ticket.clone())
+            .collect(),
+        lapsed: left
+            .iter()
+            .filter_map(|job| Some((job.ticket.clone(), records.get(&job.ticket)?.lapsed?)))
+            .collect(),
         self_builds,
         ungranted,
     }

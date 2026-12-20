@@ -508,14 +508,25 @@ pub fn live_builds() -> io::Result<Vec<String>> {
 /// # Errors
 /// Returns the live snapshot error if Herdr is unavailable.
 pub fn window_snapshot() -> io::Result<Snapshot> {
-    let hc = snapshot_client()?;
-    let history = coordinator_history(&hc);
-    let mut live = live_snapshot(&hc)?;
-    // Never surface an older hang-up from a partial scan.
-    if let Ok(finished) = history {
-        live.finished = finished;
+    window_observer()()
+}
+
+/// Read optional coordinator history now, then defer the live read until the
+/// caller holds the slot lock. Optional history should not extend that lock.
+pub fn window_observer() -> impl FnOnce() -> io::Result<Snapshot> {
+    let prepared = snapshot_client().map(|hc| {
+        let history = coordinator_history(&hc);
+        (hc, history)
+    });
+    move || {
+        let (hc, history) = prepared?;
+        let mut live = live_snapshot(&hc)?;
+        // Never surface an older hang-up from a partial scan.
+        if let Ok(finished) = history {
+            live.finished = finished;
+        }
+        Ok(live)
     }
-    Ok(live)
 }
 
 /// Remote Start and Resume must distinguish empty history from an incomplete read.

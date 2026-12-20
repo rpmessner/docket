@@ -1,5 +1,9 @@
 use super::{GoText, Icon, Shell, Theme, column, group, line, number, row};
-use crate::{Event, kit};
+use crate::{
+    Event,
+    go::slots::{Detail, Tone},
+    kit,
+};
 use docket_core::{
     Repository, Ticket,
     stalled::{
@@ -40,7 +44,15 @@ impl Shell {
             {
                 continue;
             }
-            match evidence.ledger_row(ticket, accounts.get(id), self.live.as_ref(), unreadable) {
+            let base =
+                evidence.ledger_row(ticket, accounts.get(id), self.live.as_ref(), unreadable);
+            if !matches!(base, Row::Owner(Target::Question(_) | Target::Step(_)))
+                && let Some(slot) = self.slot_detail(repo, ticket)
+            {
+                quiet.push(self.slot_row(repo, ticket, slot, t, cx));
+                continue;
+            }
+            match base {
                 Row::Owner(Target::Pull(number)) if !actionable.contains(&number) => {
                     quiet.push(self.quiet_row(repo, ticket, ("In review", None), t, cx));
                 }
@@ -132,6 +144,69 @@ impl Shell {
                 .child(self.withdrawal_controls(repo, ticket, t, cx))
         })
     }
+    fn slot_row(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+        slot: Detail,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let id = &ticket.id;
+        let state = slot.state.label();
+        let small = self.compact_work();
+        let status = div()
+            .text_size(px(12.))
+            .text_color(rgb(match slot.tone {
+                Tone::Deadline => t.colors[1],
+                Tone::Warning => t.colors[0],
+                Tone::Supporting | Tone::Error => t.muted,
+            }))
+            .map(crate::hit!(format!("{state} {id}")))
+            .child(state);
+        let detail = div()
+            .min_w_0()
+            .text_size(px(12.))
+            .line_height(px(17.))
+            .text_color(rgb(match slot.tone {
+                Tone::Supporting => t.muted,
+                Tone::Deadline => t.foreground,
+                Tone::Warning => t.needs_you,
+                Tone::Error => t.colors[2],
+            }))
+            .when(!small, |d| d.ml(px(160.)))
+            .map(crate::hit!(slot.text.clone()))
+            .child(GoText.plain(cx, slot.text));
+        let header = line().min_w_0().gap(px(6.));
+        let number = number(ticket, t, cx).flex_none();
+        let header = if small {
+            header.justify_between().child(status).child(number)
+        } else {
+            header
+                .child(status.w(px(154.)).flex_none())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .map(crate::hit!(format!("summary {id}")))
+                        .child(ticket.title.clone()),
+                )
+                .child(number)
+        };
+        let content = column()
+            .flex_1()
+            .min_w_0()
+            .py(px(5.))
+            .gap(px(2.))
+            .child(header)
+            .child(detail);
+        self.work_disclosure(ticket, content, None, t, cx, |d| {
+            d.children(self.trial_card(id, GoText, t, cx))
+                .child(self.withdrawal_controls(repo, ticket, t, cx))
+        })
+    }
+
     pub(super) fn work_summary(
         &self,
         ticket: &Ticket,
@@ -141,7 +216,6 @@ impl Shell {
         details: impl FnOnce(Div) -> Div,
     ) -> Div {
         let small = self.compact_work();
-        let id = &ticket.id;
         let label = div()
             .min_w_0()
             .text_size(px(if small { 11.5 } else { 12. }))
@@ -150,7 +224,7 @@ impl Shell {
             } else {
                 t.muted
             }))
-            .map(crate::hit!(format!("{state} {id}")))
+            .map(crate::hit!(format!("{state} {}", ticket.id)))
             .child(state.to_owned());
         let content = div()
             .flex()
@@ -158,7 +232,11 @@ impl Shell {
             .min_w_0()
             .flex_1()
             .gap(px(6.))
-            .map(crate::hit!(format!("{} {id}", state.to_lowercase())))
+            .map(crate::hit!(format!(
+                "{} {}",
+                state.to_lowercase(),
+                ticket.id
+            )))
             .child(label.when(!small, |d| d.w(px(154.)).flex_none()))
             .when(!small, |d| {
                 d.child(
@@ -166,13 +244,25 @@ impl Shell {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .map(crate::hit!(format!("summary {id}")))
+                        .map(crate::hit!(format!("summary {}", ticket.id)))
                         .child(ticket.title.clone()),
                 )
             })
             .justify_between()
             .child(number(ticket, t, cx).flex_none());
-        let (summary, open) = self.disclose(format!("expand {id}"), content, t, cx);
+        self.work_disclosure(ticket, content, why, t, cx, details)
+    }
+
+    fn work_disclosure(
+        &self,
+        ticket: &Ticket,
+        content: Div,
+        why: Option<String>,
+        t: Theme,
+        cx: &Context<Self>,
+        details: impl FnOnce(Div) -> Div,
+    ) -> Div {
+        let (summary, open) = self.disclose(format!("expand {}", ticket.id), content, t, cx);
         summary.when(open, |d| {
             d.child(
                 column()
