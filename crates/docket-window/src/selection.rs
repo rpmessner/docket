@@ -556,6 +556,30 @@ impl Shell {
         else {
             return;
         };
+        if s.pane == Pane::Answers && self.machines.selected.is_none() {
+            let scroll = &self.inbox.answers.scroll;
+            let bounds = scroll.viewport_bounds();
+            let depth = -scroll.scroll_px_offset_for_scrollbar().y;
+            let step = if s.pointer.y < bounds.top() && depth > gpui::px(0.) {
+                -gpui::px(12.)
+            } else if s.pointer.y > bounds.bottom() && depth < scroll.max_offset_for_scrollbar().y {
+                gpui::px(12.)
+            } else {
+                return;
+            };
+            w.on_next_frame(move |_, cx| {
+                if let Some(shell) = this.upgrade() {
+                    shell.update(cx, |s, cx| {
+                        if s.selection.state == State::Dragging {
+                            s.inbox.answers.scroll.scroll_by(step);
+                            s.selection.extend();
+                            cx.notify();
+                        }
+                    });
+                }
+            });
+            return;
+        }
         let scroll: &ScrollHandle = match s.pane {
             pane if self.machines.selected.is_some() => {
                 let Some(handle) = self.machines.selection_scroll(pane) else {
@@ -571,14 +595,13 @@ impl Shell {
             }
             Pane::Questions => &self.scroll.questions,
             Pane::Steps => &self.steps.scroll,
-            Pane::Answers => &self.inbox.answers.scroll.0.borrow().base_handle,
             Pane::Preview => &self.scroll.preview,
             Pane::Board => &self.scroll.board,
             Pane::Go => &self.go.scroll,
             Pane::Backlog => &self.scroll.backlog,
             Pane::List => &self.list_scroll.0.borrow().base_handle,
             Pane::Notices => &self.scroll.notices,
-            Pane::Title | Pane::Status => return,
+            Pane::Answers | Pane::Title | Pane::Status => return,
         };
         let bounds = scroll.bounds();
         let mut offset = scroll.offset();

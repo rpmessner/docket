@@ -250,24 +250,25 @@ impl Shell {
         for q in open {
             list = list.child(self.waiting_card(q, t, cx));
         }
-        for (status, title) in [
-            (Status::NeedsEvidence, "Waiting for evidence"),
-            (Status::Withdrawn, "Withdrawn"),
-        ] {
-            let mut items = self
-                .questions()
-                .iter()
-                .rev()
-                .filter(|q| {
-                    q.header.status == status && !self.inbox.exits.contains_key(&q.header.id)
-                })
-                .peekable();
-            if items.peek().is_some() {
-                list = list.child(div().pt_3().text_size(px(16.)).child(title));
-            }
-            for q in items {
-                list = list.child(div().pt_3().child(self.question_card(q, t, cx)));
-            }
+        let mut items = self
+            .questions()
+            .iter()
+            .rev()
+            .filter(|q| {
+                q.header.status == Status::NeedsEvidence
+                    && !self.inbox.exits.contains_key(&q.header.id)
+            })
+            .peekable();
+        if items.peek().is_some() {
+            list = list.child(
+                div()
+                    .pt_3()
+                    .text_size(px(16.))
+                    .child("Waiting for evidence"),
+            );
+        }
+        for q in items {
+            list = list.child(div().pt_3().child(self.question_card(q, t, cx)));
         }
         list
     }
