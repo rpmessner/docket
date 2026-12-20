@@ -5,7 +5,7 @@ use crate::{
     theme::{Icon, Theme},
 };
 use docket_core::question::{Action, Question, State};
-use gpui::{Div, div, prelude::*, rgb};
+use gpui::{Div, Role, Stateful, div, prelude::*, px, rgb};
 use jiff::{Timestamp, Zoned};
 
 pub(super) fn listed(q: &Question) -> bool {
@@ -13,13 +13,15 @@ pub(super) fn listed(q: &Question) -> bool {
 }
 
 pub(super) fn stamp(q: &Question) -> Option<Timestamp> {
-    q.history
+    let entry = q
+        .history
         .iter()
         .rev()
-        .find(|entry| entry.action == Action::Withdraw)?
-        .at
-        .parse()
-        .ok()
+        .find(|entry| entry.action == Action::Withdraw)?;
+    let Ok(at) = entry.at.parse() else {
+        return None;
+    };
+    Some(at)
 }
 
 pub(super) fn when(q: &Question, now: &Zoned) -> String {
@@ -43,6 +45,34 @@ pub(super) fn status(t: Theme) -> Div {
             .map(crate::hit!("withdrawn status"))
             .child("Withdrawn"),
     )
+}
+
+pub(super) fn disclosure(
+    row: Stateful<Div>,
+    q: &Question,
+    expanded: bool,
+    t: Theme,
+) -> Stateful<Div> {
+    row.min_h(px(35.))
+        .py_1p5()
+        .hover(|d| d.bg(rgb(t.surface)))
+        .focus_visible(|d| d.bg(rgb(t.wash(t.accent, 15))))
+        .focusable()
+        .tab_stop(true)
+        .role(Role::Button)
+        .aria_expanded(expanded)
+        .aria_label(format!("Withdrawn: {}", q.header.title))
+        .on_key_down(crate::kit::tab_key)
+}
+
+pub(super) fn chevron(expanded: bool, t: Theme) -> Div {
+    let icon = if expanded { Icon::Down } else { Icon::Right };
+    div()
+        .w(px(5.))
+        .flex_none()
+        .flex()
+        .justify_end()
+        .child(icon.draw(12., t.muted))
 }
 
 fn option(text: &str, recommended: bool, t: Theme) -> Div {
@@ -80,7 +110,7 @@ impl Shell {
             .flex_col()
             .gap_1()
             .text_color(rgb(t.muted))
-            .text_size(gpui::px(13.))
+            .text_size(px(13.))
             .child(
                 div()
                     .mb_1()
@@ -110,7 +140,7 @@ impl Shell {
                 )
                 .map(crate::hit!("withdrawn evidence"))
                 .text_color(rgb(t.muted))
-                .role(gpui::Role::Link)
+                .role(Role::Link)
                 .aria_label(name.clone())
                 .focusable()
                 .tab_stop(true)

@@ -1,10 +1,5 @@
 //! The two question tabs share the existing question/evidence navigation and actions.
-use crate::{
-    Shell,
-    editor::Editor,
-    selection::Pane,
-    theme::{Icon, Theme},
-};
+use crate::{Shell, editor::Editor, selection::Pane, theme::Theme};
 use docket_core::question::{Action, Kind, Question, State as Status, pull_identity};
 use gpui::{
     AnyElement, Div, Entity, KeyDownEvent, ListAlignment, ListOffset, ListState, SharedString,
@@ -193,10 +188,12 @@ fn summary(q: &Question) -> String {
 }
 fn stamp(q: &Question) -> Option<Timestamp> {
     if withdrawn::listed(q) {
-        withdrawn::stamp(q)
-    } else {
-        q.header.answered.as_ref()?.parse().ok()
+        return withdrawn::stamp(q);
     }
+    let Ok(at) = q.header.answered.as_ref()?.parse() else {
+        return None;
+    };
+    Some(at)
 }
 pub(super) fn date(at: Timestamp, now: &Zoned, detail: bool) -> String {
     let local = at.to_zoned(now.time_zone().clone());
@@ -452,89 +449,71 @@ impl Shell {
                 .truncate()
                 .child(cell(column, text))
         };
-        let row =
-            line()
-                .id(SharedString::from(key.clone()))
-                .map(crate::hit!(format!("answer {key}")))
-                .on_mouse_down(gpui::MouseButton::Left, Pane::Answers.padding(cx))
-                .w_full()
-                .when(!withdrawn, |d| {
-                    d.h(px(36.))
-                        .border_b_1()
-                        .border_color(rgb(t.border))
-                        .hover(|d| d.bg(rgb(t.surface)).underline())
-                })
-                .when(withdrawn, |d| {
-                    d.min_h(px(35.))
-                        .py_1p5()
-                        .hover(|d| d.bg(rgb(t.surface)))
-                        .focus_visible(|d| d.bg(rgb(t.wash(t.accent, 15))))
-                        .focusable()
-                        .tab_stop(true)
-                        .role(gpui::Role::Button)
-                        .aria_expanded(expanded)
-                        .aria_label(format!("Withdrawn: {}", q.header.title))
-                        .on_key_down(crate::kit::tab_key)
-                })
-                .cursor_pointer()
-                .on_click(cx.listener(move |s, event, _, cx| {
-                    if withdrawn {
-                        if s.selection.is_click(event) {
-                            s.toggle_withdrawn(&key, index);
-                            cx.notify();
-                        }
-                    } else {
-                        s.activate(crate::Event::ShowQuestions, Some(key.clone()), cx);
+        let row = line()
+            .id(SharedString::from(key.clone()))
+            .map(crate::hit!(format!("answer {key}")))
+            .on_mouse_down(gpui::MouseButton::Left, Pane::Answers.padding(cx))
+            .w_full()
+            .when(!withdrawn, |d| {
+                d.h(px(36.))
+                    .border_b_1()
+                    .border_color(rgb(t.border))
+                    .hover(|d| d.bg(rgb(t.surface)).underline())
+            })
+            .when(withdrawn, |d| withdrawn::disclosure(d, q, expanded, t))
+            .cursor_pointer()
+            .on_click(cx.listener(move |s, event, _, cx| {
+                if withdrawn {
+                    if s.selection.is_click(event) {
+                        s.toggle_withdrawn(&key, index);
+                        cx.notify();
                     }
-                }))
-                .child(meta(
-                    0,
-                    if wide_date { 72. } else { 38. },
-                    if withdrawn { String::new() } else { when },
-                ))
-                .when(roomy && withdrawn, |d| {
-                    d.child(div().w(px(104.)).flex_none().child(withdrawn::status(t)))
-                })
-                .when(roomy && !withdrawn, |d| {
-                    d.child(meta(1, 104., kind(q).label().into()))
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .when(!withdrawn, Styled::truncate)
-                        .when(withdrawn, |d| d.line_height(px(18.)))
-                        .map(crate::hit!(title))
-                        .text_color(rgb(t.foreground))
-                        .child(cell(2, q.header.title.clone())),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .when(!withdrawn, |d| d.truncate().child(cell(3, summary(q))))
-                        .when(withdrawn, |d| {
-                            d.text_xs()
-                                .text_color(rgb(t.muted))
-                                .when(!roomy, |d| {
-                                    d.flex()
-                                        .flex_col()
-                                        .items_start()
-                                        .gap_1()
-                                        .child(withdrawn::status(t))
-                                })
-                                .child(cell(3, withdrawn::when(q, now)))
-                        }),
-                )
-                .child(meta(4, if roomy { 108. } else { 62. }, subject(q)).map(crate::hit!(ticket)))
-                .when(!withdrawn, |d| d.child("›"))
-                .when(withdrawn, |d| {
-                    d.child(
-                        div().w(px(5.)).flex_none().flex().justify_end().child(
-                            if expanded { Icon::Down } else { Icon::Right }.draw(12., t.muted),
-                        ),
-                    )
-                });
+                } else {
+                    s.activate(crate::Event::ShowQuestions, Some(key.clone()), cx);
+                }
+            }))
+            .child(meta(
+                0,
+                if wide_date { 72. } else { 38. },
+                if withdrawn { String::new() } else { when },
+            ))
+            .when(roomy && withdrawn, |d| {
+                d.child(div().w(px(104.)).flex_none().child(withdrawn::status(t)))
+            })
+            .when(roomy && !withdrawn, |d| {
+                d.child(meta(1, 104., kind(q).label().into()))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when(!withdrawn, Styled::truncate)
+                    .when(withdrawn, |d| d.line_height(px(18.)))
+                    .map(crate::hit!(title))
+                    .text_color(rgb(t.foreground))
+                    .child(cell(2, q.header.title.clone())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when(!withdrawn, |d| d.truncate().child(cell(3, summary(q))))
+                    .when(withdrawn, |d| {
+                        d.text_xs()
+                            .text_color(rgb(t.muted))
+                            .when(!roomy, |d| {
+                                d.flex()
+                                    .flex_col()
+                                    .items_start()
+                                    .gap_1()
+                                    .child(withdrawn::status(t))
+                            })
+                            .child(cell(3, withdrawn::when(q, now)))
+                    }),
+            )
+            .child(meta(4, if roomy { 108. } else { 62. }, subject(q)).map(crate::hit!(ticket)))
+            .when(!withdrawn, |d| d.child("›"))
+            .when(withdrawn, |d| d.child(withdrawn::chevron(expanded, t)));
         if !withdrawn {
             return row.into_any_element();
         }
@@ -551,10 +530,11 @@ impl Shell {
         scroll.remeasure_items(index..index.saturating_add(1));
         if previous.as_deref() != Some(id) {
             if let Some(previous) = previous
-                && let Some(old) = self
-                    .answer_indices()
-                    .iter()
-                    .position(|&i| self.questions()[i].header.id == previous)
+                && let Some(old) = self.answer_indices().iter().position(|&i| {
+                    self.questions()
+                        .get(i)
+                        .is_some_and(|q| q.header.id == previous)
+                })
             {
                 scroll.remeasure_items(old..old.saturating_add(1));
             }

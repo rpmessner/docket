@@ -559,9 +559,9 @@ impl Shell {
         if s.pane == Pane::Answers && self.machines.selected.is_none() {
             let scroll = &self.inbox.answers.scroll;
             let bounds = scroll.viewport_bounds();
-            let depth = -scroll.scroll_px_offset_for_scrollbar().y;
+            let depth = scroll.scroll_px_offset_for_scrollbar().y.abs();
             let step = if s.pointer.y < bounds.top() && depth > gpui::px(0.) {
-                -gpui::px(12.)
+                gpui::px(-12.)
             } else if s.pointer.y > bounds.bottom() && depth < scroll.max_offset_for_scrollbar().y {
                 gpui::px(12.)
             } else {
