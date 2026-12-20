@@ -39,13 +39,12 @@ impl Model {
         build: Option<&docket_core::herdr::Build>,
     ) -> Approved<'a> {
         let questions = self.questions.get(root).map_or(&[][..], Vec::as_slice);
-        let design = if self.unreadable_questions.contains(root)
-            && ticket.labels.iter().any(|l| l == "design")
-        {
-            Some("unknown")
-        } else {
-            design_wait(ticket, questions).unwrap_or(Some("unknown"))
-        };
+        let design =
+            if self.incomplete_questions(root) && ticket.labels.iter().any(|l| l == "design") {
+                Some("unknown")
+            } else {
+                design_wait(ticket, questions).unwrap_or(Some("unknown"))
+            };
         self.pickup_with_design(pulls, root, ticket, building, build, design)
     }
 
@@ -59,6 +58,32 @@ impl Model {
         design: Option<&str>,
     ) -> Approved<'a> {
         let id = &ticket.id;
+        let unreadable_hold = self
+            .repos
+            .iter()
+            .find(|repo| repo.root == root)
+            .and_then(crate::model::Checkout::readable)
+            .is_some_and(|repo| repo.unreadable_hold(id));
+        let unreadable_question = self
+            .partial_questions(root)
+            .iter()
+            .any(|row| row.ticket.as_ref() == Some(id));
+        if unreadable_hold || unreadable_question {
+            return Approved {
+                ticket,
+                state: Pickup::Held,
+                reason: Some(
+                    if unreadable_hold {
+                        docket_core::pickup::HOLD_UNREADABLE
+                    } else {
+                        "Question unreadable"
+                    }
+                    .into(),
+                ),
+                warning: None,
+                pulls_checked: pulls.checked(root),
+            };
+        }
         let hold = self.holds.get(root).and_then(|map| map.get(id));
         let question = self
             .questions

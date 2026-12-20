@@ -189,7 +189,7 @@ pub(crate) fn label_board(
         let [blocked, ready, building, done] = &mut row.cells;
         for cell in [&mut *blocked, &mut *ready, &mut *building, &mut *done] {
             for card in &mut cell.cards {
-                if !review::research(card.ticket) {
+                if card.unreadable.is_some() || !review::research(card.ticket) {
                     continue;
                 }
                 let label = match review::stage(questions, &card.ticket.id) {

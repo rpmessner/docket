@@ -8,7 +8,7 @@ pub mod review;
 pub(crate) use record::local_evidence;
 mod store;
 pub use record::{Asker, Draft, Entry, Header, Question, pull_identity};
-pub use store::{Change, Questions};
+pub use store::{Change, QuestionDisplay, Questions, UnreadableQuestion};
 
 #[cfg(test)]
 mod tests;

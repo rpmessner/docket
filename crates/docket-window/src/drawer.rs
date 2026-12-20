@@ -412,7 +412,11 @@ impl Shell {
             )
             .children(
                 ticket
-                    .filter(|ticket| !document && ticket.status() != Status::Closed)
+                    .filter(|ticket| {
+                        !document
+                            && ticket.status() != Status::Closed
+                            && self.unreadable_record(repo, ticket).is_none()
+                    })
                     .map(|ticket| self.reader_approval(repo, ticket, t, cx)),
             )
     }
@@ -472,8 +476,18 @@ impl Shell {
                     .mb_2()
                     .child(text(ticket.title.clone())),
             );
+            let unreadable = self.unreadable_record(repo, ticket);
+            if let Some(record) = unreadable {
+                body = body.child(
+                    kit::unreadable_record(t, record.label())
+                        .mb_2()
+                        .map(crate::hit!("reader unreadable record")),
+                );
+            }
             let trial = self.trial_card(&ticket.id, crate::selection::Pane::Reader, t, cx);
-            let status = if trial.is_some() {
+            let status = if unreadable.is_some() {
+                docket_core::graph::dashboard::Unreadable::STATUS.to_owned()
+            } else if trial.is_some() {
                 "Waiting on you".to_owned()
             } else {
                 self.claim_status(ticket)
@@ -557,7 +571,10 @@ impl Shell {
     ) -> Div {
         let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
         let no_blockers = self.drawer.waiting.is_empty() && self.drawer.unblocks.is_empty();
-        if no_blockers && repo.owner_hold(&ticket.id, self.live.as_ref()).is_none() {
+        if no_blockers
+            && self.unreadable_record(repo, ticket).is_none()
+            && repo.owner_hold(&ticket.id, self.live.as_ref()).is_none()
+        {
             body = body.child(
                 div()
                     .pt_1()

@@ -45,6 +45,15 @@ impl Hold {
     }
 }
 
+fn read_hold(path: &Path, id: &str) -> Result<Hold, RepositoryError> {
+    let hold: Hold =
+        serde_json::from_str(&read(path)?).map_err(|e| invalid(path, e.to_string()))?;
+    if !hold.valid(id) {
+        return Err(invalid(path, "invalid hold"));
+    }
+    Ok(hold)
+}
+
 impl Repository {
     pub(super) fn read_holds(&mut self, dir: &Path) -> Result<(), RepositoryError> {
         if !directory(dir)? {
@@ -59,14 +68,30 @@ impl Repository {
             if id.starts_with(".tmp") {
                 continue;
             }
-            let hold: Hold =
-                serde_json::from_str(&read(&path)?).map_err(|e| invalid(&path, e.to_string()))?;
-            if !valid_id(id) || !hold.valid(id) {
-                return Err(invalid(&path, "invalid hold"));
+            if !valid_id(id) {
+                return Err(invalid(&path, "invalid hold ticket id"));
             }
-            self.holds.records.insert(id.to_owned(), hold);
+            match read_hold(&path, id) {
+                Ok(hold) => {
+                    self.holds.records.insert(id.to_owned(), hold);
+                }
+                Err(_) => {
+                    self.holds.unreadable.insert(id.to_owned());
+                }
+            }
         }
         Ok(())
+    }
+
+    /// The ticket has a hold record, but its contents cannot be used as evidence.
+    #[must_use]
+    pub fn unreadable_hold(&self, id: &str) -> bool {
+        self.holds.unreadable.contains(id)
+    }
+
+    /// Tickets whose hold records could not be read in this snapshot.
+    pub fn unreadable_hold_ids(&self) -> impl Iterator<Item = &String> {
+        self.holds.unreadable.iter()
     }
 
     pub(crate) fn unknown_holds(&self) -> impl Iterator<Item = &String> {
@@ -117,6 +142,7 @@ impl Repository {
     fn ready_approval(&self, id: &str) -> Option<&str> {
         let ticket = self.get(id)?;
         if ticket.ticket_type == TicketType::Epic
+            || self.unreadable_hold(id)
             || graph::eligibility(self, ticket, Some(&BTreeSet::new())) != graph::State::Ready
         {
             return None;
@@ -343,7 +369,15 @@ impl Repository {
             .effects
             .contains(&Effect::Remove)
         {
-            remove(&holds.join(id))?;
+            let path = holds.join(id);
+            match fs::symlink_metadata(&path) {
+                Ok(_) => {
+                    read_hold(&path, id)?;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(io(&path, e)),
+            }
+            remove(&path)?;
         }
         Ok(())
     }
