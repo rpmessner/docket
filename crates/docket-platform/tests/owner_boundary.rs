@@ -3,11 +3,16 @@
 #[cfg(test)]
 mod tests {
     use docket_platform::owner_boundary::{Reason, Verdict, check};
-    use std::{path::Path, process::Command};
+    use std::{env, io, path::Path, process::Command};
+
+    const CHILD: &str = "DOCKET_OWNER_BOUNDARY_TEST_CHILD";
 
     #[test]
-    fn cues_are_not_authority() -> Result<(), Box<dyn std::error::Error>> {
-        let executable = std::env::current_exe()?;
+    fn cues_are_not_authority() -> io::Result<()> {
+        if env::var_os(CHILD).is_some() {
+            return outside_protected_projects();
+        }
+        let executable = env::current_exe()?;
         for (name, value) in [
             ("HC_LABELS", "owner=true"),
             ("HC_TERMINAL_ID", "owner"),
@@ -33,27 +38,26 @@ mod tests {
         )
     }
 
-    fn refusal(cue: &str, child: &mut Command) -> Result<(), Box<dyn std::error::Error>> {
+    fn refusal(cue: &str, child: &mut Command) -> io::Result<()> {
         let outcome = child
-            .args(["--exact", "tests::outside_protected_projects", "--ignored"])
+            .env(CHILD, "1")
+            .args(["--exact", "tests::cues_are_not_authority"])
             .output()?;
-        let output = std::str::from_utf8(&outcome.stdout)?;
+        let output = std::str::from_utf8(&outcome.stdout).map_err(io::Error::other)?;
         if !outcome.status.success() || !output.contains("1 passed") {
-            return Err(std::io::Error::other(format!("{cue}: {output}")).into());
+            return Err(io::Error::other(format!("{cue}: {output}")));
         }
         Ok(())
     }
 
-    #[test]
-    #[ignore = "child process for cues_are_not_authority"]
-    fn outside_protected_projects() -> std::io::Result<()> {
+    fn outside_protected_projects() -> io::Result<()> {
         let fixture = tempfile::tempdir()?;
         let verdict = check(fixture.path(), Path::new("/"));
         if !matches!(
             verdict,
             Verdict::NotProved(Reason::NoPrivateOwnerAccount | Reason::UnprotectedCheckout)
         ) {
-            return Err(std::io::Error::other(format!(
+            return Err(io::Error::other(format!(
                 "expected an unproved deployment, got {verdict:?}"
             )));
         }
