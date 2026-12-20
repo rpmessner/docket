@@ -891,7 +891,7 @@ esac
         herdr_turn(&home, &id, "idle", 100, 0);
         let idle = read(&home, &home);
         assert_eq!(idle.running, Some(0));
-        assert_eq!(idle.free, Some(1));
+        assert_eq!(idle.free, Some(0));
         assert!(idle.granted.is_empty(), "{idle:?}");
 
         herdr_turn(&home, &id, "working", 100, 0);
@@ -918,6 +918,85 @@ esac
             panic!("expected an ungranted warning for the second turn: {later:?}");
         };
         assert_eq!(warning.ticket, id);
+    }
+
+    #[test]
+    fn an_idle_launch_and_a_waiting_grant_share_only_one_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let (apple, pear) = (home.join("a"), home.join("b"));
+        project(&home, &apple, "apple");
+        project(&home, &pear, "pear");
+        configure(&home, &[&apple, &pear], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let first = go(&home, &apple, &[]);
+        assert_eq!(read(&home, &apple).next, std::slice::from_ref(&first));
+        let waiting = go(&home, &pear, &[]);
+
+        herdr_turn(&home, &first, "idle", 100, 0);
+        let idle = read(&home, &pear);
+        assert_eq!(idle.running, Some(0));
+
+        herdr_turn(&home, &first, "working", 100, 0);
+        let readers = [&apple, &pear].map(|root| {
+            on(&home, root, &["capacity", "--json"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        });
+        let [apple, pear]: [Read; 2] = readers.map(|reader| {
+            let out = reader.wait_with_output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            serde_json::from_slice(&out.stdout).unwrap()
+        });
+        assert!(apple.slots_paused.is_none() && pear.slots_paused.is_none());
+        assert_eq!(pear.running, Some(1));
+        assert!(pear.ungranted.is_empty(), "{pear:?}");
+        let history =
+            std::fs::read_to_string(home.join(".local/share/docket/wait-history.jsonl")).unwrap();
+        assert!(
+            pear.granted.iter().all(|grant| grant.ticket != waiting),
+            "total=1; idle read={idle:?}\nApple read={apple:?}\nPear read={pear:?}\nhistory:\n{history}"
+        );
+    }
+
+    #[test]
+    fn an_idle_launch_holds_its_slot_until_the_startup_observation_ends() {
+        for end in [Some("done"), Some("blocked"), None] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            project(&home, &home, "apple");
+            configure(&home, &[&home], "[builds]\nglobal = 1\n");
+            herdr(&home, &[]);
+            let first = go(&home, &home, &[]);
+            assert_eq!(read(&home, &home).next, std::slice::from_ref(&first));
+            let waiting = go(&home, &home, &[]);
+
+            herdr_turn(&home, &first, "idle", 100, 0);
+            for _ in 0..2 {
+                let idle = read(&home, &home);
+                assert_eq!(idle.running, Some(0), "{idle:?}");
+                assert_eq!(idle.free, Some(0), "{idle:?}");
+                assert!(idle.granted.is_empty(), "{idle:?}");
+            }
+
+            match end {
+                Some(status) => herdr_turn(&home, &first, status, 100, 0),
+                None => herdr(&home, &[]),
+            }
+            let stopped = read(&home, &home);
+            assert_eq!(stopped.running, Some(0), "{end:?}: {stopped:?}");
+            assert_eq!(stopped.next, [waiting], "{end:?}: {stopped:?}");
+            let events: Vec<String> = lines(&home)
+                .into_iter()
+                .filter(|line| line.ticket == first)
+                .map(|line| line.event)
+                .collect();
+            assert_eq!(
+                events,
+                ["startable", "waiting", "granted", "started", "freed"]
+            );
+        }
     }
 
     #[test]

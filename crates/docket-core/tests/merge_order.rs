@@ -4,7 +4,9 @@
 #[cfg(test)]
 mod merge_order {
     use docket_core::pull::{
-        receipt::{Allowed, BaseFreshness, CheckRollup, LiveCheck, Refused, Store, Verdict},
+        receipt::{
+            Allowed, BaseFreshness, CheckRollup, LiveCheck, PullHead, Refused, Store, Verdict,
+        },
         records::{ChangedFile, FileList},
     };
     use std::{
@@ -190,10 +192,13 @@ mod merge_order {
         }
 
         fn verdict(&self, head: &str, branch: &str) -> Result<Allowed, Refused> {
-            self.store()
-                .merge_verdict(head, branch, "main", LiveCheck::PASSING, &[], || {
-                    FileList::Unreadable
-                })
+            self.store().merge_verdict(
+                PullHead::new(head, branch, "main"),
+                || LiveCheck::PASSING,
+                || Some(git(&self.code, &["rev-parse", "main"])),
+                &[],
+                || FileList::Unreadable,
+            )
         }
     }
 
@@ -253,9 +258,13 @@ mod merge_order {
             .expect("store")
             .with_repos(Vec::new());
         assert_eq!(
-            store.merge_verdict(&head, BRANCH, "main", LiveCheck::PASSING, &[], || {
-                FileList::Unreadable
-            }),
+            store.merge_verdict(
+                PullHead::new(&head, BRANCH, "main"),
+                || LiveCheck::PASSING,
+                || panic!("no carry to corroborate"),
+                &[],
+                || FileList::Unreadable,
+            ),
             unavailable
         );
         // A writer holds the foreign project past the read bound.
@@ -300,9 +309,13 @@ mod merge_order {
             .expect("store")
             .with_repos(Vec::new());
         assert_eq!(
-            store.merge_verdict(&head, BRANCH, "main", LiveCheck::PASSING, &[], || {
-                FileList::Unreadable
-            }),
+            store.merge_verdict(
+                PullHead::new(&head, BRANCH, "main"),
+                || LiveCheck::PASSING,
+                || panic!("no carry to corroborate"),
+                &[],
+                || FileList::Unreadable,
+            ),
             Err(Refused::Verdict(Verdict::Missing))
         );
         fixture.approve(&head);
@@ -370,10 +383,9 @@ mod merge_order {
         let store = fixture.store();
         assert_eq!(
             store.merge_verdict(
-                &head,
-                BRANCH,
-                "develop",
-                LiveCheck::PASSING,
+                PullHead::new(&head, BRANCH, "develop"),
+                || LiveCheck::PASSING,
+                || panic!("no carry to corroborate"),
                 &passing,
                 records
             ),
@@ -383,10 +395,9 @@ mod merge_order {
         fixture.approve(&head);
         assert_eq!(
             store.merge_verdict(
-                &head,
-                BRANCH,
-                "develop",
-                LiveCheck::PASSING,
+                PullHead::new(&head, BRANCH, "develop"),
+                || LiveCheck::PASSING,
+                || panic!("no carry to corroborate"),
                 &passing,
                 records
             ),
@@ -408,9 +419,13 @@ mod merge_order {
         };
         // Step 1's live refusal comes before the blocker.
         assert_eq!(
-            fixture
-                .store()
-                .merge_verdict(&head, BRANCH, "main", behind, &[], || FileList::Unreadable),
+            fixture.store().merge_verdict(
+                PullHead::new(&head, BRANCH, "main"),
+                || behind,
+                || panic!("no carry to corroborate"),
+                &[],
+                || FileList::Unreadable,
+            ),
             Err(Refused::Verdict(Verdict::BaseBehind))
         );
         assert_eq!(fixture.verdict(&head, BRANCH), blocked(&["other-1"]));

@@ -235,6 +235,7 @@ impl Shell {
         let root = repo.root.clone();
         if let Action::Review(id) = action {
             let id = id.to_owned();
+            let url = p.url.clone();
             let review = kit::secondary(
                 t,
                 ("review", p.number),
@@ -243,7 +244,7 @@ impl Shell {
             )
             .on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
-                shell.review_question(&root, &id, cx);
+                shell.review_question(&root, &url, &id, cx);
             }));
             return (
                 review,
@@ -270,7 +271,7 @@ impl Shell {
                     cx.stop_propagation();
                     shell.pull_click(&format!("Approve #{}", pull.number));
                     if shell
-                        .decision_checkout()
+                        .pull_action_checkout(&root, &pull.url)
                         .is_some_and(|r| watched == r.watched())
                     {
                         shell.approve(&root, &pull, cx);

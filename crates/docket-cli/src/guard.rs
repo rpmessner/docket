@@ -11,6 +11,8 @@ struct Facts {
     data_root: PathBuf,
     data: Vec<&'static str>,
     config: PathBuf,
+    projects: PathBuf,
+    projects_local: PathBuf,
     owner_flags: [&'static str; 2],
     owner_commands: Vec<String>,
     owner_ui_send: &'static [&'static str],
@@ -34,12 +36,19 @@ pub(super) fn paths() -> io::Result<()> {
     // The wire protocol is dispatched before the public command catalog.
     owner_commands.push([remote::GROUP, remote::ACT].join(" "));
     owner_commands.sort_unstable();
+    let registry = docket_platform::registry_dir()
+        .ok_or_else(|| io::Error::other("no project registry directory"))?;
+    let registry = std::path::absolute(registry)?;
+    let [projects, projects_local] =
+        docket_platform::REGISTRY_FILES.map(|name| registry.join(name));
     output::json(&Facts {
         git_common,
         checkout: stores::GIT_AND_CHECKOUT,
         data_root: docket_platform::data_dir()?,
         data,
         config: docket_platform::window_config()?,
+        projects,
+        projects_local,
         owner_flags: [args::OWNER, args::OWNER_ALIAS],
         owner_commands,
         owner_ui_send: ui::OWNER_ACTIONS,

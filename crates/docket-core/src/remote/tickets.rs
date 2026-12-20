@@ -217,7 +217,7 @@ pub fn tickets(repo: &Repository, live: Option<&BTreeSet<String>>) -> Section<Ti
                 }),
                 state: match graph::state(repo, t, live) {
                     graph::State::Blocked => "blocked",
-                    graph::State::Ready => "ready",
+                    graph::State::Ready | graph::State::Stalled => "ready",
                     graph::State::Building => "building",
                     graph::State::Closed => "closed",
                 }

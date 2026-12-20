@@ -5,6 +5,10 @@ stateDiagram-v2
     Waiting --> Granted: Ranked / LogGranted, Notify
     Waiting --> NotStartable: Left / LogLeft
     Granted --> Running: TurnWorking / LogStarted
+    Granted --> Starting: StartSeenIdle / LogIdleStart
+    Starting --> Running: LaunchTurnWorking / LogContinued
+    Starting --> Stopped: Freed / LogFreed, Rerank
+    Starting --> Running: TurnWorking / LogFreed, LogStarted, LogUngranted, Warn
     Granted --> Stopped: StartSeenStopped / LogStarted, LogFreed, Rerank
     Granted --> Waiting: Lapsed / LogLapsed, PauseProject
     Granted --> NotStartable: Left / LogLeft, Rerank

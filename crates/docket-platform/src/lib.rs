@@ -32,6 +32,8 @@ mod protected_reads;
 pub mod protected_reads;
 #[cfg(feature = "window")]
 pub mod window_relaunch;
+#[cfg(feature = "client")]
+pub mod write_lock;
 #[cfg(any(
     all(feature = "client", not(feature = "window"), unix),
     all(feature = "window", target_os = "macos")
@@ -113,6 +115,9 @@ pub fn expand_home(path: PathBuf) -> PathBuf {
     }
     path
 }
+
+/// The shared project registry and its machine-local overlay, in merge order.
+pub const REGISTRY_FILES: [&str; 2] = ["projects.toml", "projects.local.toml"];
 
 /// Docket's project registry: `DOCKET_CONFIG_DIR`, else the folder holding the window config.
 #[must_use]
