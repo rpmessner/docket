@@ -96,6 +96,14 @@ pub(crate) fn all_projects_divider(t: Theme) -> Div {
         .map(crate::hit!("all projects divider"))
 }
 
+/// How many ranked tabs fit, the width they take with their overflow action, and how many
+/// waiting projects that action holds.
+pub(crate) struct Fit {
+    pub(crate) shown: usize,
+    pub(crate) width: u32,
+    pub(crate) hidden: usize,
+}
+
 /// Reserve the current tab first, then find the longest ranked prefix that
 /// also fits its overflow action. Hiding the last badge can cost more than
 /// showing it, so don't stop until the tabs alone exceed the budget.
@@ -107,9 +115,16 @@ pub(crate) fn fit_tabs(
     t: Theme,
     window: &mut Window,
     cx: &mut Context<Shell>,
-) -> usize {
+) -> Fit {
     let measure = |index, window: &mut Window, cx: &mut Context<Shell>| {
         width(row().children(tab(index, cx)), window, cx).saturating_add(2)
+    };
+    let chip = |remaining: usize, window: &mut Window, cx: &mut Context<Shell>| {
+        if remaining == 0 {
+            0
+        } else {
+            width(row().child(more(t, remaining)), window, cx).saturating_add(8)
+        }
     };
     let mut used = measure(current, window, cx);
     let mut remaining = waiting
@@ -117,7 +132,11 @@ pub(crate) fn fit_tabs(
         .enumerate()
         .filter(|(i, w)| Some(*i) != current && **w)
         .count();
-    let mut shown = 0;
+    let mut fit = Fit {
+        shown: 0,
+        width: used.saturating_add(chip(remaining, window, cx)),
+        hidden: remaining,
+    };
     for (i, needed) in waiting.iter().enumerate() {
         if Some(i) == current {
             continue;
@@ -127,16 +146,24 @@ pub(crate) fn fit_tabs(
             break;
         }
         remaining = remaining.saturating_sub(usize::from(*needed));
-        if remaining == 0
-            || used
-                .saturating_add(width(row().child(more(t, remaining)), window, cx))
-                .saturating_add(8)
-                <= room
-        {
-            shown = i.saturating_add(1);
+        let with_chip = used.saturating_add(chip(remaining, window, cx));
+        if with_chip <= room {
+            fit = Fit {
+                shown: i.saturating_add(1),
+                width: with_chip,
+                hidden: remaining,
+            };
         }
     }
-    shown
+    fit
+}
+
+/// The local project tabs that fit the top bar, ranked, with the room they were fitted in.
+struct LocalTabs {
+    projects: Vec<Shortcut>,
+    current: Option<usize>,
+    fit: Fit,
+    room: u32,
 }
 
 impl Shell {
@@ -162,12 +189,16 @@ impl Shell {
                 ),
         )
     }
-    fn machine_row(&self, t: Theme, cx: &Context<Self>) -> Div {
+    /// Machines, the Pairing button and the update pill: the top bar's leading cluster.
+    fn machine_left(&self, t: Theme, cx: &Context<Self>) -> Div {
         let machines = self.machine_bar(t, cx);
-        let left = match self.update_pill(t, cx) {
+        match self.update_pill(t, cx) {
             Some(pill) => row().min_w_0().max_w_full().child(machines).child(pill),
             None => machines,
-        };
+        }
+    }
+    fn machine_row(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let left = self.machine_left(t, cx);
         let Some(requests) = self.request_strip(t, cx) else {
             return left;
         };
@@ -183,6 +214,7 @@ impl Shell {
             left
         }
     }
+    /// Room for the project tabs. The machine row already holds the Pairing button.
     pub(crate) fn project_room(
         &self,
         t: Theme,
@@ -204,6 +236,54 @@ impl Shell {
         // Picker, gap, group padding, less one trailing 2px inter-tab gap.
         room.saturating_sub(width(row().child(projects_button(t, false)), window, cx))
             .saturating_sub(10)
+    }
+    /// Settle the top bar's shape for this frame. Wrap as if Pairing were its icon, its
+    /// narrowest form, then show its words only when the bar has room to spare: no project
+    /// waits behind "+N more" and the words fit in width no other control on their row uses
+    /// (`docket-q-238ab94e4228bfdc`, option A).
+    pub(in crate::view) fn fit_top_bar(
+        &mut self,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pairing.collapsed = true;
+        self.picker.wrapped = self.wrap_bar(t, window, cx);
+        if self.pairing_button_shown() {
+            let words = self.pairing_words_extra(t, window, cx);
+            self.pairing.collapsed = !self.pairing_words_fit(words, t, window, cx);
+        }
+    }
+    fn pairing_words_fit(
+        &self,
+        words: u32,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let tabs = self
+            .model
+            .as_ref()
+            .filter(|m| !m.repos.is_empty())
+            .map(|m| self.local_tabs(m, t, window, cx));
+        if tabs.as_ref().is_some_and(|tabs| tabs.fit.hidden > 0) {
+            return false;
+        }
+        // Unwrapped, Pairing shares its row with the project tabs: spare tab room is spare.
+        if let Some(tabs) = tabs.filter(|_| !self.picker.wrapped) {
+            return tabs.room.saturating_sub(tabs.fit.width) >= words;
+        }
+        // Otherwise the requests sit at the end of Pairing's row.
+        let mut used = width(self.machine_left(t, cx), window, cx);
+        if let Some(requests) = self.request_strip(t, cx) {
+            used = used
+                .saturating_add(width(row().child(requests), window, cx))
+                .saturating_add(8);
+        }
+        self.single_width()
+            .saturating_sub(2 * Theme::HEADER_GUTTER)
+            .saturating_sub(used)
+            >= words
     }
     pub(crate) fn compact_bar(&self) -> bool {
         self.size.width < px(900.)
@@ -352,29 +432,19 @@ impl Shell {
             })),
         )
     }
-    pub(in crate::view) fn project_header(
+    fn local_tabs(
         &self,
-        header: Div,
         model: &model::Model,
+        t: Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let t = model.theme.for_window(window);
-        if model.repos.is_empty() {
-            return header;
-        }
+    ) -> LocalTabs {
         let room = self.project_room(t, window, cx);
-        let mut line = row().min_w_0();
-        if !self.picker.wrapped
-            && let Some(requests) = self.request_strip(t, cx)
-        {
-            line = line.child(requests).child(top_bar_divider(t));
-        }
         let current = (!self.all_projects()).then_some(self.repo);
         let projects = self.ranked(model);
         let active = projects.iter().position(|p| Some(p.index) == current);
         let waiting = projects.iter().map(|p| p.count > 0).collect::<Vec<_>>();
-        let tab_room = self.tab_room_with_all_projects(
+        let room = self.tab_room_with_all_projects(
             room,
             current.is_some(),
             !projects.is_empty(),
@@ -382,8 +452,8 @@ impl Shell {
             window,
             cx,
         );
-        let shown = fit_tabs(
-            tab_room,
+        let fit = fit_tabs(
+            room,
             active,
             &waiting,
             |i, cx| {
@@ -398,6 +468,37 @@ impl Shell {
             window,
             cx,
         );
+        LocalTabs {
+            projects,
+            current,
+            fit,
+            room,
+        }
+    }
+    pub(in crate::view) fn project_header(
+        &self,
+        header: Div,
+        model: &model::Model,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = model.theme.for_window(window);
+        if model.repos.is_empty() {
+            return header;
+        }
+        let mut line = row().min_w_0();
+        if !self.picker.wrapped
+            && let Some(requests) = self.request_strip(t, cx)
+        {
+            line = line.child(requests).child(top_bar_divider(t));
+        }
+        let LocalTabs {
+            projects,
+            current,
+            fit,
+            ..
+        } = self.local_tabs(model, t, window, cx);
+        let shown = fit.shown;
         let mut visible = vec![None];
         let mut hidden = Vec::new();
         for (i, p) in projects.into_iter().enumerate() {

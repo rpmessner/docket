@@ -9,7 +9,7 @@ use std::{
 
 mod shortcuts;
 pub(crate) use shortcuts::{
-    adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button,
+    adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button, width,
 };
 
 const FILE: &str = "pinned-projects.json";

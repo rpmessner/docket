@@ -267,7 +267,7 @@ impl Shell {
         let grouped = self.machine_grouped();
         let mut bar = self.local_machine(t, grouped, cx);
         if !grouped {
-            return self.add_button(kit::group(t).child(bar), t, cx);
+            return self.pairing_button(self.add_button(kit::group(t).child(bar), t, cx), t, cx);
         }
         // Keep keyboard traversal stable even as the strip promotes the
         // current machine to the front of its scroll viewport.
@@ -356,7 +356,11 @@ impl Shell {
                     cx.stop_propagation();
                 }
             }));
-        self.add_button(kit::group(t).flex_none().child(tabs), t, cx)
+        self.pairing_button(
+            self.add_button(kit::group(t).flex_none().child(tabs), t, cx),
+            t,
+            cx,
+        )
     }
     pub(crate) fn far_work_link(
         target: &docket_core::stalled::ledger::Target,
@@ -691,7 +695,7 @@ impl Shell {
             window,
             cx,
         );
-        let shown = fit_tabs(tab_room, current, &needs, tab, t, window, cx);
+        let shown = fit_tabs(tab_room, current, &needs, tab, t, window, cx).shown;
         let mut hidden = Vec::new();
         let all_page = s.prefs.page.in_project(None);
         let mut visible = vec![None];
@@ -768,6 +772,7 @@ impl Shell {
             .gap_0()
             .track_focus(focus)
             .capture_key_down(Self::window_key)
+            .capture_key_down(cx.listener(Self::pairing_key))
             .capture_key_down(cx.listener(Self::menu_key))
             .when(!adding && !self.popup.open(), |root| {
                 root.capture_key_down(cx.listener(Self::text_key))
@@ -898,6 +903,19 @@ impl Shell {
                     .text_color(rgb(t.identity)),
             )
             .child(status.min_w_0().justify_end())
+            .child({
+                let label = self.pairing_label(name);
+                kit::secondary(t, "pair-machine", label.into(), kit::State::Rest)
+                    .on_key_down(kit::tab_key)
+                    .map(crate::hit!(label))
+                    .on_click(cx.listener({
+                        let recording = name.to_owned();
+                        move |shell, _, _, cx| {
+                            shell.pairing_open(&recording);
+                            cx.notify();
+                        }
+                    }))
+            })
             .when(state != State::Refreshing, |d| {
                 d.child(
                     kit::secondary(t, "retry", retry.into(), kit::State::Rest)

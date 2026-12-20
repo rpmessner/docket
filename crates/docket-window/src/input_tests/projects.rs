@@ -387,7 +387,9 @@ fn small_project_picker_marks_only_a_named_project() {
 fn project_marks_leave_room_for_overflow_and_shorten_long_names() {
     for (width, shown, more) in [
         (658., 2, "+3 more need you"),
-        (1198., 2, "+3 more need you"),
+        // The Pairing icon takes build-automation's room; it opens from "+3 more"
+        // (`pinned_project_opens_from_more`).
+        (1198., 1, "+3 more need you"),
     ] {
         let names = overflow_names(width);
         let mut s = seven_projects(width, names, 3);
@@ -416,6 +418,20 @@ fn project_marks_leave_room_for_overflow_and_shorten_long_names() {
         assert!(s.bounds(more).right() <= s.bounds("Project picker").left());
         assert!(s.bounds("Project picker").right() <= px(width));
     }
+}
+
+/// The pinned project the Pairing button leaves off the 1198 bar (docket-6wr) still opens
+/// from "+3 more"; it waits on nobody, so it follows the waiting ones.
+#[test]
+fn pinned_project_opens_from_more() {
+    let mut s = seven_projects(1198., overflow_names(1198.), 3);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell
+            .machines
+            .strip_fixture(&["laptop", "workbench", "long-machine-name"]);
+    });
+    s.draw();
+    s.opens_from_more("+3 more need you", "build-automation", false);
 }
 
 fn waiting_projects(width: f32) -> Session {
