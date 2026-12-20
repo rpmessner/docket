@@ -1,6 +1,7 @@
 use super::Reason;
+use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
 use rustix::{
-    net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt},
+    net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType},
     process, termios,
 };
 use std::{
@@ -78,8 +79,11 @@ pub(super) fn verify(checkout: &Path, common_dir: &Path) -> Result<(), Reason> {
     .map_err(|_error| Reason::OwnerCoreUnavailable)?;
     let address = SocketAddrUnix::new(&socket).map_err(|_error| Reason::OwnerCoreUnavailable)?;
     net::connect(&stream, &address).map_err(|_error| Reason::OwnerCoreUnavailable)?;
-    let peer = sockopt::socket_peercred(&stream).map_err(|_error| Reason::OwnerCoreUnavailable)?;
-    if peer.uid.as_raw() != uid || !same_user_program(peer.pid, uid, &herdr) {
+    let peer =
+        getsockopt(&stream, PeerCredentials).map_err(|_error| Reason::OwnerCoreUnavailable)?;
+    // Linux can report PID 0 when the peer is outside our PID namespace.
+    let peer_pid = process::Pid::from_raw(peer.pid()).ok_or(Reason::OwnerCoreUnavailable)?;
+    if peer.uid() != uid || !same_user_program(peer_pid, uid, &herdr) {
         return Err(Reason::OwnerCoreUnavailable);
     }
     if !registered_here(UnixStream::from(stream)).is_ok_and(|registered| registered) {
