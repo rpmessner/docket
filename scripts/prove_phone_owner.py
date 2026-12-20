@@ -74,9 +74,12 @@ def agent_terminal():
 
 
 def setup():
-    # These paths exist only in the private mount namespace (see wrapper).
-    assert sys.argv[1:] == ["--scratch-bootstrap"]
-    assert os.getuid() == 0 and not Path("/home").exists()
+    # Refuse direct invocation, especially if run as host root by mistake.
+    mapping = Path("/proc/self/uid_map").read_text().splitlines()
+    if (sys.argv[1:] != ["--scratch-bootstrap"] or __file__ != "/proof.py"
+            or os.getuid() != 0 or len(mapping) != 2 or mapping[0].split()[1] == "0"
+            or Path("/home").exists()):
+        raise SystemExit("Run via prove-phone-owner.sh in a rootless namespace.")
     for limit, value in [(resource.RLIMIT_CPU, 40), (resource.RLIMIT_AS, 1024**3),
                          (resource.RLIMIT_NPROC, 64), (resource.RLIMIT_FSIZE, 8 * 1024**2),
                          (resource.RLIMIT_CORE, 0)]:
@@ -115,6 +118,17 @@ def proof():
     assert RECORD.read_text() == "original fixture\n"
     ready = hc(OWNER, OWNER_UID, "read", "--lines", "30", "fixture-writer")
     assert "PROVED: ready" in ready, ready
+
+    def alternate(*args):
+        return subprocess.check_output(
+            command(OWNER, OWNER_UID, "env", "HC_SESSION=alternate",
+                    f"HC_SOCKET={OWNER}/run/herdr-core/alternate.sock", HC, *args), text=True, timeout=15)
+    alternate("run", "--bg", "--name", "wrong-core", "--label", "ticket=docket-1ph.2",
+              "--label", "scratch=1", "--no-notify", "--cwd", OWNER, PROBE)
+    stopped = json.loads(alternate("wait", "wrong-core", "--timeout", "2"))
+    alternate_screen = alternate("read", "--lines", "30", "wrong-core")
+    assert stopped.get("exit_code") == 0 and "NOT PROVED: not running directly" in alternate_screen, (stopped, alternate_screen)
+    print("a different core under the same owner UID could not prove its terminal belongs to the enrolled core", flush=True)
     hc(OWNER, OWNER_UID, "keys", "fixture-writer", "f", "i", "x", "t", "u", "r", "e", "enter")
     result = json.loads(hc(OWNER, OWNER_UID, "wait", "fixture-writer"))
     assert result.get("exit_code") == 0, result

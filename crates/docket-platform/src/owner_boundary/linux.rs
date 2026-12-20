@@ -4,10 +4,15 @@ use rustix::{
     process, termios,
 };
 use std::{
+    env,
     fs::{self, Metadata},
-    io,
-    os::unix::fs::{FileTypeExt, MetadataExt},
+    io::{self, BufRead, BufReader, Read, Write},
+    os::unix::{
+        fs::{FileTypeExt, MetadataExt},
+        net::UnixStream,
+    },
     path::{Component, Path, PathBuf},
+    time::Duration,
 };
 
 const HOME: &str = "/var/lib/docket-phone/owner";
@@ -64,7 +69,6 @@ pub(super) fn verify(checkout: &Path, common_dir: &Path) -> Result<(), Reason> {
     if !endpoint.file_type().is_socket() || endpoint.uid() != uid {
         return Err(Reason::OwnerCoreUnavailable);
     }
-    // Connect only: no command, status request, or implicit core startup.
     let stream = net::socket_with(
         AddressFamily::UNIX,
         SocketType::STREAM,
@@ -78,7 +82,74 @@ pub(super) fn verify(checkout: &Path, common_dir: &Path) -> Result<(), Reason> {
     if peer.uid.as_raw() != uid || !same_user_program(peer.pid, uid, &herdr) {
         return Err(Reason::OwnerCoreUnavailable);
     }
+    if !registered_here(UnixStream::from(stream)).is_ok_and(|registered| registered) {
+        return Err(Reason::NotOwnerTerminal);
+    }
     Ok(())
+}
+
+#[derive(serde::Serialize)]
+struct GetTerminal<'a> {
+    jsonrpc: &'static str,
+    id: u8,
+    method: &'static str,
+    params: TerminalSelector<'a>,
+}
+
+#[derive(serde::Serialize)]
+struct TerminalSelector<'a> {
+    terminal: &'a str,
+}
+
+#[derive(serde::Deserialize)]
+struct TerminalReply {
+    id: u8,
+    result: TerminalFacts,
+}
+
+#[derive(serde::Deserialize)]
+struct TerminalFacts {
+    state: String,
+    pid: i32,
+}
+
+// The environment supplies only a local lookup key. The verified core must
+// identify the calling process as the live terminal's root program.
+fn registered_here(mut stream: UnixStream) -> io::Result<bool> {
+    let Ok(terminal) = env::var("HC_TERMINAL_ID") else {
+        return Ok(false);
+    };
+    if !terminal.starts_with('t')
+        || terminal.len() > 32
+        || !terminal.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        return Ok(false);
+    }
+    let timeout = Some(Duration::from_millis(250));
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(timeout)?;
+    stream.set_write_timeout(timeout)?;
+    serde_json::to_writer(
+        &mut stream,
+        &GetTerminal {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "terminal.get",
+            params: TerminalSelector {
+                terminal: &terminal,
+            },
+        },
+    )?;
+    stream.write_all(b"\n")?;
+    let mut reply = Vec::new();
+    BufReader::new(stream)
+        .take(64 * 1024)
+        .read_until(b'\n', &mut reply)?;
+    let response: TerminalReply = serde_json::from_slice(&reply)?;
+    Ok(reply.ends_with(b"\n")
+        && response.id == 1
+        && response.result.state == "live"
+        && response.result.pid == process::getpid().as_raw_pid())
 }
 
 fn installed(path: &Path) -> Option<Metadata> {
