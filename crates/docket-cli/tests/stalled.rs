@@ -44,6 +44,33 @@ mod tests {
         assert!(out.status.success(), "{args:?}: {out:?}");
         String::from_utf8(out.stdout).unwrap()
     }
+    fn run_human(root: &Path, args: &[&str]) -> String {
+        let mut script = Command::new("script");
+        // BSD script takes an argv; util-linux takes a shell command.
+        #[cfg(target_os = "macos")]
+        script
+            .args(["-q", "/dev/null", env!("CARGO_BIN_EXE_docket")])
+            .args(args);
+        #[cfg(not(target_os = "macos"))]
+        script.args([
+            "-qec",
+            &format!("\"$DOCKET\" {}", args.join(" ")),
+            "/dev/null",
+        ]);
+        let out = script
+            .current_dir(root)
+            .env("SHELL", "/bin/sh")
+            .envs(super::support::sandbox(root))
+            .env("XDG_DATA_HOME", root)
+            .env("XDG_RUNTIME_DIR", root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("DOCKET", env!("CARGO_BIN_EXE_docket"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
+    }
+
     fn report(root: &Path, kind: &str) -> Report {
         let json = run(root, &["stalled", "--json"]);
         let report: Report = serde_json::from_str(&json).unwrap();
@@ -232,6 +259,166 @@ esac"#,
                 "{scope}"
             );
         }
+    }
+
+    fn research_build(root: &Path) {
+        fixture(root);
+        let ticket = root.join(format!("tickets/{ROOT}.md"));
+        let text = fs::read_to_string(&ticket).unwrap();
+        write!(
+            fs::File::create(ticket).unwrap(),
+            "{}",
+            text.replace("labels: []", "labels: [wayfinder:research]")
+        )
+        .unwrap();
+        run(root, &["update", ROOT, "--status", "in_progress"]);
+        writeln!(fs::File::create(root.join("pull")).unwrap(), "closed").unwrap();
+        crate::executable::install(
+            &root.join("hc"),
+            r#"#!/bin/sh
+case "$2" in
+--json) echo '{"terminals":[{"address":"t8","state":"live"}]}' ;;
+--all) echo '{"terminals":[{"address":"t8","state":"finished"}]}' ;;
+t8) echo '{"address":"t8","state":"live","labels":{"ticket":"docket-dnc.37.3"},"status":{"state":"done"}}' ;;
+esac"#,
+            0o700,
+        );
+    }
+
+    fn write_research_report(path: &Path) {
+        let folder = path.parent().unwrap();
+        fs::create_dir_all(folder).unwrap();
+        writeln!(fs::File::create(path).unwrap(), "# Findings").unwrap();
+        writeln!(
+            fs::File::create(folder.join("loop.md")).unwrap(),
+            "- Branch: feat/unpublished\n- Terminal: t8\n- Report: {}",
+            path.display()
+        )
+        .unwrap();
+    }
+
+    fn send_back_research(root: &Path, report: &str) -> String {
+        use docket_core::question::{
+            Action, Questions,
+            review::{Comment, Decision, Verdict},
+        };
+        #[derive(Deserialize)]
+        struct Card {
+            id: String,
+        }
+        let note = "notes/research/details.md";
+        fs::create_dir_all(root.join("notes/research")).unwrap();
+        writeln!(fs::File::create(root.join(note)).unwrap(), "# Details").unwrap();
+        let card: Card = serde_json::from_str(&run(
+            root,
+            &[
+                "review", "report", ROOT, "--note", note, "--note", report, "--json",
+            ],
+        ))
+        .unwrap();
+        let store = Questions::open(root).unwrap();
+        store
+            .respond(
+                &store.show(&card.id).unwrap(),
+                Action::Review(Verdict {
+                    decision: Decision::SendBack,
+                    next: None,
+                    comments: vec![Comment {
+                        note: report.into(),
+                        section: String::new(),
+                        text: "Check the sample.".into(),
+                    }],
+                }),
+            )
+            .unwrap();
+        card.id
+    }
+
+    #[test]
+    fn research_send_back_accounts_for_the_reviewed_report() {
+        #[derive(Deserialize)]
+        struct Board {
+            tickets: Vec<QueueRow>,
+            needs_attention: Vec<Stop>,
+            unreported: Vec<ReportFile>,
+        }
+        #[derive(Deserialize)]
+        struct QueueRow {
+            id: String,
+            send_back: Option<SendBack>,
+            pickup: Option<String>,
+            stale_claim: Option<bool>,
+        }
+        #[derive(Deserialize)]
+        struct Stop {
+            id: String,
+            kind: String,
+        }
+        #[derive(Debug, Deserialize, PartialEq, Eq)]
+        struct SendBack {
+            question: String,
+            reviewed: String,
+        }
+        #[derive(Debug, Deserialize, PartialEq, Eq)]
+        struct ReportFile {
+            id: String,
+            report: std::path::PathBuf,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let canonical = dir.path().canonicalize().unwrap();
+        let root = canonical.as_path();
+        research_build(root);
+        let relative = format!("builds/{ROOT}/report.md");
+        let report = root.join(&relative);
+        let stalled = || serde_json::from_str::<Board>(&run(root, &["stalled", "--json"])).unwrap();
+        write_research_report(&report);
+        assert_eq!(
+            stalled().unreported,
+            [ReportFile {
+                id: ROOT.into(),
+                report: report.clone()
+            }]
+        );
+        for args in [&["stalled", "--json"][..], &["ready", "--go", "--json"]] {
+            assert!(!run(root, args).contains("\"send_back\""));
+        }
+        let id = send_back_research(root, &relative);
+        let after = stalled();
+        let ready: Vec<QueueRow> =
+            serde_json::from_str(&run(root, &["ready", "--go", "--json"])).unwrap();
+        assert_eq!(after.needs_attention[0].id, ROOT);
+        assert_eq!(after.needs_attention[0].kind, "turn_ended");
+        let ready_row = ready.iter().find(|row| row.id == ROOT).unwrap();
+        assert_eq!(ready_row.pickup.as_deref(), Some("turn_ended"));
+        assert_eq!(ready_row.stale_claim, Some(true));
+        let expected = SendBack {
+            question: id.clone(),
+            reviewed: relative,
+        };
+        for rows in [&after.tickets, &ready] {
+            let row = rows.iter().find(|row| row.id == ROOT).unwrap();
+            assert_eq!(row.send_back.as_ref(), Some(&expected));
+        }
+        assert_eq!(after.unreported, Vec::<ReportFile>::new());
+        for args in [&["stalled"][..], &["ready", "--go"]] {
+            let text = run_human(root, args);
+            assert_eq!(
+                text.matches(&format!("Research sent back ({id})")).count(),
+                1,
+                "{text}"
+            );
+        }
+
+        let revision = report.with_file_name("report-r2.md");
+        write_research_report(&revision);
+        assert_eq!(
+            stalled().unreported,
+            [ReportFile {
+                id: ROOT.into(),
+                report: revision
+            }]
+        );
     }
 
     #[test]
@@ -1014,25 +1201,7 @@ esac"#,
         let root = dir.path();
         fixture(root);
         assert_eq!(report(root, "stalled").skipped.len(), 2);
-        // BSD script takes the command as argv after the transcript file;
-        // util-linux requires a shell command and -e to return its status.
-        #[cfg(target_os = "macos")]
-        let args = ["-q", "/dev/null", env!("CARGO_BIN_EXE_docket"), "stalled"];
-        #[cfg(not(target_os = "macos"))]
-        let args = ["-qec", "\"$DOCKET\" stalled", "/dev/null"];
-        let out = Command::new("script")
-            .current_dir(root)
-            .env("SHELL", "/bin/sh")
-            .envs(super::support::sandbox(root))
-            .env("XDG_DATA_HOME", root)
-            .env("XDG_RUNTIME_DIR", root)
-            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
-            .env("DOCKET", env!("CARGO_BIN_EXE_docket"))
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        let text = run_human(root, &["stalled"]);
         assert!(text.contains("docket-dnc.37.3 Land integration — build status unknown"));
         assert!(text.contains("docket-dnc.38 Choose an owner — build status unknown"));
         assert_eq!(

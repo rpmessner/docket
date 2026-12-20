@@ -380,7 +380,51 @@ struct Ready<'a> {
     hold: Option<&'a docket_core::pickup::Hold>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pulls_checked: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    send_back: Option<SendBack<'a>>,
 }
+
+#[derive(Serialize)]
+pub(super) struct SendBack<'a> {
+    question: &'a str,
+    reviewed: &'a str,
+}
+
+impl<'a> SendBack<'a> {
+    pub(super) fn for_ticket(
+        questions: &'a [docket_core::question::Question],
+        id: &str,
+    ) -> Option<Self> {
+        use docket_core::question::review::{Decision, latest, verdict};
+        let review = latest(questions, id)?;
+        if verdict(review)?.decision != Decision::SendBack {
+            return None;
+        }
+        let build = std::path::Path::new("builds").join(id);
+        let report = review
+            .evidence
+            .iter()
+            .filter_map(|item| {
+                let path = std::path::Path::new(item);
+                if path.parent()? != build {
+                    return None;
+                }
+                let round = docket_core::doc::report_round(path.file_name()?.to_str()?)?;
+                Some((round, item))
+            })
+            .max_by_key(|(round, _)| *round)
+            .map(|(_, item)| item);
+        Some(Self {
+            question: &review.header.id,
+            reviewed: report.or_else(|| review.evidence.first())?,
+        })
+    }
+
+    pub(super) fn human(&self, mut out: impl Write, indent: &str) -> io::Result<()> {
+        writeln!(out, "{indent}Research sent back ({})", self.question)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Facts {
     reviews: Option<std::collections::BTreeMap<String, u64>>,
@@ -782,6 +826,9 @@ fn write_ticket_status(
     } else if docket_core::graph::stale_claim(ticket, live) {
         writeln!(out, "  claimed, nothing running")?;
     }
+    if let Some(send_back) = SendBack::for_ticket(&facts.questions, &ticket.id) {
+        send_back.human(out, "  ")?;
+    }
     Ok(())
 }
 
@@ -865,6 +912,7 @@ pub(crate) fn tickets(
                     hold: facts.holds.get(&ticket.id),
                     pulls_checked: matches!(list, List::Go { .. })
                         .then_some(facts.reviews.is_some()),
+                    send_back: SendBack::for_ticket(&facts.questions, &ticket.id),
                 })
                 .collect::<Vec<_>>(),
         );
