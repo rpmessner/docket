@@ -80,7 +80,7 @@ fn direct_footer() {
         for (state, labels) in [
             (
                 "well",
-                ["Coordinator: t42", "Focus", "3 running", "Build limit: 8"],
+                ["Coordinator: t42", "Focus", "3 running", "Builds: 8"],
             ),
             (
                 "none",
@@ -88,7 +88,7 @@ fn direct_footer() {
                     "No coordinator",
                     "Start coordinator",
                     "3 running",
-                    "Build limit: 8",
+                    "Builds: 8",
                 ],
             ),
             (
@@ -221,7 +221,7 @@ fn footer_ended_and_full() {
             "3 running · Approved work waits: limit reached",
             theme.muted,
         ),
-        ("Build limit: 3", theme.foreground),
+        ("Builds: 3", theme.foreground),
     ] {
         assert_ink(&frame, s.bounds(label), color);
     }
@@ -269,8 +269,8 @@ fn footer_tab_order() {
     super::key(&mut s, "enter");
     assert!(s.visible("Global-+"));
     for label in [
-        "Build limit: 7",
-        "Build limit: 8",
+        "Builds: 7",
+        "Builds: 8",
         "Set build limit",
         "3 running · repo 3/1",
     ] {
