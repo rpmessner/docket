@@ -7,10 +7,10 @@ use gpui::{
     Animation, AnimationExt, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px, rgb,
 };
 
-#[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
     pub editor: Option<&'a gpui::Entity<crate::editor::Editor>>,
     pub marked: Option<&'a std::collections::BTreeSet<usize>>,
+    pub always: Option<gpui::Stateful<Div>>,
     pub resend: bool,
     pub online: bool,
 }
@@ -53,6 +53,23 @@ fn row() -> Div {
 }
 fn label(text: &'static str, t: Theme) -> Div {
     div().text_xs().text_color(rgb(t.muted)).child(text)
+}
+fn check_mark(t: Theme, checked: bool) -> Div {
+    div()
+        .size(px(18.))
+        .flex_none()
+        .rounded(px(5.))
+        .border_2()
+        .border_color(rgb(t.needs_you))
+        .bg(rgb(t.well))
+        .when(checked, |b| b.child(Icon::Check.draw(14., t.accent)))
+}
+fn toggled(checked: bool) -> gpui::Toggled {
+    if checked {
+        gpui::Toggled::True
+    } else {
+        gpui::Toggled::False
+    }
 }
 fn question_frame(t: Theme) -> Div {
     stack()
@@ -825,12 +842,61 @@ impl Shell {
             }
         }
     }
+    fn always_checkbox(
+        &self,
+        q: &Question,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        if !waiting(q) || !q.header.kind.allows_standing_answer() {
+            return None;
+        }
+        let root = self.inbox_root()?.to_owned();
+        let id = q.header.id.clone();
+        let revision = q.history.len();
+        let checked = self.inbox.always.get(&id) == Some(&revision);
+        let text = "Always give this answer";
+        Some(
+            kit::control(
+                t,
+                "always",
+                text.into(),
+                kit::Kind::Check,
+                t.accent,
+                Rail::Rest,
+            )
+            .bg(gpui::transparent_black())
+            .border_color(gpui::transparent_black())
+            .px_1()
+            .gap_2()
+            .aria_toggled(toggled(checked))
+            .child(check_mark(t, checked))
+            .child(text)
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.inbox_root() == Some(root.as_path())
+                    && s.question(&id).is_some_and(|q| {
+                        waiting(q)
+                            && q.header.kind.allows_standing_answer()
+                            && q.history.len() == revision
+                    })
+                {
+                    if s.inbox.always.get(&id) == Some(&revision) {
+                        s.inbox.always.remove(&id);
+                    } else {
+                        s.inbox.always.insert(id.clone(), revision);
+                    }
+                    cx.notify();
+                }
+            })),
+        )
+    }
     fn responses(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
         let id = &q.header.id;
         let inputs =
             Inputs {
                 editor: self.inbox.editors.get(id),
                 marked: self.inbox.marked.get(id),
+                always: self.always_checkbox(q, t, cx),
                 online: true,
                 resend: self.inbox.notices.get(id).is_some_and(|n| {
                     n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
@@ -897,25 +963,28 @@ impl Shell {
                 if !inputs.online {
                     return body;
                 }
-                actions = actions.child(
-                    kit::control(
-                        t,
-                        "write",
-                        "Send answer".into(),
-                        if h.kind == Kind::Text {
-                            kit::Kind::Primary
-                        } else {
-                            kit::Kind::Secondary
-                        },
-                        t.accent,
-                        Rail::Rest,
-                    )
-                    .px_2()
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        let text = input.read(cx).text.clone();
-                        send(s, Response::Write(text), cx);
-                    })),
-                );
+                let submit = kit::control(
+                    t,
+                    "write",
+                    "Send answer".into(),
+                    if h.kind == Kind::Text {
+                        kit::Kind::Primary
+                    } else {
+                        kit::Kind::Secondary
+                    },
+                    t.accent,
+                    Rail::Rest,
+                )
+                .px_2()
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    let text = input.read(cx).text.clone();
+                    send(s, Response::Write(text), cx);
+                }));
+                actions = if let Some(always) = inputs.always {
+                    actions.child(row().child(submit).child(always))
+                } else {
+                    actions.child(submit)
+                };
             }
             if !inputs.online {
                 return body;
@@ -1007,21 +1076,7 @@ impl Shell {
                     }))
                     .border_color(rgb(if recommended { t.accent } else { t.background }))
                     .when(multi, |d| {
-                        d.aria_toggled(if marked {
-                            gpui::Toggled::True
-                        } else {
-                            gpui::Toggled::False
-                        })
-                        .child(
-                            div()
-                                .size(px(18.))
-                                .flex_none()
-                                .rounded(px(5.))
-                                .border_2()
-                                .border_color(rgb(t.needs_you))
-                                .bg(rgb(t.well))
-                                .when(marked, |b| b.child(Icon::Check.draw(14., t.accent))),
-                        )
+                        d.aria_toggled(toggled(marked)).child(check_mark(t, marked))
                     })
                     .child(text)
                     .when(!multi, |d| d.child(Icon::Right.draw(14., t.accent)))
