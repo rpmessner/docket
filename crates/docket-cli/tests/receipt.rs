@@ -829,6 +829,10 @@ x-house:
 
     #[test]
     fn paired_v2_receipt_keeps_exact_six_key_v1_verdict_and_survives_unpair() {
+        #[derive(serde::Deserialize)]
+        struct UnpairReport {
+            status: docket_core::pull::signed::PairStatus,
+        }
         let dir = setup("repos");
         let root = dir.path();
         let transcript_id = seed_v2_receipt(root);
@@ -887,6 +891,14 @@ x-house:
             "--json",
         ]);
         assert!(unpaired.status.success(), "{unpaired:?}");
+        let outcome: UnpairReport = serde_json::from_slice(&unpaired.stdout).unwrap();
+        assert!(matches!(
+            outcome.status,
+            docket_core::pull::signed::PairStatus::Revoked { .. }
+        ));
+        assert!(std::str::from_utf8(&unpaired.stderr).unwrap().contains(
+            "Cannot verify key deletion: no hardware key provider is configured on this host"
+        ));
         let after_unpair = show(root, true);
         assert!(after_unpair.approved);
         assert_eq!(after_unpair.reason, "owner_approved");
