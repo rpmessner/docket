@@ -5,6 +5,7 @@ mod reader;
 use new::Receipt;
 mod pickup;
 pub(crate) mod receipts;
+pub(crate) mod slots;
 mod view;
 use crate::{
     Shell,
