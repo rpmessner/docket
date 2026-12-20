@@ -102,7 +102,7 @@ impl Picker {
             choices.extend(
                 repos
                     .into_iter()
-                    .filter(|r| model.parked.contains(&r.root))
+                    .filter(|r| r.watched() || model.parked.contains(&r.root))
                     .map(|r| Choice::Project(r.root.clone())),
             );
         } else {

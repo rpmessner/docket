@@ -28,7 +28,7 @@ impl ProjectOrder {
     pub(super) fn read(model: &model::Model) -> Self {
         let mut repos = Vec::new();
         for (_, repo) in model.active_projects() {
-            if !repos.contains(&repo.root) {
+            if !repo.watched() && !repos.contains(&repo.root) {
                 repos.push(repo.root.clone());
             }
         }

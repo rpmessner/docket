@@ -7,6 +7,16 @@ use docket_core::{
 use std::collections::BTreeMap;
 
 fn open(width: f32, active: &[&str], ordered: &[&str], parked: &[&str]) -> Session {
+    open_with_watch(width, active, ordered, parked, &[])
+}
+
+fn open_with_watch(
+    width: f32,
+    active: &[&str],
+    ordered: &[&str],
+    parked: &[&str],
+    watched: &[&str],
+) -> Session {
     let dir = tempfile::tempdir().expect("project settings");
     let roots = |names: &[&str]| {
         names
@@ -15,7 +25,7 @@ fn open(width: f32, active: &[&str], ordered: &[&str], parked: &[&str]) -> Sessi
             .collect::<Vec<_>>()
     };
     let repos = active.iter().chain(parked).copied().collect::<Vec<_>>();
-    for root in roots(&repos) {
+    for root in roots(&repos).into_iter().chain(roots(watched)) {
         fs::create_dir_all(root.join("tickets")).expect("project");
         assert!(
             std::process::Command::new("git")
@@ -29,9 +39,10 @@ fn open(width: f32, active: &[&str], ordered: &[&str], parked: &[&str]) -> Sessi
     let config = dir.path().join("config.toml");
     writeln!(
         fs::File::create_new(&config).unwrap(),
-        "repos = {:?}\nparked = {:?}\n[builds]\nglobal = 3\norder = {:?}",
+        "repos = {:?}\nparked = {:?}\nwatch = {:?}\n[builds]\nglobal = 3\norder = {:?}",
         roots(&repos),
         roots(parked),
+        roots(watched),
         roots(ordered),
     )
     .unwrap();
@@ -250,6 +261,23 @@ fn long_project_name_stays_clear_of_all_controls_at_minimum_width() {
     }
     assert!(s.bounds(&format!("Pin {name}")).right() < px(520.));
     capture(&mut s, "order-long-name-520");
+}
+
+#[test]
+fn watch_only_projects_follow_build_projects_without_move_controls() {
+    let mut s = open_with_watch(
+        1198.,
+        &["birch", "cedar"],
+        &["birch"],
+        &["lagoon"],
+        &["atlas"],
+    );
+    assert_rows(&mut s, &["birch", "cedar", "atlas", "lagoon"]);
+    assert!(s.visible("Disabled Move down cedar"));
+    assert!(!s.visible("Place 3 atlas"));
+    assert!(!s.visible("Move up atlas") && !s.visible("Disabled Move up atlas"));
+    assert!(!s.visible("Move down atlas") && !s.visible("Disabled Move down atlas"));
+    assert!(s.visible("Park atlas") && s.visible("Pin atlas"));
 }
 
 #[test]
