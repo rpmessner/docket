@@ -170,8 +170,10 @@ pub(crate) fn project_merge_settings(main: &Path) -> Option<(String, Vec<String>
             paths
         }
     };
-    let toml::Value::String(kind) = repo.project_type? else {
-        return None;
+    let kind = match repo.project_type {
+        None => "production".to_owned(),
+        Some(toml::Value::String(kind)) => kind,
+        Some(_) => return None,
     };
     Some((kind, protected))
 }

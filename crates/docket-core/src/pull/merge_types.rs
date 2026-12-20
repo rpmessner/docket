@@ -26,7 +26,12 @@ enum Rule {
     GateOnly,
 }
 
-impl Policy {
+pub(super) struct FactoryPolicy {
+    owner_approve: bool,
+    policy: Policy,
+}
+
+impl FactoryPolicy {
     pub(super) fn load(skills: &Path, kind: &str, mut protected: Vec<String>) -> Option<Self> {
         let reference = git(skills, &["symbolic-ref", "refs/remotes/origin/HEAD"])?;
         let reference = reference.trim_end_matches('\n');
@@ -42,9 +47,7 @@ impl Policy {
         };
         let config = &doc["x-house"]["merge-types"];
         let rule = &config["types"][kind];
-        if rule["owner_approve"].as_bool()? || kind == "production" {
-            return None;
-        }
+        let owner_approve = rule["owner_approve"].as_bool()?;
         // Dispatch selects the commands according to this field; the stage log attests their pass.
         if !matches!(rule["gate"].as_str()?, "full" | "builds-and-tests") {
             return None;
@@ -60,9 +63,22 @@ impl Policy {
         protected
             .iter()
             .all(|path| path_valid(path.strip_suffix('/').unwrap_or(path)))
-            .then_some(Self { rule, protected })
+            .then_some(Self {
+                owner_approve,
+                policy: Policy { rule, protected },
+            })
     }
 
+    pub(super) fn into_typed(self) -> Option<Policy> {
+        (!self.owner_approve).then_some(self.policy)
+    }
+
+    pub(super) const fn needs_review(&self) -> bool {
+        self.policy.needs_review()
+    }
+}
+
+impl Policy {
     pub(super) const fn needs_review(&self) -> bool {
         matches!(self.rule, Rule::GateAndReview)
     }

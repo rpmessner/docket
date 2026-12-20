@@ -10,7 +10,14 @@ use super::{
     valid_head,
 };
 use serde::{Deserialize, Serialize};
-pub use store::{Allowed, PairedPublish, PullChanges, PullHead, Store};
+pub use store::{Allowed, PairedPublish, PullChanges, PullHead, Store, review_routing};
+
+/// Pre-pull build review routing.
+#[derive(Debug, Default, Serialize)]
+pub struct ReviewRouting {
+    pub project_type: Option<String>,
+    pub needs_review: Option<bool>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
