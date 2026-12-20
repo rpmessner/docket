@@ -106,7 +106,7 @@ fn largest_epic_routes_miss_every_card() -> std::io::Result<()> {
         .epics
         .first()
         .ok_or_else(|| std::io::Error::other("missing epic"))?;
-    check_clearance(&Diagram::new(epic, &repo, &BTreeSet::new(), None));
+    check_clearance(&Diagram::new(epic, &repo, &BTreeSet::new(), None, None));
     Ok(())
 }
 fn check_clearance(diagram: &Diagram) {
