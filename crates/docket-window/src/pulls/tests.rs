@@ -18,6 +18,30 @@ pub(crate) fn seed_reviews(feed: &mut super::Feed, root: &Path, ids: &[&str]) {
     feed.listings.insert(root.to_owned(), cache);
 }
 
+pub(crate) fn seed_ledger_pulls(feed: &mut super::Feed, root: &Path) {
+    let mut cache = super::Cache::new(super::Instant::now());
+    cache.rows = Some(
+        [
+            (84, "Keep exports in date order", "2026-12-13"),
+            (39, "Respect quiet hours on tablets", "2026-12-15"),
+        ]
+        .into_iter()
+        .flat_map(|(number, title, date)| {
+            parse(
+                SAMPLE
+                    .replace("\"number\":7", &format!("\"number\":{number}"))
+                    .replace("/pull/7", &format!("/pull/{number}"))
+                    .replace("2026-12-13", date)
+                    .replace("Rebuild index", title)
+                    .as_bytes(),
+            )
+            .unwrap()
+        })
+        .collect(),
+    );
+    feed.listings.insert(root.to_owned(), cache);
+}
+
 pub(crate) fn seed_harbour_pulls(
     feed: &mut super::Feed,
     root: &Path,
