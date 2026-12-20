@@ -1,9 +1,9 @@
 use crate::{CliError, output, usage};
 use serde::Serialize;
 use std::{
-    env, fs,
+    fs,
     io::{self, ErrorKind, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 #[derive(Clone, Copy, Serialize)]
@@ -31,12 +31,6 @@ struct Report {
     message: Option<&'static str>,
 }
 
-fn foreman_dir() -> Option<PathBuf> {
-    env::var_os("FOREMAN_CONFIG_DIR")
-        .map(PathBuf::from)
-        .or_else(|| env::home_dir().map(|home| home.join(".config/foreman")))
-}
-
 fn at(path: &Path, error: &io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
@@ -62,7 +56,7 @@ fn copy_new(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<bool> {
 
 pub(super) fn adopt(json: bool) -> Result<(), CliError> {
     let mut report = Report::default();
-    if let Some(source) = foreman_dir() {
+    if let Some(source) = docket_platform::foreman_registry_source_dir() {
         for file in FILES {
             let path = source.join(file.source);
             let bytes = match fs::read(&path) {
