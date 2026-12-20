@@ -13,7 +13,7 @@ use docket_core::{
         JobKind, Occupied, SlotSettings,
         history::{History, WaitLine},
         inputs, notice,
-        reading::{self, Action, Reading, Refusal, Seen},
+        reading::{self, Action, Allocation, Reading, Refusal, Seen, Usage},
     },
 };
 use jiff::{Timestamp, Unit, tz::TimeZone};
@@ -30,6 +30,57 @@ use std::{
 /// Longest wait for another reader's read, rank and append. It covers a full
 /// Herdr snapshot, which is taken under the lock.
 const LOCK_WAIT: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Copy)]
+enum Reader<'a> {
+    Coordinator(Option<Action<'a>>),
+    Window,
+}
+
+/// A Builds menu has no coordinator or project of its own. Anchor the shared
+/// capacity reader in a configured checkout without changing grant pauses.
+pub(super) fn allocation(config: &Config, limits: &Limits) -> Option<Allocation> {
+    let total = limits.global?;
+    let repo = config.repos.iter().find_map(|root| {
+        let Ok(repo) = Repository::load(&docket_platform::expand_home(root.clone())) else {
+            return None;
+        };
+        repo.prefix()?;
+        Some(repo)
+    })?;
+    let Ok(machine) = Machine::load(&repo, config) else {
+        return None;
+    };
+    let Ok(settings) = machine.rank_settings(
+        &repo,
+        &BuildSettings::new(limits, config, machine.caps(&repo)),
+    ) else {
+        return None;
+    };
+    let usage = if let Ok((Some(snapshot), _, Slots::Ranked(reading))) =
+        machine.read_slots(&repo, config, &settings, Reader::Window)
+    {
+        let counted = crate::capacity::counted(&snapshot.builds, Some(&reading));
+        Some(Usage {
+            running: limits.capacity(None, None, Some(&counted)).running?,
+            granted: reading.granted.len(),
+            waiting: reading.waiting.len(),
+            lent: reading.lent,
+        })
+    } else {
+        None
+    };
+    Some(Allocation {
+        total,
+        projects: settings
+            .projects
+            .into_iter()
+            .filter(|p| !p.parked)
+            .map(|p| p.name)
+            .collect(),
+        usage,
+    })
+}
 
 /// What this read did with slots.
 #[derive(Debug)]
@@ -237,6 +288,22 @@ impl Machine {
         settings: &BuildSettings,
         action: Option<Action<'_>>,
     ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
+        let settings = self.rank_settings(reader, settings)?;
+        self.read_slots(reader, config, &settings, Reader::Coordinator(action))
+    }
+
+    fn read_slots(
+        &self,
+        reader: &Repository,
+        config: &Config,
+        settings: &SlotSettings,
+        mode: Reader<'_>,
+    ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
+        let (coordinator, action, lock_wait) = match mode {
+            Reader::Coordinator(action) => (reader.prefix(), action, LOCK_WAIT),
+            // The window will retry. Do not stall a far snapshot behind another rank.
+            Reader::Window => (None, None, Duration::ZERO),
+        };
         // A finishing ask may name a build that left only its report.
         let mut built = BTreeSet::new();
         if let Some(Action::Ask { ticket, .. }) = action
@@ -248,7 +315,7 @@ impl Machine {
         // The snapshot is taken under the lock, so readers see builds in order.
         let locked = docket_platform::data_dir().and_then(|dir| {
             let history = History::new(&dir);
-            let lock = history.lock(LOCK_WAIT)?;
+            let lock = history.lock(lock_wait)?;
             Ok((history, lock))
         });
         let Ok(snapshot) = herdr::snapshot() else {
@@ -260,17 +327,15 @@ impl Machine {
         let slots = match locked {
             Err(error) => Slots::Paused(error.to_string()),
             Ok((history, lock)) => {
-                let settings = self.rank_settings(reader, settings)?;
                 let outcome = match history.read() {
                     Err(error) => Slots::Paused(error.to_string()),
                     Ok(lines) => {
-                        // A capacity read from a checkout is its coordinator reading its grants.
                         match rank(
                             &projects,
                             &snapshot,
-                            &settings,
+                            settings,
                             &lines,
-                            reader.prefix(),
+                            coordinator,
                             action,
                             &built,
                         ) {
