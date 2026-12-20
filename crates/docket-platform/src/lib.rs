@@ -32,6 +32,8 @@ mod protected_reads;
 pub mod protected_reads;
 #[cfg(feature = "window")]
 pub mod window_relaunch;
+#[cfg(feature = "client")]
+pub mod write_lock;
 #[cfg(any(
     all(feature = "client", not(feature = "window"), unix),
     all(feature = "window", target_os = "macos")
