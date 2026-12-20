@@ -2,7 +2,7 @@
 id: docket-c9s.1
 title: "stalled and ready carry a research send-back instead of a bare turn_ended"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-c9s
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 432."
+stage: "end"
 ---
 
 ## For you
