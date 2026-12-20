@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-/// Decision 9, highest first. Later tiers also order work inside the finishing tier.
+/// Decision 9, highest first after the P0 check. Later tiers also order work inside the finishing tier.
 pub const TIERS: [Tier; 8] = [
     Tier::Finishing,
     Tier::Unblocker,
@@ -40,7 +40,9 @@ fn by(tier: Tier, a: &Candidate<'_>, b: &Candidate<'_>) -> Ordering {
 }
 
 fn deciding(a: &Candidate<'_>, b: &Candidate<'_>) -> Option<Tier> {
-    TIERS.into_iter().find(|tier| by(*tier, a, b).is_ne())
+    ((a.job.priority == 0) != (b.job.priority == 0))
+        .then_some(Tier::Priority)
+        .or_else(|| TIERS.into_iter().find(|tier| by(*tier, a, b).is_ne()))
 }
 
 fn order(a: &Candidate<'_>, b: &Candidate<'_>) -> Ordering {
@@ -60,9 +62,11 @@ const fn guaranteed_under(cap: Option<usize>) -> bool {
 /// `jobs` are waiting jobs; a ticket already in `occupied` is never granted
 /// again. Pass 1 serves each unparked, unpaused project with a waiting job and
 /// nothing granted or running, longest since its last build start first
-/// (never started counts as longest). Pass 2 fills the remaining free slots by
-/// [`TIERS`] under each project's cap. With lending on it may use every free
-/// slot; with lending off it stops at the shared limit.
+/// (never started counts as longest). Pass 2 fills the remaining free slots
+/// under each project's cap. P0 comes before [`TIERS`] when ranking jobs within
+/// a project for its guarantee and when ranking jobs for the shared pass.
+/// With lending on the shared pass may use every free slot; with lending off
+/// it stops at the shared limit.
 #[must_use]
 pub fn rank(
     jobs: &[Job],

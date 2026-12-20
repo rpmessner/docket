@@ -108,10 +108,33 @@ mod tests {
     }
 
     #[test]
+    fn urgent_new_work_takes_the_next_free_shared_slot() {
+        let slots = settings(4, &[], Lending::On);
+        let occupied = [
+            busy("d0", "docket"),
+            busy("s0", "skills"),
+            busy("f0", "dotfiles"),
+            busy("s1", "skills"),
+        ];
+        let normal = [new("d1", "docket"), job("s2", "skills", JobKind::FixRound)];
+        let control = run(&normal, &occupied[..3], &slots);
+        assert_eq!(ids(&control), [("s2", Slot::Shared)]);
+        let urgent = Job {
+            priority: 0,
+            ..new("f1", "dotfiles")
+        };
+        let queue = [normal[0].clone(), normal[1].clone(), urgent];
+        assert!(run(&queue, &occupied, &slots).is_empty());
+        let next = run(&queue, &occupied[..3], &slots);
+        assert_eq!(ids(&next), [("f1", Slot::Shared)]);
+        assert_eq!(next[0].why, Why::Tier(Tier::Priority));
+    }
+
+    #[test]
     fn spare_goes_strictly_by_project_order() {
         let queue = [
             Job {
-                priority: 0,
+                priority: 1,
                 ..new("s1", "skills")
             },
             Job {
@@ -151,7 +174,7 @@ mod tests {
     fn unblocker_beats_project_order_and_higher_count_first() {
         let queue = [
             Job {
-                priority: 0,
+                priority: 1,
                 ..new("d1", "docket")
             },
             Job {
@@ -267,7 +290,7 @@ mod tests {
         // Better, then worse, on every tier below Finishing.
         let best = || Job {
             unblocks: 3,
-            priority: 0,
+            priority: 1,
             size: Size::Small,
             go_at: at(0),
             ..new("d-1", "docket")
@@ -303,25 +326,25 @@ mod tests {
             ),
             (
                 Tier::Priority,
-                edit(worst(), |j| j.priority = 0),
+                edit(worst(), |j| j.priority = 1),
                 edit(below(), |j| j.priority = 3),
             ),
             (
                 Tier::Size,
-                edit(worst(), |j| (j.priority, j.size) = (0, Size::Medium)),
+                edit(worst(), |j| (j.priority, j.size) = (1, Size::Medium)),
                 edit(below(), |j| j.size = Size::Large),
             ),
             (
                 Tier::TimeSinceGo,
                 edit(worst(), |j| {
-                    (j.priority, j.size, j.go_at) = (0, Size::Small, at(1));
+                    (j.priority, j.size, j.go_at) = (1, Size::Small, at(1));
                 }),
                 edit(below(), |j| j.go_at = at(2)),
             ),
             (
                 Tier::TicketId,
                 edit(worst(), |j| {
-                    (j.ticket, j.priority, j.size, j.go_at) = ("d-2".into(), 0, Size::Small, at(0));
+                    (j.ticket, j.priority, j.size, j.go_at) = ("d-2".into(), 1, Size::Small, at(0));
                 }),
                 edit(below(), |j| j.ticket = "d-3".into()),
             ),
@@ -400,10 +423,69 @@ mod tests {
             busy("d1", "docket"),
             busy("d2", "docket"),
         ];
-        let queue = [job("d9", "docket", JobKind::FixRound), new("s1", "skills")];
-        let g = run(&queue, &occupied, &settings(4, &[], Lending::On));
+        let finishing = job("d9", "docket", JobKind::FixRound);
+        let waiting = new("s1", "skills");
+        let urgent = Job {
+            priority: 0,
+            ..new("d10", "docket")
+        };
+        let queue = [finishing, waiting, urgent];
+        let slots = settings(4, &[], Lending::On);
+        let g = run(&queue, &occupied, &slots);
         assert_eq!(ids(&g), [("s1", Slot::Guaranteed)]);
         assert_eq!(g[0].why, Why::Guarantee);
+        let next = run(
+            &queue,
+            &[
+                occupied[0].clone(),
+                occupied[1].clone(),
+                busy("s1", "skills"),
+            ],
+            &slots,
+        );
+        assert_eq!(ids(&next), [("d10", Slot::Lent)]);
+    }
+
+    #[test]
+    fn a_project_uses_its_guaranteed_slot_for_its_urgent_job() {
+        let queue = [
+            job("d1", "docket", JobKind::FixRound),
+            Job {
+                priority: 0,
+                ..new("d2", "docket")
+            },
+        ];
+        let g = run(&queue, &[], &settings(1, &[], Lending::On));
+        assert_eq!(ids(&g), [("d2", Slot::Guaranteed)]);
+    }
+
+    #[test]
+    fn promoting_a_whole_priority_band_keeps_its_order() {
+        let occupied = [busy("d0", "docket"), busy("s0", "skills")];
+        let slots = settings(7, &["dotfiles"], Lending::On);
+        let control = [
+            new("s1", "skills"),
+            new("d1", "docket"),
+            job("s2", "skills", JobKind::FixRound),
+            edit(new("s3", "skills"), |j| j.unblocks = 1),
+        ];
+        let before = run(&control, &occupied, &slots);
+        assert_eq!(
+            ids(&before),
+            [
+                ("s2", Slot::Shared),
+                ("s3", Slot::Shared),
+                ("d1", Slot::Shared),
+                ("s1", Slot::Shared)
+            ]
+        );
+        let mut mixed = control.to_vec();
+        mixed.push(edit(new("s4", "skills"), |j| j.priority = 0));
+        let after = run(&mixed, &occupied, &slots);
+        assert_eq!(after[0].ticket, "s4");
+        assert_eq!(after[1..], before);
+        let urgent = control.map(|j| edit(j, |j| j.priority = 0));
+        assert_eq!(run(&urgent, &occupied, &slots), before);
     }
 
     #[test]
@@ -567,9 +649,14 @@ mod tests {
                 let served: BTreeSet<&str> = grants[..first].iter().map(|g| g.project.as_str()).collect();
                 prop_assert_eq!(hungry, served);
             }
-            // Outside the guarantee pass, no new start while finishing work waits.
-            if left.iter().any(|j| j.kind.finishing() && !capped(j)) {
-                prop_assert!(grants.iter().all(|g| g.slot == Slot::Guaranteed || g.kind.finishing()));
+            // Outside the guarantee pass, no new start while finishing work
+            // of equal or greater urgency waits.
+            for grant in grants.iter().filter(|g| g.slot != Slot::Guaranteed && !g.kind.finishing()) {
+                let started = jobs.iter().find(|j| j.ticket == grant.ticket).expect("job");
+                let finishing_waits = left.iter().any(|j| {
+                    j.kind.finishing() && !capped(j) && (j.priority == 0 || started.priority != 0)
+                });
+                prop_assert!(!finishing_waits);
             }
             // Pure: input order and repetition do not change the result.
             let mut reversed = jobs.clone();
