@@ -21,7 +21,7 @@ Docket stops depending on foreman's leftovers.
 
 - **Before:** three regression tests failed on the old code: the CLI printed the foreman copy notice; a write took the retired foreman lock; a note was signed by FOREMAN_ACTOR.
   **After:** all three pass. 49 focused tests pass (documents, write, foreign), including registry merging and lock contention between checkouts.
-- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 1ab2afb4 on base 9d4c274f, after merging the work branch: the one conflict (docket-platform lib.rs) kept #433's `foreman_registry_source_dir` for the explicit `docket registry adopt` and still drops the automatic fallback. 56 focused tests pass, including all four adopt cases.
+- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at a8a93c16 on base 88e64ddc. Conflicts with the work branch kept both sides: the registry loader shared with typed merge settings reads only docket's two registry files, the write lock keeps its owner diagnostics and stale-lock recovery for `.docket-write-lock` only, and the concurrent and live-writer tests check that single lock. 109 focused tests pass, including the three fallback regressions, explicit adoption, lock contention and the typed verdicts. `docs/platform.md` now says normal lookup uses docket's files and `docket registry adopt` is an explicit copy.
 - Before merge: work_mac has no docket registry yet; the owner step to update docket there and run `docket registry adopt` must be done first.
 - Nothing to try by hand on this machine: its registry is already docket's own.
 
