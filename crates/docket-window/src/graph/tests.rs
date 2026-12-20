@@ -60,6 +60,18 @@ fn fit_obeys_both_axes_and_zoom_limits() {
 }
 
 #[test]
+fn opening_keeps_the_top_left_of_oversized_attention() {
+    let top_left = point(350, 120);
+    let camera = Camera::opening(
+        point(800, 360),
+        point(1200, 1000),
+        Some((top_left, point(560, 800))),
+    );
+    assert_eq!(camera.percent, 65);
+    assert_eq!(camera.project(top_left), point(0, 0));
+}
+
+#[test]
 fn largest_epic_routes_miss_every_card() -> std::io::Result<()> {
     // dot-ttt's dependency shape, including isolated tickets and long fan-out.
     let dir = tempfile::tempdir()?;
@@ -174,6 +186,7 @@ fn arrows_walk_each_map_group_in_both_directions_without_wrapping() {
         cards: vec![],
         lines: vec![],
         extent: Pos::default(),
+        attention: None,
     })
     .collect();
     let mut view = Viewport {
@@ -234,11 +247,11 @@ fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     view.invalidate();
     assert!(view.prepare(&repo, None, &mut requested).is_none());
     assert_eq!(requested.as_deref(), Some("test-2"));
-    view.manual = Some(Camera::default());
+    view.framing = Framing::Manual(Camera::default());
     assert!(view.pointer(Event::Press, Point::default()).is_some());
     view.invalidate();
     assert!(view.prepare(&empty, None, &mut requested).is_some());
-    assert!(view.manual.is_none());
+    assert!(matches!(view.framing, Framing::Opening));
     assert_eq!(view.gesture, State::Idle);
 }
 

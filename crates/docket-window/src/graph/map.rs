@@ -264,7 +264,7 @@ impl Shell {
                         g.current = index;
                         self.selected = g.diagram().map(|d| d.id.clone());
                     }
-                    g.reset();
+                    g.open_epic_camera();
                 }
             }
         }

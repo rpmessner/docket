@@ -37,7 +37,31 @@ pub(super) struct Diagram {
     pub cards: Vec<Card>,
     pub lines: Vec<Line>,
     pub extent: Pos,
+    pub attention: Option<(Pos, Pos)>,
 }
+
+fn attention_bounds(cards: &[Card], first_column: i64) -> Option<(Pos, Pos)> {
+    let priority = |card: &Card| match card.state {
+        Status::Blocked | Status::Building => 3,
+        Status::Ready => 2,
+        Status::Closed => u8::from(card.origin.x == first_column),
+    };
+    let highest = cards.iter().map(priority).max()?;
+    cards
+        .iter()
+        .filter(|card| priority(card) == highest)
+        .map(|card| card.origin)
+        .fold(None, |bounds, min| {
+            let max = sum(min, point(WIDTH, HEIGHT));
+            Some(bounds.map_or((min, max), |(a, b)| {
+                (
+                    point(a.x.min(min.x), a.y.min(min.y)),
+                    point(b.x.max(max.x), b.y.max(max.y)),
+                )
+            }))
+        })
+}
+
 fn index(i: usize) -> i64 {
     i64::try_from(i).unwrap_or(i64::MAX)
 }
@@ -72,7 +96,7 @@ impl Diagram {
             .enumerate()
             .map(|(i, n)| (n.ticket.id.as_str(), (i, n)))
             .collect();
-        let cards = epic
+        let cards: Vec<_> = epic
             .nodes
             .iter()
             .map(|n| Card {
@@ -132,6 +156,7 @@ impl Diagram {
             light: 0,
             id: epic.id.to_owned(),
             title: epic.title.to_owned(),
+            attention: attention_bounds(&cards, x(0)),
             cards,
             lines,
             extent: point(
@@ -139,5 +164,39 @@ impl Diagram {
                 y(bottom).saturating_add(HEIGHT + 24),
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attention_falls_back_to_ready_then_the_first_column() {
+        let card = |state, x, y| Card {
+            id: String::new(),
+            title: String::new(),
+            state,
+            go: None,
+            finished: false,
+            sample: super::super::motion::Sample::default(),
+            in_review: false,
+            unblocks: 0,
+            origin: point(x, y),
+        };
+        let mut cards = [
+            card(Status::Closed, 24, 24),
+            card(Status::Closed, 24, 92),
+            card(Status::Ready, 298, 92),
+        ];
+        assert_eq!(
+            attention_bounds(&cards, 24),
+            Some((point(298, 92), point(508, 138)))
+        );
+        cards[2].state = Status::Closed;
+        assert_eq!(
+            attention_bounds(&cards, 24),
+            Some((point(24, 24), point(234, 138)))
+        );
     }
 }
