@@ -470,7 +470,7 @@ fn inline_actions() {
         s.bounds("Approval");
         assert_eq!(s.state().selection.as_deref(), Some(ticket));
         s.hit("Close");
-        s.bounds("tab Your steps 4");
+        s.bounds("Needs you badge 8");
         assert!(!s.visible(&format!("Done {id}")));
         s.hit(&format!("Show actions {id}"));
         s.hit(&format!("Hide actions {id}"));
@@ -508,6 +508,6 @@ fn inline_actions() {
         );
         s.hit(&format!("Done {}", rows[0].id));
         s.draw();
-        s.bounds("tab Your steps 2");
+        s.bounds("Needs you badge 6");
     }
 }
