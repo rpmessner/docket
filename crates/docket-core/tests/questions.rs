@@ -50,6 +50,16 @@ mod tests {
     }
 
     #[test]
+    fn question_list_uses_the_validated_ticket_snapshot() {
+        let (dir, store) = fixture();
+        let repo = Repository::load(dir.path()).unwrap();
+        let question = store.create(draft()).unwrap();
+        put(&dir.path().join("tickets/test-1.md"), "partial edit");
+        assert!(Questions::open(dir.path()).is_err());
+        assert_eq!(Questions::list_for(&repo).unwrap(), [question]);
+    }
+
+    #[test]
     fn partial_question_display_does_not_authorize_or_replace_a_pull_approval() {
         let (dir, store) = fixture();
         let url = "https://github.com/demo/alpha/pull/7";

@@ -227,7 +227,7 @@ impl Session {
         };
         self.state = change.to;
         match event {
-            Event::Lost | Event::Failed => self.revision.lost(),
+            Event::Lost | Event::Unconfirmed | Event::Failed => self.revision.lost(),
             Event::Incompatible => self.revision.observe(None, SystemTime::now()),
             Event::Received | Event::Refresh | Event::Wake => {}
         }
@@ -267,7 +267,7 @@ impl Session {
         }
         let event = match &result {
             Ok(_) => Event::Received,
-            Err(Problem::Lost) => Event::Lost,
+            Err(Problem::Lost) => Event::Unconfirmed,
             Err(Problem::Missing | Problem::Old) => Event::Incompatible,
             Err(Problem::Failed(_)) => Event::Failed,
         };
