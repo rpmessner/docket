@@ -357,13 +357,13 @@ fn project_badge_opens_results_when_only_a_review_waits() {
 
 #[test]
 fn accepting_a_review_leaves_only_the_question_in_the_badges() {
-    for (width, appearance) in [(658., Dark), (658., Light), (1198., Dark), (1198., Light)] {
-        let mut c = count_scene(width, appearance, true);
+    for (width, appearance) in [(658_u16, Dark), (658, Light), (1198, Dark), (1198, Light)] {
+        let mut c = count_scene(f32::from(width), appearance, true);
         let s = &mut c.s;
         assert!(s.visible("tab Questions 1"));
         assert!(s.visible("Results badge 1"));
         assert!(s.visible("repo 0 needs you 2"));
-        if width == 1198. {
+        if width == 1198 {
             assert!(!s.visible("decision total 2"));
             s.hit("Hide decisions");
             s.draw();
@@ -387,7 +387,7 @@ fn accepting_a_review_leaves_only_the_question_in_the_badges() {
         assert!(!s.visible("Results badge 0") && !s.visible("Results badge 1"));
         assert!(s.visible("tab Questions 1"));
         assert!(s.visible("repo 0 needs you 1"));
-        if width == 658. {
+        if width == 658 {
             assert!(s.visible("decision total 1"));
         }
         assert_eq!(stage(&c.root), Stage::Accepted);
