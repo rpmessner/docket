@@ -401,7 +401,11 @@ mod carry {
                 .output();
             let out = match result {
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    eprintln!("system attributes fixture requires bubblewrap");
+                    writeln!(
+                        std::io::stderr().lock(),
+                        "skipping the system attributes fixture: bubblewrap is not installed"
+                    )
+                    .expect("write test diagnostic");
                     return;
                 }
                 other => other.expect("run test in bubblewrap"),
@@ -409,8 +413,8 @@ mod carry {
             assert!(
                 out.status.success(),
                 "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
+                std::str::from_utf8(&out.stdout).unwrap_or("non-UTF-8 child stdout"),
+                std::str::from_utf8(&out.stderr).unwrap_or("non-UTF-8 child stderr")
             );
             return;
         }
