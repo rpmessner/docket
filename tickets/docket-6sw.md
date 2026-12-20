@@ -2,7 +2,7 @@
 id: docket-6sw
 title: "Carry the pairing ceremony between the approving and recording windows"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: ["docket-6wr"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 464."
+stage: "end"
 ---
 
 ## For you

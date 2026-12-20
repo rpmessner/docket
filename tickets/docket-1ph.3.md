@@ -2,7 +2,7 @@
 id: docket-1ph.3
 title: "Phone inbox: share the window's owner actions"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 465."
+stage: "end"
 ---
 
 ## For you
