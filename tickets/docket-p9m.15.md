@@ -2,7 +2,7 @@
 id: docket-p9m.15
 title: "Check a carried approval's base commits against GitHub"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-p9m
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged as pull request 429."
+stage: "end"
 ---
 
 ## For you
