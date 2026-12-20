@@ -498,19 +498,19 @@ fn status_vocabulary_board_lanes() {
 fn status_vocabulary_list_words_and_filter_order() {
     let mut s = atlas_status_fixture(1198.);
     go_action(&mut s, Action::List);
-    s.hit("Done");
+    s.hit("List status Done");
     s.draw();
     let mut prev = gpui::px(0.);
     for (id, word) in ATLAS_STATES {
         assert!(s.visible(&format!("List {id} {word}")), "{id}: {word}");
-        let filter = s.bounds(word);
+        let filter = s.bounds(&format!("List status {word}"));
         assert!(filter.left() > prev, "{word} is out of order");
         prev = filter.left();
     }
-    s.hit("Stalled");
+    s.hit("List status Stalled");
     s.draw();
     assert!(!s.visible(CLAIM));
-    s.hit("Stalled");
+    s.hit("List status Stalled");
     s.draw();
     assert!(s.visible(CLAIM));
 }
