@@ -57,20 +57,27 @@ pub(super) fn allocation(config: &Config, limits: &Limits) -> Option<Allocation>
     ) else {
         return None;
     };
-    let usage = if let Ok((Some(snapshot), _, Slots::Ranked(reading))) =
-        machine.read_slots(&repo, config, &settings, Reader::Window)
-    {
-        let counted = crate::capacity::counted(&snapshot.builds, Some(&reading));
-        Some(Usage {
-            running: limits.capacity(None, None, Some(&counted)).running?,
-            granted: reading.granted.len(),
-            waiting: reading.waiting.len(),
-            lent: reading.lent,
-        })
+    let observed = machine.read_slots(&repo, config, &settings, Reader::Window);
+    let usage = if let Ok((Some(snapshot), _, Slots::Ranked(reading))) = observed {
+        allocation_usage(limits, &snapshot, &reading)
     } else {
         None
     };
-    Some(Allocation {
+    Some(allocation_of(total, settings, usage))
+}
+
+fn allocation_usage(limits: &Limits, snapshot: &Snapshot, reading: &Reading) -> Option<Usage> {
+    let counted = crate::capacity::counted(&snapshot.builds, Some(reading));
+    Some(Usage {
+        running: limits.capacity(None, None, Some(&counted)).running?,
+        granted: reading.granted.len(),
+        waiting: reading.waiting.len(),
+        lent: reading.lent,
+    })
+}
+
+fn allocation_of(total: u32, settings: SlotSettings, usage: Option<Usage>) -> Allocation {
+    Allocation {
         total,
         projects: settings
             .projects
@@ -79,7 +86,7 @@ pub(super) fn allocation(config: &Config, limits: &Limits) -> Option<Allocation>
             .map(|p| p.name)
             .collect(),
         usage,
-    })
+    }
 }
 
 /// What this read did with slots.
@@ -88,7 +95,7 @@ pub(super) enum Slots {
     /// No total is set, or Herdr is unavailable: nothing is ranked or granted, as before.
     Unranked,
     /// The history could not be read or saved: nothing is granted.
-    Paused(String),
+    Paused(io::Error),
     /// A coordinator's action was refused: nothing was logged.
     Refused(Refusal),
     Ranked(Reading),
@@ -236,6 +243,7 @@ impl Machine {
         &'a self,
         reader: &'a Repository,
         config: &Config,
+        reviews: &(impl Fn(&Path) -> Option<BTreeMap<String, u64>> + Sync),
     ) -> io::Result<Vec<Project<'a>>> {
         // Each project's facts may wait on its forge for open pulls; read them side by side.
         let repos: Vec<(&Path, &Repository)> = std::iter::once((reader.root.as_path(), reader))
@@ -248,7 +256,7 @@ impl Machine {
         let facts: Vec<io::Result<Facts>> = std::thread::scope(|scope| {
             let reads: Vec<_> = repos
                 .iter()
-                .map(|(_, repo)| scope.spawn(|| Facts::read(repo, None)))
+                .map(|(_, repo)| scope.spawn(|| Facts::read_with_reviews(repo, None, reviews)))
                 .collect();
             reads
                 .into_iter()
@@ -299,9 +307,32 @@ impl Machine {
         settings: &SlotSettings,
         mode: Reader<'_>,
     ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
+        self.read_with(
+            reader,
+            config,
+            settings,
+            mode,
+            Read {
+                snapshot: herdr::snapshot,
+                reviews: crate::stalled::reviews,
+            },
+        )
+    }
+
+    fn read_with(
+        &self,
+        reader: &Repository,
+        config: &Config,
+        settings: &SlotSettings,
+        mode: Reader<'_>,
+        source: Read<
+            impl FnOnce() -> io::Result<Snapshot>,
+            impl Fn(&Path) -> Option<BTreeMap<String, u64>> + Sync,
+        >,
+    ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
+        let Read { snapshot, reviews } = source;
         let (coordinator, action, lock_wait) = match mode {
             Reader::Coordinator(action) => (reader.prefix(), action, LOCK_WAIT),
-            // The window will retry. Do not stall a far snapshot behind another rank.
             Reader::Window => (None, None, Duration::ZERO),
         };
         // A finishing ask may name a build that left only its report.
@@ -311,24 +342,24 @@ impl Machine {
         {
             built.insert(ticket.to_owned());
         }
-        let mut projects = self.projects(reader, config)?;
+        let mut projects = self.projects(reader, config, &reviews)?;
         // The snapshot is taken under the lock, so readers see builds in order.
         let locked = docket_platform::data_dir().and_then(|dir| {
             let history = History::new(&dir);
             let lock = history.lock(lock_wait)?;
             Ok((history, lock))
         });
-        let Ok(snapshot) = herdr::snapshot() else {
+        let Ok(snapshot) = snapshot() else {
             return Ok((None, reader_facts(projects), Slots::Unranked));
         };
         for project in &mut projects {
             project.facts.observe(project.repo, &snapshot);
         }
         let slots = match locked {
-            Err(error) => Slots::Paused(error.to_string()),
+            Err(error) => Slots::Paused(error),
             Ok((history, lock)) => {
                 let outcome = match history.read() {
-                    Err(error) => Slots::Paused(error.to_string()),
+                    Err(error) => Slots::Paused(error),
                     Ok(lines) => {
                         match rank(
                             &projects,
@@ -342,7 +373,7 @@ impl Machine {
                             Err(refusal) => Slots::Refused(refusal),
                             Ok(reading) => match history.append(&reading.lines) {
                                 Ok(()) => Slots::Ranked(reading),
-                                Err(error) => Slots::Paused(error.to_string()),
+                                Err(error) => Slots::Paused(error),
                             },
                         }
                     }
@@ -395,6 +426,69 @@ impl Machine {
             drop(wake.attempt(&route));
         }
     }
+}
+
+struct Read<Observe, Reviews> {
+    snapshot: Observe,
+    reviews: Reviews,
+}
+
+/// The window ranks with the same inputs and lock as capacity, but never lifts a
+/// project's lapse pause. Use its already fetched pull listings rather than
+/// running a forge request on every Herdr poll.
+#[cfg(feature = "window")]
+pub(super) fn window(
+    input: docket_window::SlotInput,
+) -> io::Result<docket_window::SlotObservation> {
+    use docket_window::{SlotObservation, SlotReading};
+    let docket_window::SlotInput {
+        config,
+        limits,
+        roots,
+        reviews,
+    } = input;
+    let Some(reader) = roots
+        .iter()
+        .find_map(|root| Repository::load(root).into_iter().next())
+    else {
+        return Ok(SlotObservation {
+            snapshot: herdr::window_snapshot().into_iter().next(),
+            slots: SlotReading::Loading,
+            allocation: None,
+        });
+    };
+    let machine = Machine::load(&reader, &config)?;
+    let settings = machine.rank_settings(
+        &reader,
+        &BuildSettings::new(&limits, &config, machine.caps(&reader)),
+    )?;
+    let (snapshot, _, slots) = machine.read_with(
+        &reader,
+        &config,
+        &settings,
+        Reader::Window,
+        Read {
+            snapshot: herdr::window_observer(),
+            reviews: |root: &Path| reviews.get(root).cloned(),
+        },
+    )?;
+    let usage = match (&snapshot, &slots) {
+        (Some(snapshot), Slots::Ranked(reading)) => allocation_usage(&limits, snapshot, reading),
+        _ => None,
+    };
+    let allocation = limits
+        .global
+        .map(|total| allocation_of(total, settings, usage));
+    let slots = match slots {
+        Slots::Ranked(reading) => SlotReading::Ranked(reading),
+        Slots::Paused(error) => SlotReading::paused(&error),
+        Slots::Unranked | Slots::Refused(_) => SlotReading::Loading,
+    };
+    Ok(SlotObservation {
+        snapshot,
+        slots,
+        allocation,
+    })
 }
 
 /// Latest report round in the ticket's build folder in the main checkout.
