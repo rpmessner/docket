@@ -276,6 +276,22 @@ pub(super) fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> 
             )
         })
 }
+fn step_warning(t: Theme, id: &str) -> Div {
+    crate::kit::unreadable_record(t, "Step unreadable")
+        .mt_3()
+        .mb_2()
+        .child(
+            div()
+                .w_full()
+                .truncate()
+                .font_family("monospace")
+                .text_size(px(11.))
+                .text_color(rgb(t.muted))
+                .child(id.escape_debug().to_string()),
+        )
+        .map(crate::hit!(format!("step unreadable {id}")))
+}
+
 impl Shell {
     pub(super) fn owner_rows(&self, index: usize) -> &[OwnerStep] {
         self.model
@@ -347,21 +363,7 @@ impl Shell {
             .as_ref()
             .and_then(|m| m.unreadable_step_records.get(&root))
             .map_or(&[][..], Vec::as_slice);
-        list = list.children(unreadable.iter().map(|id| {
-            crate::kit::unreadable_record(t, "Step unreadable")
-                .mt_3()
-                .mb_2()
-                .child(
-                    div()
-                        .w_full()
-                        .truncate()
-                        .font_family("monospace")
-                        .text_size(px(11.))
-                        .text_color(rgb(t.muted))
-                        .child(id.escape_debug().to_string()),
-                )
-                .map(crate::hit!(format!("step unreadable {id}")))
-        }));
+        list = list.children(unreadable.iter().map(|id| step_warning(t, id)));
         // The footer already explains the current missing or ambiguous route.
         // Preserve unrelated send failures and receipts from an earlier route.
         let route_problem = self
