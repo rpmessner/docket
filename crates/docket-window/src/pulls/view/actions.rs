@@ -427,6 +427,8 @@ impl Shell {
         };
         let buttons = div()
             .id(("pull-actions", p.number))
+            .relative()
+            .right_1()
             .flex()
             .items_center()
             .gap_2()

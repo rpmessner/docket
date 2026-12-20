@@ -1,5 +1,8 @@
 """Run by the CLI integration suite against the actual policy export."""
+import base64
+from contextlib import redirect_stderr
 import fcntl
+import io
 import json
 import os
 import pty
@@ -16,6 +19,7 @@ from mac.install import install_lock
 from managed import bind, check_bindings, prepare, rollback_bindings
 import schedule_os
 from updater import RollbackFailed, Target, Updater, Waiting
+from updater_hc import DesktopUnreachable, MalformedReceipt
 from updater_schedule import SchedulePoller
 
 
@@ -480,8 +484,8 @@ if state.get('fail_ls') and args[:2] == ['machine', 'ls']:
 if args == ['machine', 'ls', '--json']:
     print(json.dumps(dict(machines=state['machines'])))
     sys.exit(0)
-if args[:4] == ['exec', '--on', state.get('expect_on', 'desktop'), '--json']:
-    assert args[-4:] == ['--', 'docket', 'install-receipt', '--json'], args
+if args[:3] == ['exec', '--on', state['expect_on']]:
+    assert args[3:] == ['--json', '--timeout', '15', '--', 'docket', 'install-receipt', '--json'], args
     reply = state['exec_reply']
     if isinstance(reply, list):
         item = reply.pop(0) if len(reply) > 1 else reply[0]
@@ -535,13 +539,16 @@ sys.exit(2)
         return self.git('rev-parse', 'HEAD')
 
     def set_desktop(self, *, state='connected', machine_id='desk-42', receipt=None,
-                    raw_stdout=None, code=0, timed_out=False, fail_ls=False, replies=None):
-        if replies is not None:
-            exec_reply = replies
+                    raw_stdout=None, code=0, timed_out=False, fail_ls=False, receipts=None):
+        def reply(stdout):
+            return dict(code=code, signal=15 if timed_out else None, timed_out=timed_out,
+                        truncated=False, stdout=base64.b64encode(stdout.encode('utf-8')).decode('ascii'),
+                        stderr='')
+
+        if receipts is not None:
+            exec_reply = [reply(json.dumps(item)) for item in receipts]
         else:
-            stdout = raw_stdout if raw_stdout is not None else json.dumps(receipt)
-            exec_reply = dict(code=code, signal=None, timed_out=timed_out,
-                              truncated=False, stdout=stdout, stderr='')
+            exec_reply = reply(raw_stdout if raw_stdout is not None else json.dumps(receipt))
         payload = dict(
             fail_ls=fail_ls,
             expect_on='desktop',
@@ -645,6 +652,16 @@ sys.exit(2)
             self.assertEqual(self.installed_target(), Target(1, self.rev1))
         self.assertEqual(len(self.builds), 1)
 
+    def test_invalid_herdr_encoding_rejects_receipt_without_marking_desktop_offline(self):
+        state = json.loads(self.hc_state.read_text())
+        state['exec_reply']['stdout'] = 'not base64!'
+        self.hc_state.write_text(json.dumps(state))
+
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        self.assertEqual(self.poller.status, 'rejected')
+        self.assertIsInstance(self.poller.last_error, MalformedReceipt)
+        self.assertFalse(self.active.exists())
+
     def test_unknown_receipt_format_stops_activation_and_reports_incompatible(self):
         self.assertEqual(self.poller.trigger('Login'), 'Scheduled')
         self.assertEqual(self.installed_target(), Target(1, self.rev1))
@@ -657,11 +674,9 @@ sys.exit(2)
         self.assertEqual(len(self.builds), 1)
 
         # Mid-build switch to unknown version stops activation before swap.
-        self.set_desktop(replies=[
-            dict(code=0, signal=None, timed_out=False, truncated=False,
-                 stdout=json.dumps(dict(version=1, generation=2, source_sha=self.rev2)), stderr=''),
-            dict(code=0, signal=None, timed_out=False, truncated=False,
-                 stdout=json.dumps(dict(version=2, generation=3, source_sha=self.rev3)), stderr=''),
+        self.set_desktop(receipts=[
+            dict(version=1, generation=2, source_sha=self.rev2),
+            dict(version=2, generation=3, source_sha=self.rev3),
         ])
         self.assertEqual(self.poller.trigger('Timer'), 'Incompatible')
         self.assertEqual(self.poller.status, 'incompatible updater')
@@ -1097,8 +1112,26 @@ class PairedRollout(Fixture):
 
 
 class CheckinFlow(Fixture):
+    def test_bad_checkin_reply_does_not_discard_schedule_status(self):
+        revoke(update_root())
+        enroll(update_root(), desktop=dict(name='desktop', id='desk-1'), alias='birch-mac')
+        self.git('branch', '-M', 'main')
+
+        def send(_desktop, _report):
+            raise MalformedReceipt('invalid herdr exec stdout encoding')
+
+        poller = SchedulePoller(
+            Path(os.environ['DOCKET_TEST_CLI']), update_root(), self.source, self, self,
+            receipt_reader=lambda _desktop: self.target,
+            platform='linux', os_runner=self.starts.append, checkin_sender=send,
+        )
+        with redirect_stderr(io.StringIO()) as diagnostic:
+            self.assertEqual(poller.trigger('Timer'), 'Scheduled')
+        status = json.loads((update_root() / 'schedule-status.json').read_text())
+        self.assertEqual(status['status'], 'current')
+        self.assertIn('bad desktop check-in reply: invalid herdr exec stdout encoding', diagnostic.getvalue())
+
     def test_delayed_failure_after_recovery_keeps_current_on_desktop(self):
-        from updater_schedule import DesktopUnreachable
         cli = Path(os.environ['DOCKET_TEST_CLI'])
         desktop_data = self.home / 'desktop-data'
         desktop_data.mkdir(mode=0o700)
