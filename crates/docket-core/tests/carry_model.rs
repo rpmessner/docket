@@ -81,8 +81,9 @@ mod tests {
 
     fn position(oid: &str, prefix: &str) -> io::Result<usize> {
         oid.strip_prefix(prefix)
-            .and_then(|suffix| suffix.parse().ok())
-            .ok_or_else(unreadable)
+            .ok_or_else(unreadable)?
+            .parse()
+            .map_err(|_error| unreadable())
     }
 
     fn head(distance: usize) -> String {
@@ -203,19 +204,25 @@ mod tests {
             &mut spine,
             "H0",
             |oid| {
-                position(oid, "H")
-                    .ok()
-                    .and_then(|distance| distance.checked_sub(1))
+                let Ok(distance) = position(oid, "H") else {
+                    return false;
+                };
+                distance
+                    .checked_sub(1)
                     .and_then(|index| steps.get(index))
                     .is_some_and(|step| step.first_parent_approved)
             },
             || pictures.visual,
         );
-        assert_eq!(
-            actual.as_ref().ok(),
-            expected.as_ref(),
+        let agrees = match (&actual, &expected) {
+            (Ok(carried), Some(wanted)) => carried == wanted,
+            (Err(_), None) => true,
+            _ => false,
+        };
+        assert!(
+            agrees,
             "H0 first-parent steps ({} total; omitted steps are clean and unapproved): {:?}; \
-             pictures: {pictures:?}; nearest clean approved endpoint: {nearest:?}; carry returned {actual:?}",
+             pictures: {pictures:?}; nearest clean approved endpoint: {nearest:?}; expected {expected:?}, got {actual:?}",
             steps.len(),
             steps
                 .iter()
