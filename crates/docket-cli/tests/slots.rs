@@ -6,6 +6,10 @@ mod support;
 
 #[cfg(test)]
 mod tests {
+    use docket_core::slots::{
+        collision::{Blocker, CollisionVerdict, Missing, PullPin},
+        history::{Event as HistoryEvent, History as CollisionHistory},
+    };
     use serde::{Deserialize, Serialize};
     use std::{
         fs::File,
@@ -433,6 +437,482 @@ mod tests {
         );
         std::fs::create_dir_all(home.join("bin")).unwrap();
         crate::executable::install(&home.join("bin/hc"), &script, 0o700);
+    }
+
+    fn git(root: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .current_dir(root)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.com",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            std::str::from_utf8(&out.stderr).unwrap()
+        );
+        String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+    }
+
+    const PULL_URL: &str = "https://github.com/example/docket/pull/425";
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ForgePull<'a> {
+        #[serde(flatten)]
+        pin: PullPin,
+        title: &'a str,
+        is_draft: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        state: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        merge_commit: Option<MergeCommit<'a>>,
+    }
+
+    #[derive(Serialize)]
+    struct MergeCommit<'a> {
+        oid: &'a str,
+    }
+
+    fn forge_pull(branch: &str, head: &str, target: &str, base: &str) -> ForgePull<'static> {
+        ForgePull {
+            pin: PullPin {
+                url: PULL_URL.into(),
+                number: 425,
+                head_ref_name: branch.into(),
+                head_ref_oid: head.into(),
+                base_ref_name: target.into(),
+                base_ref_oid: base.into(),
+                cross_repo: false,
+            },
+            title: "Fixture PR",
+            is_draft: false,
+            state: None,
+            merge_commit: None,
+        }
+    }
+
+    fn write_fixture(path: &Path, text: impl AsRef<[u8]>) {
+        File::create(path)
+            .unwrap()
+            .write_all(text.as_ref())
+            .unwrap();
+    }
+
+    fn pull_roster(home: &Path, rows: &[ForgePull<'_>]) {
+        serde_json::to_writer(File::create(home.join("pulls.json")).unwrap(), rows).unwrap();
+        crate::executable::install(
+            &home.join("bin/gh"),
+            "#!/bin/sh\n[ \"$1 $2\" = 'pr list' ] || exit 1\ncase \" $* \" in\n*' --state all '*) cat \"$HOME/closed-pulls.json\" ;;\n*) cat \"$HOME/pulls.json\" ;;\nesac\n",
+            0o700,
+        );
+    }
+
+    fn collision_project(home: &Path, root: &Path) -> String {
+        project(home, root, "docket");
+        configure(home, &[root], "[builds]\nglobal = 3\n");
+        herdr(home, &[]);
+        git(root, &["add", "docket.toml"]);
+        git(root, &["commit", "-qm", "base"]);
+        let base = git(root, &["rev-parse", "HEAD"]);
+        git(
+            root,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/example/docket.git",
+            ],
+        );
+        git(root, &["update-ref", "refs/remotes/origin/main", &base]);
+        git(
+            root,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        base
+    }
+
+    fn collision_ticket(home: &Path, root: &Path, path: &str, priority: &str) -> String {
+        let body = super::fixtures::proposal().replace(
+            "## Touches\n",
+            &format!("## Touches\nPaths:\n- `{path}`\n\n"),
+        );
+        let id = serde_json::from_slice::<Created>(&ok(
+            home,
+            root,
+            &[
+                "new",
+                "Work",
+                "--body",
+                &body,
+                "--priority",
+                priority,
+                "--json",
+            ],
+        ))
+        .unwrap()
+        .id;
+        ok(home, root, &["go", &id, "--owner"]);
+        id
+    }
+
+    fn observed_verdict(
+        home: &Path,
+        event: HistoryEvent,
+        ticket: &str,
+    ) -> Option<CollisionVerdict> {
+        CollisionHistory::new(&home.join(".local/share/docket"))
+            .read()
+            .unwrap()
+            .into_iter()
+            .rev()
+            .find(|line| line.event == event && line.ticket == ticket)?
+            .collision
+            .map(|evidence| evidence.verdict)
+    }
+
+    fn exact(home: &Path, event: HistoryEvent, id: &str) -> Vec<Blocker> {
+        let Some(CollisionVerdict::ExactOverlap { blockers, .. }) =
+            observed_verdict(home, event, id)
+        else {
+            panic!("missing exact overlap for {id}");
+        };
+        blockers
+    }
+
+    #[test]
+    fn collision_evidence_does_not_change_actual_grants() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        let path = "crates/docket-cli/src/pull.rs";
+        git(&root, &["switch", "-qc", "pull-425"]);
+        std::fs::create_dir_all(root.join("crates/docket-cli/src")).unwrap();
+        write_fixture(&root.join(path), "change from #425\n");
+        git(&root, &["add", path]);
+        git(&root, &["commit", "-qm", "pull 425"]);
+        let head = git(&root, &["rev-parse", "HEAD"]);
+        git(&root, &["switch", "-q", "--detach", &base]);
+        let a = collision_ticket(&home, &root, path, "0");
+        let b = collision_ticket(&home, &root, path, "1");
+        let c = collision_ticket(&home, &root, "crates/docket-cli/src/Pull.rs", "2");
+        pull_roster(&home, &[]);
+        let baseline = read(&home, &root);
+        assert_eq!(baseline.next, [a.as_str(), b.as_str(), c.as_str()]);
+        std::fs::remove_file(home.join(".local/share/docket/wait-history.jsonl")).unwrap();
+        pull_roster(
+            &home,
+            &[ForgePull {
+                is_draft: true,
+                ..forge_pull("pull-425", &head, "main", &base)
+            }],
+        );
+        let scored = read(&home, &root);
+        assert_eq!(scored.next, baseline.next);
+        assert_eq!(tickets(&scored.granted), tickets(&baseline.granted));
+        for candidate in [&a, &b] {
+            let blockers = exact(&home, HistoryEvent::Granted, candidate);
+            let blocker = blockers.first().unwrap();
+            assert_eq!(blocker.source, PULL_URL);
+            assert_eq!(blocker.paths, [path.to_owned()].into());
+        }
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Granted, &c),
+            Some(CollisionVerdict::Clear)
+        );
+    }
+
+    #[test]
+    fn a_stopped_build_still_contributes_commits_and_dirty_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        for name in ["old.rs", "deleted.rs", "unstaged.rs"] {
+            write_fixture(&root.join(name), name.repeat(200));
+        }
+        git(&root, &["add", "old.rs", "deleted.rs", "unstaged.rs"]);
+        git(&root, &["commit", "-qm", "tracked files"]);
+        git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let rival = collision_ticket(&home, &root, "planned.rs", "0");
+        let branch = format!("feat/{rival}-rival");
+        let tree = home.join("rival");
+        git(
+            &root,
+            &["worktree", "add", "-qb", &branch, tree.to_str().unwrap()],
+        );
+        git(&tree, &["mv", "old.rs", "new.rs"]);
+        git(&tree, &["rm", "deleted.rs"]);
+        std::fs::create_dir_all(tree.join("tickets")).unwrap();
+        write_fixture(&tree.join("tickets/docket-record.md"), "committed record\n");
+        git(&tree, &["add", "tickets/docket-record.md"]);
+        git(
+            &tree,
+            &["commit", "-qm", "rename, delete and update records"],
+        );
+        write_fixture(&tree.join("staged.rs"), "staged\n");
+        git(&tree, &["add", "staged.rs"]);
+        write_fixture(&tree.join("unstaged.rs"), "unstaged\n");
+        write_fixture(&tree.join("untracked.rs"), "untracked\n");
+        git(&root, &["switch", "-q", "--detach", &base]);
+        let candidates = [
+            "old.rs",
+            "new.rs",
+            "deleted.rs",
+            "tickets/docket-record.md",
+            "staged.rs",
+            "unstaged.rs",
+            "untracked.rs",
+            "planned.rs",
+        ]
+        .map(|path| (path, collision_ticket(&home, &root, path, "1")));
+        configure(&home, &[&root], "[builds]\nglobal = 12\n");
+        herdr(&home, &[(&rival, "done")]);
+        pull_roster(&home, &[]);
+        let scored = read(&home, &root);
+        assert_eq!(scored.granted.len(), 8);
+        for (path, id) in candidates {
+            let blockers = exact(&home, HistoryEvent::Granted, &id);
+            let blocker = blockers.first().unwrap();
+            assert_eq!(blocker.source, rival);
+            assert_eq!(blocker.paths, [path.to_owned()].into());
+        }
+    }
+
+    #[test]
+    fn a_new_pr_head_changes_the_observation_without_revoking_the_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        git(&root, &["switch", "-qc", "pr"]);
+        write_fixture(&root.join("pull.rs"), "first head\n");
+        git(&root, &["add", "pull.rs"]);
+        git(&root, &["commit", "-qm", "first head"]);
+        let first = git(&root, &["rev-parse", "HEAD"]);
+        git(&root, &["switch", "-q", "--detach", &base]);
+        let id = collision_ticket(&home, &root, "pull.rs", "0");
+        let pin = |head: &str, target: &str| [forge_pull("pr", head, target, &base)];
+        pull_roster(&home, &pin(&first, "main"));
+        let scored = read(&home, &root);
+        assert_eq!(
+            exact(&home, HistoryEvent::Granted, &id)
+                .first()
+                .unwrap()
+                .source,
+            PULL_URL
+        );
+        pull_roster(
+            &home,
+            &pin("2222222222222222222222222222222222222222", "main"),
+        );
+        let newer = read(&home, &root);
+        assert_eq!(tickets(&newer.granted), tickets(&scored.granted));
+        assert!(matches!(
+            observed_verdict(&home, HistoryEvent::Collision, &id),
+            Some(CollisionVerdict::UnknownFootprint {
+                candidate: false,
+                ..
+            })
+        ));
+        pull_roster(&home, &pin(&first, "release"));
+        assert_eq!(
+            tickets(&read(&home, &root).granted),
+            tickets(&scored.granted)
+        );
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Collision, &id),
+            Some(CollisionVerdict::Clear)
+        );
+        std::fs::remove_file(home.join("pulls.json")).unwrap();
+        assert_eq!(
+            tickets(&read(&home, &root).granted),
+            tickets(&scored.granted)
+        );
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Collision, &id),
+            Some(CollisionVerdict::UnavailableRoster {
+                missing: [Missing::PullRoster].into()
+            })
+        );
+    }
+
+    #[test]
+    fn a_disappeared_pull_keeps_its_claim_until_the_merge_reaches_the_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        git(&root, &["switch", "-qc", "pr"]);
+        write_fixture(&root.join("receipt.rs"), "from pull\n");
+        git(&root, &["add", "receipt.rs"]);
+        git(&root, &["commit", "-qm", "pull head"]);
+        let head = git(&root, &["rev-parse", "HEAD"]);
+        git(&root, &["switch", "-q", "--detach", &base]);
+        git(&root, &["merge", "--no-ff", "-qm", "land pull", &head]);
+        let merge = git(&root, &["rev-parse", "HEAD"]);
+        git(&root, &["switch", "-q", "--detach", &base]);
+        let id = collision_ticket(&home, &root, "receipt.rs", "0");
+        let mut pin = forge_pull("pr", &head, "main", &base);
+        pull_roster(&home, std::slice::from_ref(&pin));
+        let baseline = read(&home, &root);
+        assert_eq!(
+            exact(&home, HistoryEvent::Granted, &id)
+                .first()
+                .unwrap()
+                .source,
+            PULL_URL
+        );
+        pin.state = Some("MERGED");
+        pin.merge_commit = Some(MergeCommit { oid: &merge });
+        serde_json::to_writer(
+            File::create(home.join("closed-pulls.json")).unwrap(),
+            &[pin],
+        )
+        .unwrap();
+        pull_roster(&home, &[]);
+        assert_eq!(
+            tickets(&read(&home, &root).granted),
+            tickets(&baseline.granted)
+        );
+        assert!(
+            observed_verdict(&home, HistoryEvent::Collision, &id).is_none(),
+            "no clear observation before origin/main moves"
+        );
+        git(&root, &["update-ref", "refs/remotes/origin/main", &merge]);
+        assert_eq!(
+            tickets(&read(&home, &root).granted),
+            tickets(&baseline.granted)
+        );
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Collision, &id),
+            Some(CollisionVerdict::Clear)
+        );
+    }
+
+    #[test]
+    fn unpublished_paths_and_a_pinned_pull_coexist_until_clean_handoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        let rival = collision_ticket(&home, &root, "pull.rs", "0");
+        let branch = format!("feat/{rival}-rival");
+        let tree = home.join("rival");
+        git(
+            &root,
+            &["worktree", "add", "-qb", &branch, tree.to_str().unwrap()],
+        );
+        write_fixture(&tree.join("pull.rs"), "published\n");
+        git(&tree, &["add", "pull.rs"]);
+        git(&tree, &["commit", "-qm", "published"]);
+        let head = git(&tree, &["rev-parse", "HEAD"]);
+        write_fixture(&tree.join("dirty.rs"), "unpublished\n");
+        let candidate = collision_ticket(&home, &root, "dirty.rs", "1");
+        let mut pin = forge_pull(&branch, &head, "main", &base);
+        pull_roster(&home, std::slice::from_ref(&pin));
+        herdr(&home, &[(&rival, "done")]);
+        let scored = read(&home, &root);
+        assert_eq!(tickets(&scored.granted), [candidate.as_str()]);
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Collision, &rival),
+            Some(CollisionVerdict::Clear),
+            "own PR isn't a rival"
+        );
+        assert_eq!(
+            exact(&home, HistoryEvent::Granted, &candidate)
+                .first()
+                .unwrap()
+                .source,
+            rival
+        );
+        std::fs::remove_file(tree.join("dirty.rs")).unwrap();
+        let next = collision_ticket(&home, &root, "pull.rs", "2");
+        assert_eq!(tickets(&read(&home, &root).granted).len(), 2);
+        let blockers = exact(&home, HistoryEvent::Granted, &next);
+        assert_eq!(blockers.len(), 1, "{blockers:?}");
+        assert_eq!(blockers.first().unwrap().source, PULL_URL);
+        pin.state = Some("CLOSED");
+        serde_json::to_writer(
+            File::create(home.join("closed-pulls.json")).unwrap(),
+            &[pin],
+        )
+        .unwrap();
+        pull_roster(&home, &[]);
+        let after = read(&home, &root);
+        assert_eq!(tickets(&after.granted).len(), 2);
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Collision, &next),
+            Some(CollisionVerdict::Clear)
+        );
+    }
+
+    #[test]
+    fn a_finishing_grant_uses_the_confirmed_overlap_from_before_the_ask() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        let id = collision_ticket(&home, &root, "shared.rs", "0");
+        git(&root, &["switch", "-qc", "sibling"]);
+        write_fixture(&root.join("shared.rs"), "the sibling pull\n");
+        git(&root, &["add", "shared.rs"]);
+        git(&root, &["commit", "-qm", "sibling pull"]);
+        let head = git(&root, &["rev-parse", "HEAD"]);
+        git(&root, &["switch", "-q", "--detach", &base]);
+        pull_roster(&home, &[forge_pull("sibling", &head, "main", &base)]);
+        herdr(&home, &[(&id, "done")]);
+        assert!(read(&home, &root).granted.is_empty());
+        assert_eq!(
+            exact(&home, HistoryEvent::Collision, &id)
+                .first()
+                .unwrap()
+                .source,
+            PULL_URL
+        );
+        ok(&home, &root, &["slot", "ask", &id, "fix_round"]);
+        assert_eq!(tickets(&read(&home, &root).granted), [id.as_str()]);
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Granted, &id),
+            Some(CollisionVerdict::Clear)
+        );
+    }
+
+    #[test]
+    fn malformed_collision_pins_do_not_change_review_pickup() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        let in_review = collision_ticket(&home, &root, "review.rs", "0");
+        let available = collision_ticket(&home, &root, "available.rs", "1");
+        pull_roster(&home, &[]);
+        write_fixture(
+            &home.join("pulls.json"),
+            format!(
+                r#"[{{"number":425,"url":"{PULL_URL}","title":"Fixture PR","headRefName":"feat/{in_review}-review","baseRefName":"main","baseRefOid":null}}]"#
+            ),
+        );
+        let scored = read(&home, &root);
+        assert_eq!(tickets(&scored.granted), [available.as_str()]);
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Granted, &available),
+            Some(CollisionVerdict::UnavailableRoster {
+                missing: [Missing::PullRoster].into()
+            })
+        );
     }
 
     fn tickets(rows: &[Granted]) -> Vec<&str> {
