@@ -180,6 +180,7 @@ enum Presentation {
     Inline {
         selected: bool,
     },
+    PullHeader,
     ListOverlay {
         compact: bool,
         focus: gpui::FocusHandle,
@@ -216,6 +217,30 @@ pub(crate) fn reveal(row: Stateful<Div>, id: &str, selected: bool, theme: Theme)
     })
 }
 
+// Reserve width beside the header label, but let the existing line set its height.
+pub(crate) fn pull_header_copy(id: &str, theme: Theme) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .w(px(160.))
+        .max_w(gpui::relative(0.42))
+        .h(px(20.))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_end()
+                .whitespace_nowrap()
+                .child(Number {
+                    id: id.to_owned(),
+                    presentation: Presentation::PullHeader,
+                    theme,
+                }),
+        )
+}
+
 pub(crate) fn named_line(content: Div, source: &str, id: &str, t: Theme) -> Div {
     let row = div()
         .id(SharedString::from(format!("number-{source}-{id}")))
@@ -241,6 +266,11 @@ impl Presentation {
                 d.opacity(0.)
                     .group_hover("ticket-number", |d| d.opacity(1.))
             }),
+            Self::PullHeader => d
+                .max_w_full()
+                .focusable()
+                .opacity(0.)
+                .group_hover("ticket-number", |d| d.opacity(1.)),
             // Keep both button borders inside the clipped second line.
             Self::ListOverlay { compact, focus } => d
                 .track_focus(focus)

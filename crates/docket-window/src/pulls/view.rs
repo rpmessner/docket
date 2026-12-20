@@ -26,7 +26,13 @@ fn pull_color(t: Theme, state: State) -> u32 {
     }
 }
 
-fn pull_block(t: Theme, color: u32, source: String, screenshots: Option<Div>) -> Div {
+fn pull_block(
+    t: Theme,
+    color: u32,
+    source: String,
+    screenshots: Option<Div>,
+    ticket: Option<&str>,
+) -> Div {
     let project = source.rsplit(" · ").next().unwrap_or_default();
     let label = div()
         .flex()
@@ -38,15 +44,16 @@ fn pull_block(t: Theme, color: u32, source: String, screenshots: Option<Div>) ->
         .child(t.mark(project))
         .map(crate::hit!(source.clone()))
         .child(div().min_w_0().truncate().child(source));
-    let header = if let Some(button) = screenshots {
+    let header = if screenshots.is_none() && ticket.is_none() {
+        label
+    } else {
         div()
             .flex()
             .items_center()
             .gap_2()
             .child(label.flex_1().min_w_0().truncate())
-            .child(button)
-    } else {
-        label
+            .children(ticket.map(|id| crate::number::pull_header_copy(id, t)))
+            .children(screenshots)
     };
     div()
         .flex()
@@ -139,6 +146,7 @@ fn combined_pull_header(
     target: &str,
     state: State,
     status: &str,
+    ticket: Option<&str>,
 ) -> Div {
     let color = pull_color(t, state);
     let icon = match state {
@@ -169,6 +177,8 @@ fn combined_pull_header(
                 .min_w_0()
                 .text_size(gpui::px(11.5))
                 .text_color(rgb(t.muted))
+                .when(ticket.is_some(), Styled::flex_1)
+                .map(crate::hit!(format!("pull source #{number}")))
                 .child(t.mark(name))
                 .child(
                     div()
@@ -177,8 +187,10 @@ fn combined_pull_header(
                         .child(format!("Local · {name} · GitHub · #{number}{target}")),
                 ),
         )
+        .children(ticket.map(|id| crate::number::pull_header_copy(id, t)))
         .child(
             kit::status_receipt(t, status.into(), color, icon)
+                .map(crate::hit!(format!("pull status #{number}")))
                 .h(gpui::px(22.))
                 .px(gpui::px(8.))
                 .text_size(gpui::px(11.)),
@@ -367,9 +379,7 @@ impl Shell {
                 root.display(),
                 p.number
             )))
-            .when_some(repo.readable().and_then(|r| p.ticket_hint(r)), |row, id| {
-                crate::number::reveal(row, id, false, t)
-            })
+            .group("ticket-number")
             .border_l(gpui::px(3.))
             .border_color(rgb(color))
             .p_3()
@@ -379,10 +389,22 @@ impl Shell {
             .hover(|d| d.bg(rgb(t.border)))
             .map(crate::hit!(format!("Pull {name} #{}", p.number)))
             .child(combined_pull_header(
-                t, &name, p.number, &target, state, status,
+                t,
+                &name,
+                p.number,
+                &target,
+                state,
+                status,
+                repo.readable().and_then(|r| p.ticket_hint(r)),
             ))
             .children(self.check_lines(p, t, false, cx))
-            .child(div().line_clamp(2).text_ellipsis().child(p.title.clone()))
+            .child(
+                div()
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .map(crate::hit!(format!("pull title #{}", p.number)))
+                    .child(p.title.clone()),
+            )
             .children(self.evidence_panel(p, t, cx))
             .when_some(
                 match state {
@@ -692,9 +714,7 @@ impl Shell {
             crate::menu::Subject::Pull(repo.root.clone(), url.clone(), p.head_ref_oid.clone());
         self.pull_row(repo, p, t, cx, false)
             .id(("pull", p.number))
-            .when_some(repo.readable().and_then(|r| p.ticket_hint(r)), |row, id| {
-                crate::number::reveal(row, id, false, t)
-            })
+            .group("ticket-number")
             .map(crate::hit!("pull row"))
             .map(crate::hit!(format!(
                 "Pull {} #{}",
@@ -873,7 +893,7 @@ impl Shell {
             .child(Pulls.plain(cx, if p.draft { "Draft" } else { "Open" }))
             .child(Pulls.plain(cx, format!("{} → {}", p.head, p.base)));
         let link = Self::github_link(t, format!("far-host-pull-{}", p.url), p.url.clone(), cx);
-        pull_block(t, color, source.to_owned(), Some(link))
+        pull_block(t, color, source.to_owned(), Some(link), None)
             .flex_none()
             .child(pull_summary(title, meta))
             .child(Pulls.plain(cx, p.url.clone()))
@@ -1167,11 +1187,13 @@ impl Shell {
             |c| c.decision(p),
         );
         let stripe = pull_color(t, state);
+        let ticket = repo.readable().and_then(|r| p.ticket_hint(r));
         let mut block = pull_block(
             t,
             stripe,
             format!("Local · {}", crate::model::name(&repo.root)),
             (!expanded && p.screenshots > 0).then(|| self.screenshot_button(p, t, cx)),
+            ticket.filter(|_| !expanded),
         )
         .map(crate::hit!("measured pull"))
         .child(Self::pull_content(cx, pane, p, cache, t, expanded))
@@ -1179,7 +1201,7 @@ impl Shell {
         if let Some(earlier) = cache.and_then(|c| c.stale(p, questions)) {
             block = block.child(earlier_receipt(t, self.pulls.earlier_label(&earlier)));
         }
-        if let Some(id) = repo.readable().and_then(|r| p.ticket_hint(r)) {
+        if let Some(id) = ticket {
             row = row
                 .child(
                     t.ticket_id_style(div().flex().items_center().gap_1(), false, cx)
@@ -1207,10 +1229,7 @@ impl Shell {
                     .child("Send back asks the coordinator for the missing evidence."),
             );
         }
-        let chat = repo
-            .readable()
-            .and_then(|r| p.ticket_hint(r))
-            .and_then(|id| self.local_chat(id, t, cx));
+        let chat = ticket.and_then(|id| self.local_chat(id, t, cx));
         // Chat follows the existing decision controls in keyboard order.
         let row = row.children(chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()));
         let actions = if state == State::Unrecorded && expanded {
