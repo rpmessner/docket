@@ -256,9 +256,8 @@ impl<'a> Store<'a> {
         self.slug
     }
 
-    /// Return whether a pull request targeting `base_ref_name` may be approved
-    /// in this checkout. Checkouts whose work branch is their default branch permit
-    /// any target branch; an unresolved work branch permits none.
+    /// Check the base-only target policy. Use `allows_pull` for the full check,
+    /// including the head-specific exception for an epic's closing pull.
     #[must_use]
     pub fn allows_target(&self, base_ref_name: &str) -> bool {
         self.rules().allows_target(base_ref_name)
@@ -335,7 +334,9 @@ impl<'a> Store<'a> {
         if !self.is_recorded(head_ref_name)? {
             return Err(Verdict::Unrecorded);
         }
-        if !self.allows_target(base_ref_name) {
+        if !self.allows_target(base_ref_name)
+            && !self.rules().is_epic_close(head_ref_name, base_ref_name)
+        {
             return Err(Verdict::WrongTarget);
         }
         Ok(())

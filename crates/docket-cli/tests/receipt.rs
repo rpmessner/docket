@@ -1080,6 +1080,24 @@ x-house:
     }
 
     #[test]
+    fn approved_epic_closing_pull_targets_the_default_branch() {
+        let work_branch = "feat/demo-1-epic";
+        let dir = work_branch_project("prefix = 'demo'\nwork_branch = 'feat/demo-1-epic'\n");
+        let root = dir.path();
+        git(
+            root,
+            &["update-ref", "refs/remotes/origin/feat/demo-1-epic", "HEAD"],
+        );
+        set_unlinked_pr(root, work_branch, "main");
+        let verdict = show(root, true);
+        assert_eq!(verdict.reason, "owner_approved");
+        assert!(verdict.approved);
+
+        set_unlinked_pr(root, "feat/demo-1-epic-other", "main");
+        refused(root, true, "wrong_target");
+    }
+
+    #[test]
     fn record_on_work_branch_stays_visible_when_main_checkout_moves_off_it() {
         let dir = work_branch_project("prefix = 'demo'\nwork_branch = 'develop'\n");
         let root = dir.path();
