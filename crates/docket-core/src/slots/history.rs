@@ -29,8 +29,11 @@ pub enum Event {
     Lapsed,
     Left,
     Seen,
-    /// A change in record-only evidence; not a slot transition.
+    /// A change in collision evidence; not a slot transition.
     Collision,
+    Redeemed,
+    Revoked,
+    LaunchFailed,
 }
 
 /// One history line. Each carries the job kind and the Go time it ranked with,
@@ -72,11 +75,14 @@ pub struct WaitLine {
     /// A `started` line for the first working turn of an already logged launch.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub continued: bool,
-    /// Local, record-only collision evidence. Not used to replay slot state.
+    /// Local collision evidence. Distinct from the persisted admission grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collision: Option<super::collision::CollisionObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collision_roster: Option<super::collision::RosterMark>,
+    /// Input pin on an enforced grant and the same identity on launch facts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission: Option<super::admission::AdmissionGrant>,
 }
 
 impl WaitLine {
@@ -100,6 +106,7 @@ impl WaitLine {
             continued: false,
             collision: None,
             collision_roster: None,
+            admission: None,
         }
     }
 }
