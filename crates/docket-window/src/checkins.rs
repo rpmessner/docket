@@ -501,18 +501,19 @@ impl Shell {
         }
     }
 
-    pub(crate) fn checkins_footer_trigger(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+    pub(crate) fn checkins_footer_trigger(
+        &self,
+        fit: crate::view::FooterFit,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         if self.machines.selected.is_some() || self.single_width() < 360 {
             return None;
         }
         let model = self.model.as_ref()?;
         let now = self.checkins.current_time();
         let (summary, kind, icon) = summarize(&model.checkins.registry, now);
-        let warning = !self.all_projects()
-            && self
-                .checkout_root()
-                .is_some_and(|root| self.coordinator_warning(root).is_some());
-        let icon_only = self.compact_footer() || (warning && self.single_width() < 1060);
+        let icon_only = self.compact_footer() || fit.checkins_icon();
         let narrow = self.single_width() < 760;
         let aria = format!("Check-ins: {summary}");
         let label = if narrow { summary } else { aria.clone() };

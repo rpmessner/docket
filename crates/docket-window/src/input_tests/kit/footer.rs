@@ -11,10 +11,10 @@ fn fixture(width: u16, state: &str) -> Session {
     if state == "well" {
         writeln!(fs::File::create_new(&file).unwrap(), "{}", root.display()).unwrap();
     }
-    let snapshot = if state == "attention" {
-        Err(std::io::Error::other("offline"))
-    } else {
-        docket_core::herdr::snapshot()
+    let snapshot = match state {
+        "attention" => Err(std::io::Error::other("offline")),
+        "missing" | "quiet" => Err(std::io::ErrorKind::NotFound.into()),
+        _ => docket_core::herdr::snapshot(),
     };
     if state == "well" {
         fs::remove_file(file).unwrap();
@@ -29,7 +29,20 @@ fn fixture(width: u16, state: &str) -> Session {
             repo.edit_go(id, true, Some(docket_core::Role::Owner))
                 .unwrap();
         }
-    } else {
+    } else if state == "missing" {
+        for title in ["Restore the harbour map", "Show tide times", "Add a legend"] {
+            let ticket = docket_core::Repository::write(&root, |repo| {
+                crate::input_tests::proposed_task(repo, title.into(), None)
+            })
+            .unwrap();
+            docket_core::Repository::load(&root)
+                .unwrap()
+                .edit_go(&ticket.id, true, Some(docket_core::Role::Owner))
+                .unwrap();
+        }
+        model.repos.clear();
+        model.add_repo(docket_core::Repository::load(&root).unwrap());
+    } else if state != "quiet" {
         model.limits.global = Some(8);
         shell.builds = Some(vec![
             super::ID.into(),
@@ -51,6 +64,10 @@ fn fixture(width: u16, state: &str) -> Session {
     );
     s.app
         .simulate_window_scale_factor_change(s.handle.into(), 1.);
+    if state == "missing" {
+        s.shell
+            .update(&mut s.app, |shell, cx| shell.refresh_ready(true, cx));
+    }
     if width >= 658 {
         open(&mut s, "step");
     }
@@ -96,7 +113,11 @@ fn direct_footer() {
                 [
                     "Herdr offline",
                     "3 stalled",
-                    "Running: unknown · Approved work waits for Herdr",
+                    if width == 658 {
+                        "Running: unknown · Waiting for Herdr"
+                    } else {
+                        "Running: unknown · Approved work waits for Herdr"
+                    },
                     "Set build limit",
                 ],
             ),
@@ -166,6 +187,136 @@ fn direct_footer() {
     }
 }
 
+#[test]
+fn one_line_footer_fits_whole_labels() {
+    if !crate::input_tests::wake::isolated_case(
+        "one_line_footer_fits_whole_labels",
+        "input_tests::kit::footer::one_line_footer_fits_whole_labels",
+    ) {
+        return;
+    }
+    let full_slots = "Running: unknown · Approved work waits for Herdr";
+    let partial_herdr = "Herdr's hc not found at ~/.local/bin/hc or on PATH";
+    for (width, state, herdr, slots, checkins) in [
+        (
+            658,
+            "missing",
+            "Herdr: hc not found",
+            "Running: unknown · Waiting for Herdr",
+            false,
+        ),
+        (900, "missing", "Herdr: hc not found", full_slots, true),
+        (1198, "missing", partial_herdr, full_slots, true),
+        (1198, "quiet", "Herdr offline", full_slots, true),
+    ] {
+        let mut s = fixture(width, state);
+        assert_unclipped(&mut s, "coordinator status", 12.5);
+        assert_unclipped(&mut s, "running status", 11.8);
+        assert_eq!(s.bounds(herdr), s.bounds("coordinator status"));
+        assert_eq!(s.bounds(slots), s.bounds("running status"));
+        assert_eq!(s.visible("Check-ins: 0 enrolled"), checkins);
+        let panel = s.bounds("footer panel");
+        let mut left = panel.left();
+        for label in [herdr, "checkins trigger", slots, "build indicator"] {
+            let bounds = s.bounds(label);
+            assert!(bounds.left() >= left && bounds.right() <= panel.right());
+            assert!((bounds.center().y - panel.center().y).abs() <= gpui::px(1.));
+            left = bounds.right();
+        }
+        if width == 658 {
+            for (label, full) in [
+                (
+                    herdr,
+                    format!("{partial_herdr} for alpha. 3 approvals are waiting."),
+                ),
+                (slots, full_slots.to_owned()),
+                ("checkins trigger", "Check-ins: 0 enrolled".to_owned()),
+            ] {
+                assert_tooltip(&mut s, label, &full);
+            }
+        }
+    }
+}
+
+#[test]
+fn footer_keeps_whole_words_below_the_pictured_width() {
+    if !crate::input_tests::wake::isolated_case(
+        "footer_keeps_whole_words_below_the_pictured_width",
+        "input_tests::kit::footer::footer_keeps_whole_words_below_the_pictured_width",
+    ) {
+        return;
+    }
+    let mut s = fixture(480, "missing");
+    assert_unclipped(&mut s, "coordinator status", 12.5);
+    assert_unclipped(&mut s, "running status", 11.8);
+    assert!(s.bounds("build indicator").right() <= s.bounds("footer panel").right());
+
+    let mut s = fixture(240, "missing");
+    assert_unclipped(&mut s, "coordinator status", 12.5);
+    let panel = s.bounds("footer panel");
+    let chip = s.bounds("3 stalled");
+    let limit = s.bounds("Limit");
+    assert!(chip.right() <= limit.left() && limit.right() <= panel.right());
+    assert!(!s.visible("Running"));
+    assert_tooltip(
+        &mut s,
+        "Limit",
+        "Set build limit · Running: unknown · Approved work waits for Herdr",
+    );
+}
+
+fn assert_tooltip(s: &mut Session, label: &str, full: &str) {
+    let position = s.bounds(label).center();
+    s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    s.draw();
+    s.wait(1000);
+    s.draw();
+    assert!(s.visible(&format!("Tooltip {full}")), "{label}: {full}");
+}
+
+fn assert_unclipped(s: &mut Session, label: &str, font_size: f32) {
+    let bounds = s.bounds(label);
+    let text = s.app.update(|cx| {
+        let targets = &cx.global::<crate::input_tests::Targets>().0;
+        targets
+            .iter()
+            .find_map(|(name, rect)| {
+                (*rect == bounds
+                    && !name.is_empty()
+                    && name != label
+                    && name != "coordinator warning"
+                    && name != "coordinator group")
+                    .then(|| name.clone())
+            })
+            .unwrap_or_else(|| panic!("no words painted in {label} {bounds:?}"))
+    });
+    let width = s
+        .app
+        .update_window(s.handle.into(), |_, w, cx| {
+            let style = gpui::TextStyle {
+                font_family: crate::theme::font(cx).into(),
+                ..gpui::TextStyle::default()
+            };
+            w.text_system()
+                .shape_line(
+                    text.clone().into(),
+                    gpui::px(font_size),
+                    &[style.to_run(text.len())],
+                    None,
+                )
+                .width
+        })
+        .unwrap();
+    assert!(
+        u32::from(width.ceil()) <= u32::from(bounds.size.width).saturating_add(1),
+        "{text:?} is cut: {width:?} of text in {:?}",
+        bounds.size.width
+    );
+}
+
 fn assert_ink(frame: &image::RgbaImage, cell: gpui::Bounds<gpui::Pixels>, color: u32) {
     let [_, red, green, blue] = color.to_be_bytes();
     let columns = u32::from(cell.left())..u32::from(cell.right());
@@ -217,10 +368,7 @@ fn footer_ended_and_full() {
     let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
     for (label, color) in [
         ("Resume coordinator", theme.foreground),
-        (
-            "3 running · Approved work waits: limit reached",
-            theme.muted,
-        ),
+        ("Limit reached", theme.muted),
         ("Builds: 3", theme.foreground),
     ] {
         assert_ink(&frame, s.bounds(label), color);
