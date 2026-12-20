@@ -334,7 +334,7 @@ fn far_build_limits() {
         assert!(s.visible("Actions apply to work_mac only."));
         s.hit("build indicator");
         s.draw();
-        assert!(s.visible("Global: 10"));
+        assert!(s.visible("Total: 10"));
         s.hit("Global-+");
         let request = s
             .shell
