@@ -490,6 +490,26 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "registry",
+        "Manage the local project registry.",
+        "adopt",
+        GROUP,
+        &[],
+        ["registry adopt", "registry adopt --help"],
+        GROUP_OUT
+    ),
+    command!(
+        Write,
+        "registry adopt",
+        "Copy Foreman's project registry into Docket's.",
+        "",
+        "Copy foreman.toml to projects.toml and foreman.local.toml to projects.local.toml\nif present. Existing Docket files are skipped. Foreman's files are left alone.\nWorks outside a checkout.",
+        &[],
+        ["registry adopt", "registry adopt --json"],
+        "Copied and skipped file names as text, or JSON when piped."
+    ),
+    command!(
+        Write,
         "init",
         "Create tickets/ and docket.toml.",
         "[--prefix P | --adopt]",
