@@ -215,7 +215,7 @@ impl Shell {
         }
         self.prepare_design(cx);
         if self.desk.answers != answered::State::Waiting {
-            if self.desk.answers == answered::State::List && self.answered_count() > 0 {
+            if self.desk.answers == answered::State::List && self.has_answer_history() {
                 self.inbox.answers.prepare(t, cx);
             }
             return;
