@@ -622,6 +622,31 @@ impl Machines {
     }
 }
 impl super::Shell {
+    pub(crate) fn status_followup_far_fixture(
+        &mut self,
+        repo: &docket_core::Repository,
+        page: &str,
+    ) {
+        let stalled = self.stalled(repo);
+        let builds = self.builds.as_deref().unwrap();
+        self.machines.studio(repo, builds, page);
+        let session = self.machines.session_mut().unwrap();
+        let project = &mut session.data.as_mut().unwrap().projects[0];
+        project.name = "Atlas".into();
+        project.sections.pulls = Section::new(Ok(vec![]));
+        if let Some(approvals) = &mut project.sections.approvals {
+            approvals.ready.clear();
+            approvals.proposals.clear();
+        }
+        let work = project.sections.go.rows.as_mut().unwrap();
+        work.retain(|row| row.approved_by.is_some());
+        for row in work {
+            if let Some(entry) = stalled.iter().find(|entry| entry.id == row.id) {
+                row.ledger = Some(remote::Ledger::Stuck(entry.why.clone()));
+            }
+        }
+    }
+
     pub(crate) fn studio_receipt(&mut self, cx: &mut gpui::Context<Self>) {
         let Some(target) = self.machines.work_control("ready") else {
             panic!("requires studio snapshot");

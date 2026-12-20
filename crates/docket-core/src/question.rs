@@ -51,6 +51,13 @@ pub enum Kind {
     Review,
 }
 
+impl Kind {
+    #[must_use]
+    pub const fn allows_standing_answer(self) -> bool {
+        matches!(self, Self::Text | Self::Choice)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {

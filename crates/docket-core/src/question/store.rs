@@ -69,6 +69,69 @@ pub(super) fn valid_question_id(id: &str) -> bool {
     })
 }
 
+fn newest_answer<'a>(questions: impl Iterator<Item = &'a Question>) -> Option<&'a Question> {
+    questions.max_by_key(|&q| {
+        (
+            q.header.answered.as_deref().map(|at| {
+                at.parse::<jiff::Timestamp>()
+                    .unwrap_or(jiff::Timestamp::MIN)
+            }),
+            &q.header.id,
+        )
+    })
+}
+
+fn repeat_answer(draft: &Draft, rows: &[Question]) -> Option<String> {
+    use super::Kind;
+    let checked = |kind: Kind| kind.allows_standing_answer() || kind == Kind::Confirm;
+    if !checked(draft.kind) {
+        return None;
+    }
+    let candidates = rows.iter().filter(|q| {
+        checked(q.header.kind)
+            && q.header.status == State::Answered
+            && q.header.title.trim() == draft.title.trim()
+            && q.ask.trim() == draft.ask.trim()
+            && (!q.has_standing_answer() || draft.kind.allows_standing_answer())
+    });
+    let earlier = newest_answer(
+        candidates
+            .clone()
+            .filter(|q| q.header.ticket == draft.ticket),
+    );
+    let standing = newest_answer(candidates.filter(|q| q.has_standing_answer()));
+    let question = standing.or(earlier)?;
+    let text = match question.header.answer.as_ref()? {
+        Action::Accept => "accepted".to_owned(),
+        Action::Write(text) => text.clone(),
+        Action::Pick(items) => items.join(", "),
+        Action::SetAside
+        | Action::RequestEvidence
+        | Action::AddEvidence(_)
+        | Action::Reopen
+        | Action::Withdraw
+        | Action::Review(_) => return None,
+    };
+    let label = if question.has_standing_answer() {
+        "Standing answer"
+    } else {
+        "Earlier answer"
+    };
+    let mut reason = format!("Question not filed. {label} ({}): ", question.header.id);
+    for c in text.chars() {
+        if c.is_control() && !matches!(c, '\n' | '\t') {
+            reason.extend(c.escape_debug());
+        } else {
+            reason.push(c);
+        }
+    }
+    if let Some(previous) = earlier.filter(|q| q.header.id != question.header.id) {
+        reason.push_str("\nEarlier answer on this ticket: ");
+        reason.push_str(&previous.header.id);
+    }
+    Some(reason)
+}
+
 impl Questions {
     /// # Errors
     /// Requires the ticket repository's main checkout to have cut over to docket.
@@ -249,6 +312,7 @@ impl Questions {
                 Some(crate::Role::Owner),
                 Some(card),
                 Some(head),
+                false,
             )
             .map(|change| change.question)
         })
@@ -336,6 +400,9 @@ impl Questions {
                     review::question_refusal(&ticket.id, state),
                 ));
             }
+            if let Some(reason) = repeat_answer(draft, &rows) {
+                return Err(invalid(&self.root, reason));
+            }
             return Ok(());
         }
         if !review::research(ticket) {
@@ -413,7 +480,18 @@ impl Questions {
         action: Action,
         role: Option<crate::Role>,
     ) -> Result<Change, RepositoryError> {
-        self.publish(id, action, role, None)
+        self.publish(id, action, role, None, false)
+    }
+    /// Mark a text or choice answer as standing when recording it.
+    /// # Errors
+    /// Refuses non-owner responses, non-standing kinds and failed writes.
+    pub fn change_always(
+        &self,
+        id: &str,
+        action: Action,
+        role: Option<crate::Role>,
+    ) -> Result<Change, RepositoryError> {
+        self.publish(id, action, role, None, true)
     }
     /// Apply a window response only to the exact card the owner saw.
     /// # Errors
@@ -424,6 +502,23 @@ impl Questions {
             action,
             Some(crate::Role::Owner),
             Some(card),
+            false,
+        )
+    }
+    /// Mark a text or choice answer as standing on the exact card the owner saw.
+    /// # Errors
+    /// Refuses stale cards, non-standing kinds and failed writes.
+    pub fn respond_always(
+        &self,
+        card: &Question,
+        action: Action,
+    ) -> Result<Change, RepositoryError> {
+        self.publish(
+            &card.header.id,
+            action,
+            Some(crate::Role::Owner),
+            Some(card),
+            true,
         )
     }
     fn publish(
@@ -432,9 +527,10 @@ impl Questions {
         action: Action,
         role: Option<crate::Role>,
         expected: Option<&Question>,
+        always: bool,
     ) -> Result<Change, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
-            self.publish_locked(id, action, role, expected, None)
+            self.publish_locked(id, action, role, expected, None, always)
         })
     }
     pub(crate) fn remote_change(
@@ -455,7 +551,7 @@ impl Questions {
                     notification: None,
                 }));
             };
-            let mut change = self.prepare(question, action, Some(crate::Role::Owner))?;
+            let mut change = self.prepare(question, action, Some(crate::Role::Owner), false)?;
             if let Some(entry) = change.question.history.last_mut() {
                 entry.remote_id = Some(request.id.clone());
             }
@@ -471,6 +567,7 @@ impl Questions {
         role: Option<crate::Role>,
         expected: Option<&Question>,
         head: Option<&str>,
+        always: bool,
     ) -> Result<Change, RepositoryError> {
         let (question, original) = self.read(id)?;
         if expected.is_some_and(|card| card != &question) {
@@ -479,7 +576,7 @@ impl Questions {
                 "question changed; read it again before responding",
             ));
         }
-        let mut change = self.prepare(question, action, role)?;
+        let mut change = self.prepare(question, action, role, always)?;
         if let Some(head) = head {
             change
                 .question
@@ -494,6 +591,7 @@ impl Questions {
         mut question: Question,
         action: Action,
         role: Option<crate::Role>,
+        always: bool,
     ) -> Result<Change, RepositoryError> {
         if question.header.kind == super::Kind::Design && !self.current(&question)? {
             return Err(invalid(&self.root, "superseded design is read-only"));
@@ -506,7 +604,9 @@ impl Questions {
         }
         let id = question.header.id.clone();
         let path = self.directory()?.join(format!("{id}.md"));
-        let next = question.apply(action, role).map_err(|e| io(&path, e))?;
+        let next = question
+            .apply_with_scope(action, role, always)
+            .map_err(|e| io(&path, e))?;
         if !next.effects.contains(&Effect::Publish) {
             return Err(invalid(&path, "question transition does not publish"));
         }

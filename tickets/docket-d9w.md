@@ -2,7 +2,7 @@
 id: docket-d9w
 title: "Merge Inbox and Work approvals into one tab"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged as pull request 451."
+stage: "end"
 ---
 
 ## For you
