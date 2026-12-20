@@ -6,7 +6,7 @@ mod support;
 
 #[cfg(test)]
 mod tests {
-    use serde::Deserialize;
+    use serde::{Deserialize, Serialize};
     use std::{
         fs::File,
         io::Write,
@@ -333,31 +333,61 @@ mod tests {
             .unwrap();
     }
 
+    #[derive(Default, Serialize)]
+    struct HerdrLabels<'a> {
+        ticket: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        role: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        scratch: Option<&'a str>,
+    }
+
+    #[derive(Serialize)]
+    struct HerdrTerminal<'a> {
+        address: String,
+        state: &'static str,
+        labels: HerdrLabels<'a>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        status: Option<HerdrStatus<'a>>,
+    }
+
+    #[derive(Serialize)]
+    struct HerdrStatus<'a> {
+        state: &'a str,
+    }
+
     /// A fake Herdr whose terminals carry `ticket` labels with turn `state`s.
     fn herdr(home: &Path, terminals: &[(&str, &str)]) {
         herdr_with_labels(
             home,
-            terminals
-                .iter()
-                .map(|(ticket, state)| (serde_json::json!({"ticket": ticket}), Some(*state))),
+            terminals.iter().map(|(ticket, state)| {
+                (
+                    HerdrLabels {
+                        ticket,
+                        ..HerdrLabels::default()
+                    },
+                    Some(*state),
+                )
+            }),
         );
     }
 
     fn herdr_with_labels<'a>(
         home: &Path,
-        terminals: impl IntoIterator<Item = (serde_json::Value, Option<&'a str>)>,
+        terminals: impl IntoIterator<Item = (HerdrLabels<'a>, Option<&'a str>)>,
     ) {
         let replies: Vec<String> = terminals
             .into_iter()
             .enumerate()
             .map(|(i, (labels, state))| {
-                let mut terminal = serde_json::json!({
-                    "address": format!("t{i}"), "state": "live", "labels": labels
-                });
-                if let Some(state) = state {
-                    terminal["status"] = serde_json::json!({"state": state});
-                }
-                format!("t{i}) echo '{terminal}' ;;")
+                let terminal = HerdrTerminal {
+                    address: format!("t{i}"),
+                    state: "live",
+                    labels,
+                    status: state.map(|state| HerdrStatus { state }),
+                };
+                let reply = serde_json::to_string(&terminal).unwrap();
+                format!("t{i}) echo '{reply}' ;;")
             })
             .collect();
         let list: Vec<String> = (0..replies.len())
@@ -711,7 +741,16 @@ esac
         let id = go(&home, &home, &[]);
         assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
 
-        herdr_with_labels(&home, [(serde_json::json!({"ticket": id}), None)]);
+        herdr_with_labels(
+            &home,
+            [(
+                HerdrLabels {
+                    ticket: &id,
+                    ..HerdrLabels::default()
+                },
+                None,
+            )],
+        );
         let starting = read(&home, &home);
         assert!(
             starting.granted.is_empty() && starting.ungranted.is_empty(),
@@ -746,11 +785,19 @@ esac
             &home,
             [
                 (
-                    serde_json::json!({"ticket": chat, "role": "issue-chat"}),
+                    HerdrLabels {
+                        ticket: &chat,
+                        role: Some("issue-chat"),
+                        ..HerdrLabels::default()
+                    },
                     Some("done"),
                 ),
                 (
-                    serde_json::json!({"ticket": scratch, "scratch": "1"}),
+                    HerdrLabels {
+                        ticket: &scratch,
+                        scratch: Some("1"),
+                        ..HerdrLabels::default()
+                    },
                     Some("idle"),
                 ),
             ],
