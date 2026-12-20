@@ -6,6 +6,8 @@
 //! are verified on both hosts.
 pub mod approval_machine;
 pub mod crypto;
+pub mod exchange;
+pub mod exchange_wire;
 pub mod pair;
 pub mod pairing_machine;
 pub mod protocol;

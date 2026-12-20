@@ -579,6 +579,10 @@ pub(super) fn unpair(args: &crate::args::Args<'_>) -> Result<(), CliError> {
         Direction::Recording => trust.with_lock(|lock| {
             let rec = lock.revoke_recording(transcript_id, epoch, Direction::Recording, now)?;
             journal.retire_epoch(transcript_id, epoch)?;
+            docket_core::pull::signed::KeyProvider::destroy(
+                &UnavailableKeyProvider,
+                &rec.key_handle,
+            )?;
             Ok(rec)
         })?,
         Direction::Approving => {
