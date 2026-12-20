@@ -11,12 +11,13 @@ mod tests {
     use std::fmt::Write;
 
     const STATES: [State; 6] = [NotStartable, Waiting, Granted, Running, Stopped, Done];
-    const EVENTS: [Event; 9] = [
+    const EVENTS: [Event; 10] = [
         BecomesStartable,
         FinishingAsked,
         Ranked,
         Left,
         TurnWorking,
+        StartSeenStopped,
         Lapsed,
         Freed,
         Finished,
@@ -36,6 +37,11 @@ mod tests {
             (&[Waiting], Ranked, Ok(to(Granted, &[LogGranted, Notify]))),
             (&[Waiting], Left, Ok(to(NotStartable, &[LogLeft]))),
             (&[Granted], TurnWorking, Ok(to(Running, &[LogStarted]))),
+            (
+                &[Granted],
+                StartSeenStopped,
+                Ok(to(Stopped, &[LogStarted, LogFreed, Rerank])),
+            ),
             (
                 &[Granted],
                 Lapsed,

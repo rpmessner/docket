@@ -50,6 +50,7 @@ mod navigation;
 mod number;
 mod overview;
 mod paired;
+mod pairing;
 mod prose;
 mod pulls;
 mod questions;
@@ -83,6 +84,7 @@ use std::{
 
 struct Shell {
     machines: machines::Machines,
+    pairing: pairing::Sheet,
     alerts: alerts::Alerts,
     active: bool,
     model: Option<Model>,
@@ -264,6 +266,7 @@ impl Shell {
         let pending_session = update::RelaunchSession::take(journal.as_ref());
         Self {
             machines: machines::Machines::default(),
+            pairing: pairing::Sheet::default(),
             model: None,
             scope: scope::Scope::Project,
             inboxes: std::collections::BTreeMap::default(),

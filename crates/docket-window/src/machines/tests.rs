@@ -100,6 +100,12 @@ impl Machines {
         self.selected = Some(name.into());
     }
 
+    /// Open the Rule 1 gate for this test only; production stays closed.
+    pub(crate) fn signed_gate_open_for_test(&mut self) {
+        self.signed_approvals.gate =
+            docket_core::pull::signed::DeploymentGate::verified_for_provider("test-provider");
+    }
+
     pub(crate) fn signed_pull_fixture(&mut self, recording_name: &str, approving_name: &str) {
         self.selected = Some("work_mac".into());
         self.pull_fixture(false);
