@@ -4,7 +4,7 @@ use docket_core::{
     pull::signed::{
         DeploymentGate, Direction, KeyProvider, TrustStore, UnavailableKeyProvider,
         exchange::{self, Approver, Comparison, Courier, Identity, Now, Progress, Recorder, Scope},
-        exchange_wire::{LIMIT, ProofTarget, Refusal, Stage},
+        exchange_wire::{LIMIT, ProofTarget, Refusal},
     },
     remote::Book,
 };
@@ -146,13 +146,9 @@ impl Live {
             Direction::Recording => {
                 let scope = scope()?;
                 let mut recorder = self.recorder.lock().map_err(poison)?;
-                let status = recorder.confirm_local(target, &scope, Now::sample())?;
-                if status.state == Stage::Committed {
-                    return self
-                        .pinned(role, target)?
-                        .ok_or_else(|| Refusal::Inactive.error());
-                }
-                Ok(Progress::Comparing)
+                let now = Now::sample();
+                recorder.confirm_local(target, &scope, now)?;
+                recorder.progress_local(target, now.monotonic)
             }
         }
     }
@@ -162,11 +158,12 @@ impl Live {
             Direction::Approving => self.app(|approver| approver.cancel(target, Now::sample())),
             Direction::Recording => {
                 let mut recorder = self.recorder.lock().map_err(poison)?;
-                if let Some(pinned) = self.pinned(role, target)? {
-                    return Ok(pinned);
+                let progress = recorder.progress_local(target, Instant::now())?;
+                if matches!(progress, Progress::Comparing | Progress::PeerConfirmed) {
+                    recorder.cancel_local(target)?;
+                    return Ok(Progress::Cancelled);
                 }
-                recorder.cancel_local(target)?;
-                Ok(Progress::Cancelled)
+                Ok(progress)
             }
         }
     }
@@ -174,34 +171,12 @@ impl Live {
     pub(crate) fn status(&self, role: Direction, target: &ProofTarget) -> io::Result<Progress> {
         match role {
             Direction::Approving => self.app(|approver| approver.status(target, Now::sample())),
-            Direction::Recording => {
-                let recorder = self.recorder.lock().map_err(poison)?;
-                if let Some(paired) = self.pinned(role, target)? {
-                    return Ok(paired);
-                }
-                if recorder
-                    .incoming(Instant::now())
-                    .is_some_and(|item| &item.target == target)
-                {
-                    return Ok(Progress::Comparing);
-                }
-                Ok(Progress::Cancelled)
-            }
+            Direction::Recording => self
+                .recorder
+                .lock()
+                .map_err(poison)?
+                .progress_local(target, Instant::now()),
         }
-    }
-
-    fn pinned(&self, role: Direction, target: &ProofTarget) -> io::Result<Option<Progress>> {
-        Ok(self
-            .trust
-            .list()?
-            .into_iter()
-            .find(|r| {
-                r.local_role == role && r.is_active() && r.transcript_id == target.transcript_id
-            })
-            .map(|pair| Progress::Paired {
-                transcript_id: pair.transcript_id,
-                epoch: pair.epoch,
-            }))
     }
 
     fn app(&self, run: impl FnOnce(&mut Approver) -> io::Result<Progress>) -> io::Result<Progress> {

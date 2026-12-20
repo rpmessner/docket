@@ -178,6 +178,10 @@ fn both_independent_windows_pin_only_after_two_clicks() {
                 wire::Stage::Confirmed
             );
             pair.assert_empty();
+            assert_eq!(
+                pair.app.status(target, pair.now).expect("peer consent"),
+                Progress::PeerConfirmed
+            );
             pair.app.confirm(target, pair.now)
         } else {
             assert_eq!(
@@ -185,6 +189,15 @@ fn both_independent_windows_pin_only_after_two_clicks() {
                 Progress::Comparing
             );
             pair.assert_empty();
+            assert_eq!(
+                pair.link
+                    .recorder
+                    .lock()
+                    .expect("recording window")
+                    .progress_local(target, pair.now.monotonic)
+                    .expect("peer consent"),
+                Progress::PeerConfirmed
+            );
             assert_eq!(
                 pair.confirm_rec(target).expect("recording click").state,
                 wire::Stage::Committed

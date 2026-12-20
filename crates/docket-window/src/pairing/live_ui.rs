@@ -7,12 +7,22 @@ use docket_core::pull::signed::{
 use gpui::{AppContext, Context};
 use std::{io, path::Path, sync::Arc, time::Instant};
 
+fn sheet_code(fingerprint: &str) -> String {
+    let Some((first, rest)) = fingerprint.split_at_checked(19) else {
+        return fingerprint.to_owned();
+    };
+    let Some(second) = rest.strip_prefix('-').filter(|s| s.len() == 19) else {
+        return fingerprint.to_owned();
+    };
+    format!("{first} {second}")
+}
+
 impl Sheet {
     pub(super) fn show_live_code(&mut self, comparison: Comparison) {
         self.approving = comparison.approving;
         self.recording = comparison.recording;
         self.deadline = Some(comparison.deadline);
-        self.code = Some(comparison.code);
+        self.code = Some(sheet_code(&comparison.code));
         self.target = Some(comparison.target);
         if self.role == Direction::Recording {
             self.projects = comparison
@@ -175,5 +185,17 @@ impl Shell {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn transcript_fingerprint_fits_the_existing_two_rows() {
+        let presented = super::sheet_code("7F3A-9C14-2B8E-4D01-A5E2-6C90-18FB-3D4A");
+        assert_eq!(
+            presented.split_once(' '),
+            Some(("7F3A-9C14-2B8E-4D01", "A5E2-6C90-18FB-3D4A"))
+        );
     }
 }

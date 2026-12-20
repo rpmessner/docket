@@ -13,8 +13,8 @@ use super::{
         },
         pair::build_record,
     },
-    Comparison, DECISION_DOMAIN, Identity, Key, KeyProvider, Now, REVOKED_DOMAIN, Scope, WINDOW,
-    comparison, decision_bytes,
+    Comparison, DECISION_DOMAIN, Identity, Key, KeyProvider, Now, Progress, REVOKED_DOMAIN, Scope,
+    WINDOW, comparison, decision_bytes,
     machine::{self, Effect, Event, State},
     revoked_bytes,
 };
@@ -264,6 +264,48 @@ impl Recorder {
         }
         let transcript = live.transcript.as_ref()?;
         Some(transcript.view.clone())
+    }
+
+    /// Read the local sheet outcome without issuing an inbound wire operation.
+    /// # Errors
+    /// Refuses a stale identity or a different transcript.
+    pub fn progress_local(&self, target: &ProofTarget, now: Instant) -> io::Result<Progress> {
+        self.id(&target.session, &target.id)
+            .map_err(Refusal::error)?;
+        if let Some(finished) = self.finished.get(&target.id) {
+            return match finished {
+                Finished::Published(p) if p.status.transcript_id == target.transcript_id => {
+                    if self
+                        .trust
+                        .find_active_recording(&target.transcript_id, p.epoch)?
+                        .is_none()
+                    {
+                        return Ok(Progress::Cancelled);
+                    }
+                    Ok(Progress::Paired {
+                        transcript_id: p.status.transcript_id.clone(),
+                        epoch: p.epoch,
+                    })
+                }
+                Finished::Published(_) => Err(Refusal::ExchangeConflict.error()),
+                Finished::Aborted(Refusal::Expired) => Ok(Progress::Expired),
+                Finished::Aborted(_) => Ok(Progress::Cancelled),
+            };
+        }
+        let live = self
+            .live
+            .as_ref()
+            .filter(|live| live.offer.id == target.id)
+            .ok_or_else(|| Refusal::Inactive.error())?;
+        live.target(target).map_err(Refusal::error)?;
+        if now >= live.deadline {
+            return Ok(Progress::Expired);
+        }
+        Ok(if live.state == State::ApprovingConfirmed {
+            Progress::PeerConfirmed
+        } else {
+            Progress::Comparing
+        })
     }
 
     /// Record the actual recording window's confirmation of this exact comparison.
