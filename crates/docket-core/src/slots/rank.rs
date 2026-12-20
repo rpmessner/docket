@@ -76,10 +76,7 @@ pub fn rank(
         let count = held.entry(slot.project.as_str()).or_default();
         *count = count.saturating_add(1);
     }
-    let in_guaranteed = settings
-        .unparked()
-        .filter(|project| held.contains_key(project.name.as_str()))
-        .count();
+    let in_guaranteed = settings.guarantees_in_use(|project| held.contains_key(project));
     let mut shared_used = occupied.len().saturating_sub(in_guaranteed);
     let shared_limit = settings.shared();
     let mut free = settings.total.saturating_sub(occupied.len());

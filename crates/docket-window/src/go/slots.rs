@@ -7,7 +7,7 @@ use docket_core::{
     pickup::Pickup,
     slots::{
         JobKind,
-        reading::{Queued, Reading, UNGRANTED},
+        reading::{Allocation, Queued, Reading, UNGRANTED},
     },
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -27,6 +27,7 @@ pub struct SlotInput {
 pub struct SlotObservation {
     pub snapshot: Option<Snapshot>,
     pub slots: SlotReading,
+    pub allocation: Option<Allocation>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -40,16 +41,19 @@ pub enum SlotReading {
 impl SlotReading {
     pub(crate) fn observe(
         request: Option<(SlotReader, SlotInput)>,
-    ) -> (io::Result<Snapshot>, Self) {
+    ) -> (io::Result<Snapshot>, (Self, Option<Allocation>)) {
         match request.map(|(read, input)| read(input)) {
             Some(Ok(observed)) => (
                 observed
                     .snapshot
                     .ok_or_else(|| io::Error::other("Herdr unavailable")),
-                observed.slots,
+                (observed.slots, observed.allocation),
             ),
-            Some(Err(error)) => (docket_core::herdr::window_snapshot(), Self::paused(&error)),
-            None => (docket_core::herdr::window_snapshot(), Self::Loading),
+            Some(Err(error)) => (
+                docket_core::herdr::window_snapshot(),
+                (Self::paused(&error), None),
+            ),
+            None => (docket_core::herdr::window_snapshot(), (Self::Loading, None)),
         }
     }
 
@@ -76,12 +80,16 @@ pub(super) struct Detail {
 }
 
 impl Shell {
-    pub(crate) fn set_slots(&mut self, slots: SlotReading) -> bool {
+    pub(crate) fn set_slots(
+        &mut self,
+        (slots, allocation): (SlotReading, Option<Allocation>),
+    ) -> bool {
         let Some(previous) = self.slots.as_mut() else {
             return false;
         };
-        let changed = *previous != slots;
+        let changed = *previous != slots || self.allocation != allocation;
         *previous = slots;
+        self.allocation = allocation;
         changed
     }
 

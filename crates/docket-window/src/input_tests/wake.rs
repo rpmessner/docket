@@ -4252,7 +4252,7 @@ fn two_tickets_one_build() {
     }
     reload(&mut s, Some("t99"));
     s.bounds("1 running");
-    s.bounds("Build limit: 8");
+    s.bounds("Builds: 8");
     assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");

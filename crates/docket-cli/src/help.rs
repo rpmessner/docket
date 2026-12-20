@@ -100,6 +100,7 @@ Builds and capacity
   hold, release         Record why work is waiting or lift a hold.
 Setup
   init, repo            Run docket init --prefix app or add a repo locally.
+  registry adopt        Copy Foreman's project registry without overwriting.
   check, ui             Validate tickets or use the Docket window.
 
 Run docket help <command> for examples or docket help migration for repairs.

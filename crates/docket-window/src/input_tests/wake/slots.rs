@@ -307,7 +307,7 @@ fn observe(
             now,
             settings: &settings,
             working: &working,
-            live_builds: &working,
+            live_builds: &working.iter().map(|id| (id.clone(), None)).collect(),
             running: &running,
             startable: &jobs,
             staying: &[],
