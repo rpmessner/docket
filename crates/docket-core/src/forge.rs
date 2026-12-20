@@ -464,7 +464,9 @@ pub fn base_ref_tip(bytes: &[u8], branch: &str) -> Option<String> {
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return None;
     }
-    let tip: GitRef = serde_json::from_slice(bytes).ok()?;
+    let Ok(tip) = serde_json::from_slice::<GitRef>(bytes) else {
+        return None;
+    };
     (tip.r#ref.strip_prefix("refs/heads/") == Some(branch)
         && tip.object.r#type == "commit"
         && crate::pull::valid_head(&tip.object.sha))

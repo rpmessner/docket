@@ -74,14 +74,15 @@ fn read_base_freshness(store: &Store<'_>, head: &str) -> BaseFreshness {
 
 fn read_live_base_tip(store: &Store<'_>, branch: &str) -> Option<String> {
     let command = forge::base_ref_command(store.slug(), branch)?;
-    let bytes = forge::response(docket_platform::checkout::run(
+    let Ok(bytes) = forge::response(docket_platform::checkout::run(
         store.checkout(),
         None,
         Duration::from_secs(10),
         65536,
         command,
-    ))
-    .ok()?;
+    )) else {
+        return None;
+    };
     forge::base_ref_tip(&bytes, branch)
 }
 
