@@ -3612,7 +3612,7 @@ fn ended_turn_on_go_and_board() {
         let board = s
             .shell
             .update(&mut s.app, |shell, _| shell.dashboard(&repo));
-        let [_, ready, building, _, _] = &board.headers;
+        let [_, ready, _, building, _, _] = &board.headers;
         assert_eq!((ready.count, building.count), (0, 1));
         s.text_at("turn ended · awaiting coordinator", 0);
 
@@ -4319,14 +4319,37 @@ fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
     install_with_limits(s, full);
     s.hit("Board");
     s.hit("tile-test-1");
-    assert!(
-        s.visible("board test-4 · Waiting for a slot") || s.visible("board Waiting for a slot")
-    );
+    if width > 1000. {
+        s.hit("Hide decisions");
+    }
+    let [blocked, ready, slot, building] =
+        ["Blocked (1)", "Ready (1)", "Slot wait (1)", "Building (1)"].map(|label| s.bounds(label));
+    assert!(blocked.right() < ready.left());
+    assert!(ready.right() < slot.left());
+    assert!(slot.right() < building.left());
+    assert_eq!(s.bounds("test-4").right(), slot.right());
+    assert_eq!(s.bounds("test-2").right(), blocked.right());
+    let reason = if width < 800. {
+        "Slot wait"
+    } else {
+        "Waiting for a slot"
+    };
+    s.bounds(&format!("board test-4 · {reason}"));
     pickup_shot(s, width, "full");
+    s.hit("Blocked only");
+    s.bounds("test-2");
+    assert!(!s.visible("test-4"));
+    assert!(!s.visible("Slot wait (1)"));
+    s.hit("Blocked only");
     install_with_limits(s, Model::read(config));
     pickup_shot(s, width, "board");
-    assert!(s.visible("board test-4 · Builds: set limit") || s.visible("board Builds: set limit"));
+    assert!(!s.visible("Slot wait (0)"));
+    assert!(!s.visible("Slot wait (1)"));
+    s.bounds("board test-4 · Builds: set limit");
     assert_eq!(s.bounds("test-4").origin.x, s.bounds("test-2").origin.x);
+    if width > 1000. {
+        s.hit("Show decisions");
+    }
 }
 
 #[test]
