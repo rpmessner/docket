@@ -148,6 +148,7 @@ mod tests {
     #[derive(Clone, Default)]
     struct World {
         working: Vec<&'static str>,
+        live_builds: Vec<&'static str>,
         startable: Vec<&'static str>,
         /// Design rounds that may join.
         design: Vec<&'static str>,
@@ -173,6 +174,8 @@ mod tests {
         let ids =
             |list: &[&str]| -> BTreeSet<String> { list.iter().map(|id| (*id).into()).collect() };
         let working = ids(&world.working);
+        let mut live_builds = ids(&world.live_builds);
+        live_builds.extend(working.iter().cloned());
         let running: Vec<Occupied> = world
             .working
             .iter()
@@ -198,6 +201,7 @@ mod tests {
             now: at(now),
             settings: slots,
             working: &working,
+            live_builds: &live_builds,
             running: &running,
             startable: &startable,
             staying: &staying,
@@ -257,13 +261,6 @@ mod tests {
         assert!(again.lines.is_empty(), "{:?}", again.lines);
         assert_eq!(again.granted[0].at, at("2026-12-19T10:00:00Z"));
 
-        // The launcher opens the terminal: idle at first, then working.
-        let starting = World {
-            staying: vec!["docket-abc"],
-            ..World::default()
-        };
-        let idle = read_at("2026-12-19T10:02:00Z", &history, &slots, &starting);
-        assert!(idle.lines.is_empty(), "a starting terminal keeps its grant");
         let working = World {
             working: vec!["docket-abc"],
             ..World::default()
@@ -279,6 +276,38 @@ mod tests {
         history.extend(ended.lines);
         let quiet = read_at("2026-12-19T11:01:00Z", &history, &slots, &World::default());
         assert!(quiet.lines.is_empty(), "{:?}", quiet.lines);
+    }
+
+    #[test]
+    fn a_stopped_design_round_uses_its_grant_on_the_expiry_read() {
+        let slots = settings(1, &[]);
+        let mut history = read_at(
+            "2026-12-19T10:00:00Z",
+            &[],
+            &slots,
+            &World {
+                design: vec!["docket-design"],
+                ..World::default()
+            },
+        )
+        .lines;
+        let stopped = World {
+            live_builds: vec!["docket-design"],
+            staying: vec!["docket-design"],
+            ..World::default()
+        };
+        let seen = read_at("2026-12-19T10:10:00Z", &history, &slots, &stopped);
+        assert_eq!(
+            events(&seen.lines),
+            [
+                ("docket-design", Event::Started),
+                ("docket-design", Event::Freed),
+            ]
+        );
+        assert!(seen.granted.is_empty());
+        history.extend(seen.lines);
+        let next = read_at("2026-12-19T10:11:00Z", &history, &slots, &stopped);
+        assert!(next.lines.is_empty(), "{:?}", next.lines);
     }
 
     #[test]

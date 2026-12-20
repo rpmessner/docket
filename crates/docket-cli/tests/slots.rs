@@ -335,17 +335,33 @@ mod tests {
 
     /// A fake Herdr whose terminals carry `ticket` labels with turn `state`s.
     fn herdr(home: &Path, terminals: &[(&str, &str)]) {
-        let list: Vec<String> = (0..terminals.len())
-            .map(|i| format!(r#"{{"address":"t{i}","state":"live"}}"#))
-            .collect();
+        herdr_with_labels(
+            home,
+            terminals
+                .iter()
+                .map(|(ticket, state)| (serde_json::json!({"ticket": ticket}), Some(*state))),
+        );
+    }
+
+    fn herdr_with_labels<'a>(
+        home: &Path,
+        terminals: impl IntoIterator<Item = (serde_json::Value, Option<&'a str>)>,
+    ) {
         let replies: Vec<String> = terminals
-            .iter()
+            .into_iter()
             .enumerate()
-            .map(|(i, (ticket, state))| {
-                format!(
-                    r#"t{i}) echo '{{"address":"t{i}","state":"live","labels":{{"ticket":"{ticket}"}},"status":{{"state":"{state}"}}}}' ;;"#
-                )
+            .map(|(i, (labels, state))| {
+                let mut terminal = serde_json::json!({
+                    "address": format!("t{i}"), "state": "live", "labels": labels
+                });
+                if let Some(state) = state {
+                    terminal["status"] = serde_json::json!({"state": state});
+                }
+                format!("t{i}) echo '{terminal}' ;;")
             })
+            .collect();
+        let list: Vec<String> = (0..replies.len())
+            .map(|i| format!(r#"{{"address":"t{i}","state":"live"}}"#))
             .collect();
         let script = format!(
             "#!/bin/sh\n[ -f \"$HOME/slow\" ] && sleep 0.3\ncase \"$1\" in\nls) echo '{{\"terminals\":[{}]}}' ;;\nget) case \"$2\" in\n{}\n*) exit 1 ;;\nesac ;;\n*) exit 1 ;;\nesac\n",
@@ -657,6 +673,117 @@ esac
         assert!(!home.join("sends").exists(), "no coordinator, no notice");
     }
 
+    #[test]
+    fn a_new_build_seen_done_uses_its_grant_without_holding_the_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
+
+        // The first capacity read after launch sees only the ended turn.
+        herdr(&home, &[(&id, "done")]);
+        let next = go(&home, &home, &[]);
+        let shown = read(&home, &home);
+        let events: Vec<String> = lines(&home)
+            .into_iter()
+            .filter(|line| line.ticket == id)
+            .map(|line| line.event)
+            .collect();
+        assert_eq!(
+            events,
+            ["startable", "waiting", "granted", "started", "freed"]
+        );
+        assert_eq!(shown.running, Some(0));
+        assert!(shown.ungranted.is_empty(), "{shown:?}");
+        assert_eq!(shown.next, [next]);
+    }
+
+    #[test]
+    fn normal_launch_without_a_turn_status_then_working_keeps_its_granted_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
+
+        herdr_with_labels(&home, [(serde_json::json!({"ticket": id}), None)]);
+        let starting = read(&home, &home);
+        assert!(
+            starting.granted.is_empty() && starting.ungranted.is_empty(),
+            "{starting:?}"
+        );
+        assert_eq!(starting.running, Some(1));
+        herdr(&home, &[(&id, "working")]);
+        let working = read(&home, &home);
+        assert_eq!(working.running, Some(1));
+        assert!(working.ungranted.is_empty(), "{working:?}");
+        let starts: Vec<Line> = lines(&home)
+            .into_iter()
+            .filter(|line| line.event == "started")
+            .collect();
+        let [start] = starts.as_slice() else {
+            panic!("expected one logged start: {starts:?}");
+        };
+        assert_eq!(start.ticket, id);
+        assert!(!start.ungranted);
+    }
+
+    #[test]
+    fn issue_chat_and_scratch_labels_do_not_use_grants() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 2\n");
+        let chat = go(&home, &home, &[]);
+        let scratch = go(&home, &home, &[]);
+        seed_expired_grants(&home, &[&chat, &scratch]);
+        herdr_with_labels(
+            &home,
+            [
+                (
+                    serde_json::json!({"ticket": chat, "role": "issue-chat"}),
+                    Some("done"),
+                ),
+                (
+                    serde_json::json!({"ticket": scratch, "scratch": "1"}),
+                    Some("idle"),
+                ),
+            ],
+        );
+
+        let shown = read(&home, &home);
+        assert!(shown.granted.is_empty(), "{shown:?}");
+        let history = lines(&home);
+        for id in [chat, scratch] {
+            let events: Vec<&str> = history
+                .iter()
+                .filter(|line| line.ticket == id)
+                .map(|line| line.event.as_str())
+                .collect();
+            assert_eq!(events, ["startable", "waiting", "granted", "lapsed"]);
+        }
+    }
+
+    fn seed_expired_grants(home: &Path, tickets: &[&str]) {
+        let data = home.join(".local/share/docket");
+        std::fs::create_dir_all(&data).unwrap();
+        let mut history = File::create(data.join("wait-history.jsonl")).unwrap();
+        for ticket in tickets {
+            for event in ["startable", "waiting", "granted"] {
+                writeln!(
+                    history,
+                    r#"{{"at":"2026-12-19T14:22:00Z","event":"{event}","project":"apple","ticket":"{ticket}","job":"new"}}"#
+                )
+                .unwrap();
+            }
+        }
+    }
+
     /// Pack flow "An unused grant lapses", across processes. The grant made
     /// at 14:22 is in the history; any read from 14:32 on lapses it.
     #[test]
@@ -670,17 +797,7 @@ esac
         herdr(&home, &[]);
         let apple = go(&home, &a, &[]);
         let pear = go(&home, &b, &[]);
-        let data = home.join(".local/share/docket");
-        std::fs::create_dir_all(&data).unwrap();
-        let mut history = File::create(data.join("wait-history.jsonl")).unwrap();
-        for event in ["startable", "waiting", "granted"] {
-            writeln!(
-                history,
-                r#"{{"at":"2026-12-19T14:22:00Z","event":"{event}","project":"apple","ticket":"{apple}","job":"new"}}"#
-            )
-            .unwrap();
-        }
-        drop(history);
+        seed_expired_grants(&home, &[&apple]);
 
         // Pear's coordinator reads: apple's grant lapses and pear gets the slot.
         let shown = read(&home, &b);
