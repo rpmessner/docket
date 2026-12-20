@@ -261,27 +261,18 @@ esac"#,
         }
     }
 
-    #[test]
-    fn research_send_back_accounts_for_the_reviewed_report() {
-        use docket_core::question::{
-            Action, Questions,
-            review::{Comment, Decision, Verdict},
-        };
-        use serde_json::{Value, json};
-
-        let dir = tempfile::tempdir().unwrap();
-        let canonical = dir.path().canonicalize().unwrap();
-        let root = canonical.as_path();
-        scoped_fixture(root);
+    fn research_build(root: &Path) {
+        fixture(root);
         let ticket = root.join(format!("tickets/{ROOT}.md"));
         let text = fs::read_to_string(&ticket).unwrap();
-        fs::write(
-            ticket,
-            text.replace("labels: []", "labels: [wayfinder:research]"),
+        write!(
+            fs::File::create(ticket).unwrap(),
+            "{}",
+            text.replace("labels: []", "labels: [wayfinder:research]")
         )
         .unwrap();
         run(root, &["update", ROOT, "--status", "in_progress"]);
-        fs::write(root.join("pull"), "closed\n").unwrap();
+        writeln!(fs::File::create(root.join("pull")).unwrap(), "closed").unwrap();
         crate::executable::install(
             &root.join("hc"),
             r#"#!/bin/sh
@@ -292,76 +283,124 @@ t8) echo '{"address":"t8","state":"live","labels":{"ticket":"docket-dnc.37.3"},"
 esac"#,
             0o700,
         );
-        let relative = format!("builds/{ROOT}/report.md");
-        let report = root.join(&relative);
-        fs::create_dir_all(report.parent().unwrap()).unwrap();
-        let write_report = |path: &Path| {
-            fs::write(path, "# Findings\n").unwrap();
-            fs::write(
-                root.join(format!("builds/{ROOT}/loop.md")),
-                format!(
-                    "- Branch: feat/unpublished\n- Terminal: t8\n- Report: {}\n",
-                    path.display()
-                ),
-            )
-            .unwrap();
+    }
+
+    fn write_research_report(path: &Path) {
+        let folder = path.parent().unwrap();
+        fs::create_dir_all(folder).unwrap();
+        writeln!(fs::File::create(path).unwrap(), "# Findings").unwrap();
+        writeln!(
+            fs::File::create(folder.join("loop.md")).unwrap(),
+            "- Branch: feat/unpublished\n- Terminal: t8\n- Report: {}",
+            path.display()
+        )
+        .unwrap();
+    }
+
+    fn send_back_research(root: &Path, report: &str) -> String {
+        use docket_core::question::{
+            Action, Questions,
+            review::{Comment, Decision, Verdict},
         };
-        let stalled = || serde_json::from_str::<Value>(&run(root, &["stalled", "--json"])).unwrap();
-        let ready = || {
-            serde_json::from_str::<Vec<Value>>(&run(root, &["ready", "--go", "--json"])).unwrap()
-        };
-        write_report(&report);
-        let before = stalled();
-        assert_eq!(
-            before["unreported"],
-            json!([{"id": ROOT, "report": report}])
-        );
-        for rows in [before["tickets"].as_array().unwrap(), &ready()] {
-            let row = rows.iter().find(|row| row["id"] == ROOT).unwrap();
-            assert!(row.get("send_back").is_none());
+        #[derive(Deserialize)]
+        struct Card {
+            id: String,
         }
         let note = "notes/research/details.md";
         fs::create_dir_all(root.join("notes/research")).unwrap();
-        fs::write(root.join(note), "# Details\n").unwrap();
-        let question: Value = serde_json::from_str(&run(
+        writeln!(fs::File::create(root.join(note)).unwrap(), "# Details").unwrap();
+        let card: Card = serde_json::from_str(&run(
             root,
             &[
-                "review", "report", ROOT, "--note", note, "--note", &relative, "--json",
+                "review", "report", ROOT, "--note", note, "--note", report, "--json",
             ],
         ))
         .unwrap();
-        let id = question["id"].as_str().unwrap();
         let store = Questions::open(root).unwrap();
         store
             .respond(
-                &store.show(id).unwrap(),
+                &store.show(&card.id).unwrap(),
                 Action::Review(Verdict {
                     decision: Decision::SendBack,
                     next: None,
                     comments: vec![Comment {
-                        note: relative.clone(),
+                        note: report.into(),
                         section: String::new(),
                         text: "Check the sample.".into(),
                     }],
                 }),
             )
             .unwrap();
+        card.id
+    }
 
-        let after = stalled();
-        let ready_after = ready();
-        assert_eq!(after["needs_attention"][0]["id"], ROOT);
-        assert_eq!(after["needs_attention"][0]["kind"], "turn_ended");
-        let ready_row = ready_after.iter().find(|row| row["id"] == ROOT).unwrap();
-        assert_eq!(ready_row["pickup"], "turn_ended");
-        assert_eq!(ready_row["stale_claim"], true);
-        for rows in [after["tickets"].as_array().unwrap(), &ready_after] {
-            let row = rows.iter().find(|row| row["id"] == ROOT).unwrap();
-            assert_eq!(
-                row["send_back"],
-                json!({"question": id, "reviewed": relative})
-            );
+    #[test]
+    fn research_send_back_accounts_for_the_reviewed_report() {
+        #[derive(Deserialize)]
+        struct Board {
+            tickets: Vec<QueueRow>,
+            needs_attention: Vec<Stop>,
+            unreported: Vec<ReportFile>,
         }
-        assert_eq!(after["unreported"], json!([]));
+        #[derive(Deserialize)]
+        struct QueueRow {
+            id: String,
+            send_back: Option<SendBack>,
+            pickup: Option<String>,
+            stale_claim: Option<bool>,
+        }
+        #[derive(Deserialize)]
+        struct Stop {
+            id: String,
+            kind: String,
+        }
+        #[derive(Debug, Deserialize, PartialEq, Eq)]
+        struct SendBack {
+            question: String,
+            reviewed: String,
+        }
+        #[derive(Debug, Deserialize, PartialEq, Eq)]
+        struct ReportFile {
+            id: String,
+            report: std::path::PathBuf,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let canonical = dir.path().canonicalize().unwrap();
+        let root = canonical.as_path();
+        research_build(root);
+        let relative = format!("builds/{ROOT}/report.md");
+        let report = root.join(&relative);
+        let stalled = || serde_json::from_str::<Board>(&run(root, &["stalled", "--json"])).unwrap();
+        write_research_report(&report);
+        assert_eq!(
+            stalled().unreported,
+            [ReportFile {
+                id: ROOT.into(),
+                report: report.clone()
+            }]
+        );
+        for args in [&["stalled", "--json"][..], &["ready", "--go", "--json"]] {
+            assert!(!run(root, args).contains("\"send_back\""));
+        }
+        let id = send_back_research(root, &relative);
+        let after = stalled();
+        let ready: Vec<QueueRow> =
+            serde_json::from_str(&run(root, &["ready", "--go", "--json"])).unwrap();
+        assert_eq!(after.needs_attention[0].id, ROOT);
+        assert_eq!(after.needs_attention[0].kind, "turn_ended");
+        let ready_row = ready.iter().find(|row| row.id == ROOT).unwrap();
+        assert_eq!(ready_row.pickup.as_deref(), Some("turn_ended"));
+        assert_eq!(ready_row.stale_claim, Some(true));
+        let expected = SendBack {
+            question: id.clone(),
+            reviewed: relative,
+        };
+        for rows in [&after.tickets, &ready] {
+            let row = rows.iter().find(|row| row.id == ROOT).unwrap();
+            assert_eq!(row.send_back.as_ref(), Some(&expected));
+        }
+        assert_eq!(after.unreported, Vec::<ReportFile>::new());
         for args in [&["stalled"][..], &["ready", "--go"]] {
             let text = run_human(root, args);
             assert_eq!(
@@ -372,10 +411,13 @@ esac"#,
         }
 
         let revision = report.with_file_name("report-r2.md");
-        write_report(&revision);
+        write_research_report(&revision);
         assert_eq!(
-            stalled()["unreported"],
-            json!([{"id": ROOT, "report": revision}])
+            stalled().unreported,
+            [ReportFile {
+                id: ROOT.into(),
+                report: revision
+            }]
         );
     }
 
