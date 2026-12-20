@@ -890,6 +890,31 @@ mod tests {
         );
     }
 
+    #[test]
+    fn malformed_collision_pins_do_not_change_review_pickup() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        let in_review = collision_ticket(&home, &root, "review.rs", "0");
+        let available = collision_ticket(&home, &root, "available.rs", "1");
+        pull_roster(&home, &[]);
+        write_fixture(
+            &home.join("pulls.json"),
+            format!(
+                r#"[{{"number":425,"url":"{PULL_URL}","title":"Fixture PR","headRefName":"feat/{in_review}-review","baseRefName":"main","baseRefOid":null}}]"#
+            ),
+        );
+        let scored = read(&home, &root);
+        assert_eq!(tickets(&scored.granted), [available.as_str()]);
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Granted, &available),
+            Some(CollisionVerdict::UnavailableRoster {
+                missing: [Missing::PullRoster].into()
+            })
+        );
+    }
+
     fn tickets(rows: &[Granted]) -> Vec<&str> {
         rows.iter().map(|row| row.ticket.as_str()).collect()
     }

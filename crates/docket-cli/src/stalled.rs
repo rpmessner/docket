@@ -23,8 +23,11 @@ use std::{
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Pull {
-    #[serde(flatten)]
-    pin: PullPin,
+    number: u64,
+    url: String,
+    head_ref_name: String,
+    #[serde(default)]
+    head_ref_oid: String,
     title: String,
     #[serde(default)]
     files: Vec<ChangedFile>,
@@ -65,35 +68,37 @@ pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
     let mut seen = BTreeSet::new();
     let mut reviews = BTreeMap::new();
     let mut branches = (pulls.len() < forge::MAX_ROWS).then(BTreeSet::new);
-    let mut pins = Vec::new();
-    for Pull { pin, title, files } in pulls {
-        if pull_identity(&pin.url)?.1 != pin.number || !seen.insert(pin.number) {
+    for p in pulls {
+        if pull_identity(&p.url)?.1 != p.number || !seen.insert(p.number) {
             return None;
         }
-        let sent_back = !pin.head_ref_oid.is_empty()
+        let sent_back = !p.head_ref_oid.is_empty()
             && matches!(
-                docket_core::pull::sent_back::read(&pin.url, &pin.head_ref_oid),
+                docket_core::pull::sent_back::read(&p.url, &p.head_ref_oid),
                 Ok(Some(_))
             );
         if !sent_back {
-            let paths = files.iter().map(|f| f.path.as_str());
-            for id in forge::review_tickets(&pin.head_ref_name, &title, paths) {
-                reviews.insert(id, pin.number);
+            let paths = p.files.iter().map(|f| f.path.as_str());
+            for id in forge::review_tickets(&p.head_ref_name, &p.title, paths) {
+                reviews.insert(id, p.number);
             }
         }
         if let Some(names) = &mut branches {
-            names.insert(pin.head_ref_name.clone());
+            names.insert(p.head_ref_name);
         }
-        pins.push(pin);
     }
-    let roster = (branches.is_some()
-        && pins
-            .iter()
-            .all(|p| repo.pull(p.number).eq_ignore_ascii_case(&p.url)))
-    .then(|| PullRoster {
-        repo: repo.slug().to_ascii_lowercase(),
-        at,
-        open: pins,
+    // A malformed collision-only pin must not erase the existing review lookup.
+    let roster = branches.as_ref().and_then(|_| {
+        let Ok(open) = serde_json::from_slice::<Vec<PullPin>>(&bytes) else {
+            return None;
+        };
+        open.iter()
+            .all(|p| repo.pull(p.number).eq_ignore_ascii_case(&p.url))
+            .then(|| PullRoster {
+                repo: repo.slug().to_ascii_lowercase(),
+                at,
+                open,
+            })
     });
     Some(PullIndex {
         mentions: reviews,

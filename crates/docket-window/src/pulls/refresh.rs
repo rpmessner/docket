@@ -269,7 +269,10 @@ impl Cache {
                             Some(docket_core::slots::collision::PullRoster {
                                 repo: repo.slug().to_ascii_lowercase(),
                                 at: Timestamp::now().checked_sub(elapsed).into_iter().next()?,
-                                open: rows.iter().map(Pull::collision_pin).collect(),
+                                open: rows
+                                    .iter()
+                                    .map(Pull::collision_pin)
+                                    .collect::<Option<_>>()?,
                             })
                         },
                     )
