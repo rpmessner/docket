@@ -442,6 +442,13 @@ impl Facts {
         repo: &Repository,
         snapshot: Option<&docket_core::herdr::Snapshot>,
     ) -> io::Result<Self> {
+        Self::read_with_reviews(repo, snapshot, crate::stalled::reviews)
+    }
+    pub(super) fn read_with_reviews(
+        repo: &Repository,
+        snapshot: Option<&docket_core::herdr::Snapshot>,
+        reviews: impl FnOnce(&std::path::Path) -> Option<std::collections::BTreeMap<String, u64>>,
+    ) -> io::Result<Self> {
         let terminals = match snapshot {
             Some(observed) => observed.terminals_for(repo),
             None => std::collections::BTreeMap::new(),
@@ -482,7 +489,7 @@ impl Facts {
             .into_iter()
             .any(|t| facts.base_pickup(t) == docket_core::pickup::Pickup::Unclaimed)
         {
-            facts.reviews = crate::stalled::reviews(&repo.root);
+            facts.reviews = reviews(&repo.root);
         }
         Ok(facts)
     }
