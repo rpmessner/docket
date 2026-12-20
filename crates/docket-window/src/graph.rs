@@ -728,6 +728,9 @@ impl Shell {
                     self.current(),
                     crate::State::Graph | crate::State::Dashboard
                 );
+            if board && !self.all_projects() && self.graph.on_map() {
+                self.board_finished.prepare(cx);
+            }
             let g = &mut self.graph;
             g.prepare_batch(window, desk_focused, cx);
             if g.capture_motion.is_none() {
