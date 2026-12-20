@@ -18,7 +18,6 @@ use std::{
     fmt, fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -230,9 +229,21 @@ impl Scorer for Fake {
     }
 }
 
-/// The API key. Never printed, logged or stored by docket.
+/// The API key. Never printed, logged or written to disk by docket.
 #[derive(Clone)]
-struct Key(String);
+enum Key {
+    Local(String),
+    Op(docket_platform::op::Credential),
+}
+
+impl Key {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Local(key) => key,
+            Self::Op(credential) => credential.as_str(),
+        }
+    }
+}
 
 impl fmt::Debug for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -253,8 +264,21 @@ impl Scorer for Jev {
     fn score(&mut self, state: &str) -> Result<Answer, String> {
         let body = wire::request(state).map_err(|e| e.to_string())?;
         let deadline = DEADLINE.saturating_sub(self.spent);
-        let reply = docket_platform::https::post_json(URL, &self.key.0, &body, deadline)
-            .map_err(|e| e.to_string())?;
+        let request_budget = match &self.key {
+            Key::Local(_) => deadline,
+            Key::Op(credential) => credential.request_budget(deadline),
+        };
+        let started = Instant::now();
+        let reply =
+            docket_platform::https::post_json(URL, self.key.as_str(), &body, request_budget)
+                .map_err(|e| {
+                    if let Key::Op(credential) = &self.key
+                        && docket_platform::https::rejected_key(&e)
+                    {
+                        credential.reject(deadline.saturating_sub(started.elapsed()));
+                    }
+                    e.to_string()
+                })?;
         wire::answer(&reply)
     }
 }
@@ -323,7 +347,7 @@ impl Settings {
     /// Use `key` instead of the key file.
     #[must_use]
     pub fn with_key(mut self, key: &str) -> Self {
-        self.key = Some(Key(key.to_owned()));
+        self.key = Some(Key::Local(key.to_owned()));
         self
     }
 
@@ -371,36 +395,16 @@ impl Settings {
 fn key_file(path: &Path) -> Option<Key> {
     let path = docket_platform::expand_home(path.to_path_buf());
     match fs::read_to_string(path) {
-        Ok(text) if !text.trim().is_empty() => Some(Key(text.trim().to_owned())),
+        Ok(text) if !text.trim().is_empty() => Some(Key::Local(text.trim().to_owned())),
         Ok(_) | Err(_) => None,
     }
 }
 
-/// Keys read through `op`, kept once a read succeeds, for the rest of the
-/// process. A failure is not kept here: the next action asks again.
-static OP_KEYS: Mutex<BTreeMap<String, Key>> = Mutex::new(BTreeMap::new());
-
-/// The key from 1Password and the time this call took. A cached read took no
-/// time now. A missing, locked or slow 1Password is no key: nothing is sent.
+/// The key from 1Password and the time this call took, including cache access.
 fn op_key(reference: &str) -> Option<(Key, Duration)> {
     let started = Instant::now();
-    if let Ok(keys) = OP_KEYS.lock()
-        && let Some(key) = keys.get(reference)
-    {
-        return Some((key.clone(), Duration::ZERO));
-    }
-    let key = read_op_key(reference)?;
-    if let Ok(mut keys) = OP_KEYS.lock() {
-        keys.insert(reference.to_owned(), key.clone());
-    }
-    Some((key, started.elapsed()))
-}
-
-fn read_op_key(reference: &str) -> Option<Key> {
-    match docket_platform::op::read_secret(reference, DEADLINE) {
-        Ok(text) if !text.trim().is_empty() => Some(Key(text.trim().to_owned())),
-        Ok(_) | Err(_) => None,
-    }
+    let key = docket_platform::op::jev_key(reference, &hash(reference), DEADLINE)?;
+    Some((Key::Op(key), started.elapsed()))
 }
 
 fn dir(root: &Path) -> Result<PathBuf, RepositoryError> {
