@@ -287,7 +287,6 @@ impl Shell {
         desk.covered_image = None;
         desk.image_question = None;
         let mut scroll = take(&mut self.scroll);
-        self.scroll.repos = take(&mut scroll.repos);
         self.scroll.notices = take(&mut scroll.notices);
         self.inboxes.insert(root.clone(), take(&mut self.inbox));
         self.views.insert(
@@ -314,7 +313,6 @@ impl Shell {
             .unwrap_or_default();
         if let Some(mut view) = root.and_then(|root| self.views.remove(&root)) {
             view.desk.layout = self.desk.layout;
-            view.scroll.repos = std::mem::take(&mut self.scroll.repos);
             view.scroll.notices = std::mem::take(&mut self.scroll.notices);
             self.screen = view.finder;
             self.selected = view.epic;

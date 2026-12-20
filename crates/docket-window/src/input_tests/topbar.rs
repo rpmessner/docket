@@ -323,37 +323,33 @@ fn pending_request(root: &std::path::Path) -> docket_core::onboarding::Request {
     serde_json::from_str(&raw).unwrap()
 }
 
-fn assert_leading_icon(
-    s: &mut Session,
-    button: gpui::Bounds<gpui::Pixels>,
-    frame: &image::RgbaImage,
-    color: u32,
-    context: &str,
-) {
-    let window_width = s
-        .shell
-        .update(&mut s.app, |shell, _| u32::from(shell.size.width));
-    let scale = |p: u32| {
-        p.saturating_mul(frame.width())
-            .checked_div(window_width)
-            .unwrap()
-    };
-    let [_, mr, mg, mb] = color.to_be_bytes();
-    let left = u32::from(button.left());
-    let cols = scale(left.saturating_add(14))..scale(left.saturating_add(28));
-    let mut rows = scale(u32::from(button.top()).saturating_add(6))
-        ..scale(u32::from(button.bottom()).saturating_sub(6));
-    assert!(
-        rows.any(|y| {
-            cols.clone()
-                .any(|x| frame.get_pixel(x, y).0[..3] == [mr, mg, mb])
-        }),
-        "expected leading + icon in {context}"
-    );
+#[test]
+fn repo_request_count_fits_instead_of_clipping_inline_requests() {
+    for width in [658., 1198.] {
+        let mut s = sample(width);
+        let requests =
+            ["lookout", "papertrail"].map(|name| pending_request(&s.dir.path().join(name)));
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.model.as_mut().unwrap().requests = requests.into();
+            cx.notify();
+        });
+        s.draw();
+
+        assert!(
+            s.visible("2 repo requests"),
+            "{width}: two requests must fit as one count, not a strip of clipped review labels"
+        );
+        let count = s.bounds("2 repo requests");
+        let pairing = s.bounds("Add machine");
+        let picker = s.bounds("Project picker");
+        assert!(count.left() > pairing.right() && count.right() <= px(width));
+        assert!(picker.right() <= px(width));
+        assert!(!s.visible("Review lookout") && !s.visible("Review papertrail"));
+    }
 }
 
 #[test]
-fn request_button_uses_project_side_and_secondary_style() {
+fn request_menu_aligns_to_its_trigger_and_opens_the_existing_review() {
     use crate::theme::Theme;
     use docket_platform::Appearance::{Dark, Light};
 
@@ -370,14 +366,14 @@ fn request_button_uses_project_side_and_secondary_style() {
             s.draw();
 
             let add_machine = s.bounds("Add machine");
-            let review = s.bounds("Review atlas-web");
+            let review = s.bounds("1 repo request");
             let picker = s.bounds("Project picker");
             let projects = s.bounds("Project scroller");
 
             assert_eq!(review.top(), add_machine.top(), "{width} {appearance:?}");
             assert!(
                 review.left() > add_machine.right() + px(20.),
-                "expected Review atlas-web away from machine group at {width}: add={add_machine:?} review={review:?}"
+                "expected request trigger away from machine group at {width}: add={add_machine:?} review={review:?}"
             );
             assert!(
                 picker.right() <= px(f32::from(width)),
@@ -405,21 +401,12 @@ fn request_button_uses_project_side_and_secondary_style() {
                 );
             }
 
-            let theme = s.window_theme();
-            let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
-            let frame = image::load_from_memory(&png).unwrap().into_rgba8();
-            s.assert_frame_no_ink("Review atlas-web", &frame, theme.accent);
-            s.assert_frame_ink("Review atlas-web", &frame, theme.surface);
-            s.assert_frame_ink("Review atlas-web", &frame, theme.muted);
-            assert_leading_icon(
-                &mut s,
-                review,
-                &frame,
-                theme.muted,
-                &format!("{appearance:?} at {width}"),
-            );
-
-            s.hit("Review atlas-web");
+            s.hit("1 repo request");
+            let panel = s.bounds("Repo requests menu");
+            assert!(panel.top() >= review.bottom());
+            assert!((panel.right() - review.right()).abs() <= px(1.));
+            assert!(panel.left() >= px(0.) && panel.right() <= px(f32::from(width)));
+            s.hit("menu Review atlas-web");
             s.draw();
             assert!(s.visible("Add") && s.visible("Decline") && s.visible("Not now"));
             assert_eq!(s.state().repo.as_deref(), Some("docket"));
@@ -429,7 +416,7 @@ fn request_button_uses_project_side_and_secondary_style() {
 }
 
 #[test]
-fn request_button_renders_without_repos_or_divider() {
+fn request_menu_renders_without_repos_or_divider() {
     for width in [658_u16, 1198] {
         let mut s = sample(f32::from(width));
         let request = pending_request(&s.dir.path().join("atlas-web"));
@@ -442,11 +429,11 @@ fn request_button_renders_without_repos_or_divider() {
         s.draw();
 
         let add_machine = s.bounds("Add machine");
-        let review = s.bounds("Review atlas-web");
+        let review = s.bounds("1 repo request");
         assert_eq!(review.top(), add_machine.top(), "{width}");
         assert!(
             review.left() > add_machine.right() + px(20.),
-            "expected Review atlas-web opposite machines when repos are empty at {width}"
+            "expected request trigger opposite machines when repos are empty at {width}"
         );
         assert!(
             review.right() >= px(f32::from(width)) - px(24.),
@@ -457,7 +444,8 @@ fn request_button_renders_without_repos_or_divider() {
             "empty repos should not show a dead divider at {width}"
         );
 
-        s.hit("Review atlas-web");
+        s.hit("1 repo request");
+        s.hit("menu Review atlas-web");
         s.draw();
         assert!(s.visible("Add") && s.visible("Decline") && s.visible("Not now"));
     }
@@ -475,17 +463,20 @@ fn request_divider_hides_without_local_requests() {
         cx.notify();
     });
     s.draw();
-    assert!(s.visible("Review atlas-web") && s.visible("request divider"));
+    assert!(s.visible("1 repo request") && s.visible("request divider"));
+    s.hit("1 repo request");
+    assert!(s.visible("Repo requests menu"));
 
     s.hit("studio");
     s.draw();
     assert_eq!(s.state().machine, "studio");
-    assert!(!s.visible("Review atlas-web"));
+    assert!(!s.visible("1 repo request"));
+    assert!(!s.visible("Repo requests menu"));
     assert!(!s.visible("request divider"));
 }
 
 #[test]
-fn request_button_fits_with_many_projects_and_opens_by_keyboard() {
+fn request_menu_fits_many_projects_and_requests_and_keeps_keyboard_focus() {
     let mut s = Session::sized(1198., 826.);
     s.ask(None);
     let names: Vec<_> = (0..6).map(|i| format!("{i:0>40}")).collect();
@@ -494,7 +485,11 @@ fn request_button_fits_with_many_projects_and_opens_by_keyboard() {
             .path()
             .join("very-long-repository-name-that-must-truncate-cleanly"),
     );
-    let review_label = "Review very-long-repository-name-that-must-truncate-cleanly";
+    let mut requests: Vec<_> = (0..48)
+        .map(|i| pending_request(&s.dir.path().join(format!("demo-{i}"))))
+        .collect();
+    requests.push(long_request);
+    let count_label = "49 repo requests";
     s.shell.update(&mut s.app, |shell, cx| {
         shell.machines.strip_fixture(&["studio", "mini"]);
         let model = shell.model.as_mut().unwrap();
@@ -507,19 +502,15 @@ fn request_button_fits_with_many_projects_and_opens_by_keyboard() {
             model.questions.insert(root, q.clone());
         }
         shell.repo = 5;
-        model.requests = vec![long_request];
+        model.requests = requests;
         cx.notify();
     });
     s.draw();
 
-    let review = s.bounds(review_label);
+    let review = s.bounds(count_label);
     let divider = s.bounds("request divider");
     let picker = s.bounds("Project picker");
     let current = s.bounds(names.last().unwrap());
-    assert!(
-        review.size.width <= px(210.),
-        "long request button should respect max_w(210): {review:?}"
-    );
     assert!(review.right() < divider.left());
     assert!(divider.right() < current.left());
     assert!(current.right() < picker.left());
@@ -534,12 +525,41 @@ fn request_button_fits_with_many_projects_and_opens_by_keyboard() {
         s.list_key(key);
         s.draw();
     }
-    s.list_key("enter");
-    s.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("enter").unwrap(),
-    }));
+    let tap = |s: &mut Session, key| {
+        s.list_key(key);
+        s.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+        }));
+        s.draw();
+    };
+    tap(&mut s, "enter");
+    let menu = s.bounds("Repo requests menu");
+    assert!(menu.bottom() < px(826.));
+    assert!(!s.visible("Add"));
+    s.list_key("escape");
     s.draw();
+    assert!(!s.visible("Repo requests menu"));
+    tap(&mut s, "space");
+    assert!(
+        s.visible("Repo requests menu"),
+        "Escape must leave focus on the trigger"
+    );
+    s.list_key("up");
+    s.draw();
+    tap(&mut s, "enter");
+    assert!(!s.visible("Repo requests menu"));
     assert!(s.visible("Add") && s.visible("Decline") && s.visible("Not now"));
+    s.app.update(|cx| {
+        assert!(
+            s.shell
+                .read(cx)
+                .review
+                .as_ref()
+                .unwrap()
+                .root
+                .ends_with("very-long-repository-name-that-must-truncate-cleanly")
+        )
+    });
 }
 
 #[test]
@@ -799,11 +819,15 @@ fn design_r2_bar_capture() {
                     shell.pairing.peer = std::sync::Arc::new(DesignInbox);
                 });
                 s.draw();
-                s.hit("Review very-long-repository-name-that-must-truncate-cleanly");
+                s.hit("1 repo request");
+                s.hit("menu Review very-long-repository-name-that-must-truncate-cleanly");
             }
             // Nothing waits: the + machine menu shows its Pairing entry.
             "B2" => s.hit("Add machine"),
-            _ => s.hit("Review very-long-repository-name-that-must-truncate-cleanly"),
+            _ => {
+                s.hit("1 repo request");
+                s.hit("menu Review very-long-repository-name-that-must-truncate-cleanly");
+            }
         }
         s.draw();
         let png = s.shell.update(&mut s.app, |shell, _| {
