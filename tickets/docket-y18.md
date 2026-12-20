@@ -2,7 +2,7 @@
 id: docket-y18
 title: "Refuse an exact repeat of an answered question; standing answers"
 type: feature
-status: open
+status: closed
 priority: 3
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged as pull request 458."
+stage: "end"
 ---
 
 ## For you

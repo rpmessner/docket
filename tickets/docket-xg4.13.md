@@ -2,7 +2,7 @@
 id: docket-xg4.13
 title: "Small alignment drift: Board header, PR card edges"
 type: bug
-status: open
+status: closed
 priority: 3
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged as pull request 450."
+stage: "end"
 ---
 
 ## For you
