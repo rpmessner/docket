@@ -168,8 +168,9 @@ impl Shell {
             cx.set_reduce_motion(true);
         }
         let started = Instant::now();
-        #[cfg(target_os = "macos")]
-        Self::observe_dock_badge(cx, docket_platform::set_dock_badge);
+        if let Some(set_badge) = docket_platform::DOCK_BADGE {
+            Self::observe_dock_badge(cx, set_badge);
+        }
         cx.on_release(|shell, _| shell.flush_wheel()).detach();
         cx.spawn(async move |this, cx| {
             loop {

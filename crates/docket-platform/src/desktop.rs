@@ -8,10 +8,8 @@ use std::{
     sync::Arc,
 };
 
-#[cfg(any(target_os = "macos", test))]
 mod dock_badge;
-#[cfg(target_os = "macos")]
-pub use dock_badge::set_dock_badge;
+pub use dock_badge::DOCK_BADGE;
 mod swipes;
 pub use swipes::swipe_log;
 mod gestures;

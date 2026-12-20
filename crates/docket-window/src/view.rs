@@ -83,7 +83,6 @@ impl Theme {
 }
 
 impl Shell {
-    #[cfg(any(target_os = "macos", test))]
     pub(super) fn observe_dock_badge(
         cx: &mut Context<Self>,
         mut update: impl FnMut(usize) + 'static,

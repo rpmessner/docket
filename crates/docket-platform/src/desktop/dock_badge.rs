@@ -1,3 +1,16 @@
+/// The main-thread Dock badge setter, if the platform supports it. Zero clears the badge.
+pub const DOCK_BADGE: Option<fn(usize)> = {
+    #[cfg(target_os = "macos")]
+    {
+        Some(set_dock_badge)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+};
+
+#[cfg(any(target_os = "macos", test))]
 fn label(count: usize) -> Option<String> {
     match count {
         0 => None,
@@ -6,9 +19,8 @@ fn label(count: usize) -> Option<String> {
     }
 }
 
-/// Set the application's Dock tile badge on the main thread; zero clears it.
 #[cfg(target_os = "macos")]
-pub fn set_dock_badge(count: usize) {
+fn set_dock_badge(count: usize) {
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSApplication;
     use objc2_foundation::NSString;
