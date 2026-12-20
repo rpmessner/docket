@@ -1199,12 +1199,26 @@ mod tests {
         assert_eq!(stale_after.len(), 1);
         assert_eq!(stale_after[0].clearable, Some(true));
 
-        // Hand-tampered disk file containing derived fields is rejected.
-        let tampered = stored.replace('}', r#","clearable":true}"#);
+        // A persisted derived field is still rejected, but only for that hold.
+        let tampered = format!(
+            r#"{},"clearable":true}}"#,
+            stored.strip_suffix('}').unwrap()
+        );
         fs::File::create(&stored_path)
             .expect("tamper")
             .write_all(tampered.as_bytes())
             .expect("write");
-        assert!(Repository::load(root).is_err());
+        let repo = load();
+        assert!(repo.unreadable_hold("test-1"));
+        assert!(repo.observed_holds(&[]).is_empty());
+        let (states, stale) = board_account_at(&repo, &Evidence::default(), after);
+        assert!(matches!(
+            states.get("test-1"),
+            Some(Accounted::Held {
+                clearable: None,
+                ..
+            })
+        ));
+        assert!(stale.is_empty());
     }
 }
