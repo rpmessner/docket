@@ -7,7 +7,7 @@
 //! Pairs the spec does not list are refusals that leave the job where it is.
 
 docket_fsm::machine! {
-    states { NotStartable, Waiting, Granted, Running, Stopped, Done }
+    states { NotStartable, Waiting, Granted, Starting, Running, Stopped, Done }
     events {
         // Go, ready, not held, not owner-waiting, unparked.
         BecomesStartable,
@@ -19,7 +19,9 @@ docket_fsm::machine! {
         Left,
         // The Herdr snapshot shows the job's turn working.
         TurnWorking,
-        // A grant's start is observed with a non-working turn.
+        // A grant's new build is first seen idle on turn zero.
+        StartSeenIdle,
+        // A grant's start is observed with a stopped turn.
         StartSeenStopped,
         // A new launch first seen idle now works its first turn.
         LaunchTurnWorking,
@@ -34,11 +36,11 @@ docket_fsm::machine! {
     }
     effects {
         LogStartable, LogWaiting, LogGranted, Notify, LogLeft, LogStarted, LogUngranted,
-        Warn, LogLapsed, PauseProject, LogFreed, LogContinued, Rerank,
+        Warn, LogLapsed, PauseProject, LogFreed, LogIdleStart, LogContinued, Rerank,
     }
     refusals {
         OneGrantPerJob, NoPreemption, AlreadyQueued, NeedsAsk, NotWaiting, NotQueued,
-        NotGranted, NotRunning, NotStopped, AlreadyRunning, HoldsNoSlot, Ended,
+        NotGranted, NotRunning, NotStopped, NotLaunch, AlreadyRunning, HoldsNoSlot, Ended,
     }
     transitions {
         NotStartable + BecomesStartable => Waiting / [LogStartable, LogWaiting];
@@ -46,6 +48,10 @@ docket_fsm::machine! {
         Waiting + Ranked => Granted / [LogGranted, Notify];
         Waiting + Left => NotStartable / [LogLeft];
         Granted + TurnWorking => Running / [LogStarted];
+        Granted + StartSeenIdle => Starting / [LogIdleStart];
+        Starting + LaunchTurnWorking => Running / [LogContinued];
+        Starting + Freed => Stopped / [LogFreed, Rerank];
+        Starting + TurnWorking => Running / [LogFreed, LogStarted, LogUngranted, Warn];
         Granted + StartSeenStopped => Stopped / [LogStarted, LogFreed, Rerank];
         Granted + Lapsed => Waiting / [LogLapsed, PauseProject];
         Granted + Left => NotStartable / [LogLeft, Rerank];
@@ -56,28 +62,30 @@ docket_fsm::machine! {
     }
     refuse {
         Granted + Ranked => OneGrantPerJob;
-        Running + Ranked => NoPreemption;
-        Running + SlotNeeded => NoPreemption;
+        Starting | Running + Ranked => NoPreemption;
+        Starting | Running + SlotNeeded => NoPreemption;
         // Pairs the spec leaves unlisted.
         Granted + SlotNeeded => NoPreemption;
-        Running + Left => NoPreemption;
-        Waiting | Granted | Running + BecomesStartable => AlreadyQueued;
-        Waiting | Granted | Running + FinishingAsked => AlreadyQueued;
+        Starting | Running + Left => NoPreemption;
+        Waiting | Granted | Starting | Running + BecomesStartable => AlreadyQueued;
+        Waiting | Granted | Starting | Running + FinishingAsked => AlreadyQueued;
         Stopped + BecomesStartable => NeedsAsk;
         NotStartable | Stopped + Ranked => NotWaiting;
         NotStartable | Stopped + Left => NotQueued;
-        NotStartable | Waiting | Running | Stopped + Lapsed => NotGranted;
+        NotStartable | Waiting | Starting | Running | Stopped + Lapsed => NotGranted;
         NotStartable | Waiting | Granted | Stopped + Freed => NotRunning;
-        NotStartable | Waiting | Granted | Running + Finished => NotStopped;
+        NotStartable | Waiting | Granted | Starting | Running + Finished => NotStopped;
         Running + TurnWorking => AlreadyRunning;
-        NotStartable | Waiting | Running | Stopped + StartSeenStopped => NotGranted;
-        NotStartable | Waiting | Granted | Running + LaunchTurnWorking => NotStopped;
+        NotStartable | Waiting | Starting | Running | Stopped + StartSeenIdle => NotGranted;
+        NotStartable | Waiting | Starting | Running | Stopped + StartSeenStopped => NotGranted;
+        NotStartable | Waiting | Granted | Running + LaunchTurnWorking => NotLaunch;
         NotStartable | Waiting | Stopped + SlotNeeded => HoldsNoSlot;
         Done + BecomesStartable => Ended;
         Done + FinishingAsked => Ended;
         Done + Ranked => Ended;
         Done + Left => Ended;
         Done + TurnWorking => Ended;
+        Done + StartSeenIdle => Ended;
         Done + StartSeenStopped => Ended;
         Done + LaunchTurnWorking => Ended;
         Done + Lapsed => Ended;

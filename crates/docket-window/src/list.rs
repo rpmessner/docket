@@ -46,7 +46,7 @@ impl Default for Filters {
         Self {
             board: mode::State::Open,
             query: String::new(),
-            status: COLUMNS
+            status: State::DISPLAY_ORDER
                 .into_iter()
                 .filter(|s| *s != State::Closed)
                 .collect(),
@@ -94,7 +94,7 @@ impl Filters {
         self.status.contains(&State::Closed)
     }
     fn clear(&mut self) {
-        self.status = COLUMNS.into();
+        self.status = State::DISPLAY_ORDER.into();
         self.epic = None;
         self.query.clear();
     }
@@ -192,7 +192,11 @@ impl Shell {
                 Row {
                     id: ticket.id.clone(),
                     title: ticket.title.clone(),
-                    state: graph::state(repo, ticket, self.live.as_ref()),
+                    state: if ticket.ticket_type == TicketType::Epic {
+                        graph::state(repo, ticket, self.live.as_ref())
+                    } else {
+                        graph::display_state(repo, ticket, self.live.as_ref())
+                    },
                     priority: ticket.priority,
                     age,
                     changed,

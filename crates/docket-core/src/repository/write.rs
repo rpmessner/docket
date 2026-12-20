@@ -1,5 +1,7 @@
 use std::{collections::BTreeMap, fs, io::Write, path::Path};
 
+use docket_platform::write_lock::WriteLock;
+
 use super::{Repository, RepositoryError, invalid, io};
 use crate::{Ticket, parse, print};
 
@@ -294,20 +296,13 @@ impl Repository {
         let dir = Self::git_dir(root)?;
         // Always in this order. The foreman name keeps out older docket and foreman writers
         // until docket-m5x drops it.
-        let locks = WRITE_LOCKS.map(|name| dir.join(name));
-        for (taken, lock) in locks.iter().enumerate() {
-            if let Err(error) = fs::create_dir(lock) {
-                for held in locks.iter().take(taken).rev() {
-                    fs::remove_dir(held).map_err(|e| io(held, e))?;
-                }
-                return Err(io(lock, error));
-            }
-        }
+        let [docket_path, foreman_path] = WRITE_LOCKS.map(|name| dir.join(name));
+        let docket = WriteLock::acquire(&docket_path).map_err(|e| io(&docket_path, e))?;
+        let foreman = WriteLock::acquire(&foreman_path).map_err(|e| io(&foreman_path, e))?;
         let result = operation();
-        for lock in locks.iter().rev() {
-            fs::remove_dir(lock).map_err(|error| io(lock, error))?;
-        }
-        result
+        let foreman_release = foreman.release().map_err(|e| io(&foreman_path, e));
+        let docket_release = docket.release().map_err(|e| io(&docket_path, e));
+        foreman_release.and(docket_release).and(result)
     }
 
     fn checked_text(root: &Path, ticket: &Ticket) -> Result<String, RepositoryError> {
