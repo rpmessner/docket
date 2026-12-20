@@ -2,10 +2,9 @@ use super::{Shell, Theme, model, row, stack};
 use crate::{kit, theme::Icon};
 use docket_core::onboarding::{self, Request};
 use gpui::{
-    Div, FocusHandle, KeyDownEvent, Pixels, Role, ScrollHandle, Window, canvas, div, prelude::*,
-    px, rgb,
+    Bounds, Div, FocusHandle, KeyDownEvent, Pixels, Role, ScrollHandle, Window, canvas, div,
+    prelude::*, px, rgb,
 };
-use std::{cell::Cell, rc::Rc};
 
 docket_fsm::machine! {
     states { Closed, Open }
@@ -23,6 +22,7 @@ docket_fsm::machine! {
 pub(crate) struct RequestMenu {
     state: State,
     focus: Option<FocusHandle>,
+    trigger_bounds: Option<Bounds<Pixels>>,
     active: Option<usize>,
     scroll: ScrollHandle,
     snapshot: bool,
@@ -33,6 +33,7 @@ impl Default for RequestMenu {
         Self {
             state: State::Closed,
             focus: None,
+            trigger_bounds: None,
             active: None,
             scroll: ScrollHandle::new(),
             snapshot: false,
@@ -57,6 +58,7 @@ impl RequestMenu {
         Self {
             state: self.state,
             focus: None,
+            trigger_bounds: None,
             active: self.active,
             scroll,
             snapshot: true,
@@ -187,29 +189,31 @@ impl Shell {
                 .relative()
                 .child(trigger)
                 .when(open, |anchor| {
-                    // A press on the trigger toggles on release; don't dismiss it early.
-                    let bounds = Rc::new(Cell::new(None));
-                    let trigger_bounds = bounds.clone();
-                    anchor
-                        .child(
-                            canvas(|_, _, _| (), move |b, (), _, _| trigger_bounds.set(Some(b)))
-                                .absolute()
-                                .inset_0(),
-                        )
-                        .child(gpui::deferred(
-                            self.request_panel(t, requests, cx)
-                                .on_mouse_down_out(cx.listener(
-                                    move |s, event: &gpui::MouseDownEvent, _, cx| {
-                                        if !bounds
-                                            .get()
-                                            .is_some_and(|b| b.contains(&event.position))
-                                        {
-                                            s.request_menu.change(Event::Dismiss);
-                                            cx.notify();
-                                        }
-                                    },
-                                )),
-                        ))
+                    let shell = cx.entity();
+                    let trigger_bounds = canvas(
+                        |_, _, _| (),
+                        move |bounds, (), _, cx| {
+                            shell.update(cx, |s, _| s.request_menu.trigger_bounds = Some(bounds));
+                        },
+                    )
+                    .absolute()
+                    .inset_0();
+                    anchor.child(trigger_bounds).child(gpui::deferred(
+                        self.request_panel(t, requests, cx)
+                            .on_mouse_down_out(cx.listener(
+                                |s, event: &gpui::MouseDownEvent, _, cx| {
+                                    // GPUI invokes on_click on release, after this outside press.
+                                    if !s
+                                        .request_menu
+                                        .trigger_bounds
+                                        .is_some_and(|b| b.contains(&event.position))
+                                    {
+                                        s.request_menu.change(Event::Dismiss);
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                    ))
                 }),
         )
     }

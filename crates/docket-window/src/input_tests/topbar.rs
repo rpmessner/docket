@@ -406,6 +406,9 @@ fn request_menu_aligns_to_its_trigger_and_opens_the_existing_review() {
             assert!(panel.top() >= review.bottom());
             assert!((panel.right() - review.right()).abs() <= px(1.));
             assert!(panel.left() >= px(0.) && panel.right() <= px(f32::from(width)));
+            s.hit("1 repo request");
+            assert!(!s.visible("Repo requests menu"));
+            s.hit("1 repo request");
             s.hit("menu Review atlas-web");
             s.draw();
             assert!(s.visible("Add") && s.visible("Decline") && s.visible("Not now"));
@@ -558,7 +561,7 @@ fn request_menu_fits_many_projects_and_requests_and_keeps_keyboard_focus() {
                 .unwrap()
                 .root
                 .ends_with("very-long-repository-name-that-must-truncate-cleanly")
-        )
+        );
     });
 }
 
