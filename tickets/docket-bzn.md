@@ -2,7 +2,7 @@
 id: docket-bzn
 title: "Merge verdict by project type in docket pull show"
 type: task
-status: in_progress
+status: closed
 priority: 1
 parent: null
 blocked_by: ["dot-27g.2","sk-zss.1"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-20
+close_reason: "Merged as pull request 423."
+stage: "end"
 ---
 
 ## For you

@@ -2,7 +2,7 @@
 id: docket-nwi.27
 title: "A build first seen idle keeps its slot if the same turn turns out to be working"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 456."
+stage: "end"
 ---
 
 ## For you
