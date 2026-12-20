@@ -250,6 +250,7 @@ fn footer_keeps_whole_words_below_the_pictured_width() {
     assert_unclipped(&mut s, "coordinator status", 12.5);
     assert_unclipped(&mut s, "running status", 11.8);
     assert!(s.bounds("build indicator").right() <= s.bounds("footer panel").right());
+    s.check_selectable("hc not found", "hc not");
 
     let mut s = fixture(240, "missing");
     assert_unclipped(&mut s, "coordinator status", 12.5);
@@ -368,7 +369,10 @@ fn footer_ended_and_full() {
     let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
     for (label, color) in [
         ("Resume coordinator", theme.foreground),
-        ("Limit reached", theme.muted),
+        (
+            "3 running · Approved work waits: limit reached",
+            theme.muted,
+        ),
         ("Builds: 3", theme.foreground),
     ] {
         assert_ink(&frame, s.bounds(label), color);

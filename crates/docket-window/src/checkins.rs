@@ -513,7 +513,13 @@ impl Shell {
         let model = self.model.as_ref()?;
         let now = self.checkins.current_time();
         let (summary, kind, icon) = summarize(&model.checkins.registry, now);
-        let icon_only = self.compact_footer() || fit.checkins_icon();
+        let legacy_warning = matches!(fit.density, crate::view::FooterDensity::Legacy)
+            && !self.all_projects()
+            && self.single_width() < 1060
+            && self
+                .checkout_root()
+                .is_some_and(|root| self.coordinator_warning(root).is_some());
+        let icon_only = self.compact_footer() || fit.checkins_icon() || legacy_warning;
         let narrow = self.single_width() < 760;
         let aria = format!("Check-ins: {summary}");
         let label = if narrow { summary } else { aria.clone() };

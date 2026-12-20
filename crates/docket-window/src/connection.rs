@@ -119,7 +119,7 @@ pub(super) fn message(
     t: Theme,
     cx: &Context<Shell>,
 ) -> gpui::Stateful<Div> {
-    message_with_detail(id, text.clone(), text, FooterFit::FULL, t, cx)
+    message_with_detail(id, text.clone(), text, FooterFit::LEGACY, t, cx)
 }
 
 pub(super) fn message_with_detail(
@@ -141,7 +141,7 @@ fn summary_label(
 ) -> gpui::Stateful<Div> {
     let label = div().id(id).min_w_0();
     if matches!(fit.density, FooterDensity::WholeWords) {
-        return label.child(whole_words(&text));
+        return label.child(whole_words(&text, cx.entity()));
     }
     let label = label.truncate().map(crate::hit!(text.clone()));
     // Selectable text registers with Shell in request_layout; the intrinsic
@@ -153,7 +153,7 @@ fn summary_label(
     }
 }
 
-fn whole_words(text: &str) -> Div {
+fn whole_words(text: &str, shell: gpui::Entity<Shell>) -> Div {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let reserve = div().opacity(0.).child(text.clone());
     let fitted = gpui::canvas(
@@ -180,10 +180,15 @@ fn whole_words(text: &str) -> Div {
                 )
                 .find(|candidate| fits(candidate))
                 .unwrap_or_default();
+            let selectable = (!shown.is_empty()).then(|| {
+                shell.update(cx, |_, cx| {
+                    crate::selection::Pane::Status.plain(cx, shown.to_owned())
+                })
+            });
             let mut label = div()
                 .w(bounds.size.width)
                 .map(crate::hit!(shown.to_owned()))
-                .child(shown.to_owned())
+                .children(selectable)
                 .into_any_element();
             label.prepaint_as_root(
                 bounds.origin,
@@ -224,7 +229,7 @@ fn footer_diagnostic<'a>(text: &'a str, link: &Link, density: FooterDensity) -> 
         return text;
     }
     match density {
-        FooterDensity::Full => text,
+        FooterDensity::Legacy | FooterDensity::Full => text,
         FooterDensity::SearchPath => reason,
         FooterDensity::ShortHerdr | FooterDensity::CheckinsIcon | FooterDensity::ShortSlots => {
             "Herdr: hc not found"
@@ -364,6 +369,16 @@ impl Shell {
             LaunchNotice::InlineError(_) => return None,
         };
         Some(message("launch-result", text.into(), t, cx).text_color(rgb(color)))
+    }
+
+    pub(super) fn fit_offline_footer(&self, root: &Path) -> bool {
+        self.link(root).is_some_and(|link| {
+            link.state(self.delivery_trouble(root)) == State::Offline
+                && self.progress(link).is_none()
+        }) && !matches!(
+            self.connections.launch_notices.get(root),
+            Some((_, LaunchNotice::InlineError(_)))
+        )
     }
 
     pub(super) fn connection_controls(

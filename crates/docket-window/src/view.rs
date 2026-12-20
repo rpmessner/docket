@@ -16,6 +16,7 @@ pub(super) const STALLED_TIP: &str = "See Decisions → Work approvals → Stuck
 
 #[derive(Clone, Copy)]
 pub(super) enum FooterDensity {
+    Legacy,
     Full,
     SearchPath,
     ShortHerdr,
@@ -31,8 +32,8 @@ pub(super) struct FooterFit {
 }
 
 impl FooterFit {
-    pub(super) const FULL: Self = Self {
-        density: FooterDensity::Full,
+    pub(super) const LEGACY: Self = Self {
+        density: FooterDensity::Legacy,
         measuring: false,
     };
 
@@ -399,7 +400,11 @@ impl Shell {
             footer = footer.h(px(58.));
             Some(line)
         } else {
-            return Some(self.local_footer(t, window, cx));
+            let root = self.checkout_root()?;
+            if self.fit_offline_footer(root) {
+                return Some(self.local_footer(t, window, cx));
+            }
+            self.connection_controls(root, FooterFit::LEGACY, t, cx)
         };
         Some(self.finish_footer(
             footer.children(status),
@@ -475,7 +480,7 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let row = self.footer_row(footer, scoped, stalled, FooterFit::FULL, t, cx);
+        let row = self.footer_row(footer, scoped, stalled, FooterFit::LEGACY, t, cx);
         self.frame_footer(row, scoped, t, cx)
     }
 
