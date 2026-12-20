@@ -53,6 +53,13 @@ pub(crate) fn parse_name(file: &str) -> Option<(&str, u64)> {
     };
     (BUILD.contains(&kind) && round > 0 && name(kind, round) == file).then_some((kind, round))
 }
+/// The round named by a canonical report filename (`report.md` is round 1).
+#[must_use]
+pub fn report_round(file: &str) -> Option<u64> {
+    let (kind, round) = parse_name(file)?;
+    (kind == "report").then_some(round)
+}
+
 /// A loop can point only at a regular, canonical report in its own build directory.
 #[derive(Debug)]
 pub struct CurrentReport {
@@ -87,12 +94,11 @@ pub fn current_report(main: &Path, id: &str) -> std::io::Result<Option<CurrentRe
     };
     let path = PathBuf::from(report);
     if path.parent() != Some(dir.as_path())
-        || !matches!(
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .and_then(parse_name),
-            Some(("report", _))
-        )
+        || path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(report_round)
+            .is_none()
         || !path.is_file()
         || path.canonicalize()? != path
     {
