@@ -2,7 +2,7 @@
 id: docket-6wr
 title: "Pairing and unpairing screens for far approval"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: ["docket-vbl"]
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-19
+close_reason: "Merged as pull request 424."
 ---
 
 ## For you
