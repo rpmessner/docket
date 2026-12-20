@@ -99,13 +99,14 @@ def _systemd_quote(value):
 
 
 def _systemd_exec(python_exe, script, *extra):
-    return ' '.join(_systemd_quote(part) for part in (python_exe, script, *extra))
+    args = (str(part).replace('%', '%%').replace('$', '$$') for part in extra)
+    return ' '.join(_systemd_quote(part) for part in (python_exe, script, *args))
 
 
-def linux_units(python_exe, script):
-    timer_exec = _systemd_exec(python_exe, script, '--trigger', 'timer')
-    login_exec = _systemd_exec(python_exe, script, '--trigger', 'login')
-    watch_exec = _systemd_exec(python_exe, script, '--watch')
+def linux_units(python_exe, script, poll_args=()):
+    timer_exec = _systemd_exec(python_exe, script, '--trigger', 'timer', *poll_args)
+    login_exec = _systemd_exec(python_exe, script, '--trigger', 'login', *poll_args)
+    watch_exec = _systemd_exec(python_exe, script, '--watch', *poll_args)
     return {
         'docket-updater.service': (
             f'{MARKER}\n'
@@ -156,10 +157,10 @@ def linux_units(python_exe, script):
     }
 
 
-def mac_plist(root, python_exe, script):
+def mac_plist(root, python_exe, script, poll_args=()):
     return {
         'Label': LABEL,
-        'ProgramArguments': [str(python_exe), str(script), '--trigger', 'timer'],
+        'ProgramArguments': [str(python_exe), str(script), '--trigger', 'timer', *poll_args],
         'RunAtLoad': True,
         'StartInterval': POLL_SECONDS,
         'WatchPaths': ['/Library/Preferences/SystemConfiguration'],
@@ -171,16 +172,22 @@ def mac_plist(root, python_exe, script):
 
 
 def install(root, *, script=None, python_exe=None, platform=None, runner=None):
-    from enrollment import grant
-    if grant(root) is None:
+    from enrollment import registration
+    record = registration(root)
+    if record is None:
         raise ValueError('cannot install schedule without enrollment grant')
+    poll_args = []
+    if record.get('hc'):
+        poll_args.extend(['--hc', record['hc']])
+    if source := record.get('build_source'):
+        poll_args.extend(['--source', source['path'], '--fetch-remote', source['remote']])
     script = Path(__file__).resolve().with_name('updater_schedule.py') if script is None else Path(script).resolve()
     python_exe = Path(sys.executable) if python_exe is None else Path(python_exe)
     plat = _platform(platform)
     if plat == 'darwin':
         plist_path = _launch_agent_path()
         _safe_dir(plist_path.parent)
-        payload = plistlib.dumps(mac_plist(root, python_exe, script))
+        payload = plistlib.dumps(mac_plist(root, python_exe, script, poll_args))
         if plist_path.is_file() and not plist_path.is_symlink() and plist_path.read_bytes() == payload:
             return [plist_path]
         _atomic_write_bytes(plist_path, payload)
@@ -192,7 +199,7 @@ def install(root, *, script=None, python_exe=None, platform=None, runner=None):
     _safe_dir(directory)
     written = []
     changed = False
-    for name, body in linux_units(python_exe, script).items():
+    for name, body in linux_units(python_exe, script, poll_args).items():
         path = directory / name
         if not (path.is_file() and not path.is_symlink() and path.read_text() == body):
             _atomic_write_text(path, body)
