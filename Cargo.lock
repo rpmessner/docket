@@ -1303,6 +1303,7 @@ name = "docket-core"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "docket-core",
  "docket-fsm",
  "docket-platform",
  "getrandom 0.4.4",

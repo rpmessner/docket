@@ -371,6 +371,7 @@ impl Machine {
             Read {
                 snapshot: herdr::snapshot,
                 pulls: pull_source,
+                notify: |lines: &[WaitLine]| self.notify(reader, config, lines),
             },
         )
     }
@@ -381,9 +382,17 @@ impl Machine {
         config: &Config,
         settings: &SlotSettings,
         mode: Reader<'_>,
-        source: Read<impl FnOnce() -> io::Result<Snapshot>, impl Fn(&Path) -> Pulls + Sync>,
+        source: Read<
+            impl FnOnce() -> io::Result<Snapshot>,
+            impl Fn(&Path) -> Pulls + Sync,
+            impl FnOnce(&[WaitLine]),
+        >,
     ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
-        let Read { snapshot, pulls } = source;
+        let Read {
+            snapshot,
+            pulls,
+            notify,
+        } = source;
         let (coordinator, action, lock_wait) = match mode {
             Reader::Coordinator(action) => (reader.prefix(), action, LOCK_WAIT),
             Reader::Window => (None, None, Duration::ZERO),
@@ -455,7 +464,9 @@ impl Machine {
                 outcome
             }
         };
-        self.notify(reader, config, &slots);
+        if let Slots::Ranked(reading) = &slots {
+            notify(&reading.lines);
+        }
         Ok((Some(snapshot), reader_facts(projects), slots))
     }
 
@@ -473,11 +484,8 @@ impl Machine {
     /// One notice per grant this read wrote (decision 22). Parked or unreachable
     /// routes send nothing; a refused or unknown delivery is not retried, as
     /// ready notices are not after an ambiguous paste.
-    fn notify(&self, reader: &Repository, config: &Config, slots: &Slots) {
-        let Slots::Ranked(reading) = slots else {
-            return;
-        };
-        let owed = notice::owed(&reading.lines);
+    fn notify(&self, reader: &Repository, config: &Config, lines: &[WaitLine]) {
+        let owed = notice::owed(lines);
         if owed.is_empty() {
             return;
         }
@@ -501,9 +509,10 @@ impl Machine {
     }
 }
 
-struct Read<Observe, PullSource> {
+struct Read<Observe, PullSource, Notify> {
     snapshot: Observe,
     pulls: PullSource,
+    notify: Notify,
 }
 
 /// The window ranks with the same inputs and lock as capacity, but never lifts a
@@ -547,6 +556,7 @@ pub(super) fn window(
                 reviews: reviews.get(root).cloned(),
                 roster: collision_rosters.get(root).cloned(),
             },
+            notify: |lines: &[WaitLine]| machine.notify(&reader, &config, lines),
         },
     )?;
     let usage = match (&snapshot, &slots) {
