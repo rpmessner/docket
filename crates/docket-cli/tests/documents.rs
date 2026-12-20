@@ -55,7 +55,6 @@ mod tests {
             .envs(super::support::sandbox(root))
             .current_dir(root)
             .env("DOCKET_CONFIG_DIR", root)
-            .env("FOREMAN_CONFIG_DIR", root)
             .args(args)
             .output()
             .expect("docket")
@@ -485,110 +484,39 @@ mod tests {
         }
     }
     #[test]
-    fn docket_registry_wins_and_foreman_registry_is_a_noticed_fallback() {
-        let repo = fixture();
+    fn missing_docket_registry_does_not_read_foremans_registry() {
+        let repo = checkout_dir();
         let root = repo.path();
-        fs::remove_file(root.join("docket.toml")).expect("remove local");
-        let (config, legacy) = (root.join("config"), root.join("legacy"));
-        fs::create_dir(&config).expect("config");
-        fs::create_dir(&legacy).expect("legacy");
-        let registry = |prefix: &str| {
+        git(root, &["init", "-q"]);
+        let legacy = root.join(".config/foreman");
+        fs::create_dir_all(&legacy).expect("legacy directory");
+        put(
+            legacy.join("foreman.toml"),
             format!(
-                "[[repos]]\nkey='fixture'\npath='{}'\nprefix='{prefix}'\n",
+                "[[repos]]\nkey='fixture'\npath='{}'\nprefix='old'\n",
                 root.display()
-            )
-        };
-        // Exit code for `doc path` with this prefix, and stderr.
-        let resolve = |prefix: &str| {
-            let out = Command::new(env!("CARGO_BIN_EXE_docket"))
-                .envs(super::support::sandbox(root))
-                .current_dir(root)
-                .env("DOCKET_CONFIG_DIR", &config)
-                .env("FOREMAN_CONFIG_DIR", &legacy)
-                .args(["doc", "path", "review", &format!("{prefix}-a"), "--json"])
-                .output()
-                .expect("docket");
-            let stderr = String::from_utf8(out.stderr).expect("stderr");
-            (out.status.code(), stderr)
-        };
-        let notices = |stderr: &str| stderr.lines().filter(|l| l.starts_with("docket: ")).count();
+            ),
+        )
+        .expect("legacy registry");
 
-        let old = registry("old");
-        put(legacy.join("foreman.toml"), &old).expect("legacy");
-        put(legacy.join("foreman.local.toml"), "").expect("legacy local");
-        let (code, stderr) = resolve("old");
-        assert_eq!(code, Some(0), "{stderr}");
-        assert_eq!(notices(&stderr), 1, "{stderr}");
-        for (from, to) in [
-            ("foreman.toml", "projects.toml"),
-            ("foreman.local.toml", "projects.local.toml"),
-        ] {
-            let copy = format!(
-                "{} to {}",
-                legacy.join(from).display(),
-                config.join(to).display()
-            );
-            assert!(stderr.contains(&copy), "{stderr}");
-        }
-
-        put(config.join("projects.toml"), &old).expect("copied");
-        put(config.join("projects.local.toml"), "").expect("copied local");
-        let (code, stderr) = resolve("old");
-        assert_eq!((code, notices(&stderr)), (Some(0), 0), "{stderr}");
-
-        put(config.join("projects.toml"), registry("new")).expect("changed");
-        let (code, stderr) = resolve("new");
-        assert_eq!((code, notices(&stderr)), (Some(0), 1), "{stderr}");
-        assert!(stderr.contains("ignoring foreman's"), "{stderr}");
-        assert_eq!(resolve("old").0, Some(2));
-        assert_eq!(
-            fs::read_to_string(legacy.join("foreman.toml")).expect("legacy"),
-            old
+        let config = root.join("config");
+        let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .envs(super::support::sandbox(root))
+            .current_dir(root)
+            .env("DOCKET_CONFIG_DIR", &config)
+            .env_remove("FOREMAN_CONFIG_DIR")
+            .args(["doc", "path", "review", "old-a", "--json"])
+            .output()
+            .expect("docket");
+        let stderr = String::from_utf8(out.stderr).expect("stderr");
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("missing project registry"), "{stderr}");
+        assert!(
+            stderr.contains(&config.join("projects.toml").display().to_string()),
+            "{stderr}"
         );
-
-        // A broken or missing foreman registry cannot break docket's.
-        put(legacy.join("foreman.toml"), "not = [toml").expect("broken");
-        assert_eq!(resolve("new").0, Some(0));
-        fs::remove_dir_all(&legacy).expect("uninstall foreman");
-        let (code, stderr) = resolve("new");
-        assert_eq!((code, notices(&stderr)), (Some(0), 0), "{stderr}");
-
-        // A file where docket's config folder belongs reads as no registry there.
-        fs::remove_dir_all(&config).expect("config");
-        put(&config, "").expect("file");
-        fs::create_dir(&legacy).expect("legacy");
-        put(legacy.join("foreman.toml"), &old).expect("legacy");
-        let (code, stderr) = resolve("old");
-        assert_eq!((code, notices(&stderr)), (Some(0), 1), "{stderr}");
-    }
-    #[test]
-    fn foreman_fallback_is_read_only_and_local_config_wins() {
-        let repo = fixture();
-        let root = repo.path();
-        fs::remove_file(root.join("docket.toml")).expect("remove local");
-        let registry = format!(
-            "[[repos]]\nkey='fixture'\npath='{}'\nprefix='old'\ndocs={{allow=['custom/**']}}",
-            root.display()
-        );
-        put(root.join("foreman.toml"), &registry).expect("registry");
-        stage(root, &["custom/test.md"]);
-        result(&docket(root, &["check"]), 0);
-        result(
-            &docket(root, &["doc", "path", "review", "old-a", "--json"]),
-            0,
-        );
-        put(root.join("docket.toml"), "prefix='new'").expect("cutover");
-        result(&docket(root, &["check"]), 2);
-        assert_eq!(
-            docket(root, &["doc", "path", "review", "old-a"])
-                .status
-                .code(),
-            Some(2)
-        );
-        assert_eq!(
-            fs::read_to_string(root.join("foreman.toml")).expect("registry"),
-            registry
-        );
+        assert!(stderr.contains("[[repos]]"), "{stderr}");
+        assert!(!stderr.contains("docket: "), "{stderr}");
     }
     #[test]
     fn configured_prefix_overrides_inferred_prefix() {
@@ -626,7 +554,7 @@ mod tests {
                 .current_dir(root)
                 .envs(super::support::sandbox(root))
                 .env("PATH", &path)
-                .env("FOREMAN_CONFIG_DIR", root)
+                .env("DOCKET_CONFIG_DIR", root)
                 .args([
                     "-c",
                     "user.name=Test",

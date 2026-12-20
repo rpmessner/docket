@@ -7,21 +7,13 @@ pub(super) fn actor(options: &Options<'_>) -> io::Result<String> {
     }
     let actor = match options.get("--actor") {
         Some(value) => (*value).to_owned(),
-        None => match env_actor("DOCKET_ACTOR")? {
-            Some(actor) => actor,
-            None => env_actor("FOREMAN_ACTOR")?.unwrap_or_else(|| "user".into()),
+        None => match env::var("DOCKET_ACTOR") {
+            Ok(value) => value,
+            Err(env::VarError::NotPresent) => "user".into(),
+            Err(error @ env::VarError::NotUnicode(_)) => {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, error));
+            }
         },
     };
     Ok(actor)
-}
-
-// FOREMAN_ACTOR is the transition fallback until docket-m5x drops it.
-fn env_actor(key: &str) -> io::Result<Option<String>> {
-    match env::var(key) {
-        Ok(value) => Ok(Some(value)),
-        Err(env::VarError::NotPresent) => Ok(None),
-        Err(error @ env::VarError::NotUnicode(_)) => {
-            Err(io::Error::new(io::ErrorKind::InvalidInput, error))
-        }
-    }
 }
