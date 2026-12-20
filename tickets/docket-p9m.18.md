@@ -2,7 +2,7 @@
 id: docket-p9m.18
 title: "Approval carry ignores the machine's Git system attributes"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: docket-p9m
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 427."
+stage: "end"
 ---
 
 ## For you
