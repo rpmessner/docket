@@ -1,4 +1,4 @@
-use crate::{Shell, markdown};
+use crate::{Shell, epic_progress::EpicProgress, markdown};
 use docket_core::{
     Repository, Status, Ticket, TicketType,
     graph::{self, State},
@@ -474,7 +474,25 @@ impl Shell {
         let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
         let metadata = format!("· {} · P{}", ticket.ticket_type.as_str(), ticket.priority);
         let row = div().flex().items_center().gap_1();
-        if ticket.ticket_type == TicketType::Epic || ticket.is_backlogged() {
+        if ticket.ticket_type == TicketType::Epic {
+            let mut progress = EpicProgress::default();
+            for child in self.drawer.children.iter().filter_map(|id| repo.get(id)) {
+                progress.add(graph::display_state(repo, child, self.live.as_ref()));
+            }
+            let metadata = if waiting {
+                format!("· Waiting on you {metadata}")
+            } else {
+                metadata
+            };
+            return row
+                .gap_2()
+                .flex_wrap()
+                .map(crate::hit!("Reader epic progress"))
+                .child(text("Children:".into()))
+                .child(progress.render(t, &ticket.id, text))
+                .child(text(metadata));
+        }
+        if ticket.is_backlogged() {
             let status = if waiting {
                 "Waiting on you".into()
             } else {
