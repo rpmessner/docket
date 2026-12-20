@@ -6,7 +6,7 @@ use crate::{
     Repository,
     coordinator::Config,
     forge::Remote,
-    pull::carry::{GitGraph, NoCarry, carry},
+    pull::carry::{GitGraph, carry},
     pull::rules::Rules,
     pull::signed::{ApprovalJournal, KeyProvider, SignedApproveRequest, TrustLock, TrustStore},
 };
@@ -93,6 +93,21 @@ pub enum Allowed {
     Carried { head: String, at: jiff::Timestamp },
     /// docket-0my: records only, without the owner.
     Records,
+}
+
+/// The live head and branch names of one pull request.
+#[derive(Clone, Copy, Debug)]
+pub struct PullHead<'a> {
+    pub oid: &'a str,
+    pub branch: &'a str,
+    pub base: &'a str,
+}
+
+impl<'a> PullHead<'a> {
+    #[must_use]
+    pub const fn new(oid: &'a str, branch: &'a str, base: &'a str) -> Self {
+        Self { oid, branch, base }
+    }
 }
 
 /// Inputs for sealing and publishing one strict remote v2 receipt.
@@ -338,29 +353,31 @@ impl<'a> Store<'a> {
         }
     }
 
-    /// The whole merge verdict for an open pull request: the owner's approval at this
-    /// head, else carried from an earlier head (`approval_pull`), then live freshness, then
-    /// the records-only rule (`allows_records`). An owner or carried approval then waits for
-    /// every blocker of the ticket the head branch names (`open_blockers`, docket-p9m.10);
-    /// records only is exempt.
+    /// The whole merge verdict for an open pull request: owner approval at this head or
+    /// carried from an earlier head, else the records-only rule. `freshness` is read only for
+    /// a linked pull with an exact approval or a clean local carry. `live_base_tip` reads
+    /// GitHub's exact base branch tip once, only to corroborate a locally clean carry.
+    /// An owner or carried approval then waits for every open blocker; records only is exempt.
     /// # Errors
-    /// The refusal from `approval_pull`, `allows_freshness`, `allows_records` or
-    /// `open_blockers`, or `Refused::Blocked` naming the open blockers.
+    /// The refusal from the approval, freshness, records or blockers checks.
     pub fn merge_verdict(
         &self,
-        head: &str,
-        head_ref_name: &str,
-        base_ref_name: &str,
-        live: LiveCheck,
+        head: PullHead<'_>,
+        freshness: impl FnOnce() -> LiveCheck,
+        live_base_tip: impl FnOnce() -> Option<String>,
         checks: &[super::CheckRollup],
         files: impl FnOnce() -> crate::pull::records::FileList,
     ) -> Result<Allowed, Refused> {
-        let approval = self
-            .approval_pull(head, head_ref_name, base_ref_name)
-            .and_then(|allowed| self.allows_freshness(live).map(|()| allowed));
+        let approval = match self.provenance_pull(head.oid, head.branch, head.base) {
+            Ok(provenance) => self
+                .linked_freshness(freshness)
+                .map(|()| Allowed::Owner(provenance.at())),
+            Err(Verdict::Stale) => self.carried(head, freshness, live_base_tip),
+            Err(refused) => Err(refused),
+        };
         match approval {
             Ok(allowed) => {
-                let open = self.open_blockers(head_ref_name)?;
+                let open = self.open_blockers(head.branch)?;
                 if open.is_empty() {
                     Ok(allowed)
                 } else {
@@ -368,7 +385,7 @@ impl<'a> Store<'a> {
                 }
             }
             Err(refused) => self
-                .allows_records(refused, base_ref_name, checks, files)
+                .allows_records(refused, head.base, checks, files)
                 .map(|()| Allowed::Records)
                 .map_err(Refused::Verdict),
         }
@@ -416,56 +433,50 @@ impl<'a> Store<'a> {
         Ok(open)
     }
 
-    /// The owner's approval for this pull request at `head` before live freshness: exactly
-    /// at `head` (`Allowed::Owner`), else at an earlier head carried by clean tip merges
-    /// (`Allowed::Carried`, docket-p9m.8). A head that carries nothing stays `Stale`.
-    /// # Errors
-    /// The refusal from `provenance_pull`.
-    pub fn approval_pull(
-        &self,
-        head: &str,
-        head_ref_name: &str,
-        base_ref_name: &str,
-    ) -> Result<Allowed, Verdict> {
-        match self.provenance_pull(head, head_ref_name, base_ref_name) {
-            Ok(provenance) => Ok(Allowed::Owner(provenance.at())),
-            Err(Verdict::Stale) => self
-                .carried(head, head_ref_name, base_ref_name)
-                .map_err(|_no_carry| Verdict::Stale),
-            Err(refused) => Err(refused),
+    fn linked_freshness(&self, read: impl FnOnce() -> LiveCheck) -> Result<(), Verdict> {
+        if self.is_linked() {
+            self.allows_freshness(read())
+        } else {
+            Ok(())
         }
     }
 
-    /// The earlier approved head that `head` carries, and its approval.
-    /// # Errors
-    /// Why it carries nothing.
     fn carried(
         &self,
-        head: &str,
-        head_ref_name: &str,
-        base_ref_name: &str,
-    ) -> Result<Allowed, NoCarry> {
+        head: PullHead<'_>,
+        freshness: impl FnOnce() -> LiveCheck,
+        live_base_tip: impl FnOnce() -> Option<String>,
+    ) -> Result<Allowed, Verdict> {
         let receipts = self
             .receipts_with_lock(None)
-            .map_err(|_refused| NoCarry::Unreadable)?;
+            .map_err(|_refused| Verdict::Stale)?;
         let repo = match Repository::code_link(&self.checkout) {
-            Some(link) => link.checkout.map_err(|_error| NoCarry::Unreadable)?,
+            Some(link) => link.checkout.map_err(|_error| Verdict::Stale)?,
             None => self.checkout.clone(),
         };
         let mut graph =
-            GitGraph::open(&repo, base_ref_name, head).map_err(|_error| NoCarry::Unreadable)?;
-        let approved = carry(
+            GitGraph::open(&repo, head.base, head.oid).map_err(|_error| Verdict::Stale)?;
+        let candidate = carry(
             &mut graph,
-            head,
+            head.oid,
             |oid| receipts.iter().any(|(key, _)| key == oid),
-            || self.visual(head_ref_name),
-        )?;
+            || self.visual(head.branch),
+        )
+        .map_err(|_no_carry| Verdict::Stale)?;
         let (_, provenance) = receipts
             .into_iter()
-            .find(|(key, _)| *key == approved)
-            .ok_or(NoCarry::Unreadable)?;
+            .find(|(key, _)| *key == candidate.approved_head)
+            .ok_or(Verdict::Stale)?;
+        self.linked_freshness(freshness)?;
+        let tip = live_base_tip().ok_or(Verdict::Unavailable)?;
+        if !graph
+            .on_live_base_line(&tip, &candidate.second_parents)
+            .map_err(|_error| Verdict::Unavailable)?
+        {
+            return Err(Verdict::Stale);
+        }
         Ok(Allowed::Carried {
-            head: approved,
+            head: candidate.approved_head,
             at: provenance.at(),
         })
     }

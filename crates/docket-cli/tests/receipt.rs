@@ -1272,17 +1272,28 @@ mod tests {
         approved_head: String,
     }
 
-    /// docket-p9m.8: approved at A, then main moves and the coordinator merges the tip.
-    #[test]
-    fn a_clean_tip_merge_carries_the_approval_and_names_the_approved_head() {
+    struct CarryFixture {
+        dir: tempfile::TempDir,
+        approved: String,
+        merged: String,
+        old_base: String,
+        merged_base: String,
+    }
+
+    /// Approved at A, then the coordinator merges the cached base tip.
+    fn carry_fixture() -> CarryFixture {
         let dir = tempfile::tempdir().expect("temp");
         let root = dir.path();
         checkout(root);
-        put(&root.join(".gitignore"), "docket/\ngh\nlive.json\n");
+        put(
+            &root.join(".gitignore"),
+            "docket/\ngh\nlive.json\nbase.json\ngh.calls\n",
+        );
         put(&root.join("a.txt"), "a1\n");
         git_out(root, &["add", "-A"]);
         git_out(root, &["commit", "-qm", "seed"]);
         git_out(root, &["branch", "-M", "main"]);
+        let old_base = git_out(root, &["rev-parse", "HEAD"]);
         git_out(root, &["update-ref", "refs/remotes/origin/main", "main"]);
         git_out(
             root,
@@ -1301,6 +1312,7 @@ mod tests {
         put(&root.join("b.txt"), "b1\n");
         git_out(root, &["add", "-A"]);
         git_out(root, &["commit", "-qm", "main moves"]);
+        let merged_base = git_out(root, &["rev-parse", "HEAD"]);
         git_out(root, &["update-ref", "refs/remotes/origin/main", "main"]);
         git_out(root, &["checkout", "-q", "pr"]);
         git_out(
@@ -1315,19 +1327,112 @@ mod tests {
         crate::executable::install(
             &root.join("gh"),
             &format!(
-                "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName' ] || exit 1\ncat live.json\n"
+                "#!/bin/sh\ncase \"$*\" in\n'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName') echo view >> gh.calls; cat live.json ;;\n'api repos/demo/app/git/ref/heads/main --hostname github.com') echo base >> gh.calls; cat base.json ;;\n*) exit 1 ;;\nesac\n"
             ),
             0o755,
         );
-        let live = |head: &str| {
-            put(
-                &root.join("live.json"),
-                &format!(
-                    r#"{{"url":"{URL}","state":"OPEN","headRefOid":"{head}","headRefName":"feat/demo-1-work","baseRefName":"main"}}"#
-                ),
-            );
-        };
-        live(&merged);
+        carry_live(root, &merged);
+        CarryFixture {
+            dir,
+            approved,
+            merged,
+            old_base,
+            merged_base,
+        }
+    }
+
+    fn carry_live(root: &Path, head: &str) {
+        put(
+            &root.join("live.json"),
+            &format!(
+                r#"{{"url":"{URL}","state":"OPEN","headRefOid":"{head}","headRefName":"feat/demo-1-work","baseRefName":"main"}}"#
+            ),
+        );
+    }
+
+    fn github_base(root: &Path, sha: &str) {
+        put(
+            &root.join("base.json"),
+            &format!(r#"{{"ref":"refs/heads/main","object":{{"type":"commit","sha":"{sha}"}}}}"#),
+        );
+    }
+
+    fn gh_calls(root: &Path, expected: &str) {
+        assert_eq!(
+            fs::read_to_string(root.join("gh.calls")).expect("calls"),
+            expected
+        );
+    }
+
+    fn advance_main(root: &Path) -> String {
+        git_out(root, &["checkout", "-q", "main"]);
+        git_out(
+            root,
+            &["commit", "--allow-empty", "-qm", "main moves again"],
+        );
+        let tip = git_out(root, &["rev-parse", "HEAD"]);
+        git_out(root, &["checkout", "-q", "pr"]);
+        tip
+    }
+
+    #[test]
+    fn a_clean_tip_merge_of_a_cached_only_base_commit_is_stale() {
+        let fixture = carry_fixture();
+        let root = fixture.dir.path();
+        github_base(root, &fixture.old_base);
+        refused(root, true, "stale");
+        gh_calls(root, "view\nbase\n");
+    }
+
+    #[test]
+    fn a_carry_chain_requires_every_second_parent_on_github() {
+        let fixture = carry_fixture();
+        let root = fixture.dir.path();
+        advance_main(root);
+        git_out(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git_out(
+            root,
+            &["merge", "--no-ff", "--no-edit", "-q", "origin/main"],
+        );
+        carry_live(root, &git_out(root, &["rev-parse", "HEAD"]));
+        github_base(root, &fixture.merged_base);
+        refused(root, true, "stale");
+        gh_calls(root, "view\nbase\n");
+    }
+
+    #[test]
+    fn a_clean_tip_merge_with_unreadable_github_base_is_unavailable() {
+        let fixture = carry_fixture();
+        let root = fixture.dir.path();
+        // The fake gh exits nonzero when base.json is absent.
+        refused(root, false, "unavailable");
+        put(&root.join("base.json"), "not JSON");
+        refused(root, false, "unavailable");
+        put(
+            &root.join("base.json"),
+            &format!(
+                r#"{{"ref":"refs/heads/other","object":{{"type":"commit","sha":"{}"}}}}"#,
+                fixture.merged_base
+            ),
+        );
+        refused(root, false, "unavailable");
+        // GitHub's pin is valid but the object is absent locally.
+        github_base(root, HEAD);
+        refused(root, false, "unavailable");
+        gh_calls(root, "view\nbase\nview\nbase\nview\nbase\nview\nbase\n");
+    }
+
+    #[test]
+    fn a_clean_tip_merge_carries_the_approval_and_names_the_approved_head() {
+        let CarryFixture {
+            dir,
+            approved,
+            merged,
+            merged_base,
+            ..
+        } = carry_fixture();
+        let root = dir.path();
+        github_base(root, &merged_base);
         let output = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
             .envs(super::support::sandbox(root))
@@ -1351,6 +1456,8 @@ mod tests {
                 approved_head: approved.clone(),
             }
         );
+        // The merge still carries after GitHub's base advances to a known descendant.
+        github_base(root, &advance_main(root));
         let text = show_text(root);
         assert!(
             text.contains(&format!(
@@ -1362,12 +1469,13 @@ mod tests {
         // An extra commit after the merge: stale, with the six keys unchanged.
         put(&root.join("b.txt"), "b1 more\n");
         git_out(root, &["commit", "-qam", "more"]);
-        live(&git_out(root, &["rev-parse", "HEAD"]));
+        carry_live(root, &git_out(root, &["rev-parse", "HEAD"]));
         refused(root, true, "stale");
         // The approved head itself still reads owner_approved, without approved_head.
-        live(&approved);
+        carry_live(root, &approved);
         let exact = show(root, true);
         assert_eq!(exact.reason, "owner_approved");
+        gh_calls(root, "view\nbase\nview\nbase\nview\nview\n");
     }
 
     #[derive(Deserialize, Debug, PartialEq)]

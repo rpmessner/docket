@@ -6,8 +6,8 @@ use docket_core::{
     pull::{
         Approval,
         receipt::{
-            Allowed, BaseFreshness, CheckRollup, CheckStatus, LiveCheck, Refused, Store, Verdict,
-            evaluate_base_comparison, evaluate_checks,
+            Allowed, BaseFreshness, CheckRollup, CheckStatus, LiveCheck, PullHead, Refused, Store,
+            Verdict, evaluate_base_comparison, evaluate_checks,
         },
         records::{ChangedFile, FileList},
     },
@@ -70,6 +70,19 @@ fn read_base_freshness(store: &Store<'_>, head: &str) -> BaseFreshness {
         &cmp.base_sha,
         &cmp.merge_base_sha,
     )
+}
+
+fn read_live_base_tip(store: &Store<'_>, branch: &str) -> Option<String> {
+    let command = forge::base_ref_command(store.slug(), branch)?;
+    let bytes = forge::response(docket_platform::checkout::run(
+        store.checkout(),
+        None,
+        Duration::from_secs(10),
+        65536,
+        command,
+    ))
+    .ok()?;
+    forge::base_ref_tip(&bytes, branch)
 }
 
 /// docket-0my: the pull request's complete file list, page by page, never truncated.
@@ -184,27 +197,22 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
     let mut blockers = None;
     let (reason, approved_at, approved_head) = match live.state.as_str() {
         "OPEN" => {
-            let freshness = if store.is_linked() {
-                let checks = evaluate_checks(live.status_check_rollup.as_deref().unwrap_or(&[]));
-                let base = if checks == CheckStatus::Passed
-                    && store
-                        .approval_pull(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name)
-                        .is_ok()
-                {
+            let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
+            let freshness = || {
+                let checks = evaluate_checks(rollup);
+                let base = if checks == CheckStatus::Passed {
                     read_base_freshness(&store, &live.head_ref_oid)
                 } else {
                     BaseFreshness::Unavailable
                 };
                 LiveCheck { checks, base }
-            } else {
-                LiveCheck::PASSING
             };
+            let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
             match store.merge_verdict(
-                &live.head_ref_oid,
-                &live.head_ref_name,
-                &live.base_ref_name,
+                head,
                 freshness,
-                live.status_check_rollup.as_deref().unwrap_or(&[]),
+                || read_live_base_tip(&store, head.base),
+                rollup,
                 || read_files(&store, url, live.changed_files),
             ) {
                 Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string()), None),

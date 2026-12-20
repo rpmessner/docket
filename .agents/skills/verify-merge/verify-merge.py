@@ -122,6 +122,10 @@ case "$*" in
     [ -f "$PWD/pages/$page.json" ] || exit 1
     cat "$PWD/pages/$page.json"
     exit 0 ;;
+  'api repos/example/project/git/ref/heads/main --hostname github.com')
+    [ -s "$PWD/live-base" ] || exit 1
+    cat "$PWD/live-base"
+    exit 0 ;;
   'api '*)
     [ -f "$PWD/compare" ] && [ -s "$PWD/compare" ] || exit 1
     cat "$PWD/compare"
@@ -745,7 +749,7 @@ def records_merge(home, hooks, guard, node, env, records):
 
 
 def carry_repo(repo, env, name):
-    # docket-p9m.8: approved at A, main moves, the coordinator merges the cached tip. Returns (A, head).
+    # Approved at A, then the coordinator merges the cached tip. Pin GitHub's base separately.
     def git(*args):
         return run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org', *args],
                    cwd=repo, env=env, capture_output=True).stdout.strip()
@@ -761,6 +765,10 @@ def carry_repo(repo, env, name):
     git('add', 'main.txt')
     git('commit', '-qm', 'main moves')
     git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    if name != 'carry-unavailable':
+        live_tip = base if name == 'carry-cached-only' else git('rev-parse', 'HEAD')
+        (repo / 'live-base').write_text(json.dumps({'ref': 'refs/heads/main',
+                                                   'object': {'type': 'commit', 'sha': live_tip}}))
     git('checkout', '-q', 'pr')
     git('merge', '--no-ff', '--no-edit', '-q', 'refs/remotes/origin/main')
     if name == 'carry-extra-commit':
@@ -773,12 +781,13 @@ def carry_repo(repo, env, name):
 
 
 def carry_cases(home, env):
-    # docket-p9m.8: docket answers approval_carried only for a clean tip merge since the approved head.
+    # Docket answers approval_carried only for a clean tip merge corroborated by GitHub.
     receipt = dict(version=1, pull=A, by='owner', source='window', at=AT)
     live = dict(url=A, state='OPEN', headRefName='feat/test-1-work', baseRefName='main')
     cases = []
     for name, reason in [('carry-clean', 'approval_carried'), ('carry-extra-commit', 'stale'),
-                         ('carry-rebase', 'stale')]:
+                         ('carry-rebase', 'stale'), ('carry-cached-only', 'stale'),
+                         ('carry-unavailable', 'unavailable')]:
         repo = shutil.copytree(home / 'template', home / name)
         approved, head = carry_repo(repo, env, name)
         config = repo / '.config/docket/config.toml'
@@ -795,7 +804,7 @@ def carry_cases(home, env):
                         approved_at=AT if carried else None, reason=reason)
         if carried:
             expected['approved_head'] = approved
-        if result.returncode or json.loads(result.stdout) != expected:
+        if result.returncode != (1 if reason == 'unavailable' else 0) or json.loads(result.stdout) != expected:
             raise RuntimeError(f'{name}: expected {expected}, got {result}')
         merge = f'gh pr merge {A} --match-head-commit '
         cases.append((repo, merge + head, carried))

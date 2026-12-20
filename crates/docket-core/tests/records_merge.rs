@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod model {
     use docket_core::pull::{
-        receipt::{Allowed, CheckRollup, LiveCheck, Store, Verdict},
+        receipt::{Allowed, CheckRollup, LiveCheck, PullHead, Store, Verdict},
         records::{ChangedFile, FileList},
     };
     use std::{fs, io::Write as _, path::Path, process::Command};
@@ -363,10 +363,9 @@ mod model {
         read: &mut bool,
     ) -> Verdict {
         match store.merge_verdict(
-            HEAD,
-            head_ref_name,
-            base_ref_name,
-            LiveCheck::PASSING,
+            PullHead::new(HEAD, head_ref_name, base_ref_name),
+            || LiveCheck::PASSING,
+            || panic!("records-only and exact-head verdicts need no live carry evidence"),
             status,
             || {
                 *read = true;
