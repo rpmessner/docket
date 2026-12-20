@@ -8,12 +8,6 @@ use docket_core::{
     slots::reading::{Allocation, Usage},
 };
 use gpui::{Bounds, Div, MouseDownEvent, Pixels, canvas, div, prelude::*, px, rgb};
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
-
-pub(crate) type ReadAllocation = fn(&Path) -> Option<Allocation>;
 
 docket_fsm::machine! {
     states { Closed, Open }
@@ -279,32 +273,6 @@ impl BuildStatus {
 }
 
 impl Shell {
-    pub(crate) fn poll_allocation(path: PathBuf, read: ReadAllocation, cx: &Context<Self>) {
-        // Ranking can wait on the forge. Keep it off the render path and
-        // independent of route/liveness polling, with at most one read in flight.
-        cx.spawn(async move |this, cx| {
-            loop {
-                let config = path.clone();
-                let allocation = cx.background_spawn(async move { read(&config) }).await;
-                if this
-                    .update(cx, |shell, cx| {
-                        if shell.allocation != allocation {
-                            shell.allocation = allocation;
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                cx.background_executor()
-                    .timer(Duration::from_secs(10))
-                    .await;
-            }
-        })
-        .detach();
-    }
-
     fn allocation(&self) -> Option<&Allocation> {
         if self.machines.selected.is_some() {
             self.machines.far_allocation()

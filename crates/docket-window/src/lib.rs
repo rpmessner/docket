@@ -138,6 +138,7 @@ struct Shell {
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
     gate_stalled: std::collections::BTreeMap<String, i64>,
     builds: Option<Vec<String>>,
+    slots: Option<SlotReading>,
     allocation: Option<docket_core::slots::reading::Allocation>,
     chats: issue_chat::Chats,
     limits: builds::State,
@@ -157,7 +158,12 @@ impl Shell {
         self.model.as_ref()?.owner_name.as_deref()
     }
 
-    fn new(path: PathBuf, window: &mut gpui::Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        path: PathBuf,
+        read_slots: Option<SlotReader>,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         if env::var("DOCKET_REDUCED_MOTION").as_deref() == Ok("1") {
             cx.set_reduce_motion(true);
         }
@@ -229,7 +235,7 @@ impl Shell {
         })
         .detach();
         // A coordinator can appear while the window is on another workspace.
-        Self::poll(cx).detach();
+        Self::poll(read_slots, cx).detach();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(201))
@@ -320,6 +326,7 @@ impl Shell {
             terminals: std::collections::BTreeMap::new(),
             gate_stalled: std::collections::BTreeMap::new(),
             builds: None,
+            slots: None,
             allocation: None,
             chats: issue_chat::Chats::default(),
             limits: builds::State::Closed,
@@ -512,26 +519,28 @@ impl Shell {
         }
         changed
     }
-    fn poll(cx: &Context<Self>) -> gpui::Task<()> {
+    fn poll(read_slots: Option<SlotReader>, cx: &Context<Self>) -> gpui::Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let started = Instant::now();
-                let (config, ids, claimed, update_root) = match this.update(cx, |shell, _| {
-                    let root = shell.update_root();
-                    shell.model.as_ref().map(|m| {
-                        (
-                            m.routing.clone(),
-                            m.initiative_ids.clone(),
-                            m.claimed.clone(),
-                            root,
-                        )
-                    })
-                }) {
-                    Ok(Some(config)) => config,
-                    Ok(None) => continue,
-                    Err(_) => break,
-                };
+                let (config, ids, claimed, update_root, slot_input) =
+                    match this.update(cx, |shell, _| {
+                        let root = shell.update_root();
+                        shell.model.as_ref().map(|m| {
+                            (
+                                m.routing.clone(),
+                                m.initiative_ids.clone(),
+                                m.claimed.clone(),
+                                root,
+                                read_slots.zip(shell.slot_input()),
+                            )
+                        })
+                    }) {
+                        Ok(Some(config)) => config,
+                        Ok(None) => continue,
+                        Err(_) => break,
+                    };
                 let (
                     global,
                     routes,
@@ -540,9 +549,10 @@ impl Shell {
                     watched_contacts,
                     builds,
                     observed_update,
+                    slots,
                 ) = cx
                     .background_spawn(async move {
-                        let mut snapshot = docket_core::herdr::window_snapshot();
+                        let (mut snapshot, slots) = SlotReading::observe(slot_input);
                         claimed.observe(&mut snapshot);
                         let observed_update = update_root
                             .as_deref()
@@ -555,6 +565,7 @@ impl Shell {
                             config.watched_contacts(&snapshot),
                             snapshot,
                             observed_update,
+                            slots,
                         )
                     })
                     .await;
@@ -572,7 +583,8 @@ impl Shell {
                             return;
                         }
                         let cleared = shell.connections.observe(&routes);
-                        let changed = shell.set_builds(builds);
+                        let slots_changed = shell.set_slots(slots);
+                        let changed = shell.set_builds(builds) || slots_changed;
                         if let Some(model) = &mut shell.model
                             && (changed
                                 || update_changed
@@ -623,9 +635,11 @@ impl Shell {
     }
 }
 
+pub use go::slots::{SlotInput, SlotObservation, SlotReader, SlotReading};
+
 /// Launch the native user interface without requiring a repository in the current directory.
 /// # Errors
-/// Returns an error when no config directory is available or the window cannot open.
+/// Returns setup and window creation failures.
 pub fn run() -> io::Result<()> {
     run_on(None)
 }
@@ -637,17 +651,14 @@ pub fn run_on(initial: Option<String>) -> io::Result<()> {
     launch(initial, None)
 }
 
-/// Open the window with the CLI's machine-wide capacity reader.
+/// Open the window with the shared capacity reader used by the CLI.
 /// # Errors
 /// Returns setup and window creation failures.
-pub fn run_on_with_allocation(
-    initial: Option<String>,
-    read: builds::ReadAllocation,
-) -> io::Result<()> {
-    launch(initial, Some(read))
+pub fn run_with_slots(initial: Option<String>, read_slots: SlotReader) -> io::Result<()> {
+    launch(initial, Some(read_slots))
 }
 
-fn launch(initial: Option<String>, read: Option<builds::ReadAllocation>) -> io::Result<()> {
+fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result<()> {
     let path = docket_platform::window_config()?;
     jev::enable();
     let (result, failure) = mpsc::channel();
@@ -661,10 +672,8 @@ fn launch(initial: Option<String>, read: Option<builds::ReadAllocation>) -> io::
         let options = docket_platform::window_options(WindowBounds::Windowed(bounds));
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
-                if let Some(read) = read {
-                    Shell::poll_allocation(path.clone(), read, cx);
-                }
-                let mut shell = Shell::new(path, window, cx);
+                let mut shell = Shell::new(path, read_slots, window, cx);
+                shell.slots = read_slots.map(|_| SlotReading::Loading);
                 let restored_machine = initial.or_else(|| {
                     shell
                         .pending_session

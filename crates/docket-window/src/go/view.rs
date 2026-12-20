@@ -319,7 +319,20 @@ impl Shell {
         sections
     }
     pub(crate) fn go_panel(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
-        let mut sections = self.decisions(repo, t, cx);
+        let status = self.model.as_ref().and_then(|model| {
+            if model.parked.contains(&repo.root) {
+                Some("Project parked")
+            } else if self.ranked_slots().is_some() && self.live.is_none() {
+                Some("Approved work waits for Herdr")
+            } else {
+                None
+            }
+        });
+        let mut sections: Vec<_> = status
+            .into_iter()
+            .map(|message| column().p_3().map(crate::hit!(message)).child(message))
+            .collect();
+        sections.extend(self.decisions(repo, t, cx));
         sections.extend(self.requests(repo, t, cx));
         sections.extend(self.ledger(repo, t, cx));
         if sections.is_empty() {
