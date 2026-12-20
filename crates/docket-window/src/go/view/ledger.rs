@@ -14,6 +14,13 @@ use docket_core::{
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 use std::collections::BTreeMap;
 
+fn with_header(rows: Vec<Div>, header: impl FnOnce(usize) -> Div) -> impl Iterator<Item = Div> {
+    (!rows.is_empty())
+        .then(|| header(rows.len()))
+        .into_iter()
+        .chain(rows)
+}
+
 impl Shell {
     pub(super) fn ledger(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Vec<Div> {
         let Some(evidence) = self.work_evidence(repo) else {
@@ -85,16 +92,9 @@ impl Shell {
             return Vec::new();
         }
         let mut out = vec![group("Approved", total, Icon::Approved, t.foreground, t)];
-        if !owner.is_empty() {
-            out.push(group(
-                "Waiting on you",
-                owner.len(),
-                Icon::Question,
-                t.needs_you,
-                t,
-            ));
-            out.extend(owner);
-        }
+        out.extend(with_header(owner, |n| {
+            group("Waiting on you", n, Icon::Question, t.needs_you, t)
+        }));
         if in_hand > 0 {
             out.push(group("In hand", in_hand, Icon::Layers, t.muted, t));
             out.extend(quiet);
@@ -114,20 +114,12 @@ impl Shell {
                 }
             }
         }
-        if !maps.is_empty() {
-            out.push(group("Map", maps.len(), Icon::Layers, t.muted, t));
-            out.extend(maps);
-        }
-        if !stuck.is_empty() {
-            out.push(group(
-                "Stuck · nobody on it",
-                stuck.len(),
-                Icon::Terminal,
-                t.colors[2],
-                t,
-            ));
-            out.extend(stuck);
-        }
+        out.extend(with_header(maps, |n| {
+            group("Map", n, Icon::Layers, t.muted, t)
+        }));
+        out.extend(with_header(stuck, |n| {
+            group("Stuck · nobody on it", n, Icon::Terminal, t.colors[2], t)
+        }));
         out
     }
     pub(super) fn waiting_group(
