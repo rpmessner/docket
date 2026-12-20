@@ -2,6 +2,7 @@ mod chart;
 use super::{Axis, Row, Timeline};
 use crate::{Event, Shell, theme::Theme};
 use chart::Chart;
+use docket_core::graph::{self, State};
 use gpui::{
     Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
     SharedString, div, prelude::*, px, rgb,
@@ -44,6 +45,10 @@ fn pixels(n: i32) -> Pixels {
 fn strip() -> Div {
     div().flex().items_center().flex_none()
 }
+fn count_label(count: usize, open_only: bool) -> String {
+    let kind = if open_only { "open ticket" } else { "ticket" };
+    format!("{count} {kind}{}", if count == 1 { "" } else { "s" })
+}
 
 // The remote summary retains its compact continuous track.
 const GUTTER: i32 = 16;
@@ -85,7 +90,13 @@ impl Shell {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(calendar.header(open.len(), false, t, cx))
+            .child(calendar.header(
+                "Longest idle first",
+                count_label(open.len(), true),
+                false,
+                t,
+                cx,
+            ))
             .child(crate::scroll_cue::wrap(
                 div()
                     .id("far-timeline")
@@ -108,7 +119,7 @@ impl Shell {
             .into_iter()
             .filter_map(|repo| {
                 let chart = self.model.as_ref()?.timelines.get(&repo.root)?;
-                Some((repo, chart, self.displayed_rows(&repo.root, chart)))
+                Some((repo, chart, self.displayed_rows(repo, chart)))
             })
             .collect();
         let Some((_, chart, _)) = groups.iter().max_by_key(|(_, chart, _)| chart.days) else {
@@ -233,26 +244,25 @@ impl Row {
         shell: &Shell,
         repo: &docket_core::Repository,
         t: Theme,
-    ) -> (&'static str, u32) {
-        use docket_core::{
-            TicketType,
-            graph::{self, State},
-        };
-        let [building, ready, blocked] = t.colors;
+    ) -> (&'static str, u32, Option<State>) {
         let Some(ticket) = repo.get(&self.id) else {
-            return ("Unavailable", t.muted);
+            return ("Unavailable", t.muted, None);
         };
         let live = shell.live.as_ref();
-        match graph::state(repo, ticket, live) {
-            State::Closed => ("Closed", t.closed),
-            _ if ticket.is_backlogged() => ("Backlog", t.muted),
-            _ if repo.owner_hold(&self.id, live).is_some() => ("Waiting on you", t.needs_you),
-            _ if graph::stale_claim(ticket, live) => ("claimed, nothing running", t.needs_you),
-            _ if ticket.ticket_type == TicketType::Epic => ("Epic", t.foreground),
-            State::Building => ("Building", building),
-            State::Ready => ("Ready", ready),
-            State::Blocked => ("Blocked", blocked),
+        if ticket.is_backlogged() && ticket.status() != docket_core::Status::Closed {
+            return ("Backlog", t.muted, None);
         }
+        if ticket.ticket_type == docket_core::TicketType::Epic {
+            if ticket.status() == docket_core::Status::Closed {
+                return ("Closed", t.closed, None);
+            }
+            if repo.owner_hold(&self.id, live).is_some() {
+                return ("Waiting on you", t.needs_you, None);
+            }
+            return ("Epic", t.foreground, None);
+        }
+        let state = graph::display_state(repo, ticket, live);
+        (state.label(), t.color(state), Some(state))
     }
     fn row_title(
         &self,
@@ -283,6 +293,22 @@ impl Row {
                     .text_base()
                     .child(self.title.clone()),
             )
+            .when(
+                repo.is_some_and(|repo| {
+                    repo.get(&self.id)
+                        .is_some_and(|t| t.ticket_type != docket_core::TicketType::Epic)
+                        && repo.owner_hold(&self.id, shell.live.as_ref()).is_some()
+                }),
+                |row| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(rgb(t.needs_you))
+                            .child("Waiting on you"),
+                    )
+                },
+            )
             .children(actions)
             .child(
                 div()
@@ -306,16 +332,16 @@ impl Row {
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
         let id = self.id.clone();
-        let (repo, (label, color)) = match lane {
+        let (repo, status) = match lane {
             Lane::Local(r) => (Some(r), self.status(shell, r, t)),
             Lane::Far(item) => (
                 None,
                 match item.state.as_str() {
-                    _ if item.stale_claim => ("claimed, nothing running", t.needs_you),
-                    _ if item.ticket_type == "epic" => ("Epic", t.foreground),
-                    "ready" => ("Ready", t.colors[1]),
-                    "building" => ("Building", t.colors[0]),
-                    _ => ("Blocked", t.colors[2]),
+                    _ if item.stale_claim => ("claimed, nothing running", t.needs_you, None),
+                    _ if item.ticket_type == "epic" => ("Epic", t.foreground, None),
+                    "ready" => ("Ready", t.colors[1], None),
+                    "building" => ("Building", t.colors[0], None),
+                    _ => ("Blocked", t.colors[2], None),
                 },
             ),
         };
@@ -340,7 +366,9 @@ impl Row {
             )
         };
         let hover_id = id.clone();
-        let actions = feedback.is_none().then(|| {
+        let (label, _, state) = status;
+        let done = state == Some(State::Closed) || label == "Closed";
+        let actions = (feedback.is_none() && !done).then(|| {
             self.actions(
                 repo,
                 shell.machines.timeline_control(&id).as_ref(),
@@ -351,8 +379,8 @@ impl Row {
         });
         let title = self.row_title(repo, shell, actions, t);
         let facts = match repo {
-            Some(repo) => self.local_facts(chart, shown, t, (label, color), (repo, shell)),
-            None => self.facts(chart, shown, t, label, color),
+            Some(repo) => self.local_facts(chart, shown, t, status, (repo, shell)),
+            None => self.facts(chart, shown, t, status),
         };
         let wash = t.wash(t.accent, 18);
         strip()
@@ -371,9 +399,7 @@ impl Row {
                 }
                 cx.notify();
             }))
-            .when(matches!(label, "Backlog" | "Closed"), |s| {
-                s.text_color(rgb(t.muted))
-            })
+            .when(done || label == "Backlog", |s| s.text_color(rgb(t.muted)))
             .rounded_md()
             .relative()
             .mb_1()
@@ -409,7 +435,7 @@ impl Row {
         chart: &Chart,
         shown: bool,
         t: Theme,
-        (label, color): (&'static str, u32),
+        (label, color, state): (&'static str, u32, Option<State>),
         (repo, shell): (&docket_core::Repository, &Shell),
     ) -> Div {
         let approval = if repo.owner_hold(&self.id, shell.live.as_ref()).is_none() {
@@ -448,18 +474,31 @@ impl Row {
                     .child(
                         div()
                             .map(crate::hit!(format!("{} state", self.id)))
+                            .map(crate::hit!(format!("Timeline {} {label}", self.id)))
                             .min_w(px(48.))
                             .max_w(px(112.))
                             .flex_none()
                             .truncate()
                             .text_color(rgb(color))
-                            .child(label),
+                            .when_some(state, |cell, state| {
+                                cell.flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(t.state_mark_sized(state, 11.).flex_none())
+                            })
+                            .child(div().min_w_0().truncate().child(label)),
                     )
                     .children(approval.map(Styled::px_0)),
             )
             .child(chart.local_track(self, t))
     }
-    fn facts(&self, chart: &Chart, shown: bool, t: Theme, label: &'static str, color: u32) -> Div {
+    fn facts(
+        &self,
+        chart: &Chart,
+        shown: bool,
+        t: Theme,
+        (label, color, state): (&'static str, u32, Option<State>),
+    ) -> Div {
         strip()
             .w_full()
             .gap_3()
@@ -469,10 +508,17 @@ impl Row {
             .child(
                 div()
                     .map(crate::hit!(format!("{} state", self.id)))
+                    .map(crate::hit!(format!("Timeline {} {label}", self.id)))
                     .w(px(72.))
                     .flex_none()
                     .truncate()
                     .text_color(rgb(color))
+                    .when_some(state, |cell, state| {
+                        cell.flex()
+                            .items_center()
+                            .gap_1()
+                            .child(t.state_mark_sized(state, 11.))
+                    })
                     .child(label),
             )
             .child(chart.track(self, t))

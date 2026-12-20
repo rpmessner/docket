@@ -200,8 +200,11 @@ impl Cache {
     pub(super) fn busy(&self) -> bool {
         matches!(self.state, State::Reading | State::FollowUp)
     }
+    pub(super) fn last_read(&self) -> Option<Instant> {
+        self.read
+    }
     pub(super) fn age(&self, now: Instant) -> Option<String> {
-        let seconds = now.saturating_duration_since(self.read?).as_secs();
+        let seconds = now.saturating_duration_since(self.last_read()?).as_secs();
         Some(format!("read {} ago", crate::view::elapsed_label(seconds)))
     }
     fn advance(&mut self, event: Event, now: Instant) -> bool {

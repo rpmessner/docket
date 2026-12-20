@@ -23,7 +23,7 @@ pub(super) fn motion(state: Status, go: bool, closed_at: Option<Instant>) -> Mot
         Status::Building => Motion::Running,
         Status::Ready if go => Motion::Waiting,
         Status::Closed => closed_at.map_or(Motion::Still, Motion::Settle),
-        Status::Ready | Status::Blocked => Motion::Still,
+        Status::Ready | Status::Blocked | Status::Stalled => Motion::Still,
     }
 }
 
