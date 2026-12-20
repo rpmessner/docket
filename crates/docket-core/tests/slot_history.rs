@@ -304,7 +304,7 @@ mod tests {
                 ("docket-design", Event::Freed),
             ]
         );
-        assert!(seen.granted.is_empty());
+        assert_eq!(seen.granted, Vec::new());
         history.extend(seen.lines);
         let next = read_at("2026-12-19T10:11:00Z", &history, &slots, &stopped);
         assert!(next.lines.is_empty(), "{:?}", next.lines);
