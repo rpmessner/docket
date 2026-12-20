@@ -25,12 +25,12 @@ The merge verdict, CLI JSON and guards are unchanged; row facts never grant appr
 
 Made-up data (a fictional Harbor repository, a real two-parent tip merge and receipt, a local `gh` fixture), native window in headless Sway.
 
-Captured: 1b77418e4fa020dde62be9b24967378f99176d11 ce8f2da2d6281581e9feb4fff10f2ededfb84b12
+Captured: 40833877aa09603d4933ec455ff2bb578aa23583 9e1017036ce452d20de9dfcdfa3e488420803371
 
 - **Before:** the three rendered tests failed: a carried receipt didn't show Approved, the blocker wasn't named, and the release target wasn't under Other target branches. The core test found no blockers on the unapproved pull and no release fact on the `wrong_target` one.
 - **After:** all three pass, as do 33 pull-button tests and 12 merge-order tests. Closing the blocker clears the fact without approving; the release fact doesn't alter `wrong_target`. `pull show --json` gives the same verdicts before and after: `approval_carried` for #17, `missing` for #15 and `wrong_target` for #12.
 - The red text has 6.35:1 contrast dark and 5.77:1 light.
-- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at ce8f2da2 on base 1b77418e.
+- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 9e101703 on base 40833877. Merging #465 moved the release-target refusal into the shared owner-actions operation, and Release joined the shared pull state machine, so the window keeps one machine and an approval still refuses a target that became release-managed (red then green in owner_ops tests).
 - **Not verified:** the cross-tool guard comparison and real GitHub.
 
 ## Merge Danger
