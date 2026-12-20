@@ -920,20 +920,31 @@ impl Shell {
             if !inputs.online {
                 return body;
             }
-            actions = actions.child(
+            let open = h.status == Status::Open;
+            let separate = open && t.is_light();
+            let group = if separate {
+                div().flex().items_center().gap(px(6.))
+            } else {
                 kit::group(t)
+            };
+            let secondary = |id, text, response| {
+                let control = button(id, text, false, response);
+                if separate {
+                    control.bg(rgb(t.wash(t.foreground, 10)))
+                } else {
+                    control.border_0()
+                }
+            };
+            actions = actions.child(
+                group
                     .ml_auto()
-                    .child(
-                        button(
-                            "ask",
-                            "Ask for more evidence",
-                            false,
-                            Response::RequestEvidence,
-                        )
-                        .border_0(),
-                    )
-                    .when(h.status == Status::Open, |g| {
-                        g.child(button("later", "Not now", false, Response::SetAside).border_0())
+                    .child(secondary(
+                        "ask",
+                        "Ask for more evidence",
+                        Response::RequestEvidence,
+                    ))
+                    .when(open, |g| {
+                        g.child(secondary("later", "Not now", Response::SetAside))
                     }),
             );
         } else if inputs.online && h.status == Status::Answered {
