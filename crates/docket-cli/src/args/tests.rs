@@ -30,6 +30,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "repo request"),
         (Read, "repo status"),
         (Write, "repo withdraw"),
+        (Write, "registry adopt"),
         (Write, "init"),
         (Write, "new title"),
         (Write, "update ID"),
@@ -122,7 +123,16 @@ fn catalog_routes_keep_their_jobs() {
         assert!(matches!(parse(&input), Ok(Request::Help(Some(c))) if std::ptr::eq(cmd, c)));
         if !matches!(
             cmd.path,
-            "pull" | "repo" | "dep" | "doc" | "step" | "question" | "message" | "review" | "slot"
+            "pull"
+                | "repo"
+                | "dep"
+                | "doc"
+                | "step"
+                | "question"
+                | "message"
+                | "review"
+                | "slot"
+                | "registry"
         ) {
             assert!(covered.contains(cmd.path), "{}", cmd.path);
         }
