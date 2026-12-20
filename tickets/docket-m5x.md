@@ -2,7 +2,7 @@
 id: docket-m5x
 title: "Drop docket's foreman fallbacks: old lock, registry and actor names"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: ["docket-f2t","docket-to0","sk-k6c"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged as pull request 431."
+stage: "end"
 ---
 
 ## For you

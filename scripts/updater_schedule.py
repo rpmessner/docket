@@ -23,6 +23,7 @@ from removal import closed_window
 import schedule_os
 import signal
 from updater import RollbackFailed, Target, Updater
+from updater_hc import DesktopUnreachable, MalformedReceipt, exec_json
 from updater_checkins import (
     PendingReports, build_report, classify_worker_outcome,
     enrollment_id, send_desktop_checkin,
@@ -37,14 +38,6 @@ TRIGGERS = {
 }
 
 
-class DesktopUnreachable(Exception):
-    """Desktop offline, Herdr route unavailable, or source fetch unreachable."""
-
-
-class MalformedReceipt(Exception):
-    """Malformed receipt, desktop identity mismatch, or unverified revision."""
-
-
 class ReplayedReceipt(Exception):
     """Older generation or conflicting SHA for an observed generation."""
 
@@ -56,7 +49,7 @@ class IncompatibleUpdater(Exception):
 def parse_receipt(raw_text):
     try:
         data = json.loads(raw_text)
-    except (TypeError, json.JSONDecodeError) as error:
+    except (TypeError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise MalformedReceipt('invalid receipt json') from error
     if not isinstance(data, dict):
         raise MalformedReceipt('receipt must be a json object')
@@ -97,21 +90,10 @@ def read_desktop_receipt(desktop, *, hc='hc', timeout=15):
     if entry.get('state') != 'connected':
         raise DesktopUnreachable('desktop offline')
     try:
-        raw = subprocess.check_output(
-            [hc, 'exec', '--on', desktop['name'], '--json', '--timeout', str(timeout),
-             '--', 'docket', 'install-receipt', '--json'],
-            text=True, timeout=timeout + 5,
-        )
-        reply = json.loads(raw)
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
+        reply = exec_json(hc, ['docket', 'install-receipt', '--json'],
+                          timeout=timeout, desktop=desktop['name'])
+    except (OSError, subprocess.SubprocessError) as error:
         raise DesktopUnreachable('herdr exec failed') from error
-    if (not isinstance(reply, dict)
-            or type(reply.get('code')) is not int
-            or type(reply.get('timed_out')) is not bool
-            or type(reply.get('truncated')) is not bool
-            or not isinstance(reply.get('stdout'), str)
-            or not isinstance(reply.get('stderr'), str)):
-        raise DesktopUnreachable('invalid herdr exec reply')
     if reply['timed_out'] or reply['truncated'] or reply.get('signal') is not None or reply['code'] != 0:
         raise DesktopUnreachable('desktop receipt unavailable')
     return parse_receipt(reply['stdout'])
@@ -492,7 +474,10 @@ class SchedulePoller:
             error_code=error_code,
         )
         sender = self.checkin_sender or (lambda d, r: send_desktop_checkin(d, r, hc=self.hc))
-        self.pending_reports.deliver(desktop, report, sender)
+        try:
+            self.pending_reports.deliver(desktop, report, sender)
+        except MalformedReceipt as error:
+            print(f'bad desktop check-in reply: {error}', file=sys.stderr)
 
     def relaunch(self):
         reg = registration(self.root)
