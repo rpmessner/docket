@@ -2278,7 +2278,7 @@ fn graph_batch() {
     s.graph();
     assert_eq!(s.state().decisions, "Pulls");
     preview_all(&mut s);
-    let lock = root.join(".git/.foreman-write-lock");
+    let lock = root.join(".git/.docket-write-lock");
     fs::create_dir(&lock).expect("lock");
     s.list_key("tab");
     s.list_key("enter");
@@ -2310,7 +2310,7 @@ fn graph_batch() {
         messages(),
         "send --json --if working t99 [docket] ready: test-1.1 test-2.1\n"
     );
-    let lock = root.join(".git/.foreman-write-lock");
+    let lock = root.join(".git/.docket-write-lock");
     fs::create_dir(&lock).expect("lock");
     s.hit("Undo Approved 2");
     fs::remove_dir(lock).expect("unlock");
@@ -2358,7 +2358,7 @@ fn graph_batch() {
 fn check_graph_undo_expiry(mut s: Session, root: &Path) {
     let can_undo = |s: &mut Session| s.visible("Undo Approved 1");
     assert!(can_undo(&mut s));
-    let lock = root.join(".git/.foreman-write-lock");
+    let lock = root.join(".git/.docket-write-lock");
     fs::create_dir(&lock).expect("lock");
     s.click_graph("All epics · Approve 1");
     assert!(!can_undo(&mut s), "next mark attempt retires previous undo");
