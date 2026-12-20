@@ -301,20 +301,7 @@ esac"#,
         );
     }
 
-    #[test]
-    fn children_keep_inherited_go_and_slots_after_their_task_parent_closes() {
-        #[derive(Debug, Deserialize, PartialEq, Eq)]
-        struct Ready {
-            id: String,
-            go_from: Option<String>,
-            pickup: String,
-        }
-        #[derive(Deserialize)]
-        struct Capacity {
-            next: Vec<String>,
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+    fn inherited_go_fixture(root: &Path) {
         assert!(
             Command::new("git")
                 .current_dir(root)
@@ -354,6 +341,23 @@ esac"#,
                 .unwrap();
         }
         run(root, &["go", "test-1", "--owner"]);
+    }
+
+    #[test]
+    fn children_keep_inherited_go_and_slots_after_their_task_parent_closes() {
+        #[derive(Debug, Deserialize, PartialEq, Eq)]
+        struct Ready {
+            id: String,
+            go_from: Option<String>,
+            pickup: String,
+        }
+        #[derive(Deserialize)]
+        struct Capacity {
+            next: Vec<String>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        inherited_go_fixture(root);
         let parent = "test-1.1.1";
         let children = ["test-1.1.1.1", "test-1.1.1.2"];
         let read_children = || {
