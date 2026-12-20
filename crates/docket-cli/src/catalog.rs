@@ -490,7 +490,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "",
         "Reads owner project settings and the shared factory's cached default branch.\nDoes not fetch or look up a pull request.",
         &[],
-        ["repo review-routing --json"],
+        ["repo review-routing", "repo review-routing --json"],
         "Project type and whether review is required. JSON uses null for unknown values."
     ),
     command!(
