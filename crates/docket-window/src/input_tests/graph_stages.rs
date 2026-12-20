@@ -10,19 +10,19 @@ fn open(log: Option<&str>) -> (Session, std::path::PathBuf, std::path::PathBuf) 
     let repo = dir.path().join("alpha");
     let config = dir.path().join("config.toml");
     let path = repo.join("builds/test-1.1/loop.md");
-    fs::write(&config, format!("repos = [{repo:?}]\n")).unwrap();
-    fs::write(
-        repo.join("tickets/test-1.1.md"),
-        COMPLETE
-            .replace("test-1", TICKET)
-            .replace("parent: null", "parent: test-1")
-            .replace("status: open", "status: in_progress"),
-    )
-    .unwrap();
+    writeln!(fs::File::create_new(&config).unwrap(), "repos = [{repo:?}]").unwrap();
+    let ticket = COMPLETE
+        .replace("test-1", TICKET)
+        .replace("parent: null", "parent: test-1")
+        .replace("status: open", "status: in_progress");
+    fs::File::create(repo.join("tickets/test-1.1.md"))
+        .unwrap()
+        .write_all(ticket.as_bytes())
+        .unwrap();
     if let Some(log) = log {
-        fs::write(
-            &path,
-            format!("# Loop: {TICKET} (factory blueprint pilot)\n\n- 2026-12-19 Fixture\n{log}"),
+        write!(
+            fs::File::create_new(&path).unwrap(),
+            "# Loop: {TICKET} (factory blueprint pilot)\n\n- 2026-12-19 Fixture\n{log}"
         )
         .unwrap();
     }
@@ -102,7 +102,10 @@ fn epic_map_counts_the_off_graph_build_as_part_of_its_stage() {
     let staged = s.dir.path().join("alpha/tickets/test-1.1.md");
     let fallback = staged.with_file_name("test-1.2.md");
     let text = fs::read_to_string(&staged).unwrap();
-    fs::write(fallback, text.replace(TICKET, "test-1.2")).unwrap();
+    fs::File::create_new(fallback)
+        .unwrap()
+        .write_all(text.replace(TICKET, "test-1.2").as_bytes())
+        .unwrap();
     s.shell.update(&mut s.app, |shell, cx| {
         assert!(shell.install(Model::read(&config), std::time::Instant::now(), cx));
     });

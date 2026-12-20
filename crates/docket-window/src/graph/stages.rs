@@ -29,7 +29,8 @@ fn label(stage: Option<&Stage>) -> &str {
     stage.map_or("Building", |stage| stage.label.as_str())
 }
 
-pub(super) fn metadata(stage: Option<&Stage>, _id: &str, t: Theme) -> Div {
+pub(super) fn metadata(stage: Option<&Stage>, id: &str, t: Theme) -> Div {
+    let _: &str = id;
     let label = label(stage);
     div()
         .ml_auto()
@@ -42,7 +43,7 @@ pub(super) fn metadata(stage: Option<&Stage>, _id: &str, t: Theme) -> Div {
                 .min_w_0()
                 .truncate()
                 .text_color(rgb(t.colors[0]))
-                .map(crate::hit!(format!("node {_id} {label}")))
+                .map(crate::hit!(format!("node {id} {label}")))
                 .child(label.to_owned()),
         )
         .when(stage.is_some_and(|stage| stage.off_graph), |row| {
@@ -50,7 +51,7 @@ pub(super) fn metadata(stage: Option<&Stage>, _id: &str, t: Theme) -> Div {
                 div()
                     .flex_none()
                     .text_color(rgb(t.foreground))
-                    .map(crate::hit!(format!("node {_id} Off graph")))
+                    .map(crate::hit!(format!("node {id} Off graph")))
                     .child("· Off graph"),
             )
         })
@@ -71,7 +72,8 @@ impl<'a> Counts<'a> {
         }
     }
 
-    pub(super) fn row(&self, _id: &str, t: Theme) -> Option<Div> {
+    pub(super) fn row(&self, id: &str, t: Theme) -> Option<Div> {
+        let _: &str = id;
         if self.stages.is_empty() {
             return None;
         }
@@ -100,7 +102,7 @@ impl<'a> Counts<'a> {
                 .child(t.state_mark_sized(Status::Building, 11.))
                 .child(
                     div()
-                        .map(crate::hit!(format!("tile {_id} {text}")))
+                        .map(crate::hit!(format!("tile {id} {text}")))
                         .child(text),
                 )
                 .when(self.off_graph > 0, |row| {
@@ -112,7 +114,7 @@ impl<'a> Counts<'a> {
                             .border_color(rgb(t.muted))
                             .pl_2()
                             .text_color(rgb(t.foreground))
-                            .map(crate::hit!(format!("tile {_id} {text}")))
+                            .map(crate::hit!(format!("tile {id} {text}")))
                             .child(text),
                     )
                 }),
