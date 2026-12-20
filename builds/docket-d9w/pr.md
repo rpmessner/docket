@@ -19,17 +19,17 @@ The count is decisions only (pull requests, questions, steps, Go); unread mail i
 
 **Differs from the pictures:** the pictures gave the ledger the whole window; here it stays in the existing right-hand decision pane, so the filters wrap to more lines and long titles can take two lines. The window's split is unchanged.
 
-Withdrawn questions (#448), map work (#447) and review counting (2tn) weren't on this branch's base; whichever lands second carries them into Needs you.
+Withdrawn questions (#448) and map work (#447) are now carried in: Withdrawn is under Done → Questions → Browse question history, and map work shows a **Map** mark in Go approvals. Review counting (2tn) hasn't landed yet.
 
 ## Evidence
 
 Made-up data, native window in headless Sway; before is the integration tip's six tabs.
 
-Captured: 9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc a54f502bd573df6fcb59d9b1fffb404f1ce43554
+Captured: 88e64ddc9a5a57ef6fc61a961a9bbc6fe5f72c7d 55ff48c85722127360fe872e76dc3f933a1811fd
 
 - **Before:** the three rendered-state tests failed on the tip: there was no Needs you tab.
   **After:** eight new rendered tests pass, covering the pictured states, age order, returning to a filtered list, approving a pull request at its current head, and Go and step writes going to the selected project under All projects. The old tab tests were rewritten to the new paths; none was dropped.
-- Gates exit 0 at a54f502b on base 9d4c274f: `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh`, the diff check, and the Needs you capture tests.
+- Gates exit 0 at 55ff48c8 on base 88e64ddc: `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh`, the diff check, and the Needs you capture tests.
 
 ## Merge Danger
 
