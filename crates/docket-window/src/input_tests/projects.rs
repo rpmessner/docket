@@ -131,7 +131,7 @@ fn ticket_filter_clicks() {
         s.hit("Ready");
         s.draw();
         assert!(!s.visible("Section alpha"));
-        s.hit("Done");
+        s.hit("List status Done");
         s.draw();
         s.hit("Status");
         s.draw();
@@ -553,12 +553,15 @@ fn one_needs_you_count_opens_the_breakdown() {
             s.draw();
             capture(&mut s, &format!("{width}-{mode}-details"));
             assert!(s.visible("Approve"));
-            for label in ["Questions", "Your steps", "Pull requests", "Work approvals"] {
-                if !s.visible(label) {
-                    s.bounds("› pending 1");
-                    s.reveal(label, "›");
-                }
-                assert!(s.visible(&format!("{label} badge 1")), "{label}");
+            s.hit("Needs you");
+            s.bounds("Needs you badge 4");
+            for group in [
+                "Questions 1",
+                "Your steps 1",
+                "Pull requests 1",
+                "Go approvals 1",
+            ] {
+                s.bounds(group);
             }
             s.hit("beta");
             s.hit("Project picker");
@@ -790,11 +793,11 @@ fn all_projects_restores_the_project_card_and_draft() {
 fn all_projects_question_opens_its_own_ticket_for_approval() {
     for (width, link) in [(658., "evidence"), (1198., "question ticket test-1.1")] {
         let mut s = projects(width, 5);
-        s.ask(None);
+        let (_, id) = s.ask(None);
         s.hit("beta");
         s.hit("Project picker");
         s.hit("All projects");
-        s.hit("Question alpha");
+        s.hit(&format!("decision alpha {id}"));
         s.hit(link);
         assert!(s.state().all_projects);
         s.bounds("reader Not decided");
@@ -809,7 +812,7 @@ fn all_projects_question_opens_its_own_ticket_for_approval() {
         }
         s.hit("Undo Go");
         s.hit("Close");
-        s.bounds("Back to questions");
+        s.bounds("Back to list");
     }
 }
 
@@ -824,6 +827,7 @@ fn all_projects_keeps_ticket_project_and_routes_decisions() {
     s.hit("All projects");
     s.draw();
     assert!(s.state().all_projects);
+    s.hit("Questions");
     capture(&mut s, "all-questions");
     s.copy_number("test-1.1");
     s.hit("Question alpha");

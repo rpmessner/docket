@@ -127,6 +127,9 @@ impl Shell {
         }
     }
     pub(super) fn decision_root(&self) -> Option<&Path> {
+        if let Some(root) = self.ledger_work_root() {
+            return Some(root);
+        }
         match self.combined_row() {
             Row::List => self.checkout_root(),
             Row::Question(root, _) | Row::Pull(root, _) => Some(root),
@@ -259,11 +262,16 @@ impl Shell {
         }
         self.begin_visit();
         let decision = self.desk.decision;
+        let ledger = self.ledger_listing();
         let answered = matches!(decision, nav::State::Questions | nav::State::Evidence)
             && self.desk.answers != crate::answered::State::Waiting;
         self.uncover()?;
         self.viewer = None;
         self.scope_event(Event::Combine);
+        if ledger {
+            self.layout(crate::desk::Event::Decisions);
+            return Ok(());
+        }
         let tab = if decision.pulls() {
             nav::Event::ShowPulls
         } else if decision == nav::State::Steps {

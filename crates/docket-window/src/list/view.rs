@@ -395,6 +395,7 @@ impl Shell {
                     state == State::Blocked,
                     state == State::Closed,
                 )
+                .map(crate::hit!(format!("List status {}", label(state))))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.change(
                         |f| {

@@ -43,7 +43,7 @@ impl Session {
 }
 
 #[test]
-fn answered_tab_shows_a_muted_count_without_attention_badge() {
+fn done_questions_show_a_muted_count_without_adding_to_attention() {
     use docket_platform::Appearance::{Dark, Light};
     for appearance in [Dark, Light] {
         let mut s = Session::sized(1198., 720.);
@@ -54,8 +54,9 @@ fn answered_tab_shows_a_muted_count_without_attention_badge() {
             cx.notify();
         });
         s.draw();
-        s.reveal("Answered", "›");
-        assert!(!s.visible("Answered count 0"));
+        s.hit("Needs you");
+        s.hit("Done");
+        assert!(!s.visible("Questions 0"));
 
         let (store, open_id) = s.ask(None);
         let (_, answered_id) = s.ask(None);
@@ -74,20 +75,14 @@ fn answered_tab_shows_a_muted_count_without_attention_badge() {
             cx.notify();
         });
         s.draw();
-        s.reveal("Questions", "‹");
-        s.assert_ink("Questions badge 1", |t| t.wash(t.needs_you, 15));
-        s.reveal("Pull requests", "›");
-        s.assert_ink("Pull requests badge 1", |t| t.wash(t.needs_you, 15));
-        s.reveal("Work approvals", "›");
-        s.assert_ink("Work approvals badge 1", |t| t.wash(t.needs_you, 15));
-        s.reveal("Answered", "›");
-        s.assert_ink("Answered count 1", |t| t.muted);
-        s.assert_no_ink("Answered", |t| t.wash(t.needs_you, 15));
-
-        s.hit("Answered");
-        s.draw();
-        s.assert_ink("Answered count 1", |t| t.muted);
-        s.assert_no_ink("Answered", |t| t.wash(t.needs_you, 15));
+        s.assert_ink("Needs you badge 3", |t| t.wash(t.needs_you, 15));
+        s.assert_ink("Questions 1", |t| t.muted);
+        s.assert_no_ink("Questions 1", |t| t.wash(t.needs_you, 15));
+        s.hit("Open");
+        s.bounds("Questions 1");
+        s.bounds("Pull requests 1");
+        s.bounds("Go approvals 1");
+        s.assert_ink("Needs you badge 3", |t| t.wash(t.needs_you, 15));
     }
 }
 
@@ -257,10 +252,10 @@ fn answered_tab_count_captures() {
                 s.hit("Decisions");
                 s.draw();
             }
-            s.reveal("Answered", "›");
-            s.draw();
-            s.bounds("Pull requests badge 2");
-            s.bounds("Answered");
+            s.hit("Needs you");
+            s.bounds("Pull requests 2");
+            s.hit("Done");
+            s.bounds("Questions 109");
 
             let bytes = s.shell.update(&mut s.app, |shell, cx| {
                 shell.scale = 1.;

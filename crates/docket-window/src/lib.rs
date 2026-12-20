@@ -370,7 +370,18 @@ impl Shell {
         self.update_health(&mut model, cx);
         let startup = self.model.is_none();
         self.installed = Some(Instant::now());
-        self.go.reload(|| model.repos.get(current?)?.readable());
+        let work_root = self.ledger_work_root().map(std::path::Path::to_owned);
+        self.go.reload(|| {
+            if let Some(root) = &work_root {
+                model
+                    .repos
+                    .iter()
+                    .find(|repo| &repo.root == root)?
+                    .readable()
+            } else {
+                model.repos.get(current?)?.readable()
+            }
+        });
         for (root, view) in &mut self.views {
             view.go
                 .reload(|| model.repos.iter().find(|r| &r.root == root)?.readable());

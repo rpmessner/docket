@@ -201,8 +201,8 @@ impl Shell {
                     self.go.reader_feedback = feedback;
                 }
             }
-        } else {
-            self.go_action_at(self.repo, action, cx);
+        } else if let Some(index) = self.decision_index() {
+            self.go_action_at(index, action, cx);
         }
     }
 

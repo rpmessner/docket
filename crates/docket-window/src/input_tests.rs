@@ -27,6 +27,7 @@ mod list_header;
 mod local_evidence;
 mod menu;
 mod messages;
+mod needs_you;
 mod pairing;
 mod pane_pulls;
 mod projects;
@@ -320,6 +321,7 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     s.hit("beta");
     s.draw();
     assert_eq!(s.state().screen, "Pulls");
+    s.hit("Pull requests");
     s.hit("Approve");
     s.draw();
     let store = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
@@ -633,6 +635,18 @@ mod zero_waiting;
 
 const COMPLETE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
 
+fn decision_route(label: &str) -> Option<(&'static str, &'static str, Option<&'static str>)> {
+    match label {
+        "Questions" => Some(("Open", "Questions", Some("Review questions"))),
+        "Your steps" => Some(("Open", "Your steps", Some("Review steps"))),
+        "Pull requests" => Some(("Open", "Pull requests", Some("Review pull requests"))),
+        "Work approvals" => Some(("Open", "Go approvals", Some("Review work approvals"))),
+        "Answered" => Some(("Done", "Questions", Some("Browse question history"))),
+        "Inbox" => Some(("Open", "To read", None)),
+        _ => None,
+    }
+}
+
 fn proposed_task(
     repo: &docket_core::Repository,
     title: String,
@@ -779,6 +793,10 @@ impl Session {
         assert!(!self.state().all_projects);
     }
     fn reveal(&mut self, label: &str, edge: &str) {
+        if self.visible("Needs you") && decision_route(label).is_some() {
+            // Local queues no longer have an offscreen tab to reveal.
+            return;
+        }
         for _ in 0..4 {
             if self.visible(label) {
                 return;
@@ -820,14 +838,29 @@ impl Session {
         self.draw();
     }
     fn hit(&mut self, label: &str) {
-        // The leading Inbox tab can push later tabs behind a whole-tab edge.
-        // Exercise the real edge control; bounds/visible still test the initial viewport.
+        // Detailed queue tests still exercise the real click paths. Only the
+        // route to the queue changed; bounds/visible always inspect raw targets.
+        if self.visible("Needs you")
+            && let Some((filter, kind, action)) = decision_route(label)
+        {
+            self.hit("Needs you");
+            self.hit(filter);
+            self.click_target(kind);
+            if let Some(action) = action {
+                self.click_target(action);
+            }
+            return;
+        }
+        // A remote or watched queue can still have a whole-tab edge.
         if matches!(label, "Pull requests" | "Work approvals")
             && !self.visible(label)
             && self.visible("›")
         {
             self.reveal(label, "›");
         }
+        self.click_target(label);
+    }
+    fn click_target(&mut self, label: &str) {
         let p = self.bounds(label).center();
         self.click(p.x.into(), p.y.into());
     }
@@ -1483,7 +1516,7 @@ fn host_link_opens_the_selected_checkout_even_without_rows() {
             .update(&mut s.app, |shell, _| shell.evidence.recorded = None);
     }
     s.hit("beta");
-    s.draw();
+    s.hit("Pull requests");
     s.hit("host pulls");
     assert_eq!(
         s.state().recorded_open.as_deref(),
@@ -1513,6 +1546,7 @@ fn pulls_switch_refreshes_only_destination_and_refresh_keeps_last_good() {
     assert_eq!(s.state().pulls.get(&beta), Some(&Vec::new()));
     assert_eq!(s.state().pulls[&alpha], [7]);
     stub(s.dir.path(), &both);
+    s.hit("Pull requests");
     s.hit("Refresh");
     assert_eq!(s.state().pulls[&beta], [7]);
     stub(s.dir.path(), "exit 1");
@@ -1592,10 +1626,10 @@ fn pulls_approve_across_painted_button_logs_once_and_refetches() {
                 let Detail::Click { hit } = &r.detail else {
                     return None;
                 };
-                Some(hit.as_deref())
+                hit.as_deref()
             })
             .collect();
-        assert_eq!(clicks, [Some("Pull requests"), Some("Approve #7")]);
+        assert_eq!(clicks, ["Pull requests", "Approve #7"]);
         assert_eq!(
             s.state().pulls.get(&s.dir.path().join("alpha")),
             Some(&Vec::new())
@@ -2001,11 +2035,8 @@ fn pull_subject_opens_its_url_and_approve_preserves_files_evidence() {
     });
     s.draw();
     s.draw();
-    let questions = s.bounds("Questions");
-    s.reveal("Pull requests", "›");
-    let pulls = s.bounds("Pull requests");
-    assert_eq!(questions.origin.y, pulls.origin.y);
-    assert!(pulls.right() <= px(860.));
+    assert!(s.bounds("Needs you").right() <= px(860.));
+    assert!(!s.visible("›"));
     let subject = s.bounds("pull subject");
     assert!(subject.right() <= px(830.));
     assert!(subject.size.height < px(25.));
@@ -2927,6 +2958,11 @@ fn clicks_name_the_board_ticket_repo_and_controls() {
         let Detail::Navigation(t) = &clicks.next().expect("navigation").detail else {
             panic!("missing navigation for {hit}: {records:?}")
         };
+        let from = if event == "ShowQuestions" {
+            "Questions"
+        } else {
+            state
+        };
         assert_eq!(
             (
                 t.state.as_str(),
@@ -2934,7 +2970,7 @@ fn clicks_name_the_board_ticket_repo_and_controls() {
                 t.next.as_str(),
                 t.target.as_deref()
             ),
-            (state, event, next, Some(hit))
+            (from, event, next, Some(hit))
         );
         state = next;
     }
