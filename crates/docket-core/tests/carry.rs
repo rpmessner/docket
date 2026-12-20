@@ -370,6 +370,62 @@ mod carry {
         assert_eq!(repo.why(&head, PLAIN), Err(NoCarry::Conflict(head)));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_system_attribute_does_not_make_a_default_conflict_carry() {
+        const IN_SANDBOX: &str = "DOCKET_TEST_CARRY_SYSTEM_ATTRIBUTES";
+        if std::env::var_os(IN_SANDBOX).is_none() {
+            // Git resolves its system attributes against its installation prefix, not HOME.
+            // Give the child its own /etc without modifying the host or the test process's env.
+            let sandbox = tempfile::tempdir().expect("sandbox");
+            let root = sandbox.path();
+            let etc = root.join("etc");
+            put(&etc.join("gitattributes"), "a.txt merge=union\n");
+            let result = Command::new("bwrap")
+                .args(["--ro-bind", "/", "/", "--dev", "/dev", "--bind"])
+                .arg(root)
+                .arg(root)
+                .arg("--ro-bind")
+                .arg(etc)
+                .arg("/etc")
+                .arg("--")
+                .arg(std::env::current_exe().expect("test binary"))
+                .args([
+                    "--exact",
+                    "carry::a_system_attribute_does_not_make_a_default_conflict_carry",
+                ])
+                .env(IN_SANDBOX, "1")
+                .env("HOME", root)
+                .env("XDG_CONFIG_HOME", root)
+                .env("TMPDIR", root)
+                .output();
+            let out = match result {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    eprintln!("system attributes fixture requires bubblewrap");
+                    return;
+                }
+                other => other.expect("run test in bubblewrap"),
+            };
+            assert!(
+                out.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
+
+        let (repo, _) = Repo::new(false);
+        repo.main_moves("a.txt", "a1 main\na2\na3\na4\na5\n");
+        let (clean, head) = repo.tip_merge();
+        assert!(
+            clean,
+            "the system attribute resolves the conflict for git merge"
+        );
+        assert_eq!(repo.verdict(&head, PLAIN), Err(Verdict::Stale));
+        assert_eq!(repo.why(&head, PLAIN), Err(NoCarry::Conflict(head)));
+    }
+
     #[test]
     fn missing_objects_or_base_ref_carry_nothing() {
         let (repo, _) = Repo::new(false);
