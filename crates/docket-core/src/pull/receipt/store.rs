@@ -413,13 +413,14 @@ impl<'a> Store<'a> {
         Policy::load(&skills?, &kind, protected)
     }
 
-    fn type_stages(&self, head_ref_name: &str) -> Option<Stages> {
+    fn type_stages(&self, head_ref_name: &str, head: &str) -> Option<(String, Stages)> {
         let Ok(Some(ticket)) = super::super::recorded::branch_ticket(&self.checkout, head_ref_name)
         else {
             return None;
         };
         let id = ticket.file_stem()?.to_str()?;
-        Stages::load(ticket.parent()?.parent()?, id, head_ref_name)
+        let stages = Stages::load(ticket.parent()?.parent()?, id, head_ref_name, head)?;
+        Some((id.to_owned(), stages))
     }
 
     fn typed_approval<'b>(
@@ -436,11 +437,19 @@ impl<'a> Store<'a> {
         let Some(policy) = self.type_policy() else {
             return Err(reason);
         };
-        let Some(stages) = self.type_stages(head_ref_name) else {
+        let Some((ticket, stages)) = self.type_stages(head_ref_name, head) else {
+            return Err(reason);
+        };
+        let Some(gate_head) = stages.gate_head(head, |tested| {
+            self.carry_graph(head, base_ref_name).and_then(|mut graph| {
+                merge_types::gate_carries(&mut graph, head, tested, &ticket)
+                    .map_err(|_error| NoCarry::Unreadable)
+            }) == Ok(true)
+        }) else {
             return Err(reason);
         };
         let review_clean = policy.needs_review()
-            && stages.review.as_deref().is_some_and(|review| {
+            && stages.review_clean(|review| {
                 review == head
                     || self
                         .carry_from(head, head_ref_name, base_ref_name, |oid| oid == review)
@@ -449,7 +458,7 @@ impl<'a> Store<'a> {
         merge_types::verdict(
             approval,
             head,
-            stages.gate.as_deref().map(|gate_head| Evidence {
+            Some(Evidence {
                 policy,
                 gate_head,
                 review_clean,
@@ -599,13 +608,16 @@ impl<'a> Store<'a> {
         base_ref_name: &str,
         attested: impl Fn(&str) -> bool,
     ) -> Result<String, NoCarry> {
+        let mut graph = self.carry_graph(head, base_ref_name)?;
+        carry(&mut graph, head, attested, || self.visual(head_ref_name))
+    }
+
+    fn carry_graph(&self, head: &str, base_ref_name: &str) -> Result<GitGraph, NoCarry> {
         let repo = match Repository::code_link(&self.checkout) {
             Some(link) => link.checkout.map_err(|_error| NoCarry::Unreadable)?,
             None => self.checkout.clone(),
         };
-        let mut graph =
-            GitGraph::open(&repo, base_ref_name, head).map_err(|_error| NoCarry::Unreadable)?;
-        carry(&mut graph, head, attested, || self.visual(head_ref_name))
+        GitGraph::open(&repo, base_ref_name, head).map_err(|_error| NoCarry::Unreadable)
     }
 
     /// Whether the ticket the head branch names may need new pictures (decision 12). A branch

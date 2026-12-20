@@ -122,6 +122,14 @@ impl GitGraph {
         text(self.git(limit, args)?, "git output")
     }
 
+    pub(in crate::pull) fn subject(&self, id: &str) -> io::Result<String> {
+        let subject = self.read(
+            SMALL,
+            &["show", "-s", "--format=%s", "--no-notes", &oid(id)?],
+        )?;
+        Ok(subject.trim_end_matches('\n').to_owned())
+    }
+
     fn paths(&self, from: &str, to: &str) -> io::Result<BTreeSet<String>> {
         let out = self.read(
             LARGE,
