@@ -191,7 +191,7 @@ fn answer_always_form() {
             .unwrap();
         let id = question.header.id.clone();
         let model = shell.model.as_mut().unwrap();
-        model.theme = crate::theme::Theme::default().resolve(Some(appearance));
+        model.theme = Theme::default().resolve(Some(appearance));
         model.questions.insert(root, vec![question]);
         let mut s = Session::with_shell(shell, dir, f32::from(width), 790.);
         if width == 658 {
