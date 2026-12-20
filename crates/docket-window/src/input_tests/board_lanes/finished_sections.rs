@@ -150,11 +150,11 @@ fn finished_rows(s: &mut Session, count: usize) {
     for (id, _, _, total) in FINISHED.into_iter().take(count) {
         let tile = format!("tile-{id}");
         before(s, &previous, &tile);
-        let title = s.bounds(&format!("title {id}"));
+        let name = s.bounds(&format!("title {id}"));
         let tally = s.bounds(&format!("{id} {total} of {total} done"));
-        assert_eq!(title.size.height, px(18.), "{id} is not one line");
+        assert_eq!(name.size.height, px(18.), "{id} is not one line");
         assert_eq!(
-            title.center().y,
+            name.center().y,
             tally.center().y,
             "{id} tally is not on the title line"
         );
