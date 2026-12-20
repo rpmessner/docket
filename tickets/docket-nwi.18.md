@@ -2,7 +2,7 @@
 id: docket-nwi.18
 title: "Builds menu shows total, guaranteed and shared"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: ["docket-nwi.10","docket-nwi.11"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-19
+close_reason: "Merged as pull request 435."
+stage: "end"
 ---
 
 ## For you

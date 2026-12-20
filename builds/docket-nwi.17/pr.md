@@ -24,21 +24,21 @@ Work approvals reads the same ranked queue as `docket capacity` and shows each t
 
 Made-up data, dark, 750 wide.
 
-Captured: 7a8bc2ed66e4879d6cd71d016e8c9fdc9365f30e d6f04c07939ebfb31038e0ee9ff5497c5ec1467f
+Captured: 3dc6286fabc6f51c23a8a45165990188bb841be5 5606764601175d3457d7e4e0b343fd8e048ec0ef
 
 | Change | Before | After |
 | --- | --- | --- |
-| docket-nwi.17/waiting-new | ![before](https://github.com/rpmessner/docket/blob/30f35d2ccba791c5ca407779df5046c2b7daf327/docket-nwi.17/waiting-new/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/30f35d2ccba791c5ca407779df5046c2b7daf327/docket-nwi.17/waiting-new/after.png?raw=true) |
-| docket-nwi.17/waiting-design | ![before](https://github.com/rpmessner/docket/blob/30f35d2ccba791c5ca407779df5046c2b7daf327/docket-nwi.17/waiting-design/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/30f35d2ccba791c5ca407779df5046c2b7daf327/docket-nwi.17/waiting-design/after.png?raw=true) |
-| docket-nwi.17/waiting-fix | ![before](https://github.com/rpmessner/docket/blob/30f35d2ccba791c5ca407779df5046c2b7daf327/docket-nwi.17/waiting-fix/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/30f35d2ccba791c5ca407779df5046c2b7daf327/docket-nwi.17/waiting-fix/after.png?raw=true) |
-| docket-nwi.17/granted | ![before](https://github.com/rpmessner/docket/blob/30f35d2ccba791c5ca407779df5046c2b7daf327/docket-nwi.17/granted/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/30f35d2ccba791c5ca407779df5046c2b7daf327/docket-nwi.17/granted/after.png?raw=true) |
-| docket-nwi.17/lapsed | ![before](https://github.com/rpmessner/docket/blob/30f35d2ccba791c5ca407779df5046c2b7daf327/docket-nwi.17/lapsed/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/30f35d2ccba791c5ca407779df5046c2b7daf327/docket-nwi.17/lapsed/after.png?raw=true) |
-| docket-nwi.17/running-ungranted | ![before](https://github.com/rpmessner/docket/blob/30f35d2ccba791c5ca407779df5046c2b7daf327/docket-nwi.17/running-ungranted/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/30f35d2ccba791c5ca407779df5046c2b7daf327/docket-nwi.17/running-ungranted/after.png?raw=true) |
+| docket-nwi.17/waiting-new | ![before](https://github.com/rpmessner/docket/blob/4193fa4b8a84326fa5cc5f3763936155c2586f09/docket-nwi.17/waiting-new/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/4193fa4b8a84326fa5cc5f3763936155c2586f09/docket-nwi.17/waiting-new/after.png?raw=true) |
+| docket-nwi.17/waiting-design | ![before](https://github.com/rpmessner/docket/blob/4193fa4b8a84326fa5cc5f3763936155c2586f09/docket-nwi.17/waiting-design/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/4193fa4b8a84326fa5cc5f3763936155c2586f09/docket-nwi.17/waiting-design/after.png?raw=true) |
+| docket-nwi.17/waiting-fix | ![before](https://github.com/rpmessner/docket/blob/4193fa4b8a84326fa5cc5f3763936155c2586f09/docket-nwi.17/waiting-fix/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/4193fa4b8a84326fa5cc5f3763936155c2586f09/docket-nwi.17/waiting-fix/after.png?raw=true) |
+| docket-nwi.17/granted | ![before](https://github.com/rpmessner/docket/blob/4193fa4b8a84326fa5cc5f3763936155c2586f09/docket-nwi.17/granted/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/4193fa4b8a84326fa5cc5f3763936155c2586f09/docket-nwi.17/granted/after.png?raw=true) |
+| docket-nwi.17/lapsed | ![before](https://github.com/rpmessner/docket/blob/4193fa4b8a84326fa5cc5f3763936155c2586f09/docket-nwi.17/lapsed/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/4193fa4b8a84326fa5cc5f3763936155c2586f09/docket-nwi.17/lapsed/after.png?raw=true) |
+| docket-nwi.17/running-ungranted | ![before](https://github.com/rpmessner/docket/blob/4193fa4b8a84326fa5cc5f3763936155c2586f09/docket-nwi.17/running-ungranted/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/4193fa4b8a84326fa5cc5f3763936155c2586f09/docket-nwi.17/running-ungranted/after.png?raw=true) |
 
 - **Before:** `another_projects_grant_blocks_the_ready_wake` failed: the window sent `[docket] ready: test-1.1` while another project held the grant.
   **After:** the same waiting ticket, fed the same facts three times, sends zero ready notices; a new grant sends exactly one grant notice. All three slot wake tests pass.
 - Native window on headless Sway with scratch projects: the window and `docket capacity` agree on the waiting order. A real history permission error recovers on the next poll.
-- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 0fba8c76 on base 7eb28887; d6f04c07 is a clean merge of 7a8bc2ed with the focused window tests passing.
+- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 0fba8c76 on base 7eb28887; 56067646 merges 3dc6286f (with nwi.18's allocation; conflicts in the slot reader, refresh wiring and slot projection resolved), with the 6 focused approvals and footer tests passing; the Builds footer shows the same grant as the approval row.
 
 ## Merge Danger
 
