@@ -13,7 +13,7 @@ use super::{
     },
     history::{Event as Line, WaitLine},
     lifecycle::{self, Effect, Event, State},
-    pause, rank,
+    pause, rank, snapshot,
 };
 use crate::herdr::{BuildObservation, BuildTurn};
 use jiff::{SignedDuration, Timestamp};
@@ -89,6 +89,8 @@ pub struct Queued {
 pub struct Reading {
     /// New history lines, in order.
     pub lines: Vec<WaitLine>,
+    /// Record-only evidence for the wait journal's daily observation stream.
+    pub capacity_snapshot: Option<Box<snapshot::Snapshot>>,
     /// Every live grant on this machine, oldest first.
     pub granted: Vec<Live>,
     /// Every waiting job on this machine, in line order.
@@ -1215,15 +1217,40 @@ fn handoff_head(
     .then(|| head.clone())
 }
 
+#[derive(Default)]
+struct Evidence {
+    journal: BTreeMap<String, (JobKind, CollisionObservation)>,
+    /// A start and a finishing ask may name different jobs on the same ticket
+    /// in one read. Journal the start's score; snapshot the job rank saw.
+    rank_overrides: BTreeMap<String, CollisionObservation>,
+}
+
+impl Evidence {
+    fn ranked<'a>(&'a self, jobs: &'a [Job]) -> BTreeMap<&'a str, &'a CollisionObservation> {
+        jobs.iter()
+            .filter_map(|job| {
+                let score = self.rank_overrides.get(&job.ticket).or_else(|| {
+                    self.journal
+                        .get(&job.ticket)
+                        .filter(|(kind, _)| *kind == job.kind)
+                        .map(|(_, score)| score)
+                })?;
+                Some((job.ticket.as_str(), score))
+            })
+            .collect()
+    }
+}
+
 fn evidence(
     read: &CollisionRead<'_>,
     seen: &Seen<'_>,
     records: &Records,
     lines: &[WaitLine],
     rosters: &BTreeMap<Target, &RosterMark>,
-) -> BTreeMap<String, (JobKind, CollisionObservation)> {
+    waiting: &[Job],
+) -> Evidence {
     if read.projects.is_empty() {
-        return BTreeMap::new();
+        return Evidence::default();
     }
     let mut past: BTreeMap<&str, CollisionPast<'_>> = BTreeMap::new();
     for line in read.history.iter().chain(lines.iter()) {
@@ -1265,13 +1292,23 @@ fn evidence(
                 .map(|line| (line.ticket.as_str(), line.job)),
         )
         .collect::<BTreeMap<_, _>>();
-    candidates
-        .into_iter()
-        .filter_map(|(id, job)| {
-            let observation = score(read.projects, &claims, id, job, past.get(id), rosters)?;
-            Some((id.to_owned(), (job, observation)))
+    let observe = |id: &str, job| score(read.projects, &claims, id, job, past.get(id), rosters);
+    let rank_overrides = waiting
+        .iter()
+        .filter_map(|job| {
+            (candidates.get(job.ticket.as_str()) != Some(&job.kind))
+                .then(|| Some((job.ticket.clone(), observe(&job.ticket, job.kind)?)))
+                .flatten()
         })
-        .collect()
+        .collect();
+    let journal = candidates
+        .into_iter()
+        .filter_map(|(id, job)| Some((id.to_owned(), (job, observe(id, job)?))))
+        .collect();
+    Evidence {
+        journal,
+        rank_overrides,
+    }
 }
 
 fn current_rosters<'a>(
@@ -1300,6 +1337,30 @@ fn current_rosters<'a>(
         }
     }
     rosters
+}
+
+fn capacity_snapshot(
+    read: &CollisionRead<'_>,
+    seen: &Seen<'_>,
+    waiting: &[Job],
+    occupied: &[Occupied],
+    paused: &BTreeSet<String>,
+    starts: &Starts,
+    scores: &Evidence,
+) -> Option<snapshot::Snapshot> {
+    (!read.projects.is_empty()).then(|| {
+        snapshot::Inputs {
+            at: seen.now,
+            jobs: waiting,
+            occupants: occupied,
+            settings: seen.settings,
+            paused,
+            starts,
+            projects: read.projects,
+            scores: scores.ranked(waiting),
+        }
+        .capture()
+    })
 }
 
 /// Rank the waiting jobs into free slots and report the read.
@@ -1350,7 +1411,11 @@ fn rank_and_report(
     );
     let previous_rosters = collision::rosters(read.history);
     let rosters = current_rosters(read.projects, &previous_rosters, seen.now);
-    let mut scores = evidence(&read, seen, &records, &lines, &rosters);
+    let scores = evidence(&read, seen, &records, &lines, &rosters, &waiting);
+    let paused = paused(&pauses);
+    let mut capacity_snapshot =
+        capacity_snapshot(&read, seen, &waiting, &occupied, &paused, &starts, &scores);
+    let mut scores = scores.journal;
     let places: BTreeMap<&str, usize> = line(&waiting, &occupied, seen.settings, &starts)
         .into_iter()
         .zip(1_usize..)
@@ -1367,23 +1432,17 @@ fn rank_and_report(
         }
     }
 
-    let grants = rank(
-        &waiting,
-        &occupied,
-        seen.settings,
-        &paused(&pauses),
-        &starts,
-    );
-    lines.extend(
-        grant(&mut records, &mut occupied, &grants, &places, seen)
-            .into_iter()
-            .map(|mut line| {
-                line.collision = scores
-                    .remove(line.ticket.as_str())
-                    .map(|(_, observation)| observation);
-                line
-            }),
-    );
+    let grants = rank(&waiting, &occupied, seen.settings, &paused, &starts);
+    let granted = grant(&mut records, &mut occupied, &grants, &places, seen);
+    if let Some(snapshot) = &mut capacity_snapshot {
+        snapshot.finish(&occupied, &granted);
+    }
+    lines.extend(granted.into_iter().map(|mut line| {
+        line.collision = scores
+            .remove(line.ticket.as_str())
+            .map(|(_, observation)| observation);
+        line
+    }));
     lines.extend(collision_changes(read.history, &records, seen.now, scores));
     lines.extend(roster_changes(&previous_rosters, rosters, seen.now));
     let left: Vec<Job> = waiting
@@ -1393,6 +1452,7 @@ fn rank_and_report(
     let order = line(&left, &occupied, seen.settings, &starts);
     Reading {
         lines,
+        capacity_snapshot: capacity_snapshot.map(Box::new),
         granted: live(&records),
         waiting: queue(&order),
         guaranteed_in_line: order

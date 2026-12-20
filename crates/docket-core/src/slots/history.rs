@@ -16,6 +16,10 @@ use std::{
 pub const FILE: &str = "wait-history.jsonl";
 /// The machine lock's name beside it.
 pub const LOCK: &str = "wait-history.lock";
+/// High-frequency observations are partitioned by UTC day, outside hot replay.
+const CAPACITY_DIR: &str = "wait-capacity";
+const CAPACITY_DAY_BYTES: u64 = 128 * 1024 * 1024;
+const CAPACITY_ROW_BYTES: usize = 32 * 1024;
 
 /// One job event, as a history line logs it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -193,6 +197,46 @@ impl History {
         }
         file.write_all(text.as_bytes())?;
         file.sync_data()
+    }
+
+    /// Append a successful rank's evidence while still holding the machine
+    /// lock. If a row or day exceeds its budget, leave a gap rather than a
+    /// partial snapshot. This best-effort stream is never read to grant slots.
+    /// # Errors
+    /// Fails if the evidence file cannot be created or appended.
+    pub fn append_capacity(
+        &self,
+        _lock: &MachineLock,
+        snapshot: &super::snapshot::Snapshot,
+    ) -> io::Result<()> {
+        let mut row = serde_json::to_vec(snapshot).map_err(io::Error::other)?;
+        row.push(b'\n');
+        if row.len() > CAPACITY_ROW_BYTES {
+            return Ok(());
+        }
+        let dir = self.dir.join(CAPACITY_DIR);
+        fs::create_dir_all(&dir)?;
+        let day = snapshot.at.to_zoned(jiff::tz::TimeZone::UTC).date();
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .read(true)
+            .open(dir.join(format!("{day}.jsonl")))?;
+        let repair = !ends_in_newline(&mut file)?;
+        let bytes = u64::try_from(row.len()).map_err(io::Error::other)?;
+        if file
+            .metadata()?
+            .len()
+            .saturating_add(bytes)
+            .saturating_add(u64::from(repair))
+            <= CAPACITY_DAY_BYTES
+        {
+            if repair {
+                row.insert(0, b'\n');
+            }
+            file.write_all(&row)?;
+        }
+        Ok(())
     }
 }
 

@@ -444,8 +444,14 @@ impl Machine {
                             &collision,
                         ) {
                             Err(refusal) => Slots::Refused(refusal),
-                            Ok(reading) => match history.append(&reading.lines) {
-                                Ok(()) => Slots::Ranked(reading),
+                            Ok(mut reading) => match history.append(&reading.lines) {
+                                Ok(()) => {
+                                    if let Some(evidence) = reading.capacity_snapshot.take() {
+                                        // Never turn a successful grant into a refusal for telemetry.
+                                        drop(history.append_capacity(&lock, &evidence));
+                                    }
+                                    Slots::Ranked(reading)
+                                }
                                 Err(error) => Slots::Paused(error),
                             },
                         }

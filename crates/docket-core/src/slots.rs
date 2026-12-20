@@ -11,6 +11,7 @@ pub mod pause;
 mod rank;
 pub mod reading;
 pub mod report;
+mod snapshot;
 
 pub use rank::{TIERS, rank};
 
