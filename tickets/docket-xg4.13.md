@@ -13,6 +13,7 @@ labels: ["design"]
 created: 2026-12-17
 closed: null
 close_reason: null
+stage: "build"
 ---
 
 ## For you
@@ -23,3 +24,6 @@ Board section headers share one left edge; PR card controls share one right edge
 
 ## Visual change
 Yes
+
+## Notes
+- 2026-12-20 user: Coordinator: #446 (xg4.28) adds its own 8 px Finished-heading padding in board/sections.rs. Whichever of #446 and this ticket's PR merges second must drop that padding so the Finished heading sits on the Board's outer edge like the others.
