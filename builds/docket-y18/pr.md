@@ -20,12 +20,12 @@ Always is offered only on this machine's Questions tab, not on the paired-machin
 
 ## Evidence
 
-Captured: 9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc 667faf0194c08eec4b544ed306e4ed4df68601a6
+Captured: c22fcdb2ff331906118d90556d1d5f88254671a4 450e7d61ad1c49d73b5c15e14f593ac742bf8dd8
 
 - **Before:** the exact-repeat test filed a second question and exited 0; the standing test rejected `--always`; the tie test printed the local answer.
   **After:** all pass; the CLI suite passes 42/42. A core test rejects Always on a pull acceptance, and the approval closure passes with its projection unchanged.
 - Window tests check the checkbox's placement, mouse and keyboard submission, and that it's absent on confirm and multi questions. Older test fixtures that accidentally re-filed the same question now ask distinct ones.
-- Gates exit 0 at 667faf01 on base 9d4c274f: `scripts/gate.sh`, the verify-merge unit tests, and the full `verify-merge.py` run against the local hooks and the Pi guard.
+- Gates exit 0 at 450e7d61 on base c22fcdb2, after merging the work branch (one test-import conflict; both suites kept): `scripts/gate.sh`, the verify-merge unit tests, and the full `verify-merge.py` run against the local hooks and the Pi guard.
 
 ## Merge Danger
 
