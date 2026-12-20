@@ -150,6 +150,9 @@ fn approval_head_table() {
         assert_eq!(read.approves(A, current, merged), expected);
         assert!(!read.approves(B, current, merged));
     }
+    let mut invalid = q.clone();
+    invalid.history.last_mut().expect("accept").always = true;
+    assert!(Question::decode(&invalid.encode().expect("encode")).is_err());
     q.apply(Action::Reopen, Some(Role::Owner)).expect("reopen");
     q.apply(Action::Accept, Some(Role::Owner))
         .expect("generic accept");

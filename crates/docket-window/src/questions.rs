@@ -40,6 +40,7 @@ pub(super) struct Inbox {
     pub(super) editors: BTreeMap<String, Entity<Editor>>,
     editor_snapshots: BTreeMap<String, crate::editor::EditorSnapshot>,
     marked: BTreeMap<String, BTreeSet<usize>>,
+    always: BTreeMap<String, usize>,
     notices: BTreeMap<String, Notice>,
     pending: Option<String>,
     pub(super) error: Option<(String, String)>,
@@ -80,6 +81,7 @@ impl Inbox {
             design: self.design.clone(),
             answers: answered::Panel::restore(&self.answers.position()),
             marked: self.marked.clone(),
+            always: self.always.clone(),
             notices: self.notices.clone(),
             error: self.error.clone(),
             ..Self::default()
@@ -227,6 +229,7 @@ impl Shell {
             .map(|q| q.header.id.clone())
             .collect();
         self.inbox.editors.retain(|id, _| ids.contains(id));
+        self.inbox.always.retain(|id, _| ids.contains(id));
         self.inbox.heights.retain(|id, _| ids.contains(id));
         for id in ids {
             self.inbox.heights.entry(id.clone()).or_default();
@@ -404,8 +407,16 @@ impl Shell {
             return Err("Response already recorded. Wait for the card to move.".into());
         }
         let receipt = cards::receipt(&action);
+        let always = matches!(action, Action::Write(_) | Action::Pick(_))
+            && self.inbox.always.get(id) == Some(&revision);
         let change = Questions::open(&root)
-            .and_then(|store| store.respond(q, action))
+            .and_then(|store| {
+                if always {
+                    store.respond_always(q, action)
+                } else {
+                    store.respond(q, action)
+                }
+            })
             .map_err(|e| {
                 format!(
                     "Could not save response: {}. Try again.",
@@ -438,6 +449,7 @@ impl Shell {
         }
         self.inbox.editors.remove(id);
         self.inbox.marked.remove(id);
+        self.inbox.always.remove(id);
         Ok(())
     }
     pub(super) fn deliver(&mut self, cx: &mut Context<Self>) {

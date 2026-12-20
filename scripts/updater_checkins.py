@@ -15,6 +15,7 @@ import subprocess
 import uuid
 
 from enrollment import consent_lock, read, valid_desktop, validate, write
+from updater_hc import DesktopUnreachable, MalformedReceipt, exec_json
 
 
 STAGES = frozenset({'current', 'building', 'ready', 'failed'})
@@ -184,7 +185,6 @@ class PendingReports:
             self._write_unlocked(reports)
 
     def flush(self, desktop, sender):
-        from updater_schedule import DesktopUnreachable
         if not self.root.exists():
             return 0
         with consent_lock(self.root):
@@ -210,7 +210,6 @@ class PendingReports:
             return sent
 
     def deliver(self, desktop, report, sender):
-        from updater_schedule import DesktopUnreachable
         validate_report(report)
         try:
             sender(desktop, report)
@@ -223,7 +222,6 @@ class PendingReports:
 
 
 def send_desktop_checkin(desktop, report, *, hc='hc', timeout=15):
-    from updater_schedule import DesktopUnreachable, MalformedReceipt
     if not valid_desktop(desktop):
         raise MalformedReceipt('invalid pinned desktop')
     validate_report(report)
@@ -245,28 +243,16 @@ def send_desktop_checkin(desktop, report, *, hc='hc', timeout=15):
     if entry.get('state') != 'connected':
         raise DesktopUnreachable('desktop offline')
     try:
-        proc = subprocess.run(
-            [hc, 'exec', '--on', desktop['name'], '--json', '--timeout', str(timeout),
-             '--', 'docket', 'updater', 'check-in', '--json'],
-            input=json.dumps(report),
-            text=True, capture_output=True, timeout=timeout + 5, check=True,
-        )
-        reply = json.loads(proc.stdout)
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
+        reply = exec_json(hc, ['docket', 'updater', 'check-in', '--json'], timeout=timeout,
+                          desktop=desktop['name'], input_text=json.dumps(report))
+    except (OSError, subprocess.SubprocessError) as error:
         raise DesktopUnreachable('herdr exec check-in failed') from error
-    if (not isinstance(reply, dict)
-            or type(reply.get('code')) is not int
-            or type(reply.get('timed_out')) is not bool
-            or type(reply.get('truncated')) is not bool
-            or not isinstance(reply.get('stdout'), str)
-            or not isinstance(reply.get('stderr'), str)):
-        raise DesktopUnreachable('invalid herdr exec reply')
     if reply['timed_out'] or reply['truncated'] or reply.get('signal') is not None or reply['code'] != 0:
         raise DesktopUnreachable('desktop check-in rejected or unavailable')
     try:
         ack = json.loads(reply['stdout'])
-    except json.JSONDecodeError as error:
-        raise DesktopUnreachable('invalid check-in ack json') from error
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise MalformedReceipt('invalid check-in ack json') from error
     if not isinstance(ack, dict) or ack.get('version') != 1:
-        raise DesktopUnreachable('incompatible check-in ack')
+        raise MalformedReceipt('incompatible check-in ack')
     return ack
