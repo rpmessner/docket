@@ -27,6 +27,8 @@ pub(in crate::pulls) struct Pull {
     pub(in crate::pulls) screenshots: usize,
     pub(in crate::pulls) created_at: String,
     pub(in crate::pulls) is_draft: bool,
+    #[serde(default)]
+    is_cross_repository: bool,
     mergeable: String,
     status_check_rollup: Option<Vec<Check>>,
 }
@@ -56,6 +58,18 @@ impl Check {
     }
 }
 impl Pull {
+    pub(in crate::pulls) fn collision_pin(&self) -> docket_core::slots::collision::PullPin {
+        docket_core::slots::collision::PullPin {
+            url: self.url.clone(),
+            number: self.number,
+            head_ref_name: self.head_ref_name.clone(),
+            head_ref_oid: self.head_ref_oid.clone(),
+            base_ref_name: self.base_ref_name.clone(),
+            base_ref_oid: self.base_ref_oid.clone(),
+            cross_repo: self.is_cross_repository,
+        }
+    }
+
     pub(in crate::pulls) fn is_sent_back_at_head(&self) -> bool {
         self.sent_back
             .as_ref()

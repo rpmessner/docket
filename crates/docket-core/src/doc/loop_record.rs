@@ -234,6 +234,31 @@ fn terminal_address(token: &str) -> bool {
 }
 
 impl LoopRecord {
+    /// The checked-out work named by the launcher, excluding detached journals.
+    pub(crate) fn build_checkout(&self) -> Option<(&Path, &str, &str)> {
+        Some((
+            Path::new(self.worktree.as_deref()?),
+            self.branch.as_deref()?,
+            self.base_sha.as_deref()?,
+        ))
+    }
+
+    pub(crate) fn abandoned(&self) -> bool {
+        self.stage_log
+            .iter()
+            .rev()
+            .find(|entry| entry.to.is_some())
+            .is_some_and(|entry| {
+                // Dispatch's unchanged retire writes this after removing the worktree and branch.
+                entry.to.as_deref() == Some("end")
+                    && entry.reason.as_deref() == Some("retired without a pull request")
+                    && entry
+                        .evidence
+                        .as_deref()
+                        .is_some_and(|evidence| evidence.starts_with("retire --"))
+            })
+    }
+
     pub(crate) fn launcher(&self, ticket: &str, terminal: &str, cwd: &Path) -> Option<&str> {
         (self.terminal.as_deref() == Some(terminal)
             && self.worktree.as_deref().map(Path::new) == Some(cwd)

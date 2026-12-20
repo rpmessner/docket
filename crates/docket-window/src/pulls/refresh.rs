@@ -61,6 +61,7 @@ pub(super) struct Cache {
     pub(super) limit: Arc<RateLimit>,
     pub(super) error: Option<String>,
     pub(super) rows: Option<Vec<Pull>>,
+    pub(super) collision_roster: Option<docket_core::slots::collision::PullRoster>,
     // Keep withdrawn rows for the existing merge/close wake checks. The flag
     // marks a withdrawal newer than the running listing.
     retired: Vec<(Pull, bool)>,
@@ -89,6 +90,7 @@ impl Cache {
             limit,
             error: None,
             rows: None,
+            collision_roster: None,
             retired: Vec::new(),
             holders: std::collections::BTreeMap::new(),
         }
@@ -113,6 +115,7 @@ impl Cache {
         }
     }
     pub(super) fn retire(&mut self, url: &str) {
+        self.collision_roster = None;
         if let Some(rows) = &mut self.rows
             && let Some(index) = rows.iter().position(|row| row.url == url)
         {
@@ -256,6 +259,21 @@ impl Cache {
     pub(super) fn finish(&mut self, result: forge::Listing, now: Instant) -> bool {
         match result {
             Ok(mut rows) => {
+                self.collision_roster = if self.retired.iter().any(|(_, newer)| *newer) {
+                    None
+                } else {
+                    let elapsed =
+                        jiff::SignedDuration::try_from(now.saturating_duration_since(self.started));
+                    self.remote.repo().zip(elapsed.into_iter().next()).and_then(
+                        |(repo, elapsed)| {
+                            Some(docket_core::slots::collision::PullRoster {
+                                repo: repo.slug().to_ascii_lowercase(),
+                                at: Timestamp::now().checked_sub(elapsed).into_iter().next()?,
+                                open: rows.iter().map(Pull::collision_pin).collect(),
+                            })
+                        },
+                    )
+                };
                 self.retired
                     .retain(|(old, newer)| *newer && rows.iter().any(|row| row.url == old.url));
                 rows.retain(|row| !self.retired.iter().any(|(old, _)| old.url == row.url));
@@ -265,6 +283,7 @@ impl Cache {
                 self.delay = Duration::ZERO;
             }
             Err(error) => {
+                self.collision_roster = None;
                 for row in self.rows.iter_mut().flatten() {
                     if !row.review.tickets.is_empty() {
                         row.evidence =
