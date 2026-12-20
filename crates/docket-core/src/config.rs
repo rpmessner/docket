@@ -149,7 +149,9 @@ fn registry(dir: Option<&Path>) -> Result<Option<Vec<Registration>>, RepositoryE
 
 /// Only an unambiguous project registry entry may opt a checkout into type rules.
 pub(crate) fn project_merge_settings(main: &Path) -> Option<(String, Vec<String>)> {
-    let repos = registry(docket_platform::registry_dir().as_deref()).ok()??;
+    let Ok(Some(repos)) = registry(docket_platform::registry_dir().as_deref()) else {
+        return None;
+    };
     let mut matches = repos.into_iter().filter(|repo| {
         repo.path.as_ref().is_some_and(|path| {
             path.is_absolute() && path.canonicalize().is_ok_and(|path| path == main)
