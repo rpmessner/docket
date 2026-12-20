@@ -407,6 +407,18 @@ impl Shell {
     }
 
     pub(super) fn refresh_ready(&mut self, startup: bool, cx: &Context<Self>) {
+        if let Some(model) = &self.model {
+            for root in model.queue.keys() {
+                if self.silent(model, root)
+                    && let Ok(book) = store::load(root)
+                {
+                    self.wakes
+                        .entry(root.clone())
+                        .or_default()
+                        .observe_capped(root, &book);
+                }
+            }
+        }
         self.collect_ready(startup, true, None, cx);
     }
 
@@ -431,12 +443,6 @@ impl Shell {
             .retain(|root, _| model.active_projects().any(|(_, r)| &r.root == root));
         for (root, queue) in &model.queue {
             if self.silent(model, root) {
-                if refresh && let Ok(book) = store::load(root) {
-                    self.wakes
-                        .entry(root.clone())
-                        .or_default()
-                        .observe_capped(root, &book);
-                }
                 continue;
             }
             let Some(repo) = model
