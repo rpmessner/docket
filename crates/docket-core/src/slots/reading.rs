@@ -24,6 +24,8 @@ pub struct Seen<'a> {
     pub settings: &'a SlotSettings,
     /// Every ticket on a terminal whose turn is working.
     pub working: &'a BTreeSet<String>,
+    /// Every ticket on a live, labelled build terminal, regardless of turn state.
+    pub live_builds: &'a BTreeSet<String>,
     /// One entry per working build terminal: the slots running builds hold.
     pub running: &'a [Occupied],
     /// New starts that may join the line now: Go, ready, not held, not
@@ -379,6 +381,9 @@ enum Access {
 struct Now {
     /// Its turn is working.
     working: bool,
+    /// A new start or design round has a live, labelled terminal. A finishing
+    /// round needs a working turn: its existing terminal can predate the grant.
+    new_terminal_start: bool,
     /// Whether it may keep a wait or a grant, or join the line.
     access: Access,
     /// A `--self` build holds its slot with no working turn.
@@ -389,14 +394,14 @@ struct Now {
     at: Timestamp,
 }
 
-/// The event this read fires for one job, if any. A working turn comes
-/// first; a wait or grant leaves only when its ticket can no longer wait,
-/// and a grant that leaves is released without pausing its project.
+/// The event this read fires for one job, if any. Evidence of a start comes
+/// before checking whether the grant should leave or lapse.
 fn event(state: State, now: Now) -> Option<Event> {
     if now.working {
         return (state != State::Running).then_some(Event::TurnWorking);
     }
     match state {
+        State::Granted if now.new_terminal_start => Some(Event::StartSeenStopped),
         State::Running if now.held => None,
         State::Running => Some(Event::Freed),
         State::Waiting | State::Granted if now.access == Access::Closed => Some(Event::Left),
@@ -548,6 +553,8 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
                 record.state,
                 Now {
                     working,
+                    new_terminal_start: matches!(record.job, JobKind::New | JobKind::DesignRound)
+                        && seen.live_builds.contains(id),
                     access: if joins {
                         Access::Joins
                     } else if open.job(id, record.job).is_some() {

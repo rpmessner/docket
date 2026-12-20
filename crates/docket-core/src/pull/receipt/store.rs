@@ -158,7 +158,7 @@ impl<'a> Store<'a> {
         };
         let rules = OnceLock::new();
         if let Some(link) = Repository::code_link(&checkout) {
-            drop(rules.set(Rules::linked(link.branch)));
+            drop(rules.set(Rules::from_link(link)));
         }
         Ok(Self {
             checkout,
@@ -292,7 +292,7 @@ impl<'a> Store<'a> {
     /// `HEAD:recorded-pulls.txt` or unreadable git/tickets.
     pub fn is_recorded(&self, head_ref_name: &str) -> Result<bool, Verdict> {
         match self.rules() {
-            Rules::Open => return Ok(true),
+            Rules::Open | Rules::OpenConfigured { .. } => return Ok(true),
             Rules::Unresolved(_) => return Err(Verdict::WorkBranchUnresolved),
             Rules::WorkBranch { .. } => {}
         }
@@ -342,7 +342,7 @@ impl<'a> Store<'a> {
     /// head, else carried from an earlier head (`approval_pull`), then live freshness, then
     /// the records-only rule (`allows_records`). An owner or carried approval then waits for
     /// every blocker of the ticket the head branch names (`open_blockers`, docket-p9m.10);
-    /// records only is exempt.
+    /// records only is exempt. Release targets are refused after preflight, before any receipt.
     /// # Errors
     /// The refusal from `approval_pull`, `allows_freshness`, `allows_records` or
     /// `open_blockers`, or `Refused::Blocked` naming the open blockers.
@@ -355,6 +355,14 @@ impl<'a> Store<'a> {
         checks: &[super::CheckRollup],
         files: impl FnOnce() -> crate::pull::records::FileList,
     ) -> Result<Allowed, Refused> {
+        if self.rules().is_release_target(base_ref_name) {
+            if !valid_head(head) {
+                return Err(Verdict::Unavailable.into());
+            }
+            self.allows_pull(head_ref_name, base_ref_name)?;
+            self.allows_freshness(live)?;
+            return Err(Verdict::ReleaseBranch.into());
+        }
         let approval = self
             .approval_pull(head, head_ref_name, base_ref_name)
             .and_then(|allowed| self.allows_freshness(live).map(|()| allowed));
