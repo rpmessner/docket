@@ -332,7 +332,7 @@ impl Viewport {
             let diagrams: Vec<_> = graph
                 .epics
                 .iter()
-                .map(|epic| Diagram::new(epic, repo, &review))
+                .map(|epic| Diagram::new(epic, repo, &review, live))
                 .collect();
             self.current = prior.unwrap_or_else(|| {
                 crate::overview::first_epic(diagrams.iter().map(|d| d.summary.group))
@@ -769,6 +769,9 @@ impl Shell {
                     self.current(),
                     crate::State::Graph | crate::State::Dashboard
                 );
+            if board && !self.all_projects() && self.graph.on_map() {
+                self.board_finished.prepare(cx);
+            }
             let g = &mut self.graph;
             g.prepare_batch(window, desk_focused, cx);
             if g.capture_motion.is_none() {
@@ -850,18 +853,15 @@ fn legend(t: Theme) -> Div {
         .py_2()
         .text_xs()
         .text_color(rgb(t.muted));
-    for (label, state) in [
-        ("Blocked", Status::Blocked),
-        ("Ready", Status::Ready),
-        ("Building", Status::Building),
-        ("Done", Status::Closed),
-    ] {
+    for state in Status::DISPLAY_ORDER {
+        let label = state.label();
         row = row.child(
             div()
                 .flex()
                 .gap_1()
                 .items_center()
                 .child(t.state_mark_sized(state, 11.))
+                .map(crate::hit!(format!("Graph legend {label}")))
                 .child(label),
         );
     }
@@ -951,7 +951,22 @@ impl Camera {
                 }),
         )
     }
+
     const PULSE_PAD: u16 = 3;
+
+    fn card_status(self, t: Theme, card: &diagram::Card) -> Option<Div> {
+        (pixels(self.length(WIDTH)) >= px(155.) && card.go.is_none() && !card.in_review).then(
+            || {
+                let label = card.state.label();
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .text_color(rgb(t.color(card.state)))
+                    .map(crate::hit!(format!("Graph node {} {label}", card.id)))
+                    .child(label)
+            },
+        )
+    }
 
     fn card_mark(self, card: &diagram::Card, color: u32) -> Div {
         let mark_len = if self.below_readable() {
@@ -1049,7 +1064,8 @@ impl Camera {
                 id.text_color(rgb(t.accent))
                     .text_size(unit(11).max(px(10.))),
             )
-            .children(self.card_secondary(t, card, closed));
+            .children(self.card_secondary(t, card, closed))
+            .children(self.card_status(t, card));
         node.rounded(unit(6))
             .px(unit(8).max(px(6.)))
             .when(!compact && dimensions.y < px(36.), |s| s.gap(px(2.)))

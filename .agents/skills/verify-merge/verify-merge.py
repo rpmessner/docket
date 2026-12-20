@@ -16,7 +16,7 @@ AT = '2026-01-01T00:00:00Z'
 HEAD = 'a' * 40
 MERGE = f'gh pr merge {A} --match-head-commit {HEAD}'
 RECEIPT_ALLOWS = ('current', 'unlinked-other-target', 'linked-on-target', 'linked-recorded',
-                  'work-on-target', 'work-checks-failed', 'work-registered-on-target',
+                  'work-on-target', 'work-epic-close', 'work-checks-failed', 'work-registered-on-target',
                   'work-record-elsewhere', 'order-closed')
 # docket-0my: allowed by docket without a receipt; guards allow them only once they accept records_only.
 RECORDS_ALLOWS = ('records-allowed', 'records-advisory-failed', 'records-rename', 'records-builds',
@@ -122,6 +122,10 @@ case "$*" in
     [ -f "$PWD/pages/$page.json" ] || exit 1
     cat "$PWD/pages/$page.json"
     exit 0 ;;
+  'api repos/example/project/git/ref/heads/main --hostname github.com')
+    [ -s "$PWD/live-base" ] || exit 1
+    cat "$PWD/live-base"
+    exit 0 ;;
   'api '*)
     [ -f "$PWD/compare" ] && [ -s "$PWD/compare" ] || exit 1
     cat "$PWD/compare"
@@ -158,7 +162,9 @@ def commit(repo, env, *args):
 
 
 def work_branch_repo(repo, env, name):
-    # docket-nu9: an unlinked project whose work branch (develop) is not its default (main).
+    # docket-nu9: an unlinked project whose work branch is not its default (main).
+    epic_close = name.startswith('work-epic-close')
+    branch = 'feat/test-1-work' if epic_close else 'develop'
     if name == 'unlinked-no-origin-head':
         run(['git', 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD'], cwd=repo, env=env)
         return
@@ -167,7 +173,9 @@ def work_branch_repo(repo, env, name):
         store.mkdir(parents=True, exist_ok=True)
         (store / 'work-branch').write_text('staging\n' if name == 'work-unresolved' else 'develop\n')
     else:
-        (repo / 'docket.toml').write_text("prefix = 'test'\nwork_branch = 'develop'\n")
+        release = "release_branches = ['staging']\n" if epic_close else ''
+        config = f"prefix = 'test'\nwork_branch = '{branch}'\n{release}"
+        (repo / 'docket.toml').write_text(config)
         run(['git', 'add', 'docket.toml', 'tickets'], cwd=repo, env=env)
         commit(repo, env)
         run(['git', 'update-ref', 'refs/remotes/origin/main', 'HEAD'], cwd=repo, env=env)
@@ -178,7 +186,7 @@ def work_branch_repo(repo, env, name):
         run(['git', 'add', 'recorded-pulls.txt'], cwd=repo, env=env)
         commit(repo, env)
         run(['git', 'checkout', '-q', '-'], cwd=repo, env=env)
-    run(['git', 'update-ref', 'refs/remotes/origin/develop', 'HEAD'], cwd=repo, env=env)
+    run(['git', 'update-ref', f'refs/remotes/origin/{branch}', 'HEAD'], cwd=repo, env=env)
 
 
 def records_repo(repo, env, name):
@@ -420,6 +428,9 @@ def receipt_cases(home, env):
          dict(live, baseRefName='develop', statusCheckRollup=[dict(status='COMPLETED', conclusion='FAILURE')]),
          None, 'owner_approved', 0),
         ('work-off-target', receipt, live, None, 'wrong_target', 0),
+        ('work-epic-close', receipt, live, None, 'owner_approved', 0),
+        ('work-epic-close-missing', None, live, None, 'missing', 0),
+        ('work-epic-close-release', receipt, dict(live, baseRefName='staging'), None, 'wrong_target', 0),
         ('work-unrecorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
          None, 'unrecorded', 0),
         ('work-missing-ticket', receipt, dict(live, headRefName='feat/test-999-missing', baseRefName='develop'),
@@ -552,7 +563,7 @@ def receipt_cases(home, env):
             raise RuntimeError(f'{name}: expected {expected} exit {status}, got {result}')
         cases.append((repo, MERGE, name in RECEIPT_ALLOWS or name in RECORDS_ALLOWS))
     print(f'docket: {len(cases)} receipt cases, 0 mismatches')
-    for target in (home / 'current', home / 'linked-on-target', home / 'records-allowed'):
+    for target in (home / 'current', home / 'linked-on-target', home / 'work-epic-close', home / 'records-allowed'):
         for command in (MERGE.replace(HEAD, other), MERGE + f' --match-head-commit={HEAD}',
                         MERGE + f' --match-head-commit {other}', MERGE + ' --auto',
                         MERGE.split(' --')[0]):
@@ -753,7 +764,7 @@ def records_merge(home, hooks, guard, node, env, records):
 
 
 def carry_repo(repo, env, name):
-    # docket-p9m.8: approved at A, main moves, the coordinator merges the cached tip. Returns (A, head).
+    # Approved at A, then the coordinator merges the cached tip. Pin GitHub's base separately.
     def git(*args):
         return run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org', *args],
                    cwd=repo, env=env, capture_output=True).stdout.strip()
@@ -769,6 +780,10 @@ def carry_repo(repo, env, name):
     git('add', 'main.txt')
     git('commit', '-qm', 'main moves')
     git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    if name != 'carry-unavailable':
+        live_tip = base if name == 'carry-cached-only' else git('rev-parse', 'HEAD')
+        (repo / 'live-base').write_text(json.dumps({'ref': 'refs/heads/main',
+                                                   'object': {'type': 'commit', 'sha': live_tip}}))
     git('checkout', '-q', 'pr')
     git('merge', '--no-ff', '--no-edit', '-q', 'refs/remotes/origin/main')
     if name == 'carry-extra-commit':
@@ -781,12 +796,13 @@ def carry_repo(repo, env, name):
 
 
 def carry_cases(home, env):
-    # docket-p9m.8: docket answers approval_carried only for a clean tip merge since the approved head.
+    # Docket answers approval_carried only for a clean tip merge corroborated by GitHub.
     receipt = dict(version=1, pull=A, by='owner', source='window', at=AT)
     live = dict(url=A, state='OPEN', headRefName='feat/test-1-work', baseRefName='main')
     cases = []
     for name, reason in [('carry-clean', 'approval_carried'), ('carry-extra-commit', 'stale'),
-                         ('carry-rebase', 'stale')]:
+                         ('carry-rebase', 'stale'), ('carry-cached-only', 'stale'),
+                         ('carry-unavailable', 'unavailable')]:
         repo = shutil.copytree(home / 'template', home / name)
         approved, head = carry_repo(repo, env, name)
         config = repo / '.config/docket/config.toml'
@@ -803,7 +819,7 @@ def carry_cases(home, env):
                         approved_at=AT if carried else None, reason=reason)
         if carried:
             expected['approved_head'] = approved
-        if result.returncode or json.loads(result.stdout) != expected:
+        if result.returncode != (1 if reason == 'unavailable' else 0) or json.loads(result.stdout) != expected:
             raise RuntimeError(f'{name}: expected {expected}, got {result}')
         merge = f'gh pr merge {A} --match-head-commit '
         cases.append((repo, merge + head, carried))

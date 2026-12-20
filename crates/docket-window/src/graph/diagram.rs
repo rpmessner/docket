@@ -44,7 +44,7 @@ fn attention_bounds(cards: &[Card], first_column: i64) -> Option<(Pos, Pos)> {
     let priority = |card: &Card| match card.state {
         Status::Blocked | Status::Building => 3,
         Status::Ready => 2,
-        Status::Closed => u8::from(card.origin.x == first_column),
+        Status::Closed | Status::Stalled => u8::from(card.origin.x == first_column),
     };
     let highest = cards.iter().map(priority).max()?;
     cards
@@ -70,6 +70,7 @@ impl Diagram {
         epic: &graph::Epic<'_>,
         repo: &super::Repository,
         review: &super::BTreeSet<&str>,
+        live: Option<&super::BTreeSet<String>>,
     ) -> Self {
         let tracks = epic
             .edges
@@ -102,7 +103,11 @@ impl Diagram {
             .map(|n| Card {
                 id: n.ticket.id.clone(),
                 title: n.ticket.title.clone(),
-                state: n.state,
+                state: if n.ticket.ticket_type == docket_core::TicketType::Epic {
+                    n.state
+                } else {
+                    graph::display_state(repo, n.ticket, live)
+                },
                 finished: repo.finished_epic(&n.ticket.id).is_some(),
                 go: repo.finished_epic(&n.ticket.id).map_or_else(
                     || crate::go::wording(n.ticket).label,
@@ -186,8 +191,9 @@ mod tests {
         };
         let mut cards = [
             card(Status::Closed, 24, 24),
-            card(Status::Closed, 24, 92),
+            card(Status::Stalled, 24, 92),
             card(Status::Ready, 298, 92),
+            card(Status::Stalled, 298, 160),
         ];
         assert_eq!(
             attention_bounds(&cards, 24),

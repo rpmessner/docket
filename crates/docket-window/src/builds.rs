@@ -1,6 +1,7 @@
 use crate::{
     Shell, kit,
     theme::{Icon, Theme},
+    view::{FooterDensity, FooterFit},
 };
 use docket_core::{
     capacity::{Capacity, Limits},
@@ -85,6 +86,9 @@ fn limit_save_error(error: docket_core::RepositoryError) -> std::io::Error {
     std::io::Error::other(error)
 }
 
+const LIMIT_REACHED: &str = " · Approved work waits: limit reached";
+const WAITING_FOR_HERDR: &str = " · Approved work waits for Herdr";
+
 fn label(capacity: &Capacity) -> String {
     let count = |n: Option<usize>| n.map_or_else(|| "unknown".into(), |v| v.to_string());
     let mut text = capacity
@@ -94,9 +98,9 @@ fn label(capacity: &Capacity) -> String {
         text = format!("{text} · repo {}/{limit}", count(capacity.repo_running));
     }
     if capacity.remaining == Some(0) {
-        text.push_str(" · Approved work waits: limit reached");
+        text.push_str(LIMIT_REACHED);
     } else if capacity.running.is_none() {
-        text.push_str(" · Approved work waits for Herdr");
+        text.push_str(WAITING_FOR_HERDR);
     }
     text
 }
@@ -112,9 +116,16 @@ fn counts(usage: &Usage) -> String {
     text
 }
 
-fn running_text(text: String, muted: bool, t: Theme, cx: &Context<Shell>) -> Div {
+fn running_text(
+    text: String,
+    detail: String,
+    muted: bool,
+    fit: FooterFit,
+    t: Theme,
+    cx: &Context<Shell>,
+) -> Div {
     div().min_w_0().child(
-        crate::connection::message("running", text, t, cx)
+        crate::connection::message_with_detail("running", text, detail, fit, t, cx)
             .map(crate::hit!("running status"))
             .when(muted, |d| d.text_color(rgb(t.muted)).text_size(px(11.8))),
     )
@@ -214,16 +225,42 @@ impl BuildStatus {
         }
     }
 
-    fn view(self, compact: bool, t: Theme, cx: &Context<Shell>) -> Div {
+    fn view(self, compact: bool, fit: FooterFit, t: Theme, cx: &Context<Shell>) -> Div {
+        let detail = self.text();
+        let short = detail
+            .strip_suffix(WAITING_FOR_HERDR)
+            .map(|counts| (counts, "Waiting for Herdr", "Running: unknown"))
+            .or_else(|| {
+                detail
+                    .strip_suffix(LIMIT_REACHED)
+                    .map(|counts| (counts, "Limit reached", "Limit reached"))
+            });
+        if matches!(fit.density, FooterDensity::ShortSlots)
+            && let Some((counts, reason, _)) = short
+        {
+            let text = format!("{counts} · {reason}");
+            return running_text(text, detail, self.waiting, fit, t, cx);
+        }
+        if matches!(fit.density, FooterDensity::WholeWords) {
+            let text = short.map_or_else(|| detail.clone(), |(_, _, brief)| brief.to_owned());
+            return running_text(text, detail, self.waiting, fit, t, cx);
+        }
         if compact || self.note.is_empty() {
-            return running_text(self.text(), self.waiting, t, cx);
+            return running_text(detail.clone(), detail, self.waiting, fit, t, cx);
         }
         div()
             .flex()
             .items_center()
             .min_w_0()
             .gap(px(4.))
-            .child(running_text(self.counts, true, t, cx))
+            .child(running_text(
+                self.counts.clone(),
+                self.counts,
+                true,
+                fit,
+                t,
+                cx,
+            ))
             .child(
                 div()
                     .flex_none()
@@ -244,7 +281,12 @@ impl Shell {
         }
     }
 
-    pub(super) fn build_indicator(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn build_indicator(
+        &self,
+        fit: FooterFit,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let far = self.machines.selected.is_some();
         let (capacity, state) = if far {
             (
@@ -318,7 +360,7 @@ impl Shell {
                 .when(!waiting && !compact, |row| {
                     row.child(Icon::Layers.draw(16., t.muted))
                 })
-                .child(status.view(compact, t, cx))
+                .child(status.view(compact, fit, t, cx))
                 .child(menu),
         )
     }

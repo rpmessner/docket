@@ -4,8 +4,8 @@
 //! chain back to A is a clean tip merge: exactly two parents, the first the previous commit on
 //! the chain, the second on the base branch's first-parent line, and a tree equal to git's
 //! default three-way merge of the two with no conflict. For a visual ticket, the merges must
-//! also leave alone every path the pull request itself changes. Read from local objects and the
-//! cached base ref only; anything missing means no carry.
+//! also leave alone every path the pull request itself changes. Before approving a local
+//! candidate, the merge verdict checks its second parents against GitHub's live base tip.
 mod git;
 pub use git::GitGraph;
 
@@ -72,6 +72,13 @@ pub trait Graph {
     fn own(&mut self, approved: &str) -> io::Result<BTreeSet<String>>;
 }
 
+/// A locally clean carry, not yet corroborated against the live base.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Carry {
+    pub approved_head: String,
+    pub second_parents: BTreeSet<String>,
+}
+
 /// The nearest approved head that `head` carries, walking first parents back from `head`.
 /// `approved` says which heads the owner approved; `visual` is read only once the chain
 /// is clean.
@@ -82,10 +89,12 @@ pub fn carry(
     head: &str,
     approved: impl Fn(&str) -> bool,
     visual: impl FnOnce() -> bool,
-) -> Result<String, NoCarry> {
+) -> Result<Carry, NoCarry> {
     let mut current = head.to_owned();
+    let mut second_parents = BTreeSet::new();
     for _ in 0..MAX_CHAIN {
-        let first = clean_tip_merge(graph, &current)?;
+        let (first, second) = clean_tip_merge(graph, &current)?;
+        second_parents.insert(second);
         if approved(&first) {
             if visual() {
                 let merged = graph
@@ -97,15 +106,18 @@ pub fn carry(
                     return Err(NoCarry::Pictures(overlap));
                 }
             }
-            return Ok(first);
+            return Ok(Carry {
+                approved_head: first,
+                second_parents,
+            });
         }
         current = first;
     }
     Err(NoCarry::TooLong)
 }
 
-/// Check that `oid` is a clean tip merge and return its first parent.
-fn clean_tip_merge(graph: &mut impl Graph, oid: &str) -> Result<String, NoCarry> {
+/// Check that `oid` is a clean tip merge and return its parents in order.
+fn clean_tip_merge(graph: &mut impl Graph, oid: &str) -> Result<(String, String), NoCarry> {
     let commit = graph.commit(oid).map_err(|_error| NoCarry::Unreadable)?;
     let [first, second] = commit.parents.as_slice() else {
         return Err(NoCarry::NotMerge(oid.to_owned()));
@@ -122,7 +134,7 @@ fn clean_tip_merge(graph: &mut impl Graph, oid: &str) -> Result<String, NoCarry>
     {
         Merged::Conflict => Err(NoCarry::Conflict(oid.to_owned())),
         Merged::Clean { tree } if tree != commit.tree => Err(NoCarry::Edited(oid.to_owned())),
-        Merged::Clean { .. } => Ok(first.clone()),
+        Merged::Clean { .. } => Ok((first.clone(), second.clone())),
     }
 }
 

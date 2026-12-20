@@ -63,7 +63,7 @@ fn wait_line(repo: &Repository, ticket: &Ticket, state: State) -> Option<String>
                 Some(format!("Waiting on {}", labels.join(", ")))
             }
         }
-        State::Closed | State::Ready => None,
+        State::Closed | State::Ready | State::Stalled => None,
     }
 }
 
