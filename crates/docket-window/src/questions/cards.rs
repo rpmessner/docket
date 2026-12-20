@@ -910,6 +910,32 @@ impl Shell {
             .and_then(|ticket| self.local_chat(ticket, t, cx));
         Self::answer_controls(q, t, cx, inputs, chat, self.reply_to(id))
     }
+    fn write_answer_button(
+        kind: Kind,
+        input: gpui::Entity<crate::editor::Editor>,
+        t: Theme,
+        cx: &Context<Self>,
+        reply: impl Fn(&mut Self, Response, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<Div> {
+        let style = if kind == Kind::Text {
+            kit::Kind::Primary
+        } else {
+            kit::Kind::Secondary
+        };
+        kit::control(
+            t,
+            "write",
+            "Send answer".into(),
+            style,
+            t.accent,
+            Rail::Rest,
+        )
+        .px_2()
+        .on_click(cx.listener(move |s, _, _, cx| {
+            let text = input.read(cx).text.clone();
+            reply(s, Response::Write(text), cx);
+        }))
+    }
     pub(crate) fn answer_controls(
         q: &Question,
         t: Theme,
@@ -957,8 +983,6 @@ impl Shell {
                 ));
             }
             if let Some(input) = inputs.editor {
-                let send = reply.clone();
-                let input = input.clone();
                 body = body
                     .child(label(
                         if h.kind == Kind::Text {
@@ -972,23 +996,7 @@ impl Shell {
                 if !inputs.online {
                     return body;
                 }
-                let submit = kit::control(
-                    t,
-                    "write",
-                    "Send answer".into(),
-                    if h.kind == Kind::Text {
-                        kit::Kind::Primary
-                    } else {
-                        kit::Kind::Secondary
-                    },
-                    t.accent,
-                    Rail::Rest,
-                )
-                .px_2()
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    let text = input.read(cx).text.clone();
-                    send(s, Response::Write(text), cx);
-                }));
+                let submit = Self::write_answer_button(h.kind, input.clone(), t, cx, reply.clone());
                 actions = if let Some(always) = always {
                     actions.child(row().child(submit).child(always))
                 } else {
