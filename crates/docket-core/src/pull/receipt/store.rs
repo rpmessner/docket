@@ -6,12 +6,17 @@ use crate::{
     Repository,
     coordinator::Config,
     forge::Remote,
-    pull::carry::{GitGraph, NoCarry, carry},
-    pull::rules::Rules,
     pull::signed::{ApprovalJournal, KeyProvider, SignedApproveRequest, TrustLock, TrustStore},
+    pull::{
+        carry::{GitGraph, NoCarry, carry},
+        merge_types::{self, Evidence, Policy, Stages},
+        records::FileList,
+        rules::Rules,
+    },
 };
 use docket_platform::{checkout, expand_home};
 use std::{
+    cell::LazyCell,
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
@@ -27,6 +32,7 @@ pub struct Store<'a> {
     watched: bool,
     // Linked rules are read eagerly, as before; others resolve on first use.
     rules: OnceLock<Rules>,
+    type_policy: OnceLock<Option<Policy>>,
     url: &'a str,
     slug: &'a str,
     number: u64,
@@ -91,8 +97,25 @@ pub enum Allowed {
     /// docket-p9m.8: the owner approved the earlier `head` at this time, and every commit
     /// since is a clean tip merge (`pull::carry`).
     Carried { head: String, at: jiff::Timestamp },
+    /// The project type permits the gate and clean review without the owner.
+    Personal,
+    /// The project type permits the build and tests without a review or the owner.
+    Prototyping,
     /// docket-0my: records only, without the owner.
     Records,
+}
+
+/// Fresh pull metadata for the rules that inspect changes. Records-only needs just the files.
+#[derive(Debug)]
+pub struct PullChanges<'a> {
+    pub body: Option<&'a str>,
+    pub files: FileList,
+}
+
+impl From<FileList> for PullChanges<'_> {
+    fn from(files: FileList) -> Self {
+        Self { body: None, files }
+    }
 }
 
 /// Inputs for sealing and publishing one strict remote v2 receipt.
@@ -165,6 +188,7 @@ impl<'a> Store<'a> {
             base,
             watched,
             rules,
+            type_policy: OnceLock::new(),
             url,
             slug,
             number,
@@ -338,22 +362,119 @@ impl<'a> Store<'a> {
         }
     }
 
-    /// The whole merge verdict for an open pull request: the owner's approval at this
-    /// head, else carried from an earlier head (`approval_pull`), then live freshness, then
-    /// the records-only rule (`allows_records`). An owner or carried approval then waits for
-    /// every blocker of the ticket the head branch names (`open_blockers`, docket-p9m.10);
-    /// records only is exempt. Release targets are refused after preflight, before any receipt.
+    /// Whether to request the extra live metadata a type rule needs. Watch-only and
+    /// ordinary production requests do not fetch any of it.
+    #[must_use]
+    pub fn has_type_rule(&self) -> bool {
+        self.type_policy().is_some()
+    }
+
+    fn type_policy(&self) -> Option<&Policy> {
+        self.type_policy
+            .get_or_init(|| self.load_type_policy())
+            .as_ref()
+    }
+
+    fn load_type_policy(&self) -> Option<Policy> {
+        if self.watched {
+            return None;
+        }
+        let Ok(main) = super::super::recorded::main_root(&self.checkout) else {
+            return None;
+        };
+        let (kind, protected) = crate::config::project_merge_settings(&main)?;
+        if kind == "production" {
+            return None;
+        }
+        // The owner must have registered the skills checkout. Do not use the skills
+        // working tree, an arbitrary neighbor, or a pull request's factory blob.
+        let mut skills = None;
+        for path in self.repos.as_deref()? {
+            let path = expand_home(path.clone());
+            let Ok(exists) = path.join(".git").try_exists() else {
+                return None;
+            };
+            if !path.is_absolute() || !exists {
+                continue;
+            }
+            let Ok(matches) = matches_origin(&path, merge_types::SKILLS_ORIGIN) else {
+                return None;
+            };
+            if matches {
+                let Ok(path) = path.canonicalize() else {
+                    return None;
+                };
+                if skills.as_ref().is_some_and(|other| other != &path) {
+                    return None;
+                }
+                skills = Some(path);
+            }
+        }
+        Policy::load(&skills?, &kind, protected)
+    }
+
+    fn type_stages(&self, head_ref_name: &str) -> Option<Stages> {
+        let Ok(Some(ticket)) = super::super::recorded::branch_ticket(&self.checkout, head_ref_name)
+        else {
+            return None;
+        };
+        let id = ticket.file_stem()?.to_str()?;
+        Stages::load(ticket.parent()?.parent()?, id, head_ref_name)
+    }
+
+    fn typed_approval<'b>(
+        &self,
+        head: &str,
+        head_ref_name: &str,
+        base_ref_name: &str,
+        approval: Result<Allowed, Verdict>,
+        changes: impl FnOnce() -> &'b PullChanges<'b>,
+    ) -> Result<Allowed, Verdict> {
+        let Err(reason @ (Verdict::Missing | Verdict::Stale)) = approval else {
+            return approval;
+        };
+        let Some(policy) = self.type_policy() else {
+            return Err(reason);
+        };
+        let Some(stages) = self.type_stages(head_ref_name) else {
+            return Err(reason);
+        };
+        let review_clean = policy.needs_review()
+            && stages.review.as_deref().is_some_and(|review| {
+                review == head
+                    || self
+                        .carry_from(head, head_ref_name, base_ref_name, |oid| oid == review)
+                        .is_ok()
+            });
+        merge_types::verdict(
+            approval,
+            head,
+            stages.gate.as_deref().map(|gate_head| Evidence {
+                policy,
+                gate_head,
+                review_clean,
+                changes_allowed: gate_head == head && {
+                    let changes = changes();
+                    policy.allows_changes(changes.body, &changes.files)
+                },
+            }),
+        )
+    }
+
+    /// Release targets are refused after preflight, before any approval or rule.
+    /// Otherwise, exact owner approval, carried approval, type rule, then records only.
+    /// Linked freshness and open blockers still apply to all but records only.
     /// # Errors
     /// The refusal from `approval_pull`, `allows_freshness`, `allows_records` or
     /// `open_blockers`, or `Refused::Blocked` naming the open blockers.
-    pub fn merge_verdict(
+    pub fn merge_verdict<'b, Changes: Into<PullChanges<'b>>>(
         &self,
         head: &str,
         head_ref_name: &str,
         base_ref_name: &str,
         live: LiveCheck,
         checks: &[super::CheckRollup],
-        files: impl FnOnce() -> crate::pull::records::FileList,
+        changes: impl FnOnce() -> Changes,
     ) -> Result<Allowed, Refused> {
         if self.rules().is_release_target(base_ref_name) {
             if !valid_head(head) {
@@ -363,8 +484,10 @@ impl<'a> Store<'a> {
             self.allows_freshness(live)?;
             return Err(Verdict::ReleaseBranch.into());
         }
+        let changes = LazyCell::new(|| changes().into());
+        let owner = self.approval_pull(head, head_ref_name, base_ref_name);
         let approval = self
-            .approval_pull(head, head_ref_name, base_ref_name)
+            .typed_approval(head, head_ref_name, base_ref_name, owner, || &changes)
             .and_then(|allowed| self.allows_freshness(live).map(|()| allowed));
         match approval {
             Ok(allowed) => {
@@ -376,7 +499,7 @@ impl<'a> Store<'a> {
                 }
             }
             Err(refused) => self
-                .allows_records(refused, base_ref_name, checks, files)
+                .allows_records(refused, base_ref_name, checks, || changes.files.clone())
                 .map(|()| Allowed::Records)
                 .map_err(Refused::Verdict),
         }
@@ -456,18 +579,9 @@ impl<'a> Store<'a> {
         let receipts = self
             .receipts_with_lock(None)
             .map_err(|_refused| NoCarry::Unreadable)?;
-        let repo = match Repository::code_link(&self.checkout) {
-            Some(link) => link.checkout.map_err(|_error| NoCarry::Unreadable)?,
-            None => self.checkout.clone(),
-        };
-        let mut graph =
-            GitGraph::open(&repo, base_ref_name, head).map_err(|_error| NoCarry::Unreadable)?;
-        let approved = carry(
-            &mut graph,
-            head,
-            |oid| receipts.iter().any(|(key, _)| key == oid),
-            || self.visual(head_ref_name),
-        )?;
+        let approved = self.carry_from(head, head_ref_name, base_ref_name, |oid| {
+            receipts.iter().any(|(key, _)| key == oid)
+        })?;
         let (_, provenance) = receipts
             .into_iter()
             .find(|(key, _)| *key == approved)
@@ -476,6 +590,22 @@ impl<'a> Store<'a> {
             head: approved,
             at: provenance.at(),
         })
+    }
+
+    fn carry_from(
+        &self,
+        head: &str,
+        head_ref_name: &str,
+        base_ref_name: &str,
+        attested: impl Fn(&str) -> bool,
+    ) -> Result<String, NoCarry> {
+        let repo = match Repository::code_link(&self.checkout) {
+            Some(link) => link.checkout.map_err(|_error| NoCarry::Unreadable)?,
+            None => self.checkout.clone(),
+        };
+        let mut graph =
+            GitGraph::open(&repo, base_ref_name, head).map_err(|_error| NoCarry::Unreadable)?;
+        carry(&mut graph, head, attested, || self.visual(head_ref_name))
     }
 
     /// Whether the ticket the head branch names may need new pictures (decision 12). A branch
@@ -512,9 +642,9 @@ impl<'a> Store<'a> {
         refused: Verdict,
         base_ref_name: &str,
         checks: &[super::CheckRollup],
-        files: impl FnOnce() -> crate::pull::records::FileList,
+        files: impl FnOnce() -> FileList,
     ) -> Result<(), Verdict> {
-        use crate::pull::records::{FileList, only_records, required_checks};
+        use crate::pull::records::{only_records, required_checks};
         let Some((branch, policy)) = self.rules().records_merge() else {
             return Err(refused);
         };

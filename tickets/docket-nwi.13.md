@@ -2,7 +2,7 @@
 id: docket-nwi.13
 title: "Count everything: finishing asks, design rounds, `--self`, ungranted turns"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: ["docket-nwi.11"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-19
+close_reason: "Merged as pull request 415."
+stage: "end"
 ---
 
 ## For you

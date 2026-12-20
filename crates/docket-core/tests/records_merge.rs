@@ -380,6 +380,8 @@ mod model {
             Ok(Allowed::Owner(_)) => Verdict::OwnerApproved,
             Ok(Allowed::Carried { .. }) => Verdict::ApprovalCarried,
             Ok(Allowed::Records) => Verdict::RecordsOnly,
+            Ok(Allowed::Personal) => Verdict::TypePersonal,
+            Ok(Allowed::Prototyping) => Verdict::TypePrototyping,
             Err(why) => why.reason(),
         }
     }
