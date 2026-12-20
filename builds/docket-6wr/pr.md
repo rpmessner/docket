@@ -20,7 +20,9 @@ Pairing and unpairing screens for far approval, as approved:
 
 ## Evidence
 
-Whole-window captures, made-up data. Before is the integration tip without Pairing. The seven sheet views (approved earlier as Centered sheet) are in builds/docket-6wr/evidence/ with their befores, listed in evidence/manifest-all-views.json; the embedded pair is the top bar this pick changes. The top bar in `after-bar-1198-dark` and `after-bar-658-light` is pixel-identical to approved picture A. Six sheet afters are byte-identical to the previous round. `after-compare-recording-658-light` changed only in its top bar: beta is no longer hidden behind "+1 more" by the double reservation.
+Captured: 793ad20291e89ba9098e58b966c2a83f140f1ef5 cb5865fb7b93a2ac4223fa6f862c8ce2b6190b9c
+
+Whole-window captures, made-up data. Before is the integration tip without Pairing. The seven sheet views (approved earlier as Centered sheet) are in builds/docket-6wr/evidence/ with their befores, listed in evidence/manifest-all-views.json; the embedded pair is the top bar this pick changes. The top-bar pairs were retaken at the current tip. Against it, only the Pairing icon and its waiting badge differ. Against approved picture A, the icon and badge sit in the same place, and the selected-tab underline follows the current tip's style. Six sheet afters are byte-identical to the previous round. `after-compare-recording-658-light` changed only in its top bar: beta is no longer hidden behind "+1 more" by the double reservation.
 
 Tests:
 - New:

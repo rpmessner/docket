@@ -6,16 +6,15 @@ For the coordinator session of this repo. It records what cannot be read from th
 ## Branches and folders
 
 - `main` is protected. Nobody pushes it.
-- Work integrates on one long-lived integration branch with one open pull request to `main` (the
-  "integration pull request"). `gh pr list --base main` names it. The owner merges that one himself
-  when he has tried the whole thing.
-- Every build branches from the integration branch and opens its own pull request **into the
-  integration branch**. The owner's installed docket is built from the integration branch, so a merge
-  there reaches his window the same hour.
-- A blocker counts as done once it is merged into the integration branch. Do not wait for `main`
-  (owner decision, 2026-12-14).
-- Keep one worktree checked out on the integration branch, beside the main checkout, for merging and
+- Read `docket branch --json` in the main checkout before dispatch or publication. Branch builds
+  from `work_branch` and target it with their pull requests. Work normally lands on `main`.
+- Use a separate work branch only for an epic that must land all at once. Record its name (including
+  the epic ID), `work_branch_epic` and `work_branch_until` in `docket.toml` on `main`. The end is
+  `epic-close` or a `YYYY-MM-DD` date (UTC). A blocker counts as done once it lands on the work branch.
+- While an epic branch is active, keep one worktree on it, beside the main checkout, for merging and
   installing. Build worktrees are siblings named after the build.
+- Declare release branches in `release_branches`, separate from the work branch. Never agent-merge
+  into one; `release_branch` in `docket pull show --json` is a refusal, not approval.
 - Captures for pull request bodies live on the `pr-assets` branch, in its own worktree. Never put a
   capture of the owner's real window there: the repo is public.
 - The main checkout stays on `main`. Tickets are created there. Briefs, reports and evidence are written
@@ -25,9 +24,14 @@ For the coordinator session of this repo. It records what cannot be read from th
 
 ## At every wake
 
-Run `docket check` in the main checkout. For each uncommitted ticket warning, compare the named
-file with the integration branch. Publish any outstanding edits in a small records pull request
-from a feature branch into the integration branch. Never commit to `main`.
+Run `docket check` in the main checkout. For uncommitted ticket warnings, compare the named files
+with the work branch. Publish outstanding edits in a small records pull request into that branch.
+Never commit to `main`.
+
+If an epic branch is 3 days behind, bring `main` into it. If the epic closes or its end date arrives,
+open the pull request into `main` that day. Remove `work_branch`, `work_branch_epic` and
+`work_branch_until` in that pull request. The warning stays until the merge reaches cached `origin/main`.
+If the branch has no epic or end condition, fix the record before it drifts.
 
 ## Launching a build
 
