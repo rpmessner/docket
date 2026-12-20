@@ -76,6 +76,27 @@ fn read_base_freshness(store: &Store<'_>, head: &str) -> BaseFreshness {
     )
 }
 
+fn linked_freshness(store: &Store<'_>, live: &Live) -> LiveCheck {
+    let checks = evaluate_checks(live.status_check_rollup.as_deref().unwrap_or(&[]));
+    let eligible = || {
+        if store.rules().is_release_target(&live.base_ref_name) || store.has_type_rule() {
+            store
+                .allows_pull(&live.head_ref_name, &live.base_ref_name)
+                .is_ok()
+        } else {
+            store
+                .approval_pull(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name)
+                .is_ok()
+        }
+    };
+    let base = if checks == CheckStatus::Passed && eligible() {
+        read_base_freshness(store, &live.head_ref_oid)
+    } else {
+        BaseFreshness::Unavailable
+    };
+    LiveCheck { checks, base }
+}
+
 /// docket-0my: the pull request's complete file list, page by page, never truncated.
 fn read_files(store: &Store<'_>, url: &str, changed: Option<u64>) -> FileList {
     let Some((slug, number)) = forge::pull_identity(url) else {
@@ -211,21 +232,7 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
     let (reason, approved_at, approved_head) = match live.state.as_str() {
         "OPEN" => {
             let freshness = if store.is_linked() {
-                let checks = evaluate_checks(live.status_check_rollup.as_deref().unwrap_or(&[]));
-                let base = if checks == CheckStatus::Passed
-                    && (store
-                        .approval_pull(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name)
-                        .is_ok()
-                        || (store.has_type_rule()
-                            && store
-                                .allows_pull(&live.head_ref_name, &live.base_ref_name)
-                                .is_ok()))
-                {
-                    read_base_freshness(&store, &live.head_ref_oid)
-                } else {
-                    BaseFreshness::Unavailable
-                };
-                LiveCheck { checks, base }
+                linked_freshness(&store, &live)
             } else {
                 LiveCheck::PASSING
             };
@@ -376,6 +383,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
                 | Verdict::Missing
                 | Verdict::Stale
                 | Verdict::Blocked
+                | Verdict::ReleaseBranch
                 | Verdict::WrongTarget
                 | Verdict::Unrecorded
                 | Verdict::WorkBranchUnresolved
@@ -618,6 +626,7 @@ fn message(reason: Verdict) -> &'static str {
         Verdict::Malformed => "invalid approval record",
         Verdict::UnsupportedVersion => "unsupported approval version",
         Verdict::WrongPull => "pull request URL does not match",
+        Verdict::ReleaseBranch => "release branch: managed on GitHub by the owner",
         Verdict::WrongTarget => "target branch does not match the work branch",
         Verdict::Unrecorded => "pull request was not recorded by docket",
         Verdict::WorkBranchUnresolved => "could not resolve the work branch",

@@ -181,7 +181,7 @@ impl<'a> Store<'a> {
         };
         let rules = OnceLock::new();
         if let Some(link) = Repository::code_link(&checkout) {
-            drop(rules.set(Rules::linked(link.branch)));
+            drop(rules.set(Rules::from_link(link)));
         }
         Ok(Self {
             checkout,
@@ -316,7 +316,7 @@ impl<'a> Store<'a> {
     /// `HEAD:recorded-pulls.txt` or unreadable git/tickets.
     pub fn is_recorded(&self, head_ref_name: &str) -> Result<bool, Verdict> {
         match self.rules() {
-            Rules::Open => return Ok(true),
+            Rules::Open | Rules::OpenConfigured { .. } => return Ok(true),
             Rules::Unresolved(_) => return Err(Verdict::WorkBranchUnresolved),
             Rules::WorkBranch { .. } => {}
         }
@@ -461,7 +461,8 @@ impl<'a> Store<'a> {
         )
     }
 
-    /// Exact owner approval, carried approval, type rule, then records only.
+    /// Release targets are refused after preflight, before any approval or rule.
+    /// Otherwise, exact owner approval, carried approval, type rule, then records only.
     /// Linked freshness and open blockers still apply to all but records only.
     /// # Errors
     /// The refusal from `approval_pull`, `allows_freshness`, `allows_records` or
@@ -475,6 +476,14 @@ impl<'a> Store<'a> {
         checks: &[super::CheckRollup],
         changes: impl FnOnce() -> Changes,
     ) -> Result<Allowed, Refused> {
+        if self.rules().is_release_target(base_ref_name) {
+            if !valid_head(head) {
+                return Err(Verdict::Unavailable.into());
+            }
+            self.allows_pull(head_ref_name, base_ref_name)?;
+            self.allows_freshness(live)?;
+            return Err(Verdict::ReleaseBranch.into());
+        }
         let changes = LazyCell::new(|| changes().into());
         let owner = self.approval_pull(head, head_ref_name, base_ref_name);
         let approval = self

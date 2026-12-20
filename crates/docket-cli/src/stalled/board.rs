@@ -122,6 +122,18 @@ fn unreported<'a>(
         else {
             continue;
         };
+        if let Ok(relative) = current.path.strip_prefix(main)
+            && evidence.questions.iter().any(|q| {
+                q.header.kind == docket_core::question::Kind::Review
+                    && q.header.ticket.as_deref() == Some(id)
+                    && docket_core::question::review::verdict(q).is_some()
+                    && q.evidence
+                        .iter()
+                        .any(|item| std::path::Path::new(item) == relative)
+            })
+        {
+            continue;
+        }
         let addresses = stopped
             .get_or_insert_with(docket_core::herdr::stopped_addresses)
             .as_ref()

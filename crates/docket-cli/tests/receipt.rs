@@ -233,6 +233,58 @@ x-house:
     }
 
     #[test]
+    fn linked_typed_pull_requires_fresh_base_without_an_owner_receipt() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        let code = root.join("code");
+        fs::create_dir(&code).unwrap();
+        checkout(&code);
+        put(
+            &root.join("docket.toml"),
+            "prefix = 'demo'\ncode_repo = './code'\nwork_branch = 'main'\n",
+        );
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", ""),
+        );
+        git(root, &["add", "docket.toml", "tickets"]);
+        git_out(root, &["commit", "-qm", "link code"]);
+        loop_text(
+            root,
+            &(stage("build", "review", HEAD) + &stage("review", "publish", HEAD)),
+        );
+        let live = fs::read_to_string(root.join("live.json")).unwrap();
+        put(
+            &root.join("live.json"),
+            &live.replace(
+                "\"changedFiles\":1",
+                r#""changedFiles":1,"statusCheckRollup":[{"state":"SUCCESS"}]"#,
+            ),
+        );
+        crate::executable::install(
+            &root.join("gh"),
+            &format!(
+                "#!/bin/sh\ncase \"$*\" in\n pr\\ view\\ *) cat live.json ;;\n api\\ repos/demo/app/compare/main...{HEAD}\\ *) cat compare.json ;;\n api\\ repos/demo/app/pulls/42/files?per_page=100* ) cat files.json ;;\n *) exit 1 ;;\nesac\n"
+            ),
+            0o755,
+        );
+        put(
+            &root.join("compare.json"),
+            &format!(
+                r#"{{"status":"ahead","behind_by":0,"base_sha":"{OLD}","merge_base_sha":"{OLD}"}}"#
+            ),
+        );
+        assert_eq!(show(root, true).reason, "type_personal");
+        put(
+            &root.join("compare.json"),
+            &format!(
+                r#"{{"status":"diverged","behind_by":1,"base_sha":"{OLD}","merge_base_sha":"{HEAD}"}}"#
+            ),
+        );
+        refused(root, true, "base_behind");
+    }
+
+    #[test]
     fn type_policy_reads_the_cached_factory_and_published_loop_record() {
         let dir = typed_setup("personal");
         let root = dir.path();
@@ -1421,6 +1473,61 @@ x-house:
 
     fn changed(path: &str) -> String {
         format!(r#"{{"filename":"{path}","previous_filename":null}}"#)
+    }
+
+    #[test]
+    fn release_target_refuses_records_and_exact_approval() {
+        let dir = records_project(
+            "prefix = 'demo'\nrecords_merge = true\nrelease_branches = ['staging']\n",
+        );
+        let root = dir.path();
+        let checks = r#"[{"name":"tests","status":"COMPLETED","conclusion":"SUCCESS"}]"#;
+        let files = [changed("tickets/demo-1.md")];
+        records_pull(root, "main", checks, &files);
+        assert_eq!(show(root, true).reason, "records_only");
+
+        records_pull(root, "staging", checks, &files);
+        refused(root, true, "release_branch");
+        receipt(&root.join(".git"), HEAD, HEAD);
+        refused(root, true, "release_branch");
+
+        // A local edit cannot clear a declaration read from origin/main.
+        put(
+            &root.join("docket.toml"),
+            "prefix = 'demo'\nrelease_branches = []\n",
+        );
+        refused(root, true, "release_branch");
+    }
+
+    #[test]
+    fn release_declaration_cannot_be_bypassed_by_type_rule() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        loop_text(
+            root,
+            &(stage("build", "review", HEAD) + &stage("review", "publish", HEAD)),
+        );
+        assert_eq!(show(root, true).reason, "type_personal");
+        put(
+            &root.join("docket.toml"),
+            "prefix = 'demo'\nrelease_branches = ['main']\n",
+        );
+        git(root, &["add", "docket.toml"]);
+        cache_origin(root);
+        refused(root, true, "release_branch");
+    }
+
+    #[test]
+    fn release_declaration_cannot_be_bypassed_by_records_merge() {
+        let dir =
+            records_project("prefix = 'demo'\nrecords_merge = true\nrelease_branches = ['main']\n");
+        records_pull(
+            dir.path(),
+            "main",
+            r#"[{"name":"tests","status":"COMPLETED","conclusion":"SUCCESS"}]"#,
+            &[changed("tickets/demo-1.md")],
+        );
+        refused(dir.path(), true, "release_branch");
     }
 
     #[test]

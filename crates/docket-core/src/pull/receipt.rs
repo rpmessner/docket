@@ -29,6 +29,8 @@ pub enum Verdict {
     /// docket-p9m.10: approved, but the ticket the head branch names waits on an open ticket.
     /// Reported with `blockers`; never approved.
     Blocked,
+    /// The target branch is managed outside Docket.
+    ReleaseBranch,
     Missing,
     Malformed,
     UnsupportedVersion,

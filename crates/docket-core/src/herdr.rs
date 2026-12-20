@@ -241,6 +241,18 @@ fn visit_self_builds<'a>(
 }
 
 impl Snapshot {
+    /// Tickets on live, labelled build terminals in any turn state. Excludes
+    /// scratch terminals, issue chats and inferred builds without a live label.
+    #[must_use]
+    pub fn live_build_ids(&self) -> BTreeSet<String> {
+        self.terminals
+            .values()
+            .filter_map(Terminal::build)
+            .flat_map(|(label, _)| ticket_ids(label))
+            .map(str::to_owned)
+            .collect()
+    }
+
     #[must_use]
     pub fn ticket_terminals(&self) -> BTreeMap<String, Build> {
         let mut result = BTreeMap::<String, Build>::new();

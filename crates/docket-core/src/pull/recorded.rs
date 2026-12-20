@@ -70,7 +70,9 @@ fn record_revision(main: &Path) -> Result<Option<String>, Verdict> {
             Ok(exists.success().then_some(reference))
         }
         Rules::Unresolved(_) => Err(Verdict::WorkBranchUnresolved),
-        Rules::Open | Rules::WorkBranch { linked: true, .. } => Ok(Some("HEAD".to_owned())),
+        Rules::Open | Rules::OpenConfigured { .. } | Rules::WorkBranch { linked: true, .. } => {
+            Ok(Some("HEAD".to_owned()))
+        }
     }
 }
 
@@ -297,7 +299,7 @@ fn record_target(main: &Path, slug: &str) -> Result<Option<String>, RepositoryEr
         Some(link) => (link.remote, None),
         None => match Rules::resolve(main) {
             Rules::WorkBranch { branch, .. } => (Repository::code_remote(main), Some(branch)),
-            Rules::Open => {
+            Rules::Open | Rules::OpenConfigured { .. } => {
                 return Err(invalid(
                     main,
                     "Recording pull requests requires a work branch other than the default branch",
