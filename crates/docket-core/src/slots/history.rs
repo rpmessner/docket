@@ -111,11 +111,18 @@ pub struct History {
     dir: PathBuf,
 }
 
+/// A history revision that can safely key work derived from a cursor read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Revision {
+    Missing,
+    Present(FileStamp),
+}
+
 /// A window's derived read cursor for the append-only history. CLI reads and
 /// reports can still read from scratch; this is never a source of slot state.
 #[derive(Debug, Default)]
 pub struct Cursor {
-    stamp: Option<FileStamp>,
+    revision: Option<Revision>,
     complete_bytes: u64,
     complete_lines: usize,
     lines: Vec<WaitLine>,
@@ -130,19 +137,21 @@ impl Cursor {
     pub fn read(&mut self, history: &History) -> io::Result<&[WaitLine]> {
         let mut file = match fs::File::open(history.path()) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                *self = Self::default();
+                *self = Self {
+                    revision: Some(Revision::Missing),
+                    ..Self::default()
+                };
                 return Ok(&self.lines);
             }
             result => result?,
         };
         let meta = file.metadata()?;
-        let stamp = FileStamp::of(&meta);
-        if stamp.is_some() && self.stamp == stamp {
+        let revision = FileStamp::of(&meta).map(Revision::Present);
+        if revision.is_some() && self.revision == revision {
             return Ok(&self.lines);
         }
-        let grew = stamp
-            .zip(self.stamp)
-            .is_some_and(|(stamped, old)| stamped.grew_since(old));
+        let grew = matches!((revision, self.revision),
+            (Some(Revision::Present(stamped)), Some(Revision::Present(old))) if stamped.grew_since(old));
         let (offset, keep) = if grew {
             (self.complete_bytes, self.complete_lines)
         } else {
@@ -172,8 +181,19 @@ impl Cursor {
         self.complete_bytes = meta.len().saturating_sub(tail_bytes);
         self.lines
             .extend(tail.lines().flat_map(serde_json::from_str::<WaitLine>));
-        self.stamp = stamp;
+        self.revision = revision;
         Ok(&self.lines)
+    }
+
+    /// Read and identify the observed revision, if the host provides an identity.
+    /// # Errors
+    /// Fails on the same reads as [`Self::read`].
+    pub fn read_versioned(
+        &mut self,
+        history: &History,
+    ) -> io::Result<(Option<Revision>, &[WaitLine])> {
+        self.read(history)?;
+        Ok((self.revision, &self.lines))
     }
 }
 
