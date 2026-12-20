@@ -29,11 +29,11 @@ After install, nothing changes unless a project holds a record from a newer dock
 
 Made-up data (two scratch repos), native window in headless Sway, 1198×800 and 658×800.
 
-Captured: 9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc 11ed7e6050b1ac2cb94e4e696724baeeaef46643
+Captured: 1b77418e4fa020dde62be9b24967378f99176d11 848e74c17225d43d728d8970dfc02b5575675e9c
 
 - **Before:** the core test failed at `Repository::load` on `unknown field future_field`; on the tip binary, `ready --go`, `ready --go --unclaimed`, `capacity` and `stalled` all exited 2 with no rows.
   **After:** 14 core slot-hold and question tests pass; the CLI regression shows the held pickup can't reuse a grant and running work is still counted. verify-merge passed with 0 discrepancies across 441 file sets and 137 command checks.
-- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 11ed7e60 on base 9d4c274f.
+- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 848e74c1 on base 1b77418e, with the verify-merge unit tests and the full verify-merge run (30-minute limit under load). The one conflict (drawer.rs) keeps the unreadable status first, then the new epic child-progress row, backlog metadata and the status pill.
 
 ## Merge Danger
 
