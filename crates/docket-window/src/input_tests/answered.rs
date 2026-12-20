@@ -414,10 +414,45 @@ fn withdrawn_history_is_out_of_questions() {
     );
 }
 
+fn assert_withdrawn_header(s: &mut Session, id: &str, wraps: bool) {
+    let row = s.bounds(&format!("answer {id}"));
+    let title = s.bounds(&format!("answer title {id}"));
+    assert_eq!(
+        title.left(),
+        row.left(),
+        "the withdrawn title starts at the list edge"
+    );
+    assert_eq!(
+        title.size.height > px(23.),
+        wraps,
+        "unexpected title wrapping"
+    );
+    let mut right = title.right();
+    for label in [
+        format!("answer subject {id}"),
+        "withdrawn status".into(),
+        "withdrawal date".into(),
+        "withdrawn chevron".into(),
+    ] {
+        let meta = s.bounds(&label);
+        assert!(
+            meta.left() >= right,
+            "{label} must follow the previous cell"
+        );
+        assert!(meta.right() <= row.right(), "{label} overflowed the row");
+        assert!(meta.top() >= title.top());
+        assert!(
+            u32::from(meta.bottom()) <= u32::from(title.top()).saturating_add(23),
+            "{label} left the first line"
+        );
+        right = meta.right();
+    }
+}
+
 #[test]
-fn withdrawn_ledger_renders_compact_expanded_and_filtered_at_both_approved_widths() {
+fn withdrawn_ledger_renders_compact_expanded_and_filtered_in_both_sizes_and_themes() {
     use docket_platform::Appearance::{Dark, Light};
-    for (width, appearance) in [(1198., Dark), (658., Light)] {
+    for (width, appearance) in [(1198., Dark), (658., Light), (1198., Light), (658., Dark)] {
         let (mut s, id) = withdrawn_session(width, appearance, true);
         let withdrawn = format!("answer {id}");
         s.reveal("Answered", "›");
@@ -434,13 +469,7 @@ fn withdrawn_ledger_renders_compact_expanded_and_filtered_at_both_approved_width
         assert_eq!(following.len(), 3);
         let next = following.iter().min_by_key(|r| s.bounds(r).top()).unwrap();
         let next_top = s.bounds(next).top();
-        let nearby = next.strip_prefix("answer ").unwrap();
-        for column in ["title", "subject"] {
-            assert_eq!(
-                s.bounds(&format!("answer {column} {id}")).left(),
-                s.bounds(&format!("answer {column} {nearby}")).left()
-            );
-        }
+        assert_withdrawn_header(&mut s, &id, false);
         assert!(s.bounds("All").left() < s.bounds("Withdrawn").left());
         assert!(s.bounds("Withdrawn").left() < s.bounds("No merges").left());
         s.bounds("withdrawn status");
@@ -454,6 +483,7 @@ fn withdrawn_ledger_renders_compact_expanded_and_filtered_at_both_approved_width
 
         s.hit(&withdrawn);
         s.draw();
+        assert_withdrawn_header(&mut s, &id, false);
         let option = s.bounds("withdrawn recommended option");
         let recommendation = s.bounds("withdrawn recommendation");
         assert!(option.right() <= recommendation.left());
@@ -485,12 +515,33 @@ fn withdrawn_ledger_renders_compact_expanded_and_filtered_at_both_approved_width
         s.hit("Withdrawn");
         s.draw();
         assert_eq!(s.answer_rows(), std::slice::from_ref(&withdrawn));
+        assert_withdrawn_header(&mut s, &id, false);
         assert!(!s.visible("withdrawn evidence"));
         s.bounds("Answered count 5");
         s.hit("No merges");
         s.draw();
         assert!(s.visible(&withdrawn));
     }
+}
+
+#[test]
+fn withdrawn_ledger_wraps_only_a_long_title() {
+    let (mut s, id) = withdrawn_session(658., docket_platform::Appearance::Light, true);
+    let mut questions = s.app.update(|cx| s.shell.read(cx).questions().to_vec());
+    let title = "When should off-season departures leave the board, and what should replace the seasonal routes until spring?";
+    questions
+        .iter_mut()
+        .find(|q| q.header.id == id)
+        .unwrap()
+        .header
+        .title = title.into();
+    s.reload_answers(&questions);
+    s.reveal("Answered", "›");
+    s.hit("Answered");
+    s.draw();
+    s.hit("Withdrawn");
+    s.draw();
+    assert_withdrawn_header(&mut s, &id, true);
 }
 
 #[test]

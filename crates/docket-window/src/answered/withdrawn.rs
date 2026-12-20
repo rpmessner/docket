@@ -1,11 +1,12 @@
-use super::line;
+use super::{line, subject};
 use crate::{
     Shell,
     questions::Command,
+    selection::Pane,
     theme::{Icon, Theme},
 };
 use docket_core::question::{Action, Question, State};
-use gpui::{Div, Role, Stateful, div, prelude::*, px, rgb};
+use gpui::{Div, FontWeight, MouseButton, Role, SharedString, div, prelude::*, px, rgb};
 use jiff::{Timestamp, Zoned};
 
 pub(super) fn listed(q: &Question) -> bool {
@@ -24,7 +25,7 @@ pub(super) fn stamp(q: &Question) -> Option<Timestamp> {
     Some(at)
 }
 
-pub(super) fn when(q: &Question, now: &Zoned) -> String {
+fn when(q: &Question, now: &Zoned) -> String {
     stamp(q).map_or_else(
         || "Withdrawn —".into(),
         |at| {
@@ -39,40 +40,90 @@ pub(super) fn when(q: &Question, now: &Zoned) -> String {
     )
 }
 
-pub(super) fn status(t: Theme) -> Div {
-    div().flex().child(
-        t.pill(t.muted)
-            .map(crate::hit!("withdrawn status"))
-            .child("Withdrawn"),
-    )
-}
-
-pub(super) fn disclosure(
-    row: Stateful<Div>,
-    q: &Question,
-    expanded: bool,
-    t: Theme,
-) -> Stateful<Div> {
-    row.min_h(px(35.))
-        .py_1p5()
-        .hover(|d| d.bg(rgb(t.surface)))
-        .focus_visible(|d| d.bg(rgb(t.wash(t.accent, 15))))
-        .focusable()
-        .tab_stop(true)
-        .role(Role::Button)
-        .aria_expanded(expanded)
-        .aria_label(format!("Withdrawn: {}", q.header.title))
-        .on_key_down(crate::kit::tab_key)
-}
-
-pub(super) fn chevron(expanded: bool, t: Theme) -> Div {
-    let icon = if expanded { Icon::Down } else { Icon::Right };
-    div()
-        .w(px(5.))
-        .flex_none()
-        .flex()
-        .justify_end()
-        .child(icon.draw(12., t.muted))
+impl Shell {
+    pub(super) fn withdrawn_row(
+        &self,
+        index: usize,
+        q: &Question,
+        now: &Zoned,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let key = q.header.id.clone();
+        let expanded = self.inbox.answers.expanded.as_ref() == Some(&key);
+        let icon = if expanded { Icon::Down } else { Icon::Right };
+        let cell = |column, text| {
+            Pane::Answers.list_cell(cx, index.saturating_mul(5).saturating_add(column), text)
+        };
+        let header = line()
+            .items_start()
+            .min_h(px(40.))
+            .py_2()
+            .id(SharedString::from(key.clone()))
+            .map(crate::hit!(format!("answer {key}")))
+            .on_mouse_down(MouseButton::Left, Pane::Answers.padding(cx))
+            .cursor_pointer()
+            .hover(|d| d.bg(rgb(t.surface)))
+            .focus_visible(|d| d.bg(rgb(t.wash(t.accent, 15))))
+            .focusable()
+            .tab_stop(true)
+            .role(Role::Button)
+            .aria_expanded(expanded)
+            .aria_label(format!("Withdrawn: {}", q.header.title))
+            .on_key_down(crate::kit::tab_key)
+            .on_click(cx.listener(move |s, event, _, cx| {
+                if s.selection.is_click(event) {
+                    s.toggle_withdrawn(&key, index);
+                    cx.notify();
+                }
+            }))
+            .child(
+                div()
+                    .map(crate::hit!(format!("answer title {}", q.header.id)))
+                    .min_w_0()
+                    .flex_1()
+                    .whitespace_normal()
+                    .overflow_hidden()
+                    .text_size(px(14.))
+                    .line_height(px(22.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(t.foreground))
+                    .child(cell(2, q.header.title.clone())),
+            )
+            .child(
+                line()
+                    .h(px(22.))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child(
+                        div()
+                            .map(crate::hit!(format!("answer subject {}", q.header.id)))
+                            .child(cell(3, subject(q))),
+                    )
+                    .child(
+                        t.pill(t.muted)
+                            .map(crate::hit!("withdrawn status"))
+                            .child("Withdrawn"),
+                    )
+                    .child(
+                        div()
+                            .map(crate::hit!("withdrawal date"))
+                            .child(cell(4, when(q, now))),
+                    )
+                    .child(
+                        div()
+                            .map(crate::hit!("withdrawn chevron"))
+                            .child(icon.draw(14., t.muted)),
+                    ),
+            );
+        div()
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .child(header)
+            .when(expanded, |d| d.child(self.withdrawn_detail(q, t, cx)))
+    }
 }
 
 fn option(text: &str, recommended: bool, t: Theme) -> Div {
@@ -96,7 +147,7 @@ fn option(text: &str, recommended: bool, t: Theme) -> Div {
 }
 
 impl Shell {
-    pub(super) fn withdrawn_detail(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
+    fn withdrawn_detail(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
         let recommendation = q.header.recommendation.as_deref();
         let options = &q.header.options;
         let extra = recommendation.filter(|rec| !options.iter().any(|text| text == rec));

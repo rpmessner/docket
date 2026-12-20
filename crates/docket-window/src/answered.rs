@@ -341,7 +341,8 @@ impl Shell {
         // Keep the column aligned across years without localizing every timestamp.
         let mut times = items
             .iter()
-            .filter_map(|&i| stamp(self.questions().get(i)?));
+            .filter_map(|&i| self.questions().get(i).filter(|q| listed(q)))
+            .filter_map(stamp);
         let wide_date = [times.next(), times.next_back()]
             .into_iter()
             .flatten()
@@ -428,14 +429,11 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> AnyElement {
+        if withdrawn::listed(q) {
+            return self.withdrawn_row(index, q, now, t, cx).into_any_element();
+        }
         let key = q.header.id.clone();
-        #[cfg(test)]
-        let title = format!("answer title {key}");
-        #[cfg(test)]
-        let ticket = format!("answer subject {key}");
         let roomy = !self.desk.layout.split() || self.decision_width() >= 500;
-        let withdrawn = withdrawn::listed(q);
-        let expanded = withdrawn && self.inbox.answers.expanded.as_ref() == Some(&key);
         let when = stamp(q).map_or_else(|| "—".into(), |at| date(at, now, false));
         // Reserve the kind column even when hidden so virtual rows keep stable offsets.
         let cell = |column, text| {
@@ -449,47 +447,26 @@ impl Shell {
                 .truncate()
                 .child(cell(column, text))
         };
-        let row = line()
+        line()
             .id(SharedString::from(key.clone()))
             .map(crate::hit!(format!("answer {key}")))
             .on_mouse_down(gpui::MouseButton::Left, Pane::Answers.padding(cx))
             .w_full()
-            .when(!withdrawn, |d| {
-                d.h(px(36.))
-                    .border_b_1()
-                    .border_color(rgb(t.border))
-                    .hover(|d| d.bg(rgb(t.surface)).underline())
-            })
-            .when(withdrawn, |d| withdrawn::disclosure(d, q, expanded, t))
+            .h(px(36.))
             .cursor_pointer()
-            .on_click(cx.listener(move |s, event, _, cx| {
-                if withdrawn {
-                    if s.selection.is_click(event) {
-                        s.toggle_withdrawn(&key, index);
-                        cx.notify();
-                    }
-                } else {
-                    s.activate(crate::Event::ShowQuestions, Some(key.clone()), cx);
-                }
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .hover(|d| d.bg(rgb(t.surface)).underline())
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.activate(crate::Event::ShowQuestions, Some(key.clone()), cx);
             }))
-            .child(meta(
-                0,
-                if wide_date { 72. } else { 38. },
-                if withdrawn { String::new() } else { when },
-            ))
-            .when(roomy && withdrawn, |d| {
-                d.child(div().w(px(104.)).flex_none().child(withdrawn::status(t)))
-            })
-            .when(roomy && !withdrawn, |d| {
-                d.child(meta(1, 104., kind(q).label().into()))
-            })
+            .child(meta(0, if wide_date { 72. } else { 38. }, when))
+            .when(roomy, |d| d.child(meta(1, 104., kind(q).label().into())))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .when(!withdrawn, Styled::truncate)
-                    .when(withdrawn, |d| d.line_height(px(18.)))
-                    .map(crate::hit!(title))
+                    .truncate()
                     .text_color(rgb(t.foreground))
                     .child(cell(2, q.header.title.clone())),
             )
@@ -497,31 +474,11 @@ impl Shell {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .when(!withdrawn, |d| d.truncate().child(cell(3, summary(q))))
-                    .when(withdrawn, |d| {
-                        d.text_xs()
-                            .text_color(rgb(t.muted))
-                            .when(!roomy, |d| {
-                                d.flex()
-                                    .flex_col()
-                                    .items_start()
-                                    .gap_1()
-                                    .child(withdrawn::status(t))
-                            })
-                            .child(cell(3, withdrawn::when(q, now)))
-                    }),
+                    .truncate()
+                    .child(cell(3, summary(q))),
             )
-            .child(meta(4, if roomy { 108. } else { 62. }, subject(q)).map(crate::hit!(ticket)))
-            .when(!withdrawn, |d| d.child("›"))
-            .when(withdrawn, |d| d.child(withdrawn::chevron(expanded, t)));
-        if !withdrawn {
-            return row.into_any_element();
-        }
-        div()
-            .border_b_1()
-            .border_color(rgb(t.border))
-            .child(row)
-            .when(expanded, |d| d.child(self.withdrawn_detail(q, t, cx)))
+            .child(meta(4, if roomy { 108. } else { 62. }, subject(q)))
+            .child("›")
             .into_any_element()
     }
     fn toggle_withdrawn(&mut self, id: &str, index: usize) {
