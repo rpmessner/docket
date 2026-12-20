@@ -15,6 +15,8 @@ pub mod https;
 pub mod op;
 #[cfg(feature = "window")]
 pub use chrome::*;
+mod file_stamp;
+pub use file_stamp::FileStamp;
 #[cfg(feature = "client")]
 pub mod control;
 #[cfg(feature = "window")]

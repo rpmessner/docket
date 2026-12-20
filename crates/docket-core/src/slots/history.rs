@@ -3,12 +3,12 @@
 //! rewritten. A line that does not parse, such as one cut short by a crash, is
 //! skipped on read.
 use super::{JobKind, Slot, Why};
+use docket_platform::FileStamp;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -115,17 +115,10 @@ pub struct History {
 /// reports can still read from scratch; this is never a source of slot state.
 #[derive(Debug, Default)]
 pub struct Cursor {
-    stamp: Option<Stamp>,
+    stamp: Option<FileStamp>,
     complete_bytes: u64,
     complete_lines: usize,
     lines: Vec<WaitLine>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stamp {
-    file: (u64, u64),
-    changed: (i64, i64, i64, i64),
-    len: u64,
 }
 
 impl Cursor {
@@ -143,22 +136,13 @@ impl Cursor {
             result => result?,
         };
         let meta = file.metadata()?;
-        let stamp = Stamp {
-            file: (meta.dev(), meta.ino()),
-            changed: (
-                meta.mtime(),
-                meta.mtime_nsec(),
-                meta.ctime(),
-                meta.ctime_nsec(),
-            ),
-            len: meta.len(),
-        };
-        if self.stamp == Some(stamp) {
+        let stamp = FileStamp::of(&meta);
+        if stamp.is_some() && self.stamp == stamp {
             return Ok(&self.lines);
         }
-        let grew = self
-            .stamp
-            .is_some_and(|old| old.file == stamp.file && old.len < stamp.len);
+        let grew = stamp
+            .zip(self.stamp)
+            .is_some_and(|(stamped, old)| stamped.grew_since(old));
         let (offset, keep) = if grew {
             (self.complete_bytes, self.complete_lines)
         } else {
@@ -167,8 +151,8 @@ impl Cursor {
         if offset != 0 {
             file.seek(SeekFrom::Start(offset))?;
         }
-        let length = stamp
-            .len
+        let length = meta
+            .len()
             .checked_sub(offset)
             .ok_or_else(|| io::Error::other("invalid history length"))?;
         let mut text = String::new();
@@ -185,10 +169,10 @@ impl Cursor {
         self.lines
             .extend(complete.lines().flat_map(serde_json::from_str::<WaitLine>));
         self.complete_lines = self.lines.len();
-        self.complete_bytes = stamp.len.saturating_sub(tail_bytes);
+        self.complete_bytes = meta.len().saturating_sub(tail_bytes);
         self.lines
             .extend(tail.lines().flat_map(serde_json::from_str::<WaitLine>));
-        self.stamp = Some(stamp);
+        self.stamp = stamp;
         Ok(&self.lines)
     }
 }
