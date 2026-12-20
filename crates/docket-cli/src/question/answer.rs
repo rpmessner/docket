@@ -1,4 +1,4 @@
-use super::{Action, CliError, Questions, change, usage};
+use super::{Action, CliError, Questions, report_change, usage};
 
 pub(super) fn run(store: &Questions, args: &[String], json: bool) -> Result<(), CliError> {
     let Some((id, args)) = args.split_first() else {
@@ -7,6 +7,10 @@ pub(super) fn run(store: &Questions, args: &[String], json: bool) -> Result<(), 
     let (role, args) = match args {
         [flag, rest @ ..] if flag == "--owner" => (Some(docket_core::Role::Owner), rest),
         _ => (None, args),
+    };
+    let (always, args) = match args {
+        [flag, rest @ ..] if flag == "--always" => (true, rest),
+        _ => (false, args),
     };
     let action = match args {
         [flag] if flag == "--accept" => Action::Accept,
@@ -22,5 +26,10 @@ pub(super) fn run(store: &Questions, args: &[String], json: bool) -> Result<(), 
             .into());
         }
     };
-    change(store, id, action, role, json)
+    let result = if always {
+        store.change_always(id, action, role)?
+    } else {
+        store.change(id, action, role)?
+    };
+    report_change(store, result, json)
 }

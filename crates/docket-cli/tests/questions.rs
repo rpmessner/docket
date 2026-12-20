@@ -65,13 +65,16 @@ mod tests {
             assert_eq!(out.status.code(), Some(2), "{out:?}");
         }
         fn ask(&self) -> String {
+            self.ask_titled("Merge?")
+        }
+        fn ask_titled(&self, title: &str) -> String {
             let output = self
                 .cmd(&[
                     "new",
                     "--ticket",
                     "test-1",
                     "--title",
-                    "Merge?",
+                    title,
                     "--kind",
                     "confirm",
                     "--ask",
@@ -88,6 +91,115 @@ mod tests {
     fn success(output: &Output) -> Question {
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice(&output.stdout).expect("JSON")
+    }
+    fn ask_text<'a>(ticket: &'a str, title: &'a str, ask: &'a str) -> [&'a str; 9] {
+        [
+            "new", "--ticket", ticket, "--title", title, "--kind", "text", "--ask", ask,
+        ]
+    }
+    #[test]
+    fn an_exact_repeat_returns_the_earlier_answer_without_filing() {
+        let repo = Repo::new();
+        let original = repo.ok(&ask_text("test-1", "Export format", "Which format?"));
+        let id = &original.header.id;
+        repo.ok(&["answer", id, "--owner", "Use CSV"]);
+
+        let out = repo
+            .cmd(&ask_text("test-1", " Export format ", "Which format?\n"))
+            .output()
+            .expect("repeat");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        let refusal = String::from_utf8(out.stderr).expect("refusal");
+        assert!(
+            refusal.contains(id) && refusal.contains("Use CSV"),
+            "{refusal}"
+        );
+        let out = repo.cmd(&["ls", "--json"]).output().expect("list");
+        assert!(out.status.success(), "{out:?}");
+        let questions: Vec<Question> = serde_json::from_slice(&out.stdout).expect("list JSON");
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0].header.status, State::Answered);
+    }
+    fn add_second_ticket(repo: &Repo) {
+        seed(
+            &repo.cwd.join("tickets/test-2.md"),
+            &include_str!("../../docket-core/tests/fixtures/canonical.ticket")
+                .replace("test-1", "test-2"),
+        );
+    }
+    #[test]
+    fn a_standing_answer_is_reused_across_tickets_until_reopened() {
+        let repo = Repo::new();
+        add_second_ticket(&repo);
+        let earlier = repo.ok(&ask_text("test-1", "Export format", "Which format?"));
+        let id = &earlier.header.id;
+        repo.refused(&["answer", id, "--always", "Use CSV"]);
+        repo.ok(&["answer", id, "--owner", "--always", "Use CSV"]);
+
+        let args = ask_text("test-2", "Export format", "Which format?");
+        let out = repo.cmd(&args).output().expect("repeat");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let refusal = String::from_utf8(out.stderr).expect("refusal");
+        assert!(
+            refusal.contains("Standing answer")
+                && refusal.contains(id)
+                && refusal.contains("Use CSV"),
+            "{refusal}"
+        );
+        let out = repo.cmd(&["ls", "--json"]).output().expect("list");
+        let questions: Vec<Question> = serde_json::from_slice(&out.stdout).expect("list JSON");
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0].header.status, State::Answered);
+
+        repo.ok(&["reopen", id, "--owner"]);
+        repo.ok(&["answer", id, "--owner", "Use TSV"]);
+        assert_eq!(repo.ok(&args).header.status, State::Open);
+    }
+    #[test]
+    fn near_matches_other_tickets_and_withdrawals_can_still_be_filed() {
+        let repo = Repo::new();
+        add_second_ticket(&repo);
+        let original = ask_text("test-1", "Export format", "Which format?");
+        let first = repo.ok(&original);
+        repo.ok(&["answer", &first.header.id, "--owner", "Use XLSX"]);
+        repo.ok(&["reopen", &first.header.id, "--owner"]);
+        repo.ok(&["withdraw", &first.header.id]);
+        let second = repo.ok(&original);
+        repo.ok(&["answer", &second.header.id, "--owner", "Use CSV"]);
+        for args in [
+            ask_text("test-1", "Export format", "Which  format?"),
+            ask_text("test-1", "Export Format", "Which format?"),
+            ask_text("test-2", "Export format", "Which format?"),
+        ] {
+            assert_eq!(repo.ok(&args).header.status, State::Open);
+        }
+    }
+    #[test]
+    fn always_cannot_refuse_or_be_saved_on_a_confirmation() {
+        let repo = Repo::new();
+        add_second_ticket(&repo);
+        let title = "Publish the timetable?";
+        let ask = "Ready to send it to stations?";
+        let text = repo.ok(&ask_text("test-1", title, ask));
+        repo.ok(&["answer", &text.header.id, "--owner", "--always", "yes"]);
+        for ticket in ["test-1", "test-2"] {
+            let mut args = ask_text(ticket, title, ask);
+            args[6] = "confirm";
+            let confirm = repo.ok(&args);
+            let id = &confirm.header.id;
+            repo.refused(&["answer", id, "--owner", "--always", "--accept"]);
+            repo.refused(&["answer", id, "--owner", "--always", "yes"]);
+            assert_eq!(repo.ok(&["show", id]).header.status, State::Open);
+            repo.ok(&["answer", id, "--owner", "--accept"]);
+            let out = repo.cmd(&args).output().expect("repeat confirm");
+            assert_eq!(out.status.code(), Some(2), "{out:?}");
+            let refusal = String::from_utf8(out.stderr).expect("refusal");
+            assert!(
+                refusal.contains(id) && refusal.contains("accepted"),
+                "{refusal}"
+            );
+        }
     }
     mod design;
     const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -486,9 +598,17 @@ esac
         fs::remove_file(&config).expect("replace config");
         symlink(&repo.cwd, repo.cwd.join("alias")).expect("alias");
         seed(&config, "repos = ['~/alias']\ncoordinator = 't1'");
-        answer(&repo.cwd, &repo.ask(), true);
+        answer(
+            &repo.cwd,
+            &repo.ask_titled("Delivery through an alias"),
+            true,
+        );
         repo.git(&["worktree", "add", "-q", "--orphan", "-b", "topic", "linked"]);
-        answer(&repo.cwd.join("linked"), &repo.ask(), true);
+        answer(
+            &repo.cwd.join("linked"),
+            &repo.ask_titled("Delivery from a linked checkout"),
+            true,
+        );
     }
 
     #[cfg(unix)]
@@ -531,7 +651,7 @@ esac
         for name in ["builder", "renamed"] {
             let q = success(&run(
                 &[
-                    "new", "--ticket", "test-1", "--kind", "text", "--title", "Test", "--ask",
+                    "new", "--ticket", "test-1", "--kind", "text", "--title", name, "--ask",
                     "what?",
                 ],
                 "builder",
