@@ -849,22 +849,15 @@ impl Theme {
             .items_center()
             .gap_1()
             .flex_wrap()
+            .child(self.state_mark_sized(state, 12.))
+            .when(approved || !compact, |number| {
+                number.child(div().flex().items_center().w(px(15.)).when(approved, |d| {
+                    d.child(Icon::Approved.draw(15., self.color(State::Ready)))
+                }))
+            })
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .min_w_0()
-                    .gap_1()
-                    .child(self.state_mark_sized(state, 12.))
-                    .when(approved || !compact, |number| {
-                        number.child(div().flex_none().w(px(15.)).when(approved, |d| {
-                            d.child(Icon::Approved.draw(15., self.color(State::Ready)))
-                        }))
-                    })
-                    .child(
-                        self.ticket_id_style(div().min_w_0().truncate(), true, cx)
-                            .child(Board.plain(cx, card.ticket.id.clone())),
-                    ),
+                self.ticket_id_style(div().min_w_0(), true, cx)
+                    .child(Board.plain(cx, card.ticket.id.clone())),
             )
             .when(
                 card.compact
