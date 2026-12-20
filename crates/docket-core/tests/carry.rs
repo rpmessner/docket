@@ -5,7 +5,7 @@
 mod carry {
     use docket_core::pull::{
         carry::{GitGraph, NoCarry, carry},
-        receipt::{Allowed, LiveCheck, Store, Verdict},
+        receipt::{Allowed, LiveCheck, PullHead, Store, Verdict},
         records::FileList,
     };
     use std::{
@@ -187,9 +187,13 @@ mod carry {
 
         fn verdict(&self, head: &str, branch: &str) -> Result<Allowed, Verdict> {
             self.store()
-                .merge_verdict(head, branch, "main", LiveCheck::PASSING, &[], || {
-                    FileList::Unreadable
-                })
+                .merge_verdict(
+                    PullHead::new(head, branch, "main"),
+                    || LiveCheck::PASSING,
+                    || Some(self.git(&["rev-parse", "main"])),
+                    &[],
+                    || FileList::Unreadable,
+                )
                 .map_err(|refused| refused.reason())
         }
 
@@ -206,6 +210,7 @@ mod carry {
                     .exists()
             };
             carry(&mut graph, head, approved, || branch == VISUAL)
+                .map(|candidate| candidate.approved_head)
         }
     }
 
@@ -456,9 +461,13 @@ mod carry {
         assert_eq!(
             Store::local(URL, &repo.root, false)
                 .expect("store")
-                .merge_verdict(&head, PLAIN, "develop", LiveCheck::PASSING, &[], || {
-                    FileList::Unreadable
-                }),
+                .merge_verdict(
+                    PullHead::new(&head, PLAIN, "develop"),
+                    || LiveCheck::PASSING,
+                    || panic!("no candidate with a missing cached base"),
+                    &[],
+                    || FileList::Unreadable,
+                ),
             Err(Verdict::Stale.into())
         );
         let unknown = "e".repeat(40);
@@ -486,10 +495,16 @@ mod carry {
             }])
         };
         let mut read = false;
-        let verdict = store.merge_verdict(&head, PLAIN, "develop", LiveCheck::PASSING, &[], || {
-            read = true;
-            records()
-        });
+        let verdict = store.merge_verdict(
+            PullHead::new(&head, PLAIN, "develop"),
+            || LiveCheck::PASSING,
+            || Some(repo.git(&["rev-parse", "main"])),
+            &[],
+            || {
+                read = true;
+                records()
+            },
+        );
         assert_eq!(verdict, Ok(carried(&approved)));
         assert!(
             !read,
@@ -507,10 +522,9 @@ mod carry {
         }];
         assert_eq!(
             store.merge_verdict(
-                &extra,
-                PLAIN,
-                "develop",
-                LiveCheck::PASSING,
+                PullHead::new(&extra, PLAIN, "develop"),
+                || LiveCheck::PASSING,
+                || panic!("not a clean carry"),
                 &passing,
                 records
             ),
@@ -531,9 +545,13 @@ mod carry {
             ..LiveCheck::PASSING
         };
         assert_eq!(
-            store.merge_verdict(&head, PLAIN, "main", behind, &[], || {
-                FileList::Unreadable
-            }),
+            store.merge_verdict(
+                PullHead::new(&head, PLAIN, "main"),
+                || behind,
+                || panic!("linked freshness already refused"),
+                &[],
+                || FileList::Unreadable,
+            ),
             Err(Verdict::BaseBehind.into())
         );
     }
