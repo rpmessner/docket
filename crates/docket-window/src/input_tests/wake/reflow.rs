@@ -97,8 +97,7 @@ fn pointer(s: &mut Session, position: gpui::Point<gpui::Pixels>) {
     s.draw();
 }
 
-// Inbox uses an arrow-key cursor rather than a hover-revealed Copy number.
-fn mail_reflow(width: f32, folder: Folder, index: usize, down_presses: usize) {
+fn mail_reflow(width: f32, folder: Folder, index: usize) {
     let (mut shell, dir) = messages::fixture();
     shell.desk.layout = if width < 800. {
         crate::desk::State::NarrowDecisions
@@ -114,8 +113,8 @@ fn mail_reflow(width: f32, folder: Folder, index: usize, down_presses: usize) {
         .next()
         .unwrap()
         .rows;
-    let id = rows[index].id.clone();
-    let row = format!("mail {}", rows[index].content.title);
+    let title = rows[index].content.title.clone();
+    let row = format!("mail {title}");
     let below = format!("mail {}", rows[index.saturating_add(1)].content.title);
     let mut s = Session::with_shell(shell, dir, width, 960.);
     s.hit("Inbox");
@@ -133,7 +132,7 @@ fn mail_reflow(width: f32, folder: Folder, index: usize, down_presses: usize) {
         (
             s.bounds(&row),
             s.bounds(&below).origin,
-            ["sender", "subject", "time"].map(|cell| s.bounds(&format!("{cell} {id}"))),
+            ["title", "project"].map(|cell| s.bounds(&format!("decision {cell} {title}"))),
         )
     };
     let rest = measure(&mut s);
@@ -143,13 +142,10 @@ fn mail_reflow(width: f32, folder: Folder, index: usize, down_presses: usize) {
         assert_eq!(rest, measure(&mut s), "hover {row} at {width}");
     }
     s.hit(&row);
-    assert_eq!(rest, measure(&mut s), "open {row} at {width}");
-    pointer(&mut s, gpui::point(px(1.), px(1.)));
-    for _ in 0..down_presses {
-        s.list_key("down");
-    }
-    assert_eq!(s.bounds("message cursor"), rest.0);
-    assert_eq!(rest, measure(&mut s), "focus {row} at {width}");
+    s.bounds("message heading");
+    assert!(!s.visible(&below));
+    s.hit("Back to list");
+    assert_eq!(rest, measure(&mut s), "return to {row} at {width}");
 }
 
 fn proposal_reflow(width: f32) {
@@ -213,18 +209,17 @@ fn row_reflow() {
         (timeline, "docket-dnc.37", "docket-r8b", "docket-dnc.37", "docket-dnc.37"),
         (list_sign::fixture, "docket-dnc.37.17", "docket-dnc.37", "Epic name docket-dnc.37", "docket-dnc.37"),
     ];
-    // Folder, fixture message index, Down presses to focus that row.
     let inbox_rows = [
-        (Folder::Inbox, 0, 1), // unread
-        (Folder::Inbox, 1, 2), // read
-        (Folder::Saved, 6, 1),
-        (Folder::Dismissed, 6, 1),
+        (Folder::Inbox, 0),
+        (Folder::Inbox, 1),
+        (Folder::Saved, 6),
+        (Folder::Dismissed, 6),
     ];
     for width in [1198., 658.] {
         proposal_reflow(width);
         crate::input_tests::machines::studio::row_reflow(width);
-        for (folder, index, presses) in inbox_rows {
-            mail_reflow(width, folder, index, presses);
+        for (folder, index) in inbox_rows {
+            mail_reflow(width, folder, index);
         }
         // Message rows keep their number visible. Exercise both the short and
         // wrapping rows, skipping the locked button in between in Tab order.
