@@ -47,6 +47,7 @@ fn strip() -> Div {
 
 // The remote summary retains its compact continuous track.
 const GUTTER: i32 = 16;
+const LOCAL_METADATA: i32 = 312;
 const BORDER: i32 = 3;
 const INSET: i32 = 40;
 const LINE: i32 = 41;
@@ -74,7 +75,7 @@ impl Shell {
             days: open.first().map_or(1, |r| r.age_days.max(1)),
             ..Timeline::default()
         };
-        let calendar = Chart::new(
+        let calendar = Chart::remote(
             &chart,
             i32::try_from(self.single_width()).unwrap_or(i32::MAX),
             super::Viewport::default(),
@@ -117,12 +118,11 @@ impl Shell {
             return div().p_4().child("No open tickets.");
         }
         let width = i32::try_from(self.ticket_width()).unwrap_or(i32::MAX);
-        let calendar = Chart::new(chart, width, self.time_view);
-        let count = groups.iter().map(|(_, chart, _)| chart.rows.len()).sum();
+        let calendar = Chart::local(chart, width, self.time_view);
         let single = groups
             .iter()
             .any(|(_, _, rows)| rows.iter().any(|r| r.single));
-        let header = calendar.header(count, single, t, cx);
+        let header = calendar.local_header(single, t, cx);
         let mut list = div()
             .id(("timeline", self.repo))
             .track_scroll(&self.scroll.timeline)
@@ -266,10 +266,6 @@ impl Row {
             .w_full()
             .gap_3()
             .h(px(26.))
-            .when_some(
-                repo.filter(|r| r.owner_hold(&self.id, shell.live.as_ref()).is_none()),
-                |d, repo| d.children(Shell::go_marker(repo, &self.id, t)),
-            )
             .when(
                 repo.is_none()
                     && shell
@@ -354,7 +350,16 @@ impl Row {
             )
         });
         let title = self.row_title(repo, shell, actions, t);
-        let facts = self.facts(chart, shown, t, label, color);
+        let facts = if let Some(repo) = repo {
+            let approval = if repo.owner_hold(&self.id, shell.live.as_ref()).is_none() {
+                Shell::go_marker(repo, &self.id, t)
+            } else {
+                None
+            };
+            self.local_facts(chart, shown, t, (label, color), approval)
+        } else {
+            self.facts(chart, shown, t, label, color)
+        };
         let wash = t.wash(t.accent, 18);
         strip()
             .id(SharedString::from(id.clone()))
@@ -404,6 +409,56 @@ impl Row {
                         .child(field),
                 )
             })
+    }
+    fn local_facts(
+        &self,
+        chart: &Chart,
+        shown: bool,
+        t: Theme,
+        (label, color): (&'static str, u32),
+        approval: Option<Div>,
+    ) -> Div {
+        let number = strip()
+            .w(px(116.))
+            .gap_1()
+            .child(
+                strip()
+                    .min_w_0()
+                    .flex_1()
+                    .text_color(rgb(t.accent))
+                    .child(
+                        div()
+                            .map(crate::hit!(format!("{} number", self.id)))
+                            .min_w_0()
+                            .truncate()
+                            .child(self.id.clone()),
+                    )
+                    .when(self.single, |d| d.child(chart::one_commit(t).flex_none())),
+            )
+            .child(crate::number::timeline_copy(&self.id, shown, t));
+        strip()
+            .w_full()
+            .gap_3()
+            .h(px(30.))
+            .child(
+                strip()
+                    .w(pixels(LOCAL_METADATA))
+                    .gap_1()
+                    .text_xs()
+                    .child(number)
+                    .child(
+                        div()
+                            .map(crate::hit!(format!("{} state", self.id)))
+                            .min_w(px(48.))
+                            .max_w(px(112.))
+                            .flex_none()
+                            .truncate()
+                            .text_color(rgb(color))
+                            .child(label),
+                    )
+                    .children(approval.map(|badge| badge.px_0())),
+            )
+            .child(chart.local_track(self, t))
     }
     fn facts(&self, chart: &Chart, shown: bool, t: Theme, label: &'static str, color: u32) -> Div {
         strip()

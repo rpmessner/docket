@@ -225,10 +225,10 @@ impl Shell {
     }
 
     pub(super) fn go_marker(repo: &Repository, id: &str, t: Theme) -> Option<Div> {
-        Some(Self::approval_marker(
-            crate::go::wording(repo.get(id)?).label?,
-            t,
-        ))
+        let label = crate::go::wording(repo.get(id)?).label?;
+        #[cfg(test)]
+        let target = format!("{id} {label}");
+        Some(Self::approval_marker(label, t).map(crate::hit!(target)))
     }
     pub(super) fn approval_marker(label: String, t: Theme) -> Div {
         div()
