@@ -1027,13 +1027,19 @@ x-house:
 
     /// Text output needs a terminal; `script` supplies one.
     fn show_text(root: &Path) -> String {
-        let output = Command::new("script")
-            .args(["-qec"])
-            .arg(format!(
-                "'{}' pull show {URL}",
-                env!("CARGO_BIN_EXE_docket")
-            ))
-            .arg("/dev/null")
+        let bin = env!("CARGO_BIN_EXE_docket");
+        let mut script = Command::new("script");
+        // BSD script takes argv after the log path. util-linux -c takes a shell command.
+        if cfg!(target_os = "macos") {
+            script.args(["-q", "/dev/null", bin, "pull", "show", URL]);
+        } else {
+            script.env("SHELL", "/bin/sh").env("DOCKET_BIN", bin).args([
+                "-qec",
+                &format!("\"$DOCKET_BIN\" pull show {URL}"),
+                "/dev/null",
+            ]);
+        }
+        let output = script
             .current_dir(root)
             .envs(super::support::sandbox(root))
             .env("HOME", root)
