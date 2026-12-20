@@ -14,6 +14,7 @@ pub(super) struct Card {
     pub finished: bool,
     pub sample: super::motion::Sample,
     pub in_review: bool,
+    pub stage: Option<super::stages::Stage>,
     pub unblocks: usize,
     pub origin: Pos,
 }
@@ -46,6 +47,7 @@ impl Diagram {
         epic: &graph::Epic<'_>,
         repo: &super::Repository,
         review: &super::BTreeSet<&str>,
+        stages: Option<&super::stages::Stages>,
     ) -> Self {
         let tracks = epic
             .edges
@@ -86,6 +88,10 @@ impl Diagram {
                 ),
                 sample: super::motion::Sample::default(),
                 in_review: review.contains(n.ticket.id.as_str()),
+                stage: stages
+                    .filter(|_| n.state == Status::Building)
+                    .and_then(|stages| stages.get(&n.ticket.id))
+                    .cloned(),
                 unblocks: n.unblocks,
                 origin: point(x(n.layer), y(n.row)),
             })

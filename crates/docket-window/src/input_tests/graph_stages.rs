@@ -1,0 +1,119 @@
+use super::*;
+use docket_wire::{Action, Reply};
+
+const TICKET: &str = "test-1.1";
+const REVIEW: &str = r#"- Stage log: {"at":"2026-12-19T10:00:00Z","kind":"stage","from":"build","to":"review","graph":"allowed"}
+"#;
+
+fn open(log: Option<&str>) -> (Session, std::path::PathBuf, std::path::PathBuf) {
+    let (mut shell, dir) = Session::fixture_shell();
+    let repo = dir.path().join("alpha");
+    let config = dir.path().join("config.toml");
+    let path = repo.join("builds/test-1.1/loop.md");
+    fs::write(&config, format!("repos = [{repo:?}]\n")).unwrap();
+    fs::write(
+        repo.join("tickets/test-1.1.md"),
+        COMPLETE
+            .replace("test-1", TICKET)
+            .replace("parent: null", "parent: test-1")
+            .replace("status: open", "status: in_progress"),
+    )
+    .unwrap();
+    if let Some(log) = log {
+        fs::write(
+            &path,
+            format!("# Loop: {TICKET} (factory blueprint pilot)\n\n- 2026-12-19 Fixture\n{log}"),
+        )
+        .unwrap();
+    }
+    shell.model = Some(Model::read(&config));
+    let mut s = Session::with_shell(shell, dir, 658., 760.);
+    send(&mut s, Action::Graph(Some("test-1".into())));
+    assert!(s.visible(TICKET));
+    (s, config, path)
+}
+
+fn send(s: &mut Session, action: Action) {
+    let reply = s.shell.update(&mut s.app, |shell, _| {
+        shell.request(Request::Send(action)).0
+    });
+    assert!(matches!(reply, Reply::State(_)), "{reply:?}");
+    s.draw();
+}
+
+#[test]
+fn building_node_follows_the_latest_logged_move() {
+    let (mut s, config, path) = open(Some(REVIEW));
+    assert!(
+        s.visible("node test-1.1 Review"),
+        "mid-review node has no Review label"
+    );
+    let watch = s.shell.update(&mut s.app, |shell, _| {
+        shell.model.as_ref().unwrap().watch.clone().unwrap()
+    });
+    let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+    writeln!(file, r#"- Stage log: {{"at":"2026-12-19T10:20:00Z","kind":"stage","from":"review","to":"try-it","graph":"allowed"}}"#).unwrap();
+    writeln!(file, r#"- Stage log: {{"at":"2026-12-19T10:21:00Z","kind":"event","event":"note","stage":"try-it"}}"#).unwrap();
+    drop(file);
+    s.app.allow_parking();
+    let wake = s
+        .app
+        .foreground_executor()
+        .block_with_timeout(Duration::from_secs(3), watch.changed());
+    assert!(
+        matches!(wake, Ok(Ok(()))),
+        "loop-only append did not wake the file watcher"
+    );
+    s.app.forbid_parking();
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert!(shell.install(Model::read(&config), std::time::Instant::now(), cx));
+    });
+    s.draw();
+    assert!(s.visible("node test-1.1 Try it"));
+    assert!(!s.visible("node test-1.1 Review"));
+    assert!(!s.visible("node test-1.1 Off graph"));
+}
+
+#[test]
+fn off_graph_move_marks_the_building_node() {
+    let (mut s, _, _) = open(Some(concat!(
+        r#"- Stage log: {"at":"2026-12-19T10:10:00Z","kind":"stage","from":"try-it","to":"correct","graph":"off-graph"}
+"#,
+        r#"- Stage log: {"at":"2026-12-19T10:11:00Z","kind":"event","event":"note","stage":"correct"}
+"#,
+    )));
+    assert!(s.visible("node test-1.1 Correct"));
+    assert!(s.visible("node test-1.1 Off graph"));
+}
+
+#[test]
+fn a_building_node_without_a_log_still_says_building() {
+    let (mut s, _, _) = open(None);
+    assert!(s.visible("node test-1.1 Building"));
+    assert!(!s.visible("node test-1.1 Off graph"));
+}
+
+#[test]
+fn epic_map_counts_the_off_graph_build_as_part_of_its_stage() {
+    let (mut s, config, _) = open(Some(
+        r#"- Stage log: {"at":"2026-12-19T10:10:00Z","kind":"stage","from":"try-it","to":"correct","graph":"off-graph"}
+"#,
+    ));
+    let staged = s.dir.path().join("alpha/tickets/test-1.1.md");
+    let fallback = staged.with_file_name("test-1.2.md");
+    let text = fs::read_to_string(&staged).unwrap();
+    fs::write(fallback, text.replace(TICKET, "test-1.2")).unwrap();
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert!(shell.install(Model::read(&config), std::time::Instant::now(), cx));
+    });
+    send(&mut s, Action::EpicMap(None));
+    let counts = "tile test-1 1 Correct · 1 Building";
+    let subset = "tile test-1 1 off graph";
+    assert!(s.visible(counts));
+    assert!(s.visible(subset));
+    send(&mut s, Action::AllProjects);
+    send(&mut s, Action::Tickets);
+    assert!(s.state().all_projects);
+    assert!(s.visible(counts));
+    assert!(s.visible(subset));
+}
