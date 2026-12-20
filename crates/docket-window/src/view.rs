@@ -83,6 +83,26 @@ impl Theme {
 }
 
 impl Shell {
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) fn observe_dock_badge(
+        cx: &mut Context<Self>,
+        mut update: impl FnMut(usize) + 'static,
+    ) {
+        let mut last = None;
+        // Observe model notifications rather than paints, including while inactive.
+        cx.observe_self(move |shell, _| {
+            let count = shell
+                .all_counts()
+                .into_iter()
+                .fold(0, usize::saturating_add);
+            if last != Some(count) {
+                last = Some(count);
+                update(count);
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn section(root: &std::path::Path, count: usize, t: Theme) -> Div {
         let name = model::name(root);
         div()

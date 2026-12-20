@@ -16,6 +16,7 @@ mod colours;
 mod design;
 mod divider;
 mod dock;
+mod dock_badge;
 mod docket_web_shots;
 mod finished;
 mod footer_menus;

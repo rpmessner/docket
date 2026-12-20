@@ -33,7 +33,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter"], optional = true }
 block2 = { version = "0.6.2", optional = true }
 objc2 = { version = "0.6.5", optional = true }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSResponder", "NSEvent", "block2", "objc2-core-foundation"], optional = true }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSDockTile", "NSResponder", "NSEvent", "block2", "objc2-core-foundation"], optional = true }
 notify = { version = "8.2", default-features = false, features = ["macos_fsevent"], optional = true }
 docket-fsm = { version = "0.1.0", path = "../docket-fsm", optional = true }
 gpui_platform = { version = "0.3", features = ["font-kit"], optional = true }
