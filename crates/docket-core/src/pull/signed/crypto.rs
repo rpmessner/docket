@@ -134,7 +134,10 @@ impl KeyProvider for UnavailableKeyProvider {
     }
 
     fn destroy(&self, _handle: &str) -> io::Result<()> {
-        Ok(())
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Cannot verify key deletion: no hardware key provider is configured on this host",
+        ))
     }
 
     fn public_key(&self, _handle: &str) -> Option<String> {
