@@ -12,6 +12,8 @@ use gpui::{Div, div, prelude::*, rgb};
 
 const HEADER_HELP: &str = "Approve records your assent in docket; Send back asks the coordinator for a fix. Neither merges or changes the pull request.";
 
+type QueueRow<'a> = (&'a Checkout, &'a Pull, &'a super::Cache);
+
 fn pull_color(t: Theme, state: State) -> u32 {
     match state {
         State::Approved => t.closed,
@@ -521,10 +523,58 @@ impl Shell {
                 .map(|(_, p, _)| *p)
                 .collect()
         };
+        list = self.combined_recorded_cards(list, recorded, &repo_stacked, t, cx);
+        for (repo, p, cache) in orphan_stacked {
+            let children = repo_stacked(&repo.root);
+            list = push_stack(list, p, &children, cache, true, t, &|pull| {
+                self.combined_pull_card(repo, pull, cache, t, cx)
+            });
+        }
+        if !other_target.is_empty() {
+            let mut section = pull_section(
+                t,
+                format!(
+                    "Other target branches {}",
+                    Theme::count_bracket(other_target.len())
+                ),
+                true,
+            );
+            for (repo, p, cache) in other_target {
+                let children = repo_stacked(&repo.root);
+                section = push_stack(section, p, &children, cache, true, t, &|pull| {
+                    self.combined_pull_card(repo, pull, cache, t, cx)
+                });
+            }
+            list = list.child(section);
+        }
+        if !unrecorded.is_empty() {
+            let mut section = pull_section(
+                t,
+                format!(
+                    "Managed on GitHub {}",
+                    Theme::count_bracket(unrecorded.len())
+                ),
+                true,
+            );
+            for (repo, p, cache) in unrecorded {
+                section = section.child(self.combined_pull_card(repo, p, cache, t, cx));
+            }
+            list = list.child(section);
+        }
+        list
+    }
+    fn combined_recorded_cards<'a>(
+        &self,
+        mut list: Div,
+        recorded: Vec<QueueRow<'a>>,
+        repo_stacked: &impl Fn(&std::path::Path) -> Vec<&'a Pull>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let mut sent = BTreeMap::<_, Vec<_>>::new();
         let mut rest = Vec::new();
         let render = |repo: &Checkout, pull: &Pull, cache: &super::Cache| {
-            if cache.waiting(pull) || cache.decision(pull) == State::SentBack {
+            if cache.scope(pull) == decision::Scope::Allowed {
                 self.listed_pull(repo, pull, t, cx)
             } else {
                 self.combined_pull_card(repo, pull, cache, t, cx)
@@ -569,45 +619,20 @@ impl Shell {
             }
             list = list.child(group);
         }
-        for (repo, p, cache) in rest.into_iter().chain(orphan_stacked) {
-            let children = repo_stacked(&repo.root);
-            list = push_stack(list, p, &children, cache, true, t, &|pull| {
-                self.combined_pull_card(repo, pull, cache, t, cx)
-            });
-        }
-        if !other_target.is_empty() {
-            let mut section = pull_section(
-                t,
-                format!(
-                    "Other target branches {}",
-                    Theme::count_bracket(other_target.len())
-                ),
+        for (repo, p, cache) in rest {
+            list = push_stack(
+                list,
+                p,
+                &repo_stacked(&repo.root),
+                cache,
                 true,
-            );
-            for (repo, p, cache) in other_target {
-                let children = repo_stacked(&repo.root);
-                section = push_stack(section, p, &children, cache, true, t, &|pull| {
-                    self.combined_pull_card(repo, pull, cache, t, cx)
-                });
-            }
-            list = list.child(section);
-        }
-        if !unrecorded.is_empty() {
-            let mut section = pull_section(
                 t,
-                format!(
-                    "Managed on GitHub {}",
-                    Theme::count_bracket(unrecorded.len())
-                ),
-                true,
+                &|pull| self.combined_pull_card(repo, pull, cache, t, cx),
             );
-            for (repo, p, cache) in unrecorded {
-                section = section.child(self.combined_pull_card(repo, p, cache, t, cx));
-            }
-            list = list.child(section);
         }
         list
     }
+
     fn unavailable_pulls(&self, repo: &Checkout, t: Theme) -> Option<Div> {
         self.model
             .as_ref()?
@@ -785,10 +810,10 @@ impl Shell {
             crate::menu::Subject::Pull(repo.root.clone(), url.clone(), p.head_ref_oid.clone());
         let combined = self.all_projects();
         let id = if combined {
-            gpui::ElementId::from(gpui::SharedString::from(format!(
-                "queue:{:?}:{}",
-                repo.root, p.number
-            )))
+            gpui::ElementId::from((
+                gpui::ElementId::Path(repo.root.as_path().into()),
+                format!("queue-{}", p.number),
+            ))
         } else {
             gpui::ElementId::from(("pull", p.number))
         };
