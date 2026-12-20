@@ -4,7 +4,7 @@ use docket_core::{
     coordinator::Config,
     slots::{Job, JobKind, Size, rank},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn open(width: f32, active: &[&str], ordered: &[&str], parked: &[&str]) -> Session {
     open_with_watch(width, active, ordered, parked, &[])
@@ -128,7 +128,7 @@ fn next_go_projects(s: &Session) -> Vec<String> {
         &jobs,
         &[],
         &builds.slot_settings(&names).unwrap(),
-        &Default::default(),
+        &BTreeSet::new(),
         &BTreeMap::new(),
     )
     .into_iter()
