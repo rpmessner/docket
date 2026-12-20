@@ -86,6 +86,38 @@ pub(super) fn send(machine: &Machine, op: herdr::Far<'_>) -> Option<docket_core:
     Some(receipt)
 }
 
+pub(super) struct PairRoute(pub(super) Machine);
+
+impl docket_core::pull::signed::exchange::Courier for PairRoute {
+    fn send(&self, request: &[u8]) -> std::io::Result<Vec<u8>> {
+        use std::io::{Error, ErrorKind};
+        let connected = || {
+            directory().is_some_and(|list| {
+                list.iter()
+                    .any(|m| m.key == self.0.key && m.name == self.0.name && m.state == "connected")
+            })
+        };
+        if !connected() {
+            return Err(ErrorKind::NotConnected.into());
+        }
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(15))
+            .ok_or_else(|| Error::from(ErrorKind::TimedOut))?;
+        let reply: Reply = herdr::far(&self.0.name, deadline, herdr::Far::Pair(request))?;
+        if !connected() || reply.code != 0 || reply.timed_out || reply.truncated {
+            return Err(ErrorKind::NotConnected.into());
+        }
+        if reply.stdout.len() > 22_000 {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let bytes = decode(&reply.stdout).ok_or_else(|| Error::from(ErrorKind::InvalidData))?;
+        if bytes.len() > docket_core::pull::signed::exchange_wire::LIMIT {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        Ok(bytes)
+    }
+}
+
 pub(super) fn fetch(machine: &Machine, lookup: &[String]) -> Result<Overview, Problem> {
     read(machine, herdr::Far::Snapshot(lookup))
 }

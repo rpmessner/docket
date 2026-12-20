@@ -25,6 +25,12 @@ const SESSION_BUDGET: usize = 64;
 
 type ResultOf<T> = Result<T, Refusal>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConsentEffect {
+    Wait,
+    Publish,
+}
+
 #[derive(Serialize)]
 #[serde(untagged)]
 enum Body {
@@ -345,8 +351,7 @@ impl Recorder {
         now: Now,
     ) -> ResultOf<Status> {
         let live = self.live(&target.session, &target.id)?;
-        live.consent(target, approving)?;
-        if live.state != State::Commit {
+        if live.consent(target, approving)? == ConsentEffect::Wait {
             return live.status(target);
         }
         // No further network operation or owner action occurs between validation and pin.
@@ -448,6 +453,7 @@ impl Recorder {
     }
 
     fn retire(&mut self, transcript: &str, epoch: u64, by: Direction, now: Now) -> io::Result<()> {
+        advance(State::Committed, Event::Revoke, Effect::Retire).map_err(Refusal::error)?;
         let journal = ApprovalJournal::new(self.trust.root().to_owned());
         self.trust.with_lock(|lock| {
             let record = lock
@@ -460,7 +466,12 @@ impl Recorder {
             journal.retire_epoch(transcript, epoch)?;
             self.provider.destroy(&record.key_handle)
         })?;
-        let _revoked = advance(State::Committed, Event::Revoke, Effect::Retire);
+        for finished in self.finished.values_mut() {
+            if matches!(finished, Finished::Published(p) if p.status.transcript_id == transcript && p.epoch == epoch)
+            {
+                *finished = Finished::Aborted(Refusal::Revoked);
+            }
+        }
         Ok(())
     }
 }
@@ -477,7 +488,9 @@ impl Finished {
 impl Attempt {
     fn reveal(&mut self, reveal: &Reveal) -> ResultOf<Revealed> {
         let state = advance(self.state, Event::Reveal, Effect::OpenTranscript)?;
-        if reveal.approving_contribution.projects != self.offer.projects {
+        if reveal.approving_contribution.projects != self.offer.projects
+            || reveal.approving_contribution.endpoint_id == self.contribution.endpoint_id
+        {
             return Err(Refusal::ScopeChanged);
         }
         let created = self
@@ -561,13 +574,17 @@ impl Attempt {
         Ok(target)
     }
 
-    fn consent(&mut self, target: &ProofTarget, approving: Option<&str>) -> ResultOf<()> {
+    fn consent(
+        &mut self,
+        target: &ProofTarget,
+        approving: Option<&str>,
+    ) -> ResultOf<ConsentEffect> {
         let transcript = self.target(target)?;
         let event = match approving {
             Some(signature) => {
                 if let Some(previous) = &transcript.approving_confirmation {
                     return if previous == signature {
-                        Ok(())
+                        Ok(ConsentEffect::Wait)
                     } else {
                         Err(Refusal::ExchangeConflict)
                     };
@@ -581,15 +598,20 @@ impl Attempt {
                 .map_err(invalid)?;
                 Event::ApprovingConsent
             }
-            None if transcript.recording_confirmation.is_some() => return Ok(()),
+            None if transcript.recording_confirmation.is_some() => return Ok(ConsentEffect::Wait),
             None => Event::RecordingConsent,
         };
         let next = machine::step(self.state, event).map_err(|_refused| Refusal::Inactive)?;
+        let mut decision = ConsentEffect::Wait;
         for effect in next.effects {
-            self.retain_consent(*effect, approving)?;
+            if *effect == Effect::Pin {
+                decision = ConsentEffect::Publish;
+            } else {
+                self.retain_consent(*effect, approving)?;
+            }
         }
         self.state = next.to;
-        Ok(())
+        Ok(decision)
     }
 
     fn retain_consent(&mut self, effect: Effect, approving: Option<&str>) -> ResultOf<()> {
@@ -606,8 +628,8 @@ impl Attempt {
                         .map_err(unavailable)?,
                 );
             }
-            Effect::Pin => {} // The caller executes the serialized trust-store write.
-            Effect::Reserve
+            Effect::Pin
+            | Effect::Reserve
             | Effect::OpenTranscript
             | Effect::ShowCode
             | Effect::ReleaseDecision

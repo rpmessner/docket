@@ -334,7 +334,7 @@ impl Shell {
                 cx.stop_propagation();
                 window.prevent_default();
                 if s.pairing.open() {
-                    s.pairing_cancel();
+                    s.pairing_cancel(cx);
                     cx.notify();
                 } else if s.go.menu.take().is_some() {
                     cx.notify();

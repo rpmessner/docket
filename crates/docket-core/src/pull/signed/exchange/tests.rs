@@ -329,6 +329,31 @@ fn lost_commit_reply_resolves_by_status_without_replaying_consent() {
 }
 
 #[test]
+fn recording_machine_exhausts_states_and_only_pins_after_both_consents() {
+    use super::machine::{self, Effect, Event, State};
+    let mut visited = 0_usize;
+    for row in machine::TABLE {
+        for &state in row.from {
+            let transition = machine::step(state, row.event);
+            assert_eq!(transition, row.result);
+            let pins = transition.is_ok_and(|next| next.effects.contains(&Effect::Pin));
+            assert_eq!(
+                pins,
+                matches!(
+                    (state, row.event),
+                    (State::ApprovingConfirmed, Event::RecordingConsent)
+                        | (State::RecordingConfirmed, Event::ApprovingConsent)
+                )
+            );
+            visited = visited.saturating_add(1);
+        }
+    }
+    assert_eq!(visited, 80);
+    assert!(machine::mermaid().contains("ApprovingConfirmed"));
+    assert!(machine::mermaid().contains("RecordingConfirmed"));
+}
+
+#[test]
 fn parser_refuses_duplicate_unknown_and_large_fields() {
     for bytes in [
         br#"{"v":1,"v":1,"store":"s","op":"hello","body":{}}"#.as_slice(),

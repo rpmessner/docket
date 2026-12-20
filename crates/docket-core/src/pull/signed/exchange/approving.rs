@@ -93,7 +93,9 @@ impl Approver {
             return Err(Refusal::Invalid.error());
         }
         let greeting: Greeting = self.call(Call::Hello(Hello {}))?;
-        if !valid_nonce_256(&greeting.session) {
+        if !valid_nonce_256(&greeting.session)
+            || greeting.recording_endpoint_id == self.identity.endpoint_id
+        {
             return Err(Refusal::Invalid.error());
         }
         let id = AttemptId {
