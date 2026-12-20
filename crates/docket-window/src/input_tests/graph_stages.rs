@@ -48,6 +48,7 @@ fn building_node_follows_the_latest_logged_move() {
         s.visible("node test-1.1 Review"),
         "mid-review node has no Review label"
     );
+    assert!(!s.visible("Graph node test-1.1 Building"));
     let watch = s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_ref().unwrap().watch.clone().unwrap()
     });
@@ -90,6 +91,7 @@ fn off_graph_move_marks_the_building_node() {
 fn a_building_node_without_a_log_still_says_building() {
     let (mut s, _, _) = open(None);
     assert!(s.visible("node test-1.1 Building"));
+    assert!(!s.visible("Graph node test-1.1 Building"));
     assert!(!s.visible("node test-1.1 Off graph"));
 }
 

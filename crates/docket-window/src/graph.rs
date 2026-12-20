@@ -916,6 +916,9 @@ impl Camera {
         )
     }
     fn card_status(self, t: Theme, card: &diagram::Card) -> Option<Div> {
+        if card.state == Status::Building {
+            return None;
+        }
         (pixels(self.length(WIDTH)) >= px(155.) && card.go.is_none() && !card.in_review).then(
             || {
                 let label = card.state.label();
