@@ -52,6 +52,7 @@ impl Timeline {
             .collect();
         let mut done: Vec<_> = ages
             .extract_if(.., |a| a.ticket.status() == docket_core::Status::Closed)
+            .filter(|a| a.ticket.ticket_type != docket_core::TicketType::Epic)
             .collect();
         done.sort_by_key(|a| std::cmp::Reverse(a.ticket.closed.as_deref()));
         docket_core::ages::triage_order(today, &mut ages);

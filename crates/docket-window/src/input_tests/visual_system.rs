@@ -360,11 +360,15 @@ const ATLAS_ROWS: &[TicketSpec<'_>] = &[
 ];
 
 fn atlas_status_fixture(width: f32) -> Session {
+    atlas_status_fixture_with(width, &[])
+}
+
+fn atlas_status_fixture_with(width: f32, extra: &[TicketSpec<'_>]) -> Session {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("atlas");
     fs::create_dir_all(root.join("tickets")).unwrap();
     init_git(&root, "atlas");
-    for &(id, title, kind, status, priority, parent, blocked) in ATLAS_ROWS {
+    for &(id, title, kind, status, priority, parent, blocked) in ATLAS_ROWS.iter().chain(extra) {
         write_ticket(
             &root,
             id,
@@ -503,6 +507,26 @@ fn status_vocabulary_timeline_words() {
         top = row.top();
     }
     assert!(!s.visible("atlas-1.5 Close as stale"));
+}
+
+#[test]
+fn status_vocabulary_timeline_keeps_closed_epics_out() {
+    let mut s = atlas_status_fixture_with(
+        1198.,
+        &[(
+            "atlas-0",
+            "Previous desk release",
+            "epic",
+            "closed",
+            1,
+            None,
+            &[],
+        )],
+    );
+    go_action(&mut s, Action::Timeline);
+    assert!(s.visible("Timeline atlas-1.5 Done"));
+    assert!(!s.visible("Timeline atlas-0 Closed"));
+    assert!(!s.visible("atlas-0"));
 }
 
 #[test]
