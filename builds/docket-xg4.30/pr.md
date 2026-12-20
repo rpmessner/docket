@@ -22,7 +22,7 @@ Visual change: docket-xg4.30/day-tip: hovering a day shows its tip (commit plus 
 
 Made-up data, native window, 1198×800 and 658×800.
 
-Captured: 9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc 475b15544b4bb630a69d28cade0a7c0c700c1966
+Captured: 1b77418e4fa020dde62be9b24967378f99176d11 d05b141ba59aee0df4dfb3c8166901a827b71e0e
 
 | Change | Before | After |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ Captured: 9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc 475b15544b4bb630a69d28cade0a7
 
 - **Before:** the rendered Timeline tests failed on the tip: titles shifted with their marks and the header took two lines.
   **After:** the Timeline tests pass and the after captures match the picked Quiet bars pictures.
-- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 475b1554 on base 9d4c274f.
+- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at d05b141b on base 1b77418e, after merging the work branch (drawer and status-vocabulary tests merged cleanly; the recorded approval label and all eight test rows stay covered).
 
 ## Merge Danger
 
