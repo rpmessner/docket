@@ -439,6 +439,79 @@ mod tests {
         rows.iter().map(|row| row.ticket.as_str()).collect()
     }
 
+    fn remote(home: &Path) -> docket_core::remote::AllocationSnapshot {
+        use std::process::Stdio;
+
+        let mut child = on(home, home, &["remote", "snapshot", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(br#"{"v":1,"read":"allocation"}"#)
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    #[test]
+    fn remote_snapshot_carries_the_machine_allocation() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let pear = home.join("pear");
+        let plum = home.join("plum");
+        let lime = home.join("lime");
+        for (root, prefix) in [
+            (&home, "apple"),
+            (&pear, "pear"),
+            (&plum, "plum"),
+            (&lime, "lime"),
+        ] {
+            project(&home, root, prefix);
+        }
+        configure(
+            &home,
+            &[&home, &pear, &plum, &lime],
+            "[builds]\nglobal = 8\n",
+        );
+        ok(&home, &home, &["capacity", "set", "7", "--owner", "--repo"]);
+        ok(&home, &pear, &["capacity", "set", "0", "--owner", "--repo"]);
+        for root in [&home, &home, &home, &pear] {
+            go(&home, root, &[]);
+        }
+        let working = [
+            "apple-1", "apple-2", "apple-3", "apple-4", "apple-5", "apple-6",
+        ];
+        herdr(&home, &working.map(|id| (id, "working")));
+        let allocation = remote(&home).allocation.expect("far allocation");
+        assert_eq!(allocation.total, 8);
+        assert_eq!(allocation.projects, ["apple", "pear", "plum", "lime"]);
+        let used = allocation.usage.expect("ranked counts");
+        assert_eq!(
+            (used.running, used.granted, used.waiting, used.lent),
+            (6, 1, 3, 2)
+        );
+        let for_apple = read(&home, &home);
+        let for_pear = read(&home, &pear);
+        assert_eq!(for_apple.running, Some(used.running));
+        assert_eq!(for_apple.granted.len(), used.granted);
+        assert_eq!(
+            for_apple
+                .waiting
+                .len()
+                .saturating_add(for_pear.waiting.len()),
+            used.waiting
+        );
+
+        std::fs::remove_file(home.join("bin/hc")).unwrap();
+        crate::executable::install(&home.join("bin/hc"), "#!/bin/sh\nexit 1\n", 0o700);
+        assert!(remote(&home).allocation.unwrap().usage.is_none());
+    }
+
     /// The 2026-12-18 jam, replayed: quota-stalled and turn-ended terminals
     /// hold no slot, and "8 of 8" appears only when 8 turns work.
     #[test]
@@ -940,6 +1013,9 @@ esac
         let shown = read(&home, &b);
         assert!(shown.granted.is_empty(), "{shown:?}");
         assert_eq!(shown.running, Some(0));
+        // The first configured repo is apple, but a window read is not its coordinator.
+        let usage = remote(&home).allocation.unwrap().usage.unwrap();
+        assert_eq!((usage.granted, usage.waiting), (0, 1));
         assert!(lines(&home).iter().all(|line| line.event != "seen"));
 
         // Apple's coordinator reads its grants: seen, then granted.

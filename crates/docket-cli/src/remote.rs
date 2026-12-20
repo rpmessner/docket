@@ -53,6 +53,14 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
         }
         "notify" => serde_json::to_vec(&book.notify(&serde_json::from_slice(&bytes)?)?)?,
         "retire" => serde_json::to_vec(&book.retire(&serde_json::from_slice(&bytes)?)?)?,
+        "snapshot" if version.read.as_deref() == Some("allocation") => {
+            let store = book.store.clone();
+            drop(book);
+            let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
+            let config = coordinator::Config::read()?;
+            let allocation = crate::slots::allocation(&config, &limits);
+            serde_json::to_vec(&remote::AllocationSnapshot { store, allocation })?
+        }
         "snapshot" if version.read.as_deref() == Some("detail") => {
             #[derive(serde::Deserialize)]
             #[serde(untagged)]
@@ -134,6 +142,7 @@ fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Ove
         reason: None,
         projects: vec![],
         global: None,
+        allocation_version: Some(1),
         next: (),
     };
     let config = docket_platform::window_config().and_then(|path| {

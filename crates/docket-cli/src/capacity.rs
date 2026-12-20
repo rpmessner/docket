@@ -19,6 +19,16 @@ use std::{
     path::PathBuf,
 };
 
+#[cfg(feature = "window")]
+pub(super) fn window_allocation(
+    path: &std::path::Path,
+) -> Option<docket_core::slots::reading::Allocation> {
+    let (Ok(limits), Ok(config)) = (Limits::read(path), Config::read()) else {
+        return None;
+    };
+    crate::slots::allocation(&config, &limits)
+}
+
 /// The total, guaranteed and shared builds. Only for a set total.
 fn total_line(total: u32, guaranteed: usize, shared: u32) -> String {
     let crowded = usize::try_from(total).unwrap_or(usize::MAX) < guaranteed;
@@ -208,7 +218,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
 
 /// Working build terminals' labels plus `--self` builds, which hold their
 /// slots with no working terminal: everything counted as running.
-fn counted(builds: &[String], reading: Option<&Reading>) -> Vec<String> {
+pub(super) fn counted(builds: &[String], reading: Option<&Reading>) -> Vec<String> {
     let mut builds = builds.to_vec();
     builds.extend(
         reading

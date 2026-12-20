@@ -105,7 +105,29 @@ pub(super) fn ticket_snapshot(data: Overview) -> Result<Overview, Problem> {
     Ok(data)
 }
 
+pub(super) fn allocation(
+    machine: &Machine,
+    store: &str,
+) -> Option<docket_core::slots::reading::Allocation> {
+    let Ok(reply) = snapshot_reply(machine, herdr::Far::Allocation) else {
+        return None;
+    };
+    if reply.code != 0 || reply.timed_out || reply.truncated {
+        return None;
+    }
+    let Ok(data) =
+        serde_json::from_slice::<docket_core::remote::AllocationSnapshot>(&decode(&reply.stdout)?)
+    else {
+        return None;
+    };
+    (data.store == store).then_some(data.allocation).flatten()
+}
+
 fn read(machine: &Machine, op: herdr::Far<'_>) -> Result<Overview, Problem> {
+    unpack(&snapshot_reply(machine, op)?)
+}
+
+fn snapshot_reply(machine: &Machine, op: herdr::Far<'_>) -> Result<Reply, Problem> {
     let deadline = Instant::now()
         .checked_add(Duration::from_secs(15))
         .ok_or(Problem::Failed("Invalid deadline"))?;
@@ -118,7 +140,7 @@ fn read(machine: &Machine, op: herdr::Far<'_>) -> Result<Overview, Problem> {
     }) {
         return Err(Problem::Lost);
     }
-    unpack(&reply.map_err(|_error| Problem::Failed("No complete reply from docket"))?)
+    reply.map_err(|_error| Problem::Failed("No complete reply from docket"))
 }
 
 pub(super) fn document(

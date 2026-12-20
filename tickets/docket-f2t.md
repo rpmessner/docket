@@ -2,7 +2,7 @@
 id: docket-f2t
 title: "docket registry adopt: copy foreman's project registry into docket's"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 433."
+stage: "end"
 ---
 
 ## For you

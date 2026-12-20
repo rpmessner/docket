@@ -138,6 +138,7 @@ struct Shell {
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
     gate_stalled: std::collections::BTreeMap<String, i64>,
     builds: Option<Vec<String>>,
+    allocation: Option<docket_core::slots::reading::Allocation>,
     chats: issue_chat::Chats,
     limits: builds::State,
     limit_error: Option<(Option<String>, String)>,
@@ -319,6 +320,7 @@ impl Shell {
             terminals: std::collections::BTreeMap::new(),
             gate_stalled: std::collections::BTreeMap::new(),
             builds: None,
+            allocation: None,
             chats: issue_chat::Chats::default(),
             limits: builds::State::Closed,
             limit_error: None,
@@ -632,6 +634,20 @@ pub fn run() -> io::Result<()> {
 /// # Errors
 /// Returns setup and window creation failures.
 pub fn run_on(initial: Option<String>) -> io::Result<()> {
+    launch(initial, None)
+}
+
+/// Open the window with the CLI's machine-wide capacity reader.
+/// # Errors
+/// Returns setup and window creation failures.
+pub fn run_on_with_allocation(
+    initial: Option<String>,
+    read: builds::ReadAllocation,
+) -> io::Result<()> {
+    launch(initial, Some(read))
+}
+
+fn launch(initial: Option<String>, read: Option<builds::ReadAllocation>) -> io::Result<()> {
     let path = docket_platform::window_config()?;
     jev::enable();
     let (result, failure) = mpsc::channel();
@@ -645,6 +661,9 @@ pub fn run_on(initial: Option<String>) -> io::Result<()> {
         let options = docket_platform::window_options(WindowBounds::Windowed(bounds));
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
+                if let Some(read) = read {
+                    Shell::poll_allocation(path.clone(), read, cx);
+                }
                 let mut shell = Shell::new(path, window, cx);
                 let restored_machine = initial.or_else(|| {
                     shell
