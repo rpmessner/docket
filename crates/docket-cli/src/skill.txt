@@ -135,9 +135,9 @@ Approve saves a receipt for the displayed head and notifies the coordinator:
 Run `docket pull show <url> --json`. Require exit zero, version=1, the exact
 pull URL, the full current GitHub commit ID as head, and approved=true. The
 `owner_approved` verdict has exactly six keys, including `approved_at` (UTC
-in RFC 3339). `records_only` has the same keys with null `approved_at`.
-`approval_carried` adds `approved_head`. Use carried or records-only approval
-only where the merge guards accept that reason. `blocked` lists open `blockers`
+in RFC 3339). `records_only`, `type_personal` and `type_prototyping` have the
+same keys with null `approved_at`. `approval_carried` adds `approved_head`.
+Use a reason only where the merge guards accept it. `blocked` lists open `blockers`
 and never authorizes a merge. Stop on any refusal. Old answers, legacy receipts
 and notices never authorize a merge. Use one literal --match-head-commit pin for
 that head. Never defer.
