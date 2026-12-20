@@ -10,17 +10,18 @@ mod jump;
 const SINGLE_ROW: u32 = 530;
 pub(super) use jump::Jump;
 
-// Board, List and the legend order: Blocked, Ready, Building, Done. A count
-// above zero on an open status is a tinted pill; zero and Done are muted text.
+// A count above zero on an open status is a tinted pill; zero and Done are muted text.
 fn counts(t: Theme, d: &Diagram, compact: bool) -> Div {
-    let [building, ready, blocked] = t.colors;
-    let mut chips = div().flex().flex_none().items_center().gap_2().text_xs();
-    for (state, label, color) in [
-        (Status::Blocked, "Blocked", blocked),
-        (Status::Ready, "Ready", ready),
-        (Status::Building, "Building", building),
-        (Status::Closed, "Done", t.muted),
-    ] {
+    let mut chips = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .when(compact, Styled::gap_1)
+        .text_xs();
+    for state in Status::DISPLAY_ORDER {
+        let label = state.label();
+        let color = t.color(state);
         let count = d.cards.iter().filter(|c| c.state == state).count();
         let bracket = Theme::count_bracket(count);
         let text = format!("{label} {bracket}");
@@ -37,6 +38,7 @@ fn counts(t: Theme, d: &Diagram, compact: bool) -> Div {
             .text_xs()
             .px_1()
             .gap(px(4.))
+            .when(compact, |chip| chip.px(px(2.)).gap(px(2.)))
             .id(label)
             .aria_label(text.clone())
             .child(mark)

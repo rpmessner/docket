@@ -227,6 +227,23 @@ mod carry {
     }
 
     #[test]
+    fn a_clean_tip_merge_carries_the_epic_closing_approval() {
+        let (repo, approved) = Repo::new(false);
+        repo.main_moves(
+            "docket.toml",
+            "prefix = 'test'\nwork_branch = 'feat/test-1-work'\n",
+        );
+        repo.git(&[
+            "update-ref",
+            "refs/remotes/origin/feat/test-1-work",
+            &approved,
+        ]);
+        let (clean, head) = repo.tip_merge();
+        assert!(clean);
+        assert_eq!(repo.verdict(&head, PLAIN), Ok(carried(&approved)));
+    }
+
+    #[test]
     fn a_clean_tip_merge_carries_the_approval() {
         let (repo, approved) = Repo::new(false);
         repo.main_moves("b.txt", "b2\n");
