@@ -444,6 +444,8 @@ fn overflowing_list_shows_bottom_handle_and_fitting_questions_shows_none() {
                 Theme::default().resolve(Some(appearance)).pinned();
             shell.activate(Event::ShowList, None, cx);
         });
+        s.draw();
+        s.hit("Questions");
         let png = shot_bytes(&mut s);
         let frame = image::load_from_memory(&png).expect("png").into_rgba8();
         let list_bounds = s.bounds("list viewport");
@@ -555,6 +557,8 @@ fn board_timeline_and_overflowing_questions_show_edge_cue() {
                 Theme::default().resolve(Some(appearance)).pinned();
             shell.activate(Event::Home, None, cx);
         });
+        s.draw();
+        s.hit("Questions");
         let map_png = shot_bytes(&mut s);
         let map_frame = image::load_from_memory(&map_png).expect("png").into_rgba8();
         let overview_bounds = s.bounds("overview viewport");
