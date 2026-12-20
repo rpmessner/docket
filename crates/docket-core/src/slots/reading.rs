@@ -99,6 +99,8 @@ pub struct Reading {
     pub ungranted: Vec<Occupied>,
     /// Otherwise empty guarantees currently held by shared work.
     pub lent: usize,
+    /// Slots still free after counting running builds, starts and grants.
+    pub free: usize,
 }
 
 /// The machine-wide part of a capacity read, for both Builds menus.
@@ -306,6 +308,9 @@ fn replay(history: &[WaitLine]) -> Replayed {
         let state = match line.event {
             Line::Startable | Line::Waiting | Line::Lapsed => State::Waiting,
             Line::Granted => State::Granted,
+            Line::Started if line.job == JobKind::New && line.terminal_turn.is_some() => {
+                State::Starting
+            }
             Line::Started => State::Running,
             Line::Freed => State::Stopped,
             Line::Left => State::NotStartable,
@@ -416,10 +421,12 @@ enum Access {
 }
 
 #[derive(Clone, Copy)]
-enum TurnEvidence {
+enum TurnEvidence<'a> {
     Working,
     /// The first working turn of a launch already logged while idle.
     LaunchContinues,
+    InitialIdle(&'a BuildTurn),
+    StillIdle,
     /// A stopped terminal proves the grant was used.
     StartedStopped,
     Stopped,
@@ -427,8 +434,8 @@ enum TurnEvidence {
 
 /// What one read sees of one job.
 #[derive(Clone, Copy)]
-struct Now {
-    turn: TurnEvidence,
+struct Now<'a> {
+    turn: TurnEvidence<'a>,
     /// Whether it may keep a wait or a grant, or join the line.
     access: Access,
     /// A `--self` build holds its slot with no working turn.
@@ -441,18 +448,22 @@ struct Now {
 
 /// The event this read fires for one job, if any. Evidence of a start comes
 /// before checking whether the grant should leave or lapse.
-fn event(state: State, now: Now) -> Option<Event> {
+fn event(state: State, now: Now<'_>) -> Option<Event> {
     match now.turn {
         TurnEvidence::LaunchContinues => return Some(Event::LaunchTurnWorking),
         TurnEvidence::Working => return (state != State::Running).then_some(Event::TurnWorking),
+        TurnEvidence::InitialIdle(_) if state == State::Granted => {
+            return Some(Event::StartSeenIdle);
+        }
         TurnEvidence::StartedStopped if state == State::Granted => {
             return Some(Event::StartSeenStopped);
         }
-        TurnEvidence::Stopped | TurnEvidence::StartedStopped => {}
+        TurnEvidence::StillIdle => return None,
+        TurnEvidence::Stopped | TurnEvidence::StartedStopped | TurnEvidence::InitialIdle(_) => {}
     }
     match state {
         State::Running if now.held => None,
-        State::Running => Some(Event::Freed),
+        State::Starting | State::Running => Some(Event::Freed),
         State::Waiting | State::Granted if now.access == Access::Closed => Some(Event::Left),
         State::Granted if now.expires.is_some_and(|expires| now.at >= expires) => {
             Some(Event::Lapsed)
@@ -536,7 +547,7 @@ fn apply(
                 starts.insert(record.project.clone(), now);
             }
         }
-        if mark == Line::Freed {
+        if *effect == Effect::LogIdleStart {
             line.terminal_turn = idle_launch.cloned();
         }
         lines.push(line);
@@ -551,7 +562,9 @@ fn apply(
         .flatten();
     record.state = step.to;
     record.granted = None;
-    record.terminal_turn = None;
+    record.terminal_turn = idle_launch
+        .filter(|_| step.effects.contains(&Effect::LogIdleStart))
+        .cloned();
     record.ungranted = step.effects.contains(&Effect::LogUngranted);
     lines
 }
@@ -611,10 +624,11 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
                     record.job = job.kind;
                 }
             }
+            let turn = turn_evidence(&record, seen, id, working);
             let fired = event(
                 record.state,
                 Now {
-                    turn: turn_evidence(&record, seen, id, working),
+                    turn,
                     access: if joins {
                         Access::Joins
                     } else if open.job(id, record.job).is_some() {
@@ -633,10 +647,11 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
             else {
                 break;
             };
-            let idle_launch = (fired == Some(Event::StartSeenStopped)
-                && record.job == JobKind::New)
-                .then(|| observation(seen, id).and_then(BuildObservation::initial_idle_turn))
-                .flatten();
+            let idle_launch = if let TurnEvidence::InitialIdle(turn) = turn {
+                Some(turn)
+            } else {
+                None
+            };
             lines.extend(apply(
                 &mut record,
                 id,
@@ -686,7 +701,9 @@ fn act(
     match action {
         Action::Ask { job, .. } => {
             let queued = matches!(record.state, State::Waiting | State::Granted);
-            if record.state == State::Running || (queued && record.job.finishing()) {
+            if matches!(record.state, State::Starting | State::Running)
+                || (queued && record.job.finishing())
+            {
                 return Err(Refusal::Queued(record.state));
             }
             let inputs = open.job(ticket, job).ok_or(Refusal::NotOpen)?;
@@ -749,7 +766,7 @@ const fn logged(effect: Effect) -> Option<Line> {
         Effect::LogStartable => Some(Line::Startable),
         Effect::LogWaiting => Some(Line::Waiting),
         Effect::LogLeft => Some(Line::Left),
-        Effect::LogStarted | Effect::LogContinued => Some(Line::Started),
+        Effect::LogStarted | Effect::LogIdleStart | Effect::LogContinued => Some(Line::Started),
         Effect::LogFreed => Some(Line::Freed),
         Effect::LogLapsed => Some(Line::Lapsed),
         Effect::LogGranted => Some(Line::Granted),
@@ -765,16 +782,30 @@ fn observation<'a>(seen: &Seen<'a>, ticket: &str) -> Option<&'a BuildObservation
     seen.live_builds.get(ticket)?.as_ref()
 }
 
-fn turn_evidence(record: &Record, seen: &Seen<'_>, ticket: &str, working: bool) -> TurnEvidence {
-    let tracked = observation(seen, ticket).zip(record.terminal_turn.as_ref());
+fn turn_evidence<'a>(
+    record: &Record,
+    seen: &Seen<'a>,
+    ticket: &str,
+    working: bool,
+) -> TurnEvidence<'a> {
+    let build = observation(seen, ticket);
+    let tracked = build.zip(record.terminal_turn.as_ref());
     if working {
-        if record.state == State::Stopped
+        if matches!(record.state, State::Starting | State::Stopped)
             && record.job == JobKind::New
             && tracked.is_some_and(|(build, before)| build.is_working_turn(before))
         {
             return TurnEvidence::LaunchContinues;
         }
         return TurnEvidence::Working;
+    }
+    if record.job == JobKind::New
+        && let Some(turn) = build.and_then(BuildObservation::initial_idle_turn)
+    {
+        if record.state == State::Starting && record.terminal_turn.as_ref() == Some(turn) {
+            return TurnEvidence::StillIdle;
+        }
+        return TurnEvidence::InitialIdle(turn);
     }
     let started = match record.job {
         JobKind::New | JobKind::DesignRound => seen.live_builds.contains_key(ticket),
@@ -989,7 +1020,7 @@ fn rank_and_report(
     occupied.extend(
         records
             .iter()
-            .filter(|(_, record)| record.state == State::Granted)
+            .filter(|(_, record)| matches!(record.state, State::Granted | State::Starting))
             .map(occupant),
     );
     let places: BTreeMap<&str, usize> = line(&waiting, &occupied, seen.settings, &starts)
@@ -1030,6 +1061,7 @@ fn rank_and_report(
             .filter_map(|job| Some((job.ticket.clone(), records.get(&job.ticket)?.lapsed?)))
             .collect(),
         lent: lent(&occupied, seen.settings),
+        free: seen.settings.total.saturating_sub(occupied.len()),
         self_builds,
         ungranted,
     }
@@ -1083,7 +1115,11 @@ pub fn standings(history: &[WaitLine], now: Timestamp) -> BTreeMap<String, Stand
                 }
                 State::Granted => Standing::Granted(record.job),
                 State::Running if record.job == JobKind::SelfBuild => Standing::SelfBuild,
-                State::NotStartable | State::Running | State::Stopped | State::Done => {
+                State::NotStartable
+                | State::Starting
+                | State::Running
+                | State::Stopped
+                | State::Done => {
                     return None;
                 }
             };

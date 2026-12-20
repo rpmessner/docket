@@ -162,7 +162,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         .flat_map(|r| &r.waiting)
         .filter(|queued| Some(queued.project.as_str()) == prefix)
         .collect();
-    let free = free(reading, settings.total, capacity.running);
+    let free = reading.map(|reading| reading.free);
     let ungranted = ungranted(reading);
     let granted_ids: BTreeSet<&str> = granted.iter().map(|g| g.ticket.as_str()).collect();
     let waiting_ids: BTreeSet<&str> = waiting.iter().map(|w| w.ticket.as_str()).collect();
@@ -217,17 +217,6 @@ pub(super) fn counted(builds: &[String], reading: Option<&Reading>) -> Vec<Strin
             .map(|held| held.ticket.clone()),
     );
     builds
-}
-
-/// Total minus running builds and every project's live grants, once ranked.
-fn free(reading: Option<&Reading>, total: Option<u32>, running: Option<usize>) -> Option<usize> {
-    let ((reading, total), running) = reading.zip(total).zip(running)?;
-    Some(
-        usize::try_from(total)
-            .unwrap_or(usize::MAX)
-            .saturating_sub(running)
-            .saturating_sub(reading.granted.len()),
-    )
 }
 
 /// Every project's running jobs that started without a grant.
