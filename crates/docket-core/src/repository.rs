@@ -61,6 +61,7 @@ pub(crate) fn io(path: &Path, source: std::io::Error) -> RepositoryError {
 #[derive(Debug, Default)]
 struct HoldSnapshot {
     records: BTreeMap<String, crate::pickup::Hold>,
+    unreadable: BTreeSet<String>,
     approvals: BTreeSet<String>,
 }
 

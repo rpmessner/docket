@@ -687,6 +687,9 @@ fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 let mut shell = Shell::new(path, read_slots, window, cx);
+                if let Ok(peer) = pairing::live::Live::start(shell.machines.signed_gate(), cx) {
+                    shell.pairing.peer = peer;
+                }
                 shell.slots = read_slots.map(|_| SlotReading::Loading);
                 let restored_machine = initial.or_else(|| {
                     shell

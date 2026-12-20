@@ -1,10 +1,11 @@
-use super::{Pull, Receipt, Shell, decision, delivery};
-use docket_core::pull::sent_back::{Attempt, Delivery, Record};
+use super::{Pull, Receipt, Shell, decision};
+use docket_core::owner_ops::pull_notice::ApprovalNotice;
+use docket_core::pull::sent_back::{Attempt, Record};
 use gpui::{AppContext, Context};
 use std::path::Path;
 
 pub(super) enum Notice {
-    Approval(bool, (String, String)),
+    Approval(ApprovalNotice),
     Fix {
         record: Box<Record>,
         attempt: Attempt,
@@ -14,54 +15,9 @@ pub(super) enum Notice {
 impl Notice {
     pub(super) fn watched(&self) -> bool {
         match self {
-            Self::Approval(watched, _) | Self::Fix { watched, .. } => *watched,
+            Self::Approval(approval) => approval.watched(),
+            Self::Fix { watched, .. } => *watched,
         }
-    }
-    pub(super) fn record(
-        &self,
-        root: &Path,
-        url: &str,
-        result: &Result<(), delivery::DeliveryError>,
-    ) -> Result<(), String> {
-        match self {
-            Self::Approval(watched, (_, head)) => {
-                crate::wake::record_approval(root, url, head, *watched, result)
-                    .map(|_| ())
-                    .map_err(|e| format!("Could not save notice: {e}"))
-            }
-            Self::Fix { .. } => Ok(()),
-        }
-    }
-    pub(super) fn send_result(
-        &self,
-        address: &docket_core::coordinator::Route,
-        url: &str,
-    ) -> Result<(), delivery::DeliveryError> {
-        match self {
-            Self::Approval(..) => delivery::watched_pull(address, url),
-            Self::Fix { record, .. } => delivery::sent_back_result(address, record),
-        }
-    }
-    pub(super) fn finish(self, receipt: &Receipt) -> Option<(Record, bool)> {
-        let Self::Fix {
-            mut record,
-            attempt,
-            ..
-        } = self
-        else {
-            return None;
-        };
-        record.delivery = match receipt {
-            Receipt::Sent(target) => Delivery::Sent(target.clone()),
-            Receipt::Failed(target) => Delivery::Failed(target.clone()),
-            Receipt::Local => Delivery::Local,
-            Receipt::Saving
-            | Receipt::Unsaved(_)
-            | Receipt::WorkBranchUnknown
-            | Receipt::Telling(_) => Delivery::Unknown,
-        };
-        let saved = attempt.save(&record).is_ok();
-        Some((*record, saved))
     }
 }
 

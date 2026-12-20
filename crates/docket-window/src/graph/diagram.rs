@@ -14,8 +14,44 @@ pub(super) struct Card {
     pub finished: bool,
     pub sample: super::motion::Sample,
     pub in_review: bool,
+    pub stage: Option<super::stages::Stage>,
     pub unblocks: usize,
     pub origin: Pos,
+}
+impl Card {
+    fn new(
+        node: &graph::Node<'_>,
+        repo: &super::Repository,
+        review: &super::BTreeSet<&str>,
+        live: Option<&super::BTreeSet<String>>,
+        stages: Option<&super::stages::Stages>,
+        origin: Pos,
+    ) -> Self {
+        let ticket = node.ticket;
+        let state = if ticket.ticket_type == docket_core::TicketType::Epic {
+            node.state
+        } else {
+            graph::display_state(repo, ticket, live)
+        };
+        Self {
+            id: ticket.id.clone(),
+            title: ticket.title.clone(),
+            state,
+            finished: repo.finished_epic(&ticket.id).is_some(),
+            go: repo.finished_epic(&ticket.id).map_or_else(
+                || crate::go::wording(ticket).label,
+                |_| Some("Finished".into()),
+            ),
+            sample: super::motion::Sample::default(),
+            in_review: review.contains(ticket.id.as_str()),
+            stage: stages
+                .filter(|_| state == Status::Building)
+                .and_then(|stages| stages.get(&ticket.id))
+                .cloned(),
+            unblocks: node.unblocks,
+            origin,
+        }
+    }
 }
 pub(super) struct Line {
     pub from: String,
@@ -47,6 +83,7 @@ impl Diagram {
         repo: &super::Repository,
         review: &super::BTreeSet<&str>,
         live: Option<&super::BTreeSet<String>>,
+        stages: Option<&super::stages::Stages>,
     ) -> Self {
         let tracks = epic
             .edges
@@ -76,24 +113,7 @@ impl Diagram {
         let cards = epic
             .nodes
             .iter()
-            .map(|n| Card {
-                id: n.ticket.id.clone(),
-                title: n.ticket.title.clone(),
-                state: if n.ticket.ticket_type == docket_core::TicketType::Epic {
-                    n.state
-                } else {
-                    graph::display_state(repo, n.ticket, live)
-                },
-                finished: repo.finished_epic(&n.ticket.id).is_some(),
-                go: repo.finished_epic(&n.ticket.id).map_or_else(
-                    || crate::go::wording(n.ticket).label,
-                    |_| Some("Finished".into()),
-                ),
-                sample: super::motion::Sample::default(),
-                in_review: review.contains(n.ticket.id.as_str()),
-                unblocks: n.unblocks,
-                origin: point(x(n.layer), y(n.row)),
-            })
+            .map(|n| Card::new(n, repo, review, live, stages, point(x(n.layer), y(n.row))))
             .collect();
         let mut lines = Vec::new();
         for edge in &epic.edges {

@@ -1,8 +1,12 @@
-use super::{Diagram, Shell, Theme, Viewport};
+use super::{Diagram, Shell, Status, Theme, Viewport, stages::Counts};
 mod links;
 use crate::overview::{Effect, Event, Item, Overview, State};
-use docket_core::graph::EpicGroup;
+use docket_core::{
+    Repository,
+    graph::{self, EpicGroup},
+};
 use gpui::{Div, div, prelude::*, rgb};
+use std::collections::BTreeMap;
 
 // The map can hide the graph Escape will reopen. Board's No project
 // tile also hides a real epic, which the next Graph click must resume.
@@ -120,6 +124,22 @@ impl Shell {
         }
         drop(self.epic_map(None, Some(id)));
     }
+    fn epic_stage_counts<'a>(&'a self, repo: &'a Repository) -> BTreeMap<&'a str, Counts<'a>> {
+        let stages = self.model.as_ref().and_then(|m| m.stages.get(&repo.root));
+        let mut counts = BTreeMap::<_, Counts<'_>>::new();
+        for ticket in repo.list(None, None) {
+            if let Some(parent) = ticket.parent.as_deref()
+                && graph::state(repo, ticket, self.live.as_ref()) == Status::Building
+            {
+                counts
+                    .entry(parent)
+                    .or_default()
+                    .add(stages.and_then(|s| s.get(&ticket.id)));
+            }
+        }
+        counts
+    }
+
     pub(crate) fn grouped_graph(&self, t: Theme, cx: &Context<Self>) -> Div {
         let map = &self.graph.map;
         let mut list = div()
@@ -137,6 +157,7 @@ impl Shell {
                 continue;
             }
             empty = false;
+            let counts = self.epic_stage_counts(repo);
             list = list.child(
                 div()
                     .id(gpui::SharedString::from(
@@ -148,14 +169,17 @@ impl Shell {
                         &tiles,
                         |p, selected| {
                             div()
-                                .child(graph_tile(
-                                    &p.summary,
-                                    p.id(),
-                                    p.title.clone(),
-                                    100,
-                                    selected,
-                                    t,
-                                ))
+                                .child(
+                                    graph_tile(
+                                        &p.summary,
+                                        p.id(),
+                                        p.title.clone(),
+                                        100,
+                                        selected,
+                                        t,
+                                    )
+                                    .children(counts.get(p.id()).and_then(|c| c.row(p.id(), t))),
+                                )
                                 .children(self.finished_action(repo, p.id(), t, cx))
                         },
                         &repo.root,
@@ -282,6 +306,10 @@ impl Item for Diagram {
         self.summary.group
     }
     fn content(&self, t: Theme, _: Option<Div>, selected: bool) -> Div {
+        let mut counts = Counts::default();
+        for card in self.cards.iter().filter(|c| c.state == Status::Building) {
+            counts.add(card.stage.as_ref());
+        }
         graph_tile(
             &self.summary,
             &self.id,
@@ -290,10 +318,11 @@ impl Item for Diagram {
             selected,
             t,
         )
+        .children(counts.row(&self.id, t))
     }
 }
 fn graph_tile(
-    summary: &docket_core::graph::Summary,
+    summary: &graph::Summary,
     id: &str,
     title: String,
     light: u64,
