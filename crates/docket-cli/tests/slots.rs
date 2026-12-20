@@ -924,32 +924,7 @@ esac
         assert!(twice.contains("holds no --self build slot"), "{twice}");
     }
 
-    #[test]
-    fn a_self_fix_holds_its_slot_while_the_original_pull_is_open() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = root_path(&dir);
-        let (a, b) = (home.join("a"), home.join("b"));
-        project(&home, &a, "apple");
-        project(&home, &b, "pear");
-        configure(&home, &[&a, &b], "[builds]\nglobal = 1\n");
-        coordinator_herdr(&home, &a);
-        let fix = go(&home, &a, &[]);
-        let folder = a.join("builds").join(&fix);
-        std::fs::create_dir_all(&folder).unwrap();
-        File::create(folder.join("report.md")).unwrap();
-        assert!(
-            Command::new("git")
-                .current_dir(&a)
-                .args([
-                    "remote",
-                    "add",
-                    "origin",
-                    "https://github.com/test/apple.git",
-                ])
-                .status()
-                .unwrap()
-                .success()
-        );
+    fn install_ordered_self_fix_readers(home: &Path, fix: &str) {
         // Apple reaches the snapshot with the lock before Pear finishes reading
         // repository facts. Neither can append before both reads have begun.
         let wait = r#"wait_for() {
@@ -987,6 +962,35 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
 "#
         );
         crate::executable::install(&home.join("bin/gh"), &gh, 0o700);
+    }
+
+    #[test]
+    fn a_self_fix_holds_its_slot_while_the_original_pull_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let (a, b) = (home.join("a"), home.join("b"));
+        project(&home, &a, "apple");
+        project(&home, &b, "pear");
+        configure(&home, &[&a, &b], "[builds]\nglobal = 1\n");
+        coordinator_herdr(&home, &a);
+        let fix = go(&home, &a, &[]);
+        let folder = a.join("builds").join(&fix);
+        std::fs::create_dir_all(&folder).unwrap();
+        File::create(folder.join("report.md")).unwrap();
+        assert!(
+            Command::new("git")
+                .current_dir(&a)
+                .args([
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://github.com/test/apple.git",
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        install_ordered_self_fix_readers(&home, &fix);
         assert_eq!(pickup(&home, &a, &fix), "in_review");
         let waiting = go(&home, &b, &[]);
         let asked: Asked = serde_json::from_slice(&ok(
@@ -1028,9 +1032,12 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         );
         assert_eq!((apple.running, pear.running), (Some(1), Some(1)));
 
-        std::fs::write(folder.join("report.md"), "Edit to the original report").unwrap();
+        File::create(folder.join("report.md"))
+            .unwrap()
+            .write_all(b"Edit to the original report")
+            .unwrap();
         assert_eq!(read(&home, &b).running, Some(1));
-        std::fs::write(folder.join("report-r2.md"), "Fix round report").unwrap();
+        File::create(folder.join("report-r2.md")).unwrap();
         let complete = read(&home, &b);
         assert_eq!(complete.running, Some(0));
         assert_eq!(complete.granted[0].ticket, waiting);

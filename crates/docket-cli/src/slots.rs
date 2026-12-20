@@ -11,7 +11,7 @@ use docket_core::{
     pickup::Pickup,
     slots::{
         JobKind, Occupied, SlotSettings,
-        history::History,
+        history::{History, WaitLine},
         inputs, notice,
         reading::{self, Action, Reading, Refusal, Seen},
     },
@@ -338,6 +338,25 @@ fn report_round(repo: &Repository, ticket: &str) -> io::Result<u64> {
     docket_core::doc::latest_report_round(&main, ticket)
 }
 
+/// Round evidence to read under the history lock. Unreadable reports do not free a slot.
+fn report_rounds(
+    history: &[WaitLine],
+    action: Option<Action<'_>>,
+    repos: &[&Repository],
+) -> BTreeMap<String, u64> {
+    reading::report_tickets(history, action)
+        .into_iter()
+        .filter_map(|id| {
+            let (prefix, _) = id.split_once('-')?;
+            let repo = repos.iter().find(|repo| repo.prefix() == Some(prefix))?;
+            match report_round(repo, id) {
+                Ok(round) => Some((id.to_owned(), round)),
+                Err(_unreadable) => None,
+            }
+        })
+        .collect()
+}
+
 /// The reader's facts: the first project is always the reader.
 fn reader_facts(projects: Vec<Project<'_>>) -> Facts {
     projects
@@ -351,7 +370,7 @@ fn rank(
     projects: &[Project<'_>],
     snapshot: &Snapshot,
     settings: &SlotSettings,
-    history: &[docket_core::slots::history::WaitLine],
+    history: &[WaitLine],
     coordinator: Option<&str>,
     action: Option<Action<'_>>,
     built: &BTreeSet<String>,
@@ -436,16 +455,7 @@ fn rank(
             ticket,
         })
         .collect();
-    // Read the report baseline and its successors under the same lock as history.
-    // Unreadable reports are not evidence that a running round is done.
-    let reports = reading::report_tickets(history, action)
-        .into_iter()
-        .filter_map(|id| {
-            let (prefix, _) = id.split_once('-')?;
-            let repo = repos.iter().find(|repo| repo.prefix() == Some(prefix))?;
-            Some((id.to_owned(), report_round(repo, id).ok()?))
-        })
-        .collect();
+    let reports = report_rounds(history, action, &repos);
     let seen = Seen {
         now: whole_second(Timestamp::now()),
         settings,
