@@ -4,7 +4,7 @@ title: "Question card's 'Ask for more evidence' and 'Not now' lose their border 
 type: bug
 status: open
 priority: 2
-parent: null
+parent: docket-xg4
 blocked_by: []
 related: []
 supersedes: []
@@ -13,6 +13,7 @@ labels: ["design"]
 created: 2026-12-18
 closed: null
 close_reason: null
+stage: "build"
 ---
 
 ## For you

@@ -51,6 +51,26 @@ fn stack() -> Div {
 fn row() -> Div {
     div().flex().flex_wrap().items_center().gap_2()
 }
+fn secondary_actions(
+    t: Theme,
+    ask: gpui::Stateful<Div>,
+    later: Option<gpui::Stateful<Div>>,
+) -> Div {
+    match (t.is_light(), later) {
+        (true, Some(later)) => {
+            let fill = rgb(t.wash(t.foreground, 10));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(ask.bg(fill))
+                .child(later.bg(fill))
+        }
+        (_, later) => kit::group(t)
+            .child(ask.border_0())
+            .children(later.map(Styled::border_0)),
+    }
+}
 fn label(text: &'static str, t: Theme) -> Div {
     div().text_xs().text_color(rgb(t.muted)).child(text)
 }
@@ -921,20 +941,18 @@ impl Shell {
                 return body;
             }
             actions = actions.child(
-                kit::group(t)
-                    .ml_auto()
-                    .child(
-                        button(
-                            "ask",
-                            "Ask for more evidence",
-                            false,
-                            Response::RequestEvidence,
-                        )
-                        .border_0(),
-                    )
-                    .when(h.status == Status::Open, |g| {
-                        g.child(button("later", "Not now", false, Response::SetAside).border_0())
-                    }),
+                secondary_actions(
+                    t,
+                    button(
+                        "ask",
+                        "Ask for more evidence",
+                        false,
+                        Response::RequestEvidence,
+                    ),
+                    (h.status == Status::Open)
+                        .then(|| button("later", "Not now", false, Response::SetAside)),
+                )
+                .ml_auto(),
             );
         } else if inputs.online && h.status == Status::Answered {
             actions = actions.child(button("reopen", "Change answer", false, Response::Reopen));
