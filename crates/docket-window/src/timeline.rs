@@ -10,6 +10,7 @@ pub(super) use triage::Decisions;
 pub(super) struct Timeline {
     days: i32,
     rows: Vec<Row>,
+    done: Vec<Row>,
     // Reuse the history read for List, including tickets omitted from Timeline.
     pub(super) dates: std::collections::BTreeMap<String, (i32, i32)>,
 }
@@ -49,30 +50,38 @@ impl Timeline {
                 (a.ticket.id.clone(), (a.age_days, latest))
             })
             .collect();
+        let mut done: Vec<_> = ages
+            .extract_if(.., |a| a.ticket.status() == docket_core::Status::Closed)
+            .filter(|a| a.ticket.ticket_type != docket_core::TicketType::Epic)
+            .collect();
+        done.sort_by_key(|a| std::cmp::Reverse(a.ticket.closed.as_deref()));
         docket_core::ages::triage_order(today, &mut ages);
         let days = ages
             .iter()
+            .chain(&done)
             .map(|a| a.age_days)
             .max()
             .unwrap_or_default()
             .max(1);
-        let rows = ages
-            .into_iter()
-            .map(|a| Row {
-                id: a.ticket.id.clone(),
-                title: a.ticket.title.clone(),
-                age: a.age_days,
-                idle: a.effective_idle_days,
-                commit: a.idle_days,
-                note: a.last_note.and_then(|d| days_ago(today, d)),
-                since: a.status_since.as_deref().and_then(|d| days_ago(today, d)),
-                single: a.commits == Some(1),
-            })
-            .collect();
-        Self { days, rows, dates }
+        let row = |a: Age<'_>| Row {
+            id: a.ticket.id.clone(),
+            title: a.ticket.title.clone(),
+            age: a.age_days,
+            idle: a.effective_idle_days,
+            commit: a.idle_days,
+            note: a.last_note.and_then(|d| days_ago(today, d)),
+            since: a.status_since.as_deref().and_then(|d| days_ago(today, d)),
+            single: a.commits == Some(1),
+        };
+        Self {
+            days,
+            rows: ages.into_iter().map(row).collect(),
+            done: done.into_iter().map(row).collect(),
+            dates,
+        }
     }
     pub(super) fn contains(&self, id: &str) -> bool {
-        self.rows.iter().any(|row| row.id == id)
+        self.rows.iter().chain(&self.done).any(|row| row.id == id)
     }
     fn axis(&self, width: i32, view: Viewport) -> Axis {
         let days = view.span.unwrap_or(self.days).clamp(1, self.days);
@@ -179,8 +188,7 @@ mod tests {
         use crate::graph::Event;
         let chart = Timeline {
             days: 60,
-            dates: std::collections::BTreeMap::default(),
-            rows: Vec::new(),
+            ..Timeline::default()
         };
         let mut view = Viewport::default();
         view.zoom(chart.axis(120, view), true);

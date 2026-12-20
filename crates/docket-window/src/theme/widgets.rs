@@ -1,4 +1,5 @@
 use super::Theme;
+use docket_core::graph::State;
 use gpui::{App, Div, FontWeight, div, prelude::*, px, rgb};
 
 // A capture creates its own GPUI app and text system, even in the same process.
@@ -162,17 +163,25 @@ impl Theme {
         div().flex_none().size(px(7.)).rounded_full().bg(rgb(color))
     }
 
-    pub(crate) fn state_mark_sized(self, state: docket_core::graph::State, size: f32) -> Div {
+    pub(crate) fn color(self, state: State) -> u32 {
+        let [building, ready, blocked] = self.colors;
+        match state {
+            State::Blocked => blocked,
+            State::Ready => ready,
+            State::Building => building,
+            State::Stalled => self.needs_you,
+            State::Closed => self.closed,
+        }
+    }
+
+    pub(crate) fn state_mark_sized(self, state: State, size: f32) -> Div {
         Self::state_mark_colored(state, self.color(state), size)
     }
 
-    pub(crate) fn state_mark_colored(
-        state: docket_core::graph::State,
-        color: u32,
-        size: f32,
-    ) -> Div {
+    pub(crate) fn state_mark_colored(state: State, color: u32, size: f32) -> Div {
         const READY_RING: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="2.8"/></svg>"#;
         const BLOCKED_SLASH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.6"/><line x1="6.4" y1="6.4" x2="17.6" y2="17.6" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>"#;
+        const STALLED_BARS: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M5 4h4v16H5zm10 0h4v16h-4z"/></svg>"#;
         const DONE_DOT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.2" fill="currentColor"/></svg>"#;
         let slot = div()
             .flex()
@@ -180,7 +189,7 @@ impl Theme {
             .items_center()
             .justify_center()
             .size(px(size));
-        if state == docket_core::graph::State::Building {
+        if state == State::Building {
             return slot.child(
                 Icon::Working
                     .draw(size, color)
@@ -188,9 +197,10 @@ impl Theme {
             );
         }
         let bytes = match state {
-            docket_core::graph::State::Ready => READY_RING,
-            docket_core::graph::State::Blocked => BLOCKED_SLASH,
-            docket_core::graph::State::Closed | docket_core::graph::State::Building => DONE_DOT,
+            State::Ready => READY_RING,
+            State::Blocked => BLOCKED_SLASH,
+            State::Stalled => STALLED_BARS,
+            State::Closed | State::Building => DONE_DOT,
         };
         slot.child(
             gpui::svg()
@@ -201,7 +211,7 @@ impl Theme {
         )
     }
 
-    pub(crate) fn state_mark(self, state: docket_core::graph::State) -> Div {
+    pub(crate) fn state_mark(self, state: State) -> Div {
         self.state_mark_sized(state, 13.).size(px(14.))
     }
 

@@ -300,7 +300,7 @@ impl Viewport {
             let diagrams: Vec<_> = graph
                 .epics
                 .iter()
-                .map(|epic| Diagram::new(epic, repo, &review))
+                .map(|epic| Diagram::new(epic, repo, &review, live))
                 .collect();
             self.current = prior.unwrap_or_else(|| {
                 crate::overview::first_epic(diagrams.iter().map(|d| d.summary.group))
@@ -809,18 +809,15 @@ fn legend(t: Theme) -> Div {
         .py_2()
         .text_xs()
         .text_color(rgb(t.muted));
-    for (label, state) in [
-        ("Blocked", Status::Blocked),
-        ("Ready", Status::Ready),
-        ("Building", Status::Building),
-        ("Done", Status::Closed),
-    ] {
+    for state in Status::DISPLAY_ORDER {
+        let label = state.label();
         row = row.child(
             div()
                 .flex()
                 .gap_1()
                 .items_center()
                 .child(t.state_mark_sized(state, 11.))
+                .map(crate::hit!(format!("Graph legend {label}")))
                 .child(label),
         );
     }
@@ -910,6 +907,19 @@ impl Camera {
                 }),
         )
     }
+    fn card_status(self, t: Theme, card: &diagram::Card) -> Option<Div> {
+        (pixels(self.length(WIDTH)) >= px(155.) && card.go.is_none() && !card.in_review).then(
+            || {
+                let label = card.state.label();
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .text_color(rgb(t.color(card.state)))
+                    .map(crate::hit!(format!("Graph node {} {label}", card.id)))
+                    .child(label)
+            },
+        )
+    }
     fn card(self, t: Theme, card: &diagram::Card, chosen: bool, faded: bool, badge: bool) -> Div {
         let color = if card.finished {
             t.closed
@@ -968,7 +978,8 @@ impl Camera {
                     .map(crate::hit!(format!("node {} id", card.id)))
                     .child(card.id.clone()),
             )
-            .children(self.card_secondary(t, card, closed));
+            .children(self.card_secondary(t, card, closed))
+            .children(self.card_status(t, card));
         div()
             .absolute()
             .left(p.x)
