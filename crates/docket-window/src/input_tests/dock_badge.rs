@@ -2,14 +2,17 @@ use super::Session;
 use crate::{Shell, model::QuestionSnapshot};
 use docket_core::question::{Action, Draft, Kind, Questions};
 use gpui::{AppContext, HeadlessAppContext};
-use std::{fs, sync::mpsc};
+use std::{fs::File, io::Write, sync::mpsc};
 
 #[test]
 fn dock_badge_follows_decisions_across_projects_without_rendering() {
     let (shell, dir) = Session::fixture_shell();
     let projects = ["alpha", "beta"].map(|name| {
         let root = dir.path().join(name);
-        fs::write(root.join("docket.toml"), "prefix='test'\n").expect("repo config");
+        File::create_new(root.join("docket.toml"))
+            .expect("repo config")
+            .write_all(b"prefix='test'\n")
+            .expect("write repo config");
         let store = Questions::open(&root).expect("question store");
         (root, store)
     });
