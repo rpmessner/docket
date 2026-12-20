@@ -41,6 +41,9 @@ pub struct WaitLine {
     pub project: String,
     pub ticket: String,
     pub job: JobKind,
+    /// On a self-started finishing job, the last report round before it started (0 if none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_before_start: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot: Option<Slot>,
     /// Place in line, 1 first, when the job waits or is granted.
@@ -79,6 +82,7 @@ impl WaitLine {
             project: project.to_owned(),
             ticket: ticket.to_owned(),
             job,
+            report_before_start: None,
             slot: None,
             place: None,
             why: None,
