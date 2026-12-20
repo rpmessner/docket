@@ -171,6 +171,7 @@ struct Session {
     next: Instant,
     received: Option<SystemTime>,
     data: Option<Overview>,
+    allocation: Option<docket_core::slots::reading::Allocation>,
     ages: BTreeMap<(String, &'static str), SystemTime>,
     revision: revision::Track,
 }
@@ -215,6 +216,7 @@ impl Session {
             next: Instant::now(),
             received: None,
             data: None,
+            allocation: None,
             ages: BTreeMap::new(),
             revision: revision::Track::default(),
         }
@@ -298,6 +300,11 @@ impl Session {
     }
 
     fn install(&mut self, mut data: Overview) {
+        if data.allocation_version != Some(1)
+            || self.data.as_ref().is_none_or(|old| old.store != data.store)
+        {
+            self.allocation = None;
+        }
         let now = SystemTime::now();
         if let Some(key) = &self.prefs.page.project {
             let version = |d: &Overview| {
@@ -603,6 +610,7 @@ impl Shell {
             self.machines.saved = saved;
         }
         self.discover(cx);
+        Self::poll_far_allocation(cx);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -654,6 +662,57 @@ impl Shell {
                     s.install_directory(routes, cx);
                 }
             }));
+        })
+        .detach();
+    }
+
+    fn poll_far_allocation(cx: &Context<Self>) {
+        // A ranked read may write grants and wait on the forge. Keep it out of
+        // the ordinary overview (and off the far navigation's refresh path).
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let Ok(query) = this.update(cx, |s, _| {
+                    s.machines.far_approvals()?.capacity.as_ref()?.limit?;
+                    let identity = s.machines.current()?;
+                    let session = s.machines.session()?;
+                    let data = session.data.as_ref()?;
+                    let route = s
+                        .machines
+                        .routes
+                        .iter()
+                        .find(|m| &m.key == identity && m.state == "connected")?;
+                    (session.state == State::Connected && data.allocation_version == Some(1))
+                        .then(|| (route.clone(), data.store.clone()))
+                }) else {
+                    break;
+                };
+                let Some((route, store)) = query else {
+                    continue;
+                };
+                let key = route.key.clone();
+                let received = store.clone();
+                let allocation = cx
+                    .background_spawn(async move { transport::allocation(&route, &received) })
+                    .await;
+                if this
+                    .update(cx, |s, cx| {
+                        if let Some(session) = s.machines.sessions.get_mut(&key)
+                            && session.data.as_ref().is_some_and(|d| {
+                                d.store == store && d.allocation_version == Some(1)
+                            })
+                            && session.allocation != allocation
+                        {
+                            session.allocation = allocation;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(9)).await;
+            }
         })
         .detach();
     }

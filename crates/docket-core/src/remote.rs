@@ -39,7 +39,16 @@ pub struct Overview {
     pub reason: Option<String>,
     pub projects: Vec<Project>,
     pub global: Option<Coordinator>,
+    /// Whether the peer accepts a separate ranked allocation read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allocation_version: Option<u8>,
     pub next: (),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AllocationSnapshot {
+    pub store: String,
+    pub allocation: Option<crate::slots::reading::Allocation>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
