@@ -1088,6 +1088,125 @@ esac
         assert!(twice.contains("holds no --self build slot"), "{twice}");
     }
 
+    fn install_ordered_self_fix_readers(home: &Path, fix: &str) {
+        // Apple reaches the snapshot with the lock before Pear finishes reading
+        // repository facts. Neither can append before both reads have begun.
+        let wait = r#"wait_for() {
+    left=500
+    while [ ! -f "$1" ] && [ "$left" -gt 0 ]; do
+        sleep 0.01
+        left=$((left - 1))
+    done
+    [ -f "$1" ] || exit 97
+}"#;
+        let hc_path = home.join("bin/hc");
+        let original_hc = std::fs::read_to_string(&hc_path).unwrap();
+        let (_, hc_body) = original_hc.split_once('\n').unwrap();
+        let hc = format!(
+            r#"#!/bin/sh
+{wait}
+case "$SLOT_TEST_READER:$1" in
+    apple:ls)
+        touch "$HOME/apple-snapshot"
+        wait_for "$HOME/pear-facts" ;;
+    pear:ls)
+        cp "$HOME/.local/share/docket/wait-history.jsonl" "$HOME/before-pear-rank.jsonl" ;;
+esac
+{hc_body}"#
+        );
+        crate::executable::install(&hc_path, &hc, 0o700);
+        let gh = format!(
+            r#"#!/bin/sh
+{wait}
+if [ "$SLOT_TEST_READER" = pear ]; then
+    wait_for "$HOME/apple-snapshot"
+    touch "$HOME/pear-facts"
+fi
+echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"feat/{fix}-fix","title":"Fix {fix}"}}]'
+"#
+        );
+        crate::executable::install(&home.join("bin/gh"), &gh, 0o700);
+    }
+
+    #[test]
+    fn a_self_fix_holds_its_slot_while_the_original_pull_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let (a, b) = (home.join("a"), home.join("b"));
+        project(&home, &a, "apple");
+        project(&home, &b, "pear");
+        configure(&home, &[&a, &b], "[builds]\nglobal = 1\n");
+        coordinator_herdr(&home, &a);
+        let fix = go(&home, &a, &[]);
+        let folder = a.join("builds").join(&fix);
+        std::fs::create_dir_all(&folder).unwrap();
+        File::create(folder.join("report.md")).unwrap();
+        assert!(
+            Command::new("git")
+                .current_dir(&a)
+                .args([
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://github.com/test/apple.git",
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        install_ordered_self_fix_readers(&home, &fix);
+        assert_eq!(pickup(&home, &a, &fix), "in_review");
+        let waiting = go(&home, &b, &[]);
+        let asked: Asked = serde_json::from_slice(&ok(
+            &home,
+            &a,
+            &["slot", "ask", &fix, "fix_round", "--json"],
+        ))
+        .unwrap();
+        assert_eq!(
+            (asked.state.as_str(), asked.job.as_str()),
+            ("granted", "fix_round")
+        );
+        let started = String::from_utf8(ok(&home, &a, &["slot", "self", &fix, "--json"])).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Asked>(&started).unwrap().state,
+            "running"
+        );
+        let readers = [(&a, "apple"), (&b, "pear")].map(|(root, reader)| {
+            on(&home, root, &["capacity", "--json"])
+                .env("SLOT_TEST_READER", reader)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        });
+        let [apple, pear]: [Read; 2] = readers.map(|reader| {
+            let out = reader.wait_with_output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            serde_json::from_slice(&out.stdout).unwrap()
+        });
+        assert!(home.join("apple-snapshot").is_file() && home.join("pear-facts").is_file());
+        assert!(apple.slots_paused.is_none() && pear.slots_paused.is_none());
+        assert!(apple.ungranted.is_empty() && pear.ungranted.is_empty());
+        let before_pear = std::fs::read_to_string(home.join("before-pear-rank.jsonl")).unwrap();
+        assert!(
+            pear.granted.iter().all(|grant| grant.ticket != waiting),
+            "{fix} still works in the coordinator (no new report or release), but {waiting} was granted: 1+1>1\n\
+             self start: {started}\nApple read first: {apple:?}\nPear read second: {pear:?}\n\
+             History at Pear's snapshot, before it ranks:\n{before_pear}"
+        );
+        assert_eq!((apple.running, pear.running), (Some(1), Some(1)));
+
+        File::create(folder.join("report.md"))
+            .unwrap()
+            .write_all(b"Edit to the original report")
+            .unwrap();
+        assert_eq!(read(&home, &b).running, Some(1));
+        File::create(folder.join("report-r2.md")).unwrap();
+        let complete = read(&home, &b);
+        assert_eq!(complete.running, Some(0));
+        assert_eq!(complete.granted[0].ticket, waiting);
+    }
+
     #[test]
     fn a_design_round_joins_by_itself_reads_granted_and_counts() {
         let dir = tempfile::tempdir().unwrap();
