@@ -138,7 +138,8 @@ fn breakdown(project_names: &[String], total: u32, t: Theme) -> Div {
     };
     let guarantee = format!("Guaranteed: {guaranteed}{names}");
     let shared = if crowded {
-        format!("Shared: {shared} · {projects} projects share {total} slots")
+        let unit = if total == 1 { "slot" } else { "slots" };
+        format!("Shared: {shared} · {projects} projects share {total} {unit}")
     } else {
         format!("Shared: {shared}")
     };

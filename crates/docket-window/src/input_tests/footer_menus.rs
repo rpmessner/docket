@@ -104,6 +104,12 @@ fn builds_menu_explains_a_full_machine_with_more_projects_than_slots() {
     let guarantee = s.bounds("Guaranteed: 3");
     let shared = s.bounds("Shared: 0 · 4 projects share 3 slots");
     assert!(shared.top() >= guarantee.bottom());
+
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model.as_mut().unwrap().limits.global = Some(1);
+    });
+    s.draw();
+    assert!(s.visible("Shared: 0 · 4 projects share 1 slot"));
 }
 
 #[test]
