@@ -680,7 +680,10 @@ mod tests {
     fn write_holds_only_the_docket_lock() {
         let repo = Repo::new();
         let root = repo.0.path();
-        fs::write(root.join("docket.toml"), "prefix = 'test'\n").expect("config");
+        fs::File::create_new(root.join("docket.toml"))
+            .expect("config")
+            .write_all(b"prefix = 'test'\n")
+            .expect("write config");
         let git = root.join(".git");
         let docket_lock = git.join(".docket-write-lock");
         let old_lock = git.join(".foreman-write-lock");
