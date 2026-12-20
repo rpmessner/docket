@@ -428,11 +428,12 @@ impl Steps {
             row.id == id
                 && !row.ticket.as_ref().is_some_and(|ticket| {
                     id.starts_with(&format!("{}-s-hold-", self.prefix))
-                        && repo
-                            .holds
-                            .records
-                            .get(ticket)
-                            .is_some_and(|hold| hold.at == row.created)
+                        && (repo.unreadable_hold(ticket)
+                            || repo
+                                .holds
+                                .records
+                                .get(ticket)
+                                .is_some_and(|hold| hold.at == row.created))
                 })
         }))
     }

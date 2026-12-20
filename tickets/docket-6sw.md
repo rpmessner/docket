@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-18
 closed: null
 close_reason: null
+stage: "build"
 ---
 
 ## For you
@@ -33,3 +34,4 @@ No
 ## Notes
 - 2026-12-18 docket: Backlog: Created without an approved epic
 - 2026-12-18 user: 2026-12-18: the exchange also carries each machine's name (the approving side's name has no source today: hc lists only remote machines), so the pairing sheet can show it instead of 'this window'.
+- 2026-12-19 user: Coordinator, 2026-12-19, from docket-6wr's build: the unavailable production key provider is a no-op on destroy, so 6wr's approving unpair path is not evidence that a hardware key is destroyed. Cover real key destruction on unpair here.

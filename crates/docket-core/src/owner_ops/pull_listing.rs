@@ -1,0 +1,153 @@
+//! The open-pull inputs used both for the listing and for the locked approval recheck.
+use crate::{ages, forge, remote::PullCheck, status};
+use serde::Deserialize;
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullMetadata {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub head_ref_name: String,
+    pub head_ref_oid: String,
+    pub base_ref_name: String,
+    #[serde(default)]
+    pub base_ref_oid: String,
+    pub created_at: String,
+    pub is_draft: bool,
+    mergeable: String,
+    status_check_rollup: Option<Vec<Check>>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Check {
+    #[serde(skip)]
+    pub advisory: bool,
+    #[serde(flatten)]
+    run: PullCheck,
+}
+
+impl Check {
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.run
+            .name
+            .as_deref()
+            .or(self.run.context.as_deref())
+            .unwrap_or("unnamed check")
+    }
+
+    #[must_use]
+    pub fn link(&self) -> Option<&str> {
+        self.run
+            .details_url
+            .as_deref()
+            .or(self.run.target_url.as_deref())
+    }
+
+    #[must_use]
+    pub fn failure(&self) -> Option<&str> {
+        self.run.failure()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Readiness {
+    Conflicts,
+    Failing,
+    CheckingChecks,
+    Draft,
+    CheckingMergeability,
+    Mergeable,
+}
+
+impl PullMetadata {
+    pub fn classify(&mut self, names: &BTreeSet<String>) {
+        for check in self.status_check_rollup.iter_mut().flatten() {
+            check.advisory = check
+                .run
+                .name
+                .as_ref()
+                .or(check.run.context.as_ref())
+                .is_some_and(|name| !name.is_empty() && names.contains(name));
+        }
+    }
+
+    pub fn issues(&self) -> impl Iterator<Item = &Check> {
+        self.status_check_rollup
+            .iter()
+            .flatten()
+            .filter(|c| !matches!(c.run.result(), Some("SUCCESS" | "NEUTRAL" | "SKIPPED")))
+    }
+
+    #[must_use]
+    pub fn age(&self) -> Option<i32> {
+        ages::days_ago(&status::today(), self.created_at.split_once('T')?.0).map(|d| d.max(0))
+    }
+
+    #[must_use]
+    pub fn readiness(&self) -> Readiness {
+        if self.mergeable == "CONFLICTING" {
+            return Readiness::Conflicts;
+        }
+        let mut pending = false;
+        for check in self.issues().filter(|c| !c.advisory) {
+            if check.failure().is_some() {
+                return Readiness::Failing;
+            }
+            pending = true;
+        }
+        if pending {
+            Readiness::CheckingChecks
+        } else if self.is_draft {
+            Readiness::Draft
+        } else if self.mergeable == "MERGEABLE" {
+            Readiness::Mergeable
+        } else {
+            Readiness::CheckingMergeability
+        }
+    }
+
+    #[must_use]
+    pub fn same_review_refs(&self, other: &Self) -> bool {
+        self.url == other.url
+            && self.head_ref_oid == other.head_ref_oid
+            && self.base_ref_oid == other.base_ref_oid
+            && self.head_ref_name == other.head_ref_name
+            && self.base_ref_name == other.base_ref_name
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OpenPull {
+    #[serde(flatten)]
+    pub metadata: PullMetadata,
+    pub body: String,
+    pub files: Vec<ChangedPath>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedPath {
+    pub path: String,
+    pub change_type: String,
+}
+
+/// # Errors
+/// Refuses malformed listings, divergent identities and duplicate numbers.
+pub fn parse_open_pulls(bytes: &[u8]) -> Result<Vec<OpenPull>, &'static str> {
+    const INVALID: &str = "Invalid gh response";
+    let mut rows: Vec<OpenPull> = serde_json::from_slice(bytes).map_err(|_error| INVALID)?;
+    let mut seen = BTreeSet::new();
+    if rows.iter().any(|row| {
+        let p = &row.metadata;
+        forge::pull_identity(&p.url).is_none_or(|(_, n)| n != p.number)
+            || !seen.insert(p.number)
+            || p.age().is_none()
+    }) {
+        return Err(INVALID);
+    }
+    rows.sort_by(|a, b| a.metadata.created_at.cmp(&b.metadata.created_at));
+    Ok(rows)
+}

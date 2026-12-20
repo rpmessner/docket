@@ -192,7 +192,7 @@ pub(crate) fn label_board(questions: &[Question], board: &mut crate::board::Dash
             &mut *done,
         ] {
             for card in &mut cell.cards {
-                if !review::research(card.ticket) {
+                if card.unreadable.is_some() || !review::research(card.ticket) {
                     continue;
                 }
                 let label = match review::stage(questions, &card.ticket.id) {

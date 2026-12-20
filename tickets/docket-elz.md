@@ -4,7 +4,7 @@ title: "Graph nodes show a building ticket's factory stage"
 type: feature
 status: open
 priority: 2
-parent: null
+parent: docket-c9s
 blocked_by: []
 related: []
 supersedes: []
@@ -13,6 +13,7 @@ labels: ["design"]
 created: 2026-12-19
 closed: null
 close_reason: null
+stage: "correct"
 ---
 
 ## For you

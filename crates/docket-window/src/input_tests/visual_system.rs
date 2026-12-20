@@ -450,10 +450,12 @@ fn status_vocabulary_graph_paints_two_pause_bars() {
         }
     }
     for (id, word) in ATLAS_STATES {
-        assert!(
-            s.visible(&format!("Graph node {id} {word}")),
-            "{id}: {word}"
-        );
+        let prefix = if word == "Building" {
+            "node"
+        } else {
+            "Graph node"
+        };
+        assert!(s.visible(&format!("{prefix} {id} {word}")), "{id}: {word}");
     }
 }
 
@@ -519,7 +521,13 @@ fn status_vocabulary_list_words_and_filter_order() {
 fn status_vocabulary_timeline_words() {
     let mut s = atlas_status_fixture(1198.);
     go_action(&mut s, Action::Timeline);
-    assert!(s.visible("8 tickets"));
+    for row in [
+        "Timeline atlas-1 Epic",
+        "Timeline atlas-1.6 Done",
+        "Timeline atlas-1.7 Done",
+    ] {
+        assert!(s.visible(row), "{row} is missing");
+    }
     let mut top = gpui::px(0.);
     for (id, word) in ATLAS_STATES {
         let row = s.bounds(&format!("Timeline {id} {word}"));

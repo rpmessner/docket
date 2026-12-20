@@ -20,6 +20,7 @@ mod docket_web_shots;
 mod finished;
 mod footer_menus;
 mod graph_input;
+mod graph_stages;
 mod history;
 pub(crate) mod kit;
 mod list;
@@ -649,6 +650,7 @@ mod results;
 mod scope_card;
 mod scroll_padding;
 mod stale_focus;
+mod unreadable_records;
 mod work_branch;
 mod zero_waiting;
 

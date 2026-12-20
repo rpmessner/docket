@@ -2,22 +2,9 @@
 use super::Pull;
 use docket_core::pull::sent_back::{Delivery, Record};
 
-docket_fsm::machine! {
-    states { Mergeable, Pending, Draft, Failing, Conflicts, MissingEvidence, Checking, SentBack, Approved, OtherTarget, Unrecorded, Stacked }
-    events { Approve, SendBack, Retry }
-    effects { SaveApproval, RequestFix }
-    refusals { Unavailable }
-    transitions {
-        Mergeable | Pending | Draft + Approve => Approved / [SaveApproval];
-        Failing | Conflicts | MissingEvidence + SendBack => SentBack / [RequestFix];
-        SentBack + Retry => SentBack / [RequestFix];
-    }
-    refuse {
-        Failing | Conflicts | MissingEvidence | Checking | SentBack | Approved | OtherTarget | Unrecorded | Stacked + Approve => Unavailable;
-        Mergeable | Pending | Draft | Checking | SentBack | Approved | OtherTarget | Unrecorded | Stacked + SendBack => Unavailable;
-        Mergeable | Pending | Draft | Failing | Conflicts | MissingEvidence | Checking | Approved | OtherTarget | Unrecorded | Stacked + Retry => Unavailable;
-    }
-}
+#[cfg(test)]
+use docket_core::owner_ops::pull::TABLE;
+pub(super) use docket_core::owner_ops::pull::{Effect, Event, State, step};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Scope {
