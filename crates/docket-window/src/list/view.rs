@@ -110,6 +110,7 @@ fn ticket_text(
                 .items_center()
                 .gap_2()
                 .child(div().min_w_0().truncate().child(meta))
+                .children(approval)
                 .child(progress.render(t, &row.id, |label| cell(2, label)))
                 .when(waiting, |line| {
                     line.child(
@@ -118,8 +119,7 @@ fn ticket_text(
                             .child(Theme::spot(t.needs_you))
                             .child("Waiting on you"),
                     )
-                })
-                .children(approval),
+                }),
         );
     }
     let (status_label, color) = row_status(repo, row, t);
