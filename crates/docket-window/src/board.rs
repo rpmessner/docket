@@ -1,4 +1,5 @@
 //! One scrolling board, with fixed headings aligned to the nonempty state lanes.
+pub(crate) mod sections;
 pub(crate) mod standalone;
 use crate::theme::Icon;
 use crate::{Event, Shell, list::mode, overview::Item, theme::Theme};
@@ -230,20 +231,7 @@ impl Shell {
                 .size_full()
                 .child(map.map_bar(t, cx))
                 .children(self.epic_message(repo, t, cx))
-                .child(map.tiles(
-                    &projects,
-                    crate::overview::TileSource::Local(None),
-                    self.ticket_width(),
-                    t,
-                    cx,
-                    |p| {
-                        (
-                            self.coverage_chip(repo, p.id(), t),
-                            self.finished_action(repo, p.id(), t, cx),
-                            self.standalone_tiles(repo, p, t, cx),
-                        )
-                    },
-                ))
+                .child(self.board_overview(repo, &projects, t, cx))
         } else {
             t.board(&self.dashboard(repo), repo, self, false, cx)
         };

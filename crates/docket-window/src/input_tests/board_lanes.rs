@@ -76,6 +76,7 @@ const DATA: [(&str, &str, &str, [&str; 5]); 6] = [
     ),
 ];
 mod breadcrumb;
+mod finished_sections;
 mod initline;
 mod standalone;
 

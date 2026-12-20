@@ -248,10 +248,11 @@ impl Overview {
             .map(|d| ("Outside epics", vec![d]));
         epics.chain(outside)
     }
+    pub(crate) fn tile_focused(&self, id: &str, window: &gpui::Window) -> bool {
+        self.tiles.get(id).is_some_and(|h| h.is_focused(window))
+    }
     pub(crate) fn reveal_tile(&self, items: &[impl Item], window: &gpui::Window, width: u32) {
-        self.scroll_to(items, width, |d| {
-            self.tiles.get(d.id()).is_some_and(|h| h.is_focused(window))
-        });
+        self.scroll_to(items, width, |d| self.tile_focused(d.id(), window));
     }
     pub(crate) fn scroll_to<I: Item>(&self, items: &[I], width: u32, matches: impl Fn(&I) -> bool) {
         let mut row = 0_usize;
@@ -323,17 +324,7 @@ impl Overview {
         extras: impl Fn(&I) -> (Option<Div>, Option<Div>, Option<Div>),
     ) -> Div {
         let columns = columns(width, I::BOARD);
-        let mut list = div()
-            .id("epic-map")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap_2()
-            .px_4()
-            .pb_4()
-            .track_scroll(&self.scroll)
-            .overflow_y_scroll();
+        let mut list = self.map_list().gap_2();
         let mut groups = self.groups(items).peekable();
         if groups.peek().is_none() {
             list = list.child("No matching epics. Choose All to see every epic.");
@@ -373,6 +364,21 @@ impl Overview {
                 list = list.child(line);
             }
         }
+        self.map_viewport(list, t)
+    }
+    pub(crate) fn map_list(&self) -> gpui::Stateful<Div> {
+        div()
+            .id("epic-map")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .px_4()
+            .pb_4()
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll()
+    }
+    pub(crate) fn map_viewport(&self, list: gpui::Stateful<Div>, t: Theme) -> Div {
         crate::scroll_cue::wrap(list, &self.scroll, t.background, t)
             .map(crate::hit!("overview viewport"))
     }
@@ -458,7 +464,7 @@ impl Overview {
             .iter()
             .any(|v| v.as_deref() == Some(id))
     }
-    fn tile<I: Item>(
+    pub(crate) fn tile<I: Item>(
         &self,
         d: &I,
         source: TileSource<'_>,
