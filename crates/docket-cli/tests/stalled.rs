@@ -302,6 +302,118 @@ esac"#,
     }
 
     #[test]
+    fn children_keep_inherited_go_and_slots_after_their_task_parent_closes() {
+        #[derive(Debug, Deserialize, PartialEq, Eq)]
+        struct Ready {
+            id: String,
+            go_from: Option<String>,
+            pickup: String,
+        }
+        #[derive(Deserialize)]
+        struct Capacity {
+            next: Vec<String>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        run(root, &["init", "--prefix", "test"]);
+        run(root, &["build-limit", "4", "--owner"]);
+        fs::create_dir_all(root.join("docket")).unwrap();
+        writeln!(
+            fs::File::create(root.join("docket/config.toml")).unwrap(),
+            "repos = ['{}']\n[builds]\nglobal = 4",
+            root.display()
+        )
+        .unwrap();
+        crate::executable::install(
+            &root.join("hc"),
+            "#!/bin/sh\necho '{\"terminals\":[]}'\n",
+            0o700,
+        );
+        for (id, kind, parent) in [
+            ("test-1", "epic", "null"),
+            ("test-1.1", "task", "test-1"),
+            ("test-1.1.1", "task", "test-1.1"),
+            ("test-1.1.1.1", "task", "test-1.1.1"),
+            ("test-1.1.1.2", "task", "test-1.1.1"),
+        ] {
+            let text = include_str!("../../docket-core/tests/fixtures/complete.ticket")
+                .replace("id: test-1", &format!("id: {id}"))
+                .replace("type: task", &format!("type: {kind}"))
+                .replace("parent: null", &format!("parent: {parent}"));
+            fs::File::create_new(root.join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        run(root, &["go", "test-1", "--owner"]);
+        let parent = "test-1.1.1";
+        let children = ["test-1.1.1.1", "test-1.1.1.2"];
+        let read_children = || {
+            serde_json::from_str::<Vec<Ready>>(&run(root, &["ready", "--go", "--json"]))
+                .unwrap()
+                .into_iter()
+                .filter(|row| children.contains(&row.id.as_str()))
+                .collect::<Vec<_>>()
+        };
+        let before = read_children();
+        assert_eq!(before.len(), 2);
+        assert!(
+            before
+                .iter()
+                .all(|row| row.go_from.as_deref() == Some("test-1") && row.pickup == "unclaimed"),
+            "{before:?}"
+        );
+        run(root, &["close", parent, "--reason", "Parent work finished"]);
+        assert_eq!(read_children(), before);
+
+        let slots: Capacity = serde_json::from_str(&run(root, &["capacity", "--json"])).unwrap();
+        assert_eq!(slots.next, ["test-1.1", children[0], children[1]]);
+        assert!(read_children().iter().all(|row| row.pickup == "granted"));
+
+        run(root, &["go", children[0], "--owner"]);
+        run(
+            root,
+            &[
+                "hold",
+                children[0],
+                "--reason",
+                "Pause",
+                "--waits-on",
+                "rescope",
+            ],
+        );
+        run(
+            root,
+            &[
+                "triage",
+                children[1],
+                "park",
+                "--reason",
+                "Later",
+                "--owner",
+            ],
+        );
+        assert_eq!(
+            read_children(),
+            [Ready {
+                id: children[0].into(),
+                go_from: None,
+                pickup: "held".into(),
+            }]
+        );
+        let slots: Capacity = serde_json::from_str(&run(root, &["capacity", "--json"])).unwrap();
+        assert_eq!(slots.next, ["test-1.1"]);
+    }
+
+    #[test]
     fn scoped_report_reminder_has_one_owner() {
         #[derive(Deserialize)]
         struct Reports {
