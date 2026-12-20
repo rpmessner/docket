@@ -146,11 +146,11 @@ impl Shell {
         for (index, row) in rows.into_iter().enumerate() {
             let element = match row {
                 BoardRow::Heading("Finished", count) => {
-                    let title = format!("Finished · {}", count.unwrap_or_default());
-                    map_heading("Finished", title.clone(), t)
+                    let count = count.unwrap_or_default();
+                    map_heading("Finished", format!("Finished · {count}"), t)
                         .px_2()
                         .mb_1()
-                        .map(crate::hit!(title))
+                        .map(crate::hit!(format!("Finished · {count}")))
                         .map(crate::hit!("map group Finished"))
                 }
                 BoardRow::Heading(name, count) => {
