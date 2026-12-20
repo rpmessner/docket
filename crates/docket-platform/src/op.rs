@@ -3,21 +3,128 @@
 //! can echo the secret into docket's output.
 use crate::bounded::wait_within;
 use std::{
+    collections::BTreeMap,
     ffi::OsStr,
+    fmt,
     io::{self, Read},
     process::{Command, Stdio},
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
 
-/// Read the secret at `reference` (an `op://vault/item/field` reference) with
-/// `op read`, within `deadline` counting `op`'s own time. Uses the desktop app
-/// integration: no account or session flags.
-/// # Errors
-/// Refuses a reference that is not one `op://` line; returns `op`'s failure
-/// (locked, missing item, not installed) or `TimedOut` once the deadline passes.
-pub fn read_secret(reference: &str, deadline: Duration) -> io::Result<String> {
-    read_with(OsStr::new("op"), reference, deadline)
+#[cfg(target_os = "linux")]
+mod keyring;
+
+static PROCESS_KEYS: Mutex<BTreeMap<String, Arc<str>>> = Mutex::new(BTreeMap::new());
+
+/// A redacted credential and the exact cache entry it came from.
+#[derive(Clone)]
+pub struct Credential {
+    text: Arc<str>,
+    origin: Origin,
+}
+
+#[derive(Clone)]
+enum Origin {
+    Process(String),
+    #[cfg(target_os = "linux")]
+    Kernel(Arc<keyring::Entry>),
+}
+
+impl fmt::Debug for Credential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Credential(..)")
+    }
+}
+
+impl Credential {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// Leave time within the request's deadline to invalidate a rejected kernel key.
+    #[must_use]
+    pub fn request_budget(&self, deadline: Duration) -> Duration {
+        match &self.origin {
+            Origin::Process(_) => deadline,
+            #[cfg(target_os = "linux")]
+            Origin::Kernel(_) => deadline.saturating_sub(Duration::from_millis(100)),
+        }
+    }
+
+    /// Forget the rejected entry without removing a newer key for the same reference.
+    pub fn reject(&self, budget: Duration) {
+        match (&self.origin, budget) {
+            (Origin::Process(digest), _) => {
+                if let Ok(mut keys) = PROCESS_KEYS.lock()
+                    && keys
+                        .get(digest)
+                        .is_some_and(|key| Arc::ptr_eq(key, &self.text))
+                {
+                    drop(keys.remove(digest));
+                }
+            }
+            #[cfg(target_os = "linux")]
+            (Origin::Kernel(entry), budget) => entry.evict(budget),
+        }
+    }
+}
+
+/// A Jev credential from `op`, keyed by the reference's SHA-256 digest. Use
+/// the Linux keyring if available, otherwise keep successful reads only for
+/// the lifetime of this process. A failed `op` read never enters either cache.
+#[must_use]
+pub fn jev_key(reference: &str, digest: &str, deadline: Duration) -> Option<Credential> {
+    let started = Instant::now();
+    if let Ok(keys) = PROCESS_KEYS.lock()
+        && let Some(text) = keys.get(digest)
+    {
+        return Some(Credential {
+            text: Arc::clone(text),
+            origin: Origin::Process(digest.to_owned()),
+        });
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(key) = keyring::read_through(digest, deadline, |budget| read_key(reference, budget)) {
+        let hit = key?;
+        return Some(match hit.entry {
+            Some(entry) => Credential {
+                text: hit.text.into(),
+                origin: Origin::Kernel(Arc::new(entry)),
+            },
+            None => remember(digest, hit.text),
+        });
+    }
+    let budget = deadline.saturating_sub(started.elapsed());
+    if budget.is_zero() {
+        return None;
+    }
+    read_key(reference, budget).map(|text| remember(digest, text))
+}
+
+fn remember(digest: &str, text: String) -> Credential {
+    let text: Arc<str> = text.into();
+    if let Ok(mut keys) = PROCESS_KEYS.lock() {
+        keys.insert(digest.to_owned(), Arc::clone(&text));
+    }
+    Credential {
+        text,
+        origin: Origin::Process(digest.to_owned()),
+    }
+}
+
+fn usable(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_graphic())
+}
+
+fn read_key(reference: &str, budget: Duration) -> Option<String> {
+    let Ok(text) = read_with(OsStr::new("op"), reference, budget) else {
+        return None;
+    };
+    let text = text.trim();
+    usable(text).then(|| text.to_owned())
 }
 
 fn read_with(program: &OsStr, reference: &str, deadline: Duration) -> io::Result<String> {

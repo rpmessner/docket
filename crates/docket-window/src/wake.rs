@@ -451,7 +451,7 @@ impl Shell {
             else {
                 continue;
             };
-            let waits = self.slot_waits(repo);
+            let waits = self.ranked_slots().is_none().then(|| self.slot_waits(repo));
             let receipts = self.wakes.entry(root.clone()).or_default();
             if !receipts.restore(repo, queue, model) {
                 continue;
@@ -463,7 +463,10 @@ impl Shell {
                 let Some(ticket) = repo.get(id) else { continue };
                 let building = docket_core::graph::building(ticket, self.live.as_ref());
                 let row = model.pickup(&self.pulls, root, ticket, building, self.terminals.get(id));
-                if row.state != Pickup::Unclaimed || waits.contains_key(id) {
+                // With slot ranking, only a newly recorded grant may wake the
+                // coordinator. Don't paste Ready while the slot read is pending or paused.
+                let may_wake = waits.as_ref().is_some_and(|waits| !waits.contains_key(id));
+                if !may_wake || row.state != Pickup::Unclaimed {
                     receipts.withdraw(id, building);
                     continue;
                 }

@@ -4,7 +4,27 @@ use serde::Serialize;
 use std::{
     env,
     io::{self, Write},
+    path::Path,
 };
+
+pub(super) fn show(root: &Path, json: bool) -> Result<(), CliError> {
+    let branches = Repository::branches(root)?;
+    if json {
+        #[derive(Serialize)]
+        struct Report<T> {
+            #[serde(flatten)]
+            branches: T,
+            warnings: Vec<String>,
+        }
+        output::json(&Report {
+            warnings: branches.warnings_at(root, jiff::Timestamp::now()),
+            branches,
+        })
+    } else {
+        writeln!(io::stdout().lock(), "{}", branches.work_branch)
+    }
+    .map_err(CliError::Stdout)
+}
 
 pub(super) fn set(args: &Args<'_>) -> Result<(), CliError> {
     if !args.options.contains_key("--owner") {

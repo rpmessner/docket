@@ -11,7 +11,7 @@ mod tests {
     };
     use jiff::{Timestamp, tz::TimeZone};
     use std::{
-        collections::BTreeSet,
+        collections::{BTreeMap, BTreeSet},
         fs,
         io::Write,
         sync::{Arc, Barrier},
@@ -148,6 +148,7 @@ mod tests {
     #[derive(Clone, Default)]
     struct World {
         working: Vec<&'static str>,
+        live_builds: Vec<&'static str>,
         startable: Vec<&'static str>,
         /// Design rounds that may join.
         design: Vec<&'static str>,
@@ -173,6 +174,11 @@ mod tests {
         let ids =
             |list: &[&str]| -> BTreeSet<String> { list.iter().map(|id| (*id).into()).collect() };
         let working = ids(&world.working);
+        let live_builds = ids(&world.live_builds)
+            .into_iter()
+            .chain(working.iter().cloned())
+            .map(|id| (id, None))
+            .collect();
         let running: Vec<Occupied> = world
             .working
             .iter()
@@ -198,11 +204,13 @@ mod tests {
             now: at(now),
             settings: slots,
             working: &working,
+            live_builds: &live_builds,
             running: &running,
             startable: &startable,
             staying: &staying,
             review: &review,
             done: &done,
+            reports: &BTreeMap::new(),
             built: &built,
             coordinator: world.coordinator,
         };
@@ -257,13 +265,6 @@ mod tests {
         assert!(again.lines.is_empty(), "{:?}", again.lines);
         assert_eq!(again.granted[0].at, at("2026-12-19T10:00:00Z"));
 
-        // The launcher opens the terminal: idle at first, then working.
-        let starting = World {
-            staying: vec!["docket-abc"],
-            ..World::default()
-        };
-        let idle = read_at("2026-12-19T10:02:00Z", &history, &slots, &starting);
-        assert!(idle.lines.is_empty(), "a starting terminal keeps its grant");
         let working = World {
             working: vec!["docket-abc"],
             ..World::default()
@@ -279,6 +280,38 @@ mod tests {
         history.extend(ended.lines);
         let quiet = read_at("2026-12-19T11:01:00Z", &history, &slots, &World::default());
         assert!(quiet.lines.is_empty(), "{:?}", quiet.lines);
+    }
+
+    #[test]
+    fn a_stopped_design_round_uses_its_grant_on_the_expiry_read() {
+        let slots = settings(1, &[]);
+        let mut history = read_at(
+            "2026-12-19T10:00:00Z",
+            &[],
+            &slots,
+            &World {
+                design: vec!["docket-design"],
+                ..World::default()
+            },
+        )
+        .lines;
+        let stopped = World {
+            live_builds: vec!["docket-design"],
+            staying: vec!["docket-design"],
+            ..World::default()
+        };
+        let seen = read_at("2026-12-19T10:10:00Z", &history, &slots, &stopped);
+        assert_eq!(
+            events(&seen.lines),
+            [
+                ("docket-design", Event::Started),
+                ("docket-design", Event::Freed),
+            ]
+        );
+        assert_eq!(seen.granted, Vec::new());
+        history.extend(seen.lines);
+        let next = read_at("2026-12-19T10:11:00Z", &history, &slots, &stopped);
+        assert!(next.lines.is_empty(), "{:?}", next.lines);
     }
 
     #[test]
@@ -796,6 +829,35 @@ mod tests {
             events(&read_at("2026-12-19T11:00:00Z", &history, &slots, &review).lines),
             [("docket-me", Event::Freed), ("docket-next", Event::Granted)]
         );
+    }
+
+    #[test]
+    fn a_legacy_self_fix_can_be_released_with_its_original_pull_open() {
+        let slots = settings(1, &[]);
+        let world = World {
+            startable: vec!["skills-next"],
+            review: vec!["docket-fix"],
+            done: vec!["docket-fix"],
+            ..World::default()
+        };
+        let started = at("2026-12-19T10:00:00Z");
+        let line = |event, job| WaitLine::new(started, event, "docket", "docket-fix", job);
+        let history = [
+            line(Event::Granted, JobKind::FixRound),
+            line(Event::Started, JobKind::SelfBuild),
+        ];
+        let released = act_at(
+            "2026-12-19T10:01:00Z",
+            &history,
+            &slots,
+            &world,
+            Some(Action::Release {
+                ticket: "docket-fix",
+            }),
+        )
+        .unwrap();
+        assert_eq!(released.self_builds, Vec::new());
+        assert_eq!(released.granted[0].ticket, "skills-next");
     }
 
     #[test]

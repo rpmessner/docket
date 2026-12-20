@@ -208,7 +208,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
 
 /// Working build terminals' labels plus `--self` builds, which hold their
 /// slots with no working terminal: everything counted as running.
-fn counted(builds: &[String], reading: Option<&Reading>) -> Vec<String> {
+pub(super) fn counted(builds: &[String], reading: Option<&Reading>) -> Vec<String> {
     let mut builds = builds.to_vec();
     builds.extend(
         reading

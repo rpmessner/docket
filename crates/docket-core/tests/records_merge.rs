@@ -15,7 +15,7 @@ mod model {
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Repo {
-        /// Work branch is the default branch, setting on: Open rules never admit records.
+        /// Work branch is the default branch, setting on.
         OpenOn,
         /// `work_branch = 'develop'` without the setting.
         WorkOff,
@@ -214,8 +214,12 @@ mod model {
         status: Checks,
     ) -> (Verdict, bool) {
         let refused = owner(repo, recording, target, receipt);
-        let considered = matches!(repo, Repo::WorkOn | Repo::RegisteredOn)
-            && matches!(target, Target::Work)
+        let records_target = match repo {
+            Repo::OpenOn => matches!(target, Target::Work | Target::Default),
+            Repo::WorkOn | Repo::RegisteredOn => matches!(target, Target::Work),
+            Repo::WorkOff | Repo::WorkLocalOnly | Repo::LinkedOn | Repo::UnresolvedOn => false,
+        };
+        let considered = records_target
             && matches!(
                 refused,
                 Verdict::Missing | Verdict::Stale | Verdict::Unrecorded
@@ -419,7 +423,8 @@ mod model {
         assert_eq!(checked, 9072);
         // WorkOn and RegisteredOn: 6 (recording, receipt) pairs reach the rule (an unrecorded pull
         // with any receipt, a build pull with a stale or missing one) x 4 file kinds x 2 check kinds.
-        assert_eq!(records, 96);
+        // OpenOn adds 64: 2 head kinds x 2 receipts x 2 main target cases x 4 files x 2 checks.
+        assert_eq!(records, 160);
         writeln!(
             std::io::stdout(),
             "records-model {checked} {records} {owner_approved}"

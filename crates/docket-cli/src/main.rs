@@ -13,6 +13,7 @@ mod message;
 mod output;
 mod pull;
 mod question;
+mod registry;
 mod remote;
 mod slots;
 mod stalled;
@@ -224,6 +225,7 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Window => ui::run(&args)?,
         Job::Write if args.cmd.path.starts_with("message ") => message::run(&args)?,
         Job::Write if args.cmd.path.starts_with("step ") => steps::run(&args)?,
+        Job::Write if args.cmd.path == "registry adopt" => registry::adopt(json)?,
         Job::Write if args.cmd.path == "copy-records" => {
             let copied = Repository::copy_records(&env::current_dir()?)?;
             if json {
@@ -343,13 +345,7 @@ fn queue_scope<'a>(args: &Args<'a>, repo: &Repository) -> io::Result<Option<&'a 
 fn read(args: &Args<'_>) -> Result<(), CliError> {
     let root = Repository::discover(&env::current_dir()?)?;
     if args.cmd.path == "branch" {
-        let branches = Repository::branches(&root)?;
-        return if args.json {
-            output::json(&branches)
-        } else {
-            writeln!(io::stdout().lock(), "{}", branches.work_branch)
-        }
-        .map_err(CliError::Stdout);
+        return work_branch::show(&root, args.json);
     }
     if args.cmd.path == "repo status" {
         use docket_core::onboarding::{State, status};

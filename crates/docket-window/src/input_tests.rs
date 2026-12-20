@@ -27,6 +27,7 @@ mod list_header;
 mod local_evidence;
 mod menu;
 mod messages;
+mod pairing;
 mod pane_pulls;
 mod projects;
 mod reveal_bounds;
@@ -754,6 +755,28 @@ impl Session {
     fn visible(&mut self, label: &str) -> bool {
         self.app
             .update(|cx| cx.global::<Targets>().0.contains_key(label))
+    }
+    /// A project left off the top bar opens from the `more` chip: its picker lists the
+    /// project, ahead of All projects when it waits on the owner, and choosing it opens it.
+    fn opens_from_more(&mut self, more: &str, name: &str, waits: bool) {
+        assert!(
+            !self.visible(&format!("repo frame {name}")),
+            "{name} is on the bar"
+        );
+        self.hit(more);
+        self.draw();
+        let row = self.bounds(&format!("Choose {name}"));
+        let mark = self.bounds(&format!(
+            "project mark {name} {}",
+            crate::theme::Theme::monogram(name)
+        ));
+        assert!(row.contains(&mark.center()), "{name}: mark outside its row");
+        let all = self.bounds("Choose All projects");
+        assert_eq!(row.top() < all.top(), waits, "{name}: order under {more}");
+        self.hit(&format!("Choose {name}"));
+        self.draw();
+        assert_eq!(self.state().repo.as_deref(), Some(name));
+        assert!(!self.state().all_projects);
     }
     fn reveal(&mut self, label: &str, edge: &str) {
         for _ in 0..4 {
@@ -2864,9 +2887,9 @@ fn builds_button_opens_limit_controls() {
     session.hit("Repo (test)-Clear");
     assert!(!store.join("build-limit").exists());
     session.hit("Global-+");
-    assert!(session.visible("Build limit: 1"));
+    assert!(session.visible("Builds: 1"));
     session.hit("Global-−");
-    assert!(session.visible("Build limit: 0"));
+    assert!(session.visible("Builds: 0"));
     session.hit("Global-Clear");
     assert!(session.visible("Set build limit"));
 }

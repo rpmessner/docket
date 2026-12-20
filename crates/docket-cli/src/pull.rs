@@ -344,6 +344,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
                 | Verdict::Missing
                 | Verdict::Stale
                 | Verdict::Blocked
+                | Verdict::ReleaseBranch
                 | Verdict::WrongTarget
                 | Verdict::Unrecorded
                 | Verdict::WorkBranchUnresolved
@@ -584,6 +585,7 @@ fn message(reason: Verdict) -> &'static str {
         Verdict::Malformed => "invalid approval record",
         Verdict::UnsupportedVersion => "unsupported approval version",
         Verdict::WrongPull => "pull request URL does not match",
+        Verdict::ReleaseBranch => "release branch: managed on GitHub by the owner",
         Verdict::WrongTarget => "target branch does not match the work branch",
         Verdict::Unrecorded => "pull request was not recorded by docket",
         Verdict::WorkBranchUnresolved => "could not resolve the work branch",

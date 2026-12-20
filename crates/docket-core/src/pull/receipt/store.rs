@@ -173,7 +173,7 @@ impl<'a> Store<'a> {
         };
         let rules = OnceLock::new();
         if let Some(link) = Repository::code_link(&checkout) {
-            drop(rules.set(Rules::linked(link.branch)));
+            drop(rules.set(Rules::from_link(link)));
         }
         Ok(Self {
             checkout,
@@ -307,7 +307,7 @@ impl<'a> Store<'a> {
     /// `HEAD:recorded-pulls.txt` or unreadable git/tickets.
     pub fn is_recorded(&self, head_ref_name: &str) -> Result<bool, Verdict> {
         match self.rules() {
-            Rules::Open => return Ok(true),
+            Rules::Open | Rules::OpenConfigured { .. } => return Ok(true),
             Rules::Unresolved(_) => return Err(Verdict::WorkBranchUnresolved),
             Rules::WorkBranch { .. } => {}
         }
@@ -354,9 +354,10 @@ impl<'a> Store<'a> {
     }
 
     /// The whole merge verdict for an open pull request: owner approval at this head or
-    /// carried from an earlier head, else the records-only rule. `freshness` is read only for
-    /// a linked pull with an exact approval or a clean local carry. `live_base_tip` reads
-    /// GitHub's exact base branch tip once, only to corroborate a locally clean carry.
+    /// carried from an earlier head, else the records-only rule. Release targets are refused
+    /// after preflight, before any receipt. `freshness` is read only for a linked pull at
+    /// release preflight, with an exact approval, or with a clean local carry. `live_base_tip`
+    /// reads GitHub's exact base branch tip once, only to corroborate a locally clean carry.
     /// An owner or carried approval then waits for every open blocker; records only is exempt.
     /// # Errors
     /// The refusal from the approval, freshness, records or blockers checks.
@@ -368,6 +369,14 @@ impl<'a> Store<'a> {
         checks: &[super::CheckRollup],
         files: impl FnOnce() -> crate::pull::records::FileList,
     ) -> Result<Allowed, Refused> {
+        if self.rules().is_release_target(head.base) {
+            if !valid_head(head.oid) {
+                return Err(Verdict::Unavailable.into());
+            }
+            self.allows_pull(head.branch, head.base)?;
+            self.linked_freshness(freshness)?;
+            return Err(Verdict::ReleaseBranch.into());
+        }
         let approval = match self.provenance_pull(head.oid, head.branch, head.base) {
             Ok(provenance) => self
                 .linked_freshness(freshness)

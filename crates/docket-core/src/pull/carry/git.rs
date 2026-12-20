@@ -1,9 +1,9 @@
 //! The carry's commit graph read from a repository's local objects, never fetching.
 //!
-//! Every read runs in a throwaway repository that borrows the real one's objects through
-//! `objects/info/alternates`. It has no refs, config, attributes, hooks, replacements or
-//! grafts, so no locally configured merge driver or attribute changes the merge, and the
-//! merged trees it writes never land in the real repository.
+//! After resolving the objects and base ref, reads run in a throwaway repository that
+//! borrows the real one's objects through `objects/info/alternates`. The re-merge uses
+//! no repository, user or system configuration or attributes, and the merged trees it
+//! writes never land in the real repository.
 use super::{Commit, Graph, Merged};
 use crate::{Repository, pull::valid_head};
 use docket_platform::checkout;
@@ -54,6 +54,13 @@ fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::File::create_new(path)?.write_all(bytes)
 }
 
+fn carry_git(root: &Path) -> Command {
+    let mut git = Repository::checkout_git(root);
+    git.env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_ATTR_NOSYSTEM", "1");
+    git
+}
+
 impl GitGraph {
     /// Borrow `repo`'s objects for the commit `head` and resolve the cached
     /// `origin/<base_ref_name>`.
@@ -61,7 +68,7 @@ impl GitGraph {
     /// The repository, its objects, `head` or the cached base ref cannot be read.
     pub fn open(repo: &Path, base_ref_name: &str, head: &str) -> io::Result<Self> {
         // One process first: most heads that carry nothing are not local commits at all.
-        let mut git = Repository::checkout_git(repo);
+        let mut git = carry_git(repo);
         git.env("GIT_NO_REPLACE_OBJECTS", "1")
             .args([
                 "rev-parse",
@@ -72,7 +79,7 @@ impl GitGraph {
             .arg(format!("{}^{{commit}}", oid(head)?));
         let found = text(checkout::run(repo, None, TIMEOUT, SMALL, git)?, "head")?;
         let objects = PathBuf::from(found.lines().next().unwrap_or_default());
-        let mut git = Repository::checkout_git(repo);
+        let mut git = carry_git(repo);
         git.args(["show-ref", "--verify", "--hash"])
             .arg(format!("refs/remotes/origin/{base_ref_name}"));
         let base =
@@ -100,9 +107,8 @@ impl GitGraph {
     fn git(&self, limit: u64, args: &[&str]) -> io::Result<Output> {
         let root = self.scratch.path();
         let empty = root.join(EMPTY);
-        let mut git: Command = Repository::checkout_git(root);
-        git.env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", &empty)
+        let mut git = carry_git(root);
+        git.env("GIT_CONFIG_GLOBAL", &empty)
             .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("GIT_ATTR_SOURCE", EMPTY_TREE)
             .arg(format!("--git-dir={}", root.display()))

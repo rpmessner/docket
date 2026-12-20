@@ -337,12 +337,50 @@ fn warn_unpublished(root: &Path, warnings: &mut Vec<String>) {
     }
 }
 
+fn check_branches(repo: &Repository, errors: &mut Vec<Finding>, warnings: &mut Vec<String>) {
+    let root = &repo.root;
+    let branches = Repository::branches(root);
+    let policy = &repo.config.branch_policy;
+    // Check the candidate config, not an older cached config that this edit may fix.
+    let registered = if repo.config.work_branch.is_none()
+        && !policy.release_branches.is_empty()
+        && branches
+            .as_ref()
+            .map_or(true, |branches| branches.code_repo.is_none())
+        && let Ok(Some((_, name))) = crate::repository::work_branch::registered(root)
+    {
+        Some(name)
+    } else {
+        None
+    };
+    let work = repo
+        .config
+        .work_branch
+        .as_deref()
+        .or(registered.as_deref())
+        .or(match &branches {
+            Ok(branches) => Some(branches.default_branch.as_str()),
+            Err(_unresolved) => None,
+        });
+    if let Some(reason) = policy.problem(work) {
+        errors.push(Finding {
+            file: "docket.toml".into(),
+            reason: reason.into(),
+            command: None,
+        });
+    }
+    if let Ok(branches) = branches {
+        warnings.extend(branches.warnings_at(root, jiff::Timestamp::now()));
+    }
+}
+
 fn validate(root: &Path, all: bool, claims: bool) -> Report {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let mut foreign_blockers = BTreeMap::new();
     let repo = match Repository::load(root) {
         Ok(repo) => {
+            check_branches(&repo, &mut errors, &mut warnings);
             for ticket in repo.list(None, None) {
                 foreign_blockers.extend(ticket.foreign_blockers.clone());
             }

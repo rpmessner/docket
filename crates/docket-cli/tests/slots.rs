@@ -6,7 +6,7 @@ mod support;
 
 #[cfg(test)]
 mod tests {
-    use serde::Deserialize;
+    use serde::{Deserialize, Serialize};
     use std::{
         fs::File,
         io::Write,
@@ -238,6 +238,8 @@ mod tests {
         job: String,
         #[serde(default)]
         ungranted: bool,
+        #[serde(default)]
+        continued: bool,
         total: Option<usize>,
     }
 
@@ -333,19 +335,96 @@ mod tests {
             .unwrap();
     }
 
+    #[derive(Default, Serialize)]
+    struct HerdrLabels<'a> {
+        ticket: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        role: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        scratch: Option<&'a str>,
+    }
+
+    #[derive(Serialize)]
+    struct HerdrTerminal<'a> {
+        address: String,
+        state: &'static str,
+        labels: HerdrLabels<'a>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        status: Option<HerdrStatus<'a>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        created_ms: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        turn: Option<u64>,
+    }
+
+    #[derive(Serialize)]
+    struct HerdrStatus<'a> {
+        state: &'a str,
+    }
+
     /// A fake Herdr whose terminals carry `ticket` labels with turn `state`s.
     fn herdr(home: &Path, terminals: &[(&str, &str)]) {
-        let list: Vec<String> = (0..terminals.len())
-            .map(|i| format!(r#"{{"address":"t{i}","state":"live"}}"#))
-            .collect();
-        let replies: Vec<String> = terminals
-            .iter()
-            .enumerate()
-            .map(|(i, (ticket, state))| {
-                format!(
-                    r#"t{i}) echo '{{"address":"t{i}","state":"live","labels":{{"ticket":"{ticket}"}},"status":{{"state":"{state}"}}}}' ;;"#
+        herdr_with_labels(
+            home,
+            terminals.iter().map(|(ticket, state)| {
+                (
+                    HerdrLabels {
+                        ticket,
+                        ..HerdrLabels::default()
+                    },
+                    Some(*state),
                 )
+            }),
+        );
+    }
+
+    fn herdr_with_labels<'a>(
+        home: &Path,
+        terminals: impl IntoIterator<Item = (HerdrLabels<'a>, Option<&'a str>)>,
+    ) {
+        install_herdr(
+            home,
+            terminals
+                .into_iter()
+                .enumerate()
+                .map(|(i, (labels, state))| HerdrTerminal {
+                    address: format!("t{i}"),
+                    state: "live",
+                    labels,
+                    status: state.map(|state| HerdrStatus { state }),
+                    created_ms: None,
+                    turn: None,
+                }),
+        );
+    }
+
+    fn herdr_turn(home: &Path, ticket: &str, state: &str, created_ms: u64, turn: u64) {
+        install_herdr(
+            home,
+            [HerdrTerminal {
+                address: "t0".to_owned(),
+                state: "live",
+                labels: HerdrLabels {
+                    ticket,
+                    ..HerdrLabels::default()
+                },
+                status: Some(HerdrStatus { state }),
+                created_ms: Some(created_ms),
+                turn: Some(turn),
+            }],
+        );
+    }
+
+    fn install_herdr<'a>(home: &Path, terminals: impl IntoIterator<Item = HerdrTerminal<'a>>) {
+        let replies: Vec<String> = terminals
+            .into_iter()
+            .map(|terminal| {
+                let reply = serde_json::to_string(&terminal).unwrap();
+                format!("{}) echo '{reply}' ;;", terminal.address)
             })
+            .collect();
+        let list: Vec<String> = (0..replies.len())
+            .map(|i| format!(r#"{{"address":"t{i}","state":"live"}}"#))
             .collect();
         let script = format!(
             "#!/bin/sh\n[ -f \"$HOME/slow\" ] && sleep 0.3\ncase \"$1\" in\nls) echo '{{\"terminals\":[{}]}}' ;;\nget) case \"$2\" in\n{}\n*) exit 1 ;;\nesac ;;\n*) exit 1 ;;\nesac\n",
@@ -358,6 +437,79 @@ mod tests {
 
     fn tickets(rows: &[Granted]) -> Vec<&str> {
         rows.iter().map(|row| row.ticket.as_str()).collect()
+    }
+
+    fn remote(home: &Path) -> docket_core::remote::AllocationSnapshot {
+        use std::process::Stdio;
+
+        let mut child = on(home, home, &["remote", "snapshot", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(br#"{"v":1,"read":"allocation"}"#)
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    #[test]
+    fn remote_snapshot_carries_the_machine_allocation() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let pear = home.join("pear");
+        let plum = home.join("plum");
+        let lime = home.join("lime");
+        for (root, prefix) in [
+            (&home, "apple"),
+            (&pear, "pear"),
+            (&plum, "plum"),
+            (&lime, "lime"),
+        ] {
+            project(&home, root, prefix);
+        }
+        configure(
+            &home,
+            &[&home, &pear, &plum, &lime],
+            "[builds]\nglobal = 8\n",
+        );
+        ok(&home, &home, &["capacity", "set", "7", "--owner", "--repo"]);
+        ok(&home, &pear, &["capacity", "set", "0", "--owner", "--repo"]);
+        for root in [&home, &home, &home, &pear] {
+            go(&home, root, &[]);
+        }
+        let working = [
+            "apple-1", "apple-2", "apple-3", "apple-4", "apple-5", "apple-6",
+        ];
+        herdr(&home, &working.map(|id| (id, "working")));
+        let allocation = remote(&home).allocation.expect("far allocation");
+        assert_eq!(allocation.total, 8);
+        assert_eq!(allocation.projects, ["apple", "pear", "plum", "lime"]);
+        let used = allocation.usage.expect("ranked counts");
+        assert_eq!(
+            (used.running, used.granted, used.waiting, used.lent),
+            (6, 1, 3, 2)
+        );
+        let for_apple = read(&home, &home);
+        let for_pear = read(&home, &pear);
+        assert_eq!(for_apple.running, Some(used.running));
+        assert_eq!(for_apple.granted.len(), used.granted);
+        assert_eq!(
+            for_apple
+                .waiting
+                .len()
+                .saturating_add(for_pear.waiting.len()),
+            used.waiting
+        );
+
+        std::fs::remove_file(home.join("bin/hc")).unwrap();
+        crate::executable::install(&home.join("bin/hc"), "#!/bin/sh\nexit 1\n", 0o700);
+        assert!(remote(&home).allocation.unwrap().usage.is_none());
     }
 
     /// The 2026-12-18 jam, replayed: quota-stalled and turn-ended terminals
@@ -657,6 +809,176 @@ esac
         assert!(!home.join("sends").exists(), "no coordinator, no notice");
     }
 
+    #[test]
+    fn a_new_build_seen_done_uses_its_grant_without_holding_the_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
+
+        // The first capacity read after launch sees only the ended turn.
+        herdr(&home, &[(&id, "done")]);
+        let next = go(&home, &home, &[]);
+        let shown = read(&home, &home);
+        let events: Vec<String> = lines(&home)
+            .into_iter()
+            .filter(|line| line.ticket == id)
+            .map(|line| line.event)
+            .collect();
+        assert_eq!(
+            events,
+            ["startable", "waiting", "granted", "started", "freed"]
+        );
+        assert_eq!(shown.running, Some(0));
+        assert!(shown.ungranted.is_empty(), "{shown:?}");
+        assert_eq!(shown.next, [next]);
+    }
+
+    #[test]
+    fn normal_launch_without_a_turn_status_then_working_keeps_its_granted_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
+
+        herdr_with_labels(
+            &home,
+            [(
+                HerdrLabels {
+                    ticket: &id,
+                    ..HerdrLabels::default()
+                },
+                None,
+            )],
+        );
+        let starting = read(&home, &home);
+        assert!(
+            starting.granted.is_empty() && starting.ungranted.is_empty(),
+            "{starting:?}"
+        );
+        assert_eq!(starting.running, Some(1));
+        herdr(&home, &[(&id, "working")]);
+        let working = read(&home, &home);
+        assert_eq!(working.running, Some(1));
+        assert!(working.ungranted.is_empty(), "{working:?}");
+        let starts: Vec<Line> = lines(&home)
+            .into_iter()
+            .filter(|line| line.event == "started")
+            .collect();
+        let [start] = starts.as_slice() else {
+            panic!("expected one logged start: {starts:?}");
+        };
+        assert_eq!(start.ticket, id);
+        assert!(!start.ungranted);
+    }
+
+    #[test]
+    fn an_idle_launch_keeps_its_grant_for_its_first_working_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
+
+        herdr_turn(&home, &id, "idle", 100, 0);
+        let idle = read(&home, &home);
+        assert_eq!(idle.running, Some(0));
+        assert_eq!(idle.free, Some(1));
+        assert!(idle.granted.is_empty(), "{idle:?}");
+
+        herdr_turn(&home, &id, "working", 100, 0);
+        let working = read(&home, &home);
+        assert_eq!(working.running, Some(1));
+        assert!(working.ungranted.is_empty(), "{working:?}");
+        let replayed = read(&home, &home);
+        assert!(replayed.ungranted.is_empty(), "{replayed:?}");
+        let history = lines(&home);
+        assert!(history.iter().all(|line| !line.ungranted), "{history:?}");
+        let starts: Vec<bool> = history
+            .iter()
+            .filter(|line| line.event == "started")
+            .map(|line| line.continued)
+            .collect();
+        assert_eq!(starts, [false, true], "{history:?}");
+
+        // Its next turn is a new job: this launch does not cover future work.
+        herdr_turn(&home, &id, "done", 100, 1);
+        read(&home, &home);
+        herdr_turn(&home, &id, "working", 100, 1);
+        let later = read(&home, &home);
+        let [warning] = later.ungranted.as_slice() else {
+            panic!("expected an ungranted warning for the second turn: {later:?}");
+        };
+        assert_eq!(warning.ticket, id);
+    }
+
+    #[test]
+    fn issue_chat_and_scratch_labels_do_not_use_grants() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 2\n");
+        let chat = go(&home, &home, &[]);
+        let scratch = go(&home, &home, &[]);
+        seed_expired_grants(&home, &[&chat, &scratch]);
+        herdr_with_labels(
+            &home,
+            [
+                (
+                    HerdrLabels {
+                        ticket: &chat,
+                        role: Some("issue-chat"),
+                        ..HerdrLabels::default()
+                    },
+                    Some("done"),
+                ),
+                (
+                    HerdrLabels {
+                        ticket: &scratch,
+                        scratch: Some("1"),
+                        ..HerdrLabels::default()
+                    },
+                    Some("idle"),
+                ),
+            ],
+        );
+
+        let shown = read(&home, &home);
+        assert!(shown.granted.is_empty(), "{shown:?}");
+        let history = lines(&home);
+        for id in [chat, scratch] {
+            let events: Vec<&str> = history
+                .iter()
+                .filter(|line| line.ticket == id)
+                .map(|line| line.event.as_str())
+                .collect();
+            assert_eq!(events, ["startable", "waiting", "granted", "lapsed"]);
+        }
+    }
+
+    fn seed_expired_grants(home: &Path, tickets: &[&str]) {
+        let data = home.join(".local/share/docket");
+        std::fs::create_dir_all(&data).unwrap();
+        let mut history = File::create(data.join("wait-history.jsonl")).unwrap();
+        for ticket in tickets {
+            for event in ["startable", "waiting", "granted"] {
+                writeln!(
+                    history,
+                    r#"{{"at":"2026-12-19T14:22:00Z","event":"{event}","project":"apple","ticket":"{ticket}","job":"new"}}"#
+                )
+                .unwrap();
+            }
+        }
+    }
+
     /// Pack flow "An unused grant lapses", across processes. The grant made
     /// at 14:22 is in the history; any read from 14:32 on lapses it.
     #[test]
@@ -670,17 +992,7 @@ esac
         herdr(&home, &[]);
         let apple = go(&home, &a, &[]);
         let pear = go(&home, &b, &[]);
-        let data = home.join(".local/share/docket");
-        std::fs::create_dir_all(&data).unwrap();
-        let mut history = File::create(data.join("wait-history.jsonl")).unwrap();
-        for event in ["startable", "waiting", "granted"] {
-            writeln!(
-                history,
-                r#"{{"at":"2026-12-19T14:22:00Z","event":"{event}","project":"apple","ticket":"{apple}","job":"new"}}"#
-            )
-            .unwrap();
-        }
-        drop(history);
+        seed_expired_grants(&home, &[&apple]);
 
         // Pear's coordinator reads: apple's grant lapses and pear gets the slot.
         let shown = read(&home, &b);
@@ -701,6 +1013,9 @@ esac
         let shown = read(&home, &b);
         assert!(shown.granted.is_empty(), "{shown:?}");
         assert_eq!(shown.running, Some(0));
+        // The first configured repo is apple, but a window read is not its coordinator.
+        let usage = remote(&home).allocation.unwrap().usage.unwrap();
+        assert_eq!((usage.granted, usage.waiting), (0, 1));
         assert!(lines(&home).iter().all(|line| line.event != "seen"));
 
         // Apple's coordinator reads its grants: seen, then granted.
@@ -825,6 +1140,66 @@ esac
     }
 
     #[test]
+    fn a_fix_round_ended_between_reads_uses_its_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let fix = go(&home, &home, &[]);
+        herdr_turn(&home, &fix, "done", 100, 7);
+        ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
+        assert_eq!(tickets(&read(&home, &home).granted), [fix.as_str()]);
+        let next = go(&home, &home, &[]);
+
+        // Advance the grant's age without replacing the evidence the CLI saved.
+        let history = docket_core::slots::history::History::new(&home.join(".local/share/docket"));
+        let mut saved = history.read().unwrap();
+        for line in &mut saved {
+            line.at = jiff::Timestamp::MIN;
+        }
+        std::fs::remove_file(history.path()).unwrap();
+        history.append(&saved).unwrap();
+
+        // Herdr counted the intervening working turn; Docket never saw it working.
+        herdr_turn(&home, &fix, "done", 100, 8);
+        let shown = read(&home, &home);
+        let history = lines(&home);
+        let events: Vec<_> = history
+            .iter()
+            .filter(|line| line.ticket == fix)
+            .map(|line| (line.event.as_str(), line.job.as_str(), line.ungranted))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                ("startable", "fix_round", false),
+                ("waiting", "fix_round", false),
+                ("granted", "fix_round", false),
+                ("started", "fix_round", false),
+                ("freed", "fix_round", false),
+            ]
+        );
+        assert_eq!(shown.running, Some(0));
+        assert_eq!(shown.next, [next]);
+    }
+
+    #[test]
+    fn a_reused_terminal_address_does_not_prove_a_fix_round_ran() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let fix = go(&home, &home, &[]);
+        herdr_turn(&home, &fix, "done", 100, 7);
+        ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
+
+        herdr_turn(&home, &fix, "done", 200, 8);
+        assert_eq!(tickets(&read(&home, &home).granted), [fix.as_str()]);
+        let history = lines(&home);
+        assert_eq!(history.last().unwrap().event, "granted", "{history:?}");
+    }
+
+    #[test]
     fn a_build_report_lets_a_build_older_than_the_history_be_asked_for() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
@@ -922,6 +1297,125 @@ esac
         assert_eq!(after.running, Some(0));
         let twice = refused(&home, &home, &["slot", "release", &me]);
         assert!(twice.contains("holds no --self build slot"), "{twice}");
+    }
+
+    fn install_ordered_self_fix_readers(home: &Path, fix: &str) {
+        // Apple reaches the snapshot with the lock before Pear finishes reading
+        // repository facts. Neither can append before both reads have begun.
+        let wait = r#"wait_for() {
+    left=500
+    while [ ! -f "$1" ] && [ "$left" -gt 0 ]; do
+        sleep 0.01
+        left=$((left - 1))
+    done
+    [ -f "$1" ] || exit 97
+}"#;
+        let hc_path = home.join("bin/hc");
+        let original_hc = std::fs::read_to_string(&hc_path).unwrap();
+        let (_, hc_body) = original_hc.split_once('\n').unwrap();
+        let hc = format!(
+            r#"#!/bin/sh
+{wait}
+case "$SLOT_TEST_READER:$1" in
+    apple:ls)
+        touch "$HOME/apple-snapshot"
+        wait_for "$HOME/pear-facts" ;;
+    pear:ls)
+        cp "$HOME/.local/share/docket/wait-history.jsonl" "$HOME/before-pear-rank.jsonl" ;;
+esac
+{hc_body}"#
+        );
+        crate::executable::install(&hc_path, &hc, 0o700);
+        let gh = format!(
+            r#"#!/bin/sh
+{wait}
+if [ "$SLOT_TEST_READER" = pear ]; then
+    wait_for "$HOME/apple-snapshot"
+    touch "$HOME/pear-facts"
+fi
+echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"feat/{fix}-fix","title":"Fix {fix}"}}]'
+"#
+        );
+        crate::executable::install(&home.join("bin/gh"), &gh, 0o700);
+    }
+
+    #[test]
+    fn a_self_fix_holds_its_slot_while_the_original_pull_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let (a, b) = (home.join("a"), home.join("b"));
+        project(&home, &a, "apple");
+        project(&home, &b, "pear");
+        configure(&home, &[&a, &b], "[builds]\nglobal = 1\n");
+        coordinator_herdr(&home, &a);
+        let fix = go(&home, &a, &[]);
+        let folder = a.join("builds").join(&fix);
+        std::fs::create_dir_all(&folder).unwrap();
+        File::create(folder.join("report.md")).unwrap();
+        assert!(
+            Command::new("git")
+                .current_dir(&a)
+                .args([
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://github.com/test/apple.git",
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        install_ordered_self_fix_readers(&home, &fix);
+        assert_eq!(pickup(&home, &a, &fix), "in_review");
+        let waiting = go(&home, &b, &[]);
+        let asked: Asked = serde_json::from_slice(&ok(
+            &home,
+            &a,
+            &["slot", "ask", &fix, "fix_round", "--json"],
+        ))
+        .unwrap();
+        assert_eq!(
+            (asked.state.as_str(), asked.job.as_str()),
+            ("granted", "fix_round")
+        );
+        let started = String::from_utf8(ok(&home, &a, &["slot", "self", &fix, "--json"])).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Asked>(&started).unwrap().state,
+            "running"
+        );
+        let readers = [(&a, "apple"), (&b, "pear")].map(|(root, reader)| {
+            on(&home, root, &["capacity", "--json"])
+                .env("SLOT_TEST_READER", reader)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        });
+        let [apple, pear]: [Read; 2] = readers.map(|reader| {
+            let out = reader.wait_with_output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            serde_json::from_slice(&out.stdout).unwrap()
+        });
+        assert!(home.join("apple-snapshot").is_file() && home.join("pear-facts").is_file());
+        assert!(apple.slots_paused.is_none() && pear.slots_paused.is_none());
+        assert!(apple.ungranted.is_empty() && pear.ungranted.is_empty());
+        let before_pear = std::fs::read_to_string(home.join("before-pear-rank.jsonl")).unwrap();
+        assert!(
+            pear.granted.iter().all(|grant| grant.ticket != waiting),
+            "{fix} still works in the coordinator (no new report or release), but {waiting} was granted: 1+1>1\n\
+             self start: {started}\nApple read first: {apple:?}\nPear read second: {pear:?}\n\
+             History at Pear's snapshot, before it ranks:\n{before_pear}"
+        );
+        assert_eq!((apple.running, pear.running), (Some(1), Some(1)));
+
+        File::create(folder.join("report.md"))
+            .unwrap()
+            .write_all(b"Edit to the original report")
+            .unwrap();
+        assert_eq!(read(&home, &b).running, Some(1));
+        File::create(folder.join("report-r2.md")).unwrap();
+        let complete = read(&home, &b);
+        assert_eq!(complete.running, Some(0));
+        assert_eq!(complete.granted[0].ticket, waiting);
     }
 
     #[test]

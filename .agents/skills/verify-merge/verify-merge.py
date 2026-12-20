@@ -20,7 +20,7 @@ RECEIPT_ALLOWS = ('current', 'unlinked-other-target', 'linked-on-target', 'linke
                   'work-record-elsewhere', 'order-closed')
 # docket-0my: allowed by docket without a receipt; guards allow them only once they accept records_only.
 RECORDS_ALLOWS = ('records-allowed', 'records-advisory-failed', 'records-rename', 'records-builds',
-                  'records-tickets-builds')
+                  'records-tickets-builds', 'records-main')
 
 
 def record(kind, evidence, status, actions, head=None, **changes):
@@ -188,7 +188,9 @@ def work_branch_repo(repo, env, name):
 def records_repo(repo, env, name):
     # docket-0my: work branch develop; records_merge and advisory mac committed on cached origin/main.
     setting = '' if name in ('records-setting-off', 'records-local-only') else 'records_merge = true\n'
-    (repo / 'docket.toml').write_text(f"prefix = 'test'\nwork_branch = 'develop'\n{setting}advisory_checks = ['mac']\n")
+    work = '' if name in ('records-main', 'records-release') else "work_branch = 'develop'\n"
+    releases = "release_branches = ['staging']\n" if name == 'records-release' else ''
+    (repo / 'docket.toml').write_text(f"prefix = 'test'\n{work}{setting}{releases}advisory_checks = ['mac']\n")
     run(['git', 'add', 'docket.toml'], cwd=repo, env=env)
     commit(repo, env)
     run(['git', 'update-ref', 'refs/remotes/origin/main', 'HEAD'], cwd=repo, env=env)
@@ -342,7 +344,7 @@ def records_model():
     for line in output.splitlines():
         if line.startswith('records-model '):
             summary = tuple(int(x) for x in line.split()[1:])
-    if summary != (9072, 96, 594):
+    if summary != (9072, 160, 594):
         raise RuntimeError(f'unexpected records_merge model summary: {summary}')
     print(f'records model: {summary[0]} states ({summary[1]} records only, {summary[2]} owner), 0 mismatches')
 
@@ -374,6 +376,9 @@ def receipt_cases(home, env):
          None, 'owner_approved', 0),
         ('watch', receipt, live, None, 'owner_approved', 0),
         ('linked-on-target', receipt, linked_live, fresh_compare, 'owner_approved', 0),
+        ('linked-release', None, linked_live, fresh_compare, 'release_branch', 0),
+        ('linked-release-behind', receipt, linked_live, behind_compare, 'base_behind', 0),
+        ('linked-release-off-target', receipt, dict(linked_live, baseRefName='staging'), fresh_compare, 'wrong_target', 0),
         ('linked-changed', receipt, dict(linked_live, headRefOid=other), fresh_compare, 'stale', 0),
         ('linked-missing', None, linked_live, fresh_compare, 'missing', 0),
         ('linked-closed', receipt, dict(linked_live, state='MERGED'), fresh_compare, 'closed', 0),
@@ -443,6 +448,8 @@ def receipt_cases(home, env):
         ('wrong-live', receipt, dict(live, url=B), None, 'wrong_pull', 1),
         ('empty-error', receipt, None, None, 'unavailable', 1),
         ('records-allowed', None, records_live, None, 'records_only', 0),
+        ('records-main', None, dict(records_live, baseRefName='main'), None, 'records_only', 0),
+        ('records-release', receipt, dict(records_live, baseRefName='staging'), None, 'release_branch', 0),
         ('records-advisory-failed', None,
          dict(records_live, statusCheckRollup=[*records_checks, dict(name='mac', status='COMPLETED', conclusion='FAILURE')]),
          None, 'records_only', 0),
@@ -482,7 +489,8 @@ def receipt_cases(home, env):
             # Valid tickets: the merge verdict reads the head branch's ticket for blockers.
             (repo / 'tickets/test-1.md').write_text(ticket('test-1'))
             (repo / 'tickets/test-2.md').write_text(ticket('test-2'))
-            (repo / 'docket.toml').write_text("prefix = 'test'\ncode_repo = './code'\nwork_branch = 'develop'\n")
+            release = "release_branches = ['develop', 'staging']\n" if name.startswith('linked-release') else ''
+            (repo / 'docket.toml').write_text("prefix = 'test'\ncode_repo = './code'\nwork_branch = 'develop'\n" + release)
             committed = ['docket.toml', 'tickets']
             if name in ('linked-recorded', 'linked-recorded-stacked'):
                 (repo / 'recorded-pulls.txt').write_text(A + '\n')
