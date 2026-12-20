@@ -175,7 +175,10 @@ fn quiet_chart(width: f32) -> Session {
                 "close_reason: null\ngo: {by: owner, at: '2026-12-11T01:02:03Z'}",
             );
         }
-        fs::write(tickets.join(format!("{id}.md")), text).unwrap();
+        fs::File::create_new(tickets.join(format!("{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
     }
     let repo = docket_core::Repository::load(&root).unwrap();
     let today = docket_core::status::today();
@@ -552,12 +555,10 @@ fn painted_days_match_the_facts() {
             let event = n == age
                 || i % 3 != 0 && age.saturating_sub(idle) > 2 && n == age.saturating_sub(1)
                 || i % 2 == 0 && n == idle.saturating_add(1).min(age);
-            let fill = if n == idle {
-                0x00b7_d4ff
-            } else if n < idle {
-                0x00e4_b4a7
-            } else {
-                0x00a0_a6ba
+            let fill = match n.cmp(&idle) {
+                std::cmp::Ordering::Equal => 0x00b7_d4ff,
+                std::cmp::Ordering::Less => 0x00e4_b4a7,
+                std::cmp::Ordering::Greater => 0x00a0_a6ba,
             };
             assert_eq!(ink(x.saturating_add(6), y), fill, "fill {id} {n}");
             assert_eq!(

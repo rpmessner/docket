@@ -350,15 +350,9 @@ impl Row {
             )
         });
         let title = self.row_title(repo, shell, actions, t);
-        let facts = if let Some(repo) = repo {
-            let approval = if repo.owner_hold(&self.id, shell.live.as_ref()).is_none() {
-                Shell::go_marker(repo, &self.id, t)
-            } else {
-                None
-            };
-            self.local_facts(chart, shown, t, (label, color), approval)
-        } else {
-            self.facts(chart, shown, t, label, color)
+        let facts = match repo {
+            Some(repo) => self.local_facts(chart, shown, t, (label, color), (repo, shell)),
+            None => self.facts(chart, shown, t, label, color),
         };
         let wash = t.wash(t.accent, 18);
         strip()
@@ -416,8 +410,13 @@ impl Row {
         shown: bool,
         t: Theme,
         (label, color): (&'static str, u32),
-        approval: Option<Div>,
+        (repo, shell): (&docket_core::Repository, &Shell),
     ) -> Div {
+        let approval = if repo.owner_hold(&self.id, shell.live.as_ref()).is_none() {
+            Shell::go_marker(repo, &self.id, t)
+        } else {
+            None
+        };
         let number = strip()
             .w(px(116.))
             .gap_1()
@@ -456,7 +455,7 @@ impl Row {
                             .text_color(rgb(color))
                             .child(label),
                     )
-                    .children(approval.map(|badge| badge.px_0())),
+                    .children(approval.map(Styled::px_0)),
             )
             .child(chart.local_track(self, t))
     }

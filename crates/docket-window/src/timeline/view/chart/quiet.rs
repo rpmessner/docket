@@ -49,7 +49,7 @@ impl Cell {
             .h(px(height))
             .w_full()
             .bg(rgb(fill))
-            .when(!matches!(self, Self::Idle), |d| d.rounded_sm())
+            .when(!matches!(self, Self::Idle), Styled::rounded_sm)
             .when(matches!(self, Self::Idle), |d| {
                 d.child(
                     div()
