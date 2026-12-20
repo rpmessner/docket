@@ -122,20 +122,9 @@ pub(super) fn settlements(root: &Path, target: &Target) -> BTreeMap<u64, Settlem
     struct Merge {
         oid: String,
     }
-    let request = forge::command(&[
-        "pr",
-        "list",
-        "--repo",
-        &format!("github.com/{}", target.repo),
-        "--state",
-        "all",
-        "--search",
-        "is:closed sort:updated-desc",
-        "--limit",
-        "50",
-        "--json",
-        "number,url,state,headRefName,headRefOid,baseRefName,baseRefOid,isCrossRepository,mergeCommit",
-    ]);
+    let Some(request) = forge::collision_outcomes(&target.repo) else {
+        return BTreeMap::new();
+    };
     let Ok(bytes) = forge::response(checkout::run(
         root,
         None,
