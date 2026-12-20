@@ -402,6 +402,24 @@ pub(super) struct Machines {
 }
 
 impl Machines {
+    /// Whether the Rule 1 gate is verified; pairing never opens while it is closed.
+    pub(crate) fn signed_gate_enabled(&self) -> bool {
+        self.signed_approvals.gate.is_enabled()
+    }
+
+    /// Repository project names on the far machine being viewed, for the pairing sheet.
+    pub(crate) fn far_tracked_projects(&self) -> Vec<String> {
+        self.session()
+            .and_then(|s| s.data.as_ref())
+            .map_or_else(Vec::new, |o| {
+                o.projects
+                    .iter()
+                    .filter(|p| p.kind == docket_core::remote::Kind::Repos)
+                    .map(|p| p.name.clone())
+                    .collect()
+            })
+    }
+
     const FILE: &'static str = "machine-views.json";
     pub(super) fn snapshot(&self) -> Self {
         let mut copy = self.clone();

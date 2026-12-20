@@ -1140,6 +1140,43 @@ mod tests {
     }
 
     #[test]
+    fn release_target_refuses_records_and_exact_approval() {
+        let dir = records_project(
+            "prefix = 'demo'\nrecords_merge = true\nrelease_branches = ['staging']\n",
+        );
+        let root = dir.path();
+        let checks = r#"[{"name":"tests","status":"COMPLETED","conclusion":"SUCCESS"}]"#;
+        let files = [changed("tickets/demo-1.md")];
+        records_pull(root, "main", checks, &files);
+        assert_eq!(show(root, true).reason, "records_only");
+
+        records_pull(root, "staging", checks, &files);
+        refused(root, true, "release_branch");
+        receipt(&root.join(".git"), HEAD, HEAD);
+        refused(root, true, "release_branch");
+
+        // A local edit cannot clear a declaration read from origin/main.
+        put(
+            &root.join("docket.toml"),
+            "prefix = 'demo'\nrelease_branches = []\n",
+        );
+        refused(root, true, "release_branch");
+    }
+
+    #[test]
+    fn release_declaration_cannot_be_bypassed_by_records_merge() {
+        let dir =
+            records_project("prefix = 'demo'\nrecords_merge = true\nrelease_branches = ['main']\n");
+        records_pull(
+            dir.path(),
+            "main",
+            r#"[{"name":"tests","status":"COMPLETED","conclusion":"SUCCESS"}]"#,
+            &[changed("tickets/demo-1.md")],
+        );
+        refused(dir.path(), true, "release_branch");
+    }
+
+    #[test]
     fn records_only_pull_merges_into_the_work_branch_without_approve() {
         const PASSING: &str = r#"[{"name":"tests","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"mac","status":"COMPLETED","conclusion":"FAILURE"}]"#;
         let dir = records_project(

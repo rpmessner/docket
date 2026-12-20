@@ -1,3 +1,4 @@
+mod branch_warnings;
 pub(crate) mod link;
 use crate::{
     Repository, RepositoryError,
@@ -21,18 +22,49 @@ pub(crate) struct Docs {
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct Config {
     pub prefix: Option<String>,
+    pub work_branch: Option<String>,
     #[serde(default)]
     pub advisory_checks: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub docs: Docs,
+    #[serde(flatten)]
+    pub branch_policy: BranchPolicy,
 }
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct BranchConfig {
     work_branch: Option<String>,
+    #[serde(flatten)]
+    policy: BranchPolicy,
     #[serde(default)]
     records_merge: bool,
     // Read only when `records_merge` is on, so it cannot break the work branch otherwise.
     advisory_checks: Option<toml::Value>,
+}
+
+/// Settings for epic and release branches in `docket.toml`.
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct BranchPolicy {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_branch_epic: Option<String>,
+    #[serde(deserialize_with = "read_end", skip_serializing_if = "Option::is_none")]
+    pub work_branch_until: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub release_branches: Vec<String>,
+}
+
+fn read_end<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    use serde::de::Error as _;
+    match toml::Value::deserialize(input)? {
+        toml::Value::String(end) => Ok(Some(end)),
+        toml::Value::Datetime(date) if date.time.is_none() => Ok(Some(date.to_string())),
+        toml::Value::Datetime(_)
+        | toml::Value::Integer(_)
+        | toml::Value::Float(_)
+        | toml::Value::Boolean(_)
+        | toml::Value::Array(_)
+        | toml::Value::Table(_) => Err(D::Error::custom(branch_warnings::END_HELP)),
+    }
 }
 
 /// docket-0my: a pull request changing only `tickets/` and `builds/` may merge into the work branch
@@ -204,6 +236,8 @@ pub struct Branches {
     pub default_branch: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code_repo: Option<PathBuf>,
+    #[serde(flatten)]
+    pub policy: BranchPolicy,
     /// `records_merge = true` in the cached default branch's `docket.toml`. Never set
     /// for linked projects: their pull requests live in the code repo.
     #[serde(skip)]
@@ -250,13 +284,17 @@ impl Repository {
             return Err(unresolved());
         }
         let mut records_merge = None;
+        let policy;
         let (path, work_branch) = if let Some(link) = &link {
-            (PathBuf::from("HEAD:docket.toml"), link.branch.clone())
+            let path = PathBuf::from("HEAD:docket.toml");
+            policy = link.branch_policy.clone().map_err(|e| invalid(&path, e))?;
+            (path, link.branch.clone())
         } else {
             let path = PathBuf::from(format!("origin/{default_branch}:docket.toml"));
-            let cached = cached_config(root, &default_branch, &path)?;
-            let committed = cached.as_ref().and_then(|c| c.work_branch.clone());
-            if let Some(config) = cached.filter(|c| c.records_merge) {
+            let config = cached_config(root, &default_branch, &path)?.unwrap_or_default();
+            let committed = config.work_branch;
+            policy = config.policy;
+            if config.records_merge {
                 let advisory_checks = match config.advisory_checks {
                     None => std::collections::BTreeSet::new(),
                     Some(value) => value
@@ -295,6 +333,7 @@ impl Repository {
             work_branch,
             default_branch,
             code_repo: link.as_ref().map(|_| root.to_owned()),
+            policy,
             records_merge,
         })
     }
@@ -384,8 +423,8 @@ impl Config {
             .and_then(|repos| repos.into_iter().find(|r| r.path.as_ref() == Some(&main)));
         Ok(registered.map_or_else(Self::default, |r| Self {
             prefix: r.prefix,
-            advisory_checks: std::collections::BTreeSet::new(),
             docs: r.docs.unwrap_or_default(),
+            ..Self::default()
         }))
     }
 }

@@ -12,6 +12,7 @@ pub struct CodeLink {
     pub configured: String,
     pub branch: String,
     pub prefix: Option<String>,
+    pub branch_policy: Result<super::BranchPolicy, String>,
     pub checkout: Result<PathBuf, LinkError>,
     pub remote: Option<Remote>,
 }
@@ -125,6 +126,9 @@ impl Repository {
             configured: configured.into(),
             branch: branch.into(),
             prefix,
+            branch_policy: config
+                .try_into()
+                .map_err(|e| format!("HEAD:docket.toml: {e}")),
             checkout,
         })
     }

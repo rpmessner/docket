@@ -968,6 +968,7 @@ fn linked_cache_classifies_unrecorded_stacked_and_other_target() {
     let now = super::Instant::now();
     let remote = super::Remote::parse("https://github.com/silverleaf/darkroom.git");
     let link = docket_core::CodeLink {
+        branch_policy: Ok(docket_core::BranchPolicy::default()),
         configured: "./darkroom".into(),
         branch: "develop".into(),
         prefix: Some("photo".into()),

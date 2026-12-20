@@ -9,6 +9,8 @@ import tomllib
 import unittest
 
 BINARY = sys.argv.pop(1)
+UNRECORDED = ["work branch team/next has no epic and end condition: "
+              "set work_branch_epic and work_branch_until in docket.toml"]
 BODY = (Path(__file__).resolve().parents[2] / 'docket-core/tests/fixtures/complete.ticket').read_text().split('\n---\n\n', 1)[1]
 # A complete body for a design-labelled ticket: docket refuses one whose Visual change is not Yes.
 DESIGN_BODY = BODY.replace('## Visual change\nNo', '## Visual change\nYes')
@@ -117,7 +119,7 @@ fi
         for cwd in [tickets, tickets / 'other']:
             result = self.read('branch', '--json', cwd=cwd)
             self.assertEqual(result, dict(work_branch='team/next', default_branch='trunk',
-                                          code_repo=str(code.resolve())))
+                                          code_repo=str(code.resolve()), warnings=UNRECORDED))
             trees = subprocess.check_output(['git', 'worktree', 'list', '--porcelain'],
                                              cwd=result['code_repo'], text=True)
             self.assertIn('branch refs/heads/camera\n', trees)
@@ -131,14 +133,14 @@ fi
         self.branch_remote()
         (self.root / 'docket.toml').write_text('prefix = "test"\nwork_branch = "team/next"\n')
         self.assertEqual(self.run_cli('branch', '--json', cwd=self.root / 'tickets').stdout,
-                         '{"work_branch":"trunk","default_branch":"trunk"}\n')
+                         '{"work_branch":"trunk","default_branch":"trunk","warnings":[]}\n')
 
     def test_branch_reads_work_branch_without_contacting_origin(self):
         self.branch_remote('prefix = "test"\nwork_branch = "team/next"\n')
         (self.root / 'remote.git').rename(self.root / 'offline.git')
         (self.root / 'docket.toml').unlink()
         self.assertEqual(self.read('branch', '--json'),
-                         dict(work_branch='team/next', default_branch='trunk'))
+                         dict(work_branch='team/next', default_branch='trunk', warnings=UNRECORDED))
 
     def test_branch_ignores_feature_only_setting(self):
         git = self.branch_remote('prefix = "test"\n')
@@ -146,7 +148,7 @@ fi
         (self.root / 'docket.toml').write_text('prefix = "test"\nwork_branch = "team/next"\n')
         git('commit', '-am', 'feature only', '--no-gpg-sign')
         self.assertEqual(self.read('branch', '--json'),
-                         dict(work_branch='trunk', default_branch='trunk'))
+                         dict(work_branch='trunk', default_branch='trunk', warnings=[]))
 
     def test_branch_agrees_in_linked_and_detached_checkouts(self):
         git = self.branch_remote('prefix = "test"\nwork_branch = "team/next"\n')
@@ -156,7 +158,7 @@ fi
             with self.subTest(cwd=cwd):
                 (cwd / 'docket.toml').write_text('prefix = "test"\nwork_branch = "trunk"\n')
                 self.assertEqual(self.read('branch', '--json', cwd=cwd),
-                                 dict(work_branch='team/next', default_branch='trunk'))
+                                 dict(work_branch='team/next', default_branch='trunk', warnings=UNRECORDED))
 
     def test_branch_refuses_malformed_cached_config(self):
         self.branch_remote('work_branch = [')
@@ -197,7 +199,7 @@ fi
         git('commit', '--no-gpg-sign', '-m', 'staging setup')
         git('push', 'origin', 'HEAD:refs/heads/team/next')
         git('worktree', 'add', '-b', 'build', 'build')
-        self.assertEqual(self.read('branch', '--json'), dict(work_branch='trunk', default_branch='trunk'))
+        self.assertEqual(self.read('branch', '--json'), dict(work_branch='trunk', default_branch='trunk', warnings=[]))
         refused = self.run_cli('work-branch', 'team/next')
         self.assertEqual(refused.returncode, 2, refused.stdout)
         self.assertIn('--owner', refused.stderr)
@@ -212,14 +214,14 @@ fi
         for cwd in [self.root, self.root / 'build', self.root / 'tickets']:
             with self.subTest(cwd=cwd):
                 self.assertEqual(self.read('branch', '--json', cwd=cwd),
-                                 dict(work_branch='team/next', default_branch='trunk'))
+                                 dict(work_branch='team/next', default_branch='trunk', warnings=UNRECORDED))
         # Fail closed: a registered branch missing from origin never falls back to the default.
         git('update-ref', '-d', 'refs/remotes/origin/team/next')
         self.assert_branch_refusal('team/next', 'missing')
         git('fetch', 'origin')
         self.assertEqual(self.read('work-branch', '--clear', '--owner', '--json'), dict(work_branch=None))
         self.assertFalse(store.exists())
-        self.assertEqual(self.read('branch', '--json'), dict(work_branch='trunk', default_branch='trunk'))
+        self.assertEqual(self.read('branch', '--json'), dict(work_branch='trunk', default_branch='trunk', warnings=[]))
 
     def test_work_branch_registration_refuses_unknown_and_bad_names(self):
         self.branch_remote()
@@ -251,7 +253,7 @@ fi
                 git('push', 'origin', 'HEAD:refs/heads/trunk')
                 if expected:
                     self.assertEqual(self.read('branch', '--json'),
-                                     dict(work_branch=expected, default_branch='trunk'))
+                                     dict(work_branch=expected, default_branch='trunk', warnings=UNRECORDED))
                 else:
                     self.assert_branch_refusal('team/next', setting, 'origin/trunk:docket.toml')
 
@@ -288,7 +290,7 @@ fi
             (root / '.git/docket').mkdir(exist_ok=True)
             (root / '.git/docket/work-branch').write_text('team/next\n')
         self.assertEqual(self.read('branch', '--json'), dict(
-            work_branch='trunk', default_branch='trunk', code_repo=str(code.resolve())))
+            work_branch='trunk', default_branch='trunk', code_repo=str(code.resolve()), warnings=[]))
 
     def test_branch_requires_origin_even_with_cached_refs(self):
         git = self.branch_remote()
