@@ -43,7 +43,7 @@ fn session(width: f32, broken_question: bool, claimed: bool) -> Session {
             let raw = fs::read_to_string(&path).unwrap();
             write(&path, &raw.replace("status: open", "status: in_progress"));
         }
-        shell.live = Some(Default::default());
+        shell.live = Some(std::collections::BTreeSet::new());
     }
     let store = Questions::open(&root).unwrap();
     question(&store, "test-1.2", "The readable question");
