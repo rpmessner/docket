@@ -113,6 +113,20 @@ fn named_map_work_has_its_own_approval_group() {
     });
     s.draw();
 
+    s.hit("Needs you");
+    s.hit("Needs you filter Done");
+    s.bounds("decision Survey canal crossings");
+    assert!(
+        s.visible("decision metadata docket-map.1 · Map"),
+        "named map work is not labeled Map in Done"
+    );
+    s.hit("decision Survey canal crossings");
+    s.bounds("Map 1");
+    s.bounds("Canal Access Map");
+    s.hit("Back to list");
+    s.click_target("Go approvals");
+    s.click_target("Review work approvals");
+
     s.bounds("Approved 31");
     assert!(
         !s.visible("reason docket-map.1"),
