@@ -74,10 +74,16 @@ pub fn shortcut_hint(cx: &App, action: Shortcut) -> Option<String> {
     shortcut_hint_for(KeyMap::current(cx), action)
 }
 
-fn shortcut_hint_for(map: KeyMap, action: Shortcut) -> Option<String> {
-    let &(_, key, _) = BINDINGS
+/// Unmodified key name from the shared shortcut table.
+#[must_use]
+pub fn shortcut_key(map: KeyMap, action: Shortcut) -> Option<&'static str> {
+    BINDINGS
         .iter()
-        .find(|&&(target, _, bound)| target == map && bound == action)?;
+        .find_map(|&(target, key, bound)| (target == map && bound == action).then_some(key))
+}
+
+fn shortcut_hint_for(map: KeyMap, action: Shortcut) -> Option<String> {
+    let key = shortcut_key(map, action)?;
     let key = match key {
         "left" => "Left".to_owned(),
         "right" => "Right".to_owned(),

@@ -45,6 +45,8 @@ mod list;
 mod machines;
 mod markdown;
 mod menu;
+#[cfg(any(target_os = "macos", test))]
+mod menu_bar_prototype;
 mod model;
 mod navigation;
 mod number;
@@ -669,6 +671,8 @@ fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result
         let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         Shell::bind_shortcuts(cx);
+        #[cfg(target_os = "macos")]
+        menu_bar_prototype::install(cx);
         let options = docket_platform::window_options(WindowBounds::Windowed(bounds));
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
