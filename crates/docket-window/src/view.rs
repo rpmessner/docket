@@ -14,6 +14,7 @@ pub(super) use strip::Strip;
 
 pub(super) const STALLED_TIP: &str = "See Decisions → Work approvals → Stuck.";
 
+#[derive(Clone, Copy)]
 pub(super) enum FooterLedger {
     Local(usize),
     Far(usize),

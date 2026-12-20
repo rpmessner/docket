@@ -27,6 +27,30 @@ fn row_status(repo: Option<&docket_core::Repository>, row: &Row, t: Theme) -> (&
     }
 }
 
+fn ticket_identity(
+    cx: &Context<Shell>,
+    index: usize,
+    id_len: usize,
+    full: String,
+    t: Theme,
+) -> gpui::AnyElement {
+    let runs = vec![
+        gpui::TextRun {
+            len: id_len,
+            font: gpui::font(crate::theme::mono(cx)),
+            color: rgb(t.accent).into(),
+            ..Default::default()
+        },
+        gpui::TextRun {
+            len: full.len().saturating_sub(id_len),
+            font: gpui::font(crate::theme::ui_font(cx)),
+            color: rgb(t.muted).into(),
+            ..Default::default()
+        },
+    ];
+    crate::selection::Pane::List.list_cell_runs(cx, index, full, runs)
+}
+
 fn ticket_text(
     row: &Row,
     repo: Option<&docket_core::Repository>,
@@ -56,29 +80,14 @@ fn ticket_text(
     } else {
         format!("{} · {epic}", row.id)
     };
-    let id_len = row.id.len();
-    let tail_len = full.len().saturating_sub(id_len);
-    let runs = vec![
-        gpui::TextRun {
-            len: id_len,
-            font: gpui::font(crate::theme::mono(cx)),
-            color: rgb(t.accent).into(),
-            ..Default::default()
-        },
-        gpui::TextRun {
-            len: tail_len,
-            font: gpui::font(crate::theme::ui_font(cx)),
-            color: rgb(t.muted).into(),
-            ..Default::default()
-        },
-    ];
-    let meta = crate::selection::Pane::List.list_cell_runs(
+    let meta = ticket_identity(
         cx,
         index
             .saturating_mul(6)
             .saturating_add(if is_epic { 1 } else { 2 }),
+        row.id.len(),
         full,
-        runs,
+        t,
     );
     let heading = div()
         .flex_1()

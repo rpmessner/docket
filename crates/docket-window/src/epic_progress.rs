@@ -15,7 +15,7 @@ impl EpicProgress {
         match child {
             State::Closed => self.done = self.done.saturating_add(1),
             State::Blocked => self.blocked = self.blocked.saturating_add(1),
-            _ => (),
+            State::Building | State::Ready | State::Stalled => (),
         }
     }
 
@@ -24,12 +24,7 @@ impl EpicProgress {
         open > 0 && self.blocked == open
     }
 
-    pub(super) fn render(
-        self,
-        t: Theme,
-        _id: &str,
-        text: impl FnOnce(String) -> AnyElement,
-    ) -> Div {
+    pub(super) fn render(self, t: Theme, id: &str, text: impl FnOnce(String) -> AnyElement) -> Div {
         let label = format!("{} of {} done", self.done, self.total);
         div()
             .flex()
@@ -39,10 +34,10 @@ impl EpicProgress {
             .whitespace_nowrap()
             .text_xs()
             .text_color(rgb(t.muted))
-            .when(self.total > 0, |line| line.child(self.meter(t, _id)))
+            .when(self.total > 0, |line| line.child(self.meter(t, id)))
             .child(
                 div()
-                    .map(crate::hit!(format!("{_id} {label}")))
+                    .map(crate::hit!(format!("{id} {label}")))
                     .child(text(label)),
             )
             .when(self.all_open_children_blocked(), |line| {
@@ -50,15 +45,16 @@ impl EpicProgress {
                 line.child(
                     t.pill(t.color(state))
                         .gap(px(4.))
-                        .map(crate::hit!(format!("{_id} children Blocked")))
+                        .map(crate::hit!(format!("{id} children Blocked")))
                         .child(t.state_mark_sized(state, 11.))
                         .child(state.label()),
                 )
             })
     }
 
-    fn meter(self, t: Theme, _id: &str) -> Div {
+    fn meter(self, t: Theme, id: &str) -> Div {
         const WIDTH: u16 = 42;
+        let _: &str = id;
         let filled = self
             .done
             .saturating_mul(usize::from(WIDTH))
@@ -72,13 +68,13 @@ impl EpicProgress {
             .rounded_full()
             .overflow_hidden()
             .bg(rgb(t.control_border()))
-            .map(crate::hit!(format!("{_id} progress meter")))
+            .map(crate::hit!(format!("{id} progress meter")))
             .child(
                 div()
                     .h_full()
                     .w(px(f32::from(filled)))
                     .bg(rgb(t.closed))
-                    .map(crate::hit!(format!("{_id} progress fill"))),
+                    .map(crate::hit!(format!("{id} progress fill"))),
             )
     }
 }
