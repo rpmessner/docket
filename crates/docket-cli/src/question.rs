@@ -41,7 +41,14 @@ fn change(
     role: Option<docket_core::Role>,
     json: bool,
 ) -> Result<(), CliError> {
-    let result = store.change(id, action, role)?;
+    report_change(store, store.change(id, action, role)?, json)
+}
+fn report_change(
+    store: &Questions,
+    result: docket_core::question::Change,
+    json: bool,
+) -> Result<(), CliError> {
+    let id = &result.question.header.id;
     if let Some(message) = result.notification {
         let route = docket_core::coordinator::Config::read()
             .map(|config| config.resolve(store.root(), &docket_core::herdr::snapshot()));

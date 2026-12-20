@@ -4124,7 +4124,13 @@ fn step_questions(s: &mut Session) {
             docket_core::question::Action::Accept,
         )
         .unwrap();
-    let _question = s.ask(None);
+    let _question = s.ask_named(
+        None,
+        "test-1.1",
+        "Ready for the next edition?",
+        "test-1.1",
+        "Yes",
+    );
 }
 fn step_tickets(alpha: &Path) {
     let template = super::COMPLETE;
