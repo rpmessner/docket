@@ -16,7 +16,7 @@ AT = '2026-01-01T00:00:00Z'
 HEAD = 'a' * 40
 MERGE = f'gh pr merge {A} --match-head-commit {HEAD}'
 RECEIPT_ALLOWS = ('current', 'unlinked-other-target', 'linked-on-target', 'linked-recorded',
-                  'work-on-target', 'work-checks-failed', 'work-registered-on-target',
+                  'work-on-target', 'work-epic-close', 'work-checks-failed', 'work-registered-on-target',
                   'work-record-elsewhere', 'order-closed')
 # docket-0my: allowed by docket without a receipt; guards allow them only once they accept records_only.
 RECORDS_ALLOWS = ('records-allowed', 'records-advisory-failed', 'records-rename', 'records-builds',
@@ -158,7 +158,9 @@ def commit(repo, env, *args):
 
 
 def work_branch_repo(repo, env, name):
-    # docket-nu9: an unlinked project whose work branch (develop) is not its default (main).
+    # docket-nu9: an unlinked project whose work branch is not its default (main).
+    epic_close = name.startswith('work-epic-close')
+    branch = 'feat/test-1-work' if epic_close else 'develop'
     if name == 'unlinked-no-origin-head':
         run(['git', 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD'], cwd=repo, env=env)
         return
@@ -167,7 +169,9 @@ def work_branch_repo(repo, env, name):
         store.mkdir(parents=True, exist_ok=True)
         (store / 'work-branch').write_text('staging\n' if name == 'work-unresolved' else 'develop\n')
     else:
-        (repo / 'docket.toml').write_text("prefix = 'test'\nwork_branch = 'develop'\n")
+        release = "release_branches = ['staging']\n" if epic_close else ''
+        config = f"prefix = 'test'\nwork_branch = '{branch}'\n{release}"
+        (repo / 'docket.toml').write_text(config)
         run(['git', 'add', 'docket.toml', 'tickets'], cwd=repo, env=env)
         commit(repo, env)
         run(['git', 'update-ref', 'refs/remotes/origin/main', 'HEAD'], cwd=repo, env=env)
@@ -178,7 +182,7 @@ def work_branch_repo(repo, env, name):
         run(['git', 'add', 'recorded-pulls.txt'], cwd=repo, env=env)
         commit(repo, env)
         run(['git', 'checkout', '-q', '-'], cwd=repo, env=env)
-    run(['git', 'update-ref', 'refs/remotes/origin/develop', 'HEAD'], cwd=repo, env=env)
+    run(['git', 'update-ref', f'refs/remotes/origin/{branch}', 'HEAD'], cwd=repo, env=env)
 
 
 def records_repo(repo, env, name):
@@ -420,6 +424,9 @@ def receipt_cases(home, env):
          dict(live, baseRefName='develop', statusCheckRollup=[dict(status='COMPLETED', conclusion='FAILURE')]),
          None, 'owner_approved', 0),
         ('work-off-target', receipt, live, None, 'wrong_target', 0),
+        ('work-epic-close', receipt, live, None, 'owner_approved', 0),
+        ('work-epic-close-missing', None, live, None, 'missing', 0),
+        ('work-epic-close-release', receipt, dict(live, baseRefName='staging'), None, 'wrong_target', 0),
         ('work-unrecorded', receipt, dict(live, headRefName='deps/decoder-3.2', baseRefName='develop'),
          None, 'unrecorded', 0),
         ('work-missing-ticket', receipt, dict(live, headRefName='feat/test-999-missing', baseRefName='develop'),
@@ -552,7 +559,7 @@ def receipt_cases(home, env):
             raise RuntimeError(f'{name}: expected {expected} exit {status}, got {result}')
         cases.append((repo, MERGE, name in RECEIPT_ALLOWS or name in RECORDS_ALLOWS))
     print(f'docket: {len(cases)} receipt cases, 0 mismatches')
-    for target in (home / 'current', home / 'linked-on-target', home / 'records-allowed'):
+    for target in (home / 'current', home / 'linked-on-target', home / 'work-epic-close', home / 'records-allowed'):
         for command in (MERGE.replace(HEAD, other), MERGE + f' --match-head-commit={HEAD}',
                         MERGE + f' --match-head-commit {other}', MERGE + ' --auto',
                         MERGE.split(' --')[0]):

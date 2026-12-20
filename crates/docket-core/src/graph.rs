@@ -53,6 +53,41 @@ pub enum State {
     Building,
     Ready,
     Blocked,
+    Stalled,
+}
+
+impl State {
+    pub const DISPLAY_ORDER: [Self; 5] = [
+        Self::Blocked,
+        Self::Ready,
+        Self::Building,
+        Self::Stalled,
+        Self::Closed,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Blocked => "Blocked",
+            Self::Ready => "Ready",
+            Self::Building => "Building",
+            Self::Stalled => "Stalled",
+            Self::Closed => "Done",
+        }
+    }
+}
+
+/// The local ticket views distinguish a stalled claim from an unclaimed ticket.
+/// Without a live observation, retain the legacy projection rather than infer a stall.
+/// Keep `state` for eligibility, CLI output and the remote summary contract.
+#[must_use]
+pub fn display_state(repo: &Repository, ticket: &Ticket, live: Option<&BTreeSet<String>>) -> State {
+    match (ticket.status(), live) {
+        (Status::Closed, _) => State::Closed,
+        (_, Some(ids)) if ids.contains(&ticket.id) => State::Building,
+        (Status::InProgress, Some(_)) => State::Stalled,
+        _ => state(repo, ticket, live),
+    }
 }
 
 #[must_use]
