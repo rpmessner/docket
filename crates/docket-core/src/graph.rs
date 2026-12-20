@@ -106,7 +106,9 @@ pub fn stale_claim(ticket: &Ticket, live: Option<&BTreeSet<String>>) -> bool {
 /// The same work state used for graph nodes, Board cells and List filters.
 #[must_use]
 pub fn state(repo: &Repository, ticket: &Ticket, live: Option<&BTreeSet<String>>) -> State {
-    if repo.owner_hold(&ticket.id, live).is_some() {
+    if (ticket.status() != Status::Closed && repo.unreadable_hold(&ticket.id))
+        || repo.owner_hold(&ticket.id, live).is_some()
+    {
         State::Blocked
     } else {
         eligibility(repo, ticket, live)

@@ -60,7 +60,8 @@ pub(super) fn confirmed(
     let live = snapshot.building_ids_for(&repo);
     let ready = repo.ready_go_with_live(None, None, Some(&live));
     ids.iter().all(|id| {
-        ready.iter().any(|t| t.id == *id)
+        !repo.unreadable_hold(id)
+            && ready.iter().any(|t| t.id == *id)
             && book.ready.get(id).is_some_and(|record| {
                 record.outcome == Outcome::Uncertain && record.current(&repo, id)
             })

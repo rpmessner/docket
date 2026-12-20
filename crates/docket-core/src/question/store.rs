@@ -21,6 +21,45 @@ pub struct Change {
     pub notification: Option<String>,
 }
 
+/// A record the window cannot interpret. The ticket is a display hint only.
+#[derive(Debug)]
+pub struct UnreadableQuestion {
+    pub id: String,
+    pub ticket: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct QuestionDisplay {
+    pub questions: Vec<Question>,
+    pub unreadable: Vec<UnreadableQuestion>,
+}
+
+fn sort_questions(questions: &mut [Question]) {
+    questions.sort_by_key(|q| {
+        (
+            !matches!(q.header.status, State::Open | State::SetAside),
+            q.header.created.clone(),
+            q.header.id.clone(),
+        )
+    });
+}
+
+fn ticket_hint(text: &str, id: &str, prefix: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Hint {
+        id: String,
+        ticket: Option<String>,
+    }
+    let (header, _) = text.strip_prefix("---\n")?.split_once("\n---\n\n")?;
+    let Ok(hint) = serde_json::from_str::<Hint>(header) else {
+        return None;
+    };
+    (valid_question_id(id) && id.starts_with(prefix) && hint.id == id)
+        .then_some(hint.ticket)
+        .flatten()
+        .filter(|ticket| crate::valid_id(ticket) && ticket.starts_with(prefix))
+}
+
 pub(super) fn valid_question_id(id: &str) -> bool {
     id.split_once("-q-").is_some_and(|(prefix, suffix)| {
         !prefix.contains('-')
@@ -142,9 +181,14 @@ impl Questions {
     }
     // IDs come from a validated argument or a single file stem in the store.
     fn read_file(&self, id: &str) -> Result<(Question, String), RepositoryError> {
+        let (path, text) = self.read_text(id)?;
+        Ok((Self::decode(&path, &self.prefix, &text)?, text))
+    }
+
+    fn read_text(&self, id: &str) -> Result<(PathBuf, String), RepositoryError> {
         let path = Records::Questions.source(&self.root, id)?;
         let text = crate::repository::read_record(&path)?;
-        Ok((Self::decode(&path, &self.prefix, &text)?, text))
+        Ok((path, text))
     }
     pub(crate) fn decode(
         path: &Path,
@@ -193,14 +237,47 @@ impl Questions {
             questions.push(self.read_file(&id)?.0);
         }
         self.validate_chains(&questions)?;
-        questions.sort_by_key(|q| {
-            (
-                !matches!(q.header.status, State::Open | State::SetAside),
-                q.header.created.clone(),
-                q.header.id.clone(),
-            )
-        });
+        sort_questions(&mut questions);
         Ok(questions)
+    }
+
+    /// Read ordinary question cards for the window, retaining a diagnostic for each bad file.
+    /// Never use a partial list as approval, review or design-chain evidence.
+    /// # Errors
+    /// Returns enumeration errors and, on a complete read, invalid design chains.
+    pub fn read_for_display(&self) -> Result<QuestionDisplay, RepositoryError> {
+        let mut questions = Vec::new();
+        let mut unreadable = Vec::new();
+        let prefix = format!("{}-", self.prefix);
+        for id in Records::Questions.joined(&self.root)? {
+            let ticket = if let Ok((path, text)) = self.read_text(&id) {
+                if let Ok(question) = Self::decode(&path, &self.prefix, &text) {
+                    questions.push(question);
+                    continue;
+                }
+                ticket_hint(&text, &id, &prefix)
+            } else {
+                None
+            };
+            unreadable.push(UnreadableQuestion { id, ticket });
+        }
+        if unreadable.is_empty() {
+            self.validate_chains(&questions)?;
+        } else {
+            questions.retain(|q| {
+                !matches!(q.header.kind, super::Kind::Design | super::Kind::Review)
+                    && q.header.pull.is_none()
+                    && !q
+                        .evidence
+                        .iter()
+                        .any(|item| crate::forge::mentions_pull(item))
+            });
+        }
+        sort_questions(&mut questions);
+        Ok(QuestionDisplay {
+            questions,
+            unreadable,
+        })
     }
     /// # Errors
     /// Refuses unknown tickets, invalid drafts, lock conflicts or publication errors.

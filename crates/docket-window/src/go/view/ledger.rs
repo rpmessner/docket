@@ -44,7 +44,7 @@ impl Shell {
         let unreadable = self
             .model
             .as_ref()
-            .is_some_and(|m| m.unreadable_questions.contains(&repo.root));
+            .is_some_and(|m| m.incomplete_questions(&repo.root));
         let mut owner = Vec::new();
         let mut quiet = Vec::new();
         let mut maps = Vec::new();

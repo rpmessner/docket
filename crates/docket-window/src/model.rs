@@ -1,4 +1,4 @@
-use docket_core::question::{Question, Questions};
+use docket_core::question::{Question, QuestionDisplay, Questions, UnreadableQuestion};
 use docket_platform::Watch;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -31,6 +31,7 @@ pub(super) struct QuestionFeed {
 #[derive(Default)]
 pub(super) struct QuestionSnapshot {
     pub records: BTreeMap<PathBuf, Vec<Question>>,
+    unreadable: BTreeMap<PathBuf, Vec<UnreadableQuestion>>,
     failed: std::collections::BTreeSet<PathBuf>,
     pub notices: Vec<String>,
 }
@@ -57,9 +58,15 @@ impl QuestionFeed {
                         .push(format!("Could not watch {}: {e}.", dir.display()));
                 }
             }
-            match store.list() {
-                Ok(records) => {
-                    snapshot.records.insert(root.clone(), records);
+            match store.read_for_display() {
+                Ok(QuestionDisplay {
+                    questions,
+                    unreadable,
+                }) => {
+                    snapshot.records.insert(root.clone(), questions);
+                    if !unreadable.is_empty() {
+                        snapshot.unreadable.insert(root.clone(), unreadable);
+                    }
                 }
                 Err(e) => {
                     snapshot.failed.insert(root.clone());
@@ -232,6 +239,7 @@ pub(super) struct Model {
     pub question_notices: Vec<String>,
     pub unreadable_steps: std::collections::BTreeSet<PathBuf>,
     pub unreadable_questions: std::collections::BTreeSet<PathBuf>,
+    pub unreadable_question_records: BTreeMap<PathBuf, Vec<UnreadableQuestion>>,
     pub feed: QuestionFeed,
     pub roots: BTreeMap<PathBuf, PathBuf>,
     pub watch: Option<std::sync::Arc<Watch>>,
@@ -572,8 +580,19 @@ impl Model {
         model.set_questions(snapshot);
         model
     }
+    pub(super) fn partial_questions(&self, root: &Path) -> &[UnreadableQuestion] {
+        self.unreadable_question_records
+            .get(root)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn incomplete_questions(&self, root: &Path) -> bool {
+        self.unreadable_questions.contains(root) || !self.partial_questions(root).is_empty()
+    }
+
     pub(super) fn set_questions(&mut self, snapshot: QuestionSnapshot) {
         self.unreadable_questions = snapshot.failed;
+        self.unreadable_question_records = snapshot.unreadable;
         self.questions = snapshot.records;
         self.question_notices = snapshot.notices;
     }
