@@ -17,7 +17,7 @@ struct Settings {
     builds: Limits,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
     /// The machine's total builds: the build limit plus one guaranteed slot per unparked project.

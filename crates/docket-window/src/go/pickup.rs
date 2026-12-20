@@ -215,7 +215,11 @@ impl Shell {
         let Some(queue) = model.queue.get(&repo.root) else {
             return Vec::new();
         };
-        let waits = self.slot_waits(repo);
+        let waits = if self.ranked_slots().is_some() {
+            BTreeMap::new()
+        } else {
+            self.slot_waits(repo)
+        };
         // A new blocker removes a ready edge, not a live build terminal.
         let running = self.terminals.keys().filter(|id| !queue.contains(*id));
         queue
@@ -240,7 +244,15 @@ impl Shell {
                                 })),
                     self.terminals.get(id),
                 );
-                if let Some(why) = waits.get(id) {
+                if let Some(slot) = self.slot_detail(repo, ticket) {
+                    row.state = slot.state;
+                    row.reason = None;
+                    if matches!(slot.tone, super::slots::Tone::Warning) {
+                        row.warning = Some(slot.text);
+                    } else {
+                        row.reason = Some(slot.text);
+                    }
+                } else if let Some(why) = waits.get(id) {
                     row.state = Pickup::WaitingForSlot;
                     if *why == SlotWait::LimitUnset {
                         row.reason = Some("Set the build limit in Builds.".into());
