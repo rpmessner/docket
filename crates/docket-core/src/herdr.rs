@@ -45,6 +45,7 @@ pub(crate) struct Terminal {
     pub(crate) address: Option<String>,
     pub(crate) name: Option<String>,
     pub(crate) created_ms: Option<u64>,
+    turn: Option<u64>,
     pub(crate) finished_ms: Option<u64>,
     pub(crate) exit_code: Option<i32>,
     state: State,
@@ -240,7 +241,84 @@ fn visit_self_builds<'a>(
     }
 }
 
+/// A Herdr turn within one lifetime of a terminal address.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct BuildTurn {
+    address: String,
+    created_ms: u64,
+    turn: u64,
+}
+
+impl BuildTurn {
+    /// Herdr increments `turn` when status leaves working. An advance on the
+    /// same terminal, compared to a stopped baseline, proves a turn ran.
+    pub(crate) fn advanced_from(&self, before: &Self) -> bool {
+        self.address == before.address
+            && self.created_ms == before.created_ms
+            && self.turn > before.turn
+    }
+}
+
+/// A uniquely identifiable live build's status and turn evidence.
+#[derive(Clone, Debug)]
+pub struct BuildObservation {
+    pub(crate) identity: BuildTurn,
+    status: ObservedStatus,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ObservedStatus {
+    Idle,
+    Working,
+    Other,
+}
+
+impl BuildObservation {
+    pub(crate) fn initial_idle_turn(&self) -> Option<&BuildTurn> {
+        (self.status == ObservedStatus::Idle && self.identity.turn == 0).then_some(&self.identity)
+    }
+
+    pub(crate) fn is_working_turn(&self, turn: &BuildTurn) -> bool {
+        self.status == ObservedStatus::Working && self.identity == *turn
+    }
+}
+
 impl Snapshot {
+    /// Tickets on live, labelled build terminals in any turn state. Their
+    /// turn evidence is available only for a single, identifiable terminal.
+    #[must_use]
+    pub fn live_build_turns(&self) -> BTreeMap<String, Option<BuildObservation>> {
+        let mut builds = BTreeMap::new();
+        for (address, terminal) in &self.terminals {
+            let Some((label, _)) = terminal.build() else {
+                continue;
+            };
+            let status = match terminal.status.as_ref().map(|s| s.state.as_str()) {
+                Some("idle") => ObservedStatus::Idle,
+                Some("working") => ObservedStatus::Working,
+                _ => ObservedStatus::Other,
+            };
+            let observation = terminal
+                .created_ms
+                .zip(terminal.turn)
+                .map(|(created_ms, turn)| BuildObservation {
+                    identity: BuildTurn {
+                        address: address.clone(),
+                        created_ms,
+                        turn,
+                    },
+                    status,
+                });
+            for id in ticket_ids(label).collect::<BTreeSet<_>>() {
+                builds
+                    .entry(id.to_owned())
+                    .and_modify(|evidence| *evidence = None)
+                    .or_insert_with(|| observation.clone());
+            }
+        }
+        builds
+    }
+
     #[must_use]
     pub fn ticket_terminals(&self) -> BTreeMap<String, Build> {
         let mut result = BTreeMap::<String, Build>::new();
@@ -496,14 +574,25 @@ pub fn live_builds() -> io::Result<Vec<String>> {
 /// # Errors
 /// Returns the live snapshot error if Herdr is unavailable.
 pub fn window_snapshot() -> io::Result<Snapshot> {
-    let hc = snapshot_client()?;
-    let history = coordinator_history(&hc);
-    let mut live = live_snapshot(&hc)?;
-    // Never surface an older hang-up from a partial scan.
-    if let Ok(finished) = history {
-        live.finished = finished;
+    window_observer()()
+}
+
+/// Read optional coordinator history now, then defer the live read until the
+/// caller holds the slot lock. Optional history should not extend that lock.
+pub fn window_observer() -> impl FnOnce() -> io::Result<Snapshot> {
+    let prepared = snapshot_client().map(|hc| {
+        let history = coordinator_history(&hc);
+        (hc, history)
+    });
+    move || {
+        let (hc, history) = prepared?;
+        let mut live = live_snapshot(&hc)?;
+        // Never surface an older hang-up from a partial scan.
+        if let Ok(finished) = history {
+            live.finished = finished;
+        }
+        Ok(live)
     }
-    Ok(live)
 }
 
 /// Remote Start and Resume must distinguish empty history from an incomplete read.
@@ -842,6 +931,7 @@ pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Resul
 pub enum Far<'a> {
     Snapshot(&'a [String]),
     Tickets(&'a [String]),
+    Allocation,
     Document(&'a crate::remote::DocumentRequest),
     Image(&'a crate::remote::ImageRequest),
     Act(&'a crate::remote::Request),
@@ -880,6 +970,14 @@ fn far_command<T: DeserializeOwned>(
                 v: 1,
                 read: "tickets",
                 lookup: ids,
+            })?,
+        ),
+        Far::Allocation => (
+            &["snapshot"],
+            serde_json::to_vec(&crate::remote::Lookup {
+                v: 1,
+                read: "allocation",
+                lookup: &[],
             })?,
         ),
         Far::Document(request) => (&["snapshot"], serde_json::to_vec(request)?),
@@ -1136,6 +1234,7 @@ printf true
         for op in [
             Far::Snapshot(&[]),
             Far::Tickets(&[]),
+            Far::Allocation,
             Far::Document(&document),
             Far::Image(&image),
             Far::Act(&request),
@@ -1143,7 +1242,11 @@ printf true
             Far::Retire(&key),
         ] {
             let verb = match op {
-                Far::Snapshot(_) | Far::Image(_) | Far::Tickets(_) | Far::Document(_) => "snapshot",
+                Far::Snapshot(_)
+                | Far::Image(_)
+                | Far::Tickets(_)
+                | Far::Allocation
+                | Far::Document(_) => "snapshot",
                 Far::Act(_) => "act --owner",
                 Far::Notify(_) => "notify",
                 Far::Retire(_) => "retire",

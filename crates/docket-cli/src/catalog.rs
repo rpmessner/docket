@@ -209,7 +209,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "pull show",
         "Check whether the live pull request may merge.",
         "<url>",
-        "Questions and legacy watch receipts are history only.\nReasons that allow a merge: owner_approved, approval_carried, records_only.\nRefusals: blocked, missing, stale, closed, unconfigured, unavailable, malformed, unsupported_version, wrong_pull, wrong_target, unrecorded, work_branch_unresolved, checks_missing, checks_pending, checks_failed, base_behind, not_owner, not_window, ambiguous.",
+        "Questions and legacy watch receipts are history only.\nReasons that allow a merge: owner_approved, approval_carried, records_only.\nRefusals: blocked, release_branch, missing, stale, closed, unconfigured, unavailable, malformed, unsupported_version, wrong_pull, wrong_target, unrecorded, work_branch_unresolved, checks_missing, checks_pending, checks_failed, base_behind, not_owner, not_window, ambiguous.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "version (1), pull, head, approved, approved_at (RFC 3339 UTC or null), and reason. approval_carried adds approved_head (the earlier approved commit); blocked adds blockers (open ticket IDs) and sets approved to false."
@@ -278,7 +278,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "If the ticket main checkout's committed docket.toml sets code_repo, uses its required work_branch and the linked checkout's cached origin refs. Otherwise uses work_branch from the cached default branch's docket.toml or the owner's docket work-branch registration, or the default branch if neither is set. Refuses when both are set and differ, or when the work branch is missing from cached origin. Never fetches.",
         &[],
         ["branch", "branch --json"],
-        "work_branch and default_branch as short branch names. Linked projects also return code_repo, the absolute checkout path."
+        "JSON includes work_branch, default_branch, warnings, and any work_branch_epic, work_branch_until and release_branches set in docket.toml. Linked projects also return code_repo, the absolute checkout path."
     ),
     command!(
         Read,
@@ -487,6 +487,26 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[],
         ["repo withdraw", "repo withdraw --json"],
         "Request status."
+    ),
+    command!(
+        Write,
+        "registry",
+        "Manage the local project registry.",
+        "adopt",
+        GROUP,
+        &[],
+        ["registry adopt", "registry adopt --help"],
+        GROUP_OUT
+    ),
+    command!(
+        Write,
+        "registry adopt",
+        "Copy Foreman's project registry into Docket's.",
+        "",
+        "Copy foreman.toml to projects.toml and foreman.local.toml to projects.local.toml\nif present. Existing Docket files are skipped. Foreman's files are left alone.\nWorks outside a checkout.",
+        &[],
+        ["registry adopt", "registry adopt --json"],
+        "Copied and skipped file names as text, or JSON when piped."
     ),
     command!(
         Write,

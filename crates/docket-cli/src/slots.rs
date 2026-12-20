@@ -11,9 +11,9 @@ use docket_core::{
     pickup::Pickup,
     slots::{
         JobKind, Occupied, SlotSettings,
-        history::History,
+        history::{History, WaitLine},
         inputs, notice,
-        reading::{self, Action, Reading, Refusal, Seen},
+        reading::{self, Action, Allocation, Reading, Refusal, Seen, Usage},
     },
 };
 use jiff::{Timestamp, Unit, tz::TimeZone};
@@ -31,13 +31,71 @@ use std::{
 /// Herdr snapshot, which is taken under the lock.
 const LOCK_WAIT: Duration = Duration::from_secs(15);
 
+#[derive(Clone, Copy)]
+enum Reader<'a> {
+    Coordinator(Option<Action<'a>>),
+    Window,
+}
+
+/// A Builds menu has no coordinator or project of its own. Anchor the shared
+/// capacity reader in a configured checkout without changing grant pauses.
+pub(super) fn allocation(config: &Config, limits: &Limits) -> Option<Allocation> {
+    let total = limits.global?;
+    let repo = config.repos.iter().find_map(|root| {
+        let Ok(repo) = Repository::load(&docket_platform::expand_home(root.clone())) else {
+            return None;
+        };
+        repo.prefix()?;
+        Some(repo)
+    })?;
+    let Ok(machine) = Machine::load(&repo, config) else {
+        return None;
+    };
+    let Ok(settings) = machine.rank_settings(
+        &repo,
+        &BuildSettings::new(limits, config, machine.caps(&repo)),
+    ) else {
+        return None;
+    };
+    let observed = machine.read_slots(&repo, config, &settings, Reader::Window);
+    let usage = if let Ok((Some(snapshot), _, Slots::Ranked(reading))) = observed {
+        allocation_usage(limits, &snapshot, &reading)
+    } else {
+        None
+    };
+    Some(allocation_of(total, settings, usage))
+}
+
+fn allocation_usage(limits: &Limits, snapshot: &Snapshot, reading: &Reading) -> Option<Usage> {
+    let counted = crate::capacity::counted(&snapshot.builds, Some(reading));
+    Some(Usage {
+        running: limits.capacity(None, None, Some(&counted)).running?,
+        granted: reading.granted.len(),
+        waiting: reading.waiting.len(),
+        lent: reading.lent,
+    })
+}
+
+fn allocation_of(total: u32, settings: SlotSettings, usage: Option<Usage>) -> Allocation {
+    Allocation {
+        total,
+        projects: settings
+            .projects
+            .into_iter()
+            .filter(|p| !p.parked)
+            .map(|p| p.name)
+            .collect(),
+        usage,
+    }
+}
+
 /// What this read did with slots.
 #[derive(Debug)]
 pub(super) enum Slots {
     /// No total is set, or Herdr is unavailable: nothing is ranked or granted, as before.
     Unranked,
     /// The history could not be read or saved: nothing is granted.
-    Paused(String),
+    Paused(io::Error),
     /// A coordinator's action was refused: nothing was logged.
     Refused(Refusal),
     Ranked(Reading),
@@ -185,6 +243,7 @@ impl Machine {
         &'a self,
         reader: &'a Repository,
         config: &Config,
+        reviews: &(impl Fn(&Path) -> Option<BTreeMap<String, u64>> + Sync),
     ) -> io::Result<Vec<Project<'a>>> {
         // Each project's facts may wait on its forge for open pulls; read them side by side.
         let repos: Vec<(&Path, &Repository)> = std::iter::once((reader.root.as_path(), reader))
@@ -197,7 +256,7 @@ impl Machine {
         let facts: Vec<io::Result<Facts>> = std::thread::scope(|scope| {
             let reads: Vec<_> = repos
                 .iter()
-                .map(|(_, repo)| scope.spawn(|| Facts::read(repo, None)))
+                .map(|(_, repo)| scope.spawn(|| Facts::read_with_reviews(repo, None, reviews)))
                 .collect();
             reads
                 .into_iter()
@@ -237,47 +296,84 @@ impl Machine {
         settings: &BuildSettings,
         action: Option<Action<'_>>,
     ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
+        let settings = self.rank_settings(reader, settings)?;
+        self.read_slots(reader, config, &settings, Reader::Coordinator(action))
+    }
+
+    fn read_slots(
+        &self,
+        reader: &Repository,
+        config: &Config,
+        settings: &SlotSettings,
+        mode: Reader<'_>,
+    ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
+        self.read_with(
+            reader,
+            config,
+            settings,
+            mode,
+            Read {
+                snapshot: herdr::snapshot,
+                reviews: crate::stalled::reviews,
+            },
+        )
+    }
+
+    fn read_with(
+        &self,
+        reader: &Repository,
+        config: &Config,
+        settings: &SlotSettings,
+        mode: Reader<'_>,
+        source: Read<
+            impl FnOnce() -> io::Result<Snapshot>,
+            impl Fn(&Path) -> Option<BTreeMap<String, u64>> + Sync,
+        >,
+    ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
+        let Read { snapshot, reviews } = source;
+        let (coordinator, action, lock_wait) = match mode {
+            Reader::Coordinator(action) => (reader.prefix(), action, LOCK_WAIT),
+            Reader::Window => (None, None, Duration::ZERO),
+        };
         // A finishing ask may name a build that left only its report.
         let mut built = BTreeSet::new();
         if let Some(Action::Ask { ticket, .. }) = action
-            && reported(reader, ticket)?
+            && report_round(reader, ticket)? > 0
         {
             built.insert(ticket.to_owned());
         }
-        let mut projects = self.projects(reader, config)?;
+        let mut projects = self.projects(reader, config, &reviews)?;
         // The snapshot is taken under the lock, so readers see builds in order.
         let locked = docket_platform::data_dir().and_then(|dir| {
             let history = History::new(&dir);
-            let lock = history.lock(LOCK_WAIT)?;
+            let lock = history.lock(lock_wait)?;
             Ok((history, lock))
         });
-        let Ok(snapshot) = herdr::snapshot() else {
+        let Ok(snapshot) = snapshot() else {
             return Ok((None, reader_facts(projects), Slots::Unranked));
         };
         for project in &mut projects {
             project.facts.observe(project.repo, &snapshot);
         }
         let slots = match locked {
-            Err(error) => Slots::Paused(error.to_string()),
+            Err(error) => Slots::Paused(error),
             Ok((history, lock)) => {
-                let settings = self.rank_settings(reader, settings)?;
                 let outcome = match history.read() {
-                    Err(error) => Slots::Paused(error.to_string()),
+                    Err(error) => Slots::Paused(error),
                     Ok(lines) => {
-                        // A capacity read from a checkout is its coordinator reading its grants.
                         match rank(
                             &projects,
                             &snapshot,
-                            &settings,
+                            settings,
                             &lines,
-                            reader.prefix(),
+                            coordinator,
                             action,
                             &built,
                         ) {
                             Err(refusal) => Slots::Refused(refusal),
                             Ok(reading) => match history.append(&reading.lines) {
                                 Ok(()) => Slots::Ranked(reading),
-                                Err(error) => Slots::Paused(error.to_string()),
+                                Err(error) => Slots::Paused(error),
                             },
                         }
                     }
@@ -332,10 +428,92 @@ impl Machine {
     }
 }
 
-/// Whether the ticket's build folder in the main checkout holds a report.
-fn reported(reader: &Repository, ticket: &str) -> io::Result<bool> {
-    let main = Repository::main_checkout(&reader.root).map_err(io::Error::other)?;
-    docket_core::doc::has_report(&main, ticket)
+struct Read<Observe, Reviews> {
+    snapshot: Observe,
+    reviews: Reviews,
+}
+
+/// The window ranks with the same inputs and lock as capacity, but never lifts a
+/// project's lapse pause. Use its already fetched pull listings rather than
+/// running a forge request on every Herdr poll.
+#[cfg(feature = "window")]
+pub(super) fn window(
+    input: docket_window::SlotInput,
+) -> io::Result<docket_window::SlotObservation> {
+    use docket_window::{SlotObservation, SlotReading};
+    let docket_window::SlotInput {
+        config,
+        limits,
+        roots,
+        reviews,
+    } = input;
+    let Some(reader) = roots
+        .iter()
+        .find_map(|root| Repository::load(root).into_iter().next())
+    else {
+        return Ok(SlotObservation {
+            snapshot: herdr::window_snapshot().into_iter().next(),
+            slots: SlotReading::Loading,
+            allocation: None,
+        });
+    };
+    let machine = Machine::load(&reader, &config)?;
+    let settings = machine.rank_settings(
+        &reader,
+        &BuildSettings::new(&limits, &config, machine.caps(&reader)),
+    )?;
+    let (snapshot, _, slots) = machine.read_with(
+        &reader,
+        &config,
+        &settings,
+        Reader::Window,
+        Read {
+            snapshot: herdr::window_observer(),
+            reviews: |root: &Path| reviews.get(root).cloned(),
+        },
+    )?;
+    let usage = match (&snapshot, &slots) {
+        (Some(snapshot), Slots::Ranked(reading)) => allocation_usage(&limits, snapshot, reading),
+        _ => None,
+    };
+    let allocation = limits
+        .global
+        .map(|total| allocation_of(total, settings, usage));
+    let slots = match slots {
+        Slots::Ranked(reading) => SlotReading::Ranked(reading),
+        Slots::Paused(error) => SlotReading::paused(&error),
+        Slots::Unranked | Slots::Refused(_) => SlotReading::Loading,
+    };
+    Ok(SlotObservation {
+        snapshot,
+        slots,
+        allocation,
+    })
+}
+
+/// Latest report round in the ticket's build folder in the main checkout.
+fn report_round(repo: &Repository, ticket: &str) -> io::Result<u64> {
+    let main = Repository::main_checkout(&repo.root).map_err(io::Error::other)?;
+    docket_core::doc::latest_report_round(&main, ticket)
+}
+
+/// Round evidence to read under the history lock. Unreadable reports do not free a slot.
+fn report_rounds(
+    history: &[WaitLine],
+    action: Option<Action<'_>>,
+    repos: &[&Repository],
+) -> BTreeMap<String, u64> {
+    reading::report_tickets(history, action)
+        .into_iter()
+        .filter_map(|id| {
+            let (prefix, _) = id.split_once('-')?;
+            let repo = repos.iter().find(|repo| repo.prefix() == Some(prefix))?;
+            match report_round(repo, id) {
+                Ok(round) => Some((id.to_owned(), round)),
+                Err(_unreadable) => None,
+            }
+        })
+        .collect()
 }
 
 /// The reader's facts: the first project is always the reader.
@@ -351,7 +529,7 @@ fn rank(
     projects: &[Project<'_>],
     snapshot: &Snapshot,
     settings: &SlotSettings,
-    history: &[docket_core::slots::history::WaitLine],
+    history: &[WaitLine],
     coordinator: Option<&str>,
     action: Option<Action<'_>>,
     built: &BTreeSet<String>,
@@ -436,15 +614,18 @@ fn rank(
             ticket,
         })
         .collect();
+    let reports = report_rounds(history, action, &repos);
     let seen = Seen {
         now: whole_second(Timestamp::now()),
         settings,
         working: &working,
+        live_builds: &snapshot.live_build_turns(),
         running: &running,
         startable: &startable,
         staying: &staying,
         review: &review,
         done: &done,
+        reports: &reports,
         built: &built,
         coordinator,
     };

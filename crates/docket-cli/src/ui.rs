@@ -276,7 +276,12 @@ fn launch(initial: Option<String>) -> Result<(), CliError> {
         use docket_platform::launcher;
         let claim = launcher::claim()?;
         let message = match decide(answering_window(None)?.map(|s| s.pid), claim.is_some()) {
-            Launch::Start => return Ok(docket_window::run_on(initial)?),
+            Launch::Start => {
+                return Ok(docket_window::run_with_slots(
+                    initial,
+                    crate::slots::window,
+                )?);
+            }
             Launch::Reuse(_) if initial.is_some() => {
                 "Choose the machine in the open docket window."
             }

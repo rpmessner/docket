@@ -2,7 +2,10 @@ use crate::{
     Shell, kit,
     theme::{Icon, Theme},
 };
-use docket_core::capacity::{Capacity, Limits};
+use docket_core::{
+    capacity::{Capacity, Limits},
+    slots::reading::{Allocation, Usage},
+};
 use gpui::{Bounds, Div, MouseDownEvent, Pixels, canvas, div, prelude::*, px, rgb};
 
 docket_fsm::machine! {
@@ -73,6 +76,15 @@ impl Adjustment {
     }
 }
 
+fn limit_save_error(error: docket_core::RepositoryError) -> std::io::Error {
+    if let docket_core::RepositoryError::Io { source, .. } = &error
+        && source.kind() == std::io::ErrorKind::PermissionDenied
+    {
+        return source.kind().into();
+    }
+    std::io::Error::other(error)
+}
+
 fn label(capacity: &Capacity) -> String {
     let count = |n: Option<usize>| n.map_or_else(|| "unknown".into(), |v| v.to_string());
     let mut text = capacity
@@ -89,7 +101,149 @@ fn label(capacity: &Capacity) -> String {
     text
 }
 
+fn counts(usage: &Usage) -> String {
+    let mut text = format!("{} running", usage.running);
+    if usage.granted > 0 {
+        text = format!("{text} · {} granted", usage.granted);
+    }
+    if usage.waiting > 0 {
+        text = format!("{text} · {} waiting", usage.waiting);
+    }
+    text
+}
+
+fn running_text(text: String, muted: bool, t: Theme, cx: &Context<Shell>) -> Div {
+    div().min_w_0().child(
+        crate::connection::message("running", text, t, cx)
+            .map(crate::hit!("running status"))
+            .when(muted, |d| d.text_color(rgb(t.muted)).text_size(px(11.8))),
+    )
+}
+
+fn breakdown(project_names: &[String], total: u32, t: Theme) -> Div {
+    let projects = u32::try_from(project_names.len()).unwrap_or(u32::MAX);
+    let guaranteed = projects.min(total);
+    let shared = total.saturating_sub(projects);
+    let crowded = projects > total;
+    let names = if crowded || projects == 0 {
+        String::new()
+    } else {
+        format!(" ({})", project_names.join(", "))
+    };
+    let guarantee = format!("Guaranteed: {guaranteed}{names}");
+    let shared = if crowded {
+        let unit = if total == 1 { "slot" } else { "slots" };
+        format!("Shared: {shared} · {projects} projects share {total} {unit}")
+    } else {
+        format!("Shared: {shared}")
+    };
+    div()
+        .flex()
+        .gap(px(5.))
+        .rounded(px(4.))
+        .bg(rgb(t.background))
+        .px(px(7.))
+        .py(px(6.))
+        .whitespace_normal()
+        .when(crowded, Styled::flex_col)
+        .when(!crowded, |row| {
+            row.flex_wrap().justify_between().items_center()
+        })
+        .child(
+            div()
+                .max_w_full()
+                .map(crate::hit!(guarantee.clone()))
+                .child(guarantee),
+        )
+        .child(
+            div()
+                .flex_none()
+                .max_w_full()
+                .map(crate::hit!(shared.clone()))
+                .child(shared)
+                .when(crowded, |d| d.text_color(rgb(t.muted))),
+        )
+}
+
+struct BuildStatus {
+    counts: String,
+    note: String,
+    waiting: bool,
+}
+
+impl BuildStatus {
+    fn read(capacity: &Capacity, allocation: Option<&Allocation>) -> Self {
+        let usage = allocation
+            .filter(|a| capacity.limit == Some(a.total))
+            .and_then(|a| Some((a.total, a.usage.as_ref()?)));
+        let Some((total, usage)) = usage else {
+            return Self {
+                counts: label(capacity),
+                note: String::new(),
+                waiting: capacity.running.is_none() || capacity.remaining == Some(0),
+            };
+        };
+        let full = total > 0
+            && usage.running.saturating_add(usage.granted)
+                >= usize::try_from(total).unwrap_or(usize::MAX);
+        let mut counts = counts(usage);
+        let mut note = String::new();
+        if full {
+            counts.push(':');
+            note.push_str("all slots busy");
+        }
+        if usage.lent > 0 {
+            note = if full {
+                format!("{note} · {} lent", usage.lent)
+            } else {
+                format!("· {} lent", usage.lent)
+            };
+        }
+        Self {
+            counts,
+            note,
+            waiting: full,
+        }
+    }
+
+    fn text(&self) -> String {
+        if self.note.is_empty() {
+            self.counts.clone()
+        } else {
+            format!("{} {}", self.counts, self.note)
+        }
+    }
+
+    fn view(self, compact: bool, t: Theme, cx: &Context<Shell>) -> Div {
+        if compact || self.note.is_empty() {
+            return running_text(self.text(), self.waiting, t, cx);
+        }
+        div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .gap(px(4.))
+            .child(running_text(self.counts, true, t, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(t.foreground))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .map(crate::hit!(self.note.clone()))
+                    .child(self.note),
+            )
+    }
+}
+
 impl Shell {
+    fn allocation(&self) -> Option<&Allocation> {
+        if self.machines.selected.is_some() {
+            self.machines.far_allocation()
+        } else {
+            self.allocation.as_ref()
+        }
+    }
+
     pub(super) fn build_indicator(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         let far = self.machines.selected.is_some();
         let (capacity, state) = if far {
@@ -107,12 +261,13 @@ impl Shell {
                 self.limits,
             )
         };
-        let text = label(&capacity);
+        let status = BuildStatus::read(&capacity, self.allocation());
+        let waiting = status.waiting;
         let compact = self.compact_footer();
         let title = capacity
             .limit
-            .map_or_else(|| "Set build limit".into(), |n| format!("Build limit: {n}"));
-        let detail = format!("{title} · {text}");
+            .map_or_else(|| "Set build limit".into(), |n| format!("Builds: {n}"));
+        let detail = format!("{title} · {}", status.text());
         let menu = kit::control(
             t,
             "builds",
@@ -138,7 +293,6 @@ impl Shell {
                 shell.change_limit(Event::Toggle, None, None, cx);
             }
         }));
-        let waiting = capacity.running.is_none() || capacity.remaining == Some(0);
         let shell = cx.entity();
         let probe = canvas(
             |_, _, _| (),
@@ -164,11 +318,7 @@ impl Shell {
                 .when(!waiting && !compact, |row| {
                     row.child(Icon::Layers.draw(16., t.muted))
                 })
-                .child(
-                    crate::connection::message("running", text, t, cx)
-                        .map(crate::hit!("running status"))
-                        .when(waiting, |d| d.text_color(rgb(t.muted)).text_size(px(11.8))),
-                )
+                .child(status.view(compact, t, cx))
                 .child(menu),
         )
     }
@@ -278,7 +428,7 @@ impl Shell {
                         .ok_or_else(|| std::io::Error::other("repository changed"))
                         .and_then(|repo| {
                             repo.set_repo_limit(value, Some(docket_core::Role::Owner))
-                                .map_err(std::io::Error::other)
+                                .map_err(limit_save_error)
                         })
                 } else {
                     Limits::set_global(&model.config_path, value)
@@ -339,8 +489,14 @@ impl Shell {
             .tab_stop(false)
             .on_key_down(kit::tab_key)
             .gap_1();
-        for key in std::iter::once(None).chain(prefix.map(Some)) {
-            row = row.child(self.limit_row(key, t, cx));
+        row = row.child(self.limit_row(None, t, cx));
+        if let Some(allocation) = self.allocation()
+            && let Some(total) = self.build_limit(None)
+        {
+            row = row.child(breakdown(&allocation.projects, total, t));
+        }
+        if let Some(prefix) = prefix {
+            row = row.child(self.limit_row(Some(prefix), t, cx));
         }
         let controls = row.child(
             div()
@@ -371,7 +527,7 @@ impl Shell {
 
     fn limit_row(&self, key: Option<&str>, t: Theme, cx: &Context<Self>) -> Div {
         let limit = self.build_limit(key);
-        let scope = key.map_or_else(|| "Global".into(), |p| format!("Repo ({p})"));
+        let scope = key.map_or_else(|| "Total".into(), |p| format!("Repo ({p})"));
         let value = format!(
             "{scope}: {}",
             limit.map_or_else(|| "unset".into(), |n| n.to_string())
@@ -401,11 +557,11 @@ impl Shell {
                 .work_control(if key.is_some() { "limit" } else { "global" });
             let enabled =
                 change.apply(limit).is_ok() && (!far || target.as_ref().is_some_and(|w| w.enabled));
-            let action = change.label();
-            let name = format!("{action} {scope} build limit");
+            let id_scope = if key.is_none() { "Global" } else { &scope };
+            let name = format!("{} {scope} build limit", change.label());
             let button = kit::secondary(
                 t,
-                gpui::SharedString::from(format!("{scope}-{title}")),
+                gpui::SharedString::from(format!("{id_scope}-{title}")),
                 title.into(),
                 if enabled {
                     kit::State::Rest
@@ -415,7 +571,7 @@ impl Shell {
             )
             .px(px(7.))
             .min_w(px(32.))
-            .map(crate::hit!(format!("{scope}-{title}")))
+            .map(crate::hit!(format!("{id_scope}-{title}")))
             .key_context(change.context())
             .aria_label(name.clone())
             .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(name.clone(), t)).into());

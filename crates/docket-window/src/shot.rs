@@ -28,6 +28,7 @@ impl Shell {
             // This is the same viewport, not a resize that should dismiss a menu.
             size: self.size,
             machines: self.machines.snapshot(),
+            pairing: self.pairing.clone(),
             list_scroll,
             model: self.model.take(),
             started: self.started,
@@ -62,6 +63,7 @@ impl Shell {
             live: self.live.clone(),
             terminals: self.terminals.clone(),
             builds: self.builds.clone(),
+            allocation: self.allocation.clone(),
             chats: self.chats.clone(),
             wakes: self.wakes.clone(),
             connections: std::mem::take(&mut self.connections),
