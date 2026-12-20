@@ -125,6 +125,14 @@ pub fn registry_dir() -> Option<PathBuf> {
         })
 }
 
+/// Source for `docket registry adopt`: `FOREMAN_CONFIG_DIR` or `~/.config/foreman`.
+#[must_use]
+pub fn foreman_registry_source_dir() -> Option<PathBuf> {
+    env::var_os("FOREMAN_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|home| home.join(".config/foreman")))
+}
+
 #[cfg(feature = "client")]
 use std::{fs, os::unix::fs::OpenOptionsExt, path::Path, process::Command};
 

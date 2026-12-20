@@ -13,6 +13,7 @@ labels: ["design"]
 created: 2026-12-19
 closed: null
 close_reason: null
+stage: "publish"
 ---
 
 ## For you
@@ -51,3 +52,4 @@ Draft ID D9. Spec: docs/specs/build-slots.md; pack: docs/specs/build-slots.desig
 
 ## Notes
 - 2026-12-19 docket: Backlog: Deferred by request
+- 2026-12-19 user: Coordinator, 2026-12-19: the window's ready notices have the same cause as the rows. Shell::slot_waits (go/pickup.rs) ranks with limits.capacity, which ignores other projects' unstarted grants, so a ticket waiting in docket capacity (docket-6wr, place 3 behind sk-xr6.14 and sk-zss.3) reads Unclaimed and the wake (wake.rs) pastes '[docket] ready: docket-6wr' to the coordinator again and again. Acceptance addition: the window's ready wake reads the same slot queue as docket capacity: it sends nothing for a waiting ticket, and a grant sends only the grant notice.

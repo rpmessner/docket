@@ -2887,9 +2887,9 @@ fn builds_button_opens_limit_controls() {
     session.hit("Repo (test)-Clear");
     assert!(!store.join("build-limit").exists());
     session.hit("Global-+");
-    assert!(session.visible("Build limit: 1"));
+    assert!(session.visible("Builds: 1"));
     session.hit("Global-−");
-    assert!(session.visible("Build limit: 0"));
+    assert!(session.visible("Builds: 0"));
     session.hit("Global-Clear");
     assert!(session.visible("Set build limit"));
 }

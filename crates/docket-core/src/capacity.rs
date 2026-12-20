@@ -17,7 +17,7 @@ struct Settings {
     builds: Limits,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
     /// The machine's total builds: the build limit plus one guaranteed slot per unparked project.
@@ -288,12 +288,34 @@ impl Limits {
     /// # Errors
     /// Refuses repeated or empty projects, malformed config, a busy lock and failed publication.
     pub fn set_order(path: &Path, order: &[PathBuf]) -> io::Result<Self> {
+        Self::write_order(path, order, None)
+    }
+
+    /// Save the window's move only if the order it was based on is still current.
+    /// # Errors
+    /// As for [`Self::set_order`], or if another writer changed the order.
+    pub fn set_order_if(path: &Path, order: &[PathBuf], expected: &[PathBuf]) -> io::Result<Self> {
+        Self::write_order(path, order, Some(expected))
+    }
+
+    fn write_order(
+        path: &Path,
+        order: &[PathBuf],
+        expected: Option<&[PathBuf]>,
+    ) -> io::Result<Self> {
         Self {
             order: order.to_vec(),
             ..Self::default()
         }
         .check()?;
         edit_config(path, |doc| {
+            if let Some(expected) = expected {
+                let prior =
+                    toml::from_str::<Settings>(&doc.to_string()).map_err(io::Error::other)?;
+                if prior.builds.order != expected {
+                    return Err(io::Error::other("the order changed since it was loaded"));
+                }
+            }
             let builds = table(doc.as_table_mut(), "builds")?;
             if order.is_empty() {
                 builds.remove("order");
