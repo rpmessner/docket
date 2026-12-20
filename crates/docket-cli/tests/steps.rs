@@ -441,9 +441,15 @@ esac
         let original = fs::read_to_string(&path).unwrap();
         fs::create_dir(root.join("steps")).unwrap();
         let legacy = root.join(format!("steps/{bad}.json"));
-        fs::write(&legacy, &original).unwrap();
+        fs::File::create(&legacy)
+            .unwrap()
+            .write_all(original.as_bytes())
+            .unwrap();
         let corrupt = original.replacen("\"id\":", "\"future_field\": true, \"id\":", 1);
-        fs::write(&path, &corrupt).unwrap();
+        fs::File::create(&path)
+            .unwrap()
+            .write_all(corrupt.as_bytes())
+            .unwrap();
 
         let out = invoke_output(root, "t42", &["step", "list"]);
         let warnings = String::from_utf8(out.stderr).unwrap();
