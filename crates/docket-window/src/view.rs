@@ -3,6 +3,7 @@ pub(crate) mod panes;
 mod picker;
 pub(super) use picker::{
     Picker, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button,
+    width,
 };
 mod requests;
 mod strip;
@@ -301,7 +302,10 @@ impl Shell {
             if e.keystroke.key == "escape" && !s.divider.dragging() {
                 cx.stop_propagation();
                 window.prevent_default();
-                if s.go.menu.take().is_some() {
+                if s.pairing.open() {
+                    s.pairing_cancel();
+                    cx.notify();
+                } else if s.go.menu.take().is_some() {
                     cx.notify();
                 } else {
                     s.navigate(Event::Close, cx);
@@ -488,7 +492,7 @@ impl Render for Shell {
             .as_ref()
             .map_or_else(Theme::default, |m| m.theme)
             .for_window(window);
-        self.picker.wrapped = self.wrap_bar(t, window, cx);
+        self.fit_top_bar(t, window, cx);
         self.selection.frame(t.border);
         if let Some(name) = self.machines.selected.clone() {
             self.checkins.close();
@@ -497,6 +501,7 @@ impl Render for Shell {
             return self
                 .machine_screen(&name, t, window, cx)
                 .child(Self::monitor(cx.entity(), start))
+                .children(self.pairing_sheet(t, cx))
                 .children(self.context_menu(t, cx))
                 .on_scroll(cx.listener(Self::history_swipe))
                 .font_family(ui_font);
@@ -560,6 +565,7 @@ impl Render for Shell {
             .child(body)
             .children(self.footer(t, cx))
             .children(self.bottom_panels(t, cx))
+            .children(self.pairing_sheet(t, cx))
             .child(monitor)
             .children(self.project_menu(t, cx))
             .children(self.context_menu(t, cx))
@@ -739,7 +745,8 @@ impl Shell {
             .clone();
         let root = stack()
             .track_focus(&focus)
-            .capture_key_down(Self::window_key);
+            .capture_key_down(Self::window_key)
+            .capture_key_down(cx.listener(Self::pairing_key));
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
         }

@@ -276,11 +276,9 @@ fn selected_in_place() {
         assert_eq!(picker.top() > local.bottom(), width == 658);
         let board = s.bounds(if width == 658 { "Tickets" } else { "Board" });
         assert_eq!(board.top(), if width == 658 { px(107.) } else { px(63.) });
-        let visible_repos: &[&str] = if width == 658 {
-            &["skills", "herdr", "docket"]
-        } else {
-            &["skills", "herdr", "docket", "form-engine-next", "jazz"]
-        };
+        // At 1198 the Pairing icon leaves form-engine-next and jazz to "+2 more"
+        // (`hidden_tabs_open_from_more`).
+        let visible_repos: &[&str] = &["skills", "herdr", "docket"];
         for &name in visible_repos {
             let tab = s.bounds(&format!("repo frame {name}"));
             assert!(tab.left() >= edge && tab.right() <= picker.left());
@@ -664,7 +662,9 @@ fn arrows_traverse_pinned_all_projects_tab() {
     s.list_key("left");
     s.draw();
     assert!(!s.state().all_projects);
-    assert_eq!(s.state().repo.as_deref(), Some("form-bench"));
+    // Left from All wraps to the last visible tab. At 1198 the Pairing icon leaves
+    // form-bench to "+1 more" (`hidden_tabs_open_from_more`), so herald is last.
+    assert_eq!(s.state().repo.as_deref(), Some("herald"));
 }
 
 #[test]
@@ -751,4 +751,109 @@ fn remote_chip_click_switches_in_one_frame_with_revision_line() {
         assert!(s.visible("Ticket scope alpha"), "scope at {width}");
         assert!(s.visible("revision line"), "line stays at {width}");
     }
+}
+
+/// Design round 2 (docket-6wr): the many-projects fixture with one waiting request, at
+/// 1198 dark and 658 light. `DOCKET_6WR_DESIGN` names the folder, `DOCKET_6WR_OPTION` the
+/// option (`before`, `A`, `B`).
+#[test]
+fn design_r2_bar_capture() {
+    let Some(dir) = std::env::var_os("DOCKET_6WR_DESIGN") else {
+        return;
+    };
+    let option = std::env::var("DOCKET_6WR_OPTION").unwrap_or_else(|_| "before".into());
+    let dir = std::path::Path::new(&dir);
+    for (width, appearance, view) in [
+        (1198_f32, docket_platform::Appearance::Dark, "bar-1198-dark"),
+        (658_f32, docket_platform::Appearance::Light, "bar-658-light"),
+    ] {
+        let mut s = Session::sized(width, 826.);
+        s.ask(None);
+        let names: Vec<_> = (0..6).map(|i| format!("{i:0>40}")).collect();
+        let long_request = pending_request(
+            &s.dir
+                .path()
+                .join("very-long-repository-name-that-must-truncate-cleanly"),
+        );
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.strip_fixture(&["studio", "mini"]);
+            let model = shell.model.as_mut().unwrap();
+            model.theme = crate::theme::Theme::default().resolve(Some(appearance));
+            let q = model.questions.remove(&s.dir.path().join("alpha")).unwrap();
+            model.repos.clear();
+            for name in &names {
+                let root = s.dir.path().join(name);
+                fs::create_dir_all(root.join("tickets")).unwrap();
+                model.add_repo(docket_core::Repository::load(&root).unwrap());
+                model.questions.insert(root, q.clone());
+            }
+            shell.repo = 5;
+            model.requests = vec![long_request];
+            cx.notify();
+        });
+        s.draw();
+        match option.as_str() {
+            // A pairing request waits: the bar shows Pairing with its badge.
+            "A" | "B1" => {
+                s.shell.update(&mut s.app, |shell, _| {
+                    shell.pairing.peer = std::sync::Arc::new(DesignInbox);
+                });
+                s.draw();
+                s.hit("Review very-long-repository-name-that-must-truncate-cleanly");
+            }
+            // Nothing waits: the + machine menu shows its Pairing entry.
+            "B2" => s.hit("Add machine"),
+            _ => s.hit("Review very-long-repository-name-that-must-truncate-cleanly"),
+        }
+        s.draw();
+        let png = s.shell.update(&mut s.app, |shell, _| {
+            let (reply, bytes) = shell.request(Request::Shot);
+            assert!(!bytes.is_empty(), "{reply:?}");
+            bytes
+        });
+        let folder = dir.join(view);
+        fs::create_dir_all(&folder).unwrap();
+        docket_platform::write_private_atomic(&folder, &folder.join(format!("{option}.png")), &png)
+            .unwrap();
+    }
+}
+
+/// A pairing request waiting from an approving window, for the design round 2 pictures.
+struct DesignInbox;
+
+impl crate::pairing::Peer for DesignInbox {
+    fn begin(&self, _projects: &[String]) -> std::io::Result<String> {
+        Err(std::io::Error::other("design fixture"))
+    }
+
+    fn confirm(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn revoke(&self, _transcript_id: &str, _epoch: u64) -> std::io::Result<()> {
+        Err(std::io::Error::other("design fixture"))
+    }
+
+    fn incoming(&self) -> Option<crate::pairing::Incoming> {
+        Some(crate::pairing::Incoming {
+            approving: "my_mac".into(),
+            projects: vec!["docket".into(), "skills".into(), "dotfiles".into()],
+            code: "7F3A-9C14-2B8E-4D01 A5E2-6C90-18FB-3D4A".into(),
+        })
+    }
+}
+
+/// Tabs the Pairing button leaves off the 1198 bar (docket-6wr) still open from "+N more".
+#[test]
+fn hidden_tabs_open_from_more() {
+    for name in ["form-engine-next", "jazz"] {
+        let mut s = sample(1198.);
+        s.opens_from_more("+2 more need you", name, true);
+    }
+    let (shell, dir) = chips_evidence::fixture_shell();
+    let mut s = Session::with_shell(shell, dir, 1198., 720.);
+    s.draw();
+    s.hit("dockyard");
+    s.draw();
+    s.opens_from_more("+1 more need you", "form-bench", true);
 }

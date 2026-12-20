@@ -440,6 +440,7 @@ fn rank(
         now: whole_second(Timestamp::now()),
         settings,
         working: &working,
+        live_builds: &snapshot.live_build_ids(),
         running: &running,
         startable: &startable,
         staying: &staying,

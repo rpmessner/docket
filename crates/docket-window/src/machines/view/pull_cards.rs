@@ -230,6 +230,16 @@ impl Shell {
                         shell.activate_signed_far_approval(&project_key, &pull_url, cx);
                     }));
         }
+        let pair_windows = matches!(card_face, CardFace::Setup | CardFace::Unpaired).then(|| {
+            let pair_id = SharedString::from(format!("far-pair-{}-{}", project.key, p.number));
+            let recording = name.to_owned();
+            kit::secondary(t, pair_id, "Pair windows".into(), Face::Rest)
+                .map(crate::hit!("Pair windows"))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.pairing_open(&recording);
+                    cx.notify();
+                }))
+        });
         let unknown_refresh = (card_face == CardFace::Unknown).then(|| {
             let refresh_id =
                 SharedString::from(format!("far-approve-refresh-{}-{}", project.key, p.number));
@@ -258,6 +268,7 @@ impl Shell {
                             .children(chat)
                             .children(fix)
                             .child(button)
+                            .children(pair_windows)
                             .children(unknown_refresh),
                     )
                     .child(note),

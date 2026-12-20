@@ -4,6 +4,7 @@
 use crate::bounded::wait_within;
 use std::{
     ffi::OsStr,
+    fmt,
     io::{self, Read, Write},
     process::{Command, Stdio},
     thread,
@@ -17,6 +18,23 @@ use std::{
 pub fn post_json(url: &str, key: &str, body: &[u8], deadline: Duration) -> io::Result<Vec<u8>> {
     post_with(OsStr::new("curl"), url, key, body, deadline)
 }
+
+/// True only for an HTTP 401 or 403, not a failure to launch or reach `curl`.
+#[must_use]
+pub fn rejected_key(error: &io::Error) -> bool {
+    matches!(error.get_ref(), Some(cause) if cause.is::<RejectedKey>())
+}
+
+#[derive(Debug)]
+struct RejectedKey;
+
+impl fmt::Display for RejectedKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("request credentials rejected")
+    }
+}
+
+impl std::error::Error for RejectedKey {}
 
 fn post_with(
     program: &OsStr,
@@ -37,9 +55,14 @@ fn post_with(
     }
     let body = std::str::from_utf8(body)
         .map_err(|_utf8| io::Error::new(io::ErrorKind::InvalidInput, "body is not UTF-8"))?;
-    let seconds = deadline.as_secs().max(1);
+    if deadline.is_zero() {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    // curl accepts a fractional timeout; don't lose a whole second to a fast key lookup.
+    let time = deadline.max(Duration::from_millis(1));
+    let seconds = format!("{}.{:03}", time.as_secs(), time.subsec_millis());
     let config = format!(
-        "url = {}\nheader = {}\nheader = \"Content-Type: application/json\"\nheader = \"Accept: application/json\"\ndata-binary = {}\nmax-time = {seconds}\nproto = \"=https\"\nmax-redirs = 0\nfail\nsilent\n",
+        "url = {}\nheader = {}\nheader = \"Content-Type: application/json\"\nheader = \"Accept: application/json\"\ndata-binary = {}\nmax-time = {seconds}\nproto = \"=https\"\nmax-redirs = 0\nfail\nsilent\nwrite-out = \"%{{stderr}}%{{http_code}}\"\n",
         quoted(url),
         quoted(&format!("Authorization: Bearer {key}")),
         quoted(body),
@@ -49,7 +72,7 @@ fn post_with(
         .args(["-q", "--config", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()?;
     let mut stdin = child
         .stdin
@@ -59,6 +82,14 @@ fn post_with(
         .stdout
         .take()
         .ok_or_else(|| io::Error::other("no stdout"))?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| io::Error::other("no stderr"))?;
+    let http_status = thread::spawn(move || {
+        let mut status = Vec::new();
+        stderr.read_to_end(&mut status).map(|_| status)
+    });
     let writer = thread::spawn(move || stdin.write_all(config.as_bytes()));
     let reader = thread::spawn(move || {
         let mut out = Vec::new();
@@ -72,6 +103,12 @@ fn post_with(
     let out = reader
         .join()
         .map_err(|_panic| io::Error::other("stdout reader failed"))??;
+    let http_status = http_status
+        .join()
+        .map_err(|_panic| io::Error::other("status reader failed"))??;
+    if matches!(http_status.as_slice(), b"401" | b"403") {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, RejectedKey));
+    }
     if !status.success() {
         return Err(io::Error::other(format!("request failed ({status})")));
     }
@@ -139,7 +176,7 @@ mod tests {
         let config = fs::read_to_string(dir.path().join("config")).unwrap();
         assert!(config.contains("header = \"Authorization: Bearer k3y-value\"\n"));
         assert!(config.contains(r#"data-binary = "{\"state\":\"a \\\"quote\\\" and \\\\n\"}""#));
-        assert!(config.contains("max-time = 5\n"));
+        assert!(config.contains("max-time = 5.000\n"));
         assert!(config.contains("proto = \"=https\"\n"));
     }
 

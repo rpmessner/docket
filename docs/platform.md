@@ -58,6 +58,12 @@ Locations are pinned to `0c97dcb` under `crates/docket-<crate>/src/` so they rem
 
 Only `x86_64-unknown-linux-gnu` was installed. No Apple target was compiled. Two source-level blockers for the window are confirmed: rustix `src/fs/mod.rs:35–36,49–50,115–116` gates inotify and openat2 on `linux_raw_dep`. XDG and Omarchy are runtime assumptions, not compiler errors. No claim about further compiler or linker failures.
 
+## Jev's 1Password key
+
+On Linux, `[jev].key_ref` uses `keyctl` from keyutils to cache the key in the user-default session keyring (`@us`). Shells and builds under the same UID share an entry. It expires eight hours after the successful read, not eight hours after last use. The kernel does not clear `@us` on screen lock or guarantee clearing it on logout.
+
+If `keyctl` or the keyring is unavailable, or on macOS, successful reads are cached only in the current docket process. A failed 1Password read is never cached. HTTP 401 or 403 drops the rejected cached key, without changing `[jev].key_file`. Only the reference's SHA-256 digest names the entry; the key goes to `keyctl` and `curl` over private pipes.
+
 ## Tool integrations, not platform backends
 
 - core/forge.rs describes `gh` requests, errors, URL validation and links. The CLI and window use platform/checkout.rs for remote discovery and bounded execution; core/herdr.rs:74–79 owns `hc` (terminal address input in core/question/delivery.rs:63). Both need the tool on PATH and its normal session or credentials on either OS.
