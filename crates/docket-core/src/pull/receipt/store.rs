@@ -1,6 +1,7 @@
 use super::{
-    BaseFreshness, CheckStatus, LiveCheck, Provenance, ReceiptV2, Refused, TrustSource, Verdict,
-    decode_with_trust, pull_identity, valid_head,
+    BaseFreshness, ChangeCheck, CheckStatus, LiveCheck, MergeEvaluation, ProjectType, Provenance,
+    ReceiptV2, Refused, Requirement, TrustSource, TypedPolicy, Verdict, decode_with_trust,
+    pull_identity, valid_head,
 };
 use crate::{
     Repository,
@@ -32,7 +33,7 @@ pub struct Store<'a> {
     watched: bool,
     // Linked rules are read eagerly, as before; others resolve on first use.
     rules: OnceLock<Rules>,
-    type_policy: OnceLock<Option<Policy>>,
+    type_policy: OnceLock<ProjectPolicy>,
     url: &'a str,
     slug: &'a str,
     number: u64,
@@ -41,6 +42,15 @@ pub struct Store<'a> {
     // when a foreign blocker needs it, as `docket ready` does.
     repos: Option<Vec<PathBuf>>,
 }
+
+#[derive(Debug, Default)]
+struct ProjectPolicy {
+    kind: ProjectType,
+    policy: Option<Policy>,
+}
+
+#[cfg(test)]
+mod explanation_tests;
 
 fn matches_origin(path: &Path, slug: &str) -> Result<bool, Verdict> {
     let target = match Repository::code_link(path) {
@@ -382,23 +392,32 @@ impl<'a> Store<'a> {
     /// ordinary production requests do not fetch any of it.
     #[must_use]
     pub fn has_type_rule(&self) -> bool {
-        self.type_policy().is_some()
+        self.project_policy().policy.is_some()
     }
 
-    fn type_policy(&self) -> Option<&Policy> {
-        self.type_policy
-            .get_or_init(|| self.load_type_policy())
-            .as_ref()
+    fn project_policy(&self) -> &ProjectPolicy {
+        self.type_policy.get_or_init(|| self.load_project_policy())
     }
 
-    fn load_type_policy(&self) -> Option<Policy> {
+    fn load_project_policy(&self) -> ProjectPolicy {
         if self.watched {
-            return None;
+            return ProjectPolicy::default();
         }
         let Ok(main) = super::super::recorded::main_root(&self.checkout) else {
-            return None;
+            return ProjectPolicy::default();
         };
-        let (kind, protected) = crate::config::project_merge_settings(&main)?;
+        let Some(settings) = crate::config::project_merge_settings(&main) else {
+            return ProjectPolicy::default();
+        };
+        ProjectPolicy {
+            kind: ProjectType::from_kind(&settings.kind),
+            policy: settings
+                .protected
+                .and_then(|paths| self.load_type_policy(&settings.kind, paths)),
+        }
+    }
+
+    fn load_type_policy(&self, kind: &str, protected: Vec<String>) -> Option<Policy> {
         if kind == "production" {
             return None;
         }
@@ -426,7 +445,7 @@ impl<'a> Store<'a> {
                 skills = Some(path);
             }
         }
-        Policy::load(&skills?, &kind, protected)
+        Policy::load(&skills?, kind, protected)
     }
 
     fn type_stages(&self, head_ref_name: &str, head: &str) -> Option<(String, Stages)> {
@@ -444,41 +463,72 @@ impl<'a> Store<'a> {
         head: PullHead<'_>,
         approval: Result<Allowed, Verdict>,
         changes: impl FnOnce() -> &'b PullChanges<'b>,
+        explanation: Option<&mut TypedPolicy>,
     ) -> Result<Allowed, Verdict> {
         let Err(reason @ (Verdict::Missing | Verdict::Stale)) = approval else {
             return approval;
         };
-        let Some(policy) = self.type_policy() else {
+        let project = self.project_policy();
+        let Some(policy) = &project.policy else {
+            if let Some(typed @ TypedPolicy::NotEvaluated) = explanation {
+                *typed = TypedPolicy::PolicyUnavailable;
+            }
             return Err(reason);
         };
-        let Some((ticket, stages)) = self.type_stages(head.branch, head.oid) else {
-            return Err(reason);
-        };
-        let Some(gate_head) = stages.gate_head(head.oid, |tested| {
-            self.carry_graph(head).is_ok_and(|mut graph| {
-                matches!(
-                    merge_types::gate_carries(&mut graph, head.oid, tested, &ticket),
-                    Ok(true)
-                )
-            })
-        }) else {
-            return Err(reason);
-        };
-        let review_clean = policy.needs_review()
-            && stages.review_clean(|review| {
-                review == head.oid || self.carry_from(head, |oid| oid == review).is_ok()
+        let stages = self.type_stages(head.branch, head.oid);
+        let gate = stages
+            .as_ref()
+            .map_or(Requirement::Unreadable, |(ticket, stages)| {
+                stages.gate(head.oid, |tested| {
+                    let Ok(mut graph) = self.carry_graph(head) else {
+                        return Requirement::Unreadable;
+                    };
+                    match merge_types::gate_carries(&mut graph, head.oid, tested, ticket) {
+                        Ok(true) => Requirement::Satisfied,
+                        Ok(false) => Requirement::Unmet,
+                        Err(_) => Requirement::Unreadable,
+                    }
+                })
             });
+        // The legacy verdict needs neither review nor paths once the gate fails. An
+        // explanation also reports independent missing items and confirmed path refusals.
+        if gate != Requirement::Satisfied && explanation.is_none() {
+            return Err(reason);
+        }
+        let review = policy.needs_review().then(|| {
+            stages
+                .as_ref()
+                .map_or(Requirement::Unreadable, |(_, stages)| {
+                    stages.review(head.oid, |review| {
+                        match self.carry_from(head, |oid| oid == review) {
+                            Ok(_) => Requirement::Satisfied,
+                            Err(NoCarry::Unreadable) => Requirement::Unreadable,
+                            Err(_) => Requirement::Unmet,
+                        }
+                    })
+                })
+        });
+        let changes = changes();
+        let changes = policy.check_changes(changes.body, &changes.files);
+        if let Some(typed) = explanation {
+            *typed = TypedPolicy::Evaluated {
+                gate,
+                review,
+                changes,
+            };
+        }
         merge_types::verdict(
             approval,
             head.oid,
             Some(Evidence {
                 policy,
-                gate_head,
-                review_clean,
-                changes_allowed: gate_head == head.oid && {
-                    let changes = changes();
-                    policy.allows_changes(changes.body, &changes.files)
+                gate_head: if gate == Requirement::Satisfied {
+                    head.oid
+                } else {
+                    ""
                 },
+                review_clean: review == Some(Requirement::Satisfied),
+                changes_allowed: changes == ChangeCheck::Clear,
             }),
         )
     }
@@ -497,6 +547,18 @@ impl<'a> Store<'a> {
         checks: &[super::CheckRollup],
         changes: impl FnOnce() -> Changes,
     ) -> Result<Allowed, Refused> {
+        self.evaluate_merge(head, freshness, live_base_tip, checks, changes, None)
+    }
+
+    fn evaluate_merge<'b, Changes: Into<PullChanges<'b>>>(
+        &self,
+        head: PullHead<'_>,
+        freshness: impl FnOnce() -> LiveCheck,
+        live_base_tip: impl FnOnce() -> Option<String>,
+        checks: &[super::CheckRollup],
+        changes: impl FnOnce() -> Changes,
+        explanation: Option<&mut TypedPolicy>,
+    ) -> Result<Allowed, Refused> {
         if self.rules().is_release_target(head.base) {
             if !valid_head(head.oid) {
                 return Err(Verdict::Unavailable.into());
@@ -513,7 +575,7 @@ impl<'a> Store<'a> {
             Err(refused) => Err(refused),
         };
         let approval = self
-            .typed_approval(head, owner, || &changes)
+            .typed_approval(head, owner, || &changes, explanation)
             .and_then(|allowed| linked.map(|()| allowed));
         match approval {
             Ok(allowed) => {
@@ -528,6 +590,42 @@ impl<'a> Store<'a> {
                 .allows_records(refused, head.base, checks, || changes.files.clone())
                 .map(|()| Allowed::Records)
                 .map_err(Refused::Verdict),
+        }
+    }
+
+    /// Evaluate the verdict and explain the typed route for this exact pull and head.
+    /// The reader must supply metadata for this head; unavailable or unpinned change
+    /// metadata should be passed as unreadable. Unlike `merge_verdict`, this may read
+    /// it even when the gate has not passed, to identify a confirmed change refusal.
+    #[must_use]
+    pub fn merge_evaluation<'b, 'h, Changes: Into<PullChanges<'b>>>(
+        &'h self,
+        head: PullHead<'h>,
+        freshness: impl FnOnce() -> LiveCheck,
+        live_base_tip: impl FnOnce() -> Option<String>,
+        checks: &[super::CheckRollup],
+        changes: impl FnOnce() -> Changes,
+    ) -> MergeEvaluation<'h> {
+        let project_type = self.project_policy().kind;
+        let mut typed = if project_type == ProjectType::Production || self.watched {
+            TypedPolicy::NotApplicable
+        } else {
+            TypedPolicy::NotEvaluated
+        };
+        let verdict = self.evaluate_merge(
+            head,
+            freshness,
+            live_base_tip,
+            checks,
+            changes,
+            Some(&mut typed),
+        );
+        MergeEvaluation {
+            pull: self.url,
+            head: head.oid,
+            project_type,
+            typed,
+            verdict,
         }
     }
 

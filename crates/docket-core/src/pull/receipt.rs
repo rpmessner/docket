@@ -1,4 +1,5 @@
 //! Local v1 and paired remote v2 approval receipts. Never infer an approval from question history.
+mod explanation;
 mod store;
 use super::{
     pull_identity,
@@ -9,6 +10,7 @@ use super::{
     },
     valid_head,
 };
+pub use explanation::{ChangeCheck, MergeEvaluation, ProjectType, Requirement, TypedPolicy};
 use serde::{Deserialize, Serialize};
 pub use store::{Allowed, PairedPublish, PullChanges, PullHead, Store};
 
