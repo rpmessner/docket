@@ -869,6 +869,7 @@ impl Shell {
             .border_color(gpui::transparent_black())
             .px_1()
             .gap_2()
+            .when(q.header.kind == Kind::Choice, |d| d.h(px(26.)))
             .aria_toggled(toggled(checked))
             .child(check_mark(t, checked))
             .child(text)
@@ -936,6 +937,7 @@ impl Shell {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(kit::tab_key);
         let mut actions = row().justify_between();
+        let mut always = inputs.always;
         if waiting(q) {
             if inputs.online && h.kind == Kind::Confirm {
                 body = body.child(
@@ -945,7 +947,14 @@ impl Shell {
                 );
             }
             if inputs.online && matches!(h.kind, Kind::Choice | Kind::Multi) {
-                body = body.child(Self::options(q, t, cx, inputs.marked, reply.clone()));
+                body = body.child(Self::options(
+                    q,
+                    t,
+                    cx,
+                    inputs.marked,
+                    always.take(),
+                    reply.clone(),
+                ));
             }
             if let Some(input) = inputs.editor {
                 let send = reply.clone();
@@ -980,7 +989,7 @@ impl Shell {
                     let text = input.read(cx).text.clone();
                     send(s, Response::Write(text), cx);
                 }));
-                actions = if let Some(always) = inputs.always {
+                actions = if let Some(always) = always {
                     actions.child(row().child(submit).child(always))
                 } else {
                     actions.child(submit)
@@ -1018,17 +1027,23 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
         checked: Option<&std::collections::BTreeSet<usize>>,
+        always: Option<gpui::Stateful<Div>>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
         let multi = q.header.kind == Kind::Multi;
-        let mut options = stack().gap_1().child(label(
+        let heading = label(
             if multi {
                 "Choose one or more"
             } else {
                 "Choose one to answer"
             },
             t,
-        ));
+        );
+        let heading = match always {
+            Some(always) => row().justify_between().child(heading).child(always),
+            None => heading,
+        };
+        let mut options = stack().gap_1().child(heading);
         let mut selected = Vec::new();
         for (n, opt) in q.header.options.iter().enumerate() {
             let marked = checked.is_some_and(|set| set.contains(&n));

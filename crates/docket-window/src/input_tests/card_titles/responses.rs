@@ -100,9 +100,24 @@ fn answer_always_form() {
         let always = s.bounds("Always give this answer");
         assert_eq!(send.top(), always.top());
         assert!(send.right() <= always.left());
-        s.hit("Always give this answer");
-        assert_eq!(store.show(&id).unwrap().header.status, State::Open);
-        s.hit("Send answer");
+        if width == 1198 {
+            let focus = s.shell.read_with(&s.app, |shell, cx| {
+                shell.inbox.editors.get(&id).unwrap().read(cx).focus.clone()
+            });
+            s.app
+                .update_window(s.handle.into(), |_, w, cx| focus.focus(w, cx))
+                .unwrap();
+            for key in ["tab", "tab", "space"] {
+                kit::key(&mut s, key);
+            }
+            assert_eq!(store.show(&id).unwrap().header.status, State::Open);
+            kit::key(&mut s, "shift-tab");
+            kit::key(&mut s, "enter");
+        } else {
+            s.hit("Always give this answer");
+            assert_eq!(store.show(&id).unwrap().header.status, State::Open);
+            s.hit("Send answer");
+        }
         assert!(store.show(&id).unwrap().has_standing_answer());
     }
 }
@@ -138,6 +153,7 @@ fn regrouped_options() {
             assert!(send.right() < ask.left() || send.bottom() <= ask.top());
             assert!(ask.right() < later.left() && later.right() < frame.right());
             if kind == Kind::Choice {
+                assert!(s.bounds("Always give this answer").bottom() <= s.bounds(first).top());
                 s.hit("Always give this answer");
             }
             s.hit(last);
@@ -160,9 +176,8 @@ fn regrouped_keyboard() {
     for (tabs, expected) in [
         (0, State::Answered),
         (1, State::Answered),
-        (2, State::Answered),
-        (3, State::NeedsEvidence),
-        (4, State::SetAside),
+        (2, State::NeedsEvidence),
+        (3, State::SetAside),
     ] {
         let (mut s, store, id) = card(658, 50, Kind::Choice, None);
         let focus = s.shell.update(&mut s.app, |shell, cx| {
@@ -196,14 +211,9 @@ fn regrouped_keyboard() {
             kit::key(&mut s, "tab");
         }
         kit::key(&mut s, "enter");
-        if tabs == 2 {
-            assert_eq!(store.show(&id).unwrap().header.status, State::Open);
-            kit::key(&mut s, "shift-tab");
-            kit::key(&mut s, "enter");
-        }
         let recorded = store.show(&id).unwrap();
         assert_eq!(recorded.header.status, expected, "tab count {tabs}");
-        assert_eq!(recorded.has_standing_answer(), tabs == 2);
+        assert!(!recorded.has_standing_answer());
     }
 }
 #[test]
