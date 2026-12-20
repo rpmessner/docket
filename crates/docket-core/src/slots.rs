@@ -146,6 +146,12 @@ impl SlotSettings {
         self.total.saturating_sub(self.unparked().count())
     }
 
+    fn guarantees_in_use(&self, has_slot: impl Fn(&str) -> bool) -> usize {
+        self.unparked()
+            .filter(|project| has_slot(&project.name))
+            .count()
+    }
+
     fn unparked(&self) -> impl Iterator<Item = &ProjectSlots> {
         self.projects.iter().filter(|project| !project.parked)
     }

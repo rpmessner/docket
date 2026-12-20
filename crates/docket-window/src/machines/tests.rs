@@ -28,6 +28,7 @@ fn snapshot(questions: Vec<Question>) -> Overview {
         reason: None,
         next: (),
         global: None,
+        allocation_version: None,
         projects: vec![Project {
             name: "alpha".into(),
             key: "project-a".into(),
@@ -98,6 +99,12 @@ impl Machines {
     pub(crate) fn rename_selected_machine(&mut self, name: &str) {
         self.routes.first_mut().unwrap().name = name.into();
         self.selected = Some(name.into());
+    }
+
+    /// Open the Rule 1 gate for this test only; production stays closed.
+    pub(crate) fn signed_gate_open_for_test(&mut self) {
+        self.signed_approvals.gate =
+            docket_core::pull::signed::DeploymentGate::verified_for_provider("test-provider");
     }
 
     pub(crate) fn signed_pull_fixture(&mut self, recording_name: &str, approving_name: &str) {
@@ -724,7 +731,18 @@ impl Machines {
         project.sections.tickets = Some(remote::tickets(repo, approvals.live.as_ref()));
         project.sections.approvals = Some(approvals);
         s.prefs.page.project = Some(project.key.clone());
+        data.allocation_version = Some(1);
         s.install(data);
+        s.allocation = Some(docket_core::slots::reading::Allocation {
+            total: 10,
+            projects: ["atlas", "relay"].map(str::to_owned).into(),
+            usage: Some(docket_core::slots::reading::Usage {
+                running: 3,
+                granted: 1,
+                waiting: 1,
+                lent: 0,
+            }),
+        });
     }
     pub(crate) fn ticket_fixture(&mut self, repo: &docket_core::Repository, failed: bool) {
         self.fixture("connected", vec![]);

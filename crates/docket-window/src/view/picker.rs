@@ -7,9 +7,11 @@ use std::{
     path::PathBuf,
 };
 
+mod order;
 mod shortcuts;
+use order::ProjectOrder;
 pub(crate) use shortcuts::{
-    adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button,
+    adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button, width,
 };
 
 const FILE: &str = "pinned-projects.json";
@@ -25,11 +27,12 @@ pub(crate) struct Picker {
 struct Menu {
     first: Vec<PathBuf>,
     error: Option<String>,
+    order_error: Option<(PathBuf, String)>,
     query: String,
     active: usize,
     scroll: ScrollHandle,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum Choice {
     All,
     Project(PathBuf),
@@ -85,16 +88,25 @@ impl Picker {
         });
         repos
     }
-    fn choices(&self, model: &model::Model, filter: &str) -> Vec<Choice> {
-        let query = filter.to_lowercase();
+    fn choices(&self, model: &model::Model, menu: &Menu) -> Vec<Choice> {
+        let query = menu.query.to_lowercase();
         let mut choices = vec![Choice::All];
-        choices.extend(
-            self.ordered(model)
-                .into_iter()
-                .map(|r| Choice::Project(r.root.clone())),
-        );
-        choices.retain(|c| c.label().to_lowercase().contains(&query));
-        if let Some(menu) = self.menu.as_ref().filter(|m| !m.first.is_empty()) {
+        let repos = self.ordered(model);
+        if menu.first.is_empty() {
+            choices.extend(
+                ProjectOrder::read(model)
+                    .roots
+                    .into_iter()
+                    .map(Choice::Project),
+            );
+            choices.extend(
+                repos
+                    .into_iter()
+                    .filter(|r| r.watched() || model.parked.contains(&r.root))
+                    .map(|r| Choice::Project(r.root.clone())),
+            );
+        } else {
+            choices.extend(repos.into_iter().map(|r| Choice::Project(r.root.clone())));
             choices.sort_by_cached_key(|choice| match choice {
                 Choice::All => usize::MAX,
                 Choice::Project(root) if model.parked.contains(root) => usize::MAX,
@@ -105,6 +117,7 @@ impl Picker {
                     .unwrap_or(usize::MAX),
             });
         }
+        choices.retain(|c| c.label().to_lowercase().contains(&query));
         choices
     }
 }
@@ -157,6 +170,7 @@ impl Shell {
                 }
                 if let Some(menu) = &mut self.picker.menu {
                     menu.error = None;
+                    menu.order_error = None;
                     menu.first.clear();
                     menu.active = 0;
                     menu.scroll.scroll_to_item(0);
@@ -212,10 +226,10 @@ impl Shell {
         cx.stop_propagation();
 
         let Some(model) = &self.model else { return };
-        let Some(query) = self.picker.menu.as_ref().map(|m| &m.query) else {
+        let Some(menu) = self.picker.menu.as_ref() else {
             return;
         };
-        let choices = self.picker.choices(model, query);
+        let choices = self.picker.choices(model, menu);
         let Some(menu) = &mut self.picker.menu else {
             return;
         };
@@ -388,7 +402,8 @@ impl Shell {
     pub(super) fn project_menu(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
         let menu = self.picker.menu.as_ref()?;
         let model = self.model.as_ref()?;
-        let choices = self.picker.choices(model, &menu.query);
+        let choices = self.picker.choices(model, menu);
+        let order = menu.first.is_empty().then(|| ProjectOrder::read(model));
         let mut list = div()
             .id("project-options")
             .track_scroll(&menu.scroll)
@@ -412,21 +427,30 @@ impl Shell {
                     d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))
                 });
             let select = choice.clone();
-            line = line.child(
-                row()
-                    .id(("choose", i))
-                    .map(crate::hit!(format!("Choose {}", choice.label())))
-                    .when(matches!(choice, Choice::All), |d| {
-                        d.map(crate::hit!("All projects"))
-                    })
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .cursor_pointer()
-                    .hover(|d| d.text_color(rgb(t.accent)))
-                    .child(self.project_label(&choice, t, Some(cx)))
-                    .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&select, cx))),
-            );
+            let ranked = match &choice {
+                Choice::Project(root) => order
+                    .as_ref()
+                    .and_then(|order| order.index(root).map(|index| (order, index, root))),
+                Choice::All => None,
+            };
+            line = line
+                .child(
+                    row()
+                        .id(("choose", i))
+                        .map(crate::hit!(format!("Choose {}", choice.label())))
+                        .when(matches!(choice, Choice::All), |d| {
+                            d.map(crate::hit!("All projects"))
+                        })
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .cursor_pointer()
+                        .hover(|d| d.text_color(rgb(t.accent)))
+                        .children(ranked.map(|(order, index, _)| order.place_cell(index, t)))
+                        .child(self.project_label(&choice, t, Some(cx)))
+                        .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&select, cx))),
+                )
+                .children(ranked.and_then(|(order, index, root)| order.arrows(index, root, t, cx)));
             if let Choice::Project(root) = choice {
                 let parked = model.parked.contains(&root);
                 let verb = if parked { "Bring back" } else { "Park" };
@@ -457,15 +481,15 @@ impl Shell {
                     list = list.child(line);
                     continue;
                 }
+                let error = menu.order_error.as_ref().filter(|(path, _)| path == &root);
                 let pinned = self.picker.pins.contains(&root);
                 let verb = if pinned { "Unpin" } else { "Pin" };
-                line = line.child(
-                    kit::secondary(t, ("pin", i), verb.into(), pinned.into())
-                        .px_2()
-                        .map(crate::hit!(format!("{verb} {}", model::name(&root))))
-                        .w(px(62.))
-                        .on_click(cx.listener(move |s, _, _, cx| s.pin(&root, cx))),
-                );
+                let pin = kit::secondary(t, ("pin", i), verb.into(), pinned.into())
+                    .px_2()
+                    .map(crate::hit!(format!("{verb} {}", model::name(&root))))
+                    .w(px(62.))
+                    .on_click(cx.listener(move |s, _, _, cx| s.pin(&root, cx)));
+                line = order::with_error(line.child(pin), error.map(|(_, text)| text), t);
             }
             list = list.child(line);
         }
@@ -485,7 +509,10 @@ impl Shell {
             .absolute()
             .right_3()
             .top(top)
-            .w(px(382.))
+            .w(px(if menu.first.is_empty() { 452. } else { 382. }))
+            .max_w(gpui::Pixels::from(
+                u32::from(self.size.width).saturating_sub(24),
+            ))
             .max_h(gpui::Pixels::from(
                 u32::from(self.size.height)
                     .saturating_sub(u32::from(top))

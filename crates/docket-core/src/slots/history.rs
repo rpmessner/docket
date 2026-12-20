@@ -41,6 +41,9 @@ pub struct WaitLine {
     pub project: String,
     pub ticket: String,
     pub job: JobKind,
+    /// On a self-started finishing job, the last report round before it started (0 if none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_before_start: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot: Option<Slot>,
     /// Place in line, 1 first, when the job waits or is granted.
@@ -60,6 +63,13 @@ pub struct WaitLine {
     /// unmeasured in the capacity report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<usize>,
+    /// On a fix grant, the stopped turn at grant time. On a new launch's
+    /// initial idle release, the turn that may continue under that grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_turn: Option<crate::herdr::BuildTurn>,
+    /// A `started` line for the first working turn of an already logged launch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continued: bool,
 }
 
 impl WaitLine {
@@ -72,12 +82,15 @@ impl WaitLine {
             project: project.to_owned(),
             ticket: ticket.to_owned(),
             job,
+            report_before_start: None,
             slot: None,
             place: None,
             why: None,
             go_at: None,
             ungranted: false,
             total: None,
+            terminal_turn: None,
+            continued: false,
         }
     }
 }

@@ -19,6 +19,10 @@ docket_fsm::machine! {
         Left,
         // The Herdr snapshot shows the job's turn working.
         TurnWorking,
+        // A grant's start is observed with a non-working turn.
+        StartSeenStopped,
+        // A new launch first seen idle now works its first turn.
+        LaunchTurnWorking,
         // Ten minutes pass with the grant unused.
         Lapsed,
         // Turn ended, blocked, errored, or quota-, harness- or auth-stalled.
@@ -30,7 +34,7 @@ docket_fsm::machine! {
     }
     effects {
         LogStartable, LogWaiting, LogGranted, Notify, LogLeft, LogStarted, LogUngranted,
-        Warn, LogLapsed, PauseProject, LogFreed, Rerank,
+        Warn, LogLapsed, PauseProject, LogFreed, LogContinued, Rerank,
     }
     refusals {
         OneGrantPerJob, NoPreemption, AlreadyQueued, NeedsAsk, NotWaiting, NotQueued,
@@ -42,10 +46,12 @@ docket_fsm::machine! {
         Waiting + Ranked => Granted / [LogGranted, Notify];
         Waiting + Left => NotStartable / [LogLeft];
         Granted + TurnWorking => Running / [LogStarted];
+        Granted + StartSeenStopped => Stopped / [LogStarted, LogFreed, Rerank];
         Granted + Lapsed => Waiting / [LogLapsed, PauseProject];
         Granted + Left => NotStartable / [LogLeft, Rerank];
         Running + Freed => Stopped / [LogFreed, Rerank];
         Stopped + Finished => Done;
+        Stopped + LaunchTurnWorking => Running / [LogContinued];
         NotStartable | Waiting | Stopped + TurnWorking => Running / [LogStarted, LogUngranted, Warn];
     }
     refuse {
@@ -64,12 +70,16 @@ docket_fsm::machine! {
         NotStartable | Waiting | Granted | Stopped + Freed => NotRunning;
         NotStartable | Waiting | Granted | Running + Finished => NotStopped;
         Running + TurnWorking => AlreadyRunning;
+        NotStartable | Waiting | Running | Stopped + StartSeenStopped => NotGranted;
+        NotStartable | Waiting | Granted | Running + LaunchTurnWorking => NotStopped;
         NotStartable | Waiting | Stopped + SlotNeeded => HoldsNoSlot;
         Done + BecomesStartable => Ended;
         Done + FinishingAsked => Ended;
         Done + Ranked => Ended;
         Done + Left => Ended;
         Done + TurnWorking => Ended;
+        Done + StartSeenStopped => Ended;
+        Done + LaunchTurnWorking => Ended;
         Done + Lapsed => Ended;
         Done + Freed => Ended;
         Done + Finished => Ended;
