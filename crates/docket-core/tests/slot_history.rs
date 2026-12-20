@@ -174,8 +174,11 @@ mod tests {
         let ids =
             |list: &[&str]| -> BTreeSet<String> { list.iter().map(|id| (*id).into()).collect() };
         let working = ids(&world.working);
-        let mut live_builds = ids(&world.live_builds);
-        live_builds.extend(working.iter().cloned());
+        let live_builds = ids(&world.live_builds)
+            .into_iter()
+            .chain(working.iter().cloned())
+            .map(|id| (id, None))
+            .collect();
         let running: Vec<Occupied> = world
             .working
             .iter()

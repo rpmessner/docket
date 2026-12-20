@@ -137,10 +137,10 @@ pub fn report(history: &[WaitLine]) -> Report {
             }
             Event::Started => {
                 waiting.remove(ticket);
-                if line.ungranted {
+                if line.ungranted || line.continued {
                     occupied.insert(ticket);
                 }
-                if let Some(go_at) = line.go_at {
+                if let Some(go_at) = line.go_at.filter(|_| !line.continued) {
                     samples
                         .entry((line.project.clone(), line.job))
                         .or_default()
@@ -305,6 +305,33 @@ mod tests {
                 unmeasured_secs: 240,
             }
         );
+    }
+
+    #[test]
+    fn a_continued_launch_occupies_the_slot_without_a_second_start_sample() {
+        let job = JobKind::New;
+        let history = [
+            line(0, Event::Waiting, "docket", "docket-a1", job),
+            granted(1, "docket", "docket-a1", job, 1),
+            started(2, "docket", "docket-a1", job, 0),
+            line(2, Event::Freed, "docket", "docket-a1", job),
+            line(3, Event::Waiting, "docket", "docket-a2", job),
+            WaitLine {
+                continued: true,
+                ..started(4, "docket", "docket-a1", job, 0)
+            },
+            line(6, Event::Freed, "docket", "docket-a1", job),
+        ];
+        let result = report(&history);
+        assert_eq!(
+            stat_of(&result, "docket", job).1,
+            Some(Stat {
+                count: 1,
+                median_secs: 120,
+                p90_secs: 120
+            }),
+        );
+        assert_eq!(result.idle.idle_secs, 60);
     }
 
     #[test]
