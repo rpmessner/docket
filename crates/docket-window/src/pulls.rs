@@ -144,6 +144,7 @@ enum Receipt {
 #[derive(Default, Clone)]
 pub(super) struct Feed {
     listings: BTreeMap<PathBuf, Cache>,
+    unavailable: BTreeMap<PathBuf, Cache>,
     limit: Arc<throttle::RateLimit>,
     order: order::Order,
     comparisons: BTreeMap<approval::Comparison, Option<u64>>,
@@ -166,7 +167,11 @@ pub(super) struct Feed {
 }
 impl Feed {
     pub(super) fn finished(&mut self, url: &str) {
-        for cache in self.listings.values_mut() {
+        for cache in self
+            .listings
+            .values_mut()
+            .chain(self.unavailable.values_mut())
+        {
             cache.retire(url);
         }
     }
@@ -206,18 +211,37 @@ impl Feed {
         }
     }
     pub(super) fn configure(&mut self, model: &Model) {
-        // Keep the single-flight guard if a checkout disappears and returns mid-read.
-        self.listings.retain(|root, cache| {
-            if model
-                .repos
-                .iter()
-                .any(|r| r.root == *root && r.lists_pulls())
-            {
-                return true;
+        let configured: BTreeMap<_, _> = model
+            .repos
+            .iter()
+            .map(|repo| (&repo.root, repo.lists_pulls()))
+            .collect();
+        self.unavailable
+            .retain(|root, _| configured.contains_key(root));
+        for (root, cache) in self
+            .unavailable
+            .extract_if(.., |root, _| configured.get(root) == Some(&true))
+        {
+            self.listings.insert(root, cache);
+        }
+        // A transient store read failure is not a reason to re-poll the forge.
+        // Hide settled listings until recovery; retarget still invalidates a changed upstream.
+        let hidden = self.listings.extract_if(.., |root, cache| {
+            if configured.get(root) == Some(&true) {
+                return false;
             }
-            cache.rows = None;
-            cache.busy()
+            // Keep the single-flight guard while a read is in progress.
+            if cache.busy() {
+                cache.rows = None;
+                return false;
+            }
+            true
         });
+        for (root, cache) in hidden {
+            if configured.contains_key(&root) {
+                self.unavailable.insert(root, cache);
+            }
+        }
     }
     pub(super) fn navigate(&mut self, event: crate::Event) {
         if event == crate::Event::ShowPulls {

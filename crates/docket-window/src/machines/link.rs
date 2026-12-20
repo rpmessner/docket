@@ -2,7 +2,7 @@
 // requests discovery only. A superseded generation never enters the table.
 docket_fsm::machine! {
     states { Offline, Refreshing, Connected, Stale, Missing }
-    events { Lost, Refresh, Received, Failed, Incompatible, Wake }
+    events { Lost, Unconfirmed, Refresh, Received, Failed, Incompatible, Wake }
     effects { Invalidate, Fetch, Install, Schedule, Recheck }
     refusals { Obsolete }
     transitions {
@@ -12,6 +12,7 @@ docket_fsm::machine! {
         Refreshing + Received => Connected / [Install, Schedule];
         Refreshing + Failed => Stale / [Schedule];
         Refreshing + Incompatible => Missing / [Schedule];
+        Refreshing + Unconfirmed => Offline / [Invalidate, Schedule];
         Connected + Wake => Stale / [Recheck];
         Offline + Wake => Offline / [Recheck];
         Refreshing + Wake => Refreshing;
@@ -21,6 +22,7 @@ docket_fsm::machine! {
     refuse {
         Offline | Connected | Stale | Missing + Received => Obsolete;
         Offline | Connected | Stale | Missing + Failed => Obsolete;
+        Offline | Connected | Stale | Missing + Unconfirmed => Obsolete;
         Offline | Connected | Stale | Missing + Incompatible => Obsolete;
     }
 }
@@ -39,6 +41,7 @@ mod tests {
         ] {
             for event in [
                 Event::Lost,
+                Event::Unconfirmed,
                 Event::Refresh,
                 Event::Received,
                 Event::Failed,
