@@ -1802,7 +1802,7 @@ fn pull_retry_does_not_write_a_ticket() {
     });
     s.hit("Pull requests");
     s.draw();
-    let lock = root.join(".git/.foreman-write-lock");
+    let lock = root.join(".git/.docket-write-lock");
     fs::create_dir(&lock).expect("busy checkout");
     s.hit("Approve");
     let load = || docket_core::Repository::load(&root).expect("reload");
@@ -2039,7 +2039,7 @@ fn approve_pull_preserves_open_confirm() {
 fn go_failure_explains_a_busy_checkout_and_can_retry() {
     let mut s = Session::open();
     s.ask(None);
-    let lock = s.dir.path().join("alpha/.git/.foreman-write-lock");
+    let lock = s.dir.path().join("alpha/.git/.docket-write-lock");
     fs::create_dir(&lock).expect("busy");
     s.hit("test-1.1");
     s.draw();

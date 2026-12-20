@@ -125,14 +125,6 @@ pub fn registry_dir() -> Option<PathBuf> {
         })
 }
 
-/// Foreman's registry, read only while machines move to [`registry_dir`] (removed by docket-m5x).
-#[must_use]
-pub fn legacy_registry_dir() -> Option<PathBuf> {
-    env::var_os("FOREMAN_CONFIG_DIR")
-        .map(PathBuf::from)
-        .or_else(|| env::home_dir().map(|home| home.join(".config/foreman")))
-}
-
 #[cfg(feature = "client")]
 use std::{fs, os::unix::fs::OpenOptionsExt, path::Path, process::Command};
 
