@@ -2,7 +2,7 @@ use super::Session;
 use crate::{Shell, model::QuestionSnapshot};
 use docket_core::question::{Action, Draft, Kind, Questions};
 use gpui::{AppContext, HeadlessAppContext};
-use std::{cell::RefCell, fs, rc::Rc};
+use std::{fs, sync::mpsc};
 
 #[test]
 fn dock_badge_follows_decisions_across_projects_without_rendering() {
@@ -14,10 +14,9 @@ fn dock_badge_follows_decisions_across_projects_without_rendering() {
         (root, store)
     });
     let mut app = HeadlessAppContext::new(docket_platform::headless_text_system());
-    let counts = Rc::new(RefCell::new(Vec::new()));
-    let sink = Rc::clone(&counts);
+    let (sink, counts) = mpsc::channel();
     let shell = app.new(|cx| {
-        Shell::observe_dock_badge(cx, move |count| sink.borrow_mut().push(count));
+        Shell::observe_dock_badge(cx, move |count| sink.send(count).expect("record count"));
         shell
     });
     let mut refresh = || {
@@ -58,5 +57,5 @@ fn dock_badge_follows_decisions_across_projects_without_rendering() {
         refresh();
     }
     // Each fixture project already has one ticket waiting for Go.
-    assert_eq!(*counts.borrow(), [2, 3, 4, 3, 2]);
+    assert_eq!(counts.try_iter().collect::<Vec<_>>(), [2, 3, 4, 3, 2]);
 }
