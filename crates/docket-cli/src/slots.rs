@@ -11,7 +11,7 @@ use docket_core::{
     pickup::Pickup,
     slots::{
         JobKind, Occupied, SlotSettings,
-        history::History,
+        history::{History, WaitLine},
         inputs, notice,
         reading::{self, Action, Reading, Refusal, Seen},
     },
@@ -271,7 +271,7 @@ impl Machine {
         // A finishing ask may name a build that left only its report.
         let mut built = BTreeSet::new();
         if let Some(Action::Ask { ticket, .. }) = action
-            && reported(reader, ticket)?
+            && report_round(reader, ticket)? > 0
         {
             built.insert(ticket.to_owned());
         }
@@ -413,10 +413,29 @@ pub(super) fn window(
     Ok(SlotObservation { snapshot, slots })
 }
 
-/// Whether the ticket's build folder in the main checkout holds a report.
-fn reported(reader: &Repository, ticket: &str) -> io::Result<bool> {
-    let main = Repository::main_checkout(&reader.root).map_err(io::Error::other)?;
-    docket_core::doc::has_report(&main, ticket)
+/// Latest report round in the ticket's build folder in the main checkout.
+fn report_round(repo: &Repository, ticket: &str) -> io::Result<u64> {
+    let main = Repository::main_checkout(&repo.root).map_err(io::Error::other)?;
+    docket_core::doc::latest_report_round(&main, ticket)
+}
+
+/// Round evidence to read under the history lock. Unreadable reports do not free a slot.
+fn report_rounds(
+    history: &[WaitLine],
+    action: Option<Action<'_>>,
+    repos: &[&Repository],
+) -> BTreeMap<String, u64> {
+    reading::report_tickets(history, action)
+        .into_iter()
+        .filter_map(|id| {
+            let (prefix, _) = id.split_once('-')?;
+            let repo = repos.iter().find(|repo| repo.prefix() == Some(prefix))?;
+            match report_round(repo, id) {
+                Ok(round) => Some((id.to_owned(), round)),
+                Err(_unreadable) => None,
+            }
+        })
+        .collect()
 }
 
 /// The reader's facts: the first project is always the reader.
@@ -432,7 +451,7 @@ fn rank(
     projects: &[Project<'_>],
     snapshot: &Snapshot,
     settings: &SlotSettings,
-    history: &[docket_core::slots::history::WaitLine],
+    history: &[WaitLine],
     coordinator: Option<&str>,
     action: Option<Action<'_>>,
     built: &BTreeSet<String>,
@@ -517,6 +536,7 @@ fn rank(
             ticket,
         })
         .collect();
+    let reports = report_rounds(history, action, &repos);
     let seen = Seen {
         now: whole_second(Timestamp::now()),
         settings,
@@ -527,6 +547,7 @@ fn rank(
         staying: &staying,
         review: &review,
         done: &done,
+        reports: &reports,
         built: &built,
         coordinator,
     };

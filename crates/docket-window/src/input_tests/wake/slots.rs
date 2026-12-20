@@ -269,7 +269,7 @@ fn observe(
         Lending, Occupied, ProjectSlots, SlotSettings, inputs,
         reading::{Seen, read},
     };
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     let zone = jiff::tz::TimeZone::system();
     let unblocks = inputs::unblock_counts(repos);
     let jobs: Vec<_> = jobs
@@ -312,6 +312,7 @@ fn observe(
             review: &[],
             done: &BTreeSet::new(),
             built: &BTreeSet::new(),
+            reports: &BTreeMap::new(),
             coordinator: None,
         },
     )

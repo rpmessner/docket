@@ -2,7 +2,7 @@
 id: docket-nwi.23
 title: "A build that starts on its grant and goes idle still uses the grant"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 426."
+stage: "end"
 ---
 
 ## For you

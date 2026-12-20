@@ -40,6 +40,8 @@ pub struct Seen<'a> {
     /// Tickets whose stopped build is done: in review, closed, or a design
     /// round whose owner pick is pending.
     pub done: &'a BTreeSet<String>,
+    /// Latest report round per relevant ticket (0 if none; absent if unreadable).
+    pub reports: &'a BTreeMap<String, u64>,
     /// Tickets with a build the history may not show: an open build terminal
     /// or a build report. With a logged start, a finishing ask may name them.
     pub built: &'a BTreeSet<String>,
@@ -124,6 +126,8 @@ pub enum Refusal {
     NotOpen,
     /// A `--self` build needs a live grant for its ticket.
     NoGrant,
+    /// The finishing job's existing reports could not be read before starting it.
+    ReportsUnavailable,
     /// Only a running `--self` build is released.
     NotSelf,
 }
@@ -150,9 +154,21 @@ impl Refusal {
             Self::NoGrant => format!(
                 "No slot is granted for {ticket}; start it when docket capacity lists its grant."
             ),
+            Self::ReportsUnavailable => format!(
+                "Could not read the existing build reports for {ticket}; the slot was not taken."
+            ),
             Self::NotSelf => format!("{ticket} holds no --self build slot."),
         }
     }
+}
+
+/// Evidence that can finish a self build without an explicit release.
+#[derive(Clone, Copy, Debug)]
+enum SelfCompletion {
+    TicketDone,
+    ReportAfter(u64),
+    // Older self finishing starts did not log their report baseline.
+    ReleaseOnly,
 }
 
 /// One job as its history lines leave it.
@@ -168,6 +184,7 @@ struct Record {
     ungranted: bool,
     /// The place in line the last line logged, if it logged one.
     place: Option<usize>,
+    self_completion: SelfCompletion,
 }
 
 impl Record {
@@ -181,12 +198,25 @@ impl Record {
             lapsed: None,
             ungranted: false,
             place: None,
+            self_completion: SelfCompletion::TicketDone,
         }
     }
 
-    /// A running `--self` build: its slot is held until release, review or close.
+    fn finishing_grant(&self) -> bool {
+        self.state == State::Granted && self.job.finishing()
+    }
+
+    /// A running `--self` build holds its slot even without a working terminal.
     fn holds_self(&self) -> bool {
         self.state == State::Running && self.job == JobKind::SelfBuild
+    }
+
+    fn self_finished(&self, ticket_done: bool, report: Option<u64>) -> bool {
+        match self.self_completion {
+            SelfCompletion::TicketDone => ticket_done,
+            SelfCompletion::ReportAfter(baseline) => report.is_some_and(|round| round > baseline),
+            SelfCompletion::ReleaseOnly => false,
+        }
     }
 }
 
@@ -276,6 +306,18 @@ fn replay(history: &[WaitLine]) -> Replayed {
         let lapsed = (line.event == Line::Lapsed)
             .then(|| records.get(&line.ticket)?.granted.map(|(at, _)| expiry(at)))
             .flatten();
+        let self_completion = if line.event == Line::Started && line.job == JobKind::SelfBuild {
+            let finishing = records
+                .get(&line.ticket)
+                .is_some_and(Record::finishing_grant);
+            match line.report_before_start {
+                Some(round) => SelfCompletion::ReportAfter(round),
+                None if finishing => SelfCompletion::ReleaseOnly,
+                None => SelfCompletion::TicketDone,
+            }
+        } else {
+            SelfCompletion::TicketDone
+        };
         records.insert(
             line.ticket.clone(),
             Record {
@@ -288,6 +330,7 @@ fn replay(history: &[WaitLine]) -> Replayed {
                 lapsed,
                 ungranted: line.event == Line::Started && line.ungranted,
                 place: line.place,
+                self_completion,
             },
         );
     }
@@ -447,6 +490,9 @@ fn apply(
         let mut line = WaitLine::new(now, mark, &record.project, id, record.job);
         line.go_at = record.go_at;
         if mark == Line::Started {
+            if let SelfCompletion::ReportAfter(round) = record.self_completion {
+                line.report_before_start = Some(round);
+            }
             line.ungranted = step.effects.contains(&Effect::LogUngranted);
             starts.insert(record.project.clone(), now);
         }
@@ -534,7 +580,8 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
                     } else {
                         Access::Closed
                     },
-                    held: record.job == JobKind::SelfBuild && !done,
+                    held: record.holds_self()
+                        && !record.self_finished(done, seen.reports.get(id).copied()),
                     expires: record.granted.map(|(at, _)| expiry(at)),
                     at: seen.now,
                 },
@@ -601,6 +648,13 @@ fn act(
             record.go_at = Some(inputs.go_at);
         }
         Action::TakeSelf { .. } if record.state == State::Granted => {
+            if record.finishing_grant() {
+                let baseline = seen
+                    .reports
+                    .get(ticket)
+                    .ok_or(Refusal::ReportsUnavailable)?;
+                record.self_completion = SelfCompletion::ReportAfter(*baseline);
+            }
             record.job = JobKind::SelfBuild;
         }
         Action::TakeSelf { .. } => return Err(Refusal::NoGrant),
@@ -734,6 +788,27 @@ fn lift(pauses: &mut Pauses, seen: &Seen<'_>) -> Option<WaitLine> {
     step.effects
         .contains(&pause::Effect::LogSeen)
         .then(|| WaitLine::new(seen.now, Line::Seen, project, &pause.ticket, pause.job))
+}
+
+/// Tickets whose report rounds this read needs: running finishing self builds
+/// and a finishing grant about to be taken as a self build.
+#[must_use]
+pub fn report_tickets<'a>(history: &'a [WaitLine], action: Option<Action<'_>>) -> Vec<&'a str> {
+    let latest: BTreeMap<&str, &WaitLine> = history
+        .iter()
+        .filter(|line| line.event != Line::Seen)
+        .map(|line| (line.ticket.as_str(), line))
+        .collect();
+    latest
+        .into_values()
+        .filter(|line| {
+            (line.event == Line::Started && line.report_before_start.is_some())
+                || (line.event == Line::Granted
+                    && line.job.finishing()
+                    && matches!(action, Some(Action::TakeSelf { ticket }) if ticket == line.ticket))
+        })
+        .map(|line| line.ticket.as_str())
+        .collect()
 }
 
 /// One read: replay the history, lift the reading coordinator's pause, apply
