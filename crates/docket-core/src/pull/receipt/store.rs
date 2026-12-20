@@ -120,6 +120,23 @@ impl<'a> PullHead<'a> {
     }
 }
 
+/// Read-only details for a listed pull. Not a merge verdict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowExplanation {
+    /// No blocker list is available for watch-only pulls.
+    pub open_blockers: Result<Vec<String>, Verdict>,
+    pub release_target: bool,
+}
+
+impl Default for RowExplanation {
+    fn default() -> Self {
+        Self {
+            open_blockers: Err(Verdict::Unavailable),
+            release_target: false,
+        }
+    }
+}
+
 /// Fresh pull metadata for the rules that inspect changes. Records-only needs just the files.
 #[derive(Debug)]
 pub struct PullChanges<'a> {
@@ -517,6 +534,22 @@ impl<'a> Store<'a> {
                 .allows_records(refused, head.base, checks, || changes.files.clone())
                 .map(|()| Allowed::Records)
                 .map_err(Refused::Verdict),
+        }
+    }
+
+    /// Explain the listed head using the current ticket and target rules, without reading
+    /// approval receipts or requiring the pull to qualify for merging.
+    #[must_use]
+    pub fn row_explanation(&self, head: PullHead<'_>) -> RowExplanation {
+        let release_target = self.rules().is_release_target(head.base);
+        let open_blockers = if self.watched || !valid_head(head.oid) {
+            Err(Verdict::Unavailable)
+        } else {
+            self.open_blockers(head.branch)
+        };
+        RowExplanation {
+            open_blockers,
+            release_target,
         }
     }
 
