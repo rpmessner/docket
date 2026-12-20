@@ -30,7 +30,7 @@ merge_verdict(pull at head H)
 ## Evidence
 
 - **Verdict:** 9 pure verdict cases, one per row of the merge-types table plus the head-moved case.
-- **CLI:** 33 receipt tests against fake GitHub, including:
+- **CLI:** 37 receipt tests against fake GitHub, including:
   - production JSON unchanged byte for byte;
   - both typed reasons;
   - a push, and a push during file pagination, read not approved;
@@ -40,7 +40,9 @@ merge_verdict(pull at head H)
   - a carried review with a fresh gate.
 - **Guard paths:** 2 tests, including `XDG_CONFIG_HOME` and `DOCKET_CONFIG_DIR`.
 - **verify-merge:** passes, run as a gate step.
-- **Not verified:** no live typed merge. Your settings set no project type yet, and the guards don't accept the new reasons.
+- **Conflict round:** merged the work branch (7a8bc2ed, then fd7d5635). Three files conflicted (pull show help, pull preflight, receipt store); release-target refusal still runs before any typed or records-only allowance, and a linked typed pull now gets a live base check (new test: `type_personal`, or `base_behind` when stale).
+- **Gate:** all three recorded gates exit 0 at bcb6d862 on base 7a8bc2ed; f56b0b9e is a clean merge of fd7d5635 with the focused suites passing.
+- **Not verified:** no live typed merge. Your settings set no project type yet. The dotfiles guards now accept the new reasons (dot-27g.2).
 
 ## Merge Danger
 
