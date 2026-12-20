@@ -36,6 +36,8 @@ pub struct Seen<'a> {
     /// New starts that may join the line now: Go, ready, not held, not
     /// waiting on the owner, no build terminal, project unparked.
     pub startable: &'a [Job],
+    /// Startable tickets with a legacy design label and an owner-specified look.
+    pub specified: &'a BTreeSet<String>,
     /// Jobs that may keep a wait or a grant but not join: the same, except a
     /// build terminal is open and not working (starting up or ended).
     pub staying: &'a [Job],
@@ -485,6 +487,7 @@ struct Open<'a> {
     /// New starts and design rounds that may join, and jobs that may stay.
     jobs: BTreeMap<&'a str, &'a Job>,
     joins: BTreeSet<&'a str>,
+    specified: &'a BTreeSet<String>,
     /// Tickets in review: open to finishing jobs only.
     review: BTreeMap<&'a str, &'a Job>,
 }
@@ -501,6 +504,7 @@ impl<'a> Open<'a> {
                 .iter()
                 .map(|job| job.ticket.as_str())
                 .collect(),
+            specified: seen.specified,
             review: by_ticket(seen.review).collect(),
         }
     }
@@ -511,6 +515,11 @@ impl<'a> Open<'a> {
             .get(id)
             .or_else(|| kind.finishing().then(|| self.review.get(id)).flatten())
             .copied()
+    }
+
+    fn stays(&self, id: &str, kind: JobKind) -> bool {
+        self.job(id, kind).is_some()
+            && !(kind == JobKind::DesignRound && self.specified.contains(id))
     }
 
     /// Whether a job of `kind` that is not startable joins now. A new start
@@ -636,7 +645,7 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
                     turn,
                     access: if joins {
                         Access::Joins
-                    } else if open.job(id, record.job).is_some() {
+                    } else if open.stays(id, record.job) {
                         Access::Stays
                     } else {
                         Access::Closed

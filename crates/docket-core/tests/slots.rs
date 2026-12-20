@@ -124,7 +124,7 @@ mod tests {
             ..new("f1", "dotfiles")
         };
         let queue = [normal[0].clone(), normal[1].clone(), urgent];
-        assert!(run(&queue, &occupied, &slots).is_empty());
+        assert_eq!(run(&queue, &occupied, &slots), []);
         let next = run(&queue, &occupied[..3], &slots);
         assert_eq!(ids(&next), [("f1", Slot::Shared)]);
         assert_eq!(next[0].why, Why::Tier(Tier::Priority));

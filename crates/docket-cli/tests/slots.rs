@@ -1977,6 +1977,21 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         assert_eq!(complete.granted[0].ticket, waiting);
     }
 
+    fn go_design(home: &Path) -> String {
+        let body =
+            super::fixtures::proposal().replace("## Visual change\nNo", "## Visual change\nYes");
+        let created: Created = serde_json::from_slice(&ok(
+            home,
+            home,
+            &[
+                "new", "Work", "--body", &body, "--labels", "design", "--json",
+            ],
+        ))
+        .unwrap();
+        ok(home, home, &["go", &created.id, "--owner"]);
+        created.id
+    }
+
     #[test]
     fn a_design_round_joins_by_itself_reads_granted_and_counts() {
         let dir = tempfile::tempdir().unwrap();
@@ -1984,18 +1999,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 2\n");
         herdr(&home, &[]);
-        let body =
-            super::fixtures::proposal().replace("## Visual change\nNo", "## Visual change\nYes");
-        let created: Created = serde_json::from_slice(&ok(
-            &home,
-            &home,
-            &[
-                "new", "Work", "--body", &body, "--labels", "design", "--json",
-            ],
-        ))
-        .unwrap();
-        let id = created.id;
-        ok(&home, &home, &["go", &id, "--owner"]);
+        let id = go_design(&home);
         assert_eq!(
             pickup(&home, &home, &id),
             "needs_design",
@@ -2016,6 +2020,88 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             (started.job.as_str(), started.ungranted),
             ("design_round", false)
         );
+    }
+
+    fn specify_with_legacy_label(home: &Path, id: &str) {
+        let path = home.join("tickets").join(format!("{id}.md"));
+        let body = std::fs::read_to_string(&path).unwrap().replace(
+            "## Visual change\nYes",
+            "## Visual change\nSpecified\n> Keep the old layout.",
+        );
+        assert!(body.contains("labels: [\"design\"]"));
+        assert!(body.contains("## Visual change\nSpecified"));
+        File::create(path)
+            .unwrap()
+            .write_all(body.as_bytes())
+            .unwrap();
+    }
+
+    #[test]
+    fn an_approved_specified_ticket_with_a_design_label_grants_new_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go_design(&home);
+        specify_with_legacy_label(&home, &id);
+        let shown = read(&home, &home);
+        assert_eq!(tickets(&shown.granted), [id.as_str()]);
+        assert_eq!(shown.granted[0].job, "new");
+        assert_eq!(shown.next, [id]);
+    }
+
+    #[test]
+    fn an_unstarted_design_round_rejoins_as_new_when_specified() {
+        for occupied in [&[][..], &[("other-1", "working")][..]] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            project(&home, &home, "apple");
+            configure(&home, &[&home], "[builds]\nglobal = 1\n");
+            herdr(&home, occupied);
+            let id = go_design(&home);
+            let before = read(&home, &home);
+            if occupied.is_empty() {
+                assert_eq!(before.granted[0].job, "design_round");
+            } else {
+                assert_eq!(before.granted.len(), 0);
+                assert_eq!(before.waiting[0].ticket, id);
+            }
+            specify_with_legacy_label(&home, &id);
+            herdr(&home, &[]);
+            let after = read(&home, &home);
+            assert_eq!(tickets(&after.granted), [id.as_str()]);
+            assert_eq!(after.granted[0].job, "new", "occupied: {occupied:?}");
+            assert_eq!(read(&home, &home).granted[0].job, "new");
+            assert!(lines(&home).iter().any(|line| {
+                line.ticket == id && line.event == "left" && line.job == "design_round"
+            }));
+        }
+    }
+
+    #[test]
+    fn a_live_design_round_keeps_its_kind_when_specified() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go_design(&home);
+        assert_eq!(read(&home, &home).granted[0].job, "design_round");
+        specify_with_legacy_label(&home, &id);
+        herdr(&home, &[(&id, "working")]);
+        let after = read(&home, &home);
+        assert_eq!(after.running, Some(1));
+        assert_eq!(after.granted.len(), 0);
+        let latest = lines(&home)
+            .into_iter()
+            .rfind(|line| line.ticket == id)
+            .unwrap();
+        assert_eq!(
+            (latest.event.as_str(), latest.job.as_str()),
+            ("started", "design_round")
+        );
+        assert!(!latest.ungranted);
     }
 
     #[test]
