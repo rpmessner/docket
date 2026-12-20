@@ -42,6 +42,8 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "capacity order /a /b --owner"),
         (Write, "slot ask ID fix_round"),
         (Write, "slot self ID"),
+        (Write, "slot redeem ID fix_round 42 --self --json"),
+        (Write, "slot launch-failed ID 42"),
         (Write, "slot release ID"),
         (Write, "work-branch staging --owner"),
         (Write, "work-branch --clear --owner"),

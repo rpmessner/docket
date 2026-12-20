@@ -703,7 +703,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "<id> <job> <grant-id> [--self]",
         "Use job and admission.id from capacity --json. Start only after success, on the returned target tip. For a terminal launch, carry admission.id as the Herdr docket.launch label. With --self the slot becomes running immediately.",
         &[("--self", "", "Take the checked grant as a self build.")],
-        ["slot redeem app-1 new 42 --json"],
+        [
+            "slot redeem app-1 new 42 --json",
+            "slot redeem app-1 fix_round 42 --self --json"
+        ],
         "The launch identity and checked target tip, or the running self build."
     ),
     command!(
@@ -713,7 +716,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "<id> <launch-id>",
         "Use only with positive proof that the launch did not start and cannot still start. A timeout, missing terminal or interrupted launcher is not proof. Never retry an uncertain launch as a new one.",
         &[],
-        ["slot launch-failed app-1 42 --json"],
+        [
+            "slot launch-failed app-1 42",
+            "slot launch-failed app-1 42 --json"
+        ],
         "The job returned to waiting."
     ),
     command!(
