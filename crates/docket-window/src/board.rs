@@ -405,7 +405,7 @@ impl Theme {
     ) -> Div {
         let blocked = !mode.visible(State::Ready);
         let shown = mode.visible(State::Closed);
-        let mut bar = div()
+        div()
             .flex()
             .items_center()
             .gap_2()
@@ -414,31 +414,34 @@ impl Theme {
             .when(has_projects, |el| el.child(self.map_return(cx)))
             .child(div().flex_1())
             .when(!shown, |d| {
+                let count = Self::count_bracket(done);
                 d.child(
                     div()
                         .text_xs()
                         .text_color(rgb(self.muted))
-                        .child(format!("Done {}", Self::count_bracket(done))),
+                        .map(crate::hit!(format!("Done count {count}")))
+                        .child(format!("Done {count}")),
                 )
-            });
-        for (label, active, event) in [
-            (
-                if blocked { "All work" } else { "Blocked only" },
-                blocked,
-                mode::Event::Blocked,
-            ),
-            (
-                if shown { "Hide Done" } else { "Show Done" },
-                shown,
-                mode::Event::Done,
-            ),
-        ] {
-            bar = bar.child(
-                self.filter(label, active)
-                    .on_click(cx.listener(move |s, _, _, cx| s.board_filter(event, cx))),
-            );
-        }
-        bar
+            })
+            .children(
+                [
+                    ("Blocked only", blocked, mode::Event::Blocked),
+                    ("Show Done", shown, mode::Event::Done),
+                ]
+                .map(|(label, checked, event)| {
+                    self.filter(label, checked)
+                        .aria_toggled(if checked {
+                            gpui::Toggled::True
+                        } else {
+                            gpui::Toggled::False
+                        })
+                        .child(div().w(px(12.)).when(checked, |slot| {
+                            slot.map(crate::hit!(format!("{label} check")))
+                                .child(Icon::Check.draw(12., self.accent))
+                        }))
+                        .on_click(cx.listener(move |s, _, _, cx| s.board_filter(event, cx)))
+                }),
+            )
     }
     fn cell(
         self,

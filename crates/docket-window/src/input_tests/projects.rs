@@ -110,16 +110,17 @@ fn three_projects(width: f32) -> Session {
 fn ticket_filter_clicks() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 689.);
-        for label in ["Blocked only", "All work", "Show Done", "Hide Done"] {
+        for label in ["Blocked only", "Show Done"] {
+            let check = format!("{label} check");
             s.hit(label);
-            s.draw();
-            assert!(!s.visible(label));
+            assert!(s.visible(&check));
+            s.hit(label);
+            assert!(!s.visible(&check));
         }
         s.hit("Blocked only");
-        s.draw();
         s.hit("Clear filters");
-        s.draw();
         assert!(s.visible("Blocked only"));
+        assert!(!s.visible("Blocked only check"));
         let mut s = three_projects(width);
         s.hit("List");
         s.draw();

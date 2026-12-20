@@ -1798,7 +1798,7 @@ fn board_map() {
         assert_eq!(s.state().epic.as_deref(), Some("test-2"));
         s.hit("Blocked only");
         assert!(s.visible("test-2.1"));
-        s.hit("All work");
+        s.hit("Blocked only");
         s.graph();
         assert_eq!(s.state().epic.as_deref(), Some("test-2"));
         s.hit("Board");
