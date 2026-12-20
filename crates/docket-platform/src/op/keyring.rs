@@ -25,15 +25,13 @@ const PUBLISH: &str = "
     printf '%s\\n' \"$id\"
 ";
 
-pub(super) struct Entry {
-    ring: String,
-    id: String,
-}
+pub(super) struct Entry(String);
 
 impl Entry {
     pub(super) fn evict(&self, budget: Duration) {
-        // Only unlink the rejected serial, never a replacement for the same reference.
-        drop(keyctl(&["unlink", &self.id, &self.ring], None, budget));
+        // `unlink` can remove a replacement with the same description even when
+        // passed the old serial. `invalidate` acts on the exact key object.
+        drop(keyctl(&["invalidate", &self.0], None, budget));
     }
 }
 
@@ -64,7 +62,7 @@ pub(super) fn read_through(
     {
         return Ok(Some(Hit {
             text,
-            entry: Some(Entry { ring, id }),
+            entry: Some(Entry(id)),
         }));
     }
     let budget = remaining();
@@ -89,7 +87,7 @@ pub(super) fn read_through(
         )
         .and_then(serial);
         let entry = match result {
-            Ok(id) => Some(Entry { ring, id }),
+            Ok(id) => Some(Entry(id)),
             Err(_unavailable) => None,
         };
         Hit { text, entry }

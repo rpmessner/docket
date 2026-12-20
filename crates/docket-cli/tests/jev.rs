@@ -258,6 +258,9 @@ mod tests {
 
     const OP_KEY: &str = "fixture-op-not-a-key-2c9d";
     const OP_REF: &str = "op://Private/TypeSafe/key";
+    #[cfg(target_os = "linux")]
+    const CACHE_NAME: &str =
+        "docket:jev:73505142f139df99071dd78b89e8293129a20398f117fe1de8e740598265db59";
 
     fn executable(path: &Path, body: &str) {
         put(path, &format!("#!/bin/sh\n{body}\n"));
@@ -352,10 +355,8 @@ mod tests {
             .output()
             .expect("list fixture keyring");
         assert!(described.status.success());
-        let expected_name =
-            "docket:jev:73505142f139df99071dd78b89e8293129a20398f117fe1de8e740598265db59";
         let list = String::from_utf8(described.stdout).expect("keyring listing");
-        assert!(list.contains(expected_name) && !list.contains(OP_REF) && !list.contains(OP_KEY));
+        assert!(list.contains(CACHE_NAME) && !list.contains(OP_REF) && !list.contains(OP_KEY));
         assert_eq!(
             fs::read_to_string(repo.root().join("timeouts")).expect("recorded TTL"),
             "28800\n",
@@ -479,6 +480,60 @@ mod tests {
             op_called(&repo),
             "the next action should ask op for a fresh key"
         );
+        assert_eq!(repo.score().size, "large");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_late_rejection_does_not_remove_a_replacement_key() {
+        let Some(ring) =
+            in_scratch_keyring("tests::a_late_rejection_does_not_remove_a_replacement_key")
+        else {
+            return;
+        };
+        let repo = Repo::new(&op_settings("test"), "exit 7");
+        use_scratch_keyring(&repo, &ring);
+        let curl = repo.root().join("bin/curl");
+        executable(&curl, "cat >/dev/null; exit 7");
+        fake_op(&repo, &format!("printf '%s' '{OP_KEY}'"));
+        repo.ok(&["go", "test-1", "--owner"]);
+        fs::remove_file(repo.root().join("opcalls/argv")).expect("reset call marker");
+        fake_op(&repo, "exit 1");
+        let pinned = Command::new("sh")
+            .args([
+                "-c",
+                "\
+             old=$(keyctl search @s user \"$1\") && hold=$(keyctl newring docket:test-held @s) && \
+             keyctl link \"$old\" \"$hold\" && keyctl setperm \"$hold\" 0x37010000",
+                "sh",
+                CACHE_NAME,
+            ])
+            .output()
+            .expect("pin old serial in a non-searchable keyring");
+        assert!(pinned.status.success(), "{pinned:?}");
+
+        // Replace the entry after this process handed the old key to curl,
+        // but before the rejection comes back. All changes are in the scratch ring.
+        executable(
+            &curl,
+            &format!(
+                "grep -Fxq 'header = \"Authorization: Bearer {OP_KEY}\"' && \
+             id=$(printf fixture-replacement-key | keyctl padd user '{CACHE_NAME}' @s) && \
+             keyctl setperm \"$id\" 0x3f0b0000 && keyctl timeout \"$id\" 28800 && \
+             keyctl link \"$id\" '{ring}' || exit 7\nprintf 401 >&2; exit 22"
+            ),
+        );
+        repo.ok(&["check"]);
+        assert!(repo.score().score.is_none());
+        executable(
+            &curl,
+            &format!(
+                "grep -Fxq 'header = \"Authorization: Bearer fixture-replacement-key\"' || exit 22\n{}",
+                replying()
+            ),
+        );
+        repo.ok(&["check"]);
+        assert!(!op_called(&repo), "the replacement is still cached");
         assert_eq!(repo.score().size, "large");
     }
 

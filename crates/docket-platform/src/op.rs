@@ -44,7 +44,7 @@ impl Credential {
         &self.text
     }
 
-    /// Leave time within the request's deadline to unlink a rejected kernel key.
+    /// Leave time within the request's deadline to invalidate a rejected kernel key.
     #[must_use]
     pub fn request_budget(&self, deadline: Duration) -> Duration {
         match &self.origin {
