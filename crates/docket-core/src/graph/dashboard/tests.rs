@@ -19,6 +19,8 @@ fn fixture(rows: &[(&str, &str, &str, &str)]) -> Repository {
         }
         if closed == "backlog" {
             text = text.replace("status: open", "status: deferred");
+        } else if closed == "claimed" {
+            text = text.replace("status: open", "status: in_progress");
         } else if !closed.is_empty() {
             text = text
                 .replace("status: open", "status: closed")
@@ -31,6 +33,76 @@ fn fixture(rows: &[(&str, &str, &str, &str)]) -> Repository {
             .expect("fixture");
     }
     Repository::load(root.path()).expect("repo")
+}
+
+#[test]
+fn local_status_precedence_keeps_cli_lane_contract() {
+    let repo = fixture(&[
+        ("test-1", "epic", "", ""),
+        ("test-1.1", "test-1", "test-1.2", ""),
+        ("test-1.2", "test-1", "", ""),
+        ("test-1.3", "test-1", "test-1.2", ""),
+        ("test-1.4", "test-1", "test-1.2", "claimed"),
+        ("test-1.5", "test-1", "test-1.2", "2026-12-13"),
+    ]);
+    let live: BTreeSet<_> = ["test-1.3", "test-1.5"].map(str::to_owned).into();
+    let board = display_board(&repo, Some(&live), Scope::All, &BoardWaits::default());
+    let [row] = board.rows.as_slice() else {
+        panic!("expected one epic")
+    };
+    let lanes: Vec<_> = board
+        .headers
+        .iter()
+        .zip(&row.cells)
+        .map(|(header, cell)| {
+            let [card] = cell.cards.as_slice() else {
+                panic!("expected one ticket in {}", header.title)
+            };
+            (header.title, card.ticket.id.as_str())
+        })
+        .collect();
+    assert_eq!(
+        lanes,
+        [
+            ("Blocked", "test-1.1"),
+            ("Ready", "test-1.2"),
+            ("Building", "test-1.3"),
+            ("Stalled", "test-1.4"),
+            ("Done", "test-1.5"),
+        ]
+    );
+    let legacy = dashboard(&repo, Some(&live));
+    assert_eq!(
+        legacy.headers.each_ref().map(|h| h.title),
+        ["Blocked", "Ready", "Building", "Done"]
+    );
+    assert_eq!(legacy.headers.each_ref().map(|h| h.count), [2, 1, 1, 1]);
+    let ticket = repo.get("test-1.4").expect("claim");
+    assert_eq!(
+        super::super::display_state(&repo, ticket, None),
+        State::Building,
+        "unavailable Herdr is not evidence of a stalled claim"
+    );
+}
+
+#[test]
+fn unreadable_question_takes_precedence_over_a_stalled_claim_on_board() {
+    let repo = fixture(&[("test-1", "", "", "claimed")]);
+    let waits = BoardWaits {
+        unreadable_questions: ["test-1".to_owned()].into(),
+        ..BoardWaits::default()
+    };
+    let board = display_board(&repo, Some(&BTreeSet::new()), Scope::All, &waits);
+    let [row] = board.rows.as_slice() else {
+        panic!("expected one Board row")
+    };
+    let [blocked, _, _, stalled, _] = &row.cells;
+    assert!(stalled.cards.is_empty());
+    let [card] = blocked.cards.as_slice() else {
+        panic!("expected the claimed ticket in Blocked")
+    };
+    assert_eq!(card.detail, "test-1 · Held · state unknown");
+    assert!(matches!(card.unreadable, Some(Unreadable::Question)));
 }
 
 #[test]

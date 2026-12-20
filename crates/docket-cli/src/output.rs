@@ -727,7 +727,7 @@ fn ready_counts(
             State::Blocked if ticket.ticket_type != TicketType::Epic && !ticket.is_backlogged() => {
                 blocked = blocked.saturating_add(1);
             }
-            State::Closed | State::Ready | State::Blocked => (),
+            State::Closed | State::Ready | State::Blocked | State::Stalled => (),
         }
     }
     (blocked, active)

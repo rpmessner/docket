@@ -99,6 +99,8 @@ impl Viewport {
                     let g = &s.graph;
                     if s.screen.graph() {
                         g.map.reveal_tile(g.diagrams(), window, s.ticket_width());
+                    } else if g.on_map() && !s.all_projects() {
+                        s.reveal_board_overview(window);
                     } else {
                         g.map.reveal_tile(g.projects(), window, s.ticket_width());
                     }

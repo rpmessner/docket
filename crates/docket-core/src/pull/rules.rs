@@ -2,9 +2,10 @@
 //!
 //! A project whose work branch is not its default branch (linked, set in the cached
 //! default branch's `docket.toml`, or registered with `docket work-branch`) only
-//! approves recorded pull requests into that work branch. Rule 5 (passing checks,
-//! latest work branch) stays linked-only. An unlinked project may also opt in to
-//! records-only merges into its work branch, including the default branch.
+//! approves recorded pull requests into that work branch, except that an unlinked
+//! epic's closing pull request goes from the work branch into the default branch.
+//! Rule 5 (passing checks, latest work branch) stays linked-only. An unlinked project
+//! may opt in to records-only merges into its work branch, including the default branch.
 use crate::{CodeLink, RecordsMerge, Repository};
 use std::path::Path;
 
@@ -18,10 +19,12 @@ pub enum Rules {
         records: Option<RecordsMerge>,
         release_branches: Vec<String>,
     },
-    /// Only recorded pull requests into `branch`. `linked` adds Rule 5. `records`
-    /// admits pull requests changing only `tickets/` and `builds/` without the owner's Approve.
+    /// Recorded pull requests target `branch`, except for an unlinked epic's closing pull.
+    /// `linked` adds Rule 5. `records` admits pull requests changing only `tickets/`
+    /// and `builds/` without the owner's Approve.
     WorkBranch {
         branch: String,
+        default_branch: Option<String>,
         linked: bool,
         records: Option<RecordsMerge>,
         release_branches: Vec<String>,
@@ -48,6 +51,7 @@ impl Rules {
             }
             Ok(branches) => Self::WorkBranch {
                 branch: branches.work_branch,
+                default_branch: Some(branches.default_branch),
                 linked: false,
                 records: branches.records_merge,
                 release_branches: branches.policy.release_branches,
@@ -62,6 +66,7 @@ impl Rules {
     pub const fn linked(branch: String) -> Self {
         Self::WorkBranch {
             branch,
+            default_branch: None,
             linked: true,
             records: None,
             release_branches: Vec::new(),
@@ -72,6 +77,7 @@ impl Rules {
         match link.branch_policy {
             Ok(policy) => Self::WorkBranch {
                 branch: link.branch,
+                default_branch: None,
                 linked: true,
                 records: None,
                 release_branches: policy.release_branches,
@@ -137,7 +143,15 @@ impl Rules {
         }
     }
 
-    /// Only the work branch is a permitted target. Unresolved permits none.
+    /// The closing pull is the exact unlinked work branch into the default branch.
+    /// Leave declared release targets to their existing preflight.
+    pub(crate) fn is_epic_close(&self, head: &str, base: &str) -> bool {
+        matches!(self, Self::WorkBranch { branch, default_branch: Some(default), linked: false, .. }
+            if head == branch && base == default && !self.is_release_target(base))
+    }
+
+    /// Base-only target policy, without the head-specific closing pull exception.
+    /// Unresolved permits none.
     #[must_use]
     pub fn allows_target(&self, base_ref_name: &str) -> bool {
         match self {

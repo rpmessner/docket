@@ -372,13 +372,9 @@ pub(crate) fn status(
     last: bool,
 ) -> Button {
     let on = state == State::On;
-    let state_kind = match label {
-        "Blocked" => Some(docket_core::graph::State::Blocked),
-        "Ready" => Some(docket_core::graph::State::Ready),
-        "Building" => Some(docket_core::graph::State::Building),
-        "Done" => Some(docket_core::graph::State::Closed),
-        _ => None,
-    };
+    let state_kind = docket_core::graph::State::DISPLAY_ORDER
+        .into_iter()
+        .find(|state| state.label() == label);
     let mark = if let Some(kind) = state_kind {
         t.state_mark_sized(kind, 11.).when(!on, |s| s.opacity(0.65))
     } else {

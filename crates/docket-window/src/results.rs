@@ -175,10 +175,7 @@ fn comments_label(lead: &str, n: usize) -> String {
 
 /// The research ticket waits on the owner: Blocked lane, labelled with the review.
 /// Sent back, the build is working again, so the card stays where it is.
-pub(crate) fn label_board(
-    questions: &[Question],
-    board: &mut docket_core::graph::dashboard::Dashboard<'_>,
-) {
+pub(crate) fn label_board(questions: &[Question], board: &mut crate::board::Dashboard<'_>) {
     if !questions
         .iter()
         .any(|q| q.header.kind == docket_core::question::Kind::Review)
@@ -186,8 +183,14 @@ pub(crate) fn label_board(
         return;
     }
     for row in &mut board.rows {
-        let [blocked, ready, building, done] = &mut row.cells;
-        for cell in [&mut *blocked, &mut *ready, &mut *building, &mut *done] {
+        let [blocked, ready, building, stalled, done] = &mut row.cells;
+        for cell in [
+            &mut *blocked,
+            &mut *ready,
+            &mut *building,
+            &mut *stalled,
+            &mut *done,
+        ] {
             for card in &mut cell.cards {
                 if card.unreadable.is_some() || !review::research(card.ticket) {
                     continue;
@@ -201,7 +204,7 @@ pub(crate) fn label_board(
                 card.compact = Some(label.into());
             }
         }
-        for from in [&mut *ready, &mut *building] {
+        for from in [&mut *ready, &mut *building, &mut *stalled] {
             while let Some(at) = from.cards.iter().position(|c| {
                 review::research(c.ticket)
                     && review::stage(questions, &c.ticket.id) == review::State::Waiting

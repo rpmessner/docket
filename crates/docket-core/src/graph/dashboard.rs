@@ -27,13 +27,13 @@ pub struct Cell<'a> {
 }
 
 #[derive(Debug)]
-pub struct Row<'a> {
+pub struct Row<'a, const LANES: usize = 4> {
     pub title: &'a str,
     pub epic_id: Option<&'a str>,
     pub progress: String,
     pub done: usize,
     pub total: usize,
-    pub cells: [Cell<'a>; 4],
+    pub cells: [Cell<'a>; LANES],
 }
 
 #[derive(Debug)]
@@ -44,14 +44,14 @@ pub struct Header {
 }
 
 #[derive(Debug)]
-pub struct Dashboard<'a> {
-    pub headers: [Header; 4],
-    pub rows: Vec<Row<'a>>,
+pub struct Dashboard<'a, const LANES: usize = 4> {
+    pub headers: [Header; LANES],
+    pub rows: Vec<Row<'a, LANES>>,
     pub finished: Option<String>,
     pub empty: Option<&'static str>,
 }
 
-impl Dashboard<'_> {
+impl<const LANES: usize> Dashboard<'_, LANES> {
     #[must_use]
     pub fn blockers(&self, id: &str) -> Option<String> {
         self.rows
@@ -87,10 +87,10 @@ fn detail(
             ),
             many => (format!("{id} · blocked by {}", many.len()), None),
         },
-        State::Ready | State::Building if unblocks > 0 => {
+        State::Ready | State::Building | State::Stalled if unblocks > 0 => {
             (format!("{id} · unblocks {unblocks}"), None)
         }
-        State::Ready | State::Building => (id.clone(), None),
+        State::Ready | State::Building | State::Stalled => (id.clone(), None),
     }
 }
 
@@ -233,28 +233,27 @@ pub fn projects_with_waits(
 }
 
 fn headers() -> [Header; 4] {
-    [
-        (State::Blocked, "Blocked"),
-        (State::Ready, "Ready"),
-        (State::Building, "Building"),
-        (State::Closed, "Done"),
-    ]
-    .map(|(state, title)| Header {
-        state,
-        title,
-        count: 0,
-    })
+    [State::Blocked, State::Ready, State::Building, State::Closed].map(header)
 }
 
-fn order_cards(cells: &mut [Cell<'_>; 4]) {
-    let [_, ready, _, done] = cells;
-    ready
-        .cards
-        .sort_by_key(|c| (Reverse(c.unblocks), c.ticket.priority));
-    done.cards.sort_by_key(|c| Reverse(&c.ticket.closed));
-    if done.count > RECENT {
-        done.note = Some(format!("+{} more", done.count.saturating_sub(RECENT)));
-        done.cards.truncate(RECENT);
+fn header(state: State) -> Header {
+    Header {
+        state,
+        title: state.label(),
+        count: 0,
+    }
+}
+
+fn order_cards(state: State, cell: &mut Cell<'_>) {
+    if state == State::Ready {
+        cell.cards
+            .sort_by_key(|c| (Reverse(c.unblocks), c.ticket.priority));
+    } else if state == State::Closed {
+        cell.cards.sort_by_key(|c| Reverse(&c.ticket.closed));
+        if cell.count > RECENT {
+            cell.note = Some(format!("+{} more", cell.count.saturating_sub(RECENT)));
+            cell.cards.truncate(RECENT);
+        }
     }
 }
 
@@ -324,10 +323,69 @@ pub fn project_board_with_waits<'a>(
     scope: Scope<'_>,
     waits: &BoardWaits,
 ) -> Dashboard<'a> {
+    build_board(repo, live, scope, waits, headers(), |ticket| {
+        lane(repo, ticket, live, waits)
+    })
+}
+
+/// The local Board adds a Stalled lane without changing the CLI projection.
+#[must_use]
+pub fn display_board<'a>(
+    repo: &'a Repository,
+    live: Option<&BTreeSet<String>>,
+    scope: Scope<'_>,
+    waits: &BoardWaits,
+) -> Dashboard<'a, 5> {
+    build_board(
+        repo,
+        live,
+        scope,
+        waits,
+        State::DISPLAY_ORDER.map(header),
+        |ticket| {
+            let state = super::display_state(repo, ticket, live);
+            if waits.unreadable(repo, ticket).is_some()
+                || (state == State::Ready && waits.slots.contains_key(&ticket.id))
+            {
+                State::Blocked
+            } else {
+                state
+            }
+        },
+    )
+}
+
+fn count_cells(headers: &mut [Header], cells: &mut [Cell<'_>]) -> (usize, usize) {
+    let mut done = 0_usize;
+    let mut total = 0_usize;
+    for (header, cell) in headers.iter_mut().zip(cells) {
+        cell.count = cell.cards.len();
+        header.count = header.count.saturating_add(cell.count);
+        total = total.saturating_add(cell.count);
+        if header.state == State::Closed {
+            done = cell.count;
+        }
+        if cell.count == 0 {
+            cell.note = Some(String::from("—"));
+        }
+        order_cards(header.state, cell);
+    }
+    (done, total)
+}
+
+fn build_board<'a, const LANES: usize>(
+    repo: &'a Repository,
+    live: Option<&BTreeSet<String>>,
+    scope: Scope<'_>,
+    waits: &BoardWaits,
+    mut headers: [Header; LANES],
+    lane: impl Fn(&Ticket) -> State,
+) -> Dashboard<'a, LANES> {
     let mut tickets = repo.list(None, None);
     tickets.retain(|t| !t.is_backlogged());
     let counts = super::unblock_counts(&tickets);
-    let mut groups = BTreeMap::<Option<&str>, [Cell<'_>; 4]>::new();
+    let mut groups = BTreeMap::<Option<&str>, [Cell<'_>; LANES]>::new();
+    let empty_cells = || std::array::from_fn(|_| Cell::default());
     for ticket in &tickets {
         if ticket.ticket_type == TicketType::Epic {
             continue;
@@ -336,19 +394,19 @@ pub fn project_board_with_waits<'a>(
         if matches!(scope, Scope::Project(id) if id != parent) {
             continue;
         }
-        let [blocked, ready, building, done] = groups.entry(parent).or_default();
-        let state = lane(repo, ticket, live, waits);
-        let cell = match state {
-            State::Closed => done,
-            State::Building => building,
-            State::Ready => ready,
-            State::Blocked => blocked,
+        let state = lane(ticket);
+        let cells = groups.entry(parent).or_insert_with(empty_cells);
+        let Some(cell) = headers
+            .iter()
+            .zip(cells)
+            .find_map(|(h, cell)| (h.state == state).then_some(cell))
+        else {
+            continue;
         };
         let unblocks = counts.get(ticket.id.as_str()).copied().unwrap_or_default();
         cell.cards
             .push(card(repo, ticket, state, live, waits, unblocks));
     }
-    let mut headers = headers();
     let mut rows = Vec::new();
     let mut finished = Vec::new();
     let mut epics: Vec<_> = tickets
@@ -361,25 +419,15 @@ pub fn project_board_with_waits<'a>(
         let awaiting = parent.and_then(|id| repo.finished_epic(id));
         if awaiting.is_some() && (scope == Scope::All || scope == Scope::Project(parent)) {
             // An epic with only sub-epics has no lane cards of its own.
-            groups.entry(parent).or_default();
+            groups.entry(parent).or_insert_with(empty_cells);
         }
         let Some(mut cells) = groups.remove(&parent) else {
             continue;
         };
         let title = epic.map_or("No project", |t| t.title.as_str());
-        let mut total = 0_usize;
-        for (header, cell) in headers.iter_mut().zip(&mut cells) {
-            cell.count = cell.cards.len();
-            header.count = header.count.saturating_add(cell.count);
-            total = total.saturating_add(cell.count);
-            if cell.count == 0 {
-                cell.note = Some(String::from("—"));
-            }
-        }
-        order_cards(&mut cells);
-        let [_, _, _, done] = &cells;
+        let (done, total) = count_cells(&mut headers, &mut cells);
         if scope == Scope::All
-            && done.count == total
+            && done == total
             && awaiting.is_none()
             && !parent.is_some_and(|id| repo.open_below(id))
         {
@@ -388,7 +436,7 @@ pub fn project_board_with_waits<'a>(
         }
         let (done, total) = parent
             .and_then(|id| repo.epic_counts(id))
-            .unwrap_or((done.count, total));
+            .unwrap_or((done, total));
         rows.push(Row {
             title,
             epic_id: parent,
