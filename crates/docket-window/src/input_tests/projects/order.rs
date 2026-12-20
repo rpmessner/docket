@@ -64,8 +64,8 @@ fn assert_rows(s: &mut Session, names: &[&str]) {
 }
 
 fn assert_places(s: &mut Session, names: &[&str]) {
-    for (index, name) in names.iter().enumerate() {
-        let place = s.bounds(&format!("Place {} {name}", index + 1));
+    for (index, name) in (1..).zip(names) {
+        let place = s.bounds(&format!("Place {index} {name}"));
         let text = s.bounds(&format!("project text {name}"));
         assert!(place.right() <= text.left());
         assert!(text.contains(&point(text.center().x, place.center().y)));

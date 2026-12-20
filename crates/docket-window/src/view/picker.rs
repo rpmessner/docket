@@ -446,9 +446,7 @@ impl Shell {
                         .h_full()
                         .cursor_pointer()
                         .hover(|d| d.text_color(rgb(t.accent)))
-                        .children(
-                            ranked.map(|(order, index, root)| order.place_cell(index, root, t)),
-                        )
+                        .children(ranked.map(|(order, index, _)| order.place_cell(index, t)))
                         .child(self.project_label(&choice, t, Some(cx)))
                         .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&select, cx))),
                 )

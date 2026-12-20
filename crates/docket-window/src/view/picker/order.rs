@@ -55,7 +55,7 @@ impl ProjectOrder {
         self.roots.iter().position(|r| r == root)
     }
 
-    pub(super) fn place_cell(&self, index: usize, root: &Path, t: Theme) -> Div {
+    pub(super) fn place_cell(&self, index: usize, t: Theme) -> Div {
         div()
             .flex_none()
             .w(px(24.))
@@ -63,8 +63,14 @@ impl ProjectOrder {
             .text_color(rgb(t.muted))
             .when(index < self.listed || self.roots.len() == 1, |cell| {
                 let place = index.saturating_add(1);
-                cell.map(crate::hit!(format!("Place {place} {}", model::name(root))))
-                    .child(place.to_string())
+                cell.map(crate::hit!({
+                    let name = self
+                        .roots
+                        .get(index)
+                        .map_or_else(String::new, |root| model::name(root));
+                    format!("Place {place} {name}")
+                }))
+                .child(place.to_string())
             })
     }
 
