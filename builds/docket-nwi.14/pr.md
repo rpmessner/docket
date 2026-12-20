@@ -29,7 +29,7 @@ A bare "capacity" passes, so "waiting on the capacity planning ticket" is fine. 
 
   Real dependency holds still work, and an old slot-wait hold file still loads.
 - **CLI probe:** the 8-of-8 reason exits 2 with the refusal; "Revisit scope with owner" succeeds.
-- **Gate:** the full gate is recorded with closeout.
+- **Gate:** `scripts/gate.sh` exit 0 at a180cd90 after merging the work branch at 793ad202 (round 3: the only conflict was the ticket file's stage line; product code merged cleanly).
 
 ## Merge Danger
 

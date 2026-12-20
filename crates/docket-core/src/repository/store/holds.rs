@@ -6,6 +6,7 @@ use crate::{
     pickup::{
         Hold, HoldKind, Recheck, ask_id,
         retention::{Effect, Event, State, observe},
+        slot_wait::{REFUSAL, is_slot_wait},
     },
 };
 use std::{
@@ -220,6 +221,7 @@ impl Repository {
 
     /// # Errors
     /// Requires ready approval, an identified session, an open wait target, and valid recheck rules.
+    /// Refuses a reason that is a slot wait (docs/specs/build-slots.md, decision 26), for every wait target.
     pub fn hold_with_recheck(
         &self,
         id: &str,
@@ -229,6 +231,9 @@ impl Repository {
         recheck: Option<Recheck>,
         roots: &[PathBuf],
     ) -> Result<Hold, RepositoryError> {
+        if is_slot_wait(reason) {
+            return Err(invalid(&self.root, REFUSAL));
+        }
         let target = HoldKind::parse(waits_on)
             .ok_or_else(|| invalid(&self.root, "expected a valid wait target"))?;
         self.validate_recheck(target, recheck.as_ref())?;
