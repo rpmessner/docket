@@ -24,7 +24,9 @@ mod verification;
 fn mark_design(repo: &Repo) {
     let ticket = repo.cwd.join("tickets/test-1.md");
     let text = std::fs::read_to_string(&ticket).expect("ticket");
-    std::fs::write(ticket, text.replace("labels: []", "labels: [design]")).expect("design ticket");
+    let staged = ticket.with_extension("tmp");
+    super::seed(&staged, &text.replace("labels: []", "labels: [design]"));
+    std::fs::rename(staged, ticket).expect("design ticket");
 }
 
 fn layout_question(kind: &str) -> Vec<&str> {
@@ -71,10 +73,9 @@ fn design_ticket_refuses_choice_or_multi_without_enough_distinct_captures() {
     }
     let out = repo.cmd(&["ls", "--json"]).output().expect("list");
     assert!(out.status.success(), "{out:?}");
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&out.stdout).expect("JSON"),
-        serde_json::json!([])
-    );
+    let questions: Vec<docket_core::question::Question> =
+        serde_json::from_slice(&out.stdout).expect("JSON");
+    assert!(questions.is_empty(), "{questions:?}");
 }
 
 #[test]
@@ -111,11 +112,12 @@ fn linked_design_ticket_accepts_local_captures_on_a_multi_question() {
     let repo = Repo::new();
     mark_design(&repo);
     repo.git(&["init", "-q", "code"]);
-    std::fs::write(
-        repo.cwd.join("docket.toml"),
+    let staged = repo.cwd.join("docket.toml.tmp");
+    super::seed(
+        &staged,
         "prefix = 'test'\ncode_repo = './code'\nwork_branch = 'main'\n",
-    )
-    .expect("linked config");
+    );
+    std::fs::rename(staged, repo.cwd.join("docket.toml")).expect("linked config");
     repo.git(&["add", "docket.toml"]);
     repo.git(&[
         "-c",
