@@ -47,13 +47,15 @@ pub struct Card {
     pub question: Question,
 }
 impl Card {
+    /// Project a question for paired machines, preserving the stored revision.
     /// # Errors
     /// Requires a serializable question.
-    pub fn new(question: Question) -> io::Result<Self> {
-        Ok(Self {
-            version: version(&question)?,
-            question,
-        })
+    pub fn new(mut question: Question) -> io::Result<Self> {
+        let version = version(&question)?;
+        for entry in &mut question.history {
+            entry.always = false;
+        }
+        Ok(Self { version, question })
     }
 }
 

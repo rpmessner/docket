@@ -25,6 +25,7 @@ mod desk;
 mod divider;
 mod drawer;
 mod editor;
+mod epic_progress;
 mod evidence;
 mod go;
 mod graph;
