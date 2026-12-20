@@ -27,7 +27,7 @@ fn question(store: &Questions, ticket: &str, title: &str) -> String {
         .id
 }
 
-fn session(width: f32, broken_question: bool) -> Session {
+fn session(width: f32, broken_question: bool, claimed: bool) -> Session {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("alpha");
     write(&root.join("docket.toml"), "prefix = 'test'\n");
@@ -37,6 +37,14 @@ fn session(width: f32, broken_question: bool) -> Session {
             .replace("test-1", "test-1.2")
             .replace("Read me", "Keep this ticket readable"),
     );
+    if claimed {
+        for id in ["test-1.1", "test-1.2"] {
+            let path = root.join(format!("tickets/{id}.md"));
+            let raw = fs::read_to_string(&path).unwrap();
+            write(&path, &raw.replace("status: open", "status: in_progress"));
+        }
+        shell.live = Some(Default::default());
+    }
     let store = Questions::open(&root).unwrap();
     question(&store, "test-1.2", "The readable question");
     if broken_question {
@@ -67,7 +75,7 @@ fn session(width: f32, broken_question: bool) -> Session {
 #[test]
 fn unreadable_hold_has_one_blocked_card_and_a_reader_notice() {
     for width in [1198., 658.] {
-        let mut s = session(width, false);
+        let mut s = session(width, false, false);
         assert!(s.visible("board test-1.1 · Held · state unknown"));
         assert!(s.visible("Hold unreadable test-1.1"));
         assert!(s.visible("test-1.2"));
@@ -83,9 +91,20 @@ fn unreadable_hold_has_one_blocked_card_and_a_reader_notice() {
 }
 
 #[test]
+fn footer_excludes_the_boards_unreadable_claims() {
+    for broken_question in [false, true] {
+        let mut s = session(1198., broken_question, true);
+        assert!(s.visible("board test-1.1 · Held · state unknown"));
+        assert!(s.visible("Stalled (1)"));
+        assert!(s.visible("1 stalled"), "only the readable claim counts");
+        assert!(!s.visible("2 stalled"));
+    }
+}
+
+#[test]
 fn unreadable_question_keeps_the_readable_question_in_the_queue() {
     for width in [1198., 658.] {
-        let mut s = session(width, true);
+        let mut s = session(width, true, false);
         s.shell.update(&mut s.app, |shell, cx| {
             shell.activate(crate::Event::ShowQuestions, None, cx);
         });

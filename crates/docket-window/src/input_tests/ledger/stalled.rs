@@ -34,7 +34,7 @@ fn add_idle_and_stopped(root: &Path) -> Repository {
 }
 
 #[test]
-fn stalled_matches_work_approvals_across_pickup_states() {
+fn stuck_ledger_keeps_its_pickup_states_without_a_local_stalled_chip() {
     let mut s = fixture::window(1758., 1650., 1000);
     let root = s.dir.path().join("docket");
     let repo = add_idle_and_stopped(&root);
@@ -76,7 +76,7 @@ fn stalled_matches_work_approvals_across_pickup_states() {
     let state = s.state();
     let stalled = &state.stalled[&root];
     assert_eq!(stalled.len(), 7);
-    s.bounds(&format!("{} stalled", stalled.len()));
+    assert!(!s.visible("stalled chip"));
     s.bounds(&format!("Stuck · nobody on it {}", stalled.len()));
     for id in [IDLE, WORK[3].0, STUCK[0].0, STUCK[1].0]
         .into_iter()
@@ -91,14 +91,10 @@ fn stalled_matches_work_approvals_across_pickup_states() {
     s.bounds("Mockups being prepared docket-dnc.37.2");
     s.bounds("Waiting for a slot docket-dnc.42.8");
     s.bounds("17 waiting on docket-dnc.38.4");
-    assert_eq!(
-        crate::view::STALLED_TIP,
-        "See Decisions → Work approvals → Stuck."
-    );
 }
 
 #[test]
-fn gate_stalled_live_build_appears_in_window_stalled_chip_and_stuck_ledger() {
+fn gate_stalled_live_build_stays_in_stuck_ledger_not_the_local_chip() {
     use docket_core::stalled::{GATE_STALL_LIMIT_SECS, GateActivity, GateHolder, GateStallKind};
 
     let mut s = fixture::window(1758., 1650., 1000);
@@ -166,7 +162,7 @@ fn gate_stalled_live_build_appears_in_window_stalled_chip_and_stuck_ledger() {
         !stalled.iter().any(|row| row.id == fresh_id),
         "fresh lock wait under the limit must stay building"
     );
-    s.bounds(&format!("{} stalled", stalled.len()));
+    assert!(!s.visible("stalled chip"));
     s.bounds(&format!("reason {stalled_id}"));
     s.bounds(&format!("Building {fresh_id}"));
 }

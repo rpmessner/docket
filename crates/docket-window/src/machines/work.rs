@@ -520,7 +520,7 @@ impl Shell {
                 .flatten()
                 .filter(|r| matches!(r.ledger, Some(docket_core::remote::Ledger::Stuck(_))))
                 .count();
-            crate::view::FooterLedger::Far(stuck)
+            crate::view::FooterCount::Far(stuck)
         };
         let panel = self
             .footer_panel(t)

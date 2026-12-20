@@ -167,6 +167,46 @@ fn epic_reader_shows_the_same_progress_as_its_list_row() {
 }
 
 #[test]
+fn local_footer_counts_stalled_tickets_not_the_work_approvals_ledger() {
+    for (width, appearance) in [(1198., Appearance::Dark), (658., Appearance::Light)] {
+        let (shell, dir) = atlas(appearance);
+        let mut s = Session::with_shell(shell, dir, width, 900.);
+        go_action(&mut s, Action::List);
+        assert!(s.visible(&format!("List {CLAIM} Stalled")));
+        assert!(!s.visible(&format!("List {ENDED} Stalled")));
+        assert!(s.visible("1 stalled"), "one stalled claim at {width}px");
+        assert!(!s.visible("2 stalled"), "the ledger has two entries");
+        let chip = s.bounds("1 stalled");
+        s.app.update(|cx| {
+            let text = &cx.global::<crate::input_tests::TextTargets>().0["stalled label"];
+            assert_eq!(text.text(), "1 stalled");
+            let bounds = text.bounds();
+            assert!(bounds.left() >= chip.left() && bounds.right() <= chip.right());
+            assert!(bounds.top() >= chip.top() && bounds.bottom() <= chip.bottom());
+        });
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: chip.center(),
+            ..Default::default()
+        }));
+        s.draw();
+        s.wait(1000);
+        s.draw();
+        assert!(
+            s.visible("Tooltip Stalled tickets in this project. See Tickets → Board → Stalled.")
+        );
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.live = None;
+            cx.notify();
+        });
+        s.draw();
+        assert!(
+            !s.visible("stalled chip"),
+            "unknown live state has no count"
+        );
+    }
+}
+
+#[test]
 fn remote_footers_name_the_reported_ledger_not_local_stalled_tickets() {
     for page in ["go", "list"] {
         let (mut shell, dir) = atlas(Appearance::Dark);

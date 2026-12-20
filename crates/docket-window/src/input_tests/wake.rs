@@ -3683,7 +3683,10 @@ fn stalled_go_group_and_status_follow_the_same_observation() {
         );
         assert_eq!(state.go_by_repo[&root], 2);
         assert!(s.bounds("read go test-1.5").bottom() < s.bounds("Stuck · nobody on it 2").top());
-        s.bounds("2 stalled");
+        assert!(
+            !s.visible("stalled chip"),
+            "unclaimed work is only in the ledger"
+        );
         s.bounds("1 waiting on test-1.2");
         watch_shot(&mut s, &format!("stalled-{width}"));
         s.text_at("Nothing is working on this", 0);

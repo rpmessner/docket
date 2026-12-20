@@ -112,27 +112,14 @@ fn direct_footer() {
                 "attention",
                 [
                     "Herdr offline",
-                    "3 stalled",
-                    if width == 658 {
-                        "Running: unknown · Waiting for Herdr"
-                    } else {
-                        "Running: unknown · Approved work waits for Herdr"
-                    },
+                    "",
+                    "Running: unknown · Approved work waits for Herdr",
                     "Set build limit",
                 ],
             ),
         ] {
             let mut s = fixture(width, state);
-            if state == "attention" {
-                let chip = s.bounds("3 stalled");
-                s.app.update(|cx| {
-                    let text = &cx.global::<crate::input_tests::TextTargets>().0["stalled label"];
-                    assert_eq!(text.text(), "3 stalled");
-                    let bounds = text.bounds();
-                    assert!(bounds.left() >= chip.left() && bounds.right() <= chip.right());
-                    assert!(bounds.top() >= chip.top() && bounds.bottom() <= chip.bottom());
-                });
-            }
+            assert!(!s.visible("stalled chip"), "no known stalled claim");
             if width == 240 {
                 let panel = s.bounds("footer panel");
                 let second = if state == "none" { "Start" } else { labels[1] };
@@ -142,7 +129,10 @@ fn direct_footer() {
                     second,
                     "running status",
                     "build indicator",
-                ] {
+                ]
+                .into_iter()
+                .filter(|label| !label.is_empty())
+                {
                     let cell = s.bounds(label);
                     assert!(
                         cell.left() >= left
@@ -170,7 +160,11 @@ fn direct_footer() {
             } else {
                 [t.foreground; 4]
             };
-            for (label, color) in labels.into_iter().zip(colors) {
+            for (label, color) in labels
+                .into_iter()
+                .zip(colors)
+                .filter(|(label, _)| !label.is_empty())
+            {
                 let cell = s.bounds(label);
                 assert!(
                     cell.left() >= left
@@ -182,7 +176,6 @@ fn direct_footer() {
                 left = cell.right();
                 assert_ink(&frame, cell, color);
             }
-            assert_eq!(s.visible("3 stalled"), state == "attention");
         }
     }
 }
@@ -196,17 +189,12 @@ fn one_line_footer_fits_whole_labels() {
         return;
     }
     let full_slots = "Running: unknown · Approved work waits for Herdr";
-    let partial_herdr = "Herdr's hc not found at ~/.local/bin/hc or on PATH";
+    let full_herdr =
+        "Herdr's hc not found at ~/.local/bin/hc or on PATH for alpha. 3 approvals are waiting.";
     for (width, state, herdr, slots, checkins) in [
-        (
-            658,
-            "missing",
-            "Herdr: hc not found",
-            "Running: unknown · Waiting for Herdr",
-            false,
-        ),
+        (658, "missing", "Herdr: hc not found", full_slots, false),
         (900, "missing", "Herdr: hc not found", full_slots, true),
-        (1198, "missing", partial_herdr, full_slots, true),
+        (1198, "missing", full_herdr, full_slots, true),
         (1198, "quiet", "Herdr offline", full_slots, true),
     ] {
         let mut s = fixture(width, state);
@@ -225,10 +213,7 @@ fn one_line_footer_fits_whole_labels() {
         }
         if width == 658 {
             for (label, full) in [
-                (
-                    herdr,
-                    format!("{partial_herdr} for alpha. 3 approvals are waiting."),
-                ),
+                (herdr, full_herdr.to_owned()),
                 (slots, full_slots.to_owned()),
                 ("checkins trigger", "Check-ins: 0 enrolled".to_owned()),
             ] {
@@ -250,15 +235,18 @@ fn footer_keeps_whole_words_below_the_pictured_width() {
     assert_unclipped(&mut s, "coordinator status", 12.5);
     assert_unclipped(&mut s, "running status", 11.8);
     assert!(s.bounds("build indicator").right() <= s.bounds("footer panel").right());
-    s.check_selectable("hc not found", "hc not");
+    s.check_selectable("Herdr: hc not found", "Herdr: hc not");
 
     let mut s = fixture(240, "missing");
     assert_unclipped(&mut s, "coordinator status", 12.5);
     let panel = s.bounds("footer panel");
-    let chip = s.bounds("3 stalled");
     let limit = s.bounds("Limit");
-    assert!(chip.right() <= limit.left() && limit.right() <= panel.right());
-    assert!(!s.visible("Running"));
+    assert!(
+        s.bounds("coordinator status").right() <= limit.left() && limit.right() <= panel.right()
+    );
+    let running = s.bounds("Running");
+    assert!(s.bounds("coordinator status").right() <= running.left());
+    assert!(running.right() <= limit.left());
     assert_tooltip(
         &mut s,
         "Limit",

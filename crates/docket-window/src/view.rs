@@ -9,14 +9,15 @@ pub(super) use picker::{
 mod requests;
 mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};
-use docket_core::Repository;
+use docket_core::{Repository, Status, TicketType, graph};
 use gpui::{Div, Window, div, prelude::*, px, rgb};
 pub(super) use strip::Strip;
 
-pub(super) const STALLED_TIP: &str = "See Decisions → Work approvals → Stuck.";
+const STALLED_TIP: &str = "Stalled tickets in this project. See Tickets → Board → Stalled.";
+const STUCK_TIP: &str = "See Decisions → Work approvals → Stuck.";
 
 #[derive(Clone, Copy)]
-pub(super) enum FooterLedger {
+pub(super) enum FooterCount {
     Local(usize),
     Far(usize),
 }
@@ -416,14 +417,40 @@ impl Shell {
         Some(self.finish_footer(
             footer.children(status),
             scoped,
-            || FooterLedger::Local(self.repo().map_or(0, |repo| self.stalled(repo).len())),
+            || FooterCount::Local(self.local_stalled_count()),
             t,
             cx,
         ))
     }
+    fn local_stalled_count(&self) -> usize {
+        let (Some(repo), Some(live)) = (self.repo(), self.live.as_ref()) else {
+            return 0;
+        };
+        let unreadable_questions = self
+            .model
+            .as_ref()
+            .map_or(&[][..], |model| model.partial_questions(&repo.root));
+        repo.list(Some(Status::InProgress.as_str()), None)
+            .into_iter()
+            .filter(|ticket| {
+                ticket.ticket_type != TicketType::Epic
+                    && !ticket.is_backlogged()
+                    && graph::display_state(repo, ticket, Some(live)) == graph::State::Stalled
+                    && graph::dashboard::Unreadable::for_ticket(
+                        repo,
+                        ticket,
+                        unreadable_questions
+                            .iter()
+                            .any(|row| row.ticket.as_deref() == Some(ticket.id.as_str())),
+                    )
+                    .is_none()
+            })
+            .count()
+    }
+
     fn local_footer(&self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         use gpui::{AvailableSpace, size};
-        let stalled = self.repo().map_or(0, |repo| self.stalled(repo).len());
+        let stalled = self.local_stalled_count();
         let build_row = |fit, cx: &Context<Self>| {
             let status = self
                 .checkout_root()
@@ -440,7 +467,7 @@ impl Shell {
             self.footer_row(
                 panel.children(status),
                 false,
-                || FooterLedger::Local(stalled),
+                || FooterCount::Local(stalled),
                 fit,
                 t,
                 cx,
@@ -490,11 +517,11 @@ impl Shell {
         &self,
         footer: Div,
         scoped: bool,
-        ledger: impl FnOnce() -> FooterLedger,
+        count: impl FnOnce() -> FooterCount,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let row = self.footer_row(footer, scoped, ledger, FooterFit::LEGACY, t, cx);
+        let row = self.footer_row(footer, scoped, count, FooterFit::LEGACY, t, cx);
         self.frame_footer(row, scoped, t, cx)
     }
 
@@ -502,13 +529,13 @@ impl Shell {
         &self,
         mut footer: Div,
         scoped: bool,
-        ledger: impl FnOnce() -> FooterLedger,
+        count: impl FnOnce() -> FooterCount,
         fit: FooterFit,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
         if let Some(indicator) = self.build_indicator(fit, t, cx) {
-            footer = Self::ledger_chip(footer, ledger(), self.compact_footer(), t)
+            footer = Self::count_chip(footer, count(), self.compact_footer(), t)
                 .child(div().flex_grow(1.))
                 .children(self.checkins_footer_trigger(fit, t, cx))
                 .child(indicator.when(scoped, Styled::flex_none));
@@ -535,14 +562,22 @@ impl Shell {
         }
         t.frame(footer, false)
     }
-    fn ledger_chip(footer: Div, ledger: FooterLedger, compact: bool, t: Theme) -> Div {
-        let (count, word, ink, compact_inset) = match ledger {
-            FooterLedger::Local(count) => (count, "stalled", t.colors[2], 2.),
-            FooterLedger::Far(count) => (
+    fn count_chip(footer: Div, count: FooterCount, compact: bool, t: Theme) -> Div {
+        let local = matches!(count, FooterCount::Local(_));
+        let (count, word, ink, compact_inset, tooltip) = match count {
+            FooterCount::Local(count) => (
+                count,
+                "stalled",
+                t.color(graph::State::Stalled),
+                2.,
+                STALLED_TIP,
+            ),
+            FooterCount::Far(count) => (
                 count,
                 "stuck",
-                t.color(docket_core::graph::State::Blocked),
+                t.color(graph::State::Blocked),
                 4.,
+                STUCK_TIP,
             ),
         };
         footer.when(count > 0, |bar| {
@@ -554,21 +589,28 @@ impl Shell {
                 .h(px(26.))
                 .text_size(px(11.5))
                 .px(px(if compact { compact_inset } else { 8. }))
-                .map(crate::hit!(label.clone()));
+                .map(crate::hit!(label.clone()))
+                .when(local, |chip| {
+                    chip.gap(px(4.))
+                        .map(crate::hit!("stalled chip"))
+                        .child(t.state_mark_sized(graph::State::Stalled, 11.))
+                });
             #[cfg(test)]
             let (chip, label) = {
                 let text = gpui::StyledText::new(label);
-                let target = match ledger {
-                    FooterLedger::Local(_) => "stalled label",
-                    FooterLedger::Far(_) => "stuck label",
+                let target = if local {
+                    "stalled label"
+                } else {
+                    "stuck label"
                 };
                 let probe = crate::input_tests::text_target(target, text.layout().clone());
                 (chip.child(probe), text)
             };
-            bar.child(chip.child(label).tooltip(move |_, cx| {
-                cx.new(|_| crate::connection::Tip(STALLED_TIP.into(), t))
-                    .into()
-            }))
+            bar.child(
+                chip.child(label).tooltip(move |_, cx| {
+                    cx.new(|_| crate::connection::Tip(tooltip.into(), t)).into()
+                }),
+            )
         })
     }
 }

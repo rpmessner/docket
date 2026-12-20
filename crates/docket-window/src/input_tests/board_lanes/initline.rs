@@ -255,15 +255,15 @@ fn captures() {
             let name = s.bounds("scope name");
             let text = s.bounds("scope summary");
             assert!(name.bottom() <= text.top() && text.bottom() <= footer.bottom());
-            let chip = s.bounds("4 stalled");
+            assert!(!s.visible("stalled chip"));
             let indicator = s.bounds("build indicator");
-            assert!(chip.right() <= indicator.left() && indicator.right() <= footer.right());
+            assert!(indicator.right() <= footer.right());
             if i == 4 {
                 assert!(!s.visible("scope action"));
-                assert!(text.right() <= chip.left());
+                assert!(text.right() <= indicator.left());
             } else {
                 let action = s.bounds("scope action");
-                assert!(text.right() <= action.left() && action.right() <= chip.left());
+                assert!(text.right() <= action.left() && action.right() <= indicator.left());
             }
             if view == "line" {
                 let row = s.bounds("approval row docket-dnc.37.17");
