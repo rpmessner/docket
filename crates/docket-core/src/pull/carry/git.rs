@@ -130,6 +130,33 @@ impl GitGraph {
         Ok(subject.trim_end_matches('\n').to_owned())
     }
 
+    fn first_parent_line(&self, tip: &str) -> io::Result<HashSet<String>> {
+        Ok(self
+            .read(LARGE, &["rev-list", "--first-parent", &oid(tip)?])?
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Check the whole candidate against the first-parent line rooted at GitHub's tip.
+    /// # Errors
+    /// The pinned tip or its history cannot be read from the local objects.
+    pub(in crate::pull) fn on_live_base_line(
+        &self,
+        tip: &str,
+        parents: &BTreeSet<String>,
+    ) -> io::Result<bool> {
+        let live_line;
+        let line = match &self.line {
+            Some(cached) if tip == self.base => cached,
+            _ => {
+                live_line = self.first_parent_line(tip)?;
+                &live_line
+            }
+        };
+        Ok(parents.iter().all(|parent| line.contains(parent)))
+    }
+
     fn paths(&self, from: &str, to: &str) -> io::Result<BTreeSet<String>> {
         let out = self.read(
             LARGE,
@@ -173,11 +200,7 @@ impl Graph for GitGraph {
     fn on_base_line(&mut self, id: &str) -> io::Result<bool> {
         let line = match self.line.take() {
             Some(line) => line,
-            None => self
-                .read(LARGE, &["rev-list", "--first-parent", &self.base])?
-                .lines()
-                .map(str::to_owned)
-                .collect(),
+            None => self.first_parent_line(&self.base)?,
         };
         let found = line.contains(id);
         self.line = Some(line);

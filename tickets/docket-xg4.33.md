@@ -2,7 +2,7 @@
 id: docket-xg4.33
 title: "Board's Hide Done button looks on while Done cards show"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 439."
+stage: "end"
 ---
 
 ## For you
