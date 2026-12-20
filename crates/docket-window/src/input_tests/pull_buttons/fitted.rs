@@ -60,7 +60,7 @@ fn combined_cards_start_and_end_one_padding_from_content() {
 fn other_target_cards_end_after_their_explanation() {
     for width in [658, 1198] {
         let mut s = project(width, 980., "photo-kit", |root| {
-            linked::setup(root, "working")
+            linked::setup(root, "working");
         });
         for all in [false, true] {
             if all {
@@ -105,10 +105,11 @@ fn copy_is_painted(s: &mut Session) -> bool {
     s.app
         .update_window(s.handle.into(), |_, w, _| {
             let inner = button.scale(w.scale_factor());
+            let outer = button.dilate(px(1.)).scale(w.scale_factor());
             w.painted_quads().iter().any(|quad| {
                 quad.bounds.contains(&inner.center())
                     && quad.bounds.size.width > inner.size.width
-                    && quad.bounds.size.width <= inner.size.width + px(2.).scale(w.scale_factor())
+                    && quad.bounds.size.width <= outer.size.width
                     && quad.border_color.a > 0.
                     && quad.border_widths.top > px(0.).scale(w.scale_factor())
             })
