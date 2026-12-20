@@ -204,12 +204,23 @@ fn list_header_shows_quiet_legend_and_inline_search_hints() {
     assert!(sep.left() > count.right() && legend.left() > sep.right());
     assert!((legend.center().y - count.center().y).abs() <= px(2.));
 
+    let before_click = s.records().len();
     s.hit("List Approved");
     s.draw();
-    assert!(matches!(
-        s.records().last().map(|r| &r.detail),
-        Some(Detail::Click { hit: None })
-    ));
+    let clicks: Vec<_> = s
+        .records()
+        .into_iter()
+        .skip(before_click)
+        .filter_map(|record| match record.detail {
+            Detail::Click { hit } => Some(hit),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        clicks,
+        [None],
+        "clicking the legend should not hit a control"
+    );
     assert!(s.visible("harbour-3"));
     assert!(s.visible("harbour-1"));
 
