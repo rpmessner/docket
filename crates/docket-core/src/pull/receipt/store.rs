@@ -50,7 +50,7 @@ struct ProjectPolicy {
 }
 
 #[cfg(test)]
-mod explanation_tests;
+mod tests;
 
 fn matches_origin(path: &Path, slug: &str) -> Result<bool, Verdict> {
     let target = match Repository::code_link(path) {
