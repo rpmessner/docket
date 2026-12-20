@@ -303,7 +303,7 @@ impl Repository {
         Ok(repository)
     }
 
-    /// Prefer docket.toml, then the Foreman registration, then unambiguous ticket ids.
+    /// Prefer docket.toml, then the Docket registry, then unambiguous ticket IDs.
     #[must_use]
     pub fn prefix(&self) -> Option<&str> {
         if let Some(prefix) = self.config.prefix.as_deref() {

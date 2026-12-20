@@ -60,7 +60,7 @@ impl Panel {
         self.retry = None;
     }
 }
-type Entry<'a> = (&'a Path, &'a Message);
+pub(super) type Entry<'a> = (&'a Path, &'a Message);
 fn time(m: &Message) -> String {
     m.created.parse::<jiff::Timestamp>().map_or_else(
         |_| String::new(),
@@ -89,17 +89,20 @@ impl Shell {
                 Some((root, self.model.as_ref()?.messages.get(root)?))
             })
     }
-    pub(super) fn unread_messages(&self) -> usize {
+    pub(crate) fn unread_messages(&self) -> usize {
         self.mailboxes()
             .flat_map(|(_, m)| &m.rows)
             .filter(|m| m.state == State::Unread)
             .count()
     }
     fn letters(&self) -> Vec<Entry<'_>> {
+        self.letters_in(self.desk.mail.folder)
+    }
+    pub(super) fn letters_in(&self, folder: Folder) -> Vec<Entry<'_>> {
         let mut rows: Vec<_> = self
             .mailboxes()
             .flat_map(|(root, m)| m.rows.iter().map(move |r| (root, r)))
-            .filter(|(_, r)| self.desk.mail.folder.contains(r.state))
+            .filter(|(_, r)| folder.contains(r.state))
             .collect();
         if self.all_projects() {
             rows.sort_by_cached_key(|(_, r)| {
@@ -180,14 +183,22 @@ impl Shell {
                 }
             }
         }
+        if self.desk.mail.opened.is_none() && self.desk.mail.error.is_none() {
+            self.desk.needs_you.finish_mail();
+        }
         cx.notify();
     }
-    fn open_message(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn open_message(
+        &mut self,
+        project: Option<&Path>,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
         let Some((index, (root, m))) = self
             .letters()
             .into_iter()
             .enumerate()
-            .find(|(_, (_, r))| r.id == id)
+            .find(|(_, (root, r))| r.id == id && project.is_none_or(|path| path == *root))
         else {
             return;
         };
@@ -214,7 +225,7 @@ impl Shell {
             "down" => current.map_or(0, |i| i.saturating_add(1).min(rows.len().saturating_sub(1))),
             "enter" => {
                 if let Some((_, m)) = rows.get(current.unwrap_or_default()) {
-                    self.open_message(&m.id.clone(), cx);
+                    self.open_message(None, &m.id.clone(), cx);
                 }
                 cx.stop_propagation();
                 return;
@@ -284,7 +295,7 @@ impl Shell {
             .map(crate::hit!(format!("mail {}", m.content.title)))
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.desk.mail.cursor = None;
-                s.open_message(&id, cx);
+                s.open_message(None, &id, cx);
             }))
     }
     fn mail_filters(&self, t: Theme, cx: &Context<Self>) -> Div {
@@ -342,28 +353,8 @@ impl Shell {
                 )))
             })
     }
-    pub(super) fn message_panel(&self, t: Theme, cx: &Context<Self>) -> Div {
+    pub(super) fn mail_feedback(&self, mut body: Div, t: Theme, cx: &Context<Self>) -> Div {
         let panel = &self.desk.mail;
-        let rows = self.letters();
-        let opened = rows
-            .iter()
-            .find(|(_, m)| Some(&m.id) == panel.opened.as_ref());
-        let mut body = stack()
-            .gap_0()
-            .min_h_0()
-            .flex_1()
-            .overflow_hidden()
-            .text_size(px(14.))
-            .line_height(px(20.))
-            .on_key_down(kit::tab_key)
-            .capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
-                if e.keystroke.key == "escape" && s.desk.mail.opened.is_some() {
-                    s.desk.mail.select(None);
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
-            .child(self.mail_filters(t, cx));
         if let Some(receipt) = panel.receipt.clone() {
             body = body.child(crate::go::receipts::row(
                 "message-undo".into(),
@@ -407,6 +398,44 @@ impl Shell {
                     ),
             );
         }
+        body
+    }
+    pub(super) fn mail_detail(&self, project: &Path, t: Theme, cx: &Context<Self>) -> Div {
+        let opened = self
+            .letters()
+            .into_iter()
+            .find(|(root, m)| *root == project && Some(&m.id) == self.desk.mail.opened.as_ref());
+        let body = self.mail_feedback(stack().gap_0().min_h_0().flex_1(), t, cx);
+        body.when_some(opened, |body, (root, mail)| {
+            body.child(self.message_reader(root, mail, t, cx))
+        })
+    }
+    pub(super) fn message_panel(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let panel = &self.desk.mail;
+        let rows = self.letters();
+        let opened = rows
+            .iter()
+            .find(|(_, m)| Some(&m.id) == panel.opened.as_ref());
+        let body = self.mail_feedback(
+            stack()
+                .gap_0()
+                .min_h_0()
+                .flex_1()
+                .overflow_hidden()
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .on_key_down(kit::tab_key)
+                .capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
+                    if e.keystroke.key == "escape" && s.desk.mail.opened.is_some() {
+                        s.desk.mail.select(None);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+                .child(self.mail_filters(t, cx)),
+            t,
+            cx,
+        );
         if rows.is_empty() {
             return body.child(div().p_4().child(match panel.folder {
                 Folder::Inbox => "No messages yet.",
