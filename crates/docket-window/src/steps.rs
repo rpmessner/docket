@@ -12,11 +12,10 @@ use crate::{
     },
 };
 use docket_core::{
-    Role,
-    steps::{Action, Notice, OwnerStep, State, Steps},
+    owner_ops::{self, StepError, StepNoticeAttempt as Attempt, StepOutcome},
+    steps::{OwnerStep, State, Steps},
 };
 use gpui::{Div, Entity, ScrollHandle, SharedString, div, prelude::*, px, rgb};
-use results::Attempt;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -191,6 +190,22 @@ impl Panel {
         self.draft.clear();
     }
 }
+fn step_outcome(response: Option<&(Field, String)>) -> StepOutcome<'_> {
+    match response {
+        None => StepOutcome::Done(None),
+        Some((Field::Result, text)) => StepOutcome::Done(Some(text)),
+        Some((Field::Reason, text)) => StepOutcome::CannotDo(text),
+    }
+}
+
+fn step_error(error: &StepError) -> String {
+    match error {
+        StepError::EmptyReason => "Enter a reason before sending.".into(),
+        StepError::EmptyResult => "Enter a result or cancel and choose Done.".into(),
+        StepError::Save(e) => format!("Could not save step: {e}"),
+    }
+}
+
 fn outcome(state: State) -> &'static str {
     match state {
         State::Done => "Done",
@@ -824,14 +839,8 @@ impl Shell {
         let Some(seen) = self.owner_rows(index).iter().find(|r| r.id == id).cloned() else {
             return;
         };
-        if let Some((kind, text)) = &response
-            && text.trim().is_empty()
-        {
-            let message = match kind {
-                Field::Reason => "Enter a reason before sending.",
-                Field::Result => "Enter a result or cancel and choose Done.",
-            };
-            self.steps.errors.insert(id.to_owned(), message.into());
+        if let Err(error) = step_outcome(response.as_ref()).validate() {
+            self.steps.errors.insert(id.to_owned(), step_error(&error));
             cx.notify();
             return;
         }
@@ -844,12 +853,7 @@ impl Shell {
             let target = root.clone();
             let result = cx
                 .background_spawn(async move {
-                    let action = match &response {
-                        None => Action::Done(None),
-                        Some((Field::Result, text)) => Action::Done(Some(text)),
-                        Some((Field::Reason, text)) => Action::CannotDo(text),
-                    };
-                    Steps::open(&target)?.respond(&seen, action, Role::Owner)
+                    owner_ops::respond_step(&target, &seen, step_outcome(response.as_ref()))
                 })
                 .await;
             drop(this.update(cx, |s, cx| {
@@ -897,9 +901,7 @@ impl Shell {
                         }
                     }
                     Err(e) => {
-                        s.steps
-                            .errors
-                            .insert(id, format!("Could not save step: {e}"));
+                        s.steps.errors.insert(id, step_error(&e));
                     }
                 }
             }));

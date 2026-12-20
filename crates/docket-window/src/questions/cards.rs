@@ -194,6 +194,13 @@ pub(super) fn receipt(action: &Action) -> String {
     }
 }
 
+fn question_warning(t: Theme, record: &docket_core::question::UnreadableQuestion) -> Div {
+    let subject = record.ticket.as_ref().unwrap_or(&record.id);
+    kit::unreadable_record(t, format!("{subject} · Question unreadable"))
+        .mt_3()
+        .map(crate::hit!(format!("question unreadable {subject}")))
+}
+
 impl Shell {
     pub(crate) fn ticket_question(
         &mut self,
@@ -269,21 +276,31 @@ impl Shell {
             return self.combined_questions(t, cx);
         }
         let (open, count) = self.waiting_cards();
+        let unreadable = self
+            .checkout_root()
+            .zip(self.model.as_ref())
+            .map_or(&[][..], |(root, model)| model.partial_questions(root));
         let title = if count == 0 && self.inbox.highlight.is_none() {
-            "Nothing is waiting on you. See Answered for past decisions.".to_owned()
+            if unreadable.is_empty() {
+                "Nothing is waiting on you. See Answered for past decisions.".to_owned()
+            } else {
+                "Questions".to_owned()
+            }
         } else {
             format!("Waiting on you · {count}")
         };
         let mut list = stack().p_4().gap_0().child(
             div()
-                .when(count != 0 || self.inbox.highlight.is_some(), |d| {
-                    d.text_size(px(18.))
-                })
+                .when(
+                    count != 0 || !unreadable.is_empty() || self.inbox.highlight.is_some(),
+                    |d| d.text_size(px(18.)),
+                )
                 .when(self.inbox.highlight.is_some(), |d| {
                     d.text_color(rgb(t.closed))
                 })
                 .child(title),
         );
+        list = list.children(unreadable.iter().map(|record| question_warning(t, record)));
         for q in open {
             list = list.child(self.waiting_card(q, t, cx));
         }
@@ -353,6 +370,14 @@ impl Shell {
             "{} waiting · Oldest first",
             self.queue_count(false)
         ));
+        if let Some(model) = &self.model {
+            list = list.children(model.active_projects().flat_map(|(_, repo)| {
+                model
+                    .partial_questions(&repo.root)
+                    .iter()
+                    .map(|record| question_warning(t, record))
+            }));
+        }
         for (i, (root, q)) in items.into_iter().enumerate() {
             let name = crate::model::name(root);
             let target = crate::scope::Row::Question(root.clone(), q.header.id.clone());

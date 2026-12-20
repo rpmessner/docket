@@ -60,6 +60,37 @@ mod tests {
     }
 
     #[test]
+    fn newer_hold_does_not_prevent_loading_the_project() {
+        let dir = repo();
+        let root = dir.path();
+        approved(root)
+            .hold("test-1", "Await the next check", "rescope", "t1", &[])
+            .expect("hold");
+        let path = hold_file(root, "test-1");
+        let record = fs::read_to_string(&path).expect("hold file");
+        let text = format!(
+            "{},\"future_field\":true}}",
+            record.strip_suffix('}').expect("record")
+        );
+        fs::File::create(&path)
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+
+        let project = Repository::load(root).expect("project stays readable");
+        assert!(project.get("test-1").is_some());
+        assert!(project.get("test-2").is_some());
+        assert!(project.release("test-1").is_err());
+        assert!(
+            project
+                .hold("test-1", "Replacement", "rescope", "t1", &[])
+                .is_err()
+        );
+        assert!(project.active_holds(&[]).expect("read holds").is_empty());
+        assert_eq!(fs::read_to_string(path).expect("preserved hold"), text);
+    }
+
+    #[test]
     fn slot_wait_reasons_are_refused_for_every_wait_kind_and_leave_no_hold() {
         let dir = repo();
         let root = dir.path();

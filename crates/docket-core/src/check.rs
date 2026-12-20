@@ -273,6 +273,11 @@ fn warn_missing_steering(
     repo: &Repository,
     warnings: &mut Vec<String>,
 ) -> Result<(), RepositoryError> {
+    for id in repo.unreadable_hold_ids() {
+        warnings.push(format!(
+            "hold for {id} is unreadable; update docket to read it"
+        ));
+    }
     if (repo.has_missing_steering() || repo.unknown_holds().next().is_some())
         && Repository::is_main_checkout(&repo.root)?
     {

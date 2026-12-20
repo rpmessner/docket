@@ -6,6 +6,7 @@ mod map;
 pub(super) use map::MapPosition;
 mod motion;
 mod paint;
+pub(crate) mod stages;
 #[cfg(test)]
 mod tests;
 
@@ -265,6 +266,7 @@ impl Viewport {
         repo: &Repository,
         live: Option<&BTreeSet<String>>,
         requested: &mut Option<String>,
+        stages: Option<&stages::Stages>,
     ) -> Option<Gesture> {
         if self.diagrams.is_some() {
             return None;
@@ -300,7 +302,7 @@ impl Viewport {
             let diagrams: Vec<_> = graph
                 .epics
                 .iter()
-                .map(|epic| Diagram::new(epic, repo, &review, live))
+                .map(|epic| Diagram::new(epic, repo, &review, live, stages))
                 .collect();
             self.current = prior.unwrap_or_else(|| {
                 crate::overview::first_epic(diagrams.iter().map(|d| d.summary.group))
@@ -875,6 +877,9 @@ impl Camera {
         if unit(WIDTH) < px(155.) {
             return None;
         }
+        if card.state == Status::Building {
+            return Some(stages::metadata(card.stage.as_ref(), &card.id, t));
+        }
         let show_unblocks = !card.in_review && !closed && card.unblocks > 0;
         if !(card.in_review || card.go.is_some() || show_unblocks) {
             return None;
@@ -911,6 +916,9 @@ impl Camera {
         )
     }
     fn card_status(self, t: Theme, card: &diagram::Card) -> Option<Div> {
+        if card.state == Status::Building {
+            return None;
+        }
         (pixels(self.length(WIDTH)) >= px(155.) && card.go.is_none() && !card.in_review).then(
             || {
                 let label = card.state.label();

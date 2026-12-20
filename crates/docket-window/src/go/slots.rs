@@ -7,6 +7,7 @@ use docket_core::{
     pickup::Pickup,
     slots::{
         JobKind,
+        collision::PullRoster,
         reading::{Allocation, Queued, Reading, UNGRANTED},
     },
 };
@@ -21,6 +22,7 @@ pub struct SlotInput {
     pub limits: Limits,
     pub roots: Vec<PathBuf>,
     pub reviews: BTreeMap<PathBuf, BTreeMap<String, u64>>,
+    pub collision_rosters: BTreeMap<PathBuf, PullRoster>,
 }
 
 #[derive(Debug)]
@@ -110,11 +112,16 @@ impl Shell {
             .iter()
             .map(|root| (root.clone(), self.pulls.ticket_reviews(root)))
             .collect();
+        let collision_rosters = roots
+            .iter()
+            .filter_map(|root| Some((root.clone(), self.pulls.collision_roster(root)?)))
+            .collect();
         Some(SlotInput {
             config: model.routing.clone(),
             limits: model.limits.clone(),
             roots,
             reviews,
+            collision_rosters,
         })
     }
 
@@ -125,7 +132,7 @@ impl Shell {
 
     pub(super) fn slot_detail(&self, repo: &Repository, ticket: &Ticket) -> Option<Detail> {
         let model = self.model.as_ref()?;
-        if model.parked.contains(&repo.root) {
+        if model.parked.contains(&repo.root) || self.unreadable_record(repo, ticket).is_some() {
             return None;
         }
         let id = &ticket.id;

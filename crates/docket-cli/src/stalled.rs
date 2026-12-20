@@ -7,6 +7,7 @@ use docket_core::{
     forge::{self, pull_identity},
     herdr,
     question::Questions,
+    slots::collision::{PullPin, PullRoster, Settlement, Target},
     stalled::{Accounted, Evidence},
     steps::Steps,
 };
@@ -41,14 +42,17 @@ pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
     pull_index(root).map(|index| index.mentions)
 }
 
-struct PullIndex {
-    mentions: BTreeMap<String, u64>,
+pub(super) struct PullIndex {
+    pub mentions: BTreeMap<String, u64>,
+    pub roster: Option<PullRoster>,
     branches: Option<BTreeSet<String>>,
 }
 
-fn pull_index(root: &Path) -> Option<PullIndex> {
+pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
     let remote = Repository::code_remote(root)?;
-    let request = forge::open_pulls(remote.repo()?);
+    let repo = remote.repo()?;
+    let at = jiff::Timestamp::now();
+    let request = forge::open_pulls(repo);
     let Ok(bytes) = forge::response(checkout::run(
         root,
         None,
@@ -83,10 +87,74 @@ fn pull_index(root: &Path) -> Option<PullIndex> {
             names.insert(p.head_ref_name);
         }
     }
+    // A malformed collision-only pin must not erase the existing review lookup.
+    let roster = branches.as_ref().and_then(|_| {
+        let Ok(open) = serde_json::from_slice::<Vec<PullPin>>(&bytes) else {
+            return None;
+        };
+        open.iter()
+            .all(|p| repo.pull(p.number).eq_ignore_ascii_case(&p.url))
+            .then(|| PullRoster {
+                repo: repo.slug().to_ascii_lowercase(),
+                at,
+                open,
+            })
+    });
     Some(PullIndex {
         mentions: reviews,
+        roster,
         branches,
     })
+}
+
+/// Only used for open pins that disappeared. A bounded listing can confirm
+/// rows it returns; omitted rows are not closure evidence.
+pub(super) fn settlements(root: &Path, target: &Target) -> BTreeMap<u64, Settlement> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Outcome {
+        #[serde(flatten)]
+        pin: PullPin,
+        state: String,
+        merge_commit: Option<Merge>,
+    }
+    #[derive(Deserialize)]
+    struct Merge {
+        oid: String,
+    }
+    let Some(request) = forge::collision_outcomes(&target.repo) else {
+        return BTreeMap::new();
+    };
+    let Ok(bytes) = forge::response(checkout::run(
+        root,
+        None,
+        Duration::from_secs(5),
+        forge::LIST_LIMIT,
+        request,
+    )) else {
+        return BTreeMap::new();
+    };
+    let Ok(outcomes) = serde_json::from_slice::<Vec<Outcome>>(&bytes) else {
+        return BTreeMap::new();
+    };
+    outcomes
+        .into_iter()
+        .filter_map(|row| {
+            let (repo, number) = pull_identity(&row.pin.url)?;
+            if !repo.eq_ignore_ascii_case(&target.repo) || number != row.pin.number {
+                return None;
+            }
+            let result = match row.state.as_str() {
+                "CLOSED" => Settlement::Closed,
+                "MERGED" if !row.pin.base_ref_name.is_empty() => Settlement::Merged {
+                    commit: row.merge_commit?.oid,
+                    pin: row.pin,
+                },
+                _ => return None,
+            };
+            Some((number, result))
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -94,6 +162,8 @@ struct Row<'a> {
     id: &'a str,
     title: &'a str,
     accounted: Accounted,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unreadable_hold: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     send_back: Option<output::SendBack<'a>>,
 }
@@ -130,6 +200,15 @@ impl Report<'_> {
             }
         }
         for row in &self.tickets {
+            if row.unreadable_hold {
+                writeln!(
+                    out,
+                    "{} {} — held: {}",
+                    row.id,
+                    row.title,
+                    docket_core::pickup::HOLD_UNREADABLE
+                )?;
+            }
             if let Some(send_back) = &row.send_back {
                 send_back.human(&mut out, &format!("{}: ", row.id))?;
             }
@@ -166,6 +245,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         skipped.push("Pull request read skipped.");
         PullIndex {
             mentions: BTreeMap::new(),
+            roster: None,
             branches: None,
         }
     });
@@ -225,6 +305,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
                 id: &ticket.id,
                 title: &ticket.title,
                 accounted,
+                unreadable_hold: repo.unreadable_hold(&id),
                 send_back: output::SendBack::for_ticket(&questions, &id),
             })
         })
@@ -328,6 +409,7 @@ mod tests {
                     id: &row.id,
                     title: &row.title,
                     accounted,
+                    unreadable_hold: repo.unreadable_hold(&id),
                     send_back: None,
                 })
             })

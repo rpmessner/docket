@@ -1,12 +1,18 @@
 pub(super) mod picture;
-use super::{Pull, Shell, decision, forge, images};
+use super::{Pull, Shell, images};
+#[cfg(test)]
+use super::{decision, forge};
 use docket_core::{
     design_review::{Designs, Review},
+    evidence::Source,
     forge::Repo,
+    owner_ops::pull::{self, Approval, DesignEvidence, DisplayedEvidence, Pictures},
 };
 use gpui::{AppContext, Context};
 use picture::{Picture, State};
-use std::{ffi::OsStr, io, path::Path, sync::Arc, time::Duration};
+#[cfg(test)]
+use std::io;
+use std::{ffi::OsStr, path::Path, sync::Arc};
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) enum Evidence {
@@ -66,116 +72,61 @@ impl Evidence {
 
 impl Pull {
     pub(super) fn same_inputs(&self, other: &Self) -> bool {
-        self.url == other.url
-            && self.head_ref_oid == other.head_ref_oid
-            && self.base_ref_oid == other.base_ref_oid
-            && self.head_ref_name == other.head_ref_name
-            && self.base_ref_name == other.base_ref_name
+        self.metadata.same_review_refs(&other.metadata)
             && self.body == other.body
             && self.review == other.review
     }
 
     fn review_design(&mut self, designs: &Designs, repo: &Repo) {
-        let review = designs.check(
-            &self.body,
-            &self.head_ref_name,
-            repo.slug(),
-            &self.base_ref_oid,
-            &self.head_ref_oid,
-        );
-        if review.tickets.is_empty() {
-            return;
-        }
-        if review.unreadable {
-            self.evidence = Evidence::Failed(format!(
-                "{}: cannot read design answers",
-                review.tickets.join(", ")
-            ));
-            return;
-        }
-        self.evidence = if !self.url.eq_ignore_ascii_case(&repo.pull(self.number)) {
-            Evidence::Failed("pull does not match origin".into())
-        } else if review.images.is_empty() || review.images.len() > images::COUNT {
-            Evidence::Checked
-        } else {
-            Evidence::Checking
-        };
+        let (review, evidence) =
+            match pull::design_evidence(&self.metadata, &self.body, designs, repo) {
+                DesignEvidence::Unmarked => return,
+                DesignEvidence::Unreadable(review) => {
+                    self.evidence = Evidence::Failed(format!(
+                        "{}: cannot read design answers",
+                        review.tickets.join(", ")
+                    ));
+                    return;
+                }
+                DesignEvidence::WrongOrigin(review) => (
+                    review,
+                    Evidence::Failed("pull does not match origin".into()),
+                ),
+                DesignEvidence::NeedsPictures(review) => (review, Evidence::Checking),
+                DesignEvidence::Checked(review) => (review, Evidence::Checked),
+            };
         self.review = Arc::new(review);
+        self.evidence = evidence;
     }
 
-    // Called under both the checkout write lock and the per-pull publication lock.
-    pub(super) fn recheck(
-        &self,
-        root: &Path,
-        path: Option<&OsStr>,
-        dir: Option<&Path>,
-    ) -> io::Result<()> {
-        let changed = || io::Error::other("Pull or design changed. Review it again.");
-        let designs = Designs::load(root).map_err(io::Error::other)?;
-        let rules = docket_core::pull::rules::Rules::resolve(root);
-        if rules.error().is_some() {
-            return Err(io::Error::other("Work branch unknown: run docket branch"));
-        }
-        let work_branch = rules.work_branch();
-        let recorded = if work_branch.is_some() {
-            Some(
-                docket_core::pull::recorded::Recorded::load(root)
-                    .map_err(|_error| io::Error::other("Cannot read recorded pull requests"))?,
-            )
-        } else {
-            None
+    pub(super) fn approval(&self, state: pull::State) -> Option<Approval<'_>> {
+        let evidence = match self.evidence {
+            Evidence::Unmarked => DisplayedEvidence::Unmarked,
+            Evidence::Checked => DisplayedEvidence::Checked,
+            Evidence::Checking | Evidence::Failed(_) | Evidence::Pictures(_) => return None,
         };
-        if work_branch.is_some_and(|branch| {
-            branch != self.base_ref_name
-                || recorded
-                    .as_ref()
-                    .is_some_and(|r| !r.recognizes_pull(&self.url, &self.head_ref_name))
-        }) {
-            return Err(changed());
-        }
-        // With no marked tickets there is no possible design association, even
-        // after a body edit. Preserve the ordinary local click and follow-up read.
-        if designs.is_empty() && self.evidence == Evidence::Unmarked {
-            return Ok(());
-        }
-        let remote = docket_core::Repository::code_remote(root).unwrap_or_default();
-        let repo = remote.repo().ok_or_else(changed)?;
-        let mut live = forge::fetch(repo, root, path, Duration::from_secs(12))
-            .map_err(io::Error::other)?
-            .into_iter()
-            .find(|row| row.url == self.url)
-            .ok_or_else(changed)?;
-        let scope = if let Some(branch) = work_branch {
-            if recorded
-                .as_ref()
-                .is_some_and(|r| !r.recognizes_pull(&live.url, &live.head_ref_name))
-            {
-                decision::Scope::Unrecorded
-            } else if branch != live.base_ref_name {
-                decision::Scope::OtherTarget
-            } else {
-                decision::Scope::Allowed
-            }
-        } else {
-            decision::Scope::Allowed
-        };
-        live.review_design(&designs, repo);
-        if !self.same_inputs(&live) || !live.review.gaps.is_empty() || !self.evidence.available() {
-            return Err(changed());
-        }
-        if live.evidence == Evidence::Checking {
-            live.evidence = validate(&live.review, &live.body, root, dir, path);
-        }
-        if decision::step(live.decision(false, scope), decision::Event::Approve).is_err() {
-            return Err(changed());
-        }
-        Ok(())
+        Approval::reviewed(&self.metadata, &self.body, &self.review, evidence, state)
+    }
+}
+
+pub(super) struct ApprovalPictures<'a> {
+    pub(super) dir: Option<&'a Path>,
+    pub(super) path: Option<&'a OsStr>,
+}
+
+impl Pictures for ApprovalPictures<'_> {
+    fn visible(&self, body: &str, source: Source) -> Vec<String> {
+        images::screenshot_urls_for(&crate::markdown::parse(body), source)
+    }
+
+    fn readable(&self, root: &Path, url: &str, source: Source) -> bool {
+        load(url, source, Some(root), self.dir, self.path).is_ok()
     }
 }
 
 pub(super) fn attach(mut rows: Vec<Pull>, root: &Path, repo: &Repo, watched: bool) -> Vec<Pull> {
     if !watched && !rows.is_empty() {
-        let source = docket_core::evidence::Source::for_repo(root);
+        let source = Source::for_repo(root);
         let designs = Designs::load(root);
         for row in &mut rows {
             if source.is_local() {
@@ -193,17 +144,17 @@ pub(super) fn attach(mut rows: Vec<Pull>, root: &Path, repo: &Repo, watched: boo
 
 fn load(
     url: &str,
-    source: docket_core::evidence::Source,
+    source: Source,
     root: Option<&Path>,
     dir: Option<&Path>,
     path: Option<&OsStr>,
 ) -> Result<(), images::Failure> {
     match source {
-        docket_core::evidence::Source::Local => {
+        Source::Local => {
             let root = root.ok_or(images::Failure::Setup("No project folder"))?;
             images::read_local_picture(root, url).map(drop)
         }
-        docket_core::evidence::Source::PrAssets => {
+        Source::PrAssets => {
             let dir = dir.ok_or(images::Failure::Setup("No picture cache"))?;
             images::read_picture(dir, url, path, &[]).map(drop)
         }
@@ -265,7 +216,10 @@ impl Shell {
             .and_then(|c| c.rows.as_ref())
             .and_then(|rows| rows.first())
             .ok_or_else(|| io::Error::other("missing pull"))?;
-        pull.recheck(root, self.pulls.path.as_deref(), None)
+        let path = self.pulls.path.as_deref();
+        pull.approval(pull.readiness().decision())
+            .ok_or_else(|| io::Error::other("Pull or design changed. Review it again."))?
+            .recheck(root, path, &ApprovalPictures { dir: None, path })
     }
 
     fn picture_rows(

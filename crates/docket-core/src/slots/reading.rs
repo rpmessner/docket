@@ -7,6 +7,10 @@
 //! through [`lifecycle::step`], and the step's effects become the new lines.
 use super::{
     Job, JobKind, Lending, Occupied, Slot, SlotSettings,
+    collision::{
+        self, Claim, CollisionInput, CollisionObservation, Footprint, GitSnapshot, Missing,
+        RosterMark, Target,
+    },
     history::{Event as Line, WaitLine},
     lifecycle::{self, Effect, Event, State},
     pause, rank,
@@ -306,6 +310,7 @@ fn replay(history: &[WaitLine]) -> Replayed {
     let mut built = BTreeSet::new();
     for line in history {
         let state = match line.event {
+            Line::Collision => continue,
             Line::Startable | Line::Waiting | Line::Lapsed => State::Waiting,
             Line::Granted => State::Granted,
             Line::Started if line.job == JobKind::New && line.terminal_turn.is_some() => {
@@ -930,7 +935,7 @@ fn lift(pauses: &mut Pauses, seen: &Seen<'_>) -> Option<WaitLine> {
 pub fn report_tickets<'a>(history: &'a [WaitLine], action: Option<Action<'_>>) -> Vec<&'a str> {
     let latest: BTreeMap<&str, &WaitLine> = history
         .iter()
-        .filter(|line| line.event != Line::Seen)
+        .filter(|line| !matches!(line.event, Line::Seen | Line::Collision))
         .map(|line| (line.ticket.as_str(), line))
         .collect();
     latest
@@ -951,7 +956,16 @@ pub fn report_tickets<'a>(history: &'a [WaitLine], action: Option<Action<'_>>) -
 pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
     let open = Open::new(seen);
     let (replayed, lines) = observed(history, seen, &open);
-    rank_and_report(replayed, lines, seen, &open)
+    rank_and_report(
+        replayed,
+        lines,
+        seen,
+        &open,
+        CollisionRead {
+            projects: &BTreeMap::new(),
+            history: &[],
+        },
+    )
 }
 
 /// One read with a coordinator's action applied after what is seen now and
@@ -963,10 +977,200 @@ pub fn act_on(
     seen: &Seen<'_>,
     action: Action<'_>,
 ) -> Result<Reading, Refusal> {
+    read_with_collisions(history, seen, Some(action), &BTreeMap::new())
+}
+
+/// Evidence prepared outside the machine lock for one configured project.
+#[derive(Debug, Default)]
+pub struct CollisionProject {
+    pub git: GitSnapshot,
+    pub intents: BTreeMap<String, Footprint>,
+}
+
+/// Rank normally, recording collision evidence in history only.
+/// # Errors
+/// Refuses the same coordinator actions as [`act_on`].
+pub fn read_with_collisions(
+    history: &[WaitLine],
+    seen: &Seen<'_>,
+    action: Option<Action<'_>>,
+    projects: &BTreeMap<String, CollisionProject>,
+) -> Result<Reading, Refusal> {
     let open = Open::new(seen);
     let (mut replayed, mut lines) = observed(history, seen, &open);
-    lines.extend(act(&mut replayed, seen, &open, action)?);
-    Ok(rank_and_report(replayed, lines, seen, &open))
+    if let Some(action) = action {
+        lines.extend(act(&mut replayed, seen, &open, action)?);
+    }
+    Ok(rank_and_report(
+        replayed,
+        lines,
+        seen,
+        &open,
+        CollisionRead { projects, history },
+    ))
+}
+
+fn score(
+    projects: &BTreeMap<String, CollisionProject>,
+    claims: &[Claim],
+    ticket: &str,
+    job: JobKind,
+    past: Option<&CollisionPast<'_>>,
+    rosters: &BTreeMap<Target, &RosterMark>,
+) -> Option<CollisionObservation> {
+    let project = projects.get(prefix(ticket))?;
+    let git = &project.git;
+    let mut missing = BTreeSet::new();
+    let roster_at = git
+        .target
+        .as_ref()
+        .and_then(|target| rosters.get(target))
+        .map(|mark| mark.at);
+    if roster_at.is_none() {
+        missing.insert(Missing::PullRoster);
+    }
+    if !git.builds_read {
+        missing.insert(Missing::BuildRoster);
+    }
+    if git.target.is_some() && git.tip.is_none() {
+        missing.insert(Missing::TargetTip);
+    }
+    let mut footprint = project.intents.get(ticket).cloned().unwrap_or_default();
+    if let Some(build) = git.builds.get(ticket) {
+        footprint.add(&build.footprint);
+    }
+    for pull in claims.iter().filter(|claim| {
+        git.target.as_ref() == Some(&claim.target)
+            && claim.source != ticket
+            && claim.owners.contains(ticket)
+    }) {
+        footprint.add(&pull.footprint);
+    }
+    let empty_baseline = BTreeMap::new();
+    let mut result = CollisionInput {
+        ticket,
+        job: if job == JobKind::SelfBuild {
+            past.and_then(|past| past.finishing_job).unwrap_or(job)
+        } else {
+            job
+        },
+        target: git.target.as_ref(),
+        tip: git.tip.as_deref(),
+        roster_at,
+        footprint: &footprint,
+        missing: &missing,
+        claims,
+        before_round: past
+            .and_then(|past| past.before_round)
+            .filter(|past| past.target == git.target)
+            .map_or(&empty_baseline, |past| &past.confirmed_overlaps),
+    }
+    .observe();
+    result.handed_off_head = handoff_head(git, ticket, past, roster_at.is_some());
+    Some(result)
+}
+
+/// Build claims use the newest slot state but only pre-lock Git evidence.
+fn claims(
+    projects: &BTreeMap<String, CollisionProject>,
+    seen: &Seen<'_>,
+    records: &Records,
+    rosters: &BTreeMap<Target, &RosterMark>,
+    past: &BTreeMap<&str, CollisionPast<'_>>,
+) -> Vec<Claim> {
+    let mut claims = BTreeMap::new();
+    for project in projects.values() {
+        let Some(mark) = project.git.roster.as_ref() else {
+            continue;
+        };
+        let Some(newest) = rosters.get(&mark.target) else {
+            continue;
+        };
+        if mark.pulls != newest.pulls {
+            continue;
+        }
+        for pull in &project.git.pulls {
+            claims
+                .entry((pull.target.clone(), pull.source.clone()))
+                .and_modify(|claim: &mut Claim| {
+                    claim.owners.extend(pull.owners.iter().cloned());
+                    match (claim.footprint.complete, pull.footprint.complete) {
+                        (false, true) => claim.footprint.clone_from(&pull.footprint),
+                        (false, false) => claim.footprint.add(&pull.footprint),
+                        (true, true) if claim.footprint != pull.footprint => {
+                            claim.footprint.complete = false;
+                        }
+                        (true, _) => {}
+                    }
+                })
+                .or_insert_with(|| pull.clone());
+        }
+    }
+    for (prefix, project) in projects {
+        let git = &project.git;
+        let Some(target) = &git.target else {
+            continue;
+        };
+        let ids: BTreeSet<_> = records
+            .keys()
+            .chain(seen.live_builds.keys())
+            .chain(git.builds.keys())
+            .map(String::as_str)
+            .chain(
+                past.iter()
+                    .filter(|(_, entry)| entry.started && entry.latest.is_some())
+                    .map(|(id, _)| *id),
+            )
+            .filter(|id| self::prefix(id) == prefix)
+            .collect();
+        for id in ids {
+            let state = records.get(id).map(|record| record.state);
+            let active = matches!(
+                state,
+                Some(State::Granted | State::Starting | State::Running)
+            );
+            let build = git.builds.get(id);
+            let history = past.get(id);
+            if !active
+                && (build.is_some_and(|b| b.abandoned)
+                    || handoff_head(git, id, history, rosters.contains_key(target)).is_some())
+            {
+                continue;
+            }
+            let has_build = seen.live_builds.contains_key(id)
+                || state == Some(State::Stopped)
+                || history.is_some_and(|past| past.started && past.latest.is_some());
+            if !active && !has_build && build.is_none_or(|b| b.footprint.paths.is_empty()) {
+                continue;
+            }
+            let mut footprint = project.intents.get(id).cloned().unwrap_or_default();
+            if let Some(build) = build {
+                footprint.add(&build.footprint);
+            } else if has_build || matches!(state, Some(State::Running | State::Starting)) {
+                footprint.complete = false;
+                if let Some(before) = history
+                    .and_then(|entry| entry.latest)
+                    .filter(|before| before.target.as_ref() == Some(target))
+                {
+                    footprint
+                        .paths
+                        .extend(before.footprint.paths.iter().cloned());
+                }
+            }
+            claims.insert(
+                (target.clone(), id.to_owned()),
+                Claim {
+                    source: id.to_owned(),
+                    owners: BTreeSet::from([id.to_owned()]),
+                    target: target.clone(),
+                    active,
+                    footprint,
+                    head: build.and_then(|b| b.head.clone()),
+                },
+            );
+        }
+    }
+    claims.into_values().collect()
 }
 
 /// The history replayed, the reading coordinator's pause lifted and what is
@@ -978,12 +1182,133 @@ fn observed(history: &[WaitLine], seen: &Seen<'_>, open: &Open<'_>) -> (Replayed
     (replayed, lines)
 }
 
+#[derive(Clone, Copy)]
+struct CollisionRead<'a> {
+    projects: &'a BTreeMap<String, CollisionProject>,
+    history: &'a [WaitLine],
+}
+
+#[derive(Default)]
+struct CollisionPast<'a> {
+    latest: Option<&'a CollisionObservation>,
+    before_round: Option<&'a CollisionObservation>,
+    finishing_job: Option<JobKind>,
+    started: bool,
+    handoff: Option<&'a CollisionObservation>,
+}
+
+fn handoff_head(
+    git: &GitSnapshot,
+    ticket: &str,
+    past: Option<&CollisionPast<'_>>,
+    current: bool,
+) -> Option<String> {
+    let tree = git.builds.get(ticket);
+    if current && tree.is_some_and(|build| build.handed_off) {
+        return tree.and_then(|build| build.head.clone());
+    }
+    let handoff = past?.handoff?;
+    let head = handoff.handed_off_head.as_ref()?;
+    (handoff.target == git.target
+        && git.builds_read
+        && tree.is_none_or(|build| build.clean && build.head.as_ref() == Some(head)))
+    .then(|| head.clone())
+}
+
+fn evidence(
+    read: &CollisionRead<'_>,
+    seen: &Seen<'_>,
+    records: &Records,
+    lines: &[WaitLine],
+    rosters: &BTreeMap<Target, &RosterMark>,
+) -> BTreeMap<String, (JobKind, CollisionObservation)> {
+    if read.projects.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut past: BTreeMap<&str, CollisionPast<'_>> = BTreeMap::new();
+    for line in read.history.iter().chain(lines.iter()) {
+        let journal = past.entry(line.ticket.as_str()).or_default();
+        if line.event == Line::Startable {
+            journal.finishing_job = line.job.finishing().then_some(line.job);
+            journal.before_round = journal.latest.filter(|_| journal.finishing_job.is_some());
+        }
+        if line.event == Line::Started {
+            journal.started = true;
+            journal.handoff = None;
+        }
+        if let Some(observation) = &line.collision {
+            journal.latest = Some(observation);
+            journal.handoff = observation.handed_off_head.as_ref().map(|_| observation);
+        }
+    }
+    let claims = claims(read.projects, seen, records, rosters, &past);
+    let candidates: BTreeMap<&str, JobKind> = records
+        .iter()
+        .filter(|(_, r)| {
+            matches!(
+                r.state,
+                State::Waiting | State::Granted | State::Starting | State::Running | State::Stopped
+            )
+        })
+        .map(|(id, r)| (id.as_str(), r.job))
+        .collect();
+    let candidates = seen
+        .review
+        .iter()
+        .chain(seen.staying)
+        .map(|job| (job.ticket.as_str(), job.kind))
+        .chain(candidates)
+        .chain(
+            lines
+                .iter()
+                .filter(|line| line.event == Line::Started)
+                .map(|line| (line.ticket.as_str(), line.job)),
+        )
+        .collect::<BTreeMap<_, _>>();
+    candidates
+        .into_iter()
+        .filter_map(|(id, job)| {
+            let observation = score(read.projects, &claims, id, job, past.get(id), rosters)?;
+            Some((id.to_owned(), (job, observation)))
+        })
+        .collect()
+}
+
+fn current_rosters<'a>(
+    projects: &'a BTreeMap<String, CollisionProject>,
+    past: &BTreeMap<Target, RosterMark>,
+    now: Timestamp,
+) -> BTreeMap<Target, &'a RosterMark> {
+    // A concurrent reader may have seen a new head or closure since this read
+    // prepared its Git evidence. Never append a result derived from those old pins.
+    let mut rosters = BTreeMap::<Target, &RosterMark>::new();
+    for git in projects.values().map(|project| &project.git) {
+        let Some(mark) = &git.roster else {
+            continue;
+        };
+        let prior = past.get(&mark.target);
+        if now.duration_since(mark.at) > SignedDuration::from_mins(5)
+            || git.previous_roster.as_ref() != prior
+        {
+            continue;
+        }
+        if rosters
+            .get(&mark.target)
+            .is_none_or(|older| older.at < mark.at)
+        {
+            rosters.insert(mark.target.clone(), mark);
+        }
+    }
+    rosters
+}
+
 /// Rank the waiting jobs into free slots and report the read.
 fn rank_and_report(
     replayed: Replayed,
     mut lines: Vec<WaitLine>,
     seen: &Seen<'_>,
     open: &Open<'_>,
+    read: CollisionRead<'_>,
 ) -> Reading {
     let Replayed {
         mut records,
@@ -1023,6 +1348,9 @@ fn rank_and_report(
             .filter(|(_, record)| matches!(record.state, State::Granted | State::Starting))
             .map(occupant),
     );
+    let previous_rosters = collision::rosters(read.history);
+    let rosters = current_rosters(read.projects, &previous_rosters, seen.now);
+    let mut scores = evidence(&read, seen, &records, &lines, &rosters);
     let places: BTreeMap<&str, usize> = line(&waiting, &occupied, seen.settings, &starts)
         .into_iter()
         .zip(1_usize..)
@@ -1031,6 +1359,11 @@ fn rank_and_report(
     for line in &mut lines {
         if line.event == Line::Waiting {
             line.place = places.get(line.ticket.as_str()).copied();
+        }
+        if line.event == Line::Started {
+            line.collision = scores
+                .remove(line.ticket.as_str())
+                .map(|(_, observation)| observation);
         }
     }
 
@@ -1041,7 +1374,18 @@ fn rank_and_report(
         &paused(&pauses),
         &starts,
     );
-    lines.extend(grant(&mut records, &mut occupied, &grants, &places, seen));
+    lines.extend(
+        grant(&mut records, &mut occupied, &grants, &places, seen)
+            .into_iter()
+            .map(|mut line| {
+                line.collision = scores
+                    .remove(line.ticket.as_str())
+                    .map(|(_, observation)| observation);
+                line
+            }),
+    );
+    lines.extend(collision_changes(read.history, &records, seen.now, scores));
+    lines.extend(roster_changes(&previous_rosters, rosters, seen.now));
     let left: Vec<Job> = waiting
         .into_iter()
         .filter(|job| !grants.iter().any(|grant| grant.ticket == job.ticket))
@@ -1065,6 +1409,56 @@ fn rank_and_report(
         self_builds,
         ungranted,
     }
+}
+
+fn collision_changes(
+    history: &[WaitLine],
+    records: &Records,
+    now: Timestamp,
+    scores: BTreeMap<String, (JobKind, CollisionObservation)>,
+) -> impl Iterator<Item = WaitLine> {
+    let previous: BTreeMap<_, _> = history
+        .iter()
+        .filter_map(|line| Some((line.ticket.as_str(), line.collision.as_ref()?)))
+        .collect();
+    scores
+        .into_iter()
+        .filter_map(move |(ticket, (job, score))| {
+            let prior = previous.get(ticket.as_str());
+            if (score.target.is_none() && prior.is_none())
+                || prior.is_some_and(|before| score.same_outcome(before))
+            {
+                return None;
+            }
+            let mut line = WaitLine::new(now, Line::Collision, prefix(&ticket), &ticket, job);
+            line.go_at = records.get(&ticket).and_then(|record| record.go_at);
+            line.collision = Some(score);
+            Some(line)
+        })
+}
+
+fn roster_changes(
+    prior: &BTreeMap<Target, RosterMark>,
+    rosters: BTreeMap<Target, &RosterMark>,
+    now: Timestamp,
+) -> Vec<WaitLine> {
+    rosters
+        .into_iter()
+        .filter_map(|(target, mark)| {
+            let previous = prior.get(&target);
+            let same = previous.is_some_and(|p| p.pulls == mark.pulls);
+            if same && previous.is_some_and(|p| p.at == mark.at) {
+                return None;
+            }
+            let mut line = WaitLine::new(now, Line::Collision, "", "", JobKind::New);
+            line.collision_roster = Some(RosterMark {
+                target,
+                at: mark.at,
+                pulls: if same { None } else { mark.pulls.clone() },
+            });
+            Some(line)
+        })
+        .collect()
 }
 
 /// Count loans now, not the original slot type on a grant: other work may

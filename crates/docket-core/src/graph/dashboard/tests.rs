@@ -46,7 +46,7 @@ fn local_status_precedence_keeps_cli_lane_contract() {
         ("test-1.5", "test-1", "test-1.2", "2026-12-13"),
     ]);
     let live: BTreeSet<_> = ["test-1.3", "test-1.5"].map(str::to_owned).into();
-    let board = display_board(&repo, Some(&live), Scope::All, &BTreeMap::new());
+    let board = display_board(&repo, Some(&live), Scope::All, &BoardWaits::default());
     let [row] = board.rows.as_slice() else {
         panic!("expected one epic")
     };
@@ -83,6 +83,26 @@ fn local_status_precedence_keeps_cli_lane_contract() {
         State::Building,
         "unavailable Herdr is not evidence of a stalled claim"
     );
+}
+
+#[test]
+fn unreadable_question_takes_precedence_over_a_stalled_claim_on_board() {
+    let repo = fixture(&[("test-1", "", "", "claimed")]);
+    let waits = BoardWaits {
+        unreadable_questions: ["test-1".to_owned()].into(),
+        ..BoardWaits::default()
+    };
+    let board = display_board(&repo, Some(&BTreeSet::new()), Scope::All, &waits);
+    let [row] = board.rows.as_slice() else {
+        panic!("expected one Board row")
+    };
+    let [blocked, _, _, stalled, _] = &row.cells;
+    assert!(stalled.cards.is_empty());
+    let [card] = blocked.cards.as_slice() else {
+        panic!("expected the claimed ticket in Blocked")
+    };
+    assert_eq!(card.detail, "test-1 · Held · state unknown");
+    assert!(matches!(card.unreadable, Some(Unreadable::Question)));
 }
 
 #[test]
