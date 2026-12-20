@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Snapshot {
     version: u8,
+    #[serde(skip)]
     pub(super) at: Timestamp,
     total: usize,
     lending: bool,
@@ -132,7 +133,7 @@ impl Inputs<'_> {
     pub(super) fn capture(&self) -> Snapshot {
         let free = self.settings.total.saturating_sub(self.occupants.len());
         Snapshot {
-            version: 1,
+            version: 2,
             at: self.at,
             total: self.settings.total,
             lending: self.settings.lending == Lending::On,

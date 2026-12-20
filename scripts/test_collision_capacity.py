@@ -33,11 +33,17 @@ def snapshot(second, **fields):
 
 
 class CapacityReportTest(unittest.TestCase):
-    def run_report(self, rows, start=AT + '00Z', end=AT + '30Z'):
+    def run_report(self, rows=(), start=AT + '00Z', end=AT + '30Z', runs=()):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory, 'docket', 'wait-capacity')
             path.mkdir(parents=True)
-            path.joinpath('2020-12-20.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            if rows:
+                path.joinpath('2020-12-20.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            if runs:
+                # The current run has no closing newline while reads extend it.
+                path.joinpath('2020-12-20.runs').write_text('\n'.join(
+                    f'{row["at"]}\t{json.dumps(dict(row, version=2))}\t{gaps}' for row, gaps in runs
+                ))
             output = subprocess.check_output([
                 sys.executable, report.__file__, '--docket-root', directory,
                 '--project', 'demo', 'example/project', directory, 'main',
@@ -73,6 +79,23 @@ class CapacityReportTest(unittest.TestCase):
         self.assertTrue(any('1 malformed or unsupported capacity snapshots' in s for s in result['problems']))
         idle = result['projects']['demo']['scoring']['idle_slot_time_with_other_eligible_work']
         self.assertEqual(idle, {'reads': 3, 'idle_reads': 2, 'covered_seconds': 4, 'slot_seconds': 4})
+
+    def test_compact_runs_preserve_read_counts_and_do_not_bridge_downtime(self):
+        with_work = [candidate('demo-waiting')]
+        # Observations at 0, 2, 6, 6, 9; then nothing until 20 and 23.
+        runs = [(snapshot(0, candidates=with_work), '2403'),
+                (snapshot(20, candidates=with_work), '3')]
+        result = self.run_report(runs=runs, start=AT + '01Z', end=AT + '22Z')
+        idle = result['projects']['demo']['scoring']['idle_slot_time_with_other_eligible_work']
+        self.assertEqual(idle, {'reads': 5, 'idle_reads': 5, 'covered_seconds': 10, 'slot_seconds': 10})
+
+    def test_bad_delta_does_not_bridge_two_otherwise_close_runs(self):
+        waiting = [candidate('demo-waiting')]
+        runs = [(snapshot(0, candidates=waiting), '2'), (snapshot(3), 'x'), (snapshot(5), '1')]
+        result = self.run_report(runs=runs)
+        self.assertTrue(any('1 malformed or unsupported capacity snapshots' in s for s in result['problems']))
+        idle = result['projects']['demo']['scoring']['idle_slot_time_with_other_eligible_work']
+        self.assertEqual(idle, {'reads': 4, 'idle_reads': 2, 'covered_seconds': 3, 'slot_seconds': 2})
 
     def test_one_read_reports_counts_but_no_duration(self):
         result = self.run_report([snapshot(0, candidates=[candidate('demo-waiting')])])

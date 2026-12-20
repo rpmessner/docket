@@ -697,7 +697,11 @@ mod tests {
                 std::fs::read_to_string(path)
                     .unwrap()
                     .lines()
-                    .map(|line| serde_json::from_str(line).unwrap())
+                    .map(|line| {
+                        let (_, fields) = line.split_once('\t').unwrap();
+                        let (payload, _) = fields.split_once('\t').unwrap();
+                        serde_json::from_str(payload).unwrap()
+                    })
                     .collect::<Vec<_>>()
             })
             .collect()
@@ -719,7 +723,7 @@ mod tests {
         let [row] = rows.as_slice() else {
             panic!("expected one snapshot: {rows:?}")
         };
-        assert_eq!(row.version, 1);
+        assert_eq!(row.version, 2);
         assert_eq!((row.free_before, row.free_after), (2, 0));
         assert_eq!(
             recorded_tickets(&row.grants),

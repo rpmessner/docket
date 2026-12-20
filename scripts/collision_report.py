@@ -412,46 +412,65 @@ class CapacityRead:
     replacements: set
 
 
+def capacity_run(text, day, version):
+    if version == 1:
+        row = json.loads(text)
+        at, deltas = instant(row['at']), ()
+    else:
+        timestamp, payload, codes = text.rstrip('\n').split('\t')
+        row = json.loads(payload)
+        at = instant(timestamp)
+        if any(code not in '0123456' for code in codes):
+            raise ValueError('invalid capacity read delta')
+        deltas = tuple(map(int, codes))
+    if row['version'] != version:
+        raise ValueError('unsupported capacity snapshot version')
+    if at.date() != day or (at + timedelta(seconds=sum(deltas))).date() != day:
+        raise ValueError('wrong capacity snapshot day')
+    projects = {p['project']: p['target'] for p in row['projects']}
+    waiting = Counter(c['project'] for c in row['candidates'] if c['exclusion'] in READY_BUT_WAITING)
+    alternate = row['counterfactual']
+    actual_ids = {(g['project'], g['ticket']) for g in row['grants']}
+    alternate_ids = {(g['project'], g['ticket']) for g in alternate['grants']}
+    free, alternate_free = row['free_after'], alternate['free_after']
+    if any(type(n) is not int or n < 0 for n in (free, alternate_free)):
+        raise ValueError('invalid free slot count')
+    if not all(isinstance(p, str) and isinstance(t, str) for p, t in actual_ids | alternate_ids):
+        raise ValueError('invalid grant identity')
+    return CapacityRead(at, projects, waiting, free, alternate_free,
+                        actual_ids - alternate_ids, alternate_ids - actual_ids), deltas
+
+
 def capacity_rows(data, start, end, problems):
     """Stream just the UTC days that can bracket this report window."""
-    day = (start - CAPACITY_GAP).date()
-    last = (end + CAPACITY_GAP).date()
+    start, end = start - CAPACITY_GAP, end + CAPACITY_GAP
+    day = start.date()
     skipped = 0
-    while day <= last:
-        path = data / 'wait-capacity' / f'{day.isoformat()}.jsonl'
-        try:
-            with path.open(encoding='utf-8', errors='replace') as file:
-                for text in file:
-                    try:
-                        row = json.loads(text)
-                        if row['version'] != 1:
-                            raise ValueError('unsupported capacity snapshot version')
-                        at = instant(row['at'])
-                        if at.date() != day:
-                            raise ValueError('wrong capacity snapshot day')
-                        projects = {p['project']: p['target'] for p in row['projects']}
-                        waiting = Counter(c['project'] for c in row['candidates']
-                                          if c['exclusion'] in READY_BUT_WAITING)
-                        alternate = row['counterfactual']
-                        actual_ids = {(g['project'], g['ticket']) for g in row['grants']}
-                        alternate_ids = {(g['project'], g['ticket']) for g in alternate['grants']}
-                        free, alternate_free = row['free_after'], alternate['free_after']
-                        if any(type(n) is not int or n < 0 for n in (free, alternate_free)):
-                            raise ValueError('invalid free slot count')
-                        if not all(isinstance(p, str) and isinstance(t, str)
-                                   for p, t in actual_ids | alternate_ids):
-                            raise ValueError('invalid grant identity')
-                        if start - CAPACITY_GAP <= at <= end + CAPACITY_GAP:
-                            yield CapacityRead(at, projects, waiting, free, alternate_free,
-                                               actual_ids - alternate_ids, alternate_ids - actual_ids)
-                    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
-                        skipped += 1
-                        yield None  # A damaged/unknown row breaks the interval.
-        except FileNotFoundError:
-            pass  # Legacy or silent day; the cadence bound prevents bridging it.
-        except OSError as error:
-            problems.append(f'capacity snapshots unavailable for {day}: {error}')
-            yield None
+    while day <= end.date():
+        for version, suffix in ((1, 'jsonl'), (2, 'runs')):
+            path = data / 'wait-capacity' / f'{day.isoformat()}.{suffix}'
+            try:
+                with path.open(encoding='utf-8', errors='replace') as file:
+                    for text in file:
+                        try:
+                            row, deltas = capacity_run(text, day, version)
+                            at = row.at
+                            if start <= at <= end:
+                                yield row
+                            for seconds in deltas:
+                                at += timedelta(seconds=seconds)
+                                if at > end:
+                                    break
+                                if at >= start:
+                                    yield replace(row, at=at)
+                        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+                            skipped += 1
+                            yield None  # A damaged/unknown row breaks the interval.
+            except FileNotFoundError:
+                pass  # The cadence bound prevents bridging a missing day.
+            except OSError as error:
+                problems.append(f'capacity snapshots unavailable for {day}: {error}')
+                yield None
         day += timedelta(days=1)
     if skipped:
         problems.append(f'{skipped} malformed or unsupported capacity snapshots skipped')

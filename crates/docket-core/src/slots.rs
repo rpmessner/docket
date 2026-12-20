@@ -2,6 +2,7 @@
 //!
 //! No IO and no clock. The caller loads repositories, the live snapshot, the
 //! settings and the wait history, and applies the grants and lifecycle effects.
+mod capacity_journal;
 pub mod collision;
 pub mod history;
 pub mod inputs;

@@ -17,8 +17,10 @@ Pass the deployed `--scoring-rule` and active `--merge-policy` versions. Wait li
 
 ## Capacity history on disk
 
-Version 1 capacity lines live in the wait journal’s `wait-capacity/YYYY-MM-DD.jsonl` files (UTC), beside `wait-history.jsonl`. They record the verdict category, not repeated path lists; the ordinary collision observations still carry detailed verdicts. Capacity reads append under the existing machine lock, after normal slot events. The slot reader never replays the daily files. The offline report streams the requested days and the days needed to bracket the window by six seconds.
+Version 2 capacity runs live in `wait-capacity/YYYY-MM-DD.runs` (UTC), beside `wait-history.jsonl`. A run starts with a timestamp and JSON snapshot. Each unchanged read in the run appends one digit for the seconds since the last read. A changed snapshot, a gap over six seconds, or a UTC day rollover starts a new run. A run that reaches 64 KiB also starts a new row. The snapshot stores verdict categories. The ordinary collision observations still carry detailed verdicts. The report also reads older version 1 `.jsonl` files.
 
-The capacity stream adds at most 128 MiB per UTC day. Rows larger than 32 KiB or beyond the daily limit are skipped whole. An unavailable capacity file also leaves gaps rather than blocking grants. The limits apply only to snapshots, not ordinary wait events. Keep the daily files for reporting periods you still need; Docket does not prune them.
+Capacity reads append under the existing machine lock, after normal slot events. The ranker does not replay the daily files. The report streams the requested days and the reads needed to bracket the window by six seconds.
+
+Docket keeps the current UTC date and the previous 13 dates. The first write of a new date deletes older capacity files. Copy any days you need for later analysis before they expire. Each version 2 file is capped at 128 MiB. Snapshots larger than 32 KiB and writes beyond the daily limit are skipped. An unavailable capacity file leaves gaps rather than blocking grants. These limits do not apply to ordinary wait events.
 
 In the JSON, `null` means the measure cannot be calculated (for example, no denominator, unavailable records, or no comparable starts). A zero is a count of observed records, not proof that nothing happened outside them.
