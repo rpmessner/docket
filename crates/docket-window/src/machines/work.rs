@@ -280,7 +280,12 @@ impl Machines {
             .as_ref()
     }
     pub(crate) fn far_allocation(&self) -> Option<&docket_core::slots::reading::Allocation> {
-        self.session()?.data.as_ref()?.allocation.as_ref()
+        let session = self.session()?;
+        if session.state == super::State::Connected {
+            session.allocation.as_ref()
+        } else {
+            None
+        }
     }
     pub(crate) fn far_limits(&self) -> Option<builds::State> {
         Some(self.session()?.limits)

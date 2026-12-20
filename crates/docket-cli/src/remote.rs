@@ -53,6 +53,14 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
         }
         "notify" => serde_json::to_vec(&book.notify(&serde_json::from_slice(&bytes)?)?)?,
         "retire" => serde_json::to_vec(&book.retire(&serde_json::from_slice(&bytes)?)?)?,
+        "snapshot" if version.read.as_deref() == Some("allocation") => {
+            let store = book.store.clone();
+            drop(book);
+            let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
+            let config = coordinator::Config::read()?;
+            let allocation = crate::slots::allocation(&config, &limits);
+            serde_json::to_vec(&remote::AllocationSnapshot { store, allocation })?
+        }
         "snapshot" if version.read.as_deref() == Some("detail") => {
             #[derive(serde::Deserialize)]
             #[serde(untagged)]
@@ -134,7 +142,7 @@ fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Ove
         reason: None,
         projects: vec![],
         global: None,
-        allocation: None,
+        allocation_version: Some(1),
         next: (),
     };
     let config = docket_platform::window_config().and_then(|path| {
@@ -177,36 +185,30 @@ fn overview(store: String, receipts: Vec<remote::Receipt>, tickets: bool) -> Ove
         .chain(&watch)
         .filter(|root| seen.insert(*root))
         .collect();
-    // Rank alongside the section reads rather than adding a second serial
-    // forge round trip to the snapshot. This is a window read, not a coordinator claim.
-    std::thread::scope(|scope| {
-        let allocation = scope.spawn(|| crate::slots::allocation(&config, live.limits?));
-        // GitHub latency dominates this read. Bound section parallelism and preserve config order.
-        for chunk in projects.chunks(4) {
-            std::thread::scope(|scope| {
-                let jobs: Vec<_> = chunk
-                    .iter()
-                    .map(|root| {
-                        let kind = if roots.contains(root) {
-                            Kind::Repos
-                        } else {
-                            Kind::Watch
-                        };
-                        let roots = &roots;
-                        let live = &live;
-                        scope.spawn(move || project(root, kind, roots, live, tickets))
-                    })
-                    .collect();
-                for job in jobs {
-                    match job.join() {
-                        Ok(p) => result.projects.push(p),
-                        Err(error) => std::panic::resume_unwind(error),
-                    }
+    // GitHub latency dominates this read. Bound parallelism and preserve config order.
+    for chunk in projects.chunks(4) {
+        std::thread::scope(|scope| {
+            let jobs: Vec<_> = chunk
+                .iter()
+                .map(|root| {
+                    let kind = if roots.contains(root) {
+                        Kind::Repos
+                    } else {
+                        Kind::Watch
+                    };
+                    let roots = &roots;
+                    let live = &live;
+                    scope.spawn(move || project(root, kind, roots, live, tickets))
+                })
+                .collect();
+            for job in jobs {
+                match job.join() {
+                    Ok(p) => result.projects.push(p),
+                    Err(error) => std::panic::resume_unwind(error),
                 }
-            });
-        }
-        result.allocation = allocation.join().unwrap_or(None);
-    });
+            }
+        });
+    }
     // Observe last: a Focus check must not sit behind a slow GitHub read.
     let snapshot = herdr::coordinator_snapshot();
     result.global = remote::Coordinator::observe(&config, &snapshot, "");

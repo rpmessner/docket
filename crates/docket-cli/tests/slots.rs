@@ -406,7 +406,7 @@ mod tests {
         rows.iter().map(|row| row.ticket.as_str()).collect()
     }
 
-    fn remote(home: &Path) -> docket_core::remote::Overview {
+    fn remote(home: &Path) -> docket_core::remote::AllocationSnapshot {
         use std::process::Stdio;
 
         let mut child = on(home, home, &["remote", "snapshot", "--json"])
@@ -418,7 +418,7 @@ mod tests {
             .stdin
             .take()
             .unwrap()
-            .write_all(br#"{"v":1,"read":"overview","lookup":[]}"#)
+            .write_all(br#"{"v":1,"read":"allocation"}"#)
             .unwrap();
         let output = child.wait_with_output().unwrap();
         assert!(output.status.success());

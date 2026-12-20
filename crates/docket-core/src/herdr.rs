@@ -854,6 +854,7 @@ pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Resul
 pub enum Far<'a> {
     Snapshot(&'a [String]),
     Tickets(&'a [String]),
+    Allocation,
     Document(&'a crate::remote::DocumentRequest),
     Image(&'a crate::remote::ImageRequest),
     Act(&'a crate::remote::Request),
@@ -892,6 +893,14 @@ fn far_command<T: DeserializeOwned>(
                 v: 1,
                 read: "tickets",
                 lookup: ids,
+            })?,
+        ),
+        Far::Allocation => (
+            &["snapshot"],
+            serde_json::to_vec(&crate::remote::Lookup {
+                v: 1,
+                read: "allocation",
+                lookup: &[],
             })?,
         ),
         Far::Document(request) => (&["snapshot"], serde_json::to_vec(request)?),
@@ -1148,6 +1157,7 @@ printf true
         for op in [
             Far::Snapshot(&[]),
             Far::Tickets(&[]),
+            Far::Allocation,
             Far::Document(&document),
             Far::Image(&image),
             Far::Act(&request),
@@ -1155,7 +1165,11 @@ printf true
             Far::Retire(&key),
         ] {
             let verb = match op {
-                Far::Snapshot(_) | Far::Image(_) | Far::Tickets(_) | Far::Document(_) => "snapshot",
+                Far::Snapshot(_)
+                | Far::Image(_)
+                | Far::Tickets(_)
+                | Far::Allocation
+                | Far::Document(_) => "snapshot",
                 Far::Act(_) => "act --owner",
                 Far::Notify(_) => "notify",
                 Far::Retire(_) => "retire",
