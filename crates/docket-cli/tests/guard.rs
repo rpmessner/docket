@@ -100,10 +100,12 @@ mod tests {
     #[test]
     fn guard_registry_paths_follow_the_registry_override_and_stay_absolute() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+        let alias = tempfile::tempdir().unwrap();
+        let root = alias.path().join("checkout");
+        std::os::unix::fs::symlink(dir.path(), &root).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_docket"))
-            .current_dir(root)
-            .envs(super::support::sandbox(root))
+            .current_dir(&root)
+            .envs(super::support::sandbox(&root))
             .env("DOCKET_CONFIG_DIR", "registry")
             .args(["guard", "paths", "--json"])
             .output()
@@ -111,10 +113,12 @@ mod tests {
         assert!(out.status.success(), "{out:?}");
         let facts: Facts = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(facts.config, root.join("docket/config.toml"));
-        assert_eq!(facts.projects, root.join("registry/projects.toml"));
+        // The OS resolves cwd through symlinks, unlike an explicit XDG path.
+        let cwd = dir.path().canonicalize().unwrap();
+        assert_eq!(facts.projects, cwd.join("registry/projects.toml"));
         assert_eq!(
             facts.projects_local,
-            root.join("registry/projects.local.toml")
+            cwd.join("registry/projects.local.toml")
         );
         assert!(!root.join("registry").exists());
     }

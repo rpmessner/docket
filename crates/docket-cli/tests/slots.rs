@@ -798,13 +798,10 @@ esac
         project(&home, &a, "apple");
         configure(&home, &[&a], "[builds]\nglobal = 3\n");
         go(&home, &a, &[]);
-        coordinator_herdr(&home, &a);
-        File::create(home.join("bin/hc"))
-            .unwrap()
-            .write_all(b"#!/bin/sh\necho '{\"terminals\":[]}'\n")
-            .unwrap();
+        herdr(&home, &[]);
 
         let shown = read(&home, &a);
+        assert_eq!(shown.running, Some(0), "{shown:?}");
         assert_eq!(shown.granted.len(), 1, "{shown:?}");
         assert!(!home.join("sends").exists(), "no coordinator, no notice");
     }
