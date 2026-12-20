@@ -431,13 +431,22 @@ def join_launch(launch, until, by_pull, availability):
     return dict(launch, status=status, publication=publication, moves=moves)
 
 
-def launch_for_prediction(row, launches):
+def launch_for_prediction(row, launches, resets):
     turn = row.get('terminal_turn')
     terminal = turn.get('address') if isinstance(turn, dict) else None
     stage = 'design' if row['job'] == 'design_round' else 'build'
     matches = [launch for launch in launches if launch['stage'] == stage
                and (not terminal or row['event'] != 'started' or launch['terminal'] == terminal)]
-    return matches[0] if len(matches) == 1 else None
+    if len(matches) != 1:
+        return None
+    launch = matches[0]
+    if row['event'] == 'granted':
+        at, began = instant(row['at']), instant(launch['launched_at'])
+        if any(at < reset <= began for reset in resets):
+            return None
+        if row['job'] in ('new', 'after_pick', 'design_round') and at > began:
+            return None
+    return launch
 
 
 def trial_candidate(project, row, pins, publication, moves, allow_roster):
@@ -459,7 +468,7 @@ def trial_candidate(project, row, pins, publication, moves, allow_roster):
     return None, None
 
 
-def trial_sample(project, episodes, pins, launches):
+def trial_sample(project, episodes, pins, launches, rows):
     # Earliest observed launch prediction per pair, at most five trials per project.
     seen = set()
     no_pin = 0
@@ -469,11 +478,15 @@ def trial_sample(project, episodes, pins, launches):
     by_ticket = defaultdict(list)
     for launch in launches:
         by_ticket[launch['ticket']].append(launch)
+    resets = defaultdict(list)
+    for row in rows or ():
+        if row['event'] in ('startable', 'left', 'lapsed'):
+            resets[row['ticket'], row['job']].append(instant(row['at']))
     for row in episodes:
         score = row['collision']
         ticket = row['ticket']
         matches = by_ticket[ticket]
-        launch = launch_for_prediction(row, matches)
+        launch = launch_for_prediction(row, matches, resets[ticket, row['job']])
         publication = launch['publication'] if launch else None
         moves = launch['moves'] if launch else ()
         candidate, source = trial_candidate(project, row, pins, publication, moves, not matches)
@@ -515,7 +528,7 @@ def project_report(project, start, end, history, sends, *, observations=()):
     return {'merges': merge_metrics(conflicts, other, tip, tip_at, prs, error),
             'scoring': scoring, 'conflict_audit': conflict_audit(project, start, conflicts, prs, pins, rows),
             'launches': launches, 'launch_record_problems': problems,
-            'trial_merge_sample': trial_sample(project, episodes, pins, launches)
+            'trial_merge_sample': trial_sample(project, episodes, pins, launches, rows)
             if scoring['verdict_observations'] else None}
 
 

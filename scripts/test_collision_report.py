@@ -210,6 +210,22 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(pair['candidate_base'], tip)
         self.assertEqual(sorted(objects.rglob('*')), before)
 
+    def test_lapsed_grant_cannot_borrow_the_later_verified_launch(self):
+        head, base = 'a' * 40, 'b' * 40
+        self.loop({'at': '2026-12-20T03:00:00Z', 'kind': 'stage', 'from': 'publish', 'to': 'merge-approval',
+                   'evidence': f'{URL} at {head}',
+                   'pull_pin': {'pull': URL, 'head': head, 'base': base, 'target': 'main'}},
+                  launch_at='2026-12-20T02:10:00Z')
+        second_grant = '2026-12-20T02:09:00Z'
+        history = [line('granted', AT, 'exact_overlap'), line('lapsed', '2026-12-20T02:05:00Z'),
+                   line('granted', second_grant, 'exact_overlap')]
+        for row in (history[0], history[2]):
+            row['collision']['verdict']['blockers'] = [{'source': 'demo-def', 'head': 'c' * 40}]
+        sample = self.report(history)['trial_merge_sample']
+        self.assertEqual(sample['pairs_without_later_candidate_pin'], 1)
+        pair, = sample['pairs']
+        self.assertEqual(pair['prediction_at'], second_grant)
+
     def test_older_publication_has_a_known_head_but_no_publish_time_base(self):
         head = 'a' * 40
         self.loop({'at': '2026-12-20T03:00:00Z', 'kind': 'stage', 'from': 'publish', 'to': 'merge-approval',
