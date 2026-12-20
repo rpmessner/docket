@@ -130,6 +130,11 @@ const ASK: &[Flag] = &[
 ];
 const ANSWER: &[Flag] = &[
     ("--owner", "", "Required. Only the owner may answer."),
+    (
+        "--always",
+        "",
+        "After --owner: reuse this text or choice answer on matching questions.",
+    ),
     ("--accept", "", "Accept a confirm question."),
     (
         "--pick",
@@ -564,7 +569,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[(
             "--actor",
             "NAME",
-            "Author. Defaults to DOCKET_ACTOR, then FOREMAN_ACTOR, then user."
+            "Author. Defaults to DOCKET_ACTOR, then user."
         )],
         [
             "note app-1 'Tests pass'",
@@ -1214,8 +1219,8 @@ pub(crate) static COMMANDS: &[Command] = &[
         Questions,
         "question answer",
         "Respond to a question (owner only).",
-        "<id> --owner <response>",
-        "Give the question ID, then --owner, then one response: quoted text or\none of the response options below. There is no default response.",
+        "<id> --owner [--always] <response>",
+        "Give the question ID, then --owner, optionally --always, then one response:\nquoted text or one of the response options below. There is no default response.",
         ANSWER,
         [
             "question answer app-q-0123456789abcdef --owner --accept",

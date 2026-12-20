@@ -2,7 +2,7 @@
 id: docket-nwi.25
 title: "A self-started fix round keeps its slot while its pull request is open"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 430."
+stage: "end"
 ---
 
 ## For you

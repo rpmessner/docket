@@ -177,6 +177,47 @@ fn cards() {
     }
 }
 #[test]
+fn ready_pull_card_controls_share_a_sixteen_pixel_right_inset() {
+    use gpui::px;
+
+    if !isolated("marked_pull::ready_pull_card_controls_share_a_sixteen_pixel_right_inset") {
+        return;
+    }
+    for (width, split) in [(658, None), (1198, Some(51)), (1198, Some(90))] {
+        let (mut s, store, _, text) = setup(width, false);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.set_split(split).unwrap();
+        });
+        s.draw();
+        refresh(&mut s, &text);
+        s.hit("Approve");
+        s.draw();
+        assert_eq!(
+            Store::local(URL, store.root(), false).unwrap().check(HEAD),
+            Verdict::OwnerApproved
+        );
+        assert!(!s.visible("Approve"));
+        for label in ["Show changes", "Hide changes"] {
+            let card = s.bounds("measured pull").right();
+            // The Pictures and approval probes sit inside their 1 px borders.
+            let pictures = s.bounds("View 4 pictures · 2 pairs").right() + px(1.);
+            let approval = s.bounds("approval slot").right() + px(1.);
+            let changes = s.bounds(label);
+            if split == Some(90) {
+                assert!(changes.top() >= s.bounds(READY).bottom(), "wrapped {label}");
+            }
+            assert_eq!(
+                [card - pictures, card - changes.right(), card - approval],
+                [px(16.); 3],
+                "{width}px at {split:?}: Pictures / {label} / Approved"
+            );
+            s.hit(label);
+            s.draw();
+        }
+    }
+}
+
+#[test]
 fn send_back() {
     if !isolated("marked_pull::send_back") {
         return;

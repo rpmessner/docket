@@ -278,6 +278,29 @@ impl Feed {
             (p.url.as_str(), p.number, p.title.as_str(), key)
         }))
     }
+    pub(crate) fn ledger_pull_error(&self, root: &Path) -> Option<&str> {
+        self.listings.get(root)?.error.as_deref()
+    }
+    pub(crate) fn ledger_pulls<'a>(
+        &'a self,
+        root: &Path,
+    ) -> impl Iterator<Item = (&'a str, &'a str, u64, &'a str)> {
+        self.listings.get(root).into_iter().flat_map(|cache| {
+            cache
+                .rows
+                .iter()
+                .flatten()
+                .filter(|pull| cache.waiting(pull))
+                .map(|pull| {
+                    (
+                        pull.url.as_str(),
+                        pull.title.as_str(),
+                        pull.number,
+                        pull.created_at.as_str(),
+                    )
+                })
+        })
+    }
     pub(super) fn numbers(&self) -> BTreeMap<PathBuf, Vec<u64>> {
         self.listings
             .iter()

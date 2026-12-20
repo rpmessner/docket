@@ -1827,6 +1827,41 @@ fn board_map() {
     }
 }
 
+fn add_unassigned_board_task(tickets: &Path) {
+    let task = fs::read_to_string(tickets.join("test-1.1.md")).expect("task");
+    fs::File::create_new(tickets.join("test-5.md"))
+        .expect("unassigned ticket")
+        .write_all(
+            task.replace("test-1.1", "test-5")
+                .replace("parent: test-1", "parent: null")
+                .as_bytes(),
+        )
+        .expect("unassigned task");
+}
+
+#[test]
+fn board_section_headings_share_the_outer_left_edge() {
+    for width in [658., 1198.] {
+        let mut s = board_fixture(width, 4);
+        add_unassigned_board_task(&s.dir.path().join("alpha/tickets"));
+        reload_override(&mut s);
+        s.hit("Board");
+        s.hit("All");
+        s.draw();
+        // The probe is inside the All chip's 1 px border.
+        let left = s.bounds("All").left() - gpui::px(1.);
+        let headings = [
+            "Active",
+            "Cross-blocked",
+            "Idle",
+            "Finished",
+            "Outside epics",
+        ];
+        let edges = headings.map(|name| s.bounds(&format!("Board heading {name}")).left());
+        assert_eq!(edges, [left; 5], "{width}px: {headings:?}");
+    }
+}
+
 #[test]
 fn board_finished_and_unassigned() {
     if !isolated("board_finished_and_unassigned") {
@@ -1845,15 +1880,7 @@ fn board_finished_and_unassigned() {
             )
             .expect("task");
     }
-    let task = fs::read_to_string(tickets.join("test-1.1.md")).expect("task");
-    fs::File::create_new(tickets.join("test-5.md"))
-        .expect("ticket")
-        .write_all(
-            task.replace("test-1.1", "test-5")
-                .replace("parent: test-1", "parent: null")
-                .as_bytes(),
-        )
-        .expect("unassigned");
+    add_unassigned_board_task(&tickets);
     reload_override(&mut s);
     s.graph();
     s.hit("Epic map");
@@ -2278,7 +2305,7 @@ fn graph_batch() {
     s.graph();
     assert_eq!(s.state().decisions, "Pulls");
     preview_all(&mut s);
-    let lock = root.join(".git/.foreman-write-lock");
+    let lock = root.join(".git/.docket-write-lock");
     fs::create_dir(&lock).expect("lock");
     s.list_key("tab");
     s.list_key("enter");
@@ -2310,7 +2337,7 @@ fn graph_batch() {
         messages(),
         "send --json --if working t99 [docket] ready: test-1.1 test-2.1\n"
     );
-    let lock = root.join(".git/.foreman-write-lock");
+    let lock = root.join(".git/.docket-write-lock");
     fs::create_dir(&lock).expect("lock");
     s.hit("Undo Approved 2");
     fs::remove_dir(lock).expect("unlock");
@@ -2358,7 +2385,7 @@ fn graph_batch() {
 fn check_graph_undo_expiry(mut s: Session, root: &Path) {
     let can_undo = |s: &mut Session| s.visible("Undo Approved 1");
     assert!(can_undo(&mut s));
-    let lock = root.join(".git/.foreman-write-lock");
+    let lock = root.join(".git/.docket-write-lock");
     fs::create_dir(&lock).expect("lock");
     s.click_graph("All epics · Approve 1");
     assert!(!can_undo(&mut s), "next mark attempt retires previous undo");
@@ -3309,6 +3336,7 @@ fn parked_project_stays_quiet_with_a_live_coordinator() {
             cx,
         );
     });
+    s.hit("Questions");
     s.hit("Accept");
     s.draw();
     assert!(store.show(&id).unwrap().header.answer.is_some());
@@ -4096,7 +4124,13 @@ fn step_questions(s: &mut Session) {
             docket_core::question::Action::Accept,
         )
         .unwrap();
-    let _question = s.ask(None);
+    let _question = s.ask_named(
+        None,
+        "test-1.1",
+        "Ready for the next edition?",
+        "test-1.1",
+        "Yes",
+    );
 }
 fn step_tickets(alpha: &Path) {
     let template = super::COMPLETE;

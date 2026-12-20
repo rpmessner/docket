@@ -44,7 +44,7 @@ impl Session {
 }
 
 #[test]
-fn answered_tab_shows_a_muted_count_without_attention_badge() {
+fn done_questions_show_a_muted_count_without_adding_to_attention() {
     use docket_platform::Appearance::{Dark, Light};
     for appearance in [Dark, Light] {
         let mut s = Session::sized(1198., 720.);
@@ -55,8 +55,9 @@ fn answered_tab_shows_a_muted_count_without_attention_badge() {
             cx.notify();
         });
         s.draw();
-        s.reveal("Answered", "›");
-        assert!(!s.visible("Answered count 0"));
+        s.hit("Needs you");
+        s.hit("Done");
+        assert!(!s.visible("Questions 0"));
 
         let (store, open_id) = s.ask(None);
         let (_, answered_id) = s.ask(None);
@@ -75,20 +76,14 @@ fn answered_tab_shows_a_muted_count_without_attention_badge() {
             cx.notify();
         });
         s.draw();
-        s.reveal("Questions", "‹");
-        s.assert_ink("Questions badge 1", |t| t.wash(t.needs_you, 15));
-        s.reveal("Pull requests", "›");
-        s.assert_ink("Pull requests badge 1", |t| t.wash(t.needs_you, 15));
-        s.reveal("Work approvals", "›");
-        s.assert_ink("Work approvals badge 1", |t| t.wash(t.needs_you, 15));
-        s.reveal("Answered", "›");
-        s.assert_ink("Answered count 1", |t| t.muted);
-        s.assert_no_ink("Answered", |t| t.wash(t.needs_you, 15));
-
-        s.hit("Answered");
-        s.draw();
-        s.assert_ink("Answered count 1", |t| t.muted);
-        s.assert_no_ink("Answered", |t| t.wash(t.needs_you, 15));
+        s.assert_ink("Needs you badge 3", |t| t.wash(t.needs_you, 15));
+        s.assert_ink("Questions 1", |t| t.muted);
+        s.assert_no_ink("Questions 1", |t| t.wash(t.needs_you, 15));
+        s.hit("Open");
+        s.bounds("Questions 1");
+        s.bounds("Pull requests 1");
+        s.bounds("Go approvals 1");
+        s.assert_ink("Needs you badge 3", |t| t.wash(t.needs_you, 15));
     }
 }
 
@@ -258,10 +253,10 @@ fn answered_tab_count_captures() {
                 s.hit("Decisions");
                 s.draw();
             }
-            s.reveal("Answered", "›");
-            s.draw();
-            s.bounds("Pull requests badge 2");
-            s.bounds("Answered");
+            s.hit("Needs you");
+            s.bounds("Pull requests 2");
+            s.hit("Done");
+            s.bounds("Questions 109");
 
             let bytes = s.shell.update(&mut s.app, |shell, cx| {
                 shell.scale = 1.;
@@ -404,10 +399,11 @@ fn withdrawn_session(
 #[test]
 fn withdrawn_history_is_out_of_questions() {
     let (mut s, _) = withdrawn_session(1198., docket_platform::Appearance::Dark, true);
-    s.reveal("Questions", "‹");
+    s.hit("Needs you");
+    s.bounds("Questions 1");
+    assert!(!s.visible("decision When should off-season departures leave the board?"));
     s.hit("Questions");
     s.draw();
-    s.bounds("Questions badge 1");
     assert!(
         !s.visible("recommendation"),
         "withdrawn recommendation leaked into Questions"
@@ -455,12 +451,13 @@ fn withdrawn_ledger_renders_compact_expanded_and_filtered_in_both_sizes_and_them
     for (width, appearance) in [(1198., Dark), (658., Light), (1198., Light), (658., Dark)] {
         let (mut s, id) = withdrawn_session(width, appearance, true);
         let withdrawn = format!("answer {id}");
-        s.reveal("Answered", "›");
+        s.hit("Needs you");
+        s.hit("Done");
+        s.bounds("Questions 5");
         s.hit("Answered");
         s.draw();
         s.hit("All");
         s.draw();
-        s.bounds("Answered count 5");
         assert_eq!(s.answer_rows().len(), 6);
         let y = s.bounds(&withdrawn).top();
         let rows = s.answer_rows();
@@ -517,7 +514,6 @@ fn withdrawn_ledger_renders_compact_expanded_and_filtered_in_both_sizes_and_them
         assert_eq!(s.answer_rows(), std::slice::from_ref(&withdrawn));
         assert_withdrawn_header(&mut s, &id, false);
         assert!(!s.visible("withdrawn evidence"));
-        s.bounds("Answered count 5");
         s.hit("No merges");
         s.draw();
         assert!(s.visible(&withdrawn));
@@ -552,11 +548,12 @@ fn withdrawn_history_does_not_require_an_answer() {
     s.reload_answers(&questions);
     s.hit("Decisions");
     s.draw();
-    s.reveal("Answered", "›");
+    s.hit("Needs you");
+    s.hit("Done");
+    assert!(!s.visible("Questions 1"));
     s.hit("Answered");
     s.draw();
     assert_eq!(s.answer_rows(), [format!("answer {id}")]);
-    assert!(!s.visible("Answered count 1"));
     s.hit("answer search");
     s.enter_answer_query("off-season departures");
     assert_eq!(s.answer_rows(), [format!("answer {id}")]);

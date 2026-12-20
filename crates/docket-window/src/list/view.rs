@@ -16,15 +16,8 @@ pub(crate) struct Search {
     pub(crate) focus: FocusHandle,
 }
 
-fn row_status(
-    repo: Option<&docket_core::Repository>,
-    row: &Row,
-    waiting: bool,
-    t: Theme,
-) -> (&'static str, u32) {
-    if row.is_epic && waiting {
-        ("Waiting on you", t.needs_you)
-    } else if repo
+fn row_status(repo: Option<&docket_core::Repository>, row: &Row, t: Theme) -> (&'static str, u32) {
+    if repo
         .and_then(|r| r.get(&row.id))
         .is_some_and(docket_core::Ticket::is_backlogged)
     {
@@ -32,6 +25,30 @@ fn row_status(
     } else {
         (row.state.label(), t.color(row.state))
     }
+}
+
+fn ticket_identity(
+    cx: &Context<Shell>,
+    index: usize,
+    id_len: usize,
+    full: String,
+    t: Theme,
+) -> gpui::AnyElement {
+    let runs = vec![
+        gpui::TextRun {
+            len: id_len,
+            font: gpui::font(crate::theme::mono(cx)),
+            color: rgb(t.accent).into(),
+            ..Default::default()
+        },
+        gpui::TextRun {
+            len: full.len().saturating_sub(id_len),
+            font: gpui::font(crate::theme::ui_font(cx)),
+            color: rgb(t.muted).into(),
+            ..Default::default()
+        },
+    ];
+    crate::selection::Pane::List.list_cell_runs(cx, index, full, runs)
 }
 
 fn ticket_text(
@@ -50,88 +67,95 @@ fn ticket_text(
             text,
         )
     };
+    let is_epic = row.progress.is_some();
     let parent = row
         .epic
         .as_deref()
         .and_then(|key| repo?.get(key))
-        .filter(|_| !row.is_epic);
-    let fallback = if row.is_epic { "Epic" } else { "No epic" };
+        .filter(|_| !is_epic);
+    let fallback = if is_epic { "Epic" } else { "No epic" };
     let epic = parent.map_or(fallback, |e| e.title.as_str());
-    let (status_label, color) = row_status(repo, row, waiting, t);
-    let full = if waiting && !row.is_epic {
+    let full = if waiting && !is_epic {
         format!("{} · Waiting on you · {epic}", row.id)
     } else {
         format!("{} · {epic}", row.id)
     };
-    let id_len = row.id.len();
-    let tail_len = full.len().saturating_sub(id_len);
-    let runs = vec![
-        gpui::TextRun {
-            len: id_len,
-            font: gpui::font(crate::theme::mono(cx)),
-            color: rgb(t.accent).into(),
-            ..Default::default()
-        },
-        gpui::TextRun {
-            len: tail_len,
-            font: gpui::font(crate::theme::ui_font(cx)),
-            color: rgb(t.muted).into(),
-            ..Default::default()
-        },
-    ];
-    let meta = crate::selection::Pane::List.list_cell_runs(
+    let meta = ticket_identity(
         cx,
-        index.saturating_mul(6).saturating_add(2),
+        index
+            .saturating_mul(6)
+            .saturating_add(if is_epic { 1 } else { 2 }),
+        row.id.len(),
         full,
-        runs,
+        t,
     );
-    let mark = if color == t.color(row.state) {
-        t.state_mark_sized(row.state, 11.)
-    } else {
-        Theme::spot(color)
-    };
-    div()
+    let heading = div()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
         .gap(px(2.))
-        .child(div().truncate().child(cell(0, row.title.clone())))
-        .child(
+        .child(div().truncate().child(cell(0, row.title.clone())));
+    let approval = approval.map(|label| ApprovalSign {
+        label,
+        theme: t,
+        #[cfg(test)]
+        id: row.id.clone(),
+    });
+    if let Some(progress) = row.progress {
+        return heading.child(
             div()
                 .flex()
-                .items_center()
-                .gap(px(6.))
                 .min_w_0()
-                .child(
-                    t.pill(color)
-                        .gap(px(4.))
-                        .map(crate::hit!(format!("List {} {status_label}", row.id)))
-                        .child(mark)
-                        .child(cell(1, status_label.to_owned())),
-                )
-                .when_some(approval, |line, label| {
-                    line.child(ApprovalSign {
-                        label,
-                        theme: t,
-                        #[cfg(test)]
-                        id: row.id.clone(),
-                    })
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .font_family(crate::theme::mono(cx))
-                        .text_color(rgb(t.muted))
-                        .child(meta)
-                        .when_some(parent, |line, parent| {
-                            crate::number::list_overlay(line, &row.id, parent, t)
-                        }),
-                ),
-        )
+                .items_center()
+                .gap_2()
+                .child(div().min_w_0().truncate().child(meta))
+                .children(approval)
+                .child(progress.render(t, &row.id, |label| cell(2, label)))
+                .when(waiting, |line| {
+                    line.child(
+                        t.pill(t.needs_you)
+                            .gap(px(4.))
+                            .child(Theme::spot(t.needs_you))
+                            .child("Waiting on you"),
+                    )
+                }),
+        );
+    }
+    let (status_label, color) = row_status(repo, row, t);
+    let mark = if color == t.color(row.state) {
+        t.state_mark_sized(row.state, 11.)
+    } else {
+        Theme::spot(color)
+    };
+    heading.child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .min_w_0()
+            .child(
+                t.pill(color)
+                    .gap(px(4.))
+                    .map(crate::hit!(format!("List {} {status_label}", row.id)))
+                    .child(mark)
+                    .child(cell(1, status_label.to_owned())),
+            )
+            .children(approval)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .font_family(crate::theme::mono(cx))
+                    .text_color(rgb(t.muted))
+                    .child(meta)
+                    .when_some(parent, |line, parent| {
+                        crate::number::list_overlay(line, &row.id, parent, t)
+                    }),
+            ),
+    )
 }
 
 struct ApprovalTip {
@@ -399,6 +423,7 @@ impl Shell {
                     state == State::Closed,
                 )
                 .when(compact, |button| button.px(px(5.)))
+                .map(crate::hit!(format!("List status {}", state.label())))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.change(
                         |f| {

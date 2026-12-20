@@ -39,7 +39,7 @@ mod tests {
             let out = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(dir)
                 .envs(super::support::sandbox(root))
-                .env("FOREMAN_CONFIG_DIR", root)
+                .env("DOCKET_CONFIG_DIR", root)
                 .args(args)
                 .arg("--json")
                 .output()
