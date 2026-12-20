@@ -28,6 +28,7 @@ fn snapshot(questions: Vec<Question>) -> Overview {
         reason: None,
         next: (),
         global: None,
+        allocation: None,
         projects: vec![Project {
             name: "alpha".into(),
             key: "project-a".into(),
@@ -730,6 +731,16 @@ impl Machines {
         project.sections.tickets = Some(remote::tickets(repo, approvals.live.as_ref()));
         project.sections.approvals = Some(approvals);
         s.prefs.page.project = Some(project.key.clone());
+        data.allocation = Some(docket_core::slots::reading::Allocation {
+            total: 10,
+            projects: ["atlas", "relay"].map(str::to_owned).into(),
+            usage: Some(docket_core::slots::reading::Usage {
+                running: 3,
+                granted: 1,
+                waiting: 1,
+                lent: 0,
+            }),
+        });
         s.install(data);
     }
     pub(crate) fn ticket_fixture(&mut self, repo: &docket_core::Repository, failed: bool) {

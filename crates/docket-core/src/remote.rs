@@ -39,6 +39,9 @@ pub struct Overview {
     pub reason: Option<String>,
     pub projects: Vec<Project>,
     pub global: Option<Coordinator>,
+    /// The peer's machine-wide Builds menu reading, absent on older peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allocation: Option<crate::slots::reading::Allocation>,
     pub next: (),
 }
 

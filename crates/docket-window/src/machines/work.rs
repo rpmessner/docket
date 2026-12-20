@@ -279,6 +279,9 @@ impl Machines {
             .approvals
             .as_ref()
     }
+    pub(crate) fn far_allocation(&self) -> Option<&docket_core::slots::reading::Allocation> {
+        self.session()?.data.as_ref()?.allocation.as_ref()
+    }
     pub(crate) fn far_limits(&self) -> Option<builds::State> {
         Some(self.session()?.limits)
     }

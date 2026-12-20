@@ -90,6 +90,26 @@ pub struct Reading {
     pub self_builds: Vec<Occupied>,
     /// Running jobs that started without a grant: they count, with a warning.
     pub ungranted: Vec<Occupied>,
+    /// Otherwise empty guarantees currently held by shared work.
+    pub lent: usize,
+}
+
+/// The machine-wide part of a capacity read, for both Builds menus.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Allocation {
+    pub total: u32,
+    /// Unparked projects in allocation order.
+    pub projects: Vec<String>,
+    /// No counts when the machine could not rank slots.
+    pub usage: Option<Usage>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Usage {
+    pub running: usize,
+    pub granted: usize,
+    pub waiting: usize,
+    pub lent: usize,
 }
 
 /// The warning for a running job that started without a grant.
@@ -830,9 +850,24 @@ fn rank_and_report(
         lines,
         granted: live(&records),
         waiting: queue(&line(&left, &occupied, seen.settings, &starts)),
+        lent: lent(&occupied, seen.settings),
         self_builds,
         ungranted,
     }
+}
+
+/// Count loans now, not the original slot type on a grant: other work may
+/// have finished or taken a guarantee since then. Over-capacity starts are
+/// not additional loans.
+fn lent(occupied: &[Occupied], settings: &SlotSettings) -> usize {
+    let projects: BTreeSet<&str> = occupied.iter().map(|slot| slot.project.as_str()).collect();
+    let guarantees = settings.guarantees_in_use(|project| projects.contains(project));
+    let shared = settings.shared();
+    occupied
+        .len()
+        .min(settings.total)
+        .saturating_sub(guarantees)
+        .saturating_sub(shared)
 }
 
 /// Where a job stands in the history, for pickup data.
