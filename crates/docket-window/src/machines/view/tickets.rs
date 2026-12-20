@@ -374,7 +374,13 @@ impl<'a> View<'a> {
         let mut list = stack().p_2().min_h_0().child(self.search());
         match self.finder {
             Finder::List => {
-                list = list.child(Shell::list_controls(self.t, &self.s.filters, self.cx));
+                list = list.child(Shell::list_controls(
+                    self.t,
+                    &self.s.filters,
+                    &crate::list::COLUMNS,
+                    false,
+                    self.cx,
+                ));
             }
             Finder::Board => {
                 let done = projects

@@ -5,6 +5,7 @@ use crate::{
     repository::{invalid, io},
     valid_id,
 };
+use docket_platform::REGISTRY_FILES;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     fs,
@@ -82,6 +83,9 @@ struct Registration {
     code_path: Option<PathBuf>,
     prefix: Option<String>,
     docs: Option<Docs>,
+    #[serde(rename = "type")]
+    project_type: Option<toml::Value>,
+    protected_paths: Option<toml::Value>,
 }
 #[derive(Default, Deserialize)]
 struct Registry {
@@ -98,8 +102,6 @@ fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, RepositoryError> 
         Err(e) => Err(io(path, e)),
     }
 }
-const REGISTRY: &str = "projects.toml";
-const LOCAL_REGISTRY: &str = "projects.local.toml";
 
 fn registry(dir: Option<&Path>) -> Result<Option<Vec<Registration>>, RepositoryError> {
     let Some(dir) = dir else {
@@ -110,8 +112,7 @@ fn registry(dir: Option<&Path>) -> Result<Option<Vec<Registration>>, RepositoryE
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
         Err(e) => Err(io(path, e)),
     };
-    let shared_path = dir.join(REGISTRY);
-    let local_path = dir.join(LOCAL_REGISTRY);
+    let [shared_path, local_path] = REGISTRY_FILES.map(|name| dir.join(name));
     let (shared, local) = (read(&shared_path)?, read(&local_path)?);
     if shared.is_none() && local.is_none() {
         return Ok(None);
@@ -133,6 +134,8 @@ fn registry(dir: Option<&Path>) -> Result<Option<Vec<Registration>>, RepositoryE
             base.code_path = local.code_path.or(base.code_path.take());
             base.prefix = local.prefix.or(base.prefix.take());
             base.docs = local.docs.or(base.docs.take());
+            base.project_type = local.project_type.or(base.project_type.take());
+            base.protected_paths = local.protected_paths.or(base.protected_paths.take());
         } else {
             repos.push(local);
         }
@@ -143,6 +146,34 @@ fn registry(dir: Option<&Path>) -> Result<Option<Vec<Registration>>, RepositoryE
     }
     Ok(Some(repos))
 }
+
+/// Only an unambiguous project registry entry may opt a checkout into type rules.
+pub(crate) fn project_merge_settings(main: &Path) -> Option<(String, Vec<String>)> {
+    let repos = registry(docket_platform::registry_dir().as_deref()).ok()??;
+    let mut matches = repos.into_iter().filter(|repo| {
+        repo.path.as_ref().is_some_and(|path| {
+            path.is_absolute() && path.canonicalize().is_ok_and(|path| path == main)
+        })
+    });
+    let repo = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let protected = match repo.protected_paths {
+        None => Vec::new(),
+        Some(paths) => {
+            let Ok(paths) = paths.try_into() else {
+                return None;
+            };
+            paths
+        }
+    };
+    let toml::Value::String(kind) = repo.project_type? else {
+        return None;
+    };
+    Some((kind, protected))
+}
+
 impl Repository {
     /// Set up a new ticket repository without replacing existing data.
     /// # Errors
@@ -480,7 +511,7 @@ pub(crate) fn document_root(cwd: &Path, prefix: Option<&str>) -> Result<PathBuf,
                 ));
             };
             return Err(invalid(
-                &dir.join(REGISTRY),
+                &dir.join(REGISTRY_FILES[0]),
                 "missing project registry; create this file with a [[repos]] entry containing key, path and prefix",
             ));
         }

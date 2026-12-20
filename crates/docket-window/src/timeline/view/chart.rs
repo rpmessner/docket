@@ -156,19 +156,20 @@ impl Chart {
         }
     }
 
-    pub(super) fn header(&self, count: usize, single: bool, t: Theme, cx: &Context<Shell>) -> Div {
-        let count = format!("{count} open ticket{}", if count == 1 { "" } else { "s" });
+    pub(super) fn header(
+        &self,
+        heading: &'static str,
+        count: String,
+        single: bool,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> Div {
         let range = self.range();
         let compact = self.axis.width < 354 || range.len() > 12 && self.axis.width < 450;
         let title = strip()
             .h(px(48.))
             .justify_between()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
-                    .child("Longest idle first"),
-            )
+            .child(div().text_lg().font_weight(FontWeight::BOLD).child(heading))
             .child(
                 div()
                     .map(crate::hit!(count.clone()))

@@ -5,7 +5,7 @@ mod tests {
     use std::{
         fs,
         io::Write,
-        process::{Command, Output},
+        process::{Child, Command, Output, Stdio},
     };
     use tempfile::TempDir;
 
@@ -674,6 +674,93 @@ mod tests {
         repo.ok(&["go", "test-1", "--owner"]);
         repo.ok(&["update", "test-1", "--body", "---\nTitle\n---"]);
         assert!(repo.file("test-1").ends_with("\n\n---\nTitle\n---\n"));
+    }
+
+    struct Writer(Child);
+
+    impl Writer {
+        fn start(repo: &Repo) -> Self {
+            use std::io::{BufRead as _, BufReader};
+            let mut child = Self(
+                Command::new(std::env::current_exe().expect("test executable"))
+                    .args(["--exact", "tests::writer_subprocess", "--nocapture"])
+                    .env("DOCKET_TEST_LOCK_WRITER", "1")
+                    .current_dir(repo.0.path())
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .expect("start writer"),
+            );
+            let output = BufReader::new(child.0.stdout.as_mut().expect("writer stdout"));
+            assert!(
+                output
+                    .lines()
+                    .any(|line| line.expect("writer output") == "lock held")
+            );
+            child
+        }
+    }
+
+    impl Drop for Writer {
+        fn drop(&mut self) {
+            drop(self.0.kill());
+            drop(self.0.wait());
+        }
+    }
+
+    #[test]
+    fn writer_subprocess() {
+        if std::env::var_os("DOCKET_TEST_LOCK_WRITER").is_none() {
+            return;
+        }
+        let root = std::env::current_dir().expect("repo root");
+        docket_core::Repository::write(&root, |_| {
+            use std::io::Read as _;
+            writeln!(std::io::stdout().lock(), "lock held")?;
+            std::io::stdin().read_exact(&mut [0])?;
+            Err(std::io::Error::other("test writer released"))
+        })
+        .expect_err("test writer does not publish");
+    }
+
+    #[test]
+    fn next_cli_write_recovers_after_killed_writer() {
+        let repo = Repo::new();
+        let mut writer = Writer::start(&repo);
+        writer.0.kill().expect("kill writer");
+        assert!(!writer.0.wait().expect("reap writer").success());
+        repo.ok(&["stage", "test-1", "recovered"]);
+        assert!(repo.file("test-1").contains("stage: \"recovered\""));
+    }
+
+    #[test]
+    fn next_cli_write_succeeds_after_writer_unwinds() {
+        let repo = Repo::new();
+        let result = std::panic::catch_unwind(|| {
+            docket_core::Repository::write(repo.0.path(), |_| {
+                std::panic::resume_unwind(Box::new("test writer unwinds"));
+            })
+        });
+        assert!(result.is_err());
+        repo.ok(&["stage", "test-1", "recovered"]);
+    }
+
+    #[test]
+    fn live_writer_keeps_the_checkout_lock() {
+        let repo = Repo::new();
+        let writer = Writer::start(&repo);
+        let lock = repo.0.path().join(".git/.docket-write-lock");
+        let output = repo.run(
+            env!("CARGO_BIN_EXE_docket"),
+            &["stage", "test-1", "blocked"],
+        );
+        assert!(!output.status.success());
+        assert_eq!(repo.file("test-1"), ORIGINAL);
+        assert!(lock.is_dir());
+        let error = String::from_utf8(output.stderr).expect("stderr");
+        assert!(error.contains(".docket-write-lock"), "{error}");
+        assert!(error.contains(&format!("PID {}", writer.0.id())), "{error}");
+        assert!(error.contains("held for"), "{error}");
     }
 
     #[test]

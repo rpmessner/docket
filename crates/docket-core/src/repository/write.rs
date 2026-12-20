@@ -1,5 +1,7 @@
 use std::{collections::BTreeMap, fs, io::Write, path::Path};
 
+use docket_platform::write_lock::WriteLock;
+
 use super::{Repository, RepositoryError, invalid, io};
 use crate::{Ticket, parse, print};
 
@@ -290,10 +292,10 @@ impl Repository {
         root: &Path,
         operation: impl FnOnce() -> Result<T, RepositoryError>,
     ) -> Result<T, RepositoryError> {
-        let lock = Self::git_dir(root)?.join(WRITE_LOCK);
-        fs::create_dir(&lock).map_err(|error| io(&lock, error))?;
+        let path = Self::git_dir(root)?.join(WRITE_LOCK);
+        let lock = WriteLock::acquire(&path).map_err(|e| io(&path, e))?;
         let result = operation();
-        fs::remove_dir(&lock).map_err(|error| io(&lock, error))?;
+        lock.release().map_err(|e| io(&path, e))?;
         result
     }
 

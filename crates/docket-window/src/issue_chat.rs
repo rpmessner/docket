@@ -159,13 +159,30 @@ impl Shell {
     pub(crate) fn local_chat(&self, id: &str, t: Theme, cx: &Context<Self>) -> Option<Div> {
         self.reader_chat(id, t, cx).map(inline)
     }
+    pub(crate) fn pull_chat(
+        &self,
+        repo: &docket_core::Repository,
+        id: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        self.chat_for(repo, id, t, cx).map(inline)
+    }
     pub(crate) fn reader_chat(
         &self,
         id: &str,
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<(Div, Option<Div>)> {
-        let repo = self.repo()?;
+        self.chat_for(self.repo()?, id, t, cx)
+    }
+    fn chat_for(
+        &self,
+        repo: &docket_core::Repository,
+        id: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<(Div, Option<Div>)> {
         repo.get(id)
             .filter(|ticket| ticket.status() != docket_core::Status::Closed)?;
         let key = (repo.root.clone(), id.to_owned());
