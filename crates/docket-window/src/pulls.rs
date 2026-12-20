@@ -25,6 +25,10 @@ use docket_core::{
 use docket_core::{
     coordinator::{Config, Route},
     forge::Remote,
+    owner_ops::{
+        pull::ApprovalError,
+        pull_notice::{ApprovalNotice, ApprovalTarget},
+    },
 };
 use gpui::prelude::*;
 use std::{
@@ -52,10 +56,14 @@ impl Pull {
 }
 
 struct Contact {
-    route: Route,
+    route: NoticeRoute,
     name: String,
-    copy: Option<Route>,
     subject: PullSubject,
+}
+
+enum NoticeRoute {
+    Approval(ApprovalTarget),
+    Fix(Route),
 }
 
 impl Contact {
@@ -65,37 +73,39 @@ impl Contact {
         ticket: Option<String>,
         notice: &Notice,
     ) -> Option<Self> {
+        if let Notice::Approval(approval) = notice {
+            let target = approval.resolve(config, root, ticket.as_deref())?;
+            let name = target.address()?.to_owned();
+            let subject = PullSubject {
+                ticket,
+                legacy_merge: target.legacy_merge(),
+            };
+            return Some(Self {
+                route: NoticeRoute::Approval(target),
+                name,
+                subject,
+            });
+        }
         let snapshot = docket_core::herdr::snapshot();
         let routes = config.notices(root, &snapshot);
-        let owner = routes.ticket(ticket.as_deref());
         let watched = notice.watched();
-        let fix = matches!(notice, Notice::Fix { .. });
         let route = if watched {
             config.resolve_pull(root, &snapshot)
-        } else if fix {
-            owner.clone()
         } else {
-            routes.repo.clone()
+            routes.ticket(ticket.as_deref()).clone()
         };
         let address = route.address()?;
-        // Keep the actual approval recipient for merge exclusion, not its display name.
-        let name = if fix && let Ok(s) = &snapshot {
-            s.terminal_name(address).unwrap_or(address)
-        } else {
-            address
-        }
-        .to_owned();
-        let copy =
-            (!fix && !watched && owner.own_address().is_some() && owner.address() != Some(address))
-                .then(|| owner.clone());
+        let name = snapshot
+            .as_ref()
+            .map_or(address, |s| s.terminal_name(address).unwrap_or(address))
+            .to_owned();
         let subject = PullSubject {
             ticket,
             legacy_merge: watched || !routes.scoped(),
         };
         Some(Self {
-            route,
+            route: NoticeRoute::Fix(route),
             name,
-            copy,
             subject,
         })
     }
@@ -719,76 +729,60 @@ impl Shell {
         if !self.decisions_visible()
             || !self.desk.decision.pulls()
             || matches!(self.pulls.receipts.get(&p.url), Some(Receipt::Saving))
-            || !self.pulls.listings.get(root).is_some_and(|cache| {
-                cache.rows.as_ref().is_some_and(|rows| {
-                    rows.iter().any(|row| {
-                        row.same_inputs(p)
-                            && p.evidence.available()
-                            && decision::step(cache.decision(row), decision::Event::Approve).is_ok()
-                    })
-                })
-            })
         {
             return;
         }
+        let Some(state) = self.pulls.listings.get(root).and_then(|cache| {
+            cache
+                .rows
+                .as_ref()?
+                .iter()
+                .filter(|row| row.same_inputs(p))
+                .find_map(|row| {
+                    let state = cache.decision(row);
+                    p.approval(state).map(|_| state)
+                })
+        }) else {
+            return;
+        };
         cx.notify();
         let root = root.to_owned();
         let url = p.url.clone();
         let number = p.number;
-        let head = p.head_ref_oid.clone();
         let pull = p.clone();
         let path = self.pulls.path.clone();
         let images = self.journal.as_ref().map(|j| j.0.join("pull-images"));
         self.pulls.receipts.insert(url.clone(), Receipt::Saving);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
-            let evidence = url.clone();
-            let displayed = head.clone();
-            let (saved, refresh) = cx
+            let saved = cx
                 .background_spawn(async move {
-                    let mut refresh = false;
-                    let saved = docket_core::pull::receipt::Store::local(&evidence, &dir, watched)
-                        .map_err(|_error| Receipt::Unsaved("Cannot verify saved approval".into()))
-                        .and_then(|store| {
-                            store
-                                .publish_checked(&displayed, || {
-                                    if let Err(reason) =
-                                        store.allows_pull(&pull.head_ref_name, &pull.base_ref_name)
-                                    {
-                                        let message = if reason
-                                            == docket_core::pull::receipt::Verdict::Unrecorded
-                                        {
-                                            "Pull request is not recorded in Docket"
-                                        } else {
-                                            "Target branch is not the work branch"
-                                        };
-                                        return Err(std::io::Error::other(message));
-                                    }
-                                    if watched {
-                                        return Ok(());
-                                    }
-                                    let result =
-                                        pull.recheck(&dir, path.as_deref(), images.as_deref());
-                                    refresh = result.is_err();
-                                    result
-                                })
-                                .map_err(|e| {
-                                    if store.rules().error().is_some() {
-                                        Receipt::WorkBranchUnknown
-                                    } else {
-                                        Receipt::Unsaved(crate::model::cause(&e))
-                                    }
-                                })
-                        });
-                    (saved, refresh)
+                    let path = path.as_deref();
+                    let pictures = design::ApprovalPictures {
+                        dir: images.as_deref(),
+                        path,
+                    };
+                    pull.approval(state)
+                        .ok_or(ApprovalError::Unavailable)?
+                        .publish(&dir, watched, path, &pictures)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
                 cx.notify();
                 match saved {
-                    Ok(()) => shell.published(&root, url, number, head, watched, cx),
-                    Err(unsaved) => {
-                        shell.pulls.receipts.insert(url, unsaved);
+                    Ok(approval) => shell.published(&root, number, approval, cx),
+                    Err(error) => {
+                        let (receipt, refresh) = match error {
+                            ApprovalError::Unavailable => (
+                                Receipt::Unsaved("Cannot verify saved approval".into()),
+                                false,
+                            ),
+                            ApprovalError::WorkBranchUnknown => (Receipt::WorkBranchUnknown, false),
+                            ApprovalError::Save { error, refresh } => {
+                                (Receipt::Unsaved(crate::model::cause(&error)), refresh)
+                            }
+                        };
+                        shell.pulls.receipts.insert(url, receipt);
                         if refresh {
                             shell.fetch_pulls(Trigger::Approved, cx);
                         }
@@ -858,12 +852,11 @@ impl Shell {
     fn published(
         &mut self,
         root: &Path,
-        url: String,
         number: u64,
-        head: String,
-        watched: bool,
+        approval: ApprovalNotice,
         cx: &Context<Self>,
     ) {
+        let url = approval.url().to_owned();
         self.last_write = Some(Instant::now());
         if let Some(log) = &self.journal {
             log.record(
@@ -879,117 +872,140 @@ impl Shell {
             Self::read_pulls(root.to_owned(), cache, self.pulls.path.clone(), cx);
         }
         if let Some(cache) = self.pulls.listings.get_mut(root)
-            && cache.watched == watched
+            && cache.watched == approval.watched()
         {
-            cache
-                .approvals
-                .insert(url.clone(), approval::Saved::Receipt(head.clone()));
+            cache.approvals.insert(
+                url.clone(),
+                approval::Saved::Receipt(approval.head().to_owned()),
+            );
         }
         // Deduplicate only the paste, never the owner's publication or cache refresh.
-        let key = (url.to_ascii_lowercase(), head);
+        let key = approval.key();
         if let Some(previous) = self.pulls.approved_notices.get(&key) {
             self.pulls.receipts.insert(url, previous.clone());
             return;
         }
-        self.pulls
-            .approved_notices
-            .insert(key.clone(), Receipt::Saving);
-        self.tell_pull(root, url, Notice::Approval(watched, key), cx);
+        self.pulls.approved_notices.insert(key, Receipt::Saving);
+        self.tell_pull(root, url, Notice::Approval(approval), cx);
+    }
+
+    fn deliver_approval_notice(
+        approval: &ApprovalNotice,
+        config: &Config,
+        root: &Path,
+        target: Option<Contact>,
+    ) -> PullNoticeOutcome {
+        let (route, name) = match target {
+            Some(Contact {
+                route: NoticeRoute::Approval(route),
+                name,
+                ..
+            }) => (Some(route), Some(name)),
+            None
+            | Some(Contact {
+                route: NoticeRoute::Fix(_),
+                ..
+            }) => (None, None),
+        };
+        let outcome = approval.deliver(config, root, route);
+        let receipt = name.map_or(Receipt::Local, |name| {
+            if outcome.sent {
+                Receipt::Sent(name)
+            } else {
+                Receipt::Failed(name)
+            }
+        });
+        PullNoticeOutcome {
+            receipt,
+            fix: None,
+            key: Some(approval.key()),
+            copy_failure: outcome.copy_failure,
+            failure: outcome.failure,
+            retry: outcome.retry,
+            deferred_fix: false,
+        }
     }
 
     fn deliver_pull_notice(
         config: &Config,
         defer_root: &Path,
-        pull: &str,
         ticket: Option<String>,
         target: Option<Contact>,
         notice: Notice,
     ) -> PullNoticeOutcome {
-        let mut copy_failure = None;
-        let mut defer_subject = None;
-        let mut failure = None;
-        let watched = notice.watched();
-        let receipt = match target {
-            None => {
-                // No coordinator yet: keep the approval unless the repo has none by design.
-                if let Notice::Approval(..) = &notice {
-                    let snapshot = docket_core::herdr::snapshot();
-                    let route = if watched {
-                        config.resolve_pull(defer_root, &snapshot)
-                    } else {
-                        config.notices(defer_root, &snapshot).repo
-                    };
-                    if !matches!(route, Route::Parked | Route::NotConfigured) {
-                        let reason = route.to_string();
-                        let saved = notice.record(
-                            defer_root,
-                            pull,
-                            &Err(delivery::DeliveryError::Refused(reason.clone())),
-                        );
-                        failure = Some(saved.err().unwrap_or(reason));
-                    }
-                }
-                if !watched && let Notice::Fix { record, .. } = &notice {
-                    let snapshot = docket_core::herdr::snapshot();
-                    let route = config.notices(defer_root, &snapshot).repo;
-                    if route != Route::Parked {
-                        defer_subject = Some((record.pull.clone(), record.head.clone(), ticket));
-                    }
-                }
-                Receipt::Local
+        match notice {
+            Notice::Approval(approval) => {
+                Self::deliver_approval_notice(&approval, config, defer_root, target)
             }
-            Some(Contact {
-                route,
-                name,
-                copy,
-                subject,
-            }) => {
-                let result = notice.send_result(&route, pull);
-                let saved = notice.record(defer_root, pull, &result);
-                match result {
-                    Ok(()) => {
-                        if let Some(owner) = copy {
-                            copy_failure = delivery::approval_copy(&owner, pull).err();
+            Notice::Fix {
+                record,
+                attempt,
+                watched,
+            } => {
+                let mut defer_ticket = None;
+                let mut failure = None;
+                let mut record = *record;
+                let receipt = match target {
+                    Some(Contact {
+                        route: NoticeRoute::Fix(route),
+                        name,
+                        subject,
+                    }) => match delivery::sent_back_result(&route, &record) {
+                        Ok(()) => Receipt::Sent(name),
+                        Err(err) => {
+                            if !watched && matches!(err, delivery::DeliveryError::Refused(_)) {
+                                defer_ticket = Some(subject.ticket.or(ticket));
+                            }
+                            failure = Some(err.reason());
+                            Receipt::Failed(name)
                         }
-                        failure = saved.err();
-                        Receipt::Sent(name)
-                    }
-                    Err(err) => {
-                        if !watched
-                            && matches!(err, delivery::DeliveryError::Refused(_))
-                            && let Notice::Fix { record, .. } = &notice
-                        {
-                            defer_subject = Some((
-                                record.pull.clone(),
-                                record.head.clone(),
-                                subject.ticket.or(ticket),
-                            ));
+                    },
+                    None
+                    | Some(Contact {
+                        route: NoticeRoute::Approval(_),
+                        ..
+                    }) => {
+                        if !watched {
+                            let snapshot = docket_core::herdr::snapshot();
+                            if config.notices(defer_root, &snapshot).repo != Route::Parked {
+                                defer_ticket = Some(ticket);
+                            }
                         }
-                        failure = Some(err.reason());
-                        Receipt::Failed(name)
+                        Receipt::Local
                     }
+                };
+                record.delivery = match &receipt {
+                    Receipt::Sent(target) => {
+                        docket_core::pull::sent_back::Delivery::Sent(target.clone())
+                    }
+                    Receipt::Failed(target) => {
+                        docket_core::pull::sent_back::Delivery::Failed(target.clone())
+                    }
+                    Receipt::Local => docket_core::pull::sent_back::Delivery::Local,
+                    Receipt::Saving
+                    | Receipt::Unsaved(_)
+                    | Receipt::WorkBranchUnknown
+                    | Receipt::Telling(_) => docket_core::pull::sent_back::Delivery::Unknown,
+                };
+                let saved = attempt.save(&record).is_ok();
+                let deferred_fix = defer_ticket.is_some_and(|ticket| {
+                    crate::wake::queue_sent_back(
+                        defer_root,
+                        record.pull.clone(),
+                        record.head.clone(),
+                        ticket,
+                    )
+                });
+                PullNoticeOutcome {
+                    receipt,
+                    fix: Some((record, saved)),
+                    key: None,
+                    copy_failure: None,
+                    failure,
+                    retry: false,
+                    deferred_fix,
                 }
             }
-        };
-        let retry = matches!(notice, Notice::Approval(..)) && matches!(receipt, Receipt::Failed(_));
-        let key = match &notice {
-            Notice::Approval(_, key) => Some(key.clone()),
-            Notice::Fix { .. } => None,
-        };
-        let fix = notice.finish(&receipt);
-        let deferred_fix = if let Some((pull, head, ticket)) = defer_subject {
-            crate::wake::queue_sent_back(defer_root, pull, head, ticket)
-        } else {
-            false
-        };
-        PullNoticeOutcome {
-            receipt,
-            fix,
-            key,
-            copy_failure,
-            failure,
-            retry,
-            deferred_fix,
         }
     }
 
@@ -1029,7 +1045,6 @@ impl Shell {
             {
                 return;
             }
-            let pull = url.clone();
             let defer_root = root.clone();
             let PullNoticeOutcome {
                 receipt,
@@ -1041,7 +1056,7 @@ impl Shell {
                 deferred_fix,
             } = cx
                 .background_spawn(async move {
-                    Self::deliver_pull_notice(&config, &defer_root, &pull, ticket, target, notice)
+                    Self::deliver_pull_notice(&config, &defer_root, ticket, target, notice)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {

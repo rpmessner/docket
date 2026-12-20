@@ -1,5 +1,8 @@
 use crate::{Effect, Event, Shell, State, answered, editor::Editor, navigation, theme::Theme};
-use docket_core::question::{Action, Asker, Kind, Question, Questions, State as Status, delivery};
+use docket_core::{
+    owner_ops::{self, QuestionError, QuestionNotice},
+    question::{Action, Asker, Kind, Question, Questions, State as Status, delivery},
+};
 use docket_wire::Response;
 use gpui::{AppContext, Context, Entity};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,25 +14,17 @@ mod feedback;
 
 #[derive(Clone)]
 struct Notice {
-    ticket: Option<String>,
-    asker: Option<Asker>,
+    job: QuestionNotice,
     target: String,
-    root: std::path::PathBuf,
-    message: String,
     revision: usize,
-    status: Status,
     result: Option<Result<(), String>>,
 }
 impl Notice {
-    fn new(q: &Question, root: &std::path::Path, message: String) -> Self {
+    fn new(job: QuestionNotice) -> Self {
         Self {
-            ticket: q.header.ticket.clone(),
-            asker: q.header.asked_by.clone(),
-            root: root.to_owned(),
+            revision: job.revision,
+            job,
             target: String::new(),
-            message,
-            revision: q.history.len(),
-            status: q.header.status,
             result: None,
         }
     }
@@ -110,6 +105,16 @@ impl Command {
         }
     }
 }
+fn response_error(error: &QuestionError) -> String {
+    match error {
+        QuestionError::EmptyAnswer => "Write an answer before sending.".into(),
+        QuestionError::Save(e) => format!(
+            "Could not save response: {}. Try again.",
+            crate::model::cause(e)
+        ),
+    }
+}
+
 /// Waiting in Questions. Reviews of research results wait in Results instead.
 pub(super) fn waiting(q: &Question) -> bool {
     matches!(q.header.status, Status::Open | Status::SetAside) && q.header.kind != Kind::Review
@@ -118,9 +123,10 @@ impl Shell {
     /// Queue delivery of a published answer to its asker, as Questions does.
     pub(super) fn queue_notice(&mut self, q: &Question, root: &std::path::Path, message: String) {
         let id = q.header.id.clone();
-        self.inbox
-            .notices
-            .insert(id.clone(), Notice::new(q, root, message));
+        self.inbox.notices.insert(
+            id.clone(),
+            Notice::new(QuestionNotice::new(q, root, message)),
+        );
         self.inbox.pending = Some(id);
     }
     /// Settle a delivery without Herdr, for screenshots of a delivered receipt.
@@ -384,14 +390,12 @@ impl Shell {
             }
             Response::Accept => Action::Accept,
             Response::Pick(items) => Action::Pick(items),
-            Response::Write(text) if text.trim().is_empty() => {
-                return Err("Write an answer before sending.".into());
-            }
             Response::Write(text) => Action::Write(text),
             Response::RequestEvidence => Action::RequestEvidence,
             Response::SetAside => Action::SetAside,
             Response::Reopen => Action::Reopen,
         };
+        owner_ops::validate_question(&action).map_err(|e| response_error(&e))?;
         let root = self
             .decision_checkout()
             .and_then(crate::model::Checkout::readable)
@@ -404,22 +408,12 @@ impl Shell {
             return Err("Response already recorded. Wait for the card to move.".into());
         }
         let receipt = cards::receipt(&action);
-        let change = Questions::open(&root)
-            .and_then(|store| store.respond(q, action))
-            .map_err(|e| {
-                format!(
-                    "Could not save response: {}. Try again.",
-                    crate::model::cause(&e)
-                )
-            })?;
+        let change = owner_ops::respond_question(&root, q, action, self.parked(&root))
+            .map_err(|e| response_error(&e))?;
         self.last_write = Some(Instant::now());
         self.inbox.notices.remove(id);
-        if let Some(message) = change.notification
-            && !self.parked(&root)
-        {
-            self.inbox
-                .notices
-                .insert(id.to_owned(), Notice::new(&change.question, &root, message));
+        if let Some(job) = change.notice {
+            self.inbox.notices.insert(id.to_owned(), Notice::new(job));
             self.inbox.pending = Some(id.to_owned());
         }
         if let Some(card) = self
@@ -464,21 +458,13 @@ impl Shell {
             return;
         };
         let revision = job.revision;
-        let root = job.root.clone();
+        let root = job.job.root.clone();
         let repo = Some(crate::model::name(&root));
         let config = self.model.as_ref().map(|m| m.routing.clone());
         cx.spawn(async move |this, cx| {
             let (id, (target, delivered)) = cx
                 .background_spawn(async move {
-                    let routes =
-                        config.map(|c| c.notices(&job.root, &docket_core::herdr::snapshot()));
-                    let result = send(
-                        job.asker.as_ref(),
-                        routes.as_ref().map(|r| r.ticket(job.ticket.as_deref())),
-                        &id,
-                        job.status,
-                        &job.message,
-                    );
+                    let result = job.job.deliver_using(config.as_ref(), send);
                     (id, result)
                 })
                 .await;

@@ -241,17 +241,6 @@ pub(super) fn queue_sent_back(
     deferred::queue_sent_back(root, pull, head, ticket)
 }
 
-/// Keep a failed approval for retry; a confirmed one leaves no record.
-pub(super) fn record_approval(
-    root: &Path,
-    url: &str,
-    head: &str,
-    watched: bool,
-    result: &Result<(), DeliveryError>,
-) -> std::io::Result<bool> {
-    deferred::record_approval(root, url, head, watched, result)
-}
-
 pub(super) fn left_listing(still_listed: bool) -> bool {
     change(true, still_listed) == Some(Effect::Leave)
 }
