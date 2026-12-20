@@ -376,8 +376,22 @@ def read_history(path):
                 for key in ('event', 'project', 'ticket', 'job'):
                     if not isinstance(row[key], str):
                         raise ValueError(f'invalid {key}')
+                score = row.get('collision')
+                if score is not None:
+                    if verdict(score) not in ('clear', 'exact_overlap', 'unknown_footprint', 'unavailable_roster'):
+                        raise ValueError('unknown collision verdict')
+                    for key in ('blockers', 'missing', 'unknown'):
+                        if key in score['verdict'] and not isinstance(score['verdict'][key], list):
+                            raise ValueError(f'invalid {key} in collision verdict')
+                mark = row.get('collision_roster')
+                if mark is not None:
+                    instant(mark['at'])
+                    for pull in mark['pulls'] or ():
+                        for key in ('url', 'headRefName'):
+                            if not isinstance(pull['pin'][key], str):
+                                raise ValueError(f'invalid roster pin {key}')
                 rows.append(row)
-            except (KeyError, TypeError, ValueError):
+            except (AttributeError, KeyError, TypeError, ValueError):
                 malformed += 1
     return rows, malformed
 

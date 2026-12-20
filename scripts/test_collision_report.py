@@ -83,6 +83,7 @@ class ReportTest(unittest.TestCase):
         history.write_text('\n'.join(map(json.dumps, [
             line('granted', START), line('collision', '2026-12-20T01:00:00Z', 'clear'),
             line('granted', AT, 'exact_overlap'),
+            dict(line('collision', AT), collision={'invalid': True}),
         ])).replace('2026-', '2020-'))
         output = subprocess.check_output([
             sys.executable, report.__file__, '--docket-root', str(self.project.path),
@@ -93,6 +94,7 @@ class ReportTest(unittest.TestCase):
         result = json.loads(output)
         self.assertEqual(result['scoring_rule'], 'rule-1')
         self.assertEqual(result['merge_policy'], 'policy-1')
+        self.assertTrue(any('1 malformed wait lines skipped' in error for error in result['problems']))
         entry = result['projects']['demo']
         self.assertEqual(entry['window_start'], '2020-12-20T02:00:00+00:00')
         self.assertEqual(entry['window_end_exclusive'], '2020-12-21T02:00:00+00:00')
