@@ -153,7 +153,11 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let id = &ticket.id;
-        let state = slot.state.label();
+        let state = match slot.tone {
+            Tone::Deadline => "Slot granted",
+            Tone::Warning => "Building",
+            Tone::Supporting | Tone::Error => "Waiting for a slot",
+        };
         let small = self.compact_work();
         let status = div()
             .text_size(px(12.))

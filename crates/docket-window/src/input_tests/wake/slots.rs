@@ -110,15 +110,15 @@ fn slot_details_are_visible_while_rows_are_collapsed() {
     let history = History::new(&docket_platform::data_dir().unwrap());
     let now = jiff::Timestamp::now();
     for (job, state, detail) in [
-        (JobKind::New, "waiting for a slot", "next in line"),
+        (JobKind::New, "Waiting for a slot", "next in line"),
         (
             JobKind::DesignRound,
-            "waiting for a slot",
+            "Waiting for a slot",
             "Design round · next in line",
         ),
         (
             JobKind::FixRound,
-            "waiting for a slot",
+            "Waiting for a slot",
             "Fix round · next in line",
         ),
     ] {
@@ -172,7 +172,7 @@ fn check_slot_outcomes(
         s,
         crate::SlotReading::Ranked(observe(&[repo], &[("test-1.1", JobKind::New)], &[], 1, now)),
     );
-    s.bounds("slot granted test-1.1");
+    s.bounds("Slot granted test-1.1");
     s.bounds(&format!(
         "Start by {}",
         minute(now.checked_add(duration).unwrap())
@@ -190,11 +190,13 @@ fn check_slot_outcomes(
         s,
         crate::SlotReading::Ranked(observe(&[repo], &[("test-1.1", JobKind::New)], &[], 1, now)),
     );
+    s.bounds("Waiting for a slot test-1.1");
     s.bounds(&format!(
         "Slot passed on: the coordinator didn't start it by {}",
         minute(old.checked_add(duration).unwrap())
     ));
     set_reading(s, crate::SlotReading::Paused("permission denied".into()));
+    s.bounds("Waiting for a slot test-1.1");
     s.bounds("Slots paused: history not saved (permission denied). Try again.");
     history
         .append(&[WaitLine::new(
@@ -209,7 +211,7 @@ fn check_slot_outcomes(
         s,
         crate::SlotReading::Ranked(observe(&[repo], &[], &["test-1.1"], 1, now)),
     );
-    s.bounds("building test-1.1");
+    s.bounds("Building test-1.1");
     s.bounds("Started without a slot grant");
 }
 
