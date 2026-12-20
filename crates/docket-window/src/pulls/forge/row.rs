@@ -18,6 +18,7 @@ pub(in crate::pulls) struct Pull {
     pub(in crate::pulls) sources: Arc<Sources>,
     pub(in crate::pulls) body: Arc<str>,
     pub(in crate::pulls) screenshots: usize,
+    pub(in crate::pulls) is_cross_repository: Option<bool>,
 }
 
 impl Deref for Pull {
@@ -35,6 +36,18 @@ impl DerefMut for Pull {
 }
 
 impl Pull {
+    pub(in crate::pulls) fn collision_pin(&self) -> Option<docket_core::slots::collision::PullPin> {
+        Some(docket_core::slots::collision::PullPin {
+            url: self.url.clone(),
+            number: self.number,
+            head_ref_name: self.head_ref_name.clone(),
+            head_ref_oid: self.head_ref_oid.clone(),
+            base_ref_name: self.base_ref_name.clone(),
+            base_ref_oid: self.base_ref_oid.clone(),
+            cross_repo: self.is_cross_repository?,
+        })
+    }
+
     pub(in crate::pulls) fn is_sent_back_at_head(&self) -> bool {
         self.sent_back
             .as_ref()
