@@ -1000,12 +1000,12 @@ impl Theme {
             .detail
             .split_once(" · ")
             .filter(|_| state != State::Closed)
-            .map(|(_id, detail)| {
+            .map(|(_, detail)| {
                 let detail = if slot && compact { "Slot wait" } else { detail };
                 div()
                     .text_size(px(11.5))
                     .text_color(rgb(color))
-                    .map(crate::hit!(format!("board {_id} · {detail}")))
+                    .map(crate::hit!(format!("board {} · {detail}", card.ticket.id)))
                     .when(slot, |d| {
                         d.flex()
                             .items_center()
