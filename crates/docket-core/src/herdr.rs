@@ -45,6 +45,7 @@ pub(crate) struct Terminal {
     pub(crate) address: Option<String>,
     pub(crate) name: Option<String>,
     pub(crate) created_ms: Option<u64>,
+    turn: Option<u64>,
     pub(crate) finished_ms: Option<u64>,
     pub(crate) exit_code: Option<i32>,
     state: State,
@@ -240,17 +241,82 @@ fn visit_self_builds<'a>(
     }
 }
 
+/// A Herdr turn within one lifetime of a terminal address.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct BuildTurn {
+    address: String,
+    created_ms: u64,
+    turn: u64,
+}
+
+impl BuildTurn {
+    /// Herdr increments `turn` when status leaves working. An advance on the
+    /// same terminal, compared to a stopped baseline, proves a turn ran.
+    pub(crate) fn advanced_from(&self, before: &Self) -> bool {
+        self.address == before.address
+            && self.created_ms == before.created_ms
+            && self.turn > before.turn
+    }
+}
+
+/// A uniquely identifiable live build's status and turn evidence.
+#[derive(Clone, Debug)]
+pub struct BuildObservation {
+    pub(crate) identity: BuildTurn,
+    status: ObservedStatus,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ObservedStatus {
+    Idle,
+    Working,
+    Other,
+}
+
+impl BuildObservation {
+    pub(crate) fn initial_idle_turn(&self) -> Option<&BuildTurn> {
+        (self.status == ObservedStatus::Idle && self.identity.turn == 0).then_some(&self.identity)
+    }
+
+    pub(crate) fn is_working_turn(&self, turn: &BuildTurn) -> bool {
+        self.status == ObservedStatus::Working && self.identity == *turn
+    }
+}
+
 impl Snapshot {
-    /// Tickets on live, labelled build terminals in any turn state. Excludes
-    /// scratch terminals, issue chats and inferred builds without a live label.
+    /// Tickets on live, labelled build terminals in any turn state. Their
+    /// turn evidence is available only for a single, identifiable terminal.
     #[must_use]
-    pub fn live_build_ids(&self) -> BTreeSet<String> {
-        self.terminals
-            .values()
-            .filter_map(Terminal::build)
-            .flat_map(|(label, _)| ticket_ids(label))
-            .map(str::to_owned)
-            .collect()
+    pub fn live_build_turns(&self) -> BTreeMap<String, Option<BuildObservation>> {
+        let mut builds = BTreeMap::new();
+        for (address, terminal) in &self.terminals {
+            let Some((label, _)) = terminal.build() else {
+                continue;
+            };
+            let status = match terminal.status.as_ref().map(|s| s.state.as_str()) {
+                Some("idle") => ObservedStatus::Idle,
+                Some("working") => ObservedStatus::Working,
+                _ => ObservedStatus::Other,
+            };
+            let observation = terminal
+                .created_ms
+                .zip(terminal.turn)
+                .map(|(created_ms, turn)| BuildObservation {
+                    identity: BuildTurn {
+                        address: address.clone(),
+                        created_ms,
+                        turn,
+                    },
+                    status,
+                });
+            for id in ticket_ids(label).collect::<BTreeSet<_>>() {
+                builds
+                    .entry(id.to_owned())
+                    .and_modify(|evidence| *evidence = None)
+                    .or_insert_with(|| observation.clone());
+            }
+        }
+        builds
     }
 
     #[must_use]

@@ -238,6 +238,8 @@ mod tests {
         job: String,
         #[serde(default)]
         ungranted: bool,
+        #[serde(default)]
+        continued: bool,
         total: Option<usize>,
     }
 
@@ -349,6 +351,10 @@ mod tests {
         labels: HerdrLabels<'a>,
         #[serde(skip_serializing_if = "Option::is_none")]
         status: Option<HerdrStatus<'a>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        created_ms: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        turn: Option<u64>,
     }
 
     #[derive(Serialize)]
@@ -376,18 +382,45 @@ mod tests {
         home: &Path,
         terminals: impl IntoIterator<Item = (HerdrLabels<'a>, Option<&'a str>)>,
     ) {
-        let replies: Vec<String> = terminals
-            .into_iter()
-            .enumerate()
-            .map(|(i, (labels, state))| {
-                let terminal = HerdrTerminal {
+        install_herdr(
+            home,
+            terminals
+                .into_iter()
+                .enumerate()
+                .map(|(i, (labels, state))| HerdrTerminal {
                     address: format!("t{i}"),
                     state: "live",
                     labels,
                     status: state.map(|state| HerdrStatus { state }),
-                };
+                    created_ms: None,
+                    turn: None,
+                }),
+        );
+    }
+
+    fn herdr_turn(home: &Path, ticket: &str, state: &str, created_ms: u64, turn: u64) {
+        install_herdr(
+            home,
+            [HerdrTerminal {
+                address: "t0".to_owned(),
+                state: "live",
+                labels: HerdrLabels {
+                    ticket,
+                    ..HerdrLabels::default()
+                },
+                status: Some(HerdrStatus { state }),
+                created_ms: Some(created_ms),
+                turn: Some(turn),
+            }],
+        );
+    }
+
+    fn install_herdr<'a>(home: &Path, terminals: impl IntoIterator<Item = HerdrTerminal<'a>>) {
+        let replies: Vec<String> = terminals
+            .into_iter()
+            .map(|terminal| {
                 let reply = serde_json::to_string(&terminal).unwrap();
-                format!("t{i}) echo '{reply}' ;;")
+                format!("{}) echo '{reply}' ;;", terminal.address)
             })
             .collect();
         let list: Vec<String> = (0..replies.len())
@@ -846,6 +879,48 @@ esac
     }
 
     #[test]
+    fn an_idle_launch_keeps_its_grant_for_its_first_working_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, std::slice::from_ref(&id));
+
+        herdr_turn(&home, &id, "idle", 100, 0);
+        let idle = read(&home, &home);
+        assert_eq!(idle.running, Some(0));
+        assert_eq!(idle.free, Some(1));
+        assert!(idle.granted.is_empty(), "{idle:?}");
+
+        herdr_turn(&home, &id, "working", 100, 0);
+        let working = read(&home, &home);
+        assert_eq!(working.running, Some(1));
+        assert!(working.ungranted.is_empty(), "{working:?}");
+        let replayed = read(&home, &home);
+        assert!(replayed.ungranted.is_empty(), "{replayed:?}");
+        let history = lines(&home);
+        assert!(history.iter().all(|line| !line.ungranted), "{history:?}");
+        let starts: Vec<bool> = history
+            .iter()
+            .filter(|line| line.event == "started")
+            .map(|line| line.continued)
+            .collect();
+        assert_eq!(starts, [false, true], "{history:?}");
+
+        // Its next turn is a new job: this launch does not cover future work.
+        herdr_turn(&home, &id, "done", 100, 1);
+        read(&home, &home);
+        herdr_turn(&home, &id, "working", 100, 1);
+        let later = read(&home, &home);
+        let [warning] = later.ungranted.as_slice() else {
+            panic!("expected an ungranted warning for the second turn: {later:?}");
+        };
+        assert_eq!(warning.ticket, id);
+    }
+
+    #[test]
     fn issue_chat_and_scratch_labels_do_not_use_grants() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
@@ -1062,6 +1137,66 @@ esac
             (started.job.as_str(), started.ungranted),
             ("fix_round", false)
         );
+    }
+
+    #[test]
+    fn a_fix_round_ended_between_reads_uses_its_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let fix = go(&home, &home, &[]);
+        herdr_turn(&home, &fix, "done", 100, 7);
+        ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
+        assert_eq!(tickets(&read(&home, &home).granted), [fix.as_str()]);
+        let next = go(&home, &home, &[]);
+
+        // Advance the grant's age without replacing the evidence the CLI saved.
+        let history = docket_core::slots::history::History::new(&home.join(".local/share/docket"));
+        let mut saved = history.read().unwrap();
+        for line in &mut saved {
+            line.at = jiff::Timestamp::MIN;
+        }
+        std::fs::remove_file(history.path()).unwrap();
+        history.append(&saved).unwrap();
+
+        // Herdr counted the intervening working turn; Docket never saw it working.
+        herdr_turn(&home, &fix, "done", 100, 8);
+        let shown = read(&home, &home);
+        let history = lines(&home);
+        let events: Vec<_> = history
+            .iter()
+            .filter(|line| line.ticket == fix)
+            .map(|line| (line.event.as_str(), line.job.as_str(), line.ungranted))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                ("startable", "fix_round", false),
+                ("waiting", "fix_round", false),
+                ("granted", "fix_round", false),
+                ("started", "fix_round", false),
+                ("freed", "fix_round", false),
+            ]
+        );
+        assert_eq!(shown.running, Some(0));
+        assert_eq!(shown.next, [next]);
+    }
+
+    #[test]
+    fn a_reused_terminal_address_does_not_prove_a_fix_round_ran() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let fix = go(&home, &home, &[]);
+        herdr_turn(&home, &fix, "done", 100, 7);
+        ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
+
+        herdr_turn(&home, &fix, "done", 200, 8);
+        assert_eq!(tickets(&read(&home, &home).granted), [fix.as_str()]);
+        let history = lines(&home);
+        assert_eq!(history.last().unwrap().event, "granted", "{history:?}");
     }
 
     #[test]
