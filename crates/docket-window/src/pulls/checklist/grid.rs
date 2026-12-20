@@ -161,7 +161,14 @@ fn heading(p: &Pull, problems: usize, ready: bool) -> String {
     }
 }
 
-pub(super) fn render(shell: &Shell, p: &Pull, t: Theme, cx: &Context<Shell>, panel: Div) -> Div {
+pub(super) fn render(
+    shell: &Shell,
+    p: &Pull,
+    t: Theme,
+    cx: &Context<Shell>,
+    panel: Div,
+    align_controls: bool,
+) -> Div {
     let r = &p.review;
     let (problems, passed): (Vec<_>, Vec<_>) = r.changes.iter().partition(|c| failed(p, c));
     let open = shell.pulls.disclosures.get(&p.url) == Some(&State::Open);
@@ -198,8 +205,12 @@ pub(super) fn render(shell: &Shell, p: &Pull, t: Theme, cx: &Context<Shell>, pan
                 )
                 .when(local, |d| d.child(crate::local_evidence_pill(t))),
         );
+    let panel = panel.when(ready && align_controls, Styled::mr_1);
     if ready {
-        top = top.flex_wrap().child(disclosure(p, t, open, None, cx));
+        top = top
+            .flex_wrap()
+            .when(align_controls, |d| d.mr(px(-8.)))
+            .child(disclosure(p, t, open, None, cx).when(align_controls, Styled::ml_auto));
         if !open {
             return panel.child(top);
         }

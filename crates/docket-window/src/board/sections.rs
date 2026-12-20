@@ -148,7 +148,6 @@ impl Shell {
                 BoardRow::Heading("Finished", count) => {
                     let count = count.unwrap_or_default();
                     map_heading("Finished", format!("Finished · {count}"), t)
-                        .px_2()
                         .mb_1()
                         .map(crate::hit!(format!("Finished · {count}")))
                         .map(crate::hit!("map group Finished"))

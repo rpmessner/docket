@@ -1173,6 +1173,7 @@ impl Shell {
             .gap_2()
             .min_w_0()
             .max_w(gpui::relative(0.78))
+            .mr_1()
             .my(gpui::px(-4.))
             .child(button)
             .when(failed > 0, |d| {
@@ -1361,7 +1362,7 @@ impl Shell {
                 )
                 .child(div().flex_1());
         }
-        if let Some(panel) = self.evidence_panel(p, t, cx) {
+        if let Some(panel) = self.aligned_evidence_panel(p, t, cx) {
             block = block.child(panel);
         }
         if !p.review.gaps.is_empty()
@@ -1389,7 +1390,14 @@ impl Shell {
             }
         });
         // Chat follows the existing decision controls in keyboard order.
-        let row = row.children(chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()));
+        let row = row.children(chat.map(|button| {
+            button
+                .relative()
+                .right_1()
+                .tab_index(1)
+                .tab_stop(false)
+                .tab_group()
+        }));
         let actions = if state == State::Unrecorded && expanded {
             self.record_actions(repo, p, t, cx)
         } else {
