@@ -28,14 +28,23 @@ fn count_cell() -> Div {
 pub(super) fn map_heading(name: &str, title: String, t: Theme) -> Div {
     let row = div().text_size(px(13.)).line_height(px(18.));
     if name == "Finished" {
-        return row.text_color(rgb(t.muted)).child(title);
+        return row
+            .text_color(rgb(t.muted))
+            .map(crate::hit!(format!("Board heading {name}")))
+            .child(title);
     }
     let label = title.replacen(" (", " epics (", 1);
     row.flex()
         .items_center()
-        .px_2()
+        .pr_2()
         .gap_1()
-        .child(div().flex_1().min_w_0().child(label))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .map(crate::hit!(format!("Board heading {name}")))
+                .child(label),
+        )
         .children(
             crate::list::COLUMNS
                 .into_iter()

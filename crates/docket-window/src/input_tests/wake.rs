@@ -1827,6 +1827,41 @@ fn board_map() {
     }
 }
 
+fn add_unassigned_board_task(tickets: &Path) {
+    let task = fs::read_to_string(tickets.join("test-1.1.md")).expect("task");
+    fs::File::create_new(tickets.join("test-5.md"))
+        .expect("unassigned ticket")
+        .write_all(
+            task.replace("test-1.1", "test-5")
+                .replace("parent: test-1", "parent: null")
+                .as_bytes(),
+        )
+        .expect("unassigned task");
+}
+
+#[test]
+fn board_section_headings_share_the_outer_left_edge() {
+    for width in [658., 1198.] {
+        let mut s = board_fixture(width, 4);
+        add_unassigned_board_task(&s.dir.path().join("alpha/tickets"));
+        reload_override(&mut s);
+        s.hit("Board");
+        s.hit("All");
+        s.draw();
+        // The probe is inside the All chip's 1 px border.
+        let left = s.bounds("All").left() - gpui::px(1.);
+        let headings = [
+            "Active",
+            "Cross-blocked",
+            "Idle",
+            "Finished",
+            "Outside epics",
+        ];
+        let edges = headings.map(|name| s.bounds(&format!("Board heading {name}")).left());
+        assert_eq!(edges, [left; 5], "{width}px: {headings:?}");
+    }
+}
+
 #[test]
 fn board_finished_and_unassigned() {
     if !isolated("board_finished_and_unassigned") {
@@ -1845,15 +1880,7 @@ fn board_finished_and_unassigned() {
             )
             .expect("task");
     }
-    let task = fs::read_to_string(tickets.join("test-1.1.md")).expect("task");
-    fs::File::create_new(tickets.join("test-5.md"))
-        .expect("ticket")
-        .write_all(
-            task.replace("test-1.1", "test-5")
-                .replace("parent: test-1", "parent: null")
-                .as_bytes(),
-        )
-        .expect("unassigned");
+    add_unassigned_board_task(&tickets);
     reload_override(&mut s);
     s.graph();
     s.hit("Epic map");
