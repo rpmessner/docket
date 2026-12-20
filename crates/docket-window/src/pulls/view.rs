@@ -1350,6 +1350,7 @@ impl Shell {
                     .child(name)
             }),
         ))
+        .children(self.approval_notice_line(repo, p, state, t, cx))
         .children(self.check_lines(p, t, expanded, cx));
         if let Some(earlier) = cache.and_then(|c| c.stale(p, questions)) {
             block = block.child(earlier_receipt(t, self.pulls.earlier_label(&earlier)));

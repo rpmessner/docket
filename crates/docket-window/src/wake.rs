@@ -31,6 +31,7 @@ impl PullSubject {
 #[derive(Clone, Default)]
 pub(super) struct Receipts {
     saved: Option<store::Book>,
+    capped: Vec<docket_core::owner_ops::notice_book::Subject>,
     replay: round::Replay,
     problem: Option<String>,
     known: std::collections::BTreeSet<String>,
@@ -430,6 +431,12 @@ impl Shell {
             .retain(|root, _| model.active_projects().any(|(_, r)| &r.root == root));
         for (root, queue) in &model.queue {
             if self.silent(model, root) {
+                if refresh && let Ok(book) = store::load(root) {
+                    self.wakes
+                        .entry(root.clone())
+                        .or_default()
+                        .observe_capped(root, &book);
+                }
                 continue;
             }
             let Some(repo) = model

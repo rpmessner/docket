@@ -1,6 +1,9 @@
 use super::{Checkout, Event, Icon, Pull, Receipt, Shell, State, Theme, decision};
 use crate::kit::{self, State as Face};
-use crate::pulls::design::{Evidence, picture};
+use crate::pulls::{
+    design::{Evidence, picture},
+    notice,
+};
 use docket_core::pull::sent_back::{Delivery, Record};
 use gpui::{Div, Stateful, div, prelude::*, px, rgb};
 
@@ -172,6 +175,70 @@ impl Shell {
         (send, note)
     }
 
+    pub(super) fn approval_notice_line(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        state: State,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        const WARNING: &str = "Approval notice not confirmed";
+        if state != State::Approved {
+            return None;
+        }
+        let busy = self.approval_notice(repo, p)? == notice::State::Resending;
+        let copy = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(t.colors[0]))
+                    .map(crate::hit!(WARNING))
+                    .child(WARNING),
+            )
+            .child(div().text_color(rgb(t.muted)).child(if busy {
+                "Waiting for delivery confirmation."
+            } else {
+                "Docket stopped trying to notify the coordinator."
+            }));
+        let root = repo.root.clone();
+        let pull = p.clone();
+        let face = if busy {
+            Face::Busy("Resending…")
+        } else {
+            Face::Rest
+        };
+        let button = kit::secondary(
+            t,
+            ("resend-approval-notice", p.number),
+            "Resend notice".into(),
+            face,
+        )
+        .map(crate::hit!(if busy {
+            "Resending…"
+        } else {
+            "Resend notice"
+        }))
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            cx.stop_propagation();
+            shell.resend_approval(&root, &pull, cx);
+        }));
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_3()
+                .gap_y_1()
+                .text_size(px(13.))
+                .child(copy)
+                .child(button),
+        )
+    }
+
     fn approval_button(
         &self,
         repo: &Checkout,
@@ -190,6 +257,11 @@ impl Shell {
                     .border_1()
                     .border_color(gpui::transparent_black())
                     .id(("approve", p.number));
+            let receipt = if self.approval_notice(repo, p).is_some() {
+                None
+            } else {
+                self.resent_approval(repo, p).or(receipt)
+            };
             return (done, approved(t, receipt, self.parked(&repo.root)));
         }
         if state == State::Checking {
