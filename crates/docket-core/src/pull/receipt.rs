@@ -10,12 +10,21 @@ use super::{
     valid_head,
 };
 use serde::{Deserialize, Serialize};
-pub use store::{PairedPublish, Store};
+pub use store::{Allowed, PairedPublish, Store};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     OwnerApproved,
+    /// docket-0my: every changed path is under `tickets/` or `builds/`, into the work branch, required
+    /// checks pass and the project turned records merges on. No owner approval.
+    RecordsOnly,
+    /// docket-p9m.8: the owner approved an earlier head and every commit since is a clean tip
+    /// merge. Reported with `approved_head`.
+    ApprovalCarried,
+    /// docket-p9m.10: approved, but the ticket the head branch names waits on an open ticket.
+    /// Reported with `blockers`; never approved.
+    Blocked,
     Missing,
     Malformed,
     UnsupportedVersion,
@@ -36,9 +45,42 @@ pub enum Verdict {
     Unconfigured,
 }
 
+/// Why an open pull request may not merge (`Store::merge_verdict`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Every refusal but an open blocker.
+    Verdict(Verdict),
+    /// docket-p9m.10: the ticket the head branch names waits on these open tickets, as its
+    /// `blocked_by` lists them. Never empty.
+    Blocked(Vec<String>),
+}
+
+impl Refused {
+    /// The reported reason: `Verdict::Blocked` for open blockers.
+    #[must_use]
+    pub const fn reason(&self) -> Verdict {
+        match self {
+            Self::Verdict(verdict) => *verdict,
+            Self::Blocked(_) => Verdict::Blocked,
+        }
+    }
+}
+
+impl From<Verdict> for Refused {
+    fn from(verdict: Verdict) -> Self {
+        Self::Verdict(verdict)
+    }
+}
+
 /// One GitHub `statusCheckRollup` entry (`CheckRun` or `StatusContext`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct CheckRollup {
+    /// `CheckRun` name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `StatusContext` context.
+    #[serde(default)]
+    pub context: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
     #[serde(default)]

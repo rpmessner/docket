@@ -1,0 +1,538 @@
+//! docket-u0h: the Results tab at the window seam, and the captures for review.
+//! Captures run only when `U0H_SHOTS` names a directory.
+use super::*;
+use docket_core::question::review::{Comment, Decision, Drafts, Next, State as Stage, Verdict};
+use docket_core::question::{Action, Asker, Draft, Kind, Question, Questions, State as Status};
+use docket_platform::Appearance::{self, Dark, Light};
+use gpui::EntityInputHandler as _;
+
+const RESEARCH: &str = "harbour-7";
+const NOTE: &str = "notes/research/live-delays.md";
+const FEEDS: &str = "notes/research/delay-feeds.md";
+const NOTE_TEXT: &str = include_str!("results/live-delays.txt");
+
+fn put(path: &std::path::Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::File::create(path)
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+}
+
+fn feeds() -> String {
+    (1..=27).fold(
+        String::from("# Delay feeds\n\n## Pier feed\n\n"),
+        |mut text, n| {
+            std::fmt::Write::write_fmt(&mut text, format_args!("Line {n} of the feed survey.\n"))
+                .unwrap();
+            text
+        },
+    )
+}
+
+type Seed = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    &'static str,
+);
+
+const TICKETS: [Seed; 8] = [
+    (
+        "harbour-1",
+        "Evening timetable updates",
+        "epic",
+        "open",
+        None,
+        "",
+    ),
+    (
+        "harbour-1.1",
+        "Refresh pier departures on reconnect",
+        "task",
+        "in_progress",
+        Some("harbour-1"),
+        "",
+    ),
+    (
+        "harbour-1.2",
+        "Keep evening ferry departures on the board",
+        "task",
+        "open",
+        Some("harbour-1"),
+        "",
+    ),
+    (
+        "harbour-2.1",
+        "Show platform changes in station alerts",
+        "task",
+        "open",
+        Some("harbour-1"),
+        "",
+    ),
+    (
+        RESEARCH,
+        "Research: how other ferry apps show live delays",
+        "task",
+        "in_progress",
+        None,
+        "wayfinder:research",
+    ),
+    (
+        "harbour-7.1",
+        "Show the delay cause",
+        "task",
+        "deferred",
+        Some(RESEARCH),
+        "",
+    ),
+    (
+        "harbour-7.2",
+        "Mark stale estimates",
+        "task",
+        "deferred",
+        Some(RESEARCH),
+        "",
+    ),
+    (
+        "harbour-7.3",
+        "Keep late sailings listed",
+        "task",
+        "deferred",
+        Some(RESEARCH),
+        "",
+    ),
+];
+
+fn seed_tickets(root: &std::path::Path, readable: bool) {
+    for args in [
+        vec!["init", "-q"],
+        vec!["remote", "add", "origin", "git@github.com:demo/harbour.git"],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    put(&root.join("docket.toml"), "prefix='harbour'\n");
+    for (id, title, typ, status, parent, labels) in TICKETS {
+        let mut text = COMPLETE
+            .replace("test-1", id)
+            .replace("Read me", title)
+            .replace("type: task", &format!("type: {typ}"))
+            .replace("status: open", &format!("status: {status}"))
+            .replace("labels: []", &format!("labels: [{labels}]"));
+        if let Some(p) = parent {
+            text = text.replace("parent: null", &format!("parent: {p}"));
+        }
+        put(&root.join(format!("tickets/{id}.md")), &text);
+    }
+    if readable {
+        put(&root.join(NOTE), NOTE_TEXT);
+    }
+    put(&root.join(FEEDS), &feeds());
+    let go = root.join(".git/docket/go");
+    fs::create_dir_all(go.join("history")).unwrap();
+    for id in [
+        "harbour-1.1",
+        RESEARCH,
+        "harbour-7.1",
+        "harbour-7.2",
+        "harbour-7.3",
+    ] {
+        put(
+            &go.join(id),
+            r#"{"by":"owner","at":"2026-12-15T12:00:00Z"}"#,
+        );
+    }
+}
+
+fn comment(section: &str, text: &str) -> Comment {
+    Comment {
+        note: NOTE.into(),
+        section: section.into(),
+        text: text.into(),
+    }
+}
+
+fn two_comments() -> [Comment; 2] {
+    [
+        comment(
+            "1. Where delay data comes from",
+            "The pier feed is ours, not a third party. Re-check the latency figure against our own logs before anything is built on it.",
+        ),
+        comment(
+            "Gaps for harbour",
+            "Gap 3 is already covered by harbour-2.1. Drop it or say how it differs.",
+        ),
+    ]
+}
+
+/// The other open question, and the research build's report.
+fn seed_questions(root: &std::path::Path, drafts: &[Comment]) -> (Vec<Question>, String) {
+    let store = Questions::open(root).unwrap();
+    let other = store
+        .create(Draft {
+            ticket: Some("harbour-1.1".into()),
+            pull: None,
+            kind: Kind::Choice,
+            title: "Retry cadence after pier feed drops".into(),
+            ask: "How often should the departures board retry when the pier feed disconnects?"
+                .into(),
+            recommendation: Some("Every 15 seconds with backoff".into()),
+            options: vec![
+                "Every 15 seconds with backoff".into(),
+                "Manual refresh only".into(),
+            ],
+            evidence: vec!["harbour-1.1".into()],
+            asked_by: None,
+        })
+        .unwrap();
+    let review = store
+        .report(
+            RESEARCH,
+            "How other ferry apps show live delays".into(),
+            "Results from harbour-7".into(),
+            vec![NOTE.into(), FEEDS.into()],
+            Some(Asker {
+                name: None,
+                address: "t42".into(),
+            }),
+        )
+        .unwrap();
+    let id = review.header.id.clone();
+    Drafts::open(root).unwrap().save(&id, drafts).unwrap();
+    (vec![other, review], id)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum View {
+    Review,
+    Comment,
+    Next,
+    SentBack,
+    Accepted,
+    Unreadable,
+}
+
+struct Scene {
+    s: Session,
+    root: std::path::PathBuf,
+    review: String,
+}
+
+fn scene(width: f32, appearance: Appearance, view: View) -> Scene {
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("harbour");
+    fs::create_dir_all(&root).unwrap();
+    seed_tickets(&root, view != View::Unreadable);
+    let drafts = if view == View::Unreadable {
+        Vec::new()
+    } else {
+        two_comments().to_vec()
+    };
+    let (questions, review) = seed_questions(&root, &drafts);
+    let mut model = Model::default();
+    model.add_repo(docket_core::Repository::load(&root).unwrap());
+    model.questions.insert(root.clone(), questions);
+    model.theme = crate::theme::Theme::default()
+        .resolve(Some(appearance))
+        .pinned();
+    shell.model = Some(model);
+    let mut s = Session::with_shell(shell, dir, width, 780.);
+    s.app.run_until_parked();
+    s.draw();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.live = Some(["harbour-1.1".to_owned(), RESEARCH.to_owned()].into());
+    });
+    s.draw();
+    if width < 800. {
+        s.hit("Decisions");
+        s.draw();
+    }
+    s.hit("tab Results 1");
+    s.draw();
+    Scene { s, root, review }
+}
+
+fn heading_index(section: &str) -> usize {
+    crate::markdown::parse(NOTE_TEXT)
+        .iter()
+        .position(|b| {
+            b.kind == crate::markdown::Kind::Heading(2)
+                && b.spans.iter().map(|s| s.text.as_str()).collect::<String>() == section
+        })
+        .unwrap()
+}
+
+impl Session {
+    fn write_comment(&mut self, text: &str) {
+        let editor = self
+            .shell
+            .update(&mut self.app, |s, _| s.composer_editor().unwrap());
+        self.app
+            .update_window(self.handle.into(), |_, w, cx| {
+                editor.update(cx, |input, cx| {
+                    assert!(input.focus.is_focused(w));
+                    input.replace_text_in_range(None, text, w, cx);
+                });
+            })
+            .unwrap();
+        self.draw();
+    }
+}
+
+fn review_question(root: &std::path::Path, id: &str) -> Question {
+    Questions::open(root).unwrap().show(id).unwrap()
+}
+
+fn stage(root: &std::path::Path) -> Stage {
+    let rows = Questions::open(root).unwrap().list().unwrap();
+    docket_core::question::review::stage(&rows, RESEARCH)
+}
+
+#[test]
+fn results_tab_shows_only_while_a_review_waits() {
+    let mut c = scene(1198., Dark, View::Review);
+    assert!(c.s.visible("tab Results 1"));
+    assert!(c.s.visible("Results header"));
+    // The review is not a second question.
+    assert!(c.s.visible("tab Questions 1"));
+    c.s.hit("tab Questions 1");
+    c.s.draw();
+    assert!(c.s.visible("tab Results 1"));
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("harbour");
+    fs::create_dir_all(&root).unwrap();
+    seed_tickets(&root, true);
+    let mut model = Model::default();
+    model.add_repo(docket_core::Repository::load(&root).unwrap());
+    shell.model = Some(model);
+    let mut plain = Session::with_shell(shell, dir, 1198., 780.);
+    plain.draw();
+    assert!(!plain.visible("tab Results 0"));
+    assert!(!plain.visible("tab Results 1"));
+    drop(c.root);
+}
+
+#[test]
+fn comment_then_send_back_records_the_verdict_for_the_build() {
+    let mut c = scene(1198., Light, View::Unreadable);
+    // Unreadable scene has no drafts; make the note readable to comment on it.
+    put(&c.root.join(NOTE), NOTE_TEXT);
+    c.s.draw();
+    c.s.draw();
+    c.s.hit(&format!("Comment {}", heading_index("Summary")));
+    c.s.draw();
+    assert!(c.s.visible("Comment composer"));
+    c.s.write_comment("Split ferries out of this table");
+    c.s.hit("Save comment");
+    c.s.draw();
+    assert!(!c.s.visible("Comment composer"));
+    let saved = Drafts::open(&c.root).unwrap().load(&c.review).unwrap();
+    assert_eq!(
+        saved,
+        [comment("Summary", "Split ferries out of this table")]
+    );
+    c.s.hit("Send back");
+    c.s.draw();
+    let q = review_question(&c.root, &c.review);
+    assert_eq!(q.header.status, Status::Answered);
+    assert_eq!(
+        q.header.answer,
+        Some(Action::Review(Verdict {
+            decision: Decision::SendBack,
+            next: None,
+            comments: saved,
+        }))
+    );
+    assert_eq!(stage(&c.root), Stage::Revising);
+    assert!(c.s.visible("Review receipt"));
+    assert_eq!(Drafts::open(&c.root).unwrap().load(&c.review).unwrap(), []);
+}
+
+#[test]
+fn accept_and_file_tickets_closes_the_research_ticket() {
+    let mut c = scene(1198., Dark, View::Review);
+    c.s.hit("Accept and next");
+    c.s.draw();
+    c.s.hit("Accept and file tickets");
+    c.s.draw();
+    let q = review_question(&c.root, &c.review);
+    let Some(Action::Review(verdict)) = q.header.answer else {
+        panic!("expected a verdict");
+    };
+    assert_eq!(
+        (verdict.decision, verdict.next),
+        (Decision::Accept, Some(Next::File))
+    );
+    assert_eq!(verdict.comments, two_comments());
+    assert_eq!(stage(&c.root), Stage::Accepted);
+    let repo = docket_core::Repository::load(&c.root).unwrap();
+    assert_eq!(
+        repo.get(RESEARCH).unwrap().status(),
+        docket_core::Status::Closed
+    );
+    assert!(c.s.visible("Review receipt"));
+}
+
+#[test]
+fn an_unreadable_note_stops_accept_and_send_back_names_it() {
+    let mut c = scene(1198., Light, View::Unreadable);
+    assert!(c.s.visible("Unreadable note"));
+    c.s.hit("Accept");
+    c.s.draw();
+    assert_eq!(stage(&c.root), Stage::Waiting);
+    c.s.hit("Send back");
+    c.s.draw();
+    let q = review_question(&c.root, &c.review);
+    let Some(Action::Review(verdict)) = q.header.answer else {
+        panic!("expected a verdict");
+    };
+    assert_eq!(verdict.decision, Decision::SendBack);
+    assert_eq!(verdict.comments.len(), 1);
+    assert_eq!(verdict.comments[0].note, NOTE);
+    assert_eq!(verdict.comments[0].section, "");
+}
+
+#[test]
+fn review_comment_escape_cancels_unsaved() {
+    let mut c = scene(1198., Dark, View::Review);
+    let before = Drafts::open(&c.root).unwrap().load(&c.review).unwrap();
+    c.s.hit(&format!("Comment {}", heading_index("Summary")));
+    c.s.draw();
+    c.s.write_comment("Not kept");
+    c.s.list_key("escape");
+    assert!(!c.s.visible("Comment composer"));
+    // Esc closes the composer only; the review stays open.
+    assert!(c.s.visible("Results header"));
+    assert_eq!(
+        Drafts::open(&c.root).unwrap().load(&c.review).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn review_comment_ctrl_enter_saves_like_save() {
+    let mut c = scene(1198., Light, View::Review);
+    let before = Drafts::open(&c.root).unwrap().load(&c.review).unwrap();
+    c.s.hit(&format!("Comment {}", heading_index("Summary")));
+    c.s.draw();
+    c.s.write_comment("Saved from the keyboard");
+    c.s.list_key("ctrl-enter");
+    assert!(!c.s.visible("Comment composer"));
+    let saved = Drafts::open(&c.root).unwrap().load(&c.review).unwrap();
+    assert_eq!(saved.len(), before.len() + 1);
+    assert_eq!(
+        saved.last(),
+        Some(&comment("Summary", "Saved from the keyboard"))
+    );
+}
+
+#[test]
+fn review_comment_plain_enter_still_adds_a_line() {
+    let mut c = scene(1198., Light, View::Review);
+    c.s.hit(&format!("Comment {}", heading_index("Summary")));
+    c.s.draw();
+    c.s.write_comment("First");
+    c.s.list_key("enter");
+    c.s.write_comment("Second");
+    assert!(c.s.visible("Comment composer"));
+    c.s.hit("Save comment");
+    c.s.draw();
+    let saved = Drafts::open(&c.root).unwrap().load(&c.review).unwrap();
+    assert_eq!(saved.last(), Some(&comment("Summary", "First\nSecond")));
+}
+
+#[test]
+fn a_finished_review_cannot_be_commented() {
+    let mut c = scene(1198., Dark, View::Review);
+    c.s.hit("Accept");
+    c.s.draw();
+    assert!(c.s.visible("Review receipt"));
+    assert!(!c.s.visible(&format!("Comment {}", heading_index("Summary"))));
+    c.s.shell.update(&mut c.s.app, |shell, _| {
+        assert_eq!(shell.results_error(), None);
+    });
+}
+
+fn shot(s: &mut Session) -> Vec<u8> {
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.scale = 1.;
+        shell.graph.capture_motion = Some(cx.reduce_motion());
+        let (reply, bytes) = shell.request(Request::Shot);
+        assert!(!bytes.is_empty(), "{reply:?}");
+        bytes
+    })
+}
+
+const VIEWS: [(&str, f32, Appearance, View); 7] = [
+    ("review-1198-dark", 1198., Dark, View::Review),
+    ("review-658-light", 658., Light, View::Review),
+    ("comment-1198-light", 1198., Light, View::Comment),
+    ("next-658-dark", 658., Dark, View::Next),
+    ("sent-back-1198-dark", 1198., Dark, View::SentBack),
+    ("accepted-658-light", 658., Light, View::Accepted),
+    ("unreadable-1198-light", 1198., Light, View::Unreadable),
+];
+
+#[test]
+fn capture_results_tab() {
+    let Some(out) = std::env::var_os("U0H_SHOTS") else {
+        return;
+    };
+    let out = std::path::PathBuf::from(out);
+    fs::create_dir_all(&out).unwrap();
+    for (name, width, appearance, view) in VIEWS {
+        let mut c = scene(width, appearance, view);
+        match view {
+            View::Comment => {
+                c.s.shell.update(&mut c.s.app, |shell, _| {
+                    shell.results_scroll().set_offset(point(px(0.), px(-718.)));
+                });
+                c.s.draw();
+                c.s.draw();
+                c.s.hit(&format!(
+                    "Comment {}",
+                    heading_index("2. How delays are shown")
+                ));
+                c.s.draw();
+                c.s.write_comment(
+                    "Split ferries out of this table. Rail boards show platforms; we never do",
+                );
+            }
+            View::Next => {
+                c.s.hit("Accept and next");
+                c.s.draw();
+            }
+            View::SentBack => {
+                c.s.hit("Send back");
+                c.s.draw();
+                let id = c.review.clone();
+                c.s.shell.update(&mut c.s.app, |shell, _| {
+                    shell.settle_notice(&id, Ok(()));
+                });
+                c.s.draw();
+            }
+            View::Accepted => {
+                c.s.hit("Accept and next");
+                c.s.draw();
+                c.s.hit("Accept and file tickets");
+                c.s.draw();
+                c.s.shell.update(&mut c.s.app, |shell, _| {
+                    shell.receipt_coordinator("t2j6");
+                });
+                c.s.draw();
+            }
+            View::Review | View::Unreadable => {}
+        }
+        let bytes = shot(&mut c.s);
+        docket_platform::save_capture(&out.join(format!("after-{name}.png")), &bytes).unwrap();
+    }
+}

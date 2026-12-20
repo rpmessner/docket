@@ -249,12 +249,7 @@ impl From<RepositoryError> for BatchError {
     fn from(error: RepositoryError) -> Self {
         // Keep paths and arbitrary parser diagnostics out of the journal.
         let reason = match &error {
-            RepositoryError::Io { path, source }
-                if path.ends_with(".foreman-write-lock")
-                    && source.kind() == std::io::ErrorKind::AlreadyExists =>
-            {
-                cause(&error)
-            }
+            _ if error.is_write_locked() => cause(&error),
             RepositoryError::Io { source, .. } => source.kind().to_string(),
             RepositoryError::Parse { .. } => "Could not parse ticket".into(),
             RepositoryError::Invalid { reason, .. } => match reason.as_str() {
@@ -350,7 +345,9 @@ impl Shell {
             repo.undo_go(receipt, owner)?;
             Ok(None)
         } else {
-            Ok(Some(repo.mark_ready(ids, self.live.as_ref(), owner)?))
+            let saved = repo.mark_ready(ids, self.live.as_ref(), owner)?;
+            crate::jev::after_go(&repo.root);
+            Ok(Some(saved))
         }
     }
 }

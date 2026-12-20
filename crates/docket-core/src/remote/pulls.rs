@@ -59,6 +59,9 @@ pub fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
             ) => Some(false),
             Err(
                 Verdict::OwnerApproved
+                | Verdict::RecordsOnly
+                | Verdict::ApprovalCarried
+                | Verdict::Blocked
                 | Verdict::Malformed
                 | Verdict::UnsupportedVersion
                 | Verdict::WrongPull

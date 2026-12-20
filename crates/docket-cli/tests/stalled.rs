@@ -626,22 +626,24 @@ esac"#,
         let root = dir.path();
         fixture(root);
         assert_turn(root, "", "stalled", Some("unclaimed"), 0);
-        for (response, reviewed, checked) in [
-            ("branch", true, true),
-            ("closed", false, true),
-            ("", true, true), // body only
-            ("merged", false, true),
-            ("branch", true, true),
-            ("invalid", false, false),
+        // Each capacity read grants ROOT the free slot when it can start, and
+        // ready --go then reads it as granted; review ends the grant (left).
+        for (response, reviewed, checked, granted) in [
+            ("branch", true, true, false),
+            ("closed", false, true, false),
+            ("", false, true, true), // body only: a prose mention never reviews
+            ("merged", false, true, true),
+            ("branch", true, true, false),
+            ("invalid", false, false, false),
         ] {
             fs::File::create(root.join("pull"))
                 .unwrap()
                 .write_all(response.as_bytes())
                 .unwrap();
-            let (kind, pickup) = if reviewed {
-                ("in_review", "in_review")
-            } else {
-                ("stalled", "unclaimed")
+            let (kind, pickup) = match (reviewed, granted) {
+                (true, _) => ("in_review", "in_review"),
+                (false, true) => ("stalled", "granted"),
+                (false, false) => ("stalled", "unclaimed"),
             };
             assert_turn(root, "", kind, Some(pickup), 0);
             let ready = run(root, &["ready", "--go", "--json"]);
@@ -884,9 +886,17 @@ esac"#,
                 "{states}"
             );
         }
+        // Since nwi.13 a build that started and stopped waits for its
+        // coordinator's finishing ask: it never comes back as a new start.
+        let history = root.join("docket/wait-history.jsonl");
+        let started = fs::read_to_string(history).is_ok_and(|text| {
+            text.lines()
+                .any(|line| line.contains(r#""event":"started""#) && line.contains(ROOT))
+        });
         assert_eq!(
             capacity.next.iter().any(|id| id == ROOT),
-            pickup == Some("unclaimed")
+            matches!(pickup, Some("unclaimed" | "granted")) && !started,
+            "{states}"
         );
     }
 
@@ -951,7 +961,10 @@ esac"#,
                 "Open Filters. You should see Saved.",
             ],
         );
-        fs::File::create_new(root.join("pull")).unwrap();
+        fs::File::create_new(root.join("pull"))
+            .unwrap()
+            .write_all(b"branch match")
+            .unwrap();
         let flagged =
             || run(root, &["stalled", "--json"]).contains(r#""pull_request_is_the_ask":true"#);
         assert!(!flagged());
@@ -1122,10 +1135,62 @@ esac"#,
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
-        fs::File::create_new(root.join("pull")).unwrap();
+        fs::File::create_new(root.join("pull"))
+            .unwrap()
+            .write_all(b"branch match")
+            .unwrap();
         let pulls = report(root, "in_review");
         assert_eq!(pulls.skipped.len(), 1);
         assert!(pulls.tickets.iter().any(|r| r.accounted.pull == Some(7)));
+    }
+
+    #[test]
+    fn pull_reviews_a_ticket_only_through_branch_title_or_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        crate::executable::install(
+            &root.join("gh"),
+            r#"#!/bin/sh
+[ "$1 $2" = 'pr list' ] || exit 1
+cat listing.json"#,
+            0o700,
+        );
+        let pull = |branch: &str, title: &str, body: &str, files: &str| {
+            format!(
+                r#"[{{"number":7,"body":"{body}","files":[{files}],"title":"{title}","headRefName":"{branch}","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}}]"#
+            )
+        };
+        for (listing, kind) in [
+            (
+                pull("feat/other", "Unrelated", "Tickets: docket-dnc.37.3.", ""),
+                "stalled",
+            ),
+            (
+                pull("feat/other", "Unrelated", "See docket-dnc.37.3.", ""),
+                "stalled",
+            ),
+            (
+                pull("feat/other", "Ship docket-dnc.37.3", "", ""),
+                "in_review",
+            ),
+            (
+                pull(
+                    "feat/other",
+                    "Docs",
+                    "",
+                    r#"{"path":"tickets/docket-dnc.37.3.md"}"#,
+                ),
+                "in_review",
+            ),
+            (pull("feat/docket-dnc.37.31-index", "", "", ""), "stalled"),
+        ] {
+            fs::File::create(root.join("listing.json"))
+                .unwrap()
+                .write_all(listing.as_bytes())
+                .unwrap();
+            report(root, kind);
+        }
     }
 
     #[cfg(target_os = "linux")]

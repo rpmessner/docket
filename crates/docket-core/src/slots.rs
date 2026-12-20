@@ -2,16 +2,24 @@
 //!
 //! No IO and no clock. The caller loads repositories, the live snapshot, the
 //! settings and the wait history, and applies the grants and lifecycle effects.
+pub mod history;
 pub mod inputs;
 pub mod lifecycle;
+pub mod notice;
+pub mod pause;
 mod rank;
+pub mod reading;
+pub mod report;
 
 pub use rank::{TIERS, rank};
 
 use jiff::Timestamp;
 
 /// What a job asks a slot for. Design rounds and `--self` builds rank as new starts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum JobKind {
     New,
     DesignRound,
@@ -19,10 +27,23 @@ pub enum JobKind {
     Resume,
     StepUp,
     AfterPick,
+    #[serde(rename = "self")]
     SelfBuild,
 }
 
 impl JobKind {
+    /// A finishing job named as on the wire: `fix_round`, `resume`, `step_up` or `after_pick`.
+    #[must_use]
+    pub fn finishing_named(word: &str) -> Option<Self> {
+        match word {
+            "fix_round" => Some(Self::FixRound),
+            "resume" => Some(Self::Resume),
+            "step_up" => Some(Self::StepUp),
+            "after_pick" => Some(Self::AfterPick),
+            _ => None,
+        }
+    }
+
     /// Finishing work is a job on a ticket whose build already exists (decision 7).
     #[must_use]
     pub const fn finishing(self) -> bool {
@@ -34,12 +55,35 @@ impl JobKind {
 }
 
 /// Jev's size bucket. A missing or low-confidence score counts as medium.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    PartialEq,
+    Ord,
+    PartialOrd,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum Size {
     Small,
     #[default]
     Medium,
     Large,
+}
+
+impl Size {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+        }
+    }
 }
 
 /// A waiting job, with every input the tiers read.
@@ -108,7 +152,8 @@ impl SlotSettings {
 }
 
 /// Which slot a grant takes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Slot {
     /// Its project's own slot, outside the shared limit.
     Guaranteed,
@@ -119,7 +164,8 @@ pub enum Slot {
 }
 
 /// One ranking tier of decision 9, highest first in [`TIERS`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Tier {
     Finishing,
     Unblocker,
@@ -131,8 +177,9 @@ pub enum Tier {
     TicketId,
 }
 
-/// Why a job got its grant.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Why a job got its grant. On the wire one word: `guarantee`, `room` or the tier's name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "WhyWord", into = "WhyWord")]
 pub enum Why {
     /// Its project had waiting work and nothing granted or running.
     Guarantee,
@@ -140,6 +187,40 @@ pub enum Why {
     Tier(Tier),
     /// No eligible job was left waiting for room.
     Room,
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum WhyWord {
+    Pass(Pass),
+    Tier(Tier),
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Pass {
+    Guarantee,
+    Room,
+}
+
+impl From<WhyWord> for Why {
+    fn from(word: WhyWord) -> Self {
+        match word {
+            WhyWord::Pass(Pass::Guarantee) => Self::Guarantee,
+            WhyWord::Pass(Pass::Room) => Self::Room,
+            WhyWord::Tier(tier) => Self::Tier(tier),
+        }
+    }
+}
+
+impl From<Why> for WhyWord {
+    fn from(why: Why) -> Self {
+        match why {
+            Why::Guarantee => Self::Pass(Pass::Guarantee),
+            Why::Room => Self::Pass(Pass::Room),
+            Why::Tier(tier) => Self::Tier(tier),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

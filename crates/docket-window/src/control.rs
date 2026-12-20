@@ -91,6 +91,8 @@ impl Shell {
     fn screen_name(&self, state: State) -> String {
         if state == State::Questions && self.desk.mail.active {
             "Inbox".into()
+        } else if state == State::Questions && self.desk.results {
+            "Results".into()
         } else if state == State::Questions && self.desk.answers != crate::answered::State::Waiting
         {
             "Answered".into()
@@ -133,6 +135,17 @@ impl Shell {
             self.selected.clone()
         }
     }
+    fn stalled_by_root(
+        &self,
+    ) -> std::collections::BTreeMap<std::path::PathBuf, Vec<docket_wire::StalledTicket>> {
+        self.model
+            .iter()
+            .flat_map(|m| m.repos.iter())
+            .filter_map(|r| r.readable())
+            .map(|repo| (repo.root.clone(), self.stalled(repo)))
+            .collect()
+    }
+
     pub(super) fn state(&self) -> WindowState {
         if let Some(state) = self
             .machines
@@ -146,10 +159,7 @@ impl Shell {
         let (selection, zoom, pan) = self.graph.state();
         let repos = || self.model.iter().flat_map(|m| m.repos.iter().enumerate());
         let backlog = self.backlog_ids();
-        let stalled: std::collections::BTreeMap<_, _> = repos()
-            .filter_map(|(_, r)| r.readable())
-            .map(|repo| (repo.root.clone(), self.stalled(repo)))
-            .collect();
+        let stalled = self.stalled_by_root();
         WindowState {
             machine: "Local".into(),
             stalled_by_repo: stalled.iter().map(|(r, v)| (r.clone(), v.len())).collect(),
@@ -159,6 +169,7 @@ impl Shell {
             backlog,
             pid: std::process::id(),
             source_sha: docket_wire::SOURCE_SHA.map(str::to_owned),
+            generation: crate::revision::window_generation(),
             history_length: self.history.len(),
             history_position: self.history.position,
             screen: self.screen_name(self.current()),

@@ -25,6 +25,18 @@ The timestamp is metadata, not an independent grant of approval.
 
 Require integer 1, exact target URL, 40 lowercase hex characters equal to the
 single literal `--match-head-commit` argument, boolean true and the exact reason.
+
+**Records only (docket-0my).** A second allow, opt-in per project
+([decision 13](docket.md)): `"approved":true`, `"approved_at":null`,
+`"reason":"records_only"`, same pin rules. Docket gives it only for an open pull
+request into the resolved work branch whose complete file list at the live head is
+under `tickets/` or `builds/` with passing required checks, where cached
+`origin/<default>:docket.toml` sets `records_merge = true`. A guard that accepts
+only `owner_approved` keeps refusing it; nothing loosens until the guards change.
+A guard that accepts it must also require `approved_at` null. GitHub's file
+listing carries no head, so it is read after the head: a push that moves the
+head away and back while the list is read is not detected; any other push fails
+the pinned merge.
 Docket checks live GitHub URL, OPEN and head and validates the owner's window
 receipt at that key. Permit only an immediate server-pinned merge. Reject missing
 or duplicate pins, deferred merges and any route without server enforcement.

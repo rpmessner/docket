@@ -7,6 +7,7 @@ mod checkins;
 mod connection;
 mod control;
 mod issue_chat;
+mod jev;
 // HeadlessAppContext has no TestAppContext::debug_bounds. Observe real painted
 // bounds without adding a hitbox or a layout child to production windows.
 macro_rules! hit {
@@ -52,6 +53,8 @@ mod paired;
 mod prose;
 mod pulls;
 mod questions;
+mod results;
+mod revision;
 mod scope;
 mod scroll_cue;
 mod selection;
@@ -115,6 +118,7 @@ struct Shell {
     document: Option<String>,
     drawer: drawer::Sections,
     inbox: questions::Inbox,
+    results: results::Results,
     steps: steps::Panel,
     go: go::Panel,
     backlog: backlog::Panel,
@@ -142,6 +146,7 @@ struct Shell {
     connections: connection::Actions,
     installed: Option<Instant>,
     update: update::UpdatePill,
+    revision: revision::Mark,
     pending_session: Option<update::RelaunchSession>,
 }
 impl Shell {
@@ -212,6 +217,7 @@ impl Shell {
             if shell.active {
                 shell.activate_pulls(cx);
                 shell.refresh_update_status(cx);
+                shell.refresh_revision_mark(cx);
             } else {
                 shell.cancel_divider();
                 shell.popup.dismiss();
@@ -297,6 +303,7 @@ impl Shell {
             document: None,
             drawer: drawer::Sections::default(),
             inbox: questions::Inbox::default(),
+            results: results::Results::default(),
             steps: steps::Panel::default(),
             go: go::Panel::default(),
             backlog: backlog::Panel::default(),
@@ -320,6 +327,7 @@ impl Shell {
             installed: None,
             pending_session,
             update: update::UpdatePill::default(),
+            revision: revision::Mark::default(),
         }
     }
     fn install(&mut self, mut model: Model, started: Instant, cx: &mut Context<Self>) -> bool {
@@ -371,6 +379,7 @@ impl Shell {
         if startup {
             self.restore_relaunch_session(cx);
             self.refresh_update_status(cx);
+            self.refresh_revision_mark(cx);
         }
         self.check_alerts(cx);
         self.graph.invalidate();
@@ -621,9 +630,12 @@ pub fn run() -> io::Result<()> {
 /// Returns setup and window creation failures.
 pub fn run_on(initial: Option<String>) -> io::Result<()> {
     let path = docket_platform::window_config()?;
+    jev::enable();
     let (result, failure) = mpsc::channel();
     docket_platform::application().run(move |cx: &mut App| {
         docket_platform::prepare_notifications(cx);
+        // Pin this window's install generation before any reinstall can change it.
+        revision::window_generation();
         let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         Shell::bind_shortcuts(cx);

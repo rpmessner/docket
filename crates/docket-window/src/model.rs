@@ -121,12 +121,7 @@ impl From<docket_core::Repository> for Checkout {
 pub(super) fn cause(error: &docket_core::RepositoryError) -> String {
     use docket_core::RepositoryError::{Invalid, Io, Parse};
     match error {
-        Io { path, source }
-            if path.ends_with(".foreman-write-lock")
-                && source.kind() == std::io::ErrorKind::AlreadyExists =>
-        {
-            "Another write has locked this repo".into()
-        }
+        _ if error.is_write_locked() => "Another write has locked this repo".into(),
         Io { path, source } => format!("{}: {}", name(path), io_reason(source)),
         Parse { path, source } => format!("Could not read {}: {source}", name(path)),
         Invalid { reason, .. } if reason.starts_with("missing tickets/") => {

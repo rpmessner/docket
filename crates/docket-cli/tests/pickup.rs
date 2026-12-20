@@ -233,14 +233,16 @@ mod tests {
         );
         let capacity: Next = serde_json::from_slice(&on_path(&["capacity"])).unwrap();
         assert_eq!(capacity.next, [plain]);
-        // With no slots left, only the unlabelled ticket waits for one.
+        // With no slots left, map work still never waits for one. The earlier
+        // read granted the unlabelled ticket a slot, and a lower total never
+        // takes a grant back, so it reads granted (docket-nwi.13).
         run(root, &["build-limit", "0", "--owner"]);
         let rows: Vec<Ready> = serde_json::from_slice(&on_path(&["ready", "--go"])).unwrap();
         let pickup = |id: &str| rows.iter().find(|r| r.id == id).unwrap().pickup.as_str();
         assert_eq!(pickup(map), "map");
-        assert_eq!(pickup(plain), "waiting_for_slot");
+        assert_eq!(pickup(plain), "granted");
         let capacity: Next = serde_json::from_slice(&on_path(&["capacity"])).unwrap();
-        assert_eq!(capacity.next, Vec::<String>::new());
+        assert_eq!(capacity.next, [plain]);
         let stalled: StalledReport = serde_json::from_slice(&on_path(&["stalled"])).unwrap();
         let kind = |id: &str| {
             stalled
@@ -337,6 +339,83 @@ mod tests {
         assert_eq!(loose_row.accounted.kind, "map");
         assert_eq!(loose_row.accounted.map, None);
         assert_eq!(row(&plain).accounted.kind, "stalled");
+    }
+
+    #[test]
+    fn wayfinder_map_ticket_is_map_pickup_naming_itself() {
+        #[derive(Deserialize)]
+        struct Next {
+            next: Vec<String>,
+        }
+        #[derive(Deserialize)]
+        struct MapAccount {
+            kind: String,
+            map: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Account {
+            id: String,
+            accounted: MapAccount,
+        }
+        #[derive(Deserialize)]
+        struct Stalled {
+            tickets: Vec<Account>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_repo(root);
+        let body = super::fixtures::proposal();
+        let go = |args: &[&str]| {
+            let id = serde_json::from_slice::<Created>(&run(root, args))
+                .unwrap()
+                .id;
+            run(root, &["go", &id, "--owner"]);
+            id
+        };
+        let map = go(&["new", "Map", "--body", body, "--labels", "wayfinder:map"]);
+        let child = go(&[
+            "new",
+            "Research",
+            "--body",
+            body,
+            "--parent",
+            map.as_str(),
+            "--labels",
+            "wayfinder:research",
+        ]);
+        let plain = go(&["new", "Plain", "--body", body]);
+        crate::executable::install(
+            &root.join("hc"),
+            "#!/bin/sh\ncase \"$1\" in ls) echo '{\"terminals\":[]}' ;; *) exit 1 ;; esac\n",
+            0o700,
+        );
+        // No free slots: only the unlabelled ticket may wait for one.
+        run(root, &["build-limit", "0", "--owner"]);
+        let on_path = |args: &[&str]| {
+            let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .current_dir(root)
+                .envs(super::support::sandbox(root))
+                .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+                .args(args)
+                .arg("--json")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            out.stdout
+        };
+        let rows: Vec<Ready> = serde_json::from_slice(&on_path(&["ready", "--go"])).unwrap();
+        let pickup = |id: &str| rows.iter().find(|r| r.id == id).unwrap().pickup.as_str();
+        assert_eq!(pickup(&map), "map");
+        assert_eq!(pickup(&child), "map");
+        assert_eq!(pickup(&plain), "waiting_for_slot");
+        let capacity: Next = serde_json::from_slice(&on_path(&["capacity"])).unwrap();
+        assert_eq!(capacity.next, Vec::<String>::new());
+        let stalled: Stalled = serde_json::from_slice(&on_path(&["stalled"])).unwrap();
+        let row = |id: &str| stalled.tickets.iter().find(|t| t.id == id).unwrap();
+        assert_eq!(row(&map).accounted.kind, "map");
+        assert_eq!(row(&map).accounted.map.as_deref(), Some(map.as_str()));
+        assert_eq!(row(&child).accounted.map.as_deref(), Some(map.as_str()));
+        assert_eq!(row(&plain).accounted.kind, "waiting_for_slot");
     }
 
     #[derive(Deserialize)]

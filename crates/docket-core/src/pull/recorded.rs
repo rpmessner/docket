@@ -50,9 +50,33 @@ fn parse_committed(bytes: &[u8]) -> Result<BTreeSet<String>, Verdict> {
     Ok(urls)
 }
 
-fn read_committed_bytes(main: &Path) -> Result<Option<Vec<u8>>, Verdict> {
+/// The revision whose committed `recorded-pulls.txt` counts. Linked projects and
+/// projects whose work branch is the default read the main checkout's `HEAD`. Another
+/// unlinked work branch reads its own local ref, so the checkout's branch cannot hide
+/// a record. A missing local ref has no committed records (`None`); it never falls back
+/// to `HEAD`.
+fn record_revision(main: &Path) -> Result<Option<String>, Verdict> {
+    match Rules::resolve(main) {
+        Rules::WorkBranch {
+            branch,
+            linked: false,
+            ..
+        } => {
+            let reference = format!("refs/heads/{branch}");
+            let exists = Repository::checkout_git(main)
+                .args(["show-ref", "--verify", "--quiet", &reference])
+                .status()
+                .map_err(|_error| Verdict::Unavailable)?;
+            Ok(exists.success().then_some(reference))
+        }
+        Rules::Unresolved(_) => Err(Verdict::WorkBranchUnresolved),
+        Rules::Open | Rules::WorkBranch { linked: true, .. } => Ok(Some("HEAD".to_owned())),
+    }
+}
+
+fn read_committed_bytes(main: &Path, rev: &str) -> Result<Option<Vec<u8>>, Verdict> {
     let entry = Repository::checkout_git(main)
-        .args(["ls-tree", "--full-tree", "HEAD", "--", FILE])
+        .args(["ls-tree", "--full-tree", rev, "--", FILE])
         .output()
         .map_err(|_error| Verdict::Unavailable)?;
     if !entry.status.success() {
@@ -104,6 +128,29 @@ fn read_ticket_ids(main: &Path) -> Result<BTreeSet<String>, Verdict> {
     Ok(ids)
 }
 
+fn ticket_prefix(main: &Path) -> Result<Option<String>, Verdict> {
+    Ok(match Repository::code_link(main) {
+        Some(link) => link.prefix,
+        // The project is its own ticket folder.
+        None => {
+            crate::config::Config::load(main)
+                .map_err(|_error| Verdict::Unavailable)?
+                .prefix
+        }
+    })
+}
+
+/// The ticket file a head branch names (`<kind>/<prefix>-<ticket id>-<slug>`), whether or not
+/// it exists, or `None` when the branch names no ticket.
+/// # Errors
+/// The main checkout or its prefix cannot be read.
+pub(crate) fn branch_ticket(root: &Path, branch: &str) -> Result<Option<PathBuf>, Verdict> {
+    let main = main_root(root)?;
+    Ok(ticket_prefix(&main)?
+        .and_then(|prefix| branch_ticket_id(branch, &prefix))
+        .map(|id| main.join("tickets").join(format!("{id}.md"))))
+}
+
 fn branch_ticket_id(branch: &str, prefix: &str) -> Option<String> {
     let (kind, rest) = branch.split_once('/')?;
     if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_lowercase()) || rest.contains('/') {
@@ -142,20 +189,17 @@ impl Recorded {
 
     /// Load committed recorded URLs, repo prefix, and existing ticket IDs from the ticket folder.
     /// # Errors
-    /// Fails closed on malformed/symlinked `HEAD:recorded-pulls.txt` or unreadable git/tickets.
+    /// Fails closed on a malformed or symlinked committed `recorded-pulls.txt` (on `HEAD`, or on
+    /// an unlinked work branch's ref), an unresolved work branch, or unreadable git/tickets. A
+    /// missing work-branch ref has no committed records.
     pub fn load(root: &Path) -> Result<Self, Verdict> {
         let main = main_root(root)?;
-        let prefix = match Repository::code_link(&main) {
-            Some(link) => link.prefix,
-            // The project is its own ticket folder.
-            None => {
-                crate::config::Config::load(&main)
-                    .map_err(|_error| Verdict::Unavailable)?
-                    .prefix
-            }
-        };
-        let urls = match read_committed_bytes(&main)? {
-            Some(bytes) => parse_committed(&bytes)?,
+        let prefix = ticket_prefix(&main)?;
+        let urls = match record_revision(&main)? {
+            Some(rev) => match read_committed_bytes(&main, &rev)? {
+                Some(bytes) => parse_committed(&bytes)?,
+                None => BTreeSet::new(),
+            },
             None => BTreeSet::new(),
         };
         let tickets = read_ticket_ids(&main)?;
@@ -315,7 +359,7 @@ pub fn record_pull(root: &Path, url: &str) -> Result<(), RepositoryError> {
         if let Some(branch) = &work_branch {
             require_branch(&main, branch)?;
         }
-        let committed = read_committed_bytes(&main).map_err(|why| {
+        let committed = read_committed_bytes(&main, "HEAD").map_err(|why| {
             invalid(
                 &file,
                 if why == Verdict::Malformed {

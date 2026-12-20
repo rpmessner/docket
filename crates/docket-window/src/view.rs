@@ -294,6 +294,7 @@ impl Shell {
                 .editor
                 .as_ref()
                 .is_some_and(|editor| editor.read(cx).focus.is_focused(window))
+                || s.composer_focused(window, cx)
             {
                 return;
             }
@@ -583,6 +584,7 @@ impl Shell {
         }
         self.prepare_graph(start, window, cx);
         self.prepare_editors(t, window, cx);
+        self.prepare_results(t, window, cx);
         self.prepare_search(t, window, cx);
         self.prepare_divider(window, cx);
         self.prepare_timeline(window, cx);
@@ -613,6 +615,9 @@ impl Shell {
                                 return;
                             }
                             if s.footer_menu_press(e, cx) {
+                                return;
+                            }
+                            if s.revision_press(e, cx) {
                                 return;
                             }
                             // The picker and divider can occlude the root hitbox.
@@ -743,6 +748,7 @@ impl Shell {
             return root;
         }
         let root = root.capture_key_down(cx.listener(Self::limits_key));
+        let root = root.capture_key_down(cx.listener(Self::revision_key));
         let root = root.capture_key_down(cx.listener(Self::checkins_key));
         let root = root.capture_key_down(cx.listener(Self::text_key));
         self.reader_keys(root, window, cx)

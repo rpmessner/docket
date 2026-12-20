@@ -66,6 +66,19 @@ snapshot, not a reservation. Both global and repo limits apply. If `status`
 is `global limit unset`, wait for the owner to set it in Builds. A null
 `remaining` never authorizes a launch. If `running` is null,
 Herdr is unavailable: wait and retry. Never change build limits as an agent.
+`scores` in that JSON gives a ticket's size and builder model when Jev or an
+override set them; a missing ticket is medium on the default builder. To
+correct one, run `docket score <id> --size <small|medium|large>` and/or
+`--model <haiku|sonnet|opus>` with `--reason <text>`.
+
+A fix round, resume, model step-up or the build after a design pick is a
+finishing job: run `docket slot ask <id> fix_round|resume|step_up|after_pick`
+and start it only once `granted` in `docket capacity --json` lists it.
+Docket refuses the ask when no build exists. New starts and design rounds
+join by themselves. A `--self` build takes its ticket's grant with
+`docket slot self <id>` and holds the slot until `docket slot release <id>`,
+review or close. A turn working without a grant still counts; capacity
+lists it in `ungranted` and warns "Started without a slot grant".
 
     docket ready
     docket show app-1
@@ -119,12 +132,15 @@ Approve saves a receipt for the displayed head and notifies the coordinator:
 
     [docket pull] Approved. Verify: docket pull show <url> --json
 
-Run `docket pull show <url> --json`. Require exit zero and exactly six keys:
-version=1, pull matching the exact URL, head equal to the full current GitHub
-commit ID, approved=true, reason=owner_approved and approved_at (the UTC
-approval time in RFC 3339 format). Otherwise stop. Old answers,
-legacy receipts and notices never authorize a merge. A changed head needs a
-fresh click. Use one literal --match-head-commit pin for that head. Never defer.
+Run `docket pull show <url> --json`. Require exit zero, version=1, the exact
+pull URL, the full current GitHub commit ID as head, and approved=true. The
+`owner_approved` verdict has exactly six keys, including `approved_at` (UTC
+in RFC 3339). `records_only` has the same keys with null `approved_at`.
+`approval_carried` adds `approved_head`. Use carried or records-only approval
+only where the merge guards accept that reason. `blocked` lists open `blockers`
+and never authorizes a merge. Stop on any refusal. Old answers, legacy receipts
+and notices never authorize a merge. Use one literal --match-head-commit pin for
+that head. Never defer.
 Stop during cutover. Do not merge watch-only pulls until both guards have
 passed identical exact-version checks and enabled watch.
 

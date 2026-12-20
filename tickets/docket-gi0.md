@@ -1,0 +1,40 @@
+---
+id: docket-gi0
+title: "Factory view in Graph: builds sitting in their stages"
+type: feature
+status: open
+priority: 3
+parent: null
+blocked_by: ["docket-elz"]
+related: []
+supersedes: []
+discovered_from: null
+labels: ["design"]
+created: 2026-12-19
+closed: null
+close_reason: null
+---
+
+## For you
+A factory view in Graph: the factory's stage graph (select, prepare, design, build, review, correct, try-it, publish, merge-approval, integrate, close-out) drawn as a flow, with each live build sitting in its current stage across projects, the gates where you approve marked, and off-graph moves shown. One look tells you where every build is and where work is piling up.
+
+## Why now
+Owner picked C, A first (docket-q-e59f2ec5fa9ea796): stages on graph nodes come first (docket-elz); this factory view gets its own design round after.
+
+## Touches
+A new Graph mode, the window's reading of the factory definition (skills factory/factory.yaml) and of every build's stage log.
+
+## Leaves alone
+The ticket graph and epic map; how stages are recorded; the factory definition.
+
+## How to check
+Settled by the design round. At minimum: every running build appears once, in the stage its log records; a stage move shows without a restart; gates are visibly distinct; a project not on the factory yet shows its builds as unstaged rather than hiding them.
+
+## Risk or cost
+Medium: a new view; needs mockups and a ux-critique pass.
+
+## Visual change
+Yes
+
+## Notes
+- 2026-12-19 docket: Backlog: Created without an approved epic

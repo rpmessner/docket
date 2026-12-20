@@ -1,0 +1,31 @@
+# Loop: docket-0my
+
+- Build name: recordsmerge
+- Tickets: docket-0my
+- Worktree: ~/dev/utils/recordsmerge
+- Branch: feat/docket-0my-records-merge
+- Base SHA: a54f77f332dcb0743ba9494229a87dfcb43a18d8
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-opus-5-5
+- Brief: ~/dev/utils/docket/builds/docket-0my/brief.md
+- Report: ~/dev/utils/docket/builds/docket-0my/report.md
+- Fix rounds: 0
+- Model policy: complex
+- Stage log: {"at": "2026-12-19T07:30:22Z", "kind": "stage", "from": "start", "to": "select", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name recordsmerge --branch feat/docket-0my-records-merge", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T07:30:22Z", "kind": "stage", "from": "select", "to": "prepare", "graph": "allowed", "reason": "Go ticket selected; worktree, branch and loop record prepared", "evidence": "launch.py go --name recordsmerge --branch feat/docket-0my-records-merge", "foreman": "t2j6"}
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Stage log: {"at": "2026-12-19T08:04:33Z", "kind": "stage", "from": "prepare", "to": "build", "graph": "allowed", "reason": "pi build started on anthropic/claude-opus-5-5", "evidence": "terminal t2xt", "foreman": "t2j6"}
+- Reviewed: ~/dev/utils/docket/builds/docket-0my/report.md at 2026-12-19T09:35:02Z
+- Stage log: {"at": "2026-12-19T09:40:08Z", "kind": "stage", "from": "build", "to": "review", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head bd3e985dee50edf63a1045a4233ac94774d4e103", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T09:40:08Z", "kind": "stage", "from": "review", "to": "publish", "graph": "allowed", "reason": "review passed and the gates pass; publishing", "evidence": "head bd3e985dee50edf63a1045a4233ac94774d4e103", "foreman": "t2j6"}
+- Stage log: {"at": "2026-12-19T09:40:14Z", "kind": "stage", "from": "publish", "to": "merge-approval", "graph": "allowed", "reason": "pull request open for the owner's Approve", "evidence": "https://github.com/rpmessner/docket/pull/396 at bd3e985dee50edf63a1045a4233ac94774d4e103", "foreman": "t2j6"}
+- Previous terminal: t2xt
+- Terminal: t2yp
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Stage log: {"at": "2026-12-19T16:22:03Z", "kind": "event", "event": "recovery", "stage": "merge-approval", "reason": "reopened the finished build session", "evidence": "launch.py resume: t2yp", "foreman": "t2j6"}
