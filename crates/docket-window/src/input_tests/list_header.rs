@@ -211,9 +211,11 @@ fn list_header_shows_quiet_legend_and_inline_search_hints() {
         .records()
         .into_iter()
         .skip(before_click)
-        .filter_map(|record| match record.detail {
-            Detail::Click { hit } => Some(hit),
-            _ => None,
+        .filter_map(|record| {
+            let Detail::Click { hit } = record.detail else {
+                return None;
+            };
+            Some(hit)
         })
         .collect();
     assert_eq!(
