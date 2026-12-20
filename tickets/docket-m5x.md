@@ -5,7 +5,7 @@ type: task
 status: open
 priority: 2
 parent: null
-blocked_by: ["docket-to0","sk-k6c"]
+blocked_by: ["docket-f2t","docket-to0","sk-k6c"]
 related: []
 supersedes: []
 discovered_from: null
@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-19
 closed: null
 close_reason: null
-stage: "build"
+stage: "correct"
 ---
 
 ## For you
@@ -40,3 +40,4 @@ No
 ## Notes
 - 2026-12-19 docket: Backlog: Created without an approved epic
 - 2026-12-19 user: Before merge: confirm docket's own registry exists on this machine and on work_mac (ask the work_mac docket session for a read-only check), since this removes the fallback to foreman's registry.
+- 2026-12-20 user: Coordinator 2026-12-20: work_mac has no docket registry (projects.toml missing; installed 55216cd4 predates it). Don't merge #431 until owner step docket-s-9b2c634bb0e5d1af (update docket on work_mac, then docket registry adopt) is done, even with Approve.
