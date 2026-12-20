@@ -36,6 +36,7 @@ pub(super) type Listing = Result<Vec<Pull>, &'static str>;
 fn into_pull(
     OpenPull {
         metadata,
+        is_cross_repository,
         body,
         files,
     }: OpenPull,
@@ -68,6 +69,7 @@ fn into_pull(
     ];
     Pull {
         metadata,
+        is_cross_repository,
         screenshots: super::images::screenshot_count(&body),
         body: body.into(),
         sources: super::Sources { ordered, added }.into(),

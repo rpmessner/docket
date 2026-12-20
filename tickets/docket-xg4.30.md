@@ -2,7 +2,7 @@
 id: docket-xg4.30
 title: "Timeline titles align; one header line; three day states"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-xg4
 blocked_by: ["docket-xg4.23"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-xg4.22
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged as pull request 445."
+stage: "end"
 ---
 
 ## For you

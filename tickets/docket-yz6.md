@@ -2,7 +2,7 @@
 id: docket-yz6
 title: "A hold the window can't read fails the whole project"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged as pull request 449."
+stage: "end"
 ---
 
 ## For you

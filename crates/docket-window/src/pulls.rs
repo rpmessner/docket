@@ -231,6 +231,13 @@ impl Feed {
             .get(root)
             .is_some_and(|cache| cache.rows.is_some() && cache.error.is_none())
     }
+    pub(super) fn collision_roster(
+        &self,
+        root: &Path,
+    ) -> Option<docket_core::slots::collision::PullRoster> {
+        self.listings.get(root)?.collision_roster.clone()
+    }
+
     pub(super) fn ticket_reviews(&self, root: &Path) -> BTreeMap<String, u64> {
         let mut reviews = BTreeMap::new();
         if self.checked(root)

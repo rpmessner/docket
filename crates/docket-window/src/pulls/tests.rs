@@ -491,6 +491,28 @@ fn rollup_and_identity() {
     assert!(parse(SAMPLE.replace("pull/7", "pull/8").as_bytes()).is_err());
 }
 
+#[test]
+fn collision_origin_does_not_change_pull_readiness() {
+    use super::decision::State;
+
+    for (field, expected) in [
+        ("", None),
+        (r#""isCrossRepository":null,"#, None),
+        (r#""isCrossRepository":false,"#, Some(false)),
+        (r#""isCrossRepository":true,"#, Some(true)),
+    ] {
+        let sample = SAMPLE.replacen(
+            r#""isDraft":false"#,
+            &format!(r#"{field}"isDraft":false"#),
+            1,
+        );
+        let rows = parse(sample.as_bytes()).expect("review row");
+        let row = rows.first().expect("row");
+        assert_eq!(row.status(), (State::Mergeable, None));
+        assert_eq!(row.collision_pin().map(|pin| pin.cross_repo), expected);
+    }
+}
+
 pub(super) fn fixture_url(project: &str, number: u64) -> String {
     format!("https://github.com/demo/{project}/pull/{number}")
 }
