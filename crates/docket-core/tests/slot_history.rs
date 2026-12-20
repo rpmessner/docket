@@ -824,7 +824,7 @@ mod tests {
             }),
         )
         .unwrap();
-        assert!(released.self_builds.is_empty());
+        assert_eq!(released.self_builds, Vec::new());
         assert_eq!(released.granted[0].ticket, "skills-next");
     }
 
