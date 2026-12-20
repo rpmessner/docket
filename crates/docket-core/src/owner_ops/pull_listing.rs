@@ -123,8 +123,29 @@ impl PullMetadata {
 pub struct OpenPull {
     #[serde(flatten)]
     pub metadata: PullMetadata,
+    /// Optional collision evidence, not part of approval metadata.
+    #[serde(
+        default,
+        rename = "isCrossRepository",
+        deserialize_with = "collision_origin"
+    )]
+    pub is_cross_repository: Option<bool>,
     pub body: String,
     pub files: Vec<ChangedPath>,
+}
+
+// A malformed collision-only field must not make the pull disappear from review.
+fn collision_origin<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<bool>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Origin {
+        Flag(bool),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Origin::deserialize(value)? {
+        Origin::Flag(cross) => Some(cross),
+        Origin::Other(_) => None,
+    })
 }
 
 #[derive(Debug, Deserialize)]
