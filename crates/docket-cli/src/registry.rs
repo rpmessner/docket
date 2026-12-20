@@ -37,26 +37,26 @@ fn foreman_dir() -> Option<PathBuf> {
         .or_else(|| env::home_dir().map(|home| home.join(".config/foreman")))
 }
 
-fn at(path: &Path, error: io::Error) -> io::Error {
+fn at(path: &Path, error: &io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
 fn copy_new(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<bool> {
     let path = dir.join(name);
-    fs::create_dir_all(dir).map_err(|e| at(dir, e))?;
+    fs::create_dir_all(dir).map_err(|e| at(dir, &e))?;
     match path.symlink_metadata() {
         Ok(_) => return Ok(false),
         Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => return Err(at(&path, e)),
+        Err(e) => return Err(at(&path, &e)),
     }
-    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| at(&path, e))?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| at(&path, &e))?;
     temp.write_all(bytes)
         .and_then(|()| temp.as_file().sync_all())
-        .map_err(|e| at(&path, e))?;
+        .map_err(|e| at(&path, &e))?;
     match temp.persist_noclobber(&path) {
         Ok(_) => Ok(true),
         Err(e) if e.error.kind() == ErrorKind::AlreadyExists => Ok(false),
-        Err(e) => Err(at(&path, e.error)),
+        Err(e) => Err(at(&path, &e.error)),
     }
 }
 
@@ -70,7 +70,7 @@ pub(super) fn adopt(json: bool) -> Result<(), CliError> {
                 Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
                     continue;
                 }
-                Err(e) => return Err(at(&path, e).into()),
+                Err(e) => return Err(at(&path, &e).into()),
             };
             let dir = docket_platform::registry_dir().ok_or_else(|| {
                 usage("Cannot find Docket's registry folder. Set DOCKET_CONFIG_DIR.")
