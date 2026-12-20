@@ -110,7 +110,7 @@ impl Shell {
             self.model
                 .as_ref()
                 .and_then(|m| m.timelines.get(&repo.root))
-                .is_some_and(|chart| !self.displayed_rows(&repo.root, chart).is_empty())
+                .is_some_and(|chart| !chart.rows.is_empty() || !chart.done.is_empty())
         });
         // On entry the previous tab can still own focus. On later frames
         // reclaim only the desk fallback, never a row or the divider.
@@ -129,13 +129,41 @@ impl Shell {
     // receipt in the same slot until Undo or the end of this window session.
     pub(super) fn displayed_rows<'a>(
         &'a self,
-        root: &std::path::Path,
+        repo: &Repository,
         chart: &'a Timeline,
     ) -> Vec<&'a super::Row> {
+        use docket_core::{
+            TicketType,
+            graph::{self, State},
+        };
         let mut rows: Vec<_> = chart.rows.iter().collect();
-        if let Some(decisions) = self.triage.rows.get(root) {
+        let (slots, mut work): (Vec<_>, Vec<_>) = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &row)| {
+                let ticket = repo
+                    .get(&row.id)
+                    .filter(|t| t.ticket_type != TicketType::Epic)?;
+                let state = graph::display_state(repo, ticket, self.live.as_ref());
+                let order = State::DISPLAY_ORDER.iter().position(|s| *s == state);
+                Some((index, ((ticket.is_backlogged(), order), row)))
+            })
+            .unzip();
+        work.sort_by_key(|(key, _)| *key);
+        for (slot, (_, row)) in slots.into_iter().zip(work) {
+            if let Some(target) = rows.get_mut(slot) {
+                *target = row;
+            }
+        }
+        let decisions = self.triage.rows.get(&repo.root);
+        rows.extend(chart.done.iter().filter(|row| {
+            decisions
+                .and_then(|d| d.get(&row.id))
+                .is_none_or(|d| d.receipt.is_none())
+        }));
+        if let Some(decisions) = decisions {
             for d in decisions.values() {
-                if d.receipt.is_some() && !chart.contains(&d.row.id) {
+                if d.receipt.is_some() && !chart.rows.iter().any(|r| r.id == d.row.id) {
                     rows.insert(d.index.min(rows.len()), &d.row);
                 }
             }
@@ -143,30 +171,46 @@ impl Shell {
         rows
     }
     fn decide(&mut self, root: PathBuf, id: &str, event: Event, cx: &mut Context<Self>) {
-        if !self.ticket_repos().iter().any(|r| r.root == root) {
+        let Some(repo) = self.ticket_repos().into_iter().find(|r| r.root == root) else {
             return;
-        }
-        let rows = self.triage.rows.entry(root.clone()).or_default();
-        if !rows.contains_key(id) {
+        };
+        if self
+            .triage
+            .rows
+            .get(&root)
+            .is_none_or(|rows| !rows.contains_key(id))
+        {
+            let Some(chart) = self.model.as_ref().and_then(|m| m.timelines.get(&root)) else {
+                return;
+            };
+            if repo
+                .get(id)
+                .is_none_or(|t| t.status() == docket_core::Status::Closed)
+            {
+                return;
+            }
             let Some((index, row)) = self
-                .model
-                .as_ref()
-                .and_then(|m| m.timelines.get(&root))
-                .and_then(|c| c.rows.iter().enumerate().find(|(_, r)| r.id == id))
+                .displayed_rows(repo, chart)
+                .into_iter()
+                .enumerate()
+                .find(|(_, r)| r.id == id)
             else {
                 return;
             };
-            rows.insert(
-                id.to_owned(),
-                Decision {
-                    state: State::Idle,
-                    row: row.clone(),
-                    index,
-                    receipt: None,
-                    message: String::new(),
-                },
-            );
+            let decision = Decision {
+                state: State::Idle,
+                row: row.clone(),
+                index,
+                receipt: None,
+                message: String::new(),
+            };
+            self.triage
+                .rows
+                .entry(root.clone())
+                .or_default()
+                .insert(id.to_owned(), decision);
         }
+        let rows = self.triage.rows.entry(root.clone()).or_default();
         let Some(d) = rows.get_mut(id) else { return };
         let Ok(next) = step(d.state, event) else {
             return;

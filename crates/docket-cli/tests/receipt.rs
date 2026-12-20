@@ -93,16 +93,22 @@ mod tests {
         dir
     }
 
-    fn show(root: &Path, success: bool) -> Decision {
-        let output = Command::new(env!("CARGO_BIN_EXE_docket"))
+    fn show_output(root: &Path) -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
             .envs(super::support::sandbox(root))
             .env("HOME", root)
             .env("XDG_DATA_HOME", root)
+            .env_remove("DOCKET_CONFIG_DIR")
+            .env_remove("FOREMAN_CONFIG_DIR")
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .args(["pull", "show", URL, "--json"])
             .output()
-            .expect("show");
+            .expect("show")
+    }
+
+    fn show(root: &Path, success: bool) -> Decision {
+        let output = show_output(root);
         assert_eq!(output.status.success(), success, "{output:?}");
         // The merge hook checks the exact key set, including null heads.
         let fields: std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>> =
@@ -119,6 +125,336 @@ mod tests {
             ]
         );
         serde_json::from_slice(&output.stdout).expect("json")
+    }
+
+    const FACTORY: &str = "\
+x-house:
+  merge-types:
+    protectedPaths: [agents/claude-hooks/, pi/house-guard/, factory/, .factory/]
+    types:
+      production: {owner_approve: true, review: true, gate: full}
+      personal: {owner_approve: false, review: true, gate: full}
+      prototyping: {owner_approve: false, review: false, gate: builds-and-tests}
+";
+
+    fn project_type(root: &Path, kind: &str) {
+        put(
+            &root.join("docket/projects.toml"),
+            &format!("[[repos]]\nkey = 'app'\npath = {root:?}\n type = '{kind}'\n"),
+        );
+    }
+
+    fn typed_setup(kind: &str) -> tempfile::TempDir {
+        let dir = setup("repos");
+        let root = dir.path();
+        let skills = root.join("skills");
+        fs::create_dir(&skills).unwrap();
+        checkout(&skills);
+        git(
+            &skills,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "git@github.com:rpmessner/skills.git",
+            ],
+        );
+        put(&skills.join("factory/factory.yaml"), FACTORY);
+        git(&skills, &["add", "factory/factory.yaml"]);
+        cache_origin(&skills);
+        put(
+            &root.join("docket/config.toml"),
+            &format!("repos = [{root:?}, {skills:?}]"),
+        );
+        put(&root.join("docket.toml"), "prefix = 'demo'\n");
+        project_type(root, kind);
+        crate::executable::install(
+            &root.join("gh"),
+            &format!(
+                concat!(
+                    "#!/bin/sh\ncase \"$*\" in\n",
+                    "  'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName') cat production.json ;;\n",
+                    "  'pr view {URL} --json '*) cat live.json ;;\n",
+                    "  'api repos/demo/app/pulls/42/files?per_page=100&page=1 '*) cat files.json ;;\n",
+                    "  *) exit 1 ;;\nesac\n"
+                ),
+                URL = URL
+            ),
+            0o755,
+        );
+        typed_pull(root, HEAD, "## Merge Danger\n\n**Door:** two-way");
+        put(&root.join("files.json"), r#"[{"filename":"src/app.rs"}]"#);
+        dir
+    }
+
+    fn typed_pull(root: &Path, head: &str, body: &str) {
+        let fields = format!(
+            r#""url":"{URL}","state":"OPEN","headRefOid":"{head}","headRefName":"feat/demo-1-work","baseRefName":"main""#
+        );
+        put(&root.join("production.json"), &format!("{{{fields}}}"));
+        let body = serde_json::to_string(body).unwrap();
+        put(
+            &root.join("live.json"),
+            &format!(
+                r#"{{{fields},"baseRefOid":"cccccccccccccccccccccccccccccccccccccccc","body":{body},"changedFiles":1}}"#
+            ),
+        );
+    }
+
+    fn stage(from: &str, to: &str, head: &str) -> String {
+        format!(
+            "- Stage log: {{\"kind\":\"stage\",\"from\":\"{from}\",\"to\":\"{to}\",\"head\":\"{head}\",\"graph\":\"allowed\"}}\n"
+        )
+    }
+
+    fn loop_text(root: &Path, stages: &str) {
+        put(
+            &root.join("builds/demo-1/loop.md"),
+            &format!("# Build loop\n\n- Tickets: demo-1\n- Branch: feat/demo-1-work\n{stages}"),
+        );
+    }
+
+    #[test]
+    fn personal_pull_with_gate_and_review_at_head_is_approved() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        assert_eq!(show(root, true).reason, "missing");
+        loop_text(
+            root,
+            &(stage("build", "review", HEAD) + &stage("review", "publish", HEAD)),
+        );
+        let decision = show(root, true);
+        assert_eq!(decision.reason, "type_personal");
+        assert!(decision.approved);
+        assert_eq!(decision.head.as_deref(), Some(HEAD));
+        assert!(decision.approved_at.is_none());
+        typed_pull(root, OLD, "");
+        refused(root, true, "missing");
+    }
+
+    #[test]
+    fn linked_typed_pull_requires_fresh_base_without_an_owner_receipt() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        let code = root.join("code");
+        fs::create_dir(&code).unwrap();
+        checkout(&code);
+        put(
+            &root.join("docket.toml"),
+            "prefix = 'demo'\ncode_repo = './code'\nwork_branch = 'main'\n",
+        );
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", ""),
+        );
+        git(root, &["add", "docket.toml", "tickets"]);
+        git_out(root, &["commit", "-qm", "link code"]);
+        loop_text(
+            root,
+            &(stage("build", "review", HEAD) + &stage("review", "publish", HEAD)),
+        );
+        let live = fs::read_to_string(root.join("live.json")).unwrap();
+        put(
+            &root.join("live.json"),
+            &live.replace(
+                "\"changedFiles\":1",
+                r#""changedFiles":1,"statusCheckRollup":[{"state":"SUCCESS"}]"#,
+            ),
+        );
+        crate::executable::install(
+            &root.join("gh"),
+            &format!(
+                "#!/bin/sh\ncase \"$*\" in\n pr\\ view\\ *) cat live.json ;;\n api\\ repos/demo/app/compare/main...{HEAD}\\ *) cat compare.json ;;\n api\\ repos/demo/app/pulls/42/files?per_page=100* ) cat files.json ;;\n *) exit 1 ;;\nesac\n"
+            ),
+            0o755,
+        );
+        put(
+            &root.join("compare.json"),
+            &format!(
+                r#"{{"status":"ahead","behind_by":0,"base_sha":"{OLD}","merge_base_sha":"{OLD}"}}"#
+            ),
+        );
+        assert_eq!(show(root, true).reason, "type_personal");
+        put(
+            &root.join("compare.json"),
+            &format!(
+                r#"{{"status":"diverged","behind_by":1,"base_sha":"{OLD}","merge_base_sha":"{HEAD}"}}"#
+            ),
+        );
+        refused(root, true, "base_behind");
+    }
+
+    #[test]
+    fn type_policy_reads_the_cached_factory_and_published_loop_record() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        let skills = root.join("skills");
+        put(
+            &skills.join("factory/factory.yaml"),
+            "not the committed factory",
+        );
+        loop_text(
+            root,
+            &(stage("build", "review", HEAD) + &stage("review", "publish", HEAD)),
+        );
+        git(root, &["add", "builds/demo-1/loop.md"]);
+        git_out(root, &["commit", "-qm", "publish loop"]);
+        git(
+            root,
+            &[
+                "update-ref",
+                "refs/remotes/origin/chore/demo-1-records-2",
+                "HEAD",
+            ],
+        );
+        fs::remove_file(root.join("builds/demo-1/loop.md")).unwrap();
+        assert_eq!(show(root, true).reason, "type_personal");
+        git(&skills, &["update-ref", "-d", "refs/remotes/origin/main"]);
+        refused(root, true, "missing");
+    }
+
+    #[test]
+    fn prototyping_needs_only_the_gate_at_head() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        loop_text(root, &stage("build", "review", OLD));
+        refused(root, true, "missing");
+        loop_text(root, &stage("build", "review", HEAD));
+        assert_eq!(show(root, true).reason, "type_prototyping");
+    }
+
+    #[test]
+    fn typed_rules_refuse_protected_paths_including_renames_and_one_way_doors() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        loop_text(
+            root,
+            &(stage("build", "review", HEAD) + &stage("review", "publish", HEAD)),
+        );
+        put(
+            &root.join("docket/projects.local.toml"),
+            "[[repos]]\nkey = 'app'\nprotected_paths = ['infra/guard.py']\n",
+        );
+        for files in [
+            r#"[{"filename":".factory/rules.toml"}]"#,
+            r#"[{"filename":"infra/guard.py"}]"#,
+            r#"[{"filename":"docs/renamed.md","previous_filename":".factory/manifest.yml"}]"#,
+            "[]",
+        ] {
+            put(&root.join("files.json"), files);
+            refused(root, true, "missing");
+        }
+        put(&root.join("files.json"), r#"[{"filename":"src/app.rs"}]"#);
+        assert_eq!(show(root, true).reason, "type_personal");
+        typed_pull(root, HEAD, "## Merge Danger\n\n**Door:** one-way\n");
+        refused(root, true, "missing");
+        receipt(&root.join(".git"), HEAD, HEAD);
+        assert_eq!(show(root, true).reason, "owner_approved");
+    }
+
+    #[test]
+    fn production_keeps_the_exact_prior_json_even_with_a_clean_loop_record() {
+        let dir = typed_setup("production");
+        let root = dir.path();
+        loop_text(
+            root,
+            &(stage("build", "review", HEAD) + &stage("review", "publish", HEAD)),
+        );
+        let expected = format!(
+            "{{\"version\":1,\"pull\":\"{URL}\",\"head\":\"{HEAD}\",\"approved\":false,\"approved_at\":null,\"reason\":\"missing\"}}\n"
+        );
+        for kind in ["production", "unknown"] {
+            project_type(root, kind);
+            let out = show_output(root);
+            assert!(out.status.success());
+            assert_eq!(out.stderr, b"");
+            assert_eq!(out.stdout, expected.as_bytes());
+        }
+        fs::remove_file(root.join("docket/projects.toml")).unwrap();
+        assert_eq!(show_output(root).stdout, expected.as_bytes());
+    }
+
+    #[test]
+    fn typed_approval_still_waits_for_the_build_tickets_blockers() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        loop_text(
+            root,
+            &(stage("build", "review", HEAD) + &stage("review", "publish", HEAD)),
+        );
+        put(
+            &root.join("tickets/demo-1.md"),
+            &ticket("demo-1", "open", "demo-2"),
+        );
+        put(
+            &root.join("tickets/demo-2.md"),
+            &ticket("demo-2", "open", ""),
+        );
+        let out = show_output(root);
+        assert!(out.status.success(), "{out:?}");
+        let blocked: Blocked = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(blocked.reason, "blocked");
+        assert!(!blocked.approved);
+        assert_eq!(blocked.blockers, ["demo-2"]);
+        put(
+            &root.join("tickets/demo-2.md"),
+            &ticket("demo-2", "closed", ""),
+        );
+        assert_eq!(show(root, true).reason, "type_personal");
+    }
+
+    #[test]
+    fn live_head_change_during_file_listing_cannot_issue_a_typed_approval() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        loop_text(
+            root,
+            &(stage("build", "review", HEAD) + &stage("review", "publish", HEAD)),
+        );
+        let live = fs::read_to_string(root.join("live.json")).unwrap();
+        put(&root.join("later.json"), &live.replace(HEAD, OLD));
+        crate::executable::install(
+            &root.join("gh"),
+            "#!/bin/sh\ncase \"$1\" in\n pr) cat live.json ;;\n api) cp later.json live.json; cat files.json ;;\nesac\n",
+            0o755,
+        );
+        refused(root, true, "missing");
+    }
+
+    #[test]
+    fn review_carries_through_a_clean_tip_merge_but_gate_must_be_at_the_new_head() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        git_out(root, &["branch", "-M", "main"]);
+        git(root, &["checkout", "-qb", "feat/demo-1-work"]);
+        put(&root.join("app.rs"), "pull work\n");
+        git(root, &["add", "app.rs"]);
+        git_out(root, &["commit", "-qm", "pull work"]);
+        let reviewed = git_out(root, &["rev-parse", "HEAD"]);
+        git(root, &["checkout", "-q", "main"]);
+        git_out(root, &["commit", "--allow-empty", "-qm", "base moves"]);
+        git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git(root, &["checkout", "-q", "feat/demo-1-work"]);
+        git_out(
+            root,
+            &["merge", "--no-ff", "--no-edit", "-q", "origin/main"],
+        );
+        let merged = git_out(root, &["rev-parse", "HEAD"]);
+        let first_round =
+            stage("build", "review", &reviewed) + &stage("review", "publish", &reviewed);
+        typed_pull(root, &merged, "");
+        loop_text(root, &first_round);
+        refused(root, true, "missing");
+        loop_text(
+            root,
+            &(first_round.clone() + &stage("build", "review", &merged)),
+        );
+        assert_eq!(show(root, true).reason, "type_personal");
+        git_out(root, &["commit", "--allow-empty", "-qm", "extra commit"]);
+        let advanced = git_out(root, &["rev-parse", "HEAD"]);
+        typed_pull(root, &advanced, "");
+        loop_text(root, &(first_round + &stage("build", "review", &advanced)));
+        refused(root, true, "missing");
     }
 
     #[derive(Deserialize, Debug)]
@@ -744,6 +1080,24 @@ mod tests {
     }
 
     #[test]
+    fn approved_epic_closing_pull_targets_the_default_branch() {
+        let work_branch = "feat/demo-1-epic";
+        let dir = work_branch_project("prefix = 'demo'\nwork_branch = 'feat/demo-1-epic'\n");
+        let root = dir.path();
+        git(
+            root,
+            &["update-ref", "refs/remotes/origin/feat/demo-1-epic", "HEAD"],
+        );
+        set_unlinked_pr(root, work_branch, "main");
+        let verdict = show(root, true);
+        assert_eq!(verdict.reason, "owner_approved");
+        assert!(verdict.approved);
+
+        set_unlinked_pr(root, "feat/demo-1-epic-other", "main");
+        refused(root, true, "wrong_target");
+    }
+
+    #[test]
     fn record_on_work_branch_stays_visible_when_main_checkout_moves_off_it() {
         let dir = work_branch_project("prefix = 'demo'\nwork_branch = 'develop'\n");
         let root = dir.path();
@@ -1164,6 +1518,24 @@ mod tests {
     }
 
     #[test]
+    fn release_declaration_cannot_be_bypassed_by_type_rule() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        loop_text(
+            root,
+            &(stage("build", "review", HEAD) + &stage("review", "publish", HEAD)),
+        );
+        assert_eq!(show(root, true).reason, "type_personal");
+        put(
+            &root.join("docket.toml"),
+            "prefix = 'demo'\nrelease_branches = ['main']\n",
+        );
+        git(root, &["add", "docket.toml"]);
+        cache_origin(root);
+        refused(root, true, "release_branch");
+    }
+
+    #[test]
     fn release_declaration_cannot_be_bypassed_by_records_merge() {
         let dir =
             records_project("prefix = 'demo'\nrecords_merge = true\nrelease_branches = ['main']\n");
@@ -1309,17 +1681,28 @@ mod tests {
         approved_head: String,
     }
 
-    /// docket-p9m.8: approved at A, then main moves and the coordinator merges the tip.
-    #[test]
-    fn a_clean_tip_merge_carries_the_approval_and_names_the_approved_head() {
+    struct CarryFixture {
+        dir: tempfile::TempDir,
+        approved: String,
+        merged: String,
+        old_base: String,
+        merged_base: String,
+    }
+
+    /// Approved at A, then the coordinator merges the cached base tip.
+    fn carry_fixture() -> CarryFixture {
         let dir = tempfile::tempdir().expect("temp");
         let root = dir.path();
         checkout(root);
-        put(&root.join(".gitignore"), "docket/\ngh\nlive.json\n");
+        put(
+            &root.join(".gitignore"),
+            "docket/\ngh\nlive.json\nbase.json\ngh.calls\n",
+        );
         put(&root.join("a.txt"), "a1\n");
         git_out(root, &["add", "-A"]);
         git_out(root, &["commit", "-qm", "seed"]);
         git_out(root, &["branch", "-M", "main"]);
+        let old_base = git_out(root, &["rev-parse", "HEAD"]);
         git_out(root, &["update-ref", "refs/remotes/origin/main", "main"]);
         git_out(
             root,
@@ -1338,6 +1721,7 @@ mod tests {
         put(&root.join("b.txt"), "b1\n");
         git_out(root, &["add", "-A"]);
         git_out(root, &["commit", "-qm", "main moves"]);
+        let merged_base = git_out(root, &["rev-parse", "HEAD"]);
         git_out(root, &["update-ref", "refs/remotes/origin/main", "main"]);
         git_out(root, &["checkout", "-q", "pr"]);
         git_out(
@@ -1352,19 +1736,112 @@ mod tests {
         crate::executable::install(
             &root.join("gh"),
             &format!(
-                "#!/bin/sh\n[ \"$*\" = 'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName' ] || exit 1\ncat live.json\n"
+                "#!/bin/sh\ncase \"$*\" in\n'pr view {URL} --json url,state,headRefOid,headRefName,baseRefName') echo view >> gh.calls; cat live.json ;;\n'api repos/demo/app/git/ref/heads/main --hostname github.com') echo base >> gh.calls; cat base.json ;;\n*) exit 1 ;;\nesac\n"
             ),
             0o755,
         );
-        let live = |head: &str| {
-            put(
-                &root.join("live.json"),
-                &format!(
-                    r#"{{"url":"{URL}","state":"OPEN","headRefOid":"{head}","headRefName":"feat/demo-1-work","baseRefName":"main"}}"#
-                ),
-            );
-        };
-        live(&merged);
+        carry_live(root, &merged);
+        CarryFixture {
+            dir,
+            approved,
+            merged,
+            old_base,
+            merged_base,
+        }
+    }
+
+    fn carry_live(root: &Path, head: &str) {
+        put(
+            &root.join("live.json"),
+            &format!(
+                r#"{{"url":"{URL}","state":"OPEN","headRefOid":"{head}","headRefName":"feat/demo-1-work","baseRefName":"main"}}"#
+            ),
+        );
+    }
+
+    fn github_base(root: &Path, sha: &str) {
+        put(
+            &root.join("base.json"),
+            &format!(r#"{{"ref":"refs/heads/main","object":{{"type":"commit","sha":"{sha}"}}}}"#),
+        );
+    }
+
+    fn gh_calls(root: &Path, expected: &str) {
+        assert_eq!(
+            fs::read_to_string(root.join("gh.calls")).expect("calls"),
+            expected
+        );
+    }
+
+    fn advance_main(root: &Path) -> String {
+        git_out(root, &["checkout", "-q", "main"]);
+        git_out(
+            root,
+            &["commit", "--allow-empty", "-qm", "main moves again"],
+        );
+        let tip = git_out(root, &["rev-parse", "HEAD"]);
+        git_out(root, &["checkout", "-q", "pr"]);
+        tip
+    }
+
+    #[test]
+    fn a_clean_tip_merge_of_a_cached_only_base_commit_is_stale() {
+        let fixture = carry_fixture();
+        let root = fixture.dir.path();
+        github_base(root, &fixture.old_base);
+        refused(root, true, "stale");
+        gh_calls(root, "view\nbase\n");
+    }
+
+    #[test]
+    fn a_carry_chain_requires_every_second_parent_on_github() {
+        let fixture = carry_fixture();
+        let root = fixture.dir.path();
+        advance_main(root);
+        git_out(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git_out(
+            root,
+            &["merge", "--no-ff", "--no-edit", "-q", "origin/main"],
+        );
+        carry_live(root, &git_out(root, &["rev-parse", "HEAD"]));
+        github_base(root, &fixture.merged_base);
+        refused(root, true, "stale");
+        gh_calls(root, "view\nbase\n");
+    }
+
+    #[test]
+    fn a_clean_tip_merge_with_unreadable_github_base_is_unavailable() {
+        let fixture = carry_fixture();
+        let root = fixture.dir.path();
+        // The fake gh exits nonzero when base.json is absent.
+        refused(root, false, "unavailable");
+        put(&root.join("base.json"), "not JSON");
+        refused(root, false, "unavailable");
+        put(
+            &root.join("base.json"),
+            &format!(
+                r#"{{"ref":"refs/heads/other","object":{{"type":"commit","sha":"{}"}}}}"#,
+                fixture.merged_base
+            ),
+        );
+        refused(root, false, "unavailable");
+        // GitHub's pin is valid but the object is absent locally.
+        github_base(root, HEAD);
+        refused(root, false, "unavailable");
+        gh_calls(root, "view\nbase\nview\nbase\nview\nbase\nview\nbase\n");
+    }
+
+    #[test]
+    fn a_clean_tip_merge_carries_the_approval_and_names_the_approved_head() {
+        let CarryFixture {
+            dir,
+            approved,
+            merged,
+            merged_base,
+            ..
+        } = carry_fixture();
+        let root = dir.path();
+        github_base(root, &merged_base);
         let output = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
             .envs(super::support::sandbox(root))
@@ -1388,6 +1865,8 @@ mod tests {
                 approved_head: approved.clone(),
             }
         );
+        // The merge still carries after GitHub's base advances to a known descendant.
+        github_base(root, &advance_main(root));
         let text = show_text(root);
         assert!(
             text.contains(&format!(
@@ -1399,12 +1878,13 @@ mod tests {
         // An extra commit after the merge: stale, with the six keys unchanged.
         put(&root.join("b.txt"), "b1 more\n");
         git_out(root, &["commit", "-qam", "more"]);
-        live(&git_out(root, &["rev-parse", "HEAD"]));
+        carry_live(root, &git_out(root, &["rev-parse", "HEAD"]));
         refused(root, true, "stale");
         // The approved head itself still reads owner_approved, without approved_head.
-        live(&approved);
+        carry_live(root, &approved);
         let exact = show(root, true);
         assert_eq!(exact.reason, "owner_approved");
+        gh_calls(root, "view\nbase\nview\nbase\nview\nview\n");
     }
 
     #[derive(Deserialize, Debug, PartialEq)]

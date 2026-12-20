@@ -47,6 +47,7 @@ impl Diagram {
         epic: &graph::Epic<'_>,
         repo: &super::Repository,
         review: &super::BTreeSet<&str>,
+        live: Option<&super::BTreeSet<String>>,
         stages: Option<&super::stages::Stages>,
     ) -> Self {
         let tracks = epic
@@ -77,23 +78,30 @@ impl Diagram {
         let cards = epic
             .nodes
             .iter()
-            .map(|n| Card {
-                id: n.ticket.id.clone(),
-                title: n.ticket.title.clone(),
-                state: n.state,
-                finished: repo.finished_epic(&n.ticket.id).is_some(),
-                go: repo.finished_epic(&n.ticket.id).map_or_else(
-                    || crate::go::wording(n.ticket).label,
-                    |_| Some("Finished".into()),
-                ),
-                sample: super::motion::Sample::default(),
-                in_review: review.contains(n.ticket.id.as_str()),
-                stage: stages
-                    .filter(|_| n.state == Status::Building)
-                    .and_then(|stages| stages.get(&n.ticket.id))
-                    .cloned(),
-                unblocks: n.unblocks,
-                origin: point(x(n.layer), y(n.row)),
+            .map(|n| {
+                let state = if n.ticket.ticket_type == docket_core::TicketType::Epic {
+                    n.state
+                } else {
+                    graph::display_state(repo, n.ticket, live)
+                };
+                Card {
+                    id: n.ticket.id.clone(),
+                    title: n.ticket.title.clone(),
+                    state,
+                    finished: repo.finished_epic(&n.ticket.id).is_some(),
+                    go: repo.finished_epic(&n.ticket.id).map_or_else(
+                        || crate::go::wording(n.ticket).label,
+                        |_| Some("Finished".into()),
+                    ),
+                    sample: super::motion::Sample::default(),
+                    in_review: review.contains(n.ticket.id.as_str()),
+                    stage: stages
+                        .filter(|_| state == Status::Building)
+                        .and_then(|stages| stages.get(&n.ticket.id))
+                        .cloned(),
+                    unblocks: n.unblocks,
+                    origin: point(x(n.layer), y(n.row)),
+                }
             })
             .collect();
         let mut lines = Vec::new();

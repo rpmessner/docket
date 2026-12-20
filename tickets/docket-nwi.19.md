@@ -2,7 +2,7 @@
 id: docket-nwi.19
 title: "Project order control in the project menu"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: ["docket-nwi.10"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-19
+close_reason: "Merged as pull request 437."
+stage: "end"
 ---
 
 ## For you
