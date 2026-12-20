@@ -39,6 +39,7 @@ struct Place {
     finder: Screen,
     layout: desk::State,
     decision: Screen,
+    ledger: crate::view::needs_you::Visit,
     messages: bool,
     answers: crate::answered::State,
     epic: Option<String>,
@@ -59,6 +60,7 @@ struct Entry {
     scroll: crate::control::Scroll,
     list: Point<Pixels>,
     answers: crate::answered::Position,
+    ledger: crate::view::needs_you::Panel,
     go: Point<Pixels>,
     camera: Option<crate::graph::Camera>,
     timeline: crate::timeline::Viewport,
@@ -144,6 +146,7 @@ impl Shell {
             layout: desk::step(self.desk.layout, desk::Event::Wide)
                 .map_or(self.desk.layout, |s| s.to),
             decision: self.desk.decision,
+            ledger: self.desk.needs_you.visit(),
             messages: self.desk.mail.active,
             answers: self.desk.answers,
             epic: (self.screen.graph() && !self.graph.on_map())
@@ -175,6 +178,7 @@ impl Shell {
             scroll: self.scroll.copy(),
             list: self.list_scroll.0.borrow().base_handle.offset(),
             answers: self.inbox.answers.position(),
+            ledger: self.desk.needs_you.position(),
             go: self.go.scroll.offset(),
             camera: self.graph.manual,
             timeline: self.time_view.resting(),
@@ -271,12 +275,14 @@ impl Shell {
             Some(Row::Question(root, _) | Row::Pull(root, _)) => locate(root)?,
             Some(Row::List) | None => index,
         };
+        let ledger_index = self.ledger_destination(&p.ledger, index)?;
         let questions = self.repo_questions(decision);
         let question = match &p.combined {
             Some(Row::Question(_, id)) => Some(id),
             _ => p.engaged.as_ref().or(p.question.as_ref()),
         };
         if let Some(id) = question
+            && !p.ledger.listing()
             && matches!(p.decision, Screen::Questions | Screen::Evidence)
         {
             questions.iter().find(|q| {
@@ -289,6 +295,7 @@ impl Shell {
             })?;
         }
         if let Some(url) = &p.pull
+            && !p.ledger.listing()
             && p.decision.pulls()
         {
             self.pulls
@@ -299,8 +306,22 @@ impl Shell {
             index,
             page: self.history_page(ticket_index, p.page.as_deref(), false)?,
             preview: self.history_page(decision, p.preview.as_deref(), true)?,
-            step_page: self.history_page(index, p.step_page.as_deref(), true)?,
+            step_page: self.history_page(ledger_index, p.step_page.as_deref(), true)?,
         })
+    }
+    fn ledger_destination(
+        &self,
+        visit: &crate::view::needs_you::Visit,
+        fallback: usize,
+    ) -> Option<usize> {
+        let Some(root) = crate::view::needs_you::Panel::visit_root(visit) else {
+            return Some(fallback);
+        };
+        self.model
+            .as_ref()?
+            .active_projects()
+            .find(|(_, project)| project.root == root)
+            .map(|(index, _)| index)
     }
     fn restore_entry(&mut self, entry: &Entry, dest: Destination) -> Result<(), String> {
         self.selection.clear();
@@ -328,6 +349,8 @@ impl Shell {
             self.selected = self.graph.current_epic();
         }
         self.restore_decision(p)?;
+        self.desk.needs_you = entry.ledger.position();
+        self.restore_ledger_mail();
         self.inbox.answers = crate::answered::Panel::restore(&entry.answers);
         self.desk.preview = dest.preview;
         self.restore_reader(p)?;

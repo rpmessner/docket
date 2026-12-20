@@ -2,7 +2,7 @@
 id: docket-p9m.16
 title: "Merge verdict by type reads head-bound check entries"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-p9m
 blocked_by: ["docket-bzn","sk-zss.3"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 460."
+stage: "end"
 ---
 
 ## For you
