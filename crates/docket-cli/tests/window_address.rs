@@ -222,7 +222,7 @@ mod tests {
         assert!(
             result.status.success(),
             "{}",
-            String::from_utf8_lossy(&result.stderr)
+            std::str::from_utf8(&result.stderr).expect("stderr")
         );
         server.join().expect("server");
         assert!(root.join("17.sock").exists());
