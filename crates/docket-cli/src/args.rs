@@ -253,6 +253,7 @@ impl Args<'_> {
             | "unpark"
             | "park-unmarked"
             | "copy-records"
+            | "registry adopt"
             | "ages"
             | "ready"
             | "check"
