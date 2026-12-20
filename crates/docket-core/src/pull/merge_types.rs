@@ -9,6 +9,9 @@ use serde::Deserialize;
 use std::{fs, path::Path, time::Duration};
 use yaml_rust2::YamlLoader;
 
+mod gate_carry;
+pub(super) use gate_carry::gate_carries;
+
 pub(super) const SKILLS_ORIGIN: &str = "rpmessner/skills";
 
 #[derive(Debug)]
@@ -142,17 +145,63 @@ enum LogEntry {
         graph: String,
         head: Option<String>,
     },
+    Check {
+        check: CheckKind,
+        head: String,
+        result: String,
+        #[serde(default, deserialize_with = "present_tested")]
+        tested: Option<String>,
+    },
     Event {},
+}
+
+fn present_tested<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CheckKind {
+    Gate,
+    Review,
+}
+
+#[derive(Debug)]
+enum GateCheck {
+    Passed { tested: Option<String> },
+    Failed,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Stages {
-    pub(super) gate: Option<String>,
-    pub(super) review: Option<String>,
+    gate: Option<String>,
+    review: Option<String>,
+    gate_check: Option<GateCheck>,
+    review_check: Option<bool>,
 }
 
 impl Stages {
-    pub(super) fn load(main: &Path, id: &str, branch: &str) -> Option<Self> {
+    pub(super) fn gate_head<'a>(
+        &'a self,
+        head: &'a str,
+        verify_carry: impl FnOnce(&str) -> bool,
+    ) -> Option<&'a str> {
+        match &self.gate_check {
+            Some(GateCheck::Passed { tested }) => tested
+                .as_deref()
+                .is_none_or(|tested| valid_head(tested) && (tested == head || verify_carry(tested)))
+                .then_some(head),
+            Some(GateCheck::Failed) => None,
+            None => self.gate.as_deref(),
+        }
+    }
+
+    pub(super) fn review_clean(&self, legacy_clean: impl FnOnce(&str) -> bool) -> bool {
+        self.review_check
+            .unwrap_or_else(|| self.review.as_deref().is_some_and(legacy_clean))
+    }
+
+    pub(super) fn load(main: &Path, id: &str, branch: &str, live_head: &str) -> Option<Self> {
         let path = format!("builds/{id}/loop.md");
         let text = match local_record(main, id) {
             Ok(Some(text)) => text,
@@ -176,14 +225,34 @@ impl Stages {
             let Ok(entry) = serde_json::from_str::<LogEntry>(line) else {
                 return None;
             };
-            let LogEntry::Stage {
-                from,
-                to,
-                graph,
-                head,
-            } = entry
-            else {
-                continue;
+            let (from, to, graph, head) = match entry {
+                LogEntry::Stage {
+                    from,
+                    to,
+                    graph,
+                    head,
+                } => (from, to, graph, head),
+                LogEntry::Check {
+                    check,
+                    head,
+                    result,
+                    tested,
+                } if head == live_head => {
+                    match check {
+                        CheckKind::Gate => {
+                            stages.gate_check = Some(if result == "pass" {
+                                GateCheck::Passed { tested }
+                            } else {
+                                GateCheck::Failed
+                            });
+                        }
+                        CheckKind::Review => {
+                            stages.review_check = Some(result == "pass" && tested.is_none());
+                        }
+                    }
+                    continue;
+                }
+                LogEntry::Check { .. } | LogEntry::Event {} => continue,
             };
             if from == "start" {
                 stages = Self::default();
