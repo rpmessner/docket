@@ -306,10 +306,7 @@ fn linked_repo_missing_local_picture_blocks_approval_and_recovers_on_check_again
         shell.set_split(Some(48)).unwrap();
     });
     s.draw();
-    if !s.visible("Pull requests") {
-        s.hit("›");
-        s.draw();
-    }
+    s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     wait_visible(&mut s, "Not ready · 1 local picture missing");
 
@@ -462,10 +459,7 @@ fn capture_pull(out: &Path, filename: &str, width: u16, light: bool, linked: boo
         });
         s.draw();
     }
-    if !s.visible("Pull requests") {
-        s.hit("›");
-        s.draw();
-    }
+    s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     let expected = match (linked, missing) {
         (true, true) => "Not ready · 1 local picture missing",

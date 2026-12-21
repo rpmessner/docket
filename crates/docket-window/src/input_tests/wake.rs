@@ -4607,7 +4607,18 @@ fn go_tab_wakes_once() {
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
     assert_eq!(s.state().go_by_repo[&root], 1);
+    let approve = s.bounds("Approve");
+    if approve.bottom() >= s.bounds("Divider").bottom() {
+        s.scroll_at(approve.center().x.into(), -250.);
+    }
     s.hit("Approve");
+    assert!(
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .go_source("test-1.1")
+            .is_some(),
+        "the addressed approval was not saved"
+    );
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
     assert_eq!(s.state().go_by_repo[&root], 0);
