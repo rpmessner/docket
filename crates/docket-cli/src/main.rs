@@ -8,6 +8,8 @@ mod doc;
 mod graph;
 mod guard;
 mod help;
+#[cfg(unix)]
+mod inbox;
 mod install_receipt;
 mod message;
 mod output;
@@ -95,7 +97,7 @@ fn require_config() -> io::Result<()> {
 /// `ui` commands are the window's own controls; every other command checks the
 /// running window's revision after it has done its own work.
 fn warns_about_window(path: &str) -> bool {
-    path != "ui" && !path.starts_with("ui ")
+    !matches!(path, "ui" | "inbox") && !path.starts_with("ui ")
 }
 
 fn run() -> Result<ExitCode, CliError> {
@@ -223,6 +225,15 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         }
         Job::Documents if args.cmd.path == "doc show" => doc::show(&args.words)?,
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
+        #[cfg(unix)]
+        Job::Inbox => {
+            if json {
+                return Err(usage("docket inbox does not support --json").into());
+            }
+            inbox::run()?;
+        }
+        #[cfg(not(unix))]
+        Job::Inbox => return Err(usage("docket inbox requires a Unix terminal").into()),
         Job::Window => ui::run(&args)?,
         Job::Write if args.cmd.path.starts_with("message ") => message::run(&args)?,
         Job::Write if args.cmd.path.starts_with("step ") => steps::run(&args)?,

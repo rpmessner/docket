@@ -27,6 +27,14 @@ serde = "1.0.228"
 serde_json = "1.0.149"
 tempfile = "3.27"
 
+[target.'cfg(unix)'.dependencies]
+docket-fsm = { version = "0.1.0", path = "../docket-fsm" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
+rustix = { version = "1.1", features = ["event", "termios"] }
+unicode-segmentation = "1.13"
+unicode-width = "0.2.2"
+
 [dev-dependencies]
 toml = "1.2"
 

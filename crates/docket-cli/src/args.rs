@@ -145,7 +145,8 @@ fn options<'a>(
     let mut result = Args {
         cmd,
         json: json
-            || (!matches!(cmd.job, Job::Documents | Job::Window) && !io::stdout().is_terminal()),
+            || (!matches!(cmd.job, Job::Documents | Job::Window | Job::Inbox)
+                && !io::stdout().is_terminal()),
         words: Vec::new(),
         options: BTreeMap::new(),
         step_evidence: vec![],
