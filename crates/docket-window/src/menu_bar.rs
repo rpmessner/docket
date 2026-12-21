@@ -2,8 +2,8 @@
 
 use docket_platform::{MAC_MENU_BAR, MenuEntry, Shortcut, mac_menu_binding};
 use gpui::{
-    Action, App, KeyBinding, KeyBindingContextPredicate, KeyDownEvent, Keystroke, Menu, MenuItem,
-    PlatformInput,
+    Action, AnyWindowHandle, App, KeyBinding, KeyBindingContextPredicate, KeyDownEvent, Keystroke,
+    Menu, MenuItem, PlatformInput,
 };
 use std::io;
 
@@ -77,46 +77,52 @@ fn item(cx: &mut App, label: &'static str, shortcut: Shortcut) -> io::Result<Men
 }
 
 fn run(action: MenuCommand, cx: &mut App) {
-    match action.0 {
-        Shortcut::Hide => cx.hide(),
-        Shortcut::Quit => cx.quit(),
-        Shortcut::Cut
-        | Shortcut::Copy
-        | Shortcut::Paste
-        | Shortcut::SelectAll
-        | Shortcut::Minimize
-        | Shortcut::Close => {
-            let key = cx
-                .key_bindings()
-                .borrow()
-                .bindings_for_action(&action)
-                .next()
-                .and_then(|binding| binding.keystrokes().first())
-                .map(|key| key.inner().clone());
-            if let Some(key) = key {
-                dispatch_key(key, cx);
-            }
+    let window = match action.0 {
+        Shortcut::Hide => return cx.hide(),
+        Shortcut::Quit => return cx.quit(),
+        Shortcut::Cut | Shortcut::Copy | Shortcut::Paste | Shortcut::SelectAll => {
+            cx.active_window()
         }
-        Shortcut::History(_) => {}
+        Shortcut::Minimize | Shortcut::Close => window_menu_target(cx),
+        Shortcut::History(_) => None,
+    };
+    let Some(window) = window else { return };
+    let key = cx
+        .key_bindings()
+        .borrow()
+        .bindings_for_action(&action)
+        .next()
+        .and_then(|binding| binding.keystrokes().first())
+        .map(|key| key.inner().clone());
+    if let Some(key) = key {
+        dispatch_key(window, key, cx);
     }
 }
 
-fn dispatch_key(key: Keystroke, cx: &mut App) {
-    if let Some(window) = cx.active_window() {
-        // GPUI dispatches menu actions with the active window already borrowed.
-        cx.defer(move |cx| {
-            drop(window.update(cx, |_, window, cx| {
-                window.dispatch_event(
-                    PlatformInput::KeyDown(KeyDownEvent {
-                        keystroke: key,
-                        is_held: false,
-                        prefer_character_input: false,
-                    }),
-                    cx,
-                );
-            }));
-        });
-    }
+fn window_menu_target(cx: &App) -> Option<AnyWindowHandle> {
+    // After unhide, AppKit can have an ordered window but no main window.
+    cx.active_window()
+        .or_else(|| cx.window_stack()?.into_iter().next())
+        .or_else(|| match cx.windows().as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        })
+}
+
+fn dispatch_key(window: AnyWindowHandle, key: Keystroke, cx: &mut App) {
+    // GPUI can dispatch menu actions with the active window already borrowed.
+    cx.defer(move |cx| {
+        drop(window.update(cx, |_, window, cx| {
+            window.dispatch_event(
+                PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: key,
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+        }));
+    });
 }
 
 #[cfg(test)]
@@ -138,28 +144,8 @@ mod tests {
             .update(|window, _| window.activate_window());
         cx.update(|cx| {
             assert!(cx.active_window().is_some());
-            cx.set_global(docket_platform::KeyMap::Command);
-            crate::Shell::bind_shortcuts(cx);
-            install(cx).expect("install menus");
-            let menus = cx.get_menus().expect("native menus installed");
-            let window_menu = menus
-                .iter()
-                .find(|menu| menu.name == "Window")
-                .expect("Window menu");
-            let close = window_menu
-                .items
-                .iter()
-                .find_map(|item| {
-                    if let OwnedMenuItem::Action { name, action, .. } = item
-                        && name == "Close Window"
-                    {
-                        Some(action.as_ref())
-                    } else {
-                        None
-                    }
-                })
-                .expect("Close Window item");
-            cx.dispatch_action(close);
+            install_menu_for_test(cx);
+            press_menu_item(cx, "Window", "Close Window");
         });
         cx.update(|cx| {
             assert!(
@@ -167,6 +153,73 @@ mod tests {
                 "Close Window did not close the window"
             );
         });
+    }
+
+    #[gpui::test]
+    fn close_menu_item_closes_the_only_window_without_a_key_window(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_empty_window();
+        window.update(|window, _| window.activate_window());
+        window.deactivate_window();
+        cx.update(|cx| {
+            assert!(cx.active_window().is_none());
+            assert_eq!(cx.windows().len(), 1);
+            install_menu_for_test(cx);
+            press_menu_item(cx, "Window", "Close Window");
+        });
+        cx.update(|cx| {
+            assert!(cx.windows().is_empty(), "Close Window left the window open");
+        });
+    }
+
+    #[gpui::test]
+    fn minimize_menu_item_reaches_the_only_window_without_a_key_window(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static MINIMIZED: AtomicUsize = AtomicUsize::new(0);
+        let window = cx.add_empty_window();
+        window.update(|window, _| window.activate_window());
+        window.deactivate_window();
+        cx.update(|cx| {
+            assert!(cx.active_window().is_none());
+            assert_eq!(cx.windows().len(), 1);
+            cx.set_global(crate::view::WindowOps {
+                minimize: |_| _ = MINIMIZED.fetch_add(1, Ordering::SeqCst),
+                ..crate::view::WindowOps::default()
+            });
+            install_menu_for_test(cx);
+            press_menu_item(cx, "Window", "Minimize");
+        });
+        assert_eq!(MINIMIZED.load(Ordering::SeqCst), 1);
+    }
+
+    fn install_menu_for_test(cx: &mut App) {
+        cx.set_global(docket_platform::KeyMap::Command);
+        crate::Shell::bind_shortcuts(cx);
+        install(cx).expect("install menus");
+    }
+
+    fn press_menu_item(cx: &mut App, menu_name: &str, item_name: &str) {
+        let menus = cx.get_menus().expect("native menus installed");
+        let menu = menus
+            .iter()
+            .find(|menu| menu.name == menu_name)
+            .expect("menu");
+        let item = menu
+            .items
+            .iter()
+            .find_map(|item| {
+                if let OwnedMenuItem::Action { name, action, .. } = item
+                    && name == item_name
+                {
+                    Some(action.as_ref())
+                } else {
+                    None
+                }
+            })
+            .expect("menu item");
+        cx.dispatch_action(item);
     }
 
     #[gpui::test]
