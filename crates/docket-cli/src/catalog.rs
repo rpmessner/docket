@@ -1076,7 +1076,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "step list",
         "List open owner steps.",
         "[--all]",
-        "Includes active owner holds.",
+        "Includes active owner holds. Unreadable files are reported on stderr and omitted from the list.",
         &[("--all", "", "Include history.")],
         ["step list --json", "step list --all"],
         "Steps oldest first."

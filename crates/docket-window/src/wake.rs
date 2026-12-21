@@ -477,7 +477,7 @@ impl Shell {
                     .entry(id.clone())
                     .or_insert_with(|| Entry::new(ticket.status(), batch, startup, catch_up));
                 // Keep startup baselines, but defer a new paste until the first PR read.
-                if model.unreadable_steps.contains(root)
+                if model.incomplete_steps(root)
                     || model.incomplete_questions(root)
                     || (!self.pulls.settled(root) && address.is_some())
                 {
