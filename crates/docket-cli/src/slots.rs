@@ -150,6 +150,7 @@ fn project_facts(
     repo: &Repository,
     source: impl FnOnce(&Path) -> Pulls,
     previous: &BTreeMap<Target, RosterMark>,
+    enforce: bool,
 ) -> io::Result<(Facts, CollisionProject)> {
     let pulls = std::cell::OnceCell::new();
     let mut source = Some(source);
@@ -166,15 +167,16 @@ fn project_facts(
         .iter()
         .map(|ticket| (ticket.id.clone(), collision::intent(&ticket.body)))
         .collect();
-    let roster = if repo
-        .ready_go_with_live(None, None, Some(&BTreeSet::new()))
-        .iter()
-        .any(|ticket| {
-            matches!(
-                facts.base_pickup(ticket),
-                Pickup::Unclaimed | Pickup::InReview | Pickup::NeedsDesign
-            )
-        }) {
+    let roster = if enforce
+        || repo
+            .ready_go_with_live(None, None, Some(&BTreeSet::new()))
+            .iter()
+            .any(|ticket| {
+                matches!(
+                    facts.base_pickup(ticket),
+                    Pickup::Unclaimed | Pickup::InReview | Pickup::NeedsDesign
+                )
+            }) {
         read().roster.as_ref()
     } else {
         pulls.get().and_then(|p| p.roster.as_ref())
@@ -182,7 +184,14 @@ fn project_facts(
     let git = collision::snapshot(repo, roster, previous, |target| {
         crate::stalled::settlements(&repo.root, target)
     });
-    Ok((facts, CollisionProject { git, intents }))
+    Ok((
+        facts,
+        CollisionProject {
+            git,
+            intents,
+            enforce,
+        },
+    ))
 }
 
 /// Every configured project, loaded. The reader's own checkout stands in for
@@ -311,7 +320,14 @@ impl Machine {
         let facts = std::thread::scope(|scope| {
             let reads: Vec<_> = repos
                 .iter()
-                .map(|(_, repo)| scope.spawn(|| project_facts(repo, pulls, previous)))
+                .map(|(_, repo)| {
+                    scope.spawn(|| {
+                        let enforce = repo
+                            .prefix()
+                            .is_some_and(|p| config.collision_enforce.contains(p));
+                        project_facts(repo, pulls, previous, enforce)
+                    })
+                })
                 .collect();
             reads
                 .into_iter()

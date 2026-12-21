@@ -228,6 +228,13 @@ impl Notice {
 }
 
 #[derive(Debug)]
+pub struct StepDisplay {
+    pub steps: Vec<OwnerStep>,
+    /// File identities only. No state or ticket is inferred from unreadable contents.
+    pub unreadable: Vec<String>,
+}
+
+#[derive(Debug)]
 pub struct Steps {
     // document_root redirects linked readers to main; retain the caller for writes.
     checkout: PathBuf,
@@ -345,12 +352,16 @@ impl Steps {
             Ok(record)
         })
     }
-    pub(super) fn records(&self, repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
+    fn read_stored(&self, id: &str) -> Result<OwnerStep, RepositoryError> {
+        decode(&Records::Steps.source(&self.root, id)?, &self.prefix)
+    }
+
+    fn hold_steps(
+        &self,
+        repo: &Repository,
+        include: impl Fn(&str) -> bool,
+    ) -> Result<Vec<OwnerStep>, RepositoryError> {
         let mut rows = Vec::new();
-        for id in Records::Steps.joined(&self.root)? {
-            let path = Records::Steps.source(&self.root, &id)?;
-            rows.push(decode(&path, &self.prefix)?);
-        }
         for (ticket, hold) in &repo.holds.records {
             if hold.waits_on != "owner"
                 || repo.go_source(ticket).is_none()
@@ -364,7 +375,7 @@ impl Steps {
                 .map_err(|e| invalid(&self.root, e.to_string()))?
                 .as_nanosecond();
             let id = format!("{}-s-hold-{ticket}-{stamp}", self.prefix);
-            if rows.iter().any(|s| s.id == id) {
+            if !include(&id) {
                 continue;
             }
             rows.push(OwnerStep {
@@ -385,13 +396,61 @@ impl Steps {
                 remote_id: None,
             });
         }
-        rows.sort_by(|a, b| (&a.created, &a.id).cmp(&(&b.created, &b.id)));
+        Ok(rows)
+    }
+
+    pub(super) fn records(&self, repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
+        let ids = Records::Steps.joined(&self.root)?;
+        let mut rows = ids
+            .iter()
+            .map(|id| self.read_stored(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.extend(self.hold_steps(repo, |id| !ids.contains(id))?);
+        sort_steps(&mut rows);
         Ok(rows)
     }
     /// # Errors
     /// Returns unreadable or invalid records rather than silently dropping requests.
     pub fn list(&self) -> Result<Vec<OwnerStep>, RepositoryError> {
         self.records(&Repository::load(&self.root)?)
+    }
+
+    /// Retain a warning for each unreadable file. Use `list` when completeness matters.
+    /// # Errors
+    /// Returns errors that prevent enumerating records or reading the repository.
+    pub fn read_for_display(&self) -> Result<StepDisplay, RepositoryError> {
+        let repo = Repository::load(&self.root)?;
+        let ids = Records::Steps.joined(&self.root)?;
+        let mut display = StepDisplay {
+            steps: self.hold_steps(&repo, |id| !ids.contains(id))?,
+            unreadable: Vec::new(),
+        };
+        for id in ids {
+            match self.read_stored(&id) {
+                Ok(step) => display.steps.push(step),
+                Err(_) => display.unreadable.push(id),
+            }
+        }
+        sort_steps(&mut display.steps);
+        Ok(display)
+    }
+
+    fn record(&self, repo: &Repository, id: &str) -> Result<OwnerStep, RepositoryError> {
+        let stored_ids = Records::Steps.joined(&self.root)?;
+        if let Some(stored_id) = stored_ids.get(id) {
+            return self.read_stored(stored_id);
+        }
+        self.hold_steps(repo, |candidate| candidate == id)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| invalid(&self.root, "unknown step"))
+    }
+
+    /// Read one step, including an active hold step without a saved outcome.
+    /// # Errors
+    /// Refuses missing or unreadable steps and store enumeration failures.
+    pub fn show(&self, id: &str) -> Result<OwnerStep, RepositoryError> {
+        self.record(&Repository::load(&self.root)?, id)
     }
     /// # Errors
     /// Rejects unauthorized, stale or repeated transitions. Delivery follows publication.
@@ -466,11 +525,7 @@ impl Steps {
     ) -> Result<(OwnerStep, Option<Notice>), RepositoryError> {
         let (record, notify) = Repository::with_store(&self.root, |store| {
             let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
-            let old = self
-                .records(&repo)?
-                .into_iter()
-                .find(|s| s.id == id)
-                .ok_or_else(|| invalid(&self.root, "unknown step"))?;
+            let old = self.record(&repo, id)?;
             if reviewed.is_some_and(|seen| seen != &old) {
                 return Err(invalid(&self.root, "step changed; review it again"));
             }
@@ -526,6 +581,10 @@ impl Steps {
         let notice = notify.then(|| self.notice(&record, None));
         Ok((record, notice))
     }
+}
+
+fn sort_steps(rows: &mut [OwnerStep]) {
+    rows.sort_by(|a, b| (&a.created, &a.id).cmp(&(&b.created, &b.id)));
 }
 
 #[cfg(test)]

@@ -276,6 +276,22 @@ pub(super) fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> 
             )
         })
 }
+fn step_warning(t: Theme, id: &str) -> Div {
+    crate::kit::unreadable_record(t, "Step unreadable")
+        .mt_3()
+        .mb_2()
+        .child(
+            div()
+                .w_full()
+                .truncate()
+                .font_family("monospace")
+                .text_size(px(11.))
+                .text_color(rgb(t.muted))
+                .child(id.escape_debug().to_string()),
+        )
+        .map(crate::hit!(format!("step unreadable {id}")))
+}
+
 impl Shell {
     pub(super) fn owner_rows(&self, index: usize) -> &[OwnerStep] {
         self.model
@@ -342,6 +358,12 @@ impl Shell {
                     .child("Could not read your steps. Check the repository notice."),
             );
         }
+        let unreadable = self
+            .model
+            .as_ref()
+            .and_then(|m| m.unreadable_step_records.get(&root))
+            .map_or(&[][..], Vec::as_slice);
+        list = list.children(unreadable.iter().map(|id| step_warning(t, id)));
         // The footer already explains the current missing or ambiguous route.
         // Preserve unrelated send failures and receipts from an earlier route.
         let route_problem = self
@@ -358,7 +380,7 @@ impl Shell {
             .iter()
             .partition(|s| s.state == State::Open);
         open.sort_by_key(|s| Some(&s.id) != self.steps.focus.as_ref());
-        if open.is_empty() {
+        if open.is_empty() && unreadable.is_empty() {
             list = list.child(
                 div()
                     .relative()
@@ -446,9 +468,10 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Option<Div> {
         let index = self.step_action_index()?;
-        let repo = self.model.as_ref()?.repos.get(index)?.readable()?;
+        let model = self.model.as_ref()?;
+        let repo = model.repos.get(index)?.readable()?;
         let hold = repo.owner_hold(id, self.live.as_ref())?;
-        let step = self.owner_rows(index).iter().find(|s| {
+        let step = model.complete_steps(&repo.root).iter().find(|s| {
             s.ticket.as_deref() == Some(id) && s.created == hold.at && s.state == State::Open
         })?;
         let row = div()
