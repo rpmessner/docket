@@ -234,7 +234,6 @@ impl Shell {
         label: &str,
         event: Option<Nav>,
         far: bool,
-        w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.strip.state == State::Dragging {
@@ -244,8 +243,6 @@ impl Shell {
             if let Some(event) = event {
                 self.far_decision(event, cx);
             }
-        } else if label == "Needs you" {
-            self.show_needs_you(w, cx);
         } else if label == "Inbox" {
             self.show_messages(cx);
         } else if label == "Results" {
@@ -262,6 +259,9 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        if self.local_ledger() {
+            return self.review_desk_header(t, cx);
+        }
         let far = self.machines.selected.is_some();
         let reading = if far {
             self.machines.reading()
@@ -299,8 +299,8 @@ impl Shell {
                 }));
                 continue;
             }
-            let button = button.on_click(cx.listener(move |s, _, w, cx| {
-                s.pick_decision_tab(label, event, far, w, cx);
+            let button = button.on_click(cx.listener(move |s, _, _, cx| {
+                s.pick_decision_tab(label, event, far, cx);
             }));
             tabs = tabs.child(button);
         }

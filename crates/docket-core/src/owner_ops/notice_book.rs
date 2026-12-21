@@ -68,7 +68,7 @@ pub struct Book {
     pub other: Vec<Record>,
 }
 
-fn directory(root: &Path) -> io::Result<PathBuf> {
+pub(super) fn directory(root: &Path) -> io::Result<PathBuf> {
     let git = root.join(".git");
     let common = if git.is_file() {
         Repository::main_checkout(root)

@@ -239,7 +239,8 @@ impl Shell {
             .any(|q| listed(q) || withdrawn::listed(q))
     }
     pub(super) fn answer_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        if self.desk.answers != State::List
+        let alongside = self.desk_answer_history() && self.review_desk_wide();
+        if (self.desk.answers != State::List && !alongside)
             || self.desk.decision != crate::State::Questions
             || !self.questions_visible()
         {
@@ -262,36 +263,43 @@ impl Shell {
         cx.stop_propagation();
     }
     pub(super) fn answered_view(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let body = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .px_4()
-            .py_3()
-            .gap_2()
-            .text_sm();
+        let body = || {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .px_4()
+                .py_3()
+                .gap_2()
+                .text_sm()
+        };
+        let alongside = self.desk_answer_history() && self.review_desk_wide();
         if self.desk.answers == State::Detail
             && let Some(q) = self
                 .questions()
                 .iter()
                 .find(|q| self.desk.question.as_ref() == Some(&q.header.id))
         {
-            return body
+            let (card, actions) = self.question_parts(q, self.desk_answer_history(), t, cx);
+            let reader = body()
                 .child(
                     line()
-                        .child(
-                            crate::kit::control(
-                                t,
-                                "history-back",
-                                "Back to list".into(),
-                                crate::kit::Kind::Link,
-                                t.accent,
-                                crate::kit::State::Rest,
+                        .when(!alongside, |line| {
+                            line.child(
+                                crate::kit::control(
+                                    t,
+                                    "history-back",
+                                    "Back to list".into(),
+                                    crate::kit::Kind::Link,
+                                    t.accent,
+                                    crate::kit::State::Rest,
+                                )
+                                .on_key_down(crate::kit::tab_key)
+                                .on_click(cx.listener(|s, _, _, cx| s.back_to_answers(cx))),
                             )
-                            .on_key_down(crate::kit::tab_key)
-                            .on_click(cx.listener(|s, _, _, cx| s.back_to_answers(cx))),
-                        )
+                        })
                         .when_some(stamp(q), |d, at| {
                             d.child(Pane::Questions.plain(cx, date(at, &Zoned::now(), true)))
                         }),
@@ -303,26 +311,61 @@ impl Shell {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .child(self.question_card(q, t, cx)),
+                        .child(card),
                     &self.scroll.answer,
                     t.background,
                     t,
-                ));
+                ))
+                .children(actions.map(|actions| {
+                    if self.desk_answer_history() {
+                        Self::review_action_rail(actions, t)
+                    } else {
+                        actions
+                    }
+                }));
+            return if alongside {
+                Self::review_desk_pair(self.answer_list(body(), t, cx), reader, t)
+            } else {
+                reader
+            };
         }
+        let list = self.answer_list(body(), t, cx);
+        if alongside {
+            Self::review_desk_pair(
+                list,
+                body()
+                    .items_center()
+                    .justify_center()
+                    .text_color(rgb(t.muted))
+                    .child("Select an answered question."),
+                t,
+            )
+        } else {
+            list
+        }
+    }
+
+    fn answer_list(&self, body: Div, t: Theme, cx: &Context<Self>) -> Div {
         if !self.has_answer_history() {
             return body.child("No answers yet. Questions you answer will appear here.");
         }
         let panel = &self.inbox.answers;
-        let search = line().child("Find by text or ticket  /").child(
-            div()
-                .map(crate::hit!("answer search"))
-                .flex_1()
-                .min_w_0()
-                .border_1()
-                .rounded_md()
-                .border_color(rgb(t.muted))
-                .children(panel.editor.clone()),
-        );
+        let alongside = self.desk_answer_history() && self.review_desk_wide();
+        let search = line()
+            .flex_wrap()
+            .when(alongside, |row| row.flex_col().items_start())
+            .child("Find by text or ticket  /")
+            .child(
+                div()
+                    .map(crate::hit!("answer search"))
+                    .when(alongside, Styled::w_full)
+                    .when(!alongside, Styled::flex_1)
+                    .min_w_0()
+                    .border_1()
+                    .rounded_md()
+                    .border_color(rgb(t.muted))
+                    .children(panel.editor.clone()),
+            );
         let items = self.answer_indices();
         let body = body
             .child(search)
@@ -433,6 +476,7 @@ impl Shell {
             return self.withdrawn_row(index, q, now, t, cx).into_any_element();
         }
         let key = q.header.id.clone();
+        let alongside = self.desk_answer_history() && self.review_desk_wide();
         let roomy = !self.desk.layout.split() || self.decision_width() >= 500;
         let when = stamp(q).map_or_else(|| "—".into(), |at| date(at, now, false));
         // Reserve the kind column even when hidden so virtual rows keep stable offsets.
@@ -447,6 +491,55 @@ impl Shell {
                 .truncate()
                 .child(cell(column, text))
         };
+        if alongside {
+            let selected = self.desk.question.as_ref() == Some(&key);
+            let focused = key.clone();
+            return div()
+                .id(SharedString::from(key.clone()))
+                .map(crate::hit!(format!("answer {key}")))
+                .on_mouse_down(gpui::MouseButton::Left, Pane::Answers.padding(cx))
+                .h(px(36.))
+                .w_full()
+                .px_1()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .cursor_pointer()
+                .focusable()
+                .tab_stop(true)
+                .aria_selected(selected)
+                .border_b_1()
+                .border_color(rgb(t.border))
+                .when(selected, |d| d.bg(rgb(t.wash(t.accent, 14))))
+                .hover(|d| d.bg(rgb(t.surface)))
+                .focus_visible(|d| crate::kit::ring(d, t))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(13.))
+                        .line_height(px(17.))
+                        .child(cell(2, q.header.title.clone())),
+                )
+                .child(
+                    line()
+                        .text_size(px(11.))
+                        .line_height(px(15.))
+                        .text_color(rgb(t.muted))
+                        .child(cell(0, when))
+                        .child(cell(4, subject(q)))
+                        .child(div().min_w_0().truncate().child(cell(3, summary(q)))),
+                )
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.activate(crate::Event::ShowQuestions, Some(key.clone()), cx);
+                }))
+                .on_key_down(cx.listener(move |s, e: &KeyDownEvent, _, cx| {
+                    if !e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                        s.activate(crate::Event::ShowQuestions, Some(focused.clone()), cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .into_any_element();
+        }
         line()
             .id(SharedString::from(key.clone()))
             .map(crate::hit!(format!("answer {key}")))

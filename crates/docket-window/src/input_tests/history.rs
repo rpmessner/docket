@@ -57,8 +57,8 @@ fn non_scrolling_needs_you_tab_leaves_two_finger_swipe_to_history() {
     }));
     s.draw();
     assert!(!s.visible("‹") && !s.visible("›"));
-    s.bounds("Needs you");
-    s.bounds("Open");
+    s.bounds("Review desk");
+    s.bounds("Switch queue");
     assert_eq!(s.state().history_position, before.saturating_sub(1));
 }
 
@@ -132,7 +132,7 @@ fn map_graph_and_reader_are_distinct_visits() {
     s.side_over(Back, "brief.md");
     assert_eq!(s.state().screen, "Graph");
     assert_eq!(s.state().ticket_selection, None);
-    s.side_over(Forward, "Questions");
+    s.side_over(Forward, "Review desk");
     assert_eq!(s.state().screen, "GraphReading");
     s.side(Back);
     s.side(Back);
@@ -351,7 +351,7 @@ fn selected_question_scroll_and_removed_target() {
         shell.scroll.questions.set_offset(point(px(0.), px(0.)));
     });
     s.side(Back);
-    s.bounds("Open");
+    s.bounds("Switch queue");
     s.side(Back);
     assert_eq!(s.state().question, Some(id));
     assert_eq!(s.state().scroll.questions, offset);
@@ -363,7 +363,7 @@ fn selected_question_scroll_and_removed_target() {
     s.draw();
     assert_eq!(s.state().history_length, 4);
     s.side(Back);
-    s.bounds("Open");
+    s.bounds("Switch queue");
     s.side(Back);
     assert_eq!(s.state().history_position, 0);
     assert_eq!(s.state().question, None);
