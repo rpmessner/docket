@@ -170,6 +170,18 @@ impl Loader {
         clicked: bool,
         executor: gpui::BackgroundExecutor,
     ) -> Result<Arc<RenderImage>, &'static str> {
+        self.picture_result(url, visible, clicked, executor)
+            .await
+            .map_err(Failure::viewer_message)
+    }
+
+    pub(super) async fn picture_result(
+        self: Arc<Self>,
+        url: &str,
+        visible: Visibility,
+        clicked: bool,
+        executor: gpui::BackgroundExecutor,
+    ) -> Result<Arc<RenderImage>, Failure> {
         #[cfg(test)]
         use tests::picture_pool;
 
@@ -179,11 +191,14 @@ impl Loader {
             return executor
                 .spawn(async move {
                     let _permit = permit;
-                    read_local_picture(&root, &address).map_err(Failure::viewer_message)
+                    read_local_picture(&root, &address)
                 })
                 .await;
         }
-        let dir = self.dir.as_ref().ok_or("No state directory")?;
+        let dir = self
+            .dir
+            .as_ref()
+            .ok_or(Failure::Setup("No state directory"))?;
         let cached = || {
             let mut entries = recent();
             let i = entries.iter().position(|e| e.dir == *dir && e.url == url)?;
@@ -204,8 +219,11 @@ impl Loader {
         let image = executor
             .spawn(async move {
                 let _permit = permit;
-                read_image(
-                    loader.dir.as_deref().ok_or("No state directory")?,
+                read_picture(
+                    loader
+                        .dir
+                        .as_deref()
+                        .ok_or(Failure::Setup("No state directory"))?,
                     &address,
                     loader.path.as_deref(),
                     &loader.roots,

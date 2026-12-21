@@ -6,7 +6,9 @@ use super::{
 };
 use docket_core::owner_ops::{
     notice_book::{Record, Subject},
-    pull_notice::{MAX_RESENDS, record_approval},
+    pull_notice::{
+        MAX_RESENDS, capped_approval, record_approval, stable_cap, try_approval_attempt,
+    },
 };
 use docket_core::{Repository, Status, Triage, coordinator::Route};
 use gpui::{AppContext, Context};
@@ -236,6 +238,20 @@ impl RecordReplay for Record {
         if route.address().is_none() {
             return Err(DeliveryError::Refused(route.to_string()));
         }
+        let _attempt = if let Subject::Approval(url, ..) = &self.subject
+            && self.resends >= MAX_RESENDS
+        {
+            let Some(lock) = try_approval_attempt(root, url)
+                .map_err(|e| DeliveryError::Invalid(format!("Could not reserve notice: {e}")))?
+            else {
+                return Err(DeliveryError::Refused(
+                    "An approval notice is already sending".into(),
+                ));
+            };
+            Some(lock)
+        } else {
+            None
+        };
         if !self.apply(root, Receipt::Waiting, Response::Reachable)? {
             return Ok(None);
         }
@@ -326,8 +342,9 @@ impl Receipts {
         })
     }
 
-    pub(super) fn reload_other(&mut self, root: &Path) {
+    pub(crate) fn reload_other(&mut self, root: &Path) {
         if let Ok(book) = store::load(root) {
+            self.observe_capped(root, &book);
             if let Some(saved) = &mut self.saved {
                 saved.other = book.other;
             } else {
@@ -338,6 +355,23 @@ impl Receipts {
 }
 
 impl Receipts {
+    pub(super) fn observe_capped(&mut self, root: &Path, book: &store::Book) {
+        self.capped = book
+            .other
+            .iter()
+            .filter(|row| capped_approval(row))
+            .filter(|row| match stable_cap(root, row) {
+                Ok(Some(capped)) => capped,
+                Ok(None) | Err(_) => self.capped.contains(&row.subject),
+            })
+            .map(|row| row.subject.clone())
+            .collect();
+    }
+
+    pub(crate) fn approval_capped(&self, subject: &Subject) -> bool {
+        self.capped.contains(subject)
+    }
+
     fn candidates(
         book: &store::Book,
         repo: &Repository,

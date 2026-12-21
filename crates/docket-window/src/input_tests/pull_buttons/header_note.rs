@@ -60,10 +60,7 @@ fn harbor_session(width: u16, height: f32) -> Session {
         });
         s.draw();
     }
-    if !s.visible("Pull requests") {
-        s.hit("›");
-        s.draw();
-    }
+    s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     s.draw();
     s.shell.update(&mut s.app, |shell, _| {

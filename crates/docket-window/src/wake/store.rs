@@ -66,6 +66,7 @@ impl Receipts {
             }
             self.ids.insert(id.clone(), entry);
         }
+        self.observe_capped(&repo.root, &book);
         self.saved = Some(book);
         self.problem = None;
         true

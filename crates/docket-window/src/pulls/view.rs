@@ -462,6 +462,30 @@ impl Shell {
             }))
     }
 
+    pub(crate) fn desk_pull_refresh(&self, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let busy = self.pulls.listings.iter().any(|(root, cache)| {
+            cache.busy()
+                && if self.all_projects() {
+                    !self.parked(root)
+                } else {
+                    self.decision_root() == Some(root.as_path())
+                }
+        });
+        let state = if busy {
+            kit::State::Busy("Refreshing…")
+        } else {
+            kit::State::Rest
+        };
+        kit::secondary(t, "desk-refresh", "Refresh".into(), state).on_click(cx.listener(
+            |s, _, _, cx| {
+                if s.desk_open_pulls() {
+                    s.pull_click("Refresh");
+                    s.fetch_pulls(super::Trigger::Manual, cx);
+                }
+            },
+        ))
+    }
+
     fn queue_header(&self, t: Theme, cx: &Context<Self>) -> Div {
         let caches = || {
             self.model
@@ -948,13 +972,14 @@ impl Shell {
         root: &std::path::Path,
         url: String,
         action: crate::menu::Action,
+        w: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
         use crate::menu::Action;
         match action {
             Action::OpenPull => self.open_pull_card(url, cx),
             Action::OpenGithub => self.launch_pull(url, cx),
-            Action::ViewScreenshots => self.card_screenshots(root, &url, cx),
+            Action::ViewScreenshots => self.card_screenshots(root, &url, w, cx),
             Action::SendBack | Action::SendAgain => {
                 if let Some(pull) = self.pull(&url).cloned() {
                     let event = if action == Action::SendAgain {
@@ -1012,14 +1037,31 @@ impl Shell {
             })),
         )
     }
-    pub(crate) fn pull_description(&self, repo: &Checkout, t: Theme, cx: &Context<Self>) -> Div {
+    pub(crate) fn pull_description(
+        &self,
+        repo: &Checkout,
+        rail: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Div, Option<Div>) {
         let Some(p) = self.desk.pull.as_deref().and_then(|url| self.pull(url)) else {
-            return div().child("This pull request is no longer in the open list.");
+            return (
+                div().child("This pull request is no longer in the open list."),
+                None,
+            );
         };
+        let (summary, actions) = self.pull_row_parts(repo, p, true, rail, t, cx);
         let card = div()
             .flex()
             .flex_col()
             .gap_2()
+            .when(rail, |d| {
+                d.child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                    "Pull request #{} · Head {}",
+                    p.number,
+                    p.head_ref_oid.chars().take(12).collect::<String>()
+                )))
+            })
             .when(self.all_projects(), |d| {
                 d.child(
                     div()
@@ -1027,18 +1069,24 @@ impl Shell {
                         .child(crate::model::name(&repo.root)),
                 )
             })
-            .child(self.pull_row(repo, p, t, cx, true).flex_none());
+            .child(summary.flex_none());
         let blocks = &self.pulls.description.blocks;
         if blocks.is_empty() {
-            return card.child(
-                div()
-                    .p_3()
-                    .text_color(rgb(t.muted))
-                    .child("No description provided."),
+            return (
+                card.child(
+                    div()
+                        .p_3()
+                        .text_color(rgb(t.muted))
+                        .child("No description provided."),
+                ),
+                actions,
             );
         }
         let prose = crate::prose::Prose::new(t, self, cx).pull();
-        card.children(blocks.iter().enumerate().map(|(i, b)| prose.block(i, b)))
+        (
+            card.children(blocks.iter().enumerate().map(|(i, b)| prose.block(i, b))),
+            actions,
+        )
     }
     pub(crate) fn read_only_pull(
         t: Theme,
@@ -1198,16 +1246,10 @@ impl Shell {
         }
     }
     fn screenshot_button(&self, repo: &Checkout, p: &Pull, t: Theme, cx: &Context<Self>) -> Div {
-        let (mut label, failed, loading) = self.pulls.description.card_label(&repo.root, p);
-        if !loading
-            && failed == 0
-            && !p.review.images.is_empty()
-            && p.review.gaps.is_empty()
-            && p.evidence.available()
-        {
-            let n = p.review.images.len() / 2;
-            label = format!("{label} · {n} {}", if n == 1 { "pair" } else { "pairs" });
-        }
+        let (label, failed, loading) = super::images::browser::label(p).map_or_else(
+            || self.pulls.description.card_label(&repo.root, p),
+            |label| (label, 0, false),
+        );
         let root = repo.root.clone();
         let url = p.url.clone();
         let state = if loading {
@@ -1224,9 +1266,9 @@ impl Shell {
             .text_size(gpui::px(12.))
             .flex_row_reverse()
             .child(Icon::Layers.draw(14., t.foreground))
-            .on_click(cx.listener(move |shell, _, _, cx| {
+            .on_click(cx.listener(move |shell, _, w, cx| {
                 cx.stop_propagation();
-                shell.card_screenshots(&root, &url, cx);
+                shell.card_screenshots(&root, &url, w, cx);
             }));
         // Borrow space from the card padding and gap without moving the title.
         div()
@@ -1369,6 +1411,17 @@ impl Shell {
         cx: &Context<Self>,
         expanded: bool,
     ) -> Div {
+        self.pull_row_parts(repo, p, expanded, false, t, cx).0
+    }
+    fn pull_row_parts(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        expanded: bool,
+        rail: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Div, Option<Div>) {
         let pane = if expanded {
             crate::selection::Pane::PullCard
         } else {
@@ -1411,6 +1464,7 @@ impl Shell {
                     .child(name)
             }),
         ))
+        .children(self.approval_notice_line(repo, p, state, t, cx))
         .when(state != State::Release, |row| {
             row.children(self.check_lines(p, t, expanded, cx))
         });
@@ -1446,28 +1500,40 @@ impl Shell {
                     .child("Send back asks the coordinator for the missing evidence."),
             );
         }
-        let chat = repo.readable().and_then(|r| {
-            let id = p.ticket_hint(r)?;
-            if self.combined_pull_queue() {
-                self.pull_chat(r, id, t, cx)
-            } else {
-                self.local_chat(id, t, cx)
-            }
-        });
-        // Chat follows the existing decision controls in keyboard order.
-        let row = row.children(chat.map(|button| {
-            button
-                .relative()
-                .right_1()
-                .tab_index(1)
-                .tab_stop(false)
-                .tab_group()
-        }));
+        let row = row.children(self.pull_row_chat(repo, p, t, cx));
         let actions = if state == State::Unrecorded && expanded {
             self.record_actions(repo, p, t, cx)
         } else {
             self.pull_actions(repo, p, state, row, t, cx)
         };
-        block.child(actions)
+        if rail {
+            (block, Some(actions))
+        } else {
+            (block.child(actions), None)
+        }
+    }
+
+    fn pull_row_chat(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let repo = repo.readable()?;
+        let id = p.ticket_hint(repo)?;
+        let button = if self.combined_pull_queue() {
+            self.pull_chat(repo, id, t, cx)
+        } else {
+            self.local_chat(id, t, cx)
+        }?;
+        Some(
+            button
+                .relative()
+                .right_1()
+                .tab_index(1)
+                .tab_stop(false)
+                .tab_group(),
+        )
     }
 }
