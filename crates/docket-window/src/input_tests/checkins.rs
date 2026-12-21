@@ -227,7 +227,7 @@ fn footer_trigger_toggles_popover_mutually_excludes_limits_and_dismisses_on_esca
     s.release(inside.x.into(), inside.y.into());
     assert!(s.visible("checkins popover"));
 
-    s.hit("Set build limit");
+    s.hit("Set limit for all projects");
     assert!(!s.visible("checkins popover"));
     assert!(s.visible("Global-+"));
 
