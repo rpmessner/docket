@@ -9,6 +9,7 @@ use forge::Pull;
 pub(crate) use forge::checkout;
 pub(super) mod images;
 pub(crate) use images::load as load_image;
+mod notice;
 mod order;
 mod refresh;
 mod throttle;
@@ -29,11 +30,12 @@ use docket_core::{
         pull::ApprovalError,
         pull_notice::{ApprovalNotice, ApprovalTarget},
     },
+    pull::{recorded::Recorded, rules::Rules},
 };
 use gpui::prelude::*;
 use std::{
     collections::BTreeMap,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -117,6 +119,12 @@ struct Sources {
     added: std::collections::BTreeSet<String>,
 }
 
+struct RowDetails {
+    approvals: BTreeMap<String, approval::Saved>,
+    recorded: Option<Recorded>,
+    rules: Rules,
+}
+
 struct PullNoticeOutcome {
     receipt: Receipt,
     fix: Option<(docket_core::pull::sent_back::Record, bool)>,
@@ -149,10 +157,13 @@ pub(super) struct Feed {
     order: order::Order,
     comparisons: BTreeMap<approval::Comparison, Option<u64>>,
     description: images::Description,
+    picture_browser: Option<images::browser::Browser>,
     disclosures: BTreeMap<String, checklist::State>,
     requested: Option<Trigger>,
     receipts: BTreeMap<String, Receipt>,
     approved_notices: BTreeMap<(String, String), Receipt>,
+    resending: std::collections::BTreeSet<notice::Key>,
+    resent: BTreeMap<notice::Key, Receipt>,
     subjects: BTreeMap<String, PullSubject>,
     sending: BTreeMap<(String, String), Receipt>,
     fix_errors: BTreeMap<(String, String), String>,
@@ -413,10 +424,12 @@ impl Shell {
 
     fn fetch_pulls(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
         let Some(model) = &self.model else { return };
-        let all = self.combined_pull_queue();
+        let desk_all = self.all_projects() && self.desk_open_pulls();
+        let all = self.combined_pull_queue() || desk_all;
         let now = cx.background_executor().now();
         for (index, repo) in model.repos.iter().enumerate() {
             if !repo.lists_pulls()
+                || (trigger == Trigger::Manual && desk_all && model.parked.contains(&repo.root))
                 || (trigger == Trigger::Switch && index != self.repo)
                 || (trigger == Trigger::Manual
                     && !all
@@ -437,21 +450,34 @@ impl Shell {
             }
         }
     }
-    fn saved_approvals(
+    fn read_row_details(
         root: &Path,
         watched: bool,
         repo: &docket_core::forge::Repo,
-        rows: &[Pull],
-    ) -> Result<BTreeMap<String, approval::Saved>, &'static str> {
+        rules: Rules,
+        rows: &mut [Pull],
+        path: Option<&OsStr>,
+    ) -> Result<RowDetails, &'static str> {
         let mut approvals = BTreeMap::new();
         for row in rows {
             if !repo.pull(row.number).eq_ignore_ascii_case(&row.url) {
                 return Err("Pull request does not match this remote");
             }
-            if let Some(head) = docket_core::pull::receipt::Store::local(&row.url, root, watched)
-                .and_then(|store| store.for_display(&row.head_ref_oid))
+            let store = docket_core::pull::receipt::Store::local(&row.metadata.url, root, watched)
+                .map_err(|_error| "Cannot verify saved approval")?
+                .with_rules(&rules);
+            row.explanation = store.row_explanation(docket_core::pull::receipt::PullHead::new(
+                &row.head_ref_oid,
+                &row.head_ref_name,
+                &row.base_ref_name,
+            ));
+            if let Some(head) = store
+                .for_display(&row.head_ref_oid)
                 .map_err(|_error| "Cannot verify saved approval")?
             {
+                if head != row.head_ref_oid && !watched && !row.explanation.release_target {
+                    row.carried_from = forge::carried_head(&store, row, path);
+                }
                 approvals.insert(row.url.clone(), approval::Saved::Receipt(head));
             } else if watched
                 && let Some(record) =
@@ -461,7 +487,12 @@ impl Shell {
                 approvals.insert(row.url.clone(), approval::Saved::History(record.head));
             }
         }
-        Ok(approvals)
+        let recorded = Self::load_recorded(root, rules.work_branch().is_some())?;
+        Ok(RowDetails {
+            approvals,
+            recorded,
+            rules,
+        })
     }
     fn merge_holder(
         pull: &Pull,
@@ -585,14 +616,11 @@ impl Shell {
             .map(|p| (p.url.clone(), p.number))
             .collect()
     }
-    fn load_recorded(
-        dir: &Path,
-        restricted: bool,
-    ) -> Result<Option<docket_core::pull::recorded::Recorded>, &'static str> {
+    fn load_recorded(dir: &Path, restricted: bool) -> Result<Option<Recorded>, &'static str> {
         if !restricted {
             return Ok(None);
         }
-        docket_core::pull::recorded::Recorded::load(dir)
+        Recorded::load(dir)
             .map(Some)
             .map_err(|_error| "Cannot read recorded pull requests")
     }
@@ -634,22 +662,25 @@ impl Shell {
         let previous = Self::previous_pulls(cache);
         cx.spawn(async move |this, cx| {
             let dir = root.clone();
-            let (result, outcomes, approvals, rules, recorded, tickets) = cx
+            let (result, outcomes, details, tickets) = cx
                 .background_spawn(async move {
-                    let mut approvals = None;
-                    let mut rules = None;
-                    let mut recorded = None;
+                    let mut details = None;
                     let timeout = Duration::from_secs(12);
                     let budget = Some((&*limit, manual));
                     let result = forge::list(&repo, &dir, path.as_deref(), timeout, budget)
+                        .inspect(|rows| forge::record_observed_pins(&repo, &dir, rows))
                         .map(|rows| design::attach(rows, &dir, &repo, watched))
                         .and_then(send_back::restore)
-                        .and_then(|rows| {
-                            approvals = Some(Self::saved_approvals(&dir, watched, &repo, &rows)?);
-                            let resolved = linked
-                                .unwrap_or_else(|| docket_core::pull::rules::Rules::resolve(&dir));
-                            recorded = Self::load_recorded(&dir, resolved.work_branch().is_some())?;
-                            rules = Some(resolved);
+                        .and_then(|mut rows| {
+                            let rules = linked.unwrap_or_else(|| Rules::resolve(&dir));
+                            details = Some(Self::read_row_details(
+                                &dir,
+                                watched,
+                                &repo,
+                                rules,
+                                &mut rows,
+                                path.as_deref(),
+                            )?);
                             Ok(rows)
                         });
                     let mut outcomes = Vec::new();
@@ -669,7 +700,7 @@ impl Shell {
                         .iter()
                         .any(|(_, _, _, state)| matches!(state, Ok(forge::Outcome::Merged)));
                     let tickets = Self::notice_tickets(&dir, watched, &result, merged);
-                    (result, outcomes, approvals, rules, recorded, tickets)
+                    (result, outcomes, details, tickets)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
@@ -703,12 +734,10 @@ impl Shell {
                     if cache.finish(result, cx.background_executor().now()) {
                         // An approval landed during this read. Keep it until the follow-up.
                         Self::read_pulls(root.clone(), cache, shell.pulls.path.clone(), cx);
-                    } else if let Some(approvals) = approvals {
-                        cache.approvals = approvals;
-                        if let Some(rules) = rules {
-                            cache.rules = rules;
-                        }
-                        if let Some(recorded) = recorded {
+                    } else if let Some(details) = details {
+                        cache.approvals = details.approvals;
+                        cache.rules = details.rules;
+                        if let Some(recorded) = details.recorded {
                             cache.recorded = recorded;
                         }
                     }
@@ -875,7 +904,7 @@ impl Shell {
                 .background_spawn(async move {
                     docket_core::pull::recorded::record_pull(&dir, &target)
                         .map_err(|e| crate::model::cause(&e))?;
-                    docket_core::pull::recorded::Recorded::load(&dir)
+                    Recorded::load(&dir)
                         .map_err(|_error| String::from("Cannot read recorded pull requests"))
                 })
                 .await;

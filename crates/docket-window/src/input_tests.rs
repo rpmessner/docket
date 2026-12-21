@@ -16,9 +16,11 @@ mod colours;
 mod design;
 mod divider;
 mod dock;
+mod dock_badge;
 mod docket_web_shots;
 mod finished;
 mod footer_menus;
+mod graph_fit;
 mod graph_input;
 mod graph_stages;
 mod history;
@@ -638,6 +640,7 @@ mod approved_work;
 mod card_titles;
 mod chat;
 mod choose_project;
+mod footer_scope;
 mod ledger;
 mod list_sign;
 mod machines;
@@ -861,16 +864,50 @@ impl Session {
     fn hit(&mut self, label: &str) {
         // Detailed queue tests still exercise the real click paths. Only the
         // route to the queue changed; bounds/visible always inspect raw targets.
-        if self.visible("Needs you")
-            && let Some((filter, kind, action)) = decision_route(label)
-        {
-            self.hit("Needs you");
-            self.hit(filter);
-            self.click_target(kind);
-            if let Some(action) = action {
-                self.click_target(action);
+        if self.visible("Review desk") {
+            match label {
+                "Done" if !self.visible("Done") => {
+                    self.click_target("History");
+                    self.click_target("Other decisions");
+                    return;
+                }
+                "Needs you filter Done" => {
+                    self.click_target("History");
+                    self.click_target("Other decisions");
+                    return;
+                }
+                "Open" if self.visible("Open decisions") => {
+                    self.click_target("Open decisions");
+                    return;
+                }
+                "Saved" | "Dismissed" if !self.visible(label) => {
+                    self.click_target("History");
+                    self.click_target(label);
+                    return;
+                }
+                "All kinds" => {
+                    self.click_target("Switch queue");
+                    self.click_target("desk queue All decisions");
+                    return;
+                }
+                "By age" if !self.visible(label) && self.visible("Queue order") => {
+                    self.click_target("Queue order");
+                    self.click_target(label);
+                    return;
+                }
+                _ => {}
             }
-            return;
+            if let Some((_, kind, action)) = decision_route(label) {
+                if label == "Answered" {
+                    self.click_target("History");
+                } else {
+                    self.choose_desk_queue(kind);
+                    if let Some(action) = action {
+                        self.click_target(action);
+                    }
+                }
+                return;
+            }
         }
         // A remote or watched queue can still have a whole-tab edge.
         if matches!(label, "Pull requests" | "Work approvals")
@@ -880,6 +917,13 @@ impl Session {
             self.reveal(label, "›");
         }
         self.click_target(label);
+    }
+    fn choose_desk_queue(&mut self, label: &str) {
+        if !self.visible("Switch queue") {
+            self.click_target("Review desk");
+        }
+        self.click_target("Switch queue");
+        self.click_target(&format!("desk queue {label}"));
     }
     fn click_target(&mut self, label: &str) {
         let p = self.bounds(label).center();
@@ -2850,11 +2894,11 @@ fn build_limit_click_survives_an_in_flight_reload() {
         model.add_repo(docket_core::Repository::load(&root).expect("load"));
         model
     };
-    s.hit("Set build limit");
+    s.hit("Set limit for all projects");
     let started = std::time::Instant::now();
     let stale = snapshot();
     s.hit("Repo (test)-+");
-    let label = "Running: unknown · repo unknown/1 · Approved work waits for Herdr";
+    let label = "alpha: unknown of 1";
     assert!(s.visible(label));
     s.shell.update(&mut s.app, |shell, cx| {
         shell.install(stale, started, cx);
@@ -2872,7 +2916,7 @@ fn build_limit_click_survives_an_in_flight_reload() {
 #[test]
 fn build_limit_clicks_before_redraw_accumulate() {
     let mut s = Session::open();
-    s.hit("Set build limit");
+    s.hit("Set limit for all projects");
     let position = s.bounds("Repo (test)-+").center();
     s.app
         .update_window(s.handle.into(), |_, window, cx| {
@@ -2899,10 +2943,10 @@ fn build_limit_clicks_before_redraw_accumulate() {
     s.draw();
     let path = s.dir.path().join("alpha/.git/docket/build-limit");
     assert_eq!(fs::read_to_string(&path).expect("repo limit"), "3");
-    assert!(s.visible("Running: unknown · repo unknown/3 · Approved work waits for Herdr"));
+    assert!(s.visible("alpha: unknown of 3"));
     s.hit("−");
     assert_eq!(fs::read_to_string(path).expect("repo limit"), "2");
-    assert!(s.visible("Running: unknown · repo unknown/2 · Approved work waits for Herdr"));
+    assert!(s.visible("alpha: unknown of 2"));
 }
 
 #[test]
@@ -2912,7 +2956,7 @@ fn builds_button_opens_limit_controls() {
     session.shell.update(&mut session.app, |shell, _| {
         shell.model.as_mut().expect("loaded").config_path = path.clone();
     });
-    session.hit("Set build limit");
+    session.hit("Set limit for all projects");
     session.draw();
     assert!(session.records().iter().any(
         |record| matches!(&record.detail, Detail::Click { hit: Some(label) } if label == "Builds")
@@ -2920,7 +2964,7 @@ fn builds_button_opens_limit_controls() {
     let store = session.dir.path().join("alpha/.git/docket");
     fs::File::create_new(&store).expect("invalid store");
     session.hit("Repo (test)-+");
-    assert!(session.visible("Running: unknown · Approved work waits for Herdr"));
+    assert!(session.visible("Running in all projects: unknown · Approved work waits for Herdr"));
     session.shell.update(&mut session.app, |shell, _| {
         let (prefix, reason) = shell.limit_error.as_ref().expect("failed limit");
         assert_eq!(prefix.as_deref(), Some("test"));
@@ -2939,11 +2983,11 @@ fn builds_button_opens_limit_controls() {
     session.hit("Repo (test)-Clear");
     assert!(!store.join("build-limit").exists());
     session.hit("Global-+");
-    assert!(session.visible("Builds: 1"));
+    assert!(session.visible("Limit for all projects: 1"));
     session.hit("Global-−");
-    assert!(session.visible("Builds: 0"));
+    assert!(session.visible("Limit for all projects: 0"));
     session.hit("Global-Clear");
-    assert!(session.visible("Set build limit"));
+    assert!(session.visible("Set limit for all projects"));
 }
 
 #[test]

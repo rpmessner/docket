@@ -74,6 +74,25 @@ impl PullMetadata {
         }
     }
 
+    /// The full check list for the merge verdict, including successful checks.
+    #[must_use]
+    pub fn check_rollup(&self) -> Vec<crate::pull::receipt::CheckRollup> {
+        self.status_check_rollup
+            .iter()
+            .flatten()
+            .map(|check| {
+                let run = &check.run;
+                crate::pull::receipt::CheckRollup {
+                    name: run.name.clone(),
+                    context: run.context.clone(),
+                    status: run.status.clone(),
+                    conclusion: run.conclusion.clone(),
+                    state: run.state.clone(),
+                }
+            })
+            .collect()
+    }
+
     pub fn issues(&self) -> impl Iterator<Item = &Check> {
         self.status_check_rollup
             .iter()

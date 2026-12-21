@@ -290,7 +290,7 @@ impl Shell {
         if let Some(g) = s.gallery(&project.key, &p.url) {
             card = card.relative().child(g.visibility(cx));
             let prose = crate::prose::Prose::new(t, self, cx).far_pull(g);
-            for (i, block) in crate::markdown::parse(&p.body).iter().enumerate() {
+            for (i, block) in crate::pulls::images::pr_blocks(&p.body).iter().enumerate() {
                 card = card.child(prose.block(i, block));
             }
         } else if !p.body.is_empty() {

@@ -106,6 +106,7 @@ struct Shell {
     inboxes: std::collections::BTreeMap<PathBuf, questions::Inbox>,
     review: Option<docket_core::onboarding::Request>,
     review_error: Option<String>,
+    request_menu: view::requests::RequestMenu,
     history: history::History,
     views: std::collections::BTreeMap<PathBuf, desk::RepoView>,
     last_write: Option<Instant>,
@@ -304,6 +305,7 @@ impl Shell {
             repo: 0,
             review: None,
             review_error: None,
+            request_menu: view::requests::RequestMenu::default(),
             history: history::History::default(),
             views: std::collections::BTreeMap::default(),
             last_write: None,
@@ -638,7 +640,7 @@ impl Shell {
                             .as_deref()
                             .map(|root| update::read_observed(root, docket_wire::SOURCE_SHA));
                         (
-                            config.global(&snapshot),
+                            config.global_link(&snapshot),
                             config.links(&snapshot),
                             ids.observe(&config, &snapshot),
                             config.notice_scopes(&snapshot),
@@ -754,6 +756,9 @@ fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result
         let options = docket_platform::window_options(WindowBounds::Windowed(bounds));
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
+                if let Some(set_badge) = docket_platform::DOCK_BADGE {
+                    Shell::observe_dock_badge(cx, set_badge);
+                }
                 let ranked = read_slots.is_some();
                 let mut shell = Shell::new(path, read_slots, window, cx);
                 if let Ok(peer) = pairing::live::Live::start(shell.machines.signed_gate(), cx) {

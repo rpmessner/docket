@@ -38,10 +38,7 @@ impl Evidence {
     }
     #[cfg(test)]
     pub(super) fn outside_fixture(capture: &docket_core::design_review::Capture) -> Self {
-        let reason = format!(
-            "Outside the picture viewer. The coordinator must move it into the first {} pictures.",
-            images::COUNT
-        );
+        let reason = "Not in the picture viewer. The coordinator must replace it.".into();
         Self::Pictures(vec![Picture::check(
             capture,
             Err(images::Failure::Replace("Outside viewer", reason)),
@@ -116,7 +113,7 @@ pub(super) struct ApprovalPictures<'a> {
 
 impl Pictures for ApprovalPictures<'_> {
     fn visible(&self, body: &str, source: Source) -> Vec<String> {
-        images::screenshot_urls_for(&crate::markdown::parse(body), source)
+        images::screenshot_urls_for(&images::pr_blocks(body), source)
     }
 
     fn readable(&self, root: &Path, url: &str, source: Source) -> bool {
@@ -168,7 +165,7 @@ fn validate(
     dir: Option<&Path>,
     path: Option<&OsStr>,
 ) -> Evidence {
-    let urls = images::screenshot_urls_for(&crate::markdown::parse(body), review.source);
+    let urls = images::screenshot_urls_for(&images::pr_blocks(body), review.source);
     let mut failures = Vec::new();
     for capture in &review.images {
         let result = if urls.contains(&capture.url) {
@@ -176,10 +173,7 @@ fn validate(
         } else {
             Err(images::Failure::Replace(
                 "Outside viewer",
-                format!(
-                    "Outside the picture viewer. The coordinator must move it into the first {} pictures.",
-                    images::COUNT
-                ),
+                "Not in the picture viewer. The coordinator must replace it.".into(),
             ))
         };
         let picture = Picture::check(capture, result);

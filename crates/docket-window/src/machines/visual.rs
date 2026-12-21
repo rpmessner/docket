@@ -45,7 +45,7 @@ pub(crate) struct Gallery {
 mod tests;
 
 fn pull_urls(p: &Pull) -> Vec<String> {
-    images::screenshot_urls(&crate::markdown::parse(&p.body))
+    images::screenshot_urls(&images::pr_blocks(&p.body))
         .into_iter()
         .filter(|url| docket_core::forge::image_endpoint(&p.url, &p.body, url).is_some())
         .collect()
@@ -302,7 +302,7 @@ impl Shell {
                     .is_none_or(|source| !Arc::ptr_eq(source, &g.source))
             {
                 retained = retained.saturating_add(g.loaded.len());
-                if retained > images::COUNT {
+                if retained > images::PRELOAD {
                     g.loaded.clear();
                 }
             }

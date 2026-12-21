@@ -8,6 +8,8 @@ use std::{
     sync::Arc,
 };
 
+mod dock_badge;
+pub use dock_badge::DOCK_BADGE;
 mod swipes;
 pub use swipes::swipe_log;
 mod gestures;

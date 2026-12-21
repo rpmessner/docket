@@ -74,10 +74,7 @@ fn project(width: u16, height: f32, prefix: &str, setup: impl FnOnce(&std::path:
         });
         s.draw();
     }
-    if !s.visible("Pull requests") {
-        s.hit("›");
-        s.draw();
-    }
+    s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     s.draw();
     s
@@ -126,6 +123,71 @@ fn show(s: &mut Session, states: &[&str], long: bool) {
     });
     s.draw();
 }
+#[test]
+fn carried_approval_is_receipted_at_the_new_head() {
+    let mut s = fixture(658, 980.);
+    s.shell.update(&mut s.app, |shell, cx| {
+        buttons::carried(
+            &mut shell.pulls,
+            &s.dir.path().join("alpha"),
+            cx.background_executor().now(),
+        );
+    });
+    s.draw();
+    assert!(
+        s.visible("Approved"),
+        "carry should show Approved in the status pill"
+    );
+    assert!(s.visible("Nothing waiting") && !s.visible("Approve"));
+    assert!(!s.visible("Approved at an earlier version · changed since you approved"));
+    assert!(
+        s.bounds("Approval carried from 7b4c1e2").top() >= s.bounds("Approved on Local").bottom()
+    );
+}
+
+#[test]
+fn open_blocker_is_below_status_without_disabling_approve() {
+    let mut s = fixture(658, 980.);
+    s.shell.update(&mut s.app, |shell, cx| {
+        buttons::blocked(
+            &mut shell.pulls,
+            &s.dir.path().join("alpha"),
+            cx.background_executor().now(),
+        );
+    });
+    s.draw();
+    assert!(
+        s.visible("Merge blocked by ticket harbor-21"),
+        "open blocker should be named"
+    );
+    assert!(s.visible("Approve"));
+    let blocker = s.bounds("Merge blocked by ticket harbor-21");
+    assert!(s.bounds("pull metadata").bottom() <= blocker.top());
+    assert!(blocker.bottom() <= s.bounds("Approve").top());
+    assert!(!s.visible("Send back is available only for blockers"));
+}
+
+#[test]
+fn release_pull_is_managed_on_github_under_other_targets() {
+    let mut s = fixture(658, 980.);
+    s.shell.update(&mut s.app, |shell, cx| {
+        buttons::release(
+            &mut shell.pulls,
+            &s.dir.path().join("alpha"),
+            cx.background_executor().now(),
+        );
+    });
+    s.draw();
+    assert!(
+        s.visible("Other target branches (1)"),
+        "declared release belongs under other targets"
+    );
+    assert!(s.bounds("Other target branches (1)").bottom() <= s.bounds("Managed on GitHub").top());
+    assert!(s.visible("Release branch"));
+    assert!(!s.visible("Approve") && !s.visible("send slot"));
+    assert!(s.visible("Nothing waiting"));
+}
+
 #[test]
 fn first_read_and_remote_have_no_local_actions() {
     let mut s = fixture(658, 800.);

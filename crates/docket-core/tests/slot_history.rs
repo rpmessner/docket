@@ -252,6 +252,7 @@ mod tests {
             live_builds: &live_builds,
             running: &running,
             startable: &startable,
+            specified: &BTreeSet::new(),
             staying: &staying,
             review: &review,
             done: &done,

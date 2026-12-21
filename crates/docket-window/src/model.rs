@@ -274,7 +274,7 @@ pub(super) struct Model {
     pub claimed: Claimed,
     pub initiatives: InitiativeLinks,
     pub scopes: BTreeMap<PathBuf, BTreeMap<String, docket_core::coordinator::Route>>,
-    pub global: docket_core::coordinator::global::Global,
+    pub global: docket_core::coordinator::global::GlobalLink,
     pub watched_contacts: BTreeMap<PathBuf, docket_core::coordinator::PullContact>,
     pub notifications: Option<bool>,
     // Compare disk candidates before checking liveness. A poll failure or an
@@ -290,6 +290,7 @@ pub(super) struct Model {
     pub step_results: BTreeMap<(PathBuf, String), docket_core::steps::Delivery>,
     pub question_notices: Vec<String>,
     pub unreadable_steps: std::collections::BTreeSet<PathBuf>,
+    pub unreadable_step_records: BTreeMap<PathBuf, Vec<String>>,
     pub unreadable_questions: std::collections::BTreeSet<PathBuf>,
     pub unreadable_question_records: BTreeMap<PathBuf, Vec<UnreadableQuestion>>,
     pub feed: QuestionFeed,
@@ -353,7 +354,7 @@ impl Model {
                 .collect(),
         );
         self.claimed.observe(&mut snapshot);
-        self.global = self.routing.global(&snapshot);
+        self.global = self.routing.global_link(&snapshot);
         self.routes = self.routing.links(&snapshot);
         self.initiative_ids = InitiativeIds(std::sync::Arc::new(
             self.active_projects()
@@ -411,9 +412,11 @@ impl Model {
                 .get(&repo.root)
                 .is_some_and(|h| h.values().any(|hold| hold.waits_on == "owner"))
         {
-            match docket_core::steps::Steps::open(&repo.root).and_then(|s| Ok((s.list()?, s))) {
-                Ok((records, store)) => {
-                    for row in records.iter().filter(|r| r.resolved.is_some()) {
+            match docket_core::steps::Steps::open(&repo.root)
+                .and_then(|s| Ok((s.read_for_display()?, s)))
+            {
+                Ok((display, store)) => {
+                    for row in display.steps.iter().filter(|r| r.resolved.is_some()) {
                         match store.delivery(row) {
                             Ok(Some(receipt)) => {
                                 self.step_results
@@ -425,7 +428,11 @@ impl Model {
                                 .push(format!("Could not read step result for {}: {e}", row.id)),
                         }
                     }
-                    self.steps.insert(repo.root.clone(), records);
+                    self.steps.insert(repo.root.clone(), display.steps);
+                    if !display.unreadable.is_empty() {
+                        self.unreadable_step_records
+                            .insert(repo.root.clone(), display.unreadable);
+                    }
                 }
                 Err(e) => {
                     self.unreadable_steps.insert(repo.root.clone());
@@ -686,6 +693,17 @@ impl Model {
         self.unreadable_question_records
             .get(root)
             .map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn incomplete_steps(&self, root: &Path) -> bool {
+        self.unreadable_steps.contains(root) || self.unreadable_step_records.contains_key(root)
+    }
+
+    pub(super) fn complete_steps(&self, root: &Path) -> &[docket_core::steps::OwnerStep] {
+        if self.incomplete_steps(root) {
+            return &[];
+        }
+        self.steps.get(root).map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn incomplete_questions(&self, root: &Path) -> bool {

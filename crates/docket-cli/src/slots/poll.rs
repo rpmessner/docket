@@ -95,7 +95,11 @@ fn reuse_or_rank(
         && input == last.input
         && reports == last.reports
     {
-        return Ok(last.reading.clone());
+        let mut reading = last.reading.clone();
+        if let Some(evidence) = &mut reading.capacity_snapshot {
+            evidence.set_observed_at(now);
+        }
+        return Ok(reading);
     }
     *last = None;
     let reading = input.rank(history, &reports, RankRequest::default(), now)?;
@@ -139,6 +143,40 @@ mod tests {
     use docket_core::slots::{
         Job, JobKind, ProjectSlots, Size, Slot, SlotSettings, history::Event,
     };
+
+    #[test]
+    fn reused_rank_records_capacity_at_each_polls_time() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let history = History::new(scratch.path());
+        let lock = history
+            .lock(std::time::Duration::ZERO)
+            .expect("machine lock");
+        let mut last = None;
+        for time in ["2026-12-20T10:00:00Z", "2026-12-20T10:00:03Z"] {
+            let reading = reuse_or_rank(
+                &mut last,
+                Some(Revision::Missing),
+                &[],
+                RankInput {
+                    collision: BTreeMap::from([("app".into(), Default::default())]),
+                    ..RankInput::default()
+                },
+                BTreeMap::new(),
+                time.parse().expect("poll time"),
+            )
+            .expect("rank");
+            assert!(reading.lines.is_empty());
+            history
+                .append_capacity(
+                    &lock,
+                    &reading.capacity_snapshot.expect("capacity evidence"),
+                )
+                .expect("append evidence");
+        }
+        let run = std::fs::read_to_string(scratch.path().join("wait-capacity/2026-12-20.runs"))
+            .expect("capacity run");
+        assert_eq!(run.rsplit_once('\t').expect("run delta").1, "3");
+    }
 
     fn check_expiry(slot: Slot) {
         let scratch = tempfile::tempdir().expect("scratch");

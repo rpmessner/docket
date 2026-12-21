@@ -69,15 +69,15 @@ mod tests {
         let state = WindowState {
             pid,
             source_sha: sha.map(str::to_owned),
+            screen: "x".repeat(20_000),
             ..WindowState::default()
         };
         std::thread::spawn(move || {
             let socket = listener.accept().expect("accept").0.into();
-            assert!(matches!(
-                docket_wire::read::<Request>(&socket).expect("request").0,
-                Request::State
-            ));
-            docket_wire::write(&socket, &Reply::State(Box::new(state)), &[]).expect("state");
+            let (request, format) = docket_wire::read_request(&socket).expect("request");
+            assert!(matches!(request, Request::State));
+            docket_wire::write_reply(&socket, format, &Reply::State(Box::new(state)), &[])
+                .expect("state");
             fs::remove_file(path).expect("close window");
         })
     }

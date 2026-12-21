@@ -38,7 +38,7 @@ pub(crate) struct Origin {
     pub id: String,
     pub offset: gpui::Point<gpui::Pixels>,
     pub expanded: Option<String>,
-    pub camera: Option<crate::graph::Camera>,
+    pub camera: crate::graph::Framing,
 }
 
 #[derive(Clone, Default)]

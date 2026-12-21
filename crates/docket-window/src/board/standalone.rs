@@ -53,7 +53,7 @@ impl Shell {
         let root = &repo.root;
         let owners = owner_ids(
             model.questions.get(root).into_iter().flatten(),
-            model.steps.get(root).into_iter().flatten(),
+            model.complete_steps(root).iter(),
         );
         let reviews = self.pulls.ticket_reviews(root);
         let rows = repo

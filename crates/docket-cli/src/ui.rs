@@ -140,8 +140,7 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
     loop {
         let (id, socket) = docket_platform::control::connect(pid)?;
         pid = Some(id);
-        docket_wire::write(&socket, &request, &[])?;
-        let (reply, body) = docket_wire::read::<Reply>(&socket)?;
+        let (reply, body) = docket_wire::exchange(&socket, &request)?;
         match (&mut request, reply) {
             (_, Reply::Error(e)) => return Err(io::Error::other(e).into()),
             (Request::Shot, Reply::Shot(size)) => {
@@ -249,8 +248,7 @@ pub(super) fn probe_state() -> io::Result<Option<Box<docket_wire::WindowState>>>
         return Ok(None);
     };
     let socket = socket.with_read_cap(PROBE_WAIT);
-    docket_wire::write(&socket, &Request::State, &[])?;
-    match docket_wire::read::<Reply>(&socket)?.0 {
+    match docket_wire::exchange(&socket, &Request::State)?.0 {
         Reply::State(state) if state.pid == pid => Ok(Some(state)),
         Reply::State(_) | Reply::Shot(_) | Reply::Events(_) | Reply::Error(_) => Ok(None),
     }
@@ -260,8 +258,7 @@ fn answering_window(selected: Option<u32>) -> io::Result<Option<Box<docket_wire:
     let Some((pid, socket)) = docket_platform::control::discover(selected)? else {
         return Ok(None);
     };
-    docket_wire::write(&socket, &Request::State, &[])?;
-    match docket_wire::read::<Reply>(&socket)?.0 {
+    match docket_wire::exchange(&socket, &Request::State)?.0 {
         Reply::State(state) if state.pid == pid => Ok(Some(state)),
         Reply::Error(message) => Err(io::Error::other(message)),
         Reply::State(_) | Reply::Shot(_) | Reply::Events(_) => {

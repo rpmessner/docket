@@ -16,7 +16,8 @@ use std::{
 };
 
 const LIMIT: u64 = 8 * 1024 * 1024;
-pub(crate) const COUNT: usize = docket_core::evidence::PICTURE_LIMIT;
+// Existing eager readers retain a bounded preload; this is not a PR evidence limit.
+pub(crate) const PRELOAD: usize = 16;
 
 // Derive the card state from the reader's pictures, never a second load queue.
 docket_fsm::machine! {
@@ -37,7 +38,7 @@ docket_fsm::machine! {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Failure {
     Replace(&'static str, String),
     LocalMissing(String),
@@ -286,9 +287,8 @@ fn prune(dir: &Path, budget: u64) {
     }
 }
 
+pub(in crate::pulls) mod browser;
 mod queue;
-#[cfg(test)]
-use queue::{Queue, turn};
 pub(crate) use queue::{Visibility, prioritize};
 
 #[derive(Default, Clone)]
@@ -343,6 +343,9 @@ impl Description {
 
 pub(crate) fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
     screenshot_urls_for(blocks, docket_core::evidence::Source::PrAssets)
+        .into_iter()
+        .take(PRELOAD)
+        .collect()
 }
 
 fn push_links<'a>(spans: impl Iterator<Item = &'a markdown::Span>, links: &mut Vec<&'a str>) {
@@ -366,17 +369,23 @@ pub(crate) fn screenshot_urls_for(
             push_links(rows.iter().flatten().flatten(), &mut links);
         }
     }
-    let mut urls = docket_core::evidence::picture_order(links, source);
-    urls.truncate(COUNT);
-    urls
+    docket_core::evidence::picture_order(links, source)
+}
+
+pub(crate) fn pr_blocks(body: &str) -> Vec<Block> {
+    if body.len() <= docket_core::design_review::PULL_BODY_LIMIT {
+        markdown::parse(body)
+    } else {
+        Vec::new()
+    }
 }
 
 pub(super) fn screenshot_count(source: &str) -> usize {
-    screenshot_urls(&markdown::parse(source)).len()
+    screenshot_count_for(source, docket_core::evidence::Source::PrAssets)
 }
 
 pub(super) fn screenshot_count_for(body: &str, source: docket_core::evidence::Source) -> usize {
-    screenshot_urls_for(&markdown::parse(body), source).len()
+    screenshot_urls_for(&pr_blocks(body), source).len()
 }
 
 impl Description {
@@ -602,7 +611,16 @@ impl Shell {
         self.pull_in(root, url)
     }
 
-    pub(super) fn card_screenshots(&mut self, root: &Path, url: &str, cx: &mut Context<Self>) {
+    pub(super) fn card_screenshots(
+        &mut self,
+        root: &Path,
+        url: &str,
+        w: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.browse_pull_pictures(root, url, w, cx) {
+            return;
+        }
         let Some(p) = self.resting_pull(root, url) else {
             return;
         };
@@ -664,7 +682,7 @@ impl Shell {
     }
 
     fn load_description(&mut self, source: Arc<str>, card: Option<Card>, cx: &Context<Self>) {
-        let blocks: Arc<[Block]> = markdown::parse(&source).into();
+        let blocks: Arc<[Block]> = pr_blocks(&source).into();
         let root = card
             .as_ref()
             .map(|c| &*c.root)
@@ -675,7 +693,8 @@ impl Shell {
         let local_root = root
             .filter(|_| evidence_source.is_local())
             .map(Path::to_owned);
-        let urls = screenshot_urls_for(&blocks, evidence_source);
+        let mut urls = screenshot_urls_for(&blocks, evidence_source);
+        urls.truncate(PRELOAD);
         self.pulls.description = Description {
             source,
             local_root: local_root.clone(),
@@ -860,6 +879,12 @@ mod tests {
 
     #[test]
     fn sixteen_pictures() {
+        use std::{
+            future::poll_fn,
+            pin::pin,
+            task::{Context, Poll, Waker},
+        };
+
         let tmp = tempfile::tempdir().expect("scratch");
         let dir = tmp.path();
         let png = dir.join("image.png");
@@ -867,43 +892,85 @@ mod tests {
         crate::pulls::tests::stub(
             dir,
             &format!(
-                "echo fetch >> calls.txt; /bin/sleep 0.4; exec /bin/cat '{}'",
+                "echo fetch >> ../calls.txt; exec /bin/cat '{}'",
                 png.display()
             ),
         );
-        let cache = dir.join("cache");
-        for expected in [16, 0] {
-            let start = std::time::Instant::now();
-            std::thread::scope(|scope| {
-                for i in 0..COUNT {
-                    let url = format!(
-                        "https://github.com/demo/app/blob/{}/ticket/a/{i}.png?raw=true",
-                        "a".repeat(40)
-                    );
-                    let cache = &cache;
-                    scope.spawn(move || {
-                        static POOL: Mutex<Queue> = Queue::new();
-                        let _turn = gpui::block_on(turn(&POOL, Visibility::default(), false));
-                        assert!(load(cache, &url, Some(dir.as_os_str())).is_ok());
-                    });
+        let calls = || {
+            fs::read_to_string(dir.join("calls.txt"))
+                .expect("calls")
+                .lines()
+                .count()
+        };
+        let mut shell = Shell::empty(Some(crate::journal::Journal(dir.to_owned())));
+        shell.pulls.path = Some(dir.as_os_str().into());
+        let loader = shell.picture_loader_for(None);
+        let urls: Vec<_> = (0..PRELOAD)
+            .map(|i| {
+                format!(
+                    "https://github.com/demo/app/blob/{}/ticket/a/{i}.png?raw=true",
+                    "a".repeat(40)
+                )
+            })
+            .collect();
+        let dispatcher: Arc<dyn gpui::PlatformDispatcher> = Arc::new(gpui::TestDispatcher::new(0));
+        let executor = gpui::BackgroundExecutor::new(Arc::clone(&dispatcher));
+        let mut loading: Vec<_> = urls
+            .iter()
+            .map(|url| {
+                Box::pin(Arc::clone(&loader).picture(
+                    url,
+                    Visibility::default(),
+                    false,
+                    executor.clone(),
+                ))
+            })
+            .collect();
+        let mut all = pin!(poll_fn(|cx| {
+            loading.retain_mut(|picture| match picture.as_mut().poll(cx) {
+                Poll::Pending => true,
+                Poll::Ready(image) => {
+                    image.expect("loaded picture");
+                    false
                 }
             });
-            let log = cache.join("calls.txt");
-            let calls = fs::read_to_string(&log).expect("calls").lines().count();
-            assert!(
-                start.elapsed() < Duration::from_secs(4),
-                "serial loading: {:?}",
-                start.elapsed()
-            );
-            assert_eq!(calls, expected);
-            for entry in fs::read_dir(&cache).expect("entries") {
-                fs::File::open(entry.expect("entry").path())
-                    .expect("file")
-                    .set_modified(std::time::SystemTime::UNIX_EPOCH)
-                    .expect("age");
+            if loading.is_empty() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
             }
-            fs::File::create(log).expect("clear");
+        }));
+
+        // GPUI only runs the enqueued downloads when we pump the test executor.
+        assert!(
+            all.as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        executor.run_until_parked();
+        let first_batch = calls();
+        assert!(
+            first_batch > 1,
+            "serial loading: {first_batch} download in flight"
+        );
+        gpui::ForegroundExecutor::new(dispatcher).block_test(all);
+        assert_eq!(calls(), 16);
+
+        let cache = dir.join("pull-images");
+        for entry in fs::read_dir(&cache).expect("entries") {
+            fs::File::open(entry.expect("entry").path())
+                .expect("file")
+                .set_modified(std::time::SystemTime::UNIX_EPOCH)
+                .expect("age");
         }
+        for url in &urls {
+            assert!(load(&cache, url, Some(dir.as_os_str())).is_ok());
+        }
+        assert_eq!(
+            calls(),
+            16,
+            "aged pinned pictures should still come from disk"
+        );
     }
 
     #[test]

@@ -4,7 +4,7 @@ title: "macOS: badge the app icon with the needs-you count in the Dock and Comma
 type: task
 status: open
 priority: 2
-parent: null
+parent: docket-1ph
 blocked_by: []
 related: []
 supersedes: []
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-18
 closed: null
 close_reason: null
+stage: "correct"
 ---
 
 ## For you

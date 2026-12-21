@@ -13,6 +13,8 @@ pub mod herdr;
 pub mod https;
 #[cfg(feature = "client")]
 pub mod op;
+#[cfg(feature = "client")]
+pub mod owner_boundary;
 #[cfg(feature = "window")]
 pub use chrome::*;
 mod file_stamp;

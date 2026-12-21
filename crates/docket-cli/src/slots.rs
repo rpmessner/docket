@@ -16,6 +16,7 @@ use docket_core::{
         inputs, notice,
         reading::{self, Action, Allocation, CollisionProject, Reading, Refusal, Seen, Usage},
     },
+    work_approval::{self, Visual},
 };
 use jiff::{Timestamp, Unit, tz::TimeZone};
 
@@ -155,6 +156,7 @@ fn project_facts(
     repo: &Repository,
     source: impl FnOnce(&Path) -> Pulls,
     previous: &BTreeMap<Target, RosterMark>,
+    enforce: bool,
 ) -> io::Result<(Facts, CollisionProject)> {
     let pulls = std::cell::OnceCell::new();
     let mut source = Some(source);
@@ -171,15 +173,16 @@ fn project_facts(
         .iter()
         .map(|ticket| (ticket.id.clone(), collision::intent(&ticket.body)))
         .collect();
-    let roster = if repo
-        .ready_go_with_live(None, None, Some(&BTreeSet::new()))
-        .iter()
-        .any(|ticket| {
-            matches!(
-                facts.base_pickup(ticket),
-                Pickup::Unclaimed | Pickup::InReview | Pickup::NeedsDesign
-            )
-        }) {
+    let roster = if enforce
+        || repo
+            .ready_go_with_live(None, None, Some(&BTreeSet::new()))
+            .iter()
+            .any(|ticket| {
+                matches!(
+                    facts.base_pickup(ticket),
+                    Pickup::Unclaimed | Pickup::InReview | Pickup::NeedsDesign
+                )
+            }) {
         read().roster.as_ref()
     } else {
         pulls.get().and_then(|p| p.roster.as_ref())
@@ -187,7 +190,14 @@ fn project_facts(
     let git = collision::snapshot(repo, roster, previous, |target| {
         crate::stalled::settlements(&repo.root, target)
     });
-    Ok((facts, CollisionProject { git, intents }))
+    Ok((
+        facts,
+        CollisionProject {
+            git,
+            intents,
+            enforce,
+        },
+    ))
 }
 
 /// Every configured project, loaded. The reader's own checkout stands in for
@@ -328,7 +338,14 @@ impl Machine {
         let facts = std::thread::scope(|scope| {
             let reads: Vec<_> = repos
                 .iter()
-                .map(|(_, repo)| scope.spawn(|| project_facts(repo, pulls, previous)))
+                .map(|(_, repo)| {
+                    scope.spawn(|| {
+                        let enforce = repo
+                            .prefix()
+                            .is_some_and(|p| config.collision_enforce.contains(p));
+                        project_facts(repo, pulls, previous, enforce)
+                    })
+                })
                 .collect();
             reads
                 .into_iter()
@@ -390,6 +407,7 @@ impl Machine {
                 pulls: pull_source,
                 history: machine_history(),
                 poll: None,
+                notify: |lines: &[WaitLine]| self.notify(reader, config, lines),
             },
         )
     }
@@ -400,13 +418,19 @@ impl Machine {
         config: &Config,
         settings: &SlotSettings,
         mode: Reader<'_>,
-        source: Read<'_, impl FnOnce() -> io::Result<Snapshot>, impl Fn(&Path) -> Pulls + Sync>,
+        source: Read<
+            '_,
+            impl FnOnce() -> io::Result<Snapshot>,
+            impl Fn(&Path) -> Pulls + Sync,
+            impl FnOnce(&[WaitLine]),
+        >,
     ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
         let Read {
             snapshot,
             pulls,
             history,
             mut poll,
+            notify,
         } = source;
         let (coordinator, action, lock_wait) = match mode {
             Reader::Coordinator(action) => (reader.prefix(), action, LOCK_WAIT),
@@ -473,8 +497,14 @@ impl Machine {
                 let outcome = match ranked {
                     Err(error) => Slots::Paused(error),
                     Ok(Err(refusal)) => Slots::Refused(refusal),
-                    Ok(Ok(reading)) => match history.append(&reading.lines) {
-                        Ok(()) => Slots::Ranked(reading),
+                    Ok(Ok(mut reading)) => match history.append(&reading.lines) {
+                        Ok(()) => {
+                            if let Some(evidence) = reading.capacity_snapshot.take() {
+                                // Never turn a successful grant into a refusal for telemetry.
+                                drop(history.append_capacity(&lock, &evidence));
+                            }
+                            Slots::Ranked(reading)
+                        }
                         Err(error) => Slots::Paused(error),
                     },
                 };
@@ -482,7 +512,9 @@ impl Machine {
                 outcome
             }
         };
-        self.notify(reader, config, &slots);
+        if let Slots::Ranked(reading) = &slots {
+            notify(&reading.lines);
+        }
         Ok((Some(snapshot), reader_facts(projects), slots))
     }
 
@@ -500,11 +532,8 @@ impl Machine {
     /// One notice per grant this read wrote (decision 22). Parked or unreachable
     /// routes send nothing; a refused or unknown delivery is not retried, as
     /// ready notices are not after an ambiguous paste.
-    fn notify(&self, reader: &Repository, config: &Config, slots: &Slots) {
-        let Slots::Ranked(reading) = slots else {
-            return;
-        };
-        let owed = notice::owed(&reading.lines);
+    fn notify(&self, reader: &Repository, config: &Config, lines: &[WaitLine]) {
+        let owed = notice::owed(lines);
         if owed.is_empty() {
             return;
         }
@@ -528,11 +557,12 @@ impl Machine {
     }
 }
 
-struct Read<'a, Observe, PullSource> {
+struct Read<'a, Observe, PullSource, Notify> {
     snapshot: Observe,
     pulls: PullSource,
     history: io::Result<History>,
     poll: Option<&'a mut poll::Poll>,
+    notify: Notify,
 }
 
 fn machine_history() -> io::Result<History> {
@@ -589,6 +619,7 @@ struct RankInput {
     live_builds: BTreeMap<String, Option<BuildObservation>>,
     running: Vec<Occupied>,
     startable: Vec<Job>,
+    specified: BTreeSet<String>,
     staying: Vec<Job>,
     review: Vec<Job>,
     done: BTreeSet<String>,
@@ -608,6 +639,7 @@ impl RankInput {
         let unblocks = inputs::unblock_counts(&repos);
         let zone = TimeZone::system();
         let mut startable = Vec::new();
+        let mut specified = BTreeSet::new();
         let mut staying = Vec::new();
         let mut review = Vec::new();
         let mut done = BTreeSet::new();
@@ -634,7 +666,17 @@ impl RankInput {
             for ticket in project.repo.ready_go_with_live(None, None, Some(&none)) {
                 let terminal = project.facts.terminal(ticket);
                 let (into, kind) = match project.facts.base_pickup(ticket) {
-                    Pickup::Unclaimed => (&mut startable, JobKind::New),
+                    Pickup::Unclaimed => {
+                        if ticket.labels.iter().any(|label| label == "design")
+                            && matches!(
+                                work_approval::check(ticket).visual,
+                                Some(Visual::Specified(_))
+                            )
+                        {
+                            specified.insert(ticket.id.clone());
+                        }
+                        (&mut startable, JobKind::New)
+                    }
                     Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => {
                         (&mut staying, JobKind::New)
                     }
@@ -671,25 +713,14 @@ impl RankInput {
             }
         }
         let working = herdr::building_ids(&snapshot.builds);
-        let running: Vec<Occupied> = Limits::default()
-            .capacity(None, None, Some(&snapshot.builds))
-            .ids
-            .unwrap_or_default()
-            .into_iter()
-            .map(|ticket| Occupied {
-                project: ticket
-                    .split_once('-')
-                    .map_or(ticket.as_str(), |(p, _)| p)
-                    .to_owned(),
-                ticket,
-            })
-            .collect();
+        let running = running_slots(snapshot);
         Self {
             settings: settings.clone(),
             working,
             live_builds: snapshot.live_build_turns(),
             running,
             startable,
+            specified,
             staying,
             review,
             done,
@@ -712,6 +743,7 @@ impl RankInput {
             live_builds: &self.live_builds,
             running: &self.running,
             startable: &self.startable,
+            specified: &self.specified,
             staying: &self.staying,
             review: &self.review,
             done: &self.done,
@@ -721,6 +753,22 @@ impl RankInput {
         };
         reading::read_with_collisions(history, &seen, request.action, &self.collision)
     }
+}
+
+fn running_slots(snapshot: &Snapshot) -> Vec<Occupied> {
+    Limits::default()
+        .capacity(None, None, Some(&snapshot.builds))
+        .ids
+        .unwrap_or_default()
+        .into_iter()
+        .map(|ticket| Occupied {
+            project: ticket
+                .split_once('-')
+                .map_or(ticket.as_str(), |(p, _)| p)
+                .to_owned(),
+            ticket,
+        })
+        .collect()
 }
 
 /// Stored Jev sizes. Reading capacity never scores; unreadable records rank as medium.

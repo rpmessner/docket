@@ -12,7 +12,7 @@ mod tests {
         collections::BTreeSet,
         fs,
         io::{self, Write as _},
-        os::unix::net::UnixListener,
+        os::unix::{fs::DirBuilderExt, net::UnixListener},
         path::{Path, PathBuf},
         process::{Command, Stdio},
         sync::{Arc, Mutex},
@@ -79,7 +79,11 @@ mod tests {
         now: Now,
     ) -> thread::JoinHandle<()> {
         let sockets = root.join("run/docket");
-        fs::create_dir_all(&sockets).expect("socket directory");
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(&sockets)
+            .expect("private socket directory");
         let listener = UnixListener::bind(sockets.join("123.pair.sock")).expect("pairing socket");
         let recorder = Arc::clone(recorder);
         let scope = scope.clone();

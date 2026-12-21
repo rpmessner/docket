@@ -30,8 +30,11 @@ pub enum Event {
     Lapsed,
     Left,
     Seen,
-    /// A change in record-only evidence; not a slot transition.
+    /// A change in collision evidence; not a slot transition.
     Collision,
+    Redeemed,
+    Revoked,
+    LaunchFailed,
 }
 
 /// One history line. Each carries the job kind and the Go time it ranked with,
@@ -73,11 +76,14 @@ pub struct WaitLine {
     /// A `started` line for the first working turn of an already logged launch.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub continued: bool,
-    /// Local, record-only collision evidence. Not used to replay slot state.
+    /// Local collision evidence. Distinct from the persisted admission grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collision: Option<super::collision::CollisionObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collision_roster: Option<super::collision::RosterMark>,
+    /// Input pin on an enforced grant and the same identity on launch facts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission: Option<super::admission::AdmissionGrant>,
 }
 
 impl WaitLine {
@@ -101,6 +107,7 @@ impl WaitLine {
             continued: false,
             collision: None,
             collision_roster: None,
+            admission: None,
         }
     }
 }
@@ -280,6 +287,19 @@ impl History {
         }
         file.write_all(text.as_bytes())?;
         file.sync_data()
+    }
+
+    /// Append a successful rank's evidence while still holding the machine
+    /// lock. If a row or day exceeds its budget, leave a gap rather than a
+    /// partial snapshot. This best-effort stream is never read to grant slots.
+    /// # Errors
+    /// Fails if the evidence file cannot be created or appended.
+    pub fn append_capacity(
+        &self,
+        _lock: &MachineLock,
+        snapshot: &super::snapshot::Snapshot,
+    ) -> io::Result<()> {
+        super::capacity_journal::append(&self.dir, snapshot)
     }
 }
 

@@ -1,5 +1,9 @@
 use super::{Choice, Shell, Theme, model, row};
-use crate::{kit, theme::Icon, view::requests::top_bar_divider};
+use crate::{
+    kit,
+    theme::Icon,
+    view::requests::{request_trigger, top_bar_divider},
+};
 use gpui::{AvailableSpace, Div, FocusHandle, Stateful, Window, div, prelude::*, px, rgb, size};
 use std::{cmp::Reverse, path::PathBuf};
 
@@ -167,27 +171,9 @@ struct LocalTabs {
 }
 
 impl Shell {
-    fn request_strip(&self, t: Theme, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        let model = self
-            .model
-            .as_ref()
-            .filter(|m| self.machines.selected.is_none() && !m.requests.is_empty())?;
-        Some(
-            row()
-                .id("repos")
-                .min_w_0()
-                .max_w(px(210.))
-                .track_scroll(&self.scroll.repos)
-                .overflow_x_scroll()
-                .on_scroll(docket_platform::keep_horizontal_scroll)
-                .children(
-                    model
-                        .requests
-                        .iter()
-                        .enumerate()
-                        .map(|(i, r)| Self::request_button(t, i, r, cx)),
-                ),
-        )
+    fn measure_requests(&self, t: Theme) -> Option<Stateful<Div>> {
+        let count = self.local_requests().len();
+        (count > 0).then(|| request_trigger(t, count, false))
     }
     /// Machines, the Pairing button and the update pill: the top bar's leading cluster.
     fn machine_left(&self, t: Theme, cx: &Context<Self>) -> Div {
@@ -199,11 +185,10 @@ impl Shell {
     }
     fn machine_row(&self, t: Theme, cx: &Context<Self>) -> Div {
         let left = self.machine_left(t, cx);
-        let Some(requests) = self.request_strip(t, cx) else {
-            return left;
-        };
         let empty_repos = self.model.as_ref().is_none_or(|m| m.repos.is_empty());
-        if self.picker.wrapped || empty_repos {
+        if (self.picker.wrapped || empty_repos)
+            && let Some(requests) = self.request_control(t, cx)
+        {
             row()
                 .w_full()
                 .min_w_0()
@@ -224,9 +209,9 @@ impl Shell {
         let mut room = self.single_width().saturating_sub(2 * Theme::HEADER_GUTTER);
         if !self.picker.wrapped {
             room = room
-                .saturating_sub(width(self.machine_row(t, cx), window, cx))
+                .saturating_sub(width(self.machine_left(t, cx), window, cx))
                 .saturating_sub(8);
-            if let Some(requests) = self.request_strip(t, cx) {
+            if let Some(requests) = self.measure_requests(t) {
                 let request_cluster = row().child(requests).child(top_bar_divider(t));
                 room = room
                     .saturating_sub(width(request_cluster, window, cx))
@@ -275,7 +260,7 @@ impl Shell {
         }
         // Otherwise the requests sit at the end of Pairing's row.
         let mut used = width(self.machine_left(t, cx), window, cx);
-        if let Some(requests) = self.request_strip(t, cx) {
+        if let Some(requests) = self.measure_requests(t) {
             used = used
                 .saturating_add(width(row().child(requests), window, cx))
                 .saturating_add(8);
@@ -488,7 +473,7 @@ impl Shell {
         }
         let mut line = row().min_w_0();
         if !self.picker.wrapped
-            && let Some(requests) = self.request_strip(t, cx)
+            && let Some(requests) = self.request_control(t, cx)
         {
             line = line.child(requests).child(top_bar_divider(t));
         }

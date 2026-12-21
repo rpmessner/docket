@@ -7,18 +7,10 @@ use crate::{
 };
 mod jump;
 
-const SINGLE_ROW: u32 = 530;
 pub(super) use jump::Jump;
 
-// A count above zero on an open status is a tinted pill; zero and Done are muted text.
-fn counts(t: Theme, d: &Diagram, compact: bool) -> Div {
-    let mut chips = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_2()
-        .when(compact, Styled::gap_1)
-        .text_xs();
+fn counts(t: Theme, d: &Diagram) -> Div {
+    let mut chips = div().flex().flex_none().items_center().gap_2().text_xs();
     for state in Status::DISPLAY_ORDER {
         let label = state.label();
         let color = t.color(state);
@@ -38,15 +30,10 @@ fn counts(t: Theme, d: &Diagram, compact: bool) -> Div {
             .text_xs()
             .px_1()
             .gap(px(4.))
-            .when(compact, |chip| chip.px(px(2.)).gap(px(2.)))
             .id(label)
             .aria_label(text.clone())
             .child(mark)
-            .child(if compact {
-                count.to_string()
-            } else {
-                text.clone()
-            })
+            .child(count.to_string())
             .map(crate::hit!(format!("Graph count {label}")));
         chips = chips.child(chip.tooltip(move |_, cx| cx.new(|_| Tip(text.clone(), t)).into()));
     }
@@ -226,28 +213,35 @@ impl Viewport {
             drop(s.epic_map(None, None));
             cx.notify();
         }));
-        let reset = kit::control(
+        let fit = kit::control(
             t,
             "reset-graph",
-            format!("{}%", self.camera().percent),
+            "Fit".into(),
             Kind::Tool,
             t.accent,
             State::Rest,
         )
-        .map(crate::hit!("Reset view"))
-        .aria_label("Reset view")
-        .w(px(68.))
+        .w(px(38.))
         .px_1()
-        .flex_row_reverse()
-        .child(Icon::Scan.draw(15., t.foreground))
-        .tooltip(move |_, cx| cx.new(|_| Tip("Reset view".into(), t)).into())
+        .tooltip(move |_, cx| cx.new(|_| Tip("Fit".into(), t)).into())
         .on_click(cx.listener(|s, _, _, cx| s.navigate(Nav::Reset, cx)));
+        let zoom_percent = format!("{}%", self.camera().percent);
         let zoom = kit::group(t)
             .flex_none()
             .map(crate::hit!("Graph zoom"))
             .child(self.tool(t, Nav::ZoomOut, "Zoom out", Icon::ZoomOut, 32., cx))
-            .child(reset)
-            .child(self.tool(t, Nav::ZoomIn, "Zoom in", Icon::ZoomIn, 32., cx));
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(37.))
+                    .text_center()
+                    .text_xs()
+                    .text_color(rgb(t.foreground))
+                    .map(crate::hit!(zoom_percent.clone()))
+                    .child(zoom_percent),
+            )
+            .child(self.tool(t, Nav::ZoomIn, "Zoom in", Icon::ZoomIn, 32., cx))
+            .child(fit);
         let tight = width < 630;
         let arrow = if tight { 32. } else { 40. };
         let nav = kit::group(t)
@@ -277,32 +271,29 @@ impl Viewport {
             .child(map)
             .child(Icon::Right.draw(14., t.muted))
             .child(title);
-        let chips = counts(t, d, width < 900).map(crate::hit!("Graph counts"));
-        let row = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_4()
-            .py(px(6.))
-            .whitespace_nowrap()
-            .when(width < 660, |row| row.px(px(9.)))
-            .when(tight, |row| row.gap_1().px_2());
-        if width < SINGLE_ROW {
+        let row = || {
             div()
                 .flex()
-                .flex_col()
-                .child(row.child(path).child(chips))
-                .child(
-                    div()
-                        .flex()
-                        .px_2()
-                        .gap_1()
-                        .flex_wrap()
-                        .child(nav)
-                        .child(zoom),
-                )
-        } else {
-            row.child(path).child(chips).child(nav).child(zoom)
-        }
+                .items_center()
+                .px_4()
+                .whitespace_nowrap()
+                .when(width < 660, |row| row.px(px(9.)))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .mb_1()
+            .child(row().gap_2().pt(px(6.)).child(path).child(nav))
+            .child(
+                row()
+                    .gap_3()
+                    .py(px(6.))
+                    .when(tight, Styled::px_2)
+                    .child(counts(t, d).map(crate::hit!("Graph counts")))
+                    .child(div().w(px(1.)).h(px(18.)).bg(rgb(t.border)))
+                    .child(zoom),
+            )
     }
 }

@@ -217,6 +217,7 @@ fn observe(
                 reviews: reviews.get(root).cloned(),
                 roster: collision_rosters.get(root).cloned(),
             },
+            notify: |lines: &[super::WaitLine]| machine.notify(reader, &config, lines),
         },
     )?;
     let usage = match (&snapshot, &slots) {
@@ -332,6 +333,7 @@ mod tests {
                         pulls: |_: &Path| super::super::Pulls::default(),
                         history: Ok(self.history.clone()),
                         poll: Some(&mut self.poll),
+                        notify: |_: &[WaitLine]| {},
                     },
                 )
                 .expect("read slots");

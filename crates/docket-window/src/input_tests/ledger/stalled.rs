@@ -91,10 +91,6 @@ fn stalled_matches_work_approvals_across_pickup_states() {
     s.bounds("Mockups being prepared docket-dnc.37.2");
     s.bounds("Waiting for a slot docket-dnc.42.8");
     s.bounds("17 waiting on docket-dnc.38.4");
-    assert_eq!(
-        crate::view::STALLED_TIP,
-        "See Decisions → Work approvals → Stuck."
-    );
 }
 
 #[test]

@@ -247,6 +247,14 @@ impl Card {
                 .save_offscreen_fixture(dir, &format!("{}-{name}", self.width));
         }
     }
+    fn choose_at_desk(&mut self, label: &str) {
+        let option = self.s.bounds(label);
+        if option.bottom() > self.s.bounds("review desk actions").top() {
+            self.s.scroll_at(option.center().x.into(), -925.);
+        }
+        self.click(label);
+        self.click("Confirm pick");
+    }
     fn answered(&mut self) {
         self.s.reveal("Answered", "›");
         self.click("Answered");
@@ -265,11 +273,15 @@ impl Card {
                 });
             })
             .unwrap();
-        self.s.shell.update(&mut self.s.app, |shell, _| {
-            shell.scroll.questions.set_offset(point(px(0.), px(-400.)));
-        });
-        self.s.draw();
-        self.click("Send answer");
+        let button = self.s.bounds("Send written answer");
+        if button.bottom() > self.s.bounds("review desk actions").top() {
+            self.s.scroll_at(button.center().x.into(), -925.);
+        }
+        assert!(
+            self.s.bounds("Send written answer").bottom()
+                <= self.s.bounds("review desk actions").top()
+        );
+        self.click("Send written answer");
     }
     fn click(&mut self, label: &str) {
         if label == "Change answer" {
@@ -528,7 +540,7 @@ fn design_card_at_both_widths() {
         assert!(card.s.visible("Trend/peaks-after.png"));
         card.click("Change answer");
         card.check(None);
-        card.click("Neither");
+        card.choose_at_desk("Neither");
         card.check(None);
         assert_eq!(
             card.reader.show(&card.id).unwrap().header.answer,
@@ -546,7 +558,7 @@ fn design_card_at_both_widths() {
         card.answered();
         card.click("Change answer");
         card.check(None);
-        card.click("Pick Peaks");
+        card.choose_at_desk("Peaks");
         card.check(Some("Peaks"));
         let next = propose(&card.store, Some(card.id.clone()));
         let root = card.s.dir.path().join("alpha");

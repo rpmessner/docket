@@ -11,6 +11,7 @@ mod executable;
 mod marked_pull;
 mod onboarding;
 mod reflow;
+mod resume;
 mod scoped;
 mod send_back;
 mod slots;
@@ -38,7 +39,11 @@ pub(crate) fn isolated_case(test: &str, case: &str) -> bool {
         tempfile::tempdir()
     }
     .expect("bin");
-    recording_herdr(bin.path());
+    if test.starts_with("resume::") {
+        resume::recording_herdr(bin.path());
+    } else {
+        recording_herdr(bin.path());
+    }
     recording_desktop(bin.path());
     run_isolated(test, case, &bin)
 }
@@ -1275,6 +1280,58 @@ esac"#;
         2
     );
 }
+#[test]
+fn pull_refresh_records_pin_changes_without_reading_capacity() {
+    #[derive(serde::Deserialize)]
+    struct Pin {
+        pull: String,
+        head: String,
+        target: String,
+        base: String,
+    }
+    if !isolated("pull_refresh_records_pin_changes_without_reading_capacity") {
+        return;
+    }
+    let mut s = Session::open();
+    let base = "b".repeat(40);
+    let next_head = "c".repeat(40);
+    let next_base = "d".repeat(40);
+    let first = SAMPLE.replace(
+        "\"baseRefName\":\"main\"",
+        &format!("\"baseRefName\":\"main\",\"baseRefOid\":\"{base}\",\"isCrossRepository\":false"),
+    );
+    stub(s.dir.path(), &format!("echo '{first}'"));
+    reload_override(&mut s);
+    let moved = first
+        .replace(super::HEAD, &next_head)
+        .replace(&base, &next_base)
+        .replace("\"main\"", "\"release\"");
+    stub(s.dir.path(), &format!("echo '{moved}'"));
+    s.wait(120_000);
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+
+    let data = docket_platform::data_dir().expect("isolated data");
+    let rows = fs::read_to_string(data.join("pull-observations/demo/alpha/7.jsonl"))
+        .expect("observed listing pins");
+    let pins: Vec<Pin> = rows
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let expected = [
+        (super::HEAD, "main", base.as_str()),
+        (next_head.as_str(), "release", next_base.as_str()),
+    ];
+    assert_eq!(pins.len(), expected.len(), "{rows}");
+    for (pin, (head, target, base)) in pins.iter().zip(expected) {
+        assert_eq!(pin.pull, "https://github.com/demo/alpha/pull/7");
+        assert_eq!(pin.head, head);
+        assert_eq!(pin.target, target);
+        assert_eq!(pin.base, base);
+    }
+    assert!(!data.join("wait-history.jsonl").exists());
+}
+
 #[test]
 fn held_merge() {
     enum Timing {
@@ -2651,8 +2708,18 @@ esac"#,
         s.hit("All projects");
         s.bounds("No global coordinator");
         assert!(!s.visible("Start coordinator"));
-        s.hit("global-start");
-        s.bounds("Global coordinator: t99");
+        s.hit("Start global coordinator");
+        s.bounds("Global coordinator · Live");
+        assert!(!s.visible("Global coordinator: t99"));
+        let position = s.bounds("Global coordinator · Live").center();
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.draw();
+        s.wait(1000);
+        s.draw();
+        s.bounds("Tooltip Global coordinator · Live · t99");
         // Simulate a loaded host during Focus's live identity check.
         let read = bin.join("focus-read");
         if !read.exists() {
@@ -2684,7 +2751,7 @@ esac"#,
         assert!(!s.visible("global-fresh"));
         watch_shot(&mut s, &format!("global-ended-{width}"));
         s.hit("global-resume");
-        s.bounds("Global coordinator: t99");
+        s.bounds("Global coordinator · Live");
         assert_eq!(
             fs::read_to_string(bin.join("calls")).unwrap(),
             "--global --focus\n--global --focus --expect t99\n--global --focus\n"
@@ -3612,7 +3679,7 @@ fn ended_turn_on_go_and_board() {
         let board = s
             .shell
             .update(&mut s.app, |shell, _| shell.dashboard(&repo));
-        let [_, ready, building, _, _] = &board.headers;
+        let [_, ready, _, building, _, _] = &board.headers;
         assert_eq!((ready.count, building.count), (0, 1));
         s.text_at("turn ended · awaiting coordinator", 0);
 
@@ -4285,14 +4352,14 @@ fn two_tickets_one_build() {
             .unwrap();
     }
     reload(&mut s, Some("t99"));
-    s.bounds("1 running");
-    s.bounds("Builds: 8");
+    s.bounds("1 running in all projects");
+    s.bounds("Limit for all projects: 8");
     assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
     s.bounds("building test-1.1");
     s.bounds("building test-2");
-    assert!(!s.visible("Choose Set build limit below to let approved work start."));
+    assert!(!s.visible("Choose Set limit for all projects below to let approved work start."));
     assert_eq!(messages(), "");
 }
 
@@ -4303,10 +4370,14 @@ fn pickup_shot(s: &mut Session, width: f32, view: &str) {
 }
 
 fn check_limit_prompt(s: &mut Session, width: f32) {
-    s.bounds("1 running");
-    let label = "Set build limit";
+    s.bounds(if width < 860. {
+        "1 running"
+    } else {
+        "1 running in all projects"
+    });
+    let label = "Set limit for all projects";
     assert!(s.bounds(label).right() <= gpui::px(width));
-    s.bounds("Choose Set build limit below to let approved work start.");
+    s.bounds("Choose Set limit for all projects below to let approved work start.");
     pickup_shot(s, width, "go");
     s.hit(label);
     s.bounds("Global-Clear");
@@ -4319,14 +4390,37 @@ fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
     install_with_limits(s, full);
     s.hit("Board");
     s.hit("tile-test-1");
-    assert!(
-        s.visible("board test-4 · Waiting for a slot") || s.visible("board Waiting for a slot")
-    );
+    if width > 1000. {
+        s.hit("Hide decisions");
+    }
+    let [blocked, ready, slot, building] =
+        ["Blocked (1)", "Ready (1)", "Slot wait (1)", "Building (1)"].map(|label| s.bounds(label));
+    assert!(blocked.right() < ready.left());
+    assert!(ready.right() < slot.left());
+    assert!(slot.right() < building.left());
+    assert_eq!(s.bounds("test-4").right(), slot.right());
+    assert_eq!(s.bounds("test-2").right(), blocked.right());
+    let reason = if width < 800. {
+        "Slot wait"
+    } else {
+        "Waiting for a slot"
+    };
+    s.bounds(&format!("board test-4 · {reason}"));
     pickup_shot(s, width, "full");
+    s.hit("Blocked only");
+    s.bounds("test-2");
+    assert!(!s.visible("test-4"));
+    assert!(!s.visible("Slot wait (1)"));
+    s.hit("Blocked only");
     install_with_limits(s, Model::read(config));
     pickup_shot(s, width, "board");
-    assert!(s.visible("board test-4 · Builds: set limit") || s.visible("board Builds: set limit"));
+    assert!(!s.visible("Slot wait (0)"));
+    assert!(!s.visible("Slot wait (1)"));
+    s.bounds("board test-4 · Builds: set limit");
     assert_eq!(s.bounds("test-4").origin.x, s.bounds("test-2").origin.x);
+    if width > 1000. {
+        s.hit("Show decisions");
+    }
 }
 
 #[test]
@@ -4532,7 +4626,18 @@ fn go_tab_wakes_once() {
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
     assert_eq!(s.state().go_by_repo[&root], 1);
+    let approve = s.bounds("Approve");
+    if approve.bottom() >= s.bounds("Divider").bottom() {
+        s.scroll_at(approve.center().x.into(), -250.);
+    }
     s.hit("Approve");
+    assert!(
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .go_source("test-1.1")
+            .is_some(),
+        "the addressed approval was not saved"
+    );
     reload(&mut s, Some("t99"));
     reload(&mut s, Some("t99"));
     assert_eq!(s.state().go_by_repo[&root], 0);
