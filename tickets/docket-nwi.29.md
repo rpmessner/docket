@@ -2,7 +2,7 @@
 id: docket-nwi.29
 title: "Children of a closed parent drop out of the Go queue"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 480."
+stage: "end"
 ---
 
 ## For you

@@ -2,7 +2,7 @@
 id: docket-663
 title: "Mac: core, CLI and window tests fail on the work branch at 9d4c274f"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged as pull request 474."
+stage: "end"
 ---
 
 ## For you

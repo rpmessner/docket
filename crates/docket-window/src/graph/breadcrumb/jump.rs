@@ -2,6 +2,8 @@ use super::*;
 use crate::menu::{self, Event as MenuEvent};
 use gpui::{FocusHandle, KeyDownEvent, ScrollHandle, Window};
 
+const MENU_COLUMNS: u32 = 530;
+
 #[derive(Default)]
 pub(in crate::graph) struct Jump {
     focus: Option<FocusHandle>,
@@ -238,7 +240,7 @@ impl Viewport {
                                 .child(title.clone()),
                         ),
                 )
-                .child(counts(t, peer, true).map(crate::hit!(format!("Menu counts {id}"))))
+                .child(counts(t, peer).map(crate::hit!(format!("Menu counts {id}"))))
                 .tooltip(move |_, cx| cx.new(|_| Tip(title.clone(), t)).into())
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.choose_epic(&id, cx);
@@ -272,13 +274,12 @@ impl Viewport {
                 .absolute()
                 .top_0()
                 .pt(px(40.))
-                .when(width >= SINGLE_ROW, |p| {
-                    p.right_0()
-                        .w(pixels(i64::from(width.saturating_sub(190).min(460))))
-                })
-                .when(width < SINGLE_ROW, |p| {
-                    p.left_0().w(pixels(i64::from(width.saturating_sub(24))))
-                })
+                .right_0()
+                .w(pixels(i64::from(if width >= MENU_COLUMNS {
+                    width.saturating_sub(190).min(460)
+                } else {
+                    width.saturating_sub(24)
+                })))
                 .on_mouse_down_out(cx.listener(|s, _, _, cx| {
                     s.graph.jump.dismiss();
                     cx.notify();

@@ -1,4 +1,4 @@
-use super::super::carry::{GitGraph, Graph, carry};
+use super::super::carry::{GitGraph, Graph, NoCarry, carry};
 use std::{ffi::OsStr, io, path::Path};
 
 // sk-mar: a base merge may carry a gate only with the tested tree intact. The
@@ -23,8 +23,17 @@ pub(in crate::pull) fn gate_carries(
     } else {
         (head, published.tree)
     };
-    Ok(graph.commit(tested)?.tree == tree
-        && (merged == tested || carry(graph, merged, |oid| oid == tested, || false).is_ok()))
+    if graph.commit(tested)?.tree != tree {
+        return Ok(false);
+    }
+    if merged == tested {
+        return Ok(true);
+    }
+    match carry(graph, merged, |oid| oid == tested, || false) {
+        Ok(_) => Ok(true),
+        Err(NoCarry::Unreadable) => Err(io::Error::other("cannot read the gate carry chain")),
+        Err(_) => Ok(false),
+    }
 }
 
 // closeout.py's build_records copies ticket Markdown and documents under a build
