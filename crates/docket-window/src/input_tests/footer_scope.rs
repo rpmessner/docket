@@ -5,8 +5,8 @@ use docket_core::{
     coordinator::global::Global,
     herdr::{Build, Snapshot, Turn},
 };
-use gpui::{MouseMoveEvent, PlatformInput, px};
-use std::{fs, path::Path};
+use gpui::{MouseMoveEvent, PlatformInput};
+use std::{fs, io::Write, path::Path};
 
 const EPIC: &str = "docket-map";
 const RUNNING: &str = "7 running in all projects";
@@ -23,7 +23,11 @@ fn repo(root: &Path, prefix: &str) -> Repository {
             .unwrap()
             .success()
     );
-    fs::write(root.join("docket.toml"), format!("prefix = '{prefix}'\n")).unwrap();
+    writeln!(
+        fs::File::create_new(root.join("docket.toml")).unwrap(),
+        "prefix = '{prefix}'"
+    )
+    .unwrap();
     for (suffix, title, kind, status) in [
         ("map", "Harbour desk rollout", "epic", "open"),
         ("map.1", "Restore chart bookmarks", "task", "in_progress"),
@@ -46,7 +50,10 @@ fn repo(root: &Path, prefix: &str) -> Repository {
         if kind != "epic" {
             text = text.replace("parent: null", &format!("parent: {prefix}-map"));
         }
-        fs::write(tickets.join(format!("{id}.md")), text).unwrap();
+        fs::File::create_new(tickets.join(format!("{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
     }
     Repository::load(root).unwrap()
 }
@@ -138,7 +145,7 @@ fn one_row(s: &mut Session, labels: &[&str]) {
             "{label}: {bounds:?} outside {panel:?}"
         );
         assert!(
-            (bounds.center().y - panel.center().y).abs() <= px(1.),
+            u32::from(bounds.center().y.round()).abs_diff(u32::from(panel.center().y.round())) <= 1,
             "{label}: off the footer row"
         );
         left = bounds.right();

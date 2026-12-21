@@ -307,7 +307,7 @@ impl Shell {
         self.open_filtered_list(|f| f.preset(epic, state), cx);
     }
     pub(crate) fn open_stalled_list(&mut self, root: &std::path::Path, cx: &mut Context<Self>) {
-        if !self.repo().is_some_and(|repo| repo.root == root) {
+        if self.repo().is_none_or(|repo| repo.root != root) {
             return;
         }
         if self.all_projects() {

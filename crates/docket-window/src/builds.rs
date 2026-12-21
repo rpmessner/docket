@@ -371,37 +371,8 @@ impl Shell {
             }))
         })
         .when(capacity.limit.is_none(), |b| b.text_color(rgb(t.colors[0])))
-        .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(detail.clone(), t)).into())
-        .on_click(cx.listener(move |shell, _, _, cx| {
-            if far {
-                shell.machines.toggle_limits();
-                cx.notify();
-            } else {
-                shell.change_limit(Event::Toggle, None, None, cx);
-            }
-        }));
-        let shell = cx.entity();
-        let probe = canvas(
-            |_, _, _| (),
-            move |bounds, (), _, cx| {
-                shell.update(cx, |s, _| s.limit_edges.trigger = Some(bounds));
-            },
-        )
-        .absolute()
-        .inset_0();
-        let menu = menu.child(probe);
-        let menu = match &self.limit_focus {
-            Some(handle) => menu.track_focus(handle),
-            None => menu,
-        };
-        let share = if far {
-            None
-        } else {
-            self.repo().zip(capacity.repo_limit).map(|(repo, limit)| {
-                let name = crate::model::name(&repo.root);
-                format!("{name}: {} of {limit}", count(capacity.repo_running))
-            })
-        };
+        .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(detail.clone(), t)).into());
+        let share = self.repo_share(&capacity, compact, fit, t, cx);
         Some(
             div()
                 .flex()
@@ -420,27 +391,64 @@ impl Shell {
                     row.child(Icon::Layers.draw(16., t.muted))
                 })
                 .child(status.view(compact, !far, fit, t, cx))
-                .child(menu)
+                .child(self.bind_limit_trigger(menu, cx))
                 .when_some(share, |row, share| {
                     row.child(div().flex_none().w(px(1.)).h(px(18.)).bg(rgb(t.border)))
-                        .child(
-                            crate::connection::message_with_detail(
-                                "repo-share",
-                                share.clone(),
-                                share,
-                                fit,
-                                t,
-                                cx,
-                            )
-                            .text_color(rgb(t.muted))
-                            .max_w(px(if compact {
-                                125.
-                            } else {
-                                230.
-                            })),
-                        )
+                        .child(share)
                 }),
         )
+    }
+
+    fn repo_share(
+        &self,
+        capacity: &Capacity,
+        compact: bool,
+        fit: FooterFit,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        if self.machines.selected.is_some() {
+            return None;
+        }
+        let limit = capacity.repo_limit?;
+        let name = crate::model::name(&self.repo()?.root);
+        let share = format!("{name}: {} of {limit}", count(capacity.repo_running));
+        Some(
+            crate::connection::message_with_detail("repo-share", share.clone(), share, fit, t, cx)
+                .text_color(rgb(t.muted))
+                .max_w(px(if compact { 125. } else { 230. })),
+        )
+    }
+
+    fn bind_limit_trigger(
+        &self,
+        menu: gpui::Stateful<Div>,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let far = self.machines.selected.is_some();
+        let shell = cx.entity();
+        let probe = canvas(
+            |_, _, _| (),
+            move |bounds, (), _, cx| {
+                shell.update(cx, |s, _| s.limit_edges.trigger = Some(bounds));
+            },
+        )
+        .absolute()
+        .inset_0();
+        let menu = menu
+            .child(probe)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                if far {
+                    shell.machines.toggle_limits();
+                    cx.notify();
+                } else {
+                    shell.change_limit(Event::Toggle, None, None, cx);
+                }
+            }));
+        match &self.limit_focus {
+            Some(handle) => menu.track_focus(handle),
+            None => menu,
+        }
     }
 
     pub(crate) fn prepare_limits(&mut self, cx: &mut Context<Self>) {
