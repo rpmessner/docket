@@ -142,6 +142,7 @@ mod tests {
     use super::*;
     use docket_core::slots::{
         Job, JobKind, ProjectSlots, Size, Slot, SlotSettings, history::Event,
+        reading::CollisionProject,
     };
 
     #[test]
@@ -158,14 +159,14 @@ mod tests {
                 Some(Revision::Missing),
                 &[],
                 RankInput {
-                    collision: BTreeMap::from([("app".into(), Default::default())]),
+                    collision: BTreeMap::from([("app".into(), CollisionProject::default())]),
                     ..RankInput::default()
                 },
                 BTreeMap::new(),
                 time.parse().expect("poll time"),
             )
             .expect("rank");
-            assert!(reading.lines.is_empty());
+            assert_eq!(reading.lines, []);
             history
                 .append_capacity(
                     &lock,

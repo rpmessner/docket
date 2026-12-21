@@ -242,7 +242,7 @@ fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::slots::{History, JobKind, Reading, WaitLine};
+    use crate::slots::{History, JobKind, LOCK_WAIT, Reading, WaitLine};
     use docket_core::{capacity::Limits, herdr::Snapshot, slots::history::Event};
     use jiff::Timestamp;
     use std::{io::Write as _, process::Command};
@@ -419,10 +419,7 @@ mod tests {
     fn another_readers_history_tail_takes_effect_on_the_next_poll() {
         let mut fixture = Fixture::new();
         fixture.grant_and_settle();
-        let lock = fixture
-            .history
-            .lock(std::time::Duration::ZERO)
-            .expect("machine lock");
+        let lock = fixture.history.lock(LOCK_WAIT).expect("machine lock");
         fixture
             .history
             .append(&[WaitLine::new(
