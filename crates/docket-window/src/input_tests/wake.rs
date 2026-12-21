@@ -1276,6 +1276,58 @@ esac"#;
     );
 }
 #[test]
+fn pull_refresh_records_pin_changes_without_reading_capacity() {
+    #[derive(serde::Deserialize)]
+    struct Pin {
+        pull: String,
+        head: String,
+        target: String,
+        base: String,
+    }
+    if !isolated("pull_refresh_records_pin_changes_without_reading_capacity") {
+        return;
+    }
+    let mut s = Session::open();
+    let base = "b".repeat(40);
+    let next_head = "c".repeat(40);
+    let next_base = "d".repeat(40);
+    let first = SAMPLE.replace(
+        "\"baseRefName\":\"main\"",
+        &format!("\"baseRefName\":\"main\",\"baseRefOid\":\"{base}\",\"isCrossRepository\":false"),
+    );
+    stub(s.dir.path(), &format!("echo '{first}'"));
+    reload_override(&mut s);
+    let moved = first
+        .replace(super::HEAD, &next_head)
+        .replace(&base, &next_base)
+        .replace("\"main\"", "\"release\"");
+    stub(s.dir.path(), &format!("echo '{moved}'"));
+    s.wait(120_000);
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+
+    let data = docket_platform::data_dir().expect("isolated data");
+    let rows = fs::read_to_string(data.join("pull-observations/demo/alpha/7.jsonl"))
+        .expect("observed listing pins");
+    let pins: Vec<Pin> = rows
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let expected = [
+        (super::HEAD, "main", base.as_str()),
+        (next_head.as_str(), "release", next_base.as_str()),
+    ];
+    assert_eq!(pins.len(), expected.len(), "{rows}");
+    for (pin, (head, target, base)) in pins.iter().zip(expected) {
+        assert_eq!(pin.pull, "https://github.com/demo/alpha/pull/7");
+        assert_eq!(pin.head, head);
+        assert_eq!(pin.target, target);
+        assert_eq!(pin.base, base);
+    }
+    assert!(!data.join("wait-history.jsonl").exists());
+}
+
+#[test]
 fn held_merge() {
     enum Timing {
         MergeFirst,

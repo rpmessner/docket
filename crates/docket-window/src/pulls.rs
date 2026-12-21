@@ -638,6 +638,7 @@ impl Shell {
                     let timeout = Duration::from_secs(12);
                     let budget = Some((&*limit, manual));
                     let result = forge::list(&repo, &dir, path.as_deref(), timeout, budget)
+                        .inspect(|rows| forge::record_observed_pins(&repo, &dir, rows))
                         .map(|rows| design::attach(rows, &dir, &repo, watched))
                         .and_then(send_back::restore)
                         .and_then(|mut rows| {

@@ -141,6 +141,131 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(audit['records'][0]['start_verdict'], 'clear')
         self.assertEqual(audit['records'][0]['start_at'], AT)
 
+    def loop(self, *entries, launch_at='2026-12-20T02:01:00Z'):
+        path = self.project.path / 'builds/demo-abc/loop.md'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        launch = {'at': launch_at, 'kind': 'stage', 'from': 'prepare',
+                  'to': 'build', 'graph': 'allowed', 'evidence': 'terminal t42'}
+        path.write_text('# Loop: demo-abc\n\n- Branch: feat/demo-abc-work\n' + ''.join(
+            f'- Stage log: {json.dumps(entry)}\n' for entry in (launch, *entries)))
+
+    def test_trial_uses_later_head_when_the_published_pull_moves_to_the_pilot_target(self):
+        self.git('init', '-b', 'main')
+        self.git('config', 'user.name', 'Pilot Fixture')
+        self.git('config', 'user.email', 'pilot@example.invalid')
+        file = self.project.path / 'shared.txt'
+        file.write_text('before\n')
+        self.git('add', 'shared.txt')
+        self.git('commit', '-m', 'Base')
+        tip = self.git('rev-parse', 'HEAD')
+        self.git('switch', '-c', 'candidate')
+        self.git('commit', '--allow-empty', '-m', 'Publish on a stack')
+        published = self.git('rev-parse', 'HEAD')
+        file.write_text('candidate\n')
+        self.git('commit', '-am', 'Ready for main')
+        moved = self.git('rev-parse', 'HEAD')
+        self.git('switch', '-c', 'blocker', 'main')
+        file.write_text('blocker\n')
+        self.git('commit', '-am', 'Blocker')
+        blocker = self.git('rev-parse', 'HEAD')
+        first_at = '2020-12-20T03:00:00Z'
+        moved_at = '2020-12-20T04:00:00Z'
+        cutoff = '2020-12-21T00:00:00Z'
+        first = {'pull': URL, 'head': published, 'target': 'feat/stack', 'base': 'f' * 40}
+        self.loop({'at': first_at, 'kind': 'stage', 'from': 'publish', 'to': 'merge-approval',
+                   'evidence': f'{URL} at {published}', 'pull_pin': first}, launch_at='2020-12-20T02:01:00Z')
+        observations = [dict(first, at=moved_at, head=moved, target='main', base=tip),
+                        dict(first, at=cutoff, head=blocker, target='main', base=tip)]
+        grant = line('granted', '2020-12-20T02:00:00Z', 'exact_overlap')
+        grant['collision'].update(tip=tip, verdict={'kind': 'exact_overlap', 'blockers': [
+            {'source': 'demo-def', 'head': blocker, 'paths': ['shared.txt']},
+        ]})
+        objects = self.project.path / '.git/objects'
+        before = sorted(objects.rglob('*'))
+        data = self.project.path / 'data/docket'
+        store = data / 'pull-observations/example/project'
+        store.mkdir(parents=True)
+        (data / 'wait-history.jsonl').write_text(json.dumps(grant) + '\n')
+        (store / '10.jsonl').write_text('damaged\n' + ''.join(json.dumps(pin) + '\n' for pin in observations))
+        output = subprocess.check_output([
+            sys.executable, report.__file__, '--docket-root', str(self.project.path),
+            '--project', 'demo', 'example/project', str(self.project.path), 'main',
+            '--from', '2020-12-20T00:00:00Z', '--until', cutoff,
+            '--scoring-rule', 'fixture', '--merge-policy', 'fixture',
+        ], env=dict(os.environ, XDG_DATA_HOME=str(data.parent)))
+        output = json.loads(output)
+        self.assertTrue(any('1 malformed pull observations skipped' in problem for problem in output['problems']))
+        result = output['projects']['demo']
+        joined = result.get('launches', [])
+        self.assertEqual(len(joined), 1)
+        self.assertEqual(joined[0]['status'], 'published')
+        self.assertEqual(joined[0]['publication'],
+                         dict(first, at=first_at, head_local=True, base_local=False))
+        self.assertEqual(joined[0]['moves'], [dict(observations[0], head_local=True, base_local=True)])
+        pair, = result['trial_merge_sample']['pairs']
+        self.assertEqual((pair['candidate_pr'], pair['candidate_head'], pair['result']),
+                         (URL, moved, 'conflict_after_blocker'))
+        self.assertEqual(pair['candidate_pin_source'], 'launch_join')
+        self.assertEqual(pair['candidate_pin_at'], moved_at)
+        self.assertEqual(pair['candidate_base'], tip)
+        self.assertEqual(sorted(objects.rglob('*')), before)
+
+    def test_lapsed_grant_cannot_borrow_the_later_verified_launch(self):
+        head, base = 'a' * 40, 'b' * 40
+        self.loop({'at': '2026-12-20T03:00:00Z', 'kind': 'stage', 'from': 'publish', 'to': 'merge-approval',
+                   'evidence': f'{URL} at {head}',
+                   'pull_pin': {'pull': URL, 'head': head, 'base': base, 'target': 'main'}},
+                  launch_at='2026-12-20T02:10:00Z')
+        second_grant = '2026-12-20T02:09:00Z'
+        history = [line('granted', AT, 'exact_overlap'), line('lapsed', '2026-12-20T02:05:00Z'),
+                   line('granted', second_grant, 'exact_overlap')]
+        for row in (history[0], history[2]):
+            row['collision']['verdict']['blockers'] = [{'source': 'demo-def', 'head': 'c' * 40}]
+        sample = self.report(history)['trial_merge_sample']
+        self.assertEqual(sample['pairs_without_later_candidate_pin'], 1)
+        pair, = sample['pairs']
+        self.assertEqual(pair['prediction_at'], second_grant)
+
+    def test_older_publication_has_a_known_head_but_no_publish_time_base(self):
+        head = 'a' * 40
+        self.loop({'at': '2026-12-20T03:00:00Z', 'kind': 'stage', 'from': 'publish', 'to': 'merge-approval',
+                   'evidence': f'{URL} at {head}'})
+        launch, = self.report()['launches']
+        self.assertEqual(launch['status'], 'publication_base_unknown')
+        self.assertEqual(launch['publication']['head'], head)
+        self.assertIsNone(launch['publication']['target'])
+        self.assertIsNone(launch['publication']['base'])
+        self.assertFalse(launch['publication']['head_local'])
+        self.assertIsNone(launch['publication']['base_local'])
+
+    def test_capacity_fallback_cannot_substitute_a_different_pr_for_the_same_ticket(self):
+        head = 'a' * 40
+        self.loop({'at': '2026-12-20T03:00:00Z', 'kind': 'stage', 'from': 'publish', 'to': 'merge-approval',
+                   'evidence': f'{URL} at {head}'})
+        grant = line('granted', AT, 'exact_overlap')
+        grant['collision']['verdict']['blockers'] = [{'source': 'demo-def', 'head': 'b' * 40}]
+        pin = {'url': URL.replace('/10', '/11'), 'headRefOid': head,
+               'headRefName': 'feat/demo-abc-another-build'}
+        mark = {'project': '', 'at': '2026-12-20T04:00:00Z',
+                'collision_roster': {'target': TARGET, 'pulls': [{'pin': pin}]}}
+        sample = self.report([grant, mark])['trial_merge_sample']
+        self.assertEqual(sample['pairs_without_later_candidate_pin'], 1)
+        self.assertEqual(sample['pairs'], [])
+
+    def test_verified_launch_without_a_publication_is_not_a_missing_pin_or_a_miss(self):
+        self.loop({'at': '2026-12-20T03:00:00Z', 'kind': 'stage', 'from': 'build', 'to': 'end',
+                   'reason': 'retired without a pull request', 'evidence': 'retire --keep demo-abc'})
+        grant = line('granted', AT, 'exact_overlap')
+        grant['collision']['verdict']['blockers'] = [{'source': 'demo-def', 'head': 'a' * 40}]
+        result = self.report([grant])
+        launch, = result['launches']
+        self.assertEqual(launch['status'], 'never_published')
+        self.assertIsNone(launch['publication'])
+        self.assertEqual(result['trial_merge_sample']['pairs_not_published_by_cutoff'], 1)
+        self.assertEqual(result['trial_merge_sample']['pairs_without_later_candidate_pin'], 0)
+        self.assertEqual(result['trial_merge_sample']['pairs'], [])
+        self.assertIsNone(result['conflict_audit']['observed_misses'])
+
     def test_sample_trials_both_heads_against_recorded_tip_without_writing_to_repo(self):
         self.git('init', '-b', 'main')
         self.git('config', 'user.name', 'Pilot Fixture')
