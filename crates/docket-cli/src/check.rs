@@ -77,10 +77,9 @@ fn answer_warning(root: &std::path::Path) -> Option<String> {
     let Ok((_, socket)) = docket_platform::control::connect(pid) else {
         return None;
     };
-    if docket_wire::write(&socket, &docket_wire::Request::State, &[]).is_err() {
-        return None;
-    }
-    let Ok((docket_wire::Reply::State(state), _)) = docket_wire::read(&socket) else {
+    let Ok((docket_wire::Reply::State(state), _)) =
+        docket_wire::exchange(&socket, &docket_wire::Request::State)
+    else {
         return None;
     };
     state.undelivered_answers.get(root)?;

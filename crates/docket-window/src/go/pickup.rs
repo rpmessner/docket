@@ -93,14 +93,14 @@ impl Model {
         let building = docket_core::pickup::building(ticket, hold, building);
         let target = hold.map(|h| h.waits_on.as_str());
         let linked = target.filter(|id| docket_core::pickup::ask_id(id));
-        let step = self.steps.get(root).and_then(|rows| {
-            rows.iter()
-                .filter(|s| {
-                    s.state == docket_core::steps::State::Open
-                        && linked.map_or(s.ticket.as_ref() == Some(id), |ask| s.id == ask)
-                })
-                .max_by_key(|s| hold.is_some_and(|h| h.waits_on == "owner" && h.at == s.created))
-        });
+        let step = self
+            .complete_steps(root)
+            .iter()
+            .filter(|s| {
+                s.state == docket_core::steps::State::Open
+                    && linked.map_or(s.ticket.as_ref() == Some(id), |ask| s.id == ask)
+            })
+            .max_by_key(|s| hold.is_some_and(|h| h.waits_on == "owner" && h.at == s.created));
         let mut state = dispatch(
             build.map(|b| b.turn),
             building,
@@ -178,7 +178,7 @@ impl Shell {
                 self.builds.as_deref(),
             )),
             questions: model.questions.get(&repo.root).map_or(&[], Vec::as_slice),
-            steps: model.steps.get(&repo.root).map_or(&[], Vec::as_slice),
+            steps: model.complete_steps(&repo.root),
             holds: model.holds.get(&repo.root),
             pulls: self.pulls.ticket_reviews(&repo.root),
         })

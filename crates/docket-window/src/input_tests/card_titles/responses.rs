@@ -53,8 +53,14 @@ fn open_card(mut s: Session, width: u16, share: u8, draft: Draft) -> (Session, Q
 }
 fn harbour_question(width: u16) -> (Session, Questions, String) {
     let title = "Which legend should the harbour map use?";
+    let (shell, dir) = kit::sample_shell(title);
+    let app = gpui::HeadlessAppContext::with_platform(
+        docket_platform::headless_text_system(),
+        std::sync::Arc::new(()),
+        docket_platform::current_headless_renderer,
+    );
     open_card(
-        kit::sample(width, 820., title),
+        Session::with_app(app, shell, dir, f32::from(width), 820.),
         width,
         65,
         Draft {
@@ -78,18 +84,17 @@ fn check_secondary_actions(s: &mut Session, appearance: Appearance, name: &str) 
         shell.model.as_mut().unwrap().theme = Theme::default().resolve(Some(appearance)).pinned();
     });
     s.draw();
-    let png = s
-        .shell
-        .update(&mut s.app, |shell, _| {
-            shell.scale = 1.;
-            shell.shot()
-        })
-        .unwrap();
+    // The snapshot renderer can choose different fonts. Sample the same frame as the bounds.
+    let frame = image::DynamicImage::ImageRgba8(
+        docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap(),
+    );
     if let Some(dir) = std::env::var_os("DOCKET_QUESTION_ACTION_SHOTS") {
         let path = std::path::PathBuf::from(dir).join(format!("{name}.png"));
-        docket_platform::save_capture(&path, &png).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        frame.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        docket_platform::save_capture(&path, png.get_ref()).unwrap();
     }
-    let frame = image::load_from_memory(&png).unwrap().into_rgb8();
+    let frame = frame.into_rgb8();
     let ask = s.bounds("Ask for more evidence");
     let later = s.bounds("Not now");
     let light = appearance == Appearance::Light;

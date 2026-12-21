@@ -159,6 +159,69 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_directly_approved_task_does_not_grant_its_child_go() {
+        let repo = Repo::new();
+        fs::File::create_new(repo.0.path().join("tickets/test-1.1.md"))
+            .unwrap()
+            .write_all(
+                ORIGINAL
+                    .replace("id: test-1", "id: test-1.1")
+                    .replace("parent: null", "parent: test-1")
+                    .as_bytes(),
+            )
+            .unwrap();
+        repo.ok(&["go", "test-1", "--owner"]);
+        assert!(!repo.ok(&["ready", "--go", "--json"]).contains("test-1.1"));
+        repo.ok(&["close", "test-1", "--reason", "Parent work finished"]);
+        assert_eq!(repo.ok(&["ready", "--go", "--json"]).trim(), "[]");
+    }
+
+    #[test]
+    fn check_warns_about_open_children_of_closed_tasks() {
+        #[derive(serde::Deserialize)]
+        struct Check {
+            valid: bool,
+            #[serde(default)]
+            warnings: Vec<String>,
+        }
+        let repo = Repo::new();
+        for (id, kind, status, parent) in [
+            ("test-1", "task", "closed", "null"),
+            ("test-1.1", "task", "open", "test-1"),
+            ("test-1.2", "task", "in_progress", "test-1"),
+            ("test-1.3", "task", "closed", "test-1"),
+            ("test-1.4", "task", "deferred", "test-1"),
+            ("test-1.5", "task", "open", "test-1.1"),
+            ("test-2", "epic", "closed", "null"),
+            ("test-2.1", "task", "open", "test-2"),
+        ] {
+            let text = ORIGINAL
+                .replace("id: test-1", &format!("id: {id}"))
+                .replace("type: task", &format!("type: {kind}"))
+                .replace("status: open", &format!("status: {status}"))
+                .replace("parent: null", &format!("parent: {parent}"));
+            fs::File::create(repo.0.path().join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        let check: Check = serde_json::from_str(&repo.ok(&["check", "--json"])).unwrap();
+        assert!(check.valid);
+        assert_eq!(
+            check
+                .warnings
+                .iter()
+                .filter(|line| line.contains("closed parent"))
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "open ticket test-1.1 has closed parent test-1",
+                "open ticket test-1.2 has closed parent test-1",
+            ]
+        );
+    }
+
+    #[test]
     fn finished_epic_notice_only_on_last_close_and_check() {
         #[derive(serde::Deserialize)]
         struct Closed {

@@ -213,6 +213,52 @@ mod merge_order {
     }
 
     #[test]
+    fn an_unapproved_pull_explains_its_open_blocker() {
+        let fixture = Fixture::plain(&["test-2"]);
+        let head = fixture.work("b.txt");
+        assert_eq!(fixture.verdict(&head, BRANCH), Err(Verdict::Missing.into()));
+        let store = fixture.store();
+        let pull = PullHead::new(&head, BRANCH, "main");
+        assert_eq!(
+            store.row_explanation(pull).open_blockers,
+            Ok(vec!["test-2".into()])
+        );
+        fixture.set("test-2", "closed");
+        assert_eq!(store.row_explanation(pull).open_blockers, Ok(vec![]));
+    }
+
+    #[test]
+    fn a_release_target_is_explained_even_when_the_verdict_is_wrong_target() {
+        let fixture = Fixture::new(
+            &[],
+            "prefix = 'test'\nwork_branch = 'integration'\nrelease_branches = ['release']\n",
+        );
+        git(
+            &fixture.root,
+            &["update-ref", "refs/remotes/origin/integration", "main"],
+        );
+        let head = fixture.work("b.txt");
+        let store = fixture.store();
+        let pull = PullHead::new(&head, BRANCH, "release");
+        assert_eq!(
+            store.merge_verdict(
+                pull,
+                || LiveCheck::PASSING,
+                || None,
+                &[],
+                || FileList::Unreadable
+            ),
+            Err(Verdict::WrongTarget.into())
+        );
+        assert!(store.row_explanation(pull).release_target);
+        assert!(
+            !store
+                .row_explanation(PullHead::new(&head, BRANCH, "integration"))
+                .release_target
+        );
+    }
+
+    #[test]
     fn a_local_open_blocker_blocks_an_approved_head_until_it_closes() {
         let fixture = Fixture::plain(&["test-2"]);
         let head = fixture.work("b.txt");

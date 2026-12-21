@@ -15,6 +15,8 @@ pub(in crate::pulls) struct Pull {
     pub(in crate::pulls) review: Arc<Review>,
     pub(in crate::pulls) evidence: crate::pulls::design::Evidence,
     pub(in crate::pulls) sent_back: Option<Record>,
+    pub(in crate::pulls) carried_from: Option<String>,
+    pub(in crate::pulls) explanation: docket_core::pull::receipt::RowExplanation,
     pub(in crate::pulls) sources: Arc<Sources>,
     pub(in crate::pulls) body: Arc<str>,
     pub(in crate::pulls) screenshots: usize,
@@ -36,6 +38,13 @@ impl DerefMut for Pull {
 }
 
 impl Pull {
+    pub(in crate::pulls) fn open_blockers(&self) -> &[String] {
+        match &self.explanation.open_blockers {
+            Ok(blockers) => blockers,
+            Err(_unavailable) => &[],
+        }
+    }
+
     pub(in crate::pulls) fn collision_pin(&self) -> Option<docket_core::slots::collision::PullPin> {
         Some(docket_core::slots::collision::PullPin {
             url: self.url.clone(),

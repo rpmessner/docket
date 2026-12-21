@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-/// Decision 9, highest first. Later tiers also order work inside the finishing tier.
+/// Decision 9, highest first after the P0 check. Later tiers also order work inside the finishing tier.
 pub const TIERS: [Tier; 8] = [
     Tier::Finishing,
     Tier::Unblocker,
@@ -40,7 +40,9 @@ fn by(tier: Tier, a: &Candidate<'_>, b: &Candidate<'_>) -> Ordering {
 }
 
 fn deciding(a: &Candidate<'_>, b: &Candidate<'_>) -> Option<Tier> {
-    TIERS.into_iter().find(|tier| by(*tier, a, b).is_ne())
+    ((a.job.priority == 0) != (b.job.priority == 0))
+        .then_some(Tier::Priority)
+        .or_else(|| TIERS.into_iter().find(|tier| by(*tier, a, b).is_ne()))
 }
 
 fn order(a: &Candidate<'_>, b: &Candidate<'_>) -> Ordering {
@@ -60,9 +62,11 @@ const fn guaranteed_under(cap: Option<usize>) -> bool {
 /// `jobs` are waiting jobs; a ticket already in `occupied` is never granted
 /// again. Pass 1 serves each unparked, unpaused project with a waiting job and
 /// nothing granted or running, longest since its last build start first
-/// (never started counts as longest). Pass 2 fills the remaining free slots by
-/// [`TIERS`] under each project's cap. With lending on it may use every free
-/// slot; with lending off it stops at the shared limit.
+/// (never started counts as longest). Pass 2 fills the remaining free slots
+/// under each project's cap. P0 comes before [`TIERS`] when ranking jobs within
+/// a project for its guarantee and when ranking jobs for the shared pass.
+/// With lending on the shared pass may use every free slot; with lending off
+/// it stops at the shared limit.
 #[must_use]
 pub fn rank(
     jobs: &[Job],
@@ -70,6 +74,19 @@ pub fn rank(
     settings: &SlotSettings,
     paused: &BTreeSet<String>,
     last_start: &BTreeMap<String, Timestamp>,
+) -> Vec<Grant> {
+    rank_admitted(jobs, occupied, settings, paused, last_start, |_| true)
+}
+
+/// `admit` checks and reserves a candidate only when rank can offer it a slot.
+/// A refusal consumes neither a guarantee nor shared capacity.
+pub(super) fn rank_admitted(
+    jobs: &[Job],
+    occupied: &[Occupied],
+    settings: &SlotSettings,
+    paused: &BTreeSet<String>,
+    last_start: &BTreeMap<String, Timestamp>,
+    mut admit: impl FnMut(&Job) -> bool,
 ) -> Vec<Grant> {
     let mut held: BTreeMap<&str, usize> = BTreeMap::new();
     for slot in occupied {
@@ -81,22 +98,7 @@ pub fn rank(
     let shared_limit = settings.shared();
     let mut free = settings.total.saturating_sub(occupied.len());
 
-    let busy: BTreeSet<&str> = occupied.iter().map(|slot| slot.ticket.as_str()).collect();
-    let mut candidates: Vec<Candidate<'_>> = jobs
-        .iter()
-        .filter(|job| !busy.contains(job.ticket.as_str()) && !paused.contains(&job.project))
-        .filter_map(|job| {
-            let place = settings
-                .projects
-                .iter()
-                .position(|project| project.name == job.project && !project.parked)?;
-            Some(Candidate { job, place })
-        })
-        .collect();
-    candidates.sort_by(order);
-    let mut seen = BTreeSet::new();
-    candidates.retain(|candidate| seen.insert(candidate.job.ticket.as_str()));
-
+    let candidates = candidates(jobs, occupied, settings, paused);
     let mut grants = Vec::new();
     let mut taken = BTreeSet::new();
     let grant = |candidate: &Candidate<'_>, slot, why| Grant {
@@ -123,9 +125,16 @@ pub fn rank(
         if free == 0 {
             break;
         }
-        grants.push(grant(best, Slot::Guaranteed, Why::Guarantee));
-        taken.insert(best.job.ticket.as_str());
-        held.insert(best.job.project.as_str(), 1);
+        let Some(winner) = candidates
+            .iter()
+            .filter(|candidate| candidate.place == best.place)
+            .find(|candidate| admit(candidate.job))
+        else {
+            continue;
+        };
+        grants.push(grant(winner, Slot::Guaranteed, Why::Guarantee));
+        taken.insert(winner.job.ticket.as_str());
+        held.insert(winner.job.project.as_str(), 1);
         free = free.saturating_sub(1);
     }
 
@@ -157,6 +166,9 @@ pub fn rank(
         } else {
             break;
         };
+        if !admit(candidate.job) {
+            continue;
+        }
         shared.push((candidate, slot));
         taken.insert(candidate.job.ticket.as_str());
         let count = held.entry(candidate.job.project.as_str()).or_default();
@@ -174,4 +186,28 @@ pub fn rank(
         grants.push(grant(candidate, slot, why));
     }
     grants
+}
+
+fn candidates<'a>(
+    jobs: &'a [Job],
+    occupied: &[Occupied],
+    settings: &SlotSettings,
+    paused: &BTreeSet<String>,
+) -> Vec<Candidate<'a>> {
+    let busy: BTreeSet<&str> = occupied.iter().map(|slot| slot.ticket.as_str()).collect();
+    let mut candidates: Vec<_> = jobs
+        .iter()
+        .filter(|job| !busy.contains(job.ticket.as_str()) && !paused.contains(&job.project))
+        .filter_map(|job| {
+            let place = settings
+                .projects
+                .iter()
+                .position(|project| project.name == job.project && !project.parked)?;
+            Some(Candidate { job, place })
+        })
+        .collect();
+    candidates.sort_by(order);
+    let mut seen = BTreeSet::new();
+    candidates.retain(|candidate| seen.insert(candidate.job.ticket.as_str()));
+    candidates
 }

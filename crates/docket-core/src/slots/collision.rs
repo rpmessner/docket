@@ -1,4 +1,4 @@
-//! Record-only admission. The slot lifecycle and rank never consume a verdict.
+//! Path collision evidence and the pure verdict shared by rank and redemption.
 mod git;
 pub use git::{GitSnapshot, snapshot};
 
