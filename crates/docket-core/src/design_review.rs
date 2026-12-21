@@ -13,6 +13,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// PR bodies are UTF-8; measure bytes, not characters, before parsing Markdown.
+pub const PULL_BODY_LIMIT: usize = 64 * 1024;
+
 #[derive(Debug, PartialEq, Eq)]
 struct Pick {
     identity: String,
@@ -170,7 +173,9 @@ impl Designs {
     /// Only the Summary ticket declarations and exact branch IDs identify work.
     #[must_use]
     pub fn check(&self, source: &str, branch: &str, slug: &str, base: &str, head: &str) -> Review {
-        let body = Body::parse(source);
+        let Ok(body) = Body::parse(source) else {
+            return Review::oversized(self.source);
+        };
         let mut result = self.review(&body, branch_ids(branch), slug, base, head);
         if result
             .tickets
@@ -294,6 +299,15 @@ impl Designs {
     }
 }
 impl Review {
+    fn oversized(source: evidence::Source) -> Self {
+        let mut result = Self {
+            source,
+            ..Self::default()
+        };
+        result.gap("", "PR body", "64 KiB size limit exceeded for");
+        result
+    }
+
     fn gap(&mut self, subject: &str, item: &'static str, reason: &str) {
         self.gaps.push(Gap {
             subject: subject.into(),
@@ -310,39 +324,6 @@ impl Review {
             || !matches!(body.captures.as_slice(), [s] if s == &format!("{base} {head}"))
         {
             self.gap("", "Captured", "stale or duplicate");
-        }
-        if self.images.len() > evidence::PICTURE_LIMIT {
-            self.gap(
-                "",
-                "screenshots",
-                &format!("more than {}", evidence::PICTURE_LIMIT),
-            );
-        }
-        // The viewer shows only the body's first pictures; a capture past them cannot be checked.
-        let shown = evidence::picture_order(body.pictures.iter().map(String::as_str), self.source);
-        let late: Vec<_> = self
-            .images
-            .iter()
-            .filter_map(|capture| {
-                let position = shown.iter().position(|url| url == &capture.url)?;
-                (position >= evidence::PICTURE_LIMIT).then(|| {
-                    (
-                        capture.key.clone(),
-                        capture.side,
-                        position.saturating_add(1),
-                    )
-                })
-            })
-            .collect();
-        for (key, side, picture) in late {
-            self.gap(
-                &key,
-                side,
-                &format!(
-                    "beyond the window's first {}, picture {picture}",
-                    evidence::PICTURE_LIMIT
-                ),
-            );
         }
     }
 

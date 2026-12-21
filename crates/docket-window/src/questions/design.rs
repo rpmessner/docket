@@ -78,7 +78,7 @@ impl Review {
                     return Err("Missing change images");
                 }
                 for (position, url) in urls.into_iter().enumerate() {
-                    if pictures.len() >= images::COUNT {
+                    if pictures.len() >= docket_core::evidence::PICTURE_LIMIT {
                         return Err("Too many proposal images");
                     }
                     if card.evidence.get(pictures.len()).map(String::as_str) != Some(url) {

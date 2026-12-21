@@ -48,7 +48,9 @@ impl Designs {
     /// Run the window checklist with an exact build manifest instead of branch hints.
     #[must_use]
     pub fn check_body(&self, source: &str, base: &str, head: &str, tickets: &[&str]) -> Review {
-        let body = Body::parse(source);
+        let Ok(body) = Body::parse(source) else {
+            return Review::oversized(self.source);
+        };
         let expected: BTreeSet<_> = tickets.iter().map(|s| (*s).to_owned()).collect();
         // Chain validation binds all proposal pictures to the checkout's GitHub origin.
         // Never take the expected repository from a capture in the body under test.

@@ -948,13 +948,14 @@ impl Shell {
         root: &std::path::Path,
         url: String,
         action: crate::menu::Action,
+        w: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
         use crate::menu::Action;
         match action {
             Action::OpenPull => self.open_pull_card(url, cx),
             Action::OpenGithub => self.launch_pull(url, cx),
-            Action::ViewScreenshots => self.card_screenshots(root, &url, cx),
+            Action::ViewScreenshots => self.card_screenshots(root, &url, w, cx),
             Action::SendBack | Action::SendAgain => {
                 if let Some(pull) = self.pull(&url).cloned() {
                     let event = if action == Action::SendAgain {
@@ -1198,16 +1199,10 @@ impl Shell {
         }
     }
     fn screenshot_button(&self, repo: &Checkout, p: &Pull, t: Theme, cx: &Context<Self>) -> Div {
-        let (mut label, failed, loading) = self.pulls.description.card_label(&repo.root, p);
-        if !loading
-            && failed == 0
-            && !p.review.images.is_empty()
-            && p.review.gaps.is_empty()
-            && p.evidence.available()
-        {
-            let n = p.review.images.len() / 2;
-            label = format!("{label} · {n} {}", if n == 1 { "pair" } else { "pairs" });
-        }
+        let (label, failed, loading) = super::images::browser::label(p).map_or_else(
+            || self.pulls.description.card_label(&repo.root, p),
+            |label| (label, 0, false),
+        );
         let root = repo.root.clone();
         let url = p.url.clone();
         let state = if loading {
@@ -1224,9 +1219,9 @@ impl Shell {
             .text_size(gpui::px(12.))
             .flex_row_reverse()
             .child(Icon::Layers.draw(14., t.foreground))
-            .on_click(cx.listener(move |shell, _, _, cx| {
+            .on_click(cx.listener(move |shell, _, w, cx| {
                 cx.stop_propagation();
-                shell.card_screenshots(&root, &url, cx);
+                shell.card_screenshots(&root, &url, w, cx);
             }));
         // Borrow space from the card padding and gap without moving the title.
         div()

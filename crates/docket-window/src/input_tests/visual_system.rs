@@ -821,8 +821,8 @@ fn pulls_use_secondary_pictures_button_muted_ticket_id_and_status_pills() {
     go_action(&mut s, Action::Pulls);
     reseed_pulls(&mut s, &harbor, &beacon);
     // Pictures button says "pictures" and uses the Secondary 3:1 control border.
-    assert!(s.visible("View 4 pictures · 2 pairs"));
-    assert_border_ink(&mut s, "View 4 pictures · 2 pairs", Theme::control_border);
+    assert!(s.visible("View 2 changes"));
+    assert_border_ink(&mut s, "View 2 changes", Theme::control_border);
     // PR ticket hint is non-clickable muted mono (not accent).
     s.assert_no_ink("pull ticket", |t| t.accent);
     s.assert_ink("pull ticket", |t| t.muted);

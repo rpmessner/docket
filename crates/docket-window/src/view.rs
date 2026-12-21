@@ -630,6 +630,7 @@ impl Render for Shell {
             .for_window(window);
         self.fit_top_bar(t, window, cx);
         self.selection.frame(t.border);
+        self.dismiss_stale_picture_browser(cx);
         if let Some(name) = self.machines.selected.clone() {
             self.checkins.close();
             self.prepare_limits(cx);
@@ -882,7 +883,8 @@ impl Shell {
         let root = stack()
             .track_focus(&focus)
             .capture_key_down(Self::window_key)
-            .capture_key_down(cx.listener(Self::pairing_key));
+            .capture_key_down(cx.listener(Self::pairing_key))
+            .capture_key_down(cx.listener(Self::pull_picture_key));
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
         }

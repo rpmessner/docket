@@ -576,10 +576,12 @@ impl Shell {
         };
         let mut modal = if image_visible {
             self.modal(t, w, cx)
+                .or_else(|| self.pull_change_list(t, w, cx))
         } else {
             None
         };
-        let wide_pair = self.split_visible() && self.showing_pairs();
+        let wide_pair =
+            self.split_visible() && (self.showing_pairs() || self.pull_picture_browser_open());
         let bookends = layout.reading() && self.repo().is_some();
         if self.tickets_visible() {
             let mut left = self
