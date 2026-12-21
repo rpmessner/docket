@@ -36,10 +36,34 @@ pub struct Row<'a, const LANES: usize = 4> {
     pub cells: [Cell<'a>; LANES],
 }
 
+/// Board placement is separate from ticket state: waiting for capacity is still Ready.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lane {
+    Tickets(State),
+    SlotWait,
+}
+
+impl Lane {
+    #[must_use]
+    pub const fn state(self) -> State {
+        match self {
+            Self::Tickets(state) => state,
+            Self::SlotWait => State::Ready,
+        }
+    }
+
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Tickets(state) => state.label(),
+            Self::SlotWait => "Slot wait",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Header {
-    pub state: State,
-    pub title: &'static str,
+    pub lane: Lane,
     pub count: usize,
 }
 
@@ -215,7 +239,7 @@ pub fn projects_with_waits(
             let counts = headers().map(|h| {
                 kids.iter()
                     .filter(|(t, s)| {
-                        *s == h.state
+                        *s == h.lane.state()
                             && t.ticket_type != TicketType::Epic
                             && !t.is_backlogged()
                             && parent(repo, t) == id
@@ -233,22 +257,19 @@ pub fn projects_with_waits(
 }
 
 fn headers() -> [Header; 4] {
-    [State::Blocked, State::Ready, State::Building, State::Closed].map(header)
+    [State::Blocked, State::Ready, State::Building, State::Closed]
+        .map(|state| header(Lane::Tickets(state)))
 }
 
-fn header(state: State) -> Header {
-    Header {
-        state,
-        title: state.label(),
-        count: 0,
-    }
+fn header(lane: Lane) -> Header {
+    Header { lane, count: 0 }
 }
 
-fn order_cards(state: State, cell: &mut Cell<'_>) {
-    if state == State::Ready {
+fn order_cards(lane: Lane, cell: &mut Cell<'_>) {
+    if lane == Lane::Tickets(State::Ready) {
         cell.cards
             .sort_by_key(|c| (Reverse(c.unblocks), c.ticket.priority));
-    } else if state == State::Closed {
+    } else if lane == Lane::Tickets(State::Closed) {
         cell.cards.sort_by_key(|c| Reverse(&c.ticket.closed));
         if cell.count > RECENT {
             cell.note = Some(format!("+{} more", cell.count.saturating_sub(RECENT)));
@@ -324,35 +345,39 @@ pub fn project_board_with_waits<'a>(
     waits: &BoardWaits,
 ) -> Dashboard<'a> {
     build_board(repo, live, scope, waits, headers(), |ticket| {
-        lane(repo, ticket, live, waits)
+        Lane::Tickets(lane(repo, ticket, live, waits))
     })
 }
 
-/// The local Board adds a Stalled lane without changing the CLI projection.
+/// The local Board adds Stalled and Slot wait lanes without changing the CLI projection.
 #[must_use]
 pub fn display_board<'a>(
     repo: &'a Repository,
     live: Option<&BTreeSet<String>>,
     scope: Scope<'_>,
     waits: &BoardWaits,
-) -> Dashboard<'a, 5> {
-    build_board(
-        repo,
-        live,
-        scope,
-        waits,
-        State::DISPLAY_ORDER.map(header),
-        |ticket| {
-            let state = super::display_state(repo, ticket, live);
-            if waits.unreadable(repo, ticket).is_some()
-                || (state == State::Ready && waits.slots.contains_key(&ticket.id))
-            {
-                State::Blocked
-            } else {
-                state
-            }
-        },
-    )
+) -> Dashboard<'a, 6> {
+    use crate::capacity::SlotWait;
+    use Lane::{SlotWait as CapacityLane, Tickets};
+    let lanes = [
+        Tickets(State::Blocked),
+        Tickets(State::Ready),
+        CapacityLane,
+        Tickets(State::Building),
+        Tickets(State::Stalled),
+        Tickets(State::Closed),
+    ];
+    build_board(repo, live, scope, waits, lanes.map(header), |ticket| {
+        let state = super::display_state(repo, ticket, live);
+        if waits.unreadable(repo, ticket).is_some() {
+            return Tickets(State::Blocked);
+        }
+        match (state, waits.slots.get(&ticket.id)) {
+            (State::Ready, Some(SlotWait::LimitReached | SlotWait::InLine)) => CapacityLane,
+            (State::Ready, Some(SlotWait::LimitUnset)) => Tickets(State::Blocked),
+            _ => Tickets(state),
+        }
+    })
 }
 
 fn count_cells(headers: &mut [Header], cells: &mut [Cell<'_>]) -> (usize, usize) {
@@ -362,13 +387,13 @@ fn count_cells(headers: &mut [Header], cells: &mut [Cell<'_>]) -> (usize, usize)
         cell.count = cell.cards.len();
         header.count = header.count.saturating_add(cell.count);
         total = total.saturating_add(cell.count);
-        if header.state == State::Closed {
+        if header.lane == Lane::Tickets(State::Closed) {
             done = cell.count;
         }
         if cell.count == 0 {
             cell.note = Some(String::from("—"));
         }
-        order_cards(header.state, cell);
+        order_cards(header.lane, cell);
     }
     (done, total)
 }
@@ -379,7 +404,7 @@ fn build_board<'a, const LANES: usize>(
     scope: Scope<'_>,
     waits: &BoardWaits,
     mut headers: [Header; LANES],
-    lane: impl Fn(&Ticket) -> State,
+    placement: impl Fn(&Ticket) -> Lane,
 ) -> Dashboard<'a, LANES> {
     let mut tickets = repo.list(None, None);
     tickets.retain(|t| !t.is_backlogged());
@@ -394,18 +419,18 @@ fn build_board<'a, const LANES: usize>(
         if matches!(scope, Scope::Project(id) if id != parent) {
             continue;
         }
-        let state = lane(ticket);
+        let lane = placement(ticket);
         let cells = groups.entry(parent).or_insert_with(empty_cells);
         let Some(cell) = headers
             .iter()
             .zip(cells)
-            .find_map(|(h, cell)| (h.state == state).then_some(cell))
+            .find_map(|(h, cell)| (h.lane == lane).then_some(cell))
         else {
             continue;
         };
         let unblocks = counts.get(ticket.id.as_str()).copied().unwrap_or_default();
         cell.cards
-            .push(card(repo, ticket, state, live, waits, unblocks));
+            .push(card(repo, ticket, lane.state(), live, waits, unblocks));
     }
     let mut rows = Vec::new();
     let mut finished = Vec::new();
