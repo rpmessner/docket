@@ -467,6 +467,7 @@ impl Shell {
             match effect {
                 Effect::DismissLimits => {
                     self.limits = builds::State::Closed;
+                    self.connections.resume.close();
                 }
                 Effect::RestoreFocus => {
                     if let Some(handle) = &self.checkins.trigger_focus {

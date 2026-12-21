@@ -2,7 +2,7 @@
 id: docket-p9m.19.6
 title: "Collisions: record capacity snapshots so idle slots with waiting work can be measured"
 type: task
-status: open
+status: closed
 priority: 3
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-21
+close_reason: "PR #489 approved and merged at ee9052dd; installed (receipt generation 64 at 87e8c8a9); gate passed"
+stage: "end"
 ---
 
 ## For you
