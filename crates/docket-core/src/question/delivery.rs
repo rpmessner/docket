@@ -25,6 +25,7 @@ fn failure(error: &io::Error) -> String {
 }
 
 fn get(address: &str) -> Result<Terminal, String> {
+    crate::herdr::require_notice_fixture();
     // macOS runs both the passive server status probe and get under this deadline.
     get_within(address, Duration::from_secs(5))
 }
