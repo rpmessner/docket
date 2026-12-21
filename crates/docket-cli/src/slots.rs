@@ -12,7 +12,7 @@ use docket_core::{
     slots::{
         JobKind, Occupied, SlotSettings,
         collision::{self, PullRoster, RosterMark, Target},
-        history::{History, WaitLine},
+        history::{Cursor, History, WaitLine},
         inputs, notice,
         reading::{self, Action, Allocation, CollisionProject, Reading, Refusal, Seen, Usage},
     },
@@ -23,6 +23,7 @@ use jiff::{Timestamp, Unit, tz::TimeZone};
 /// `design_wait`'s reason while the owner's pick is pending.
 const PICK_PENDING: &str = "pending";
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
@@ -230,6 +231,10 @@ impl Machine {
             }
         }
         for root in roots {
+            if root == reader.root && machine.reader_root.is_none() && reader.prefix().is_some() {
+                machine.reader_root = Some(root);
+                continue;
+            }
             let Ok(repo) = Repository::load(&root) else {
                 machine.unread.push(root);
                 continue;
@@ -388,6 +393,7 @@ impl Machine {
             Read {
                 snapshot: herdr::snapshot,
                 pulls: pull_source,
+                history_cursor: None,
             },
         )
     }
@@ -398,9 +404,13 @@ impl Machine {
         config: &Config,
         settings: &SlotSettings,
         mode: Reader<'_>,
-        source: Read<impl FnOnce() -> io::Result<Snapshot>, impl Fn(&Path) -> Pulls + Sync>,
+        source: Read<'_, impl FnOnce() -> io::Result<Snapshot>, impl Fn(&Path) -> Pulls + Sync>,
     ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
-        let Read { snapshot, pulls } = source;
+        let Read {
+            snapshot,
+            pulls,
+            mut history_cursor,
+        } = source;
         let (coordinator, action, lock_wait) = match mode {
             Reader::Coordinator(action) => (reader.prefix(), action, LOCK_WAIT),
             Reader::Window => (None, None, Duration::ZERO),
@@ -419,7 +429,11 @@ impl Machine {
             .as_ref()
             .into_iter()
             .next()
-            .and_then(|history| history.read().into_iter().next())
+            .and_then(|history| {
+                read_history(history, history_cursor.as_deref_mut())
+                    .into_iter()
+                    .next()
+            })
             .map_or_else(BTreeMap::new, |lines| collision::rosters(&lines));
         let mut projects = self.projects(reader, config, &pulls, &previous)?;
         let collision = projects
@@ -445,7 +459,7 @@ impl Machine {
         let slots = match locked {
             Err(error) => Slots::Paused(error),
             Ok((history, lock)) => {
-                let outcome = match history.read() {
+                let outcome = match read_history(&history, history_cursor) {
                     Err(error) => Slots::Paused(error),
                     Ok(lines) => {
                         match rank(
@@ -518,9 +532,20 @@ impl Machine {
     }
 }
 
-struct Read<Observe, PullSource> {
+struct Read<'a, Observe, PullSource> {
     snapshot: Observe,
     pulls: PullSource,
+    history_cursor: Option<&'a mut Cursor>,
+}
+
+fn read_history<'a>(
+    history: &History,
+    cursor: Option<&'a mut Cursor>,
+) -> io::Result<Cow<'a, [WaitLine]>> {
+    match cursor {
+        Some(cursor) => cursor.read(history).map(Cow::Borrowed),
+        None => history.read().map(Cow::Owned),
+    }
 }
 
 /// The window ranks with the same inputs and lock as capacity, but never lifts a
@@ -529,6 +554,7 @@ struct Read<Observe, PullSource> {
 #[cfg(feature = "window")]
 pub(super) fn window(
     input: docket_window::SlotInput,
+    history_cursor: &mut Cursor,
 ) -> io::Result<docket_window::SlotObservation> {
     use docket_window::{SlotObservation, SlotReading};
     let docket_window::SlotInput {
@@ -560,6 +586,7 @@ pub(super) fn window(
         Reader::Window,
         Read {
             snapshot: herdr::window_observer(),
+            history_cursor: Some(history_cursor),
             pulls: |root: &Path| Pulls {
                 reviews: reviews.get(root).cloned(),
                 roster: collision_rosters.get(root).cloned(),

@@ -3,7 +3,7 @@ use docket_core::{
     question::Question,
     remote::{self, Config, Kind, Overview, Project, Pull, Section, Sections},
 };
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 fn route(id: &str) -> Machine {
     Machine {
         name: "work_mac".into(),
@@ -866,6 +866,24 @@ fn unsupported_or_offline_never_means_an_empty_ticket_read() {
     current.store = "b".repeat(32);
     session.install(current);
     assert!(!rows(&session));
+}
+
+#[test]
+fn unconfirmed_snapshot_waits_for_the_next_poll_without_installing() {
+    let mut machines = Machines {
+        selected: Some("work_mac".into()),
+        ..Default::default()
+    };
+    let route = route("core");
+    let (_, generation) = machines.observe(Some(vec![route.clone()])).pop().unwrap();
+    assert!(machines.observe(Some(vec![route.clone()])).is_empty());
+    let session = machines.session_mut().unwrap();
+    session.finish(generation, Err(Problem::Lost));
+    assert_eq!(session.state, State::Offline);
+    assert!(session.data.is_none());
+    assert!(machines.observe(Some(vec![route.clone()])).is_empty());
+    machines.session_mut().unwrap().next = Instant::now();
+    assert_eq!(machines.observe(Some(vec![route])).len(), 1);
 }
 
 #[test]
