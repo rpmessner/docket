@@ -1,7 +1,7 @@
 use super::{
     BaseFreshness, ChangeCheck, CheckStatus, LiveCheck, MergeEvaluation, ProjectType, Provenance,
-    ReceiptV2, Refused, Requirement, TrustSource, TypedPolicy, Verdict, decode_with_trust,
-    pull_identity, valid_head,
+    ReceiptV2, Refused, Requirement, ReviewRouting, TrustSource, TypedPolicy, Verdict,
+    decode_with_trust, pull_identity, valid_head,
 };
 use crate::{
     Repository,
@@ -9,7 +9,7 @@ use crate::{
     forge::Remote,
     pull::{
         carry::{Carry, GitGraph, NoCarry, carry},
-        merge_types::{self, Evidence, Policy, Stages},
+        merge_types::{self, Evidence, FactoryPolicy, Policy, Stages},
         records::FileList,
         rules::Rules,
         signed::{ApprovalJournal, KeyProvider, SignedApproveRequest, TrustLock, TrustStore},
@@ -97,6 +97,65 @@ fn matches_url(url: &str, slug: &str) -> bool {
         && (origin == home
             || origin == format!("git@{host}:{}", repo.slug())
             || origin == format!("ssh://git@{host}/{}", repo.slug()))
+}
+
+/// Read the project's ordinary build route without inspecting any pull request.
+#[must_use]
+pub fn review_routing(checkout: &Path) -> ReviewRouting {
+    let Ok(main) = super::super::recorded::main_root(checkout) else {
+        return ReviewRouting::default();
+    };
+    let Some(settings) = crate::config::project_merge_settings(&main) else {
+        return ReviewRouting::default();
+    };
+    let kind = settings.kind;
+    let policy = settings
+        .protected
+        .and_then(|protected| match Config::read() {
+            Ok(config) if config.contains(checkout) => {
+                load_factory_policy(&config.repos, &kind, protected)
+            }
+            Ok(_) | Err(_) => None,
+        });
+    let needs_review = policy.as_ref().map(FactoryPolicy::needs_review);
+    let project_type =
+        (policy.is_some() || ProjectType::from_kind(&kind) != ProjectType::Unknown).then_some(kind);
+    ReviewRouting {
+        project_type,
+        needs_review,
+    }
+}
+
+fn load_factory_policy(
+    repos: &[PathBuf],
+    kind: &str,
+    protected: Vec<String>,
+) -> Option<FactoryPolicy> {
+    // The owner must have registered the skills checkout. Do not use the skills
+    // working tree, an arbitrary neighbor, or a pull request's factory blob.
+    let mut skills = None;
+    for path in repos {
+        let path = expand_home(path.clone());
+        let Ok(exists) = path.join(".git").try_exists() else {
+            return None;
+        };
+        if !path.is_absolute() || !exists {
+            continue;
+        }
+        let Ok(matches) = matches_origin(&path, merge_types::SKILLS_ORIGIN) else {
+            return None;
+        };
+        if matches {
+            let Ok(path) = path.canonicalize() else {
+                return None;
+            };
+            if skills.as_ref().is_some_and(|other| other != &path) {
+                return None;
+            }
+            skills = Some(path);
+        }
+    }
+    FactoryPolicy::load(&skills?, kind, protected)
 }
 
 /// Why an open pull request may merge.
@@ -438,31 +497,7 @@ impl<'a> Store<'a> {
         if kind == "production" {
             return None;
         }
-        // The owner must have registered the skills checkout. Do not use the skills
-        // working tree, an arbitrary neighbor, or a pull request's factory blob.
-        let mut skills = None;
-        for path in self.repos.as_deref()? {
-            let path = expand_home(path.clone());
-            let Ok(exists) = path.join(".git").try_exists() else {
-                return None;
-            };
-            if !path.is_absolute() || !exists {
-                continue;
-            }
-            let Ok(matches) = matches_origin(&path, merge_types::SKILLS_ORIGIN) else {
-                return None;
-            };
-            if matches {
-                let Ok(path) = path.canonicalize() else {
-                    return None;
-                };
-                if skills.as_ref().is_some_and(|other| other != &path) {
-                    return None;
-                }
-                skills = Some(path);
-            }
-        }
-        Policy::load(&skills?, kind, protected)
+        load_factory_policy(self.repos.as_deref()?, kind, protected)?.into_typed()
     }
 
     fn type_stages(&self, head_ref_name: &str, head: &str) -> Option<(String, Stages)> {
