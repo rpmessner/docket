@@ -66,6 +66,8 @@ pub struct LoopRecord {
     previous_terminal: Option<String>,
     launch: Option<String>,
     terminal: Option<String>,
+    #[serde(skip)]
+    abandonment_terminal: Option<String>,
     retiring_design_tip: Option<String>,
     design: Vec<String>,
     startup: Vec<String>,
@@ -197,6 +199,7 @@ fn parse(ticket: &str, text: &str) -> Result<LoopRecord, String> {
     }
     if !journal {
         record.validate(legacy)?;
+        record.abandonment_terminal = abandonment_terminal(text).map(str::to_owned);
     }
     Ok(record)
 }
@@ -236,7 +239,49 @@ fn terminal_address(token: &str) -> bool {
     })
 }
 
+fn abandonment_terminal(text: &str) -> Option<&str> {
+    // Dispatch appends a new terminal after a restart and leaves the old one
+    // in the loop. A new round preserves old restart notes before Round HEAD.
+    for line in text.lines().rev() {
+        if line.starts_with("- Restart: ") || line.starts_with("- Round HEAD: ") {
+            break;
+        }
+        if let Some(raw) = line
+            .strip_prefix("- Terminal: ")
+            .or_else(|| line.strip_prefix("- Restart terminal: "))
+        {
+            return raw
+                .split_whitespace()
+                .next()
+                .filter(|s| terminal_address(s));
+        }
+    }
+    None
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BuildIdentity {
+    pub(crate) brief: String,
+    pub(crate) terminal: String,
+}
+
 impl LoopRecord {
+    pub(crate) fn abandonment_build(&self, main: &Path, ticket: &str) -> Option<BuildIdentity> {
+        let brief = self.brief.as_deref()?;
+        let path = Path::new(brief);
+        if self.abandoned()
+            || path.parent()? != main.join("builds").join(ticket)
+            || super::parse_name(path.file_name()?.to_str()?)?.0 != "brief"
+        {
+            return None;
+        }
+        Some(BuildIdentity {
+            brief: brief.into(),
+            terminal: self.abandonment_terminal.as_deref()?.into(),
+        })
+    }
+
     /// The checked-out work named by the launcher, excluding detached journals.
     pub(crate) fn build_checkout(&self) -> Option<(&Path, &str, &str)> {
         Some((

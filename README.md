@@ -520,6 +520,16 @@ when. Set `unclaimed_minutes` at the top of `config.toml` to change the delay. R
 only until the window closes. `docket ui state` includes `pickup_by_repo`. The CLI stays
 offline: `docket ready --go --json` includes `pickup`, any `hold`, and `pulls_checked: false`.
 
+### Record an abandonment
+
+In the main checkout, `docket instruction abandon TICKET --reason TEXT` asks the owner
+whether to retire the current build. Only **Accept** on the question authorizes retirement.
+`docket instruction list [TICKET] --json` reports accepted instructions as `pending` for a
+matching build, `stale` for a missing or different build, or `handled` after an outcome.
+The runner records an outcome once with `docket instruction outcome ID --acceptance TOKEN
+--detail TEXT`, using the question ID and `acceptance` from the list. Docket does not retire
+the build. Stop and ordinary instructions still use dispatch.
+
 ### Add a machine
 
 With Herdr available, select **+** after the machine names. Enter a new name
