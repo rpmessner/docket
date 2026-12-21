@@ -36,6 +36,7 @@ unicode-segmentation = "1.13"
 unicode-width = "0.2.2"
 
 [dev-dependencies]
+docket-core = { version = "0.1.0", path = "../docket-core", features = ["herdr-test"] }
 toml = "1.2"
 
 [lints]
