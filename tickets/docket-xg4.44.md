@@ -2,7 +2,7 @@
 id: docket-xg4.44
 title: "Stalled means a session that fell out of the normal process, not one queued for review or publish"
 type: feature
-status: in_progress
+status: closed
 priority: 1
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-21
+close_reason: "Merged as pull request 502: one Stalled rule for Board, List and footer, with a Coordinator handoff shelf, per the owner pick; gate exit 0 at 0dba43e4."
+stage: "end"
 ---
 
 ## For you
