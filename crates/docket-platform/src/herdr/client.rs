@@ -134,7 +134,8 @@ fn endpoint() -> io::Result<PathBuf> {
     Ok(dir.join(format!("{session}.sock")))
 }
 
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
