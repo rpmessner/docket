@@ -23,6 +23,7 @@ fn pull_color(t: Theme, state: State) -> u32 {
         | State::Checking
         | State::MissingEvidence
         | State::OtherTarget
+        | State::Release
         | State::Unrecorded
         | State::Stacked => t.muted,
         State::Failing | State::Conflicts | State::SentBack => t.colors[2],
@@ -108,6 +109,41 @@ fn pull_summary(title: Div, meta: Div) -> Div {
         .child(title)
         .child(meta.map(crate::hit!("pull metadata")))
 }
+fn identifier_note(
+    text: String,
+    prefix_len: usize,
+    color: u32,
+    cx: &gpui::App,
+) -> gpui::StyledText {
+    let style = gpui::TextStyle {
+        color: rgb(color).into(),
+        font_family: crate::theme::ui_font(cx).into(),
+        ..Default::default()
+    };
+    let mut identifier = style.to_run(text.len().saturating_sub(prefix_len));
+    identifier.font.family = crate::theme::mono(cx).into();
+    gpui::StyledText::new(text).with_runs(vec![style.to_run(prefix_len), identifier])
+}
+
+fn merge_blocker_line(p: &Pull, t: Theme, cx: &gpui::App) -> Option<Div> {
+    if p.explanation.release_target {
+        return None;
+    }
+    let (prefix, ids) = match p.open_blockers() {
+        [] => return None,
+        [id] => ("Merge blocked by ticket ", id.clone()),
+        ids => ("Merge blocked by tickets ", ids.join(", ")),
+    };
+    let text = format!("{prefix}{ids}");
+    Some(
+        div()
+            .text_size(gpui::px(12.))
+            .line_height(gpui::px(18.))
+            .map(crate::hit!(text.clone()))
+            .child(identifier_note(text, prefix.len(), t.colors[2], cx)),
+    )
+}
+
 fn earlier_receipt(t: Theme, label: String) -> Div {
     div()
         .text_sm()
@@ -155,6 +191,7 @@ fn combined_pull_header(
         | State::Checking
         | State::SentBack
         | State::OtherTarget
+        | State::Release
         | State::Unrecorded
         | State::Stacked => None,
     };
@@ -356,10 +393,10 @@ impl Shell {
             State::Pending => "Pending",
             State::SentBack => "Sent back",
             State::OtherTarget => "Other target branch",
-            State::Unrecorded => "Managed on GitHub",
+            State::Release | State::Unrecorded => "Managed on GitHub",
             State::Stacked => "Waiting on parent",
         };
-        let target = if cache.restricted() {
+        let target = if cache.restricted() || state == State::Release {
             format!(" · → {}", p.base_ref_name)
         } else {
             String::new()
@@ -385,12 +422,16 @@ impl Shell {
             .child(combined_pull_header(
                 t, &name, p.number, &target, state, status,
             ))
-            .children(self.check_lines(p, t, false, cx))
+            .children(merge_blocker_line(p, t, cx))
+            .when(state != State::Release, |row| {
+                row.children(self.check_lines(p, t, false, cx))
+            })
             .child(div().line_clamp(2).text_ellipsis().child(p.title.clone()))
             .children(self.evidence_panel(p, t, cx))
             .when_some(
                 match state {
                     State::OtherTarget => Some("You merge and deploy this one yourself."),
+                    State::Release => Some("Release branch"),
                     State::Unrecorded => Some("Not from Docket. Managed on GitHub."),
                     State::Stacked => Some("Waiting for the one below it."),
                     State::Mergeable
@@ -513,7 +554,7 @@ impl Shell {
                     stacked.push(item);
                 }
                 decision::Scope::Stacked => orphan_stacked.push(item),
-                decision::Scope::OtherTarget => other_target.push(item),
+                decision::Scope::OtherTarget | decision::Scope::Release => other_target.push(item),
                 decision::Scope::Unrecorded => unrecorded.push(item),
             }
         }
@@ -628,7 +669,14 @@ impl Shell {
                 cache,
                 true,
                 t,
-                &|pull| self.combined_pull_card(repo, pull, cache, t, cx),
+                &|pull| {
+                    if pull.carried_from.is_some() && cache.scope(pull) == decision::Scope::Allowed
+                    {
+                        self.listed_pull(repo, pull, t, cx)
+                    } else {
+                        self.combined_pull_card(repo, pull, cache, t, cx)
+                    }
+                },
             );
         }
         list
@@ -752,7 +800,7 @@ impl Shell {
                 decision::Scope::Allowed => recorded.push(p),
                 decision::Scope::Stacked if c.stacked_parent(p).is_some() => stacked.push(p),
                 decision::Scope::Stacked => orphan_stacked.push(p),
-                decision::Scope::OtherTarget => other_target.push(p),
+                decision::Scope::OtherTarget | decision::Scope::Release => other_target.push(p),
                 decision::Scope::Unrecorded => unrecorded.push(p),
             }
         }
@@ -1036,9 +1084,22 @@ impl Shell {
         expanded: bool,
         repo_chip: Option<Div>,
     ) -> Div {
-        let (status, reason) = p.status();
         let muted = cache.is_some_and(|c| c.scope(p) != decision::Scope::Allowed);
-        let show_target = cache.is_some_and(super::Cache::restricted);
+        let carried = p.carried_from.is_some() && !muted;
+        let (status, reason) = if p.explanation.release_target {
+            (State::Release, None)
+        } else if carried {
+            (State::Approved, None)
+        } else {
+            p.status()
+        };
+        let status_label = if status == State::Release {
+            "Managed on GitHub".to_owned()
+        } else {
+            format!("{status:?}")
+        };
+        let show_target =
+            status == State::Release || carried || cache.is_some_and(super::Cache::restricted);
         let color = if muted {
             t.muted
         } else {
@@ -1082,8 +1143,8 @@ impl Shell {
                     .when(!matches!(status, State::Failing | State::Conflicts), |d| {
                         d.child(Theme::spot(color))
                     })
-                    .map(crate::hit!(format!("{status:?}")))
-                    .child(pane.plain(cx, format!("{status:?}"))),
+                    .map(crate::hit!(status_label.clone()))
+                    .child(pane.plain(cx, status_label)),
             )
             .when_some(reason, |meta, text| {
                 meta.child(div().child(pane.plain(cx, text)))
@@ -1117,7 +1178,7 @@ impl Shell {
                         )
                     }),
             );
-        pull_summary(title, meta.children(repo_chip))
+        pull_summary(title, meta.children(repo_chip)).children(merge_blocker_line(p, t, cx))
     }
     fn review_question(
         &mut self,
@@ -1351,7 +1412,9 @@ impl Shell {
             }),
         ))
         .children(self.approval_notice_line(repo, p, state, t, cx))
-        .children(self.check_lines(p, t, expanded, cx));
+        .when(state != State::Release, |row| {
+            row.children(self.check_lines(p, t, expanded, cx))
+        });
         if let Some(earlier) = cache.and_then(|c| c.stale(p, questions)) {
             block = block.child(earlier_receipt(t, self.pulls.earlier_label(&earlier)));
         }
@@ -1373,6 +1436,7 @@ impl Shell {
                 State::SentBack
                     | State::Approved
                     | State::OtherTarget
+                    | State::Release
                     | State::Unrecorded
                     | State::Stacked
             )

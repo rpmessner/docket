@@ -121,7 +121,7 @@ pub fn report(history: &[WaitLine]) -> Report {
             Event::Startable | Event::Waiting => {
                 waiting.entry(ticket).or_insert(line.at);
             }
-            Event::Lapsed => {
+            Event::Lapsed | Event::Revoked | Event::LaunchFailed => {
                 occupied.remove(ticket);
                 waiting.entry(ticket).or_insert(line.at);
             }
@@ -158,7 +158,7 @@ pub fn report(history: &[WaitLine]) -> Report {
                 waiting.remove(ticket);
                 occupied.remove(ticket);
             }
-            Event::Seen | Event::Collision => {}
+            Event::Seen | Event::Collision | Event::Redeemed => {}
         }
     }
 

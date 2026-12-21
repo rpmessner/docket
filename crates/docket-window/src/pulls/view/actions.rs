@@ -9,6 +9,7 @@ use gpui::{Div, Stateful, div, prelude::*, px, rgb};
 
 type Button = Stateful<Div>;
 type Note = (String, u32);
+const CARRY_PREFIX: &str = "Approval carried from ";
 
 fn inactive(button: Button, t: Theme) -> Button {
     button
@@ -30,6 +31,24 @@ fn approved(t: Theme, receipt: Option<&Receipt>, parked: bool) -> Note {
             (String::new(), t.closed)
         }
     }
+}
+
+fn pull_note(reason: String, color: u32, carried: bool, cx: &gpui::App) -> Div {
+    div()
+        .h(px(18.))
+        .flex_none()
+        .line_height(px(18.))
+        .text_right()
+        .truncate()
+        .text_size(px(12.))
+        .text_color(rgb(color))
+        .map(crate::hit!("pull reason"))
+        .map(crate::hit!(reason.clone()))
+        .child(if carried {
+            super::identifier_note(reason, CARRY_PREFIX.len(), color, cx).into_any_element()
+        } else {
+            reason.into_any_element()
+        })
 }
 
 fn sent(t: Theme, record: &Record, parked: bool) -> Note {
@@ -256,13 +275,23 @@ impl Shell {
                     .h(px(32.))
                     .border_1()
                     .border_color(gpui::transparent_black())
-                    .id(("approve", p.number));
+                    .id(("approve", p.number))
+                    .map(crate::hit!("Approved on Local"));
             let receipt = if self.approval_notice(repo, p).is_some() {
                 None
             } else {
                 self.resent_approval(repo, p).or(receipt)
             };
-            return (done, approved(t, receipt, self.parked(&repo.root)));
+            let note = p.carried_from.as_deref().map_or_else(
+                || approved(t, receipt, self.parked(&repo.root)),
+                |head| {
+                    (
+                        format!("{CARRY_PREFIX}{}", head.get(..7).unwrap_or(head)),
+                        t.muted,
+                    )
+                },
+            );
+            return (done, note);
         }
         if state == State::Checking {
             if p.evidence == Evidence::Checking {
@@ -350,7 +379,14 @@ impl Shell {
                     }
                 }));
         let note = self.pulls.failure(&p.url).map_or_else(
-            || ("Send back is available only for blockers".into(), t.muted),
+            || {
+                let text = if p.open_blockers().is_empty() {
+                    "Send back is available only for blockers"
+                } else {
+                    ""
+                };
+                (text.into(), t.muted)
+            },
             |error| (error, t.colors[2]),
         );
         (approve, note)
@@ -439,7 +475,7 @@ impl Shell {
                 .justify_between()
                 .flex_wrap()
                 .gap_2()
-                .pt_1()
+                .when(state != State::Release, Styled::pt_1)
                 .child(
                     div()
                         .text_sm()
@@ -450,6 +486,7 @@ impl Shell {
         };
         let (send, approve, (reason, color)) = match state {
             State::OtherTarget => return muted("You merge and deploy this one yourself."),
+            State::Release => return muted("Release branch"),
             State::Stacked => return muted("Waiting for the one below it."),
             State::Unrecorded => return muted("Not from Docket. Managed on GitHub."),
             State::Failing | State::Conflicts | State::SentBack | State::MissingEvidence => {
@@ -517,18 +554,11 @@ impl Shell {
             // Match the checklist's 26px disclosure while its 22.5px checking line is shown.
             .when(p.evidence == Evidence::Checking, |d| d.mt(px(3.5)))
             .child(row.child(buttons))
-            .child(
-                div()
-                    .h(px(18.))
-                    .flex_none()
-                    .line_height(px(18.))
-                    .text_right()
-                    .truncate()
-                    .text_size(px(12.))
-                    .text_color(rgb(color))
-                    .map(crate::hit!("pull reason"))
-                    .map(crate::hit!(reason.clone()))
-                    .child(reason),
-            )
+            .child(pull_note(
+                reason,
+                color,
+                state == State::Approved && p.carried_from.is_some(),
+                cx,
+            ))
     }
 }

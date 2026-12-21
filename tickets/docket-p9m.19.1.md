@@ -2,7 +2,7 @@
 id: docket-p9m.19.1
 title: "Collisions: record the verdict without changing grants"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 467."
+stage: "end"
 ---
 
 ## For you
