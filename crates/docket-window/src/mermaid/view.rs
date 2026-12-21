@@ -97,14 +97,7 @@ impl Reader {
                     .hover(|d| d.bg(rgb(theme.surface)))
                     .focus_visible(|d| d.bg(rgb(theme.border)))
                     .map(crate::hit!(format!("Mermaid code {index}")))
-                    .child(
-                        if preview.code_open {
-                            Icon::Down
-                        } else {
-                            Icon::Right
-                        }
-                        .draw(12., theme.accent),
-                    )
+                    .child(disclosure_chevron(preview.code_open, theme.accent))
                     .child("Mermaid code")
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         if let Some(preview) = shell.mermaid.previews.get_mut(&index)
@@ -126,6 +119,11 @@ impl Reader {
             )
         })
     }
+}
+
+fn disclosure_chevron(open: bool, color: u32) -> gpui::Svg {
+    let icon = if open { Icon::Down } else { Icon::Right };
+    icon.draw(12., color)
 }
 
 fn anchor(
