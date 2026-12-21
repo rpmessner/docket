@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -30,10 +31,9 @@ class Commands(unittest.TestCase):
         from unittest.mock import patch
         self.enterContext(patch.dict(os.environ, {k: v for k, v in os.environ.items()
                                                   if not k.startswith('GIT_')}, clear=True))
-        self.temp = tempfile.TemporaryDirectory(prefix="docket-commands-")
+        self.temp = tempfile.TemporaryDirectory(prefix="docket-cmd-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        from unittest.mock import patch
         clients = ['/usr/bin/hc']
         if sys.platform in ('darwin', 'linux'):
             clients.extend(['/opt/homebrew/bin/hc', '/usr/local/bin/hc'])
@@ -43,7 +43,11 @@ class Commands(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, PATH='/usr/bin', HOME=str(self.root),
                                      XDG_RUNTIME_DIR=str(self.root / 'run'), XDG_CONFIG_HOME=str(self.root),
                                      XDG_DATA_HOME=str(self.root / '.local/share'),
-                                     DOCKET_HERDR_FIXTURE_ROOT=str(self.root)))
+                                     XDG_STATE_HOME=str(self.root / 'state'),
+                                     DOCKET_HERDR_FIXTURE_ROOT=str(self.root), HC_SESSION='',
+                                     HC_SOCKET=str(self.root / 'hc.sock')))
+        os.environ.pop('HC_TERMINAL_SOCKET', None)
+        self.listener = None
         subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
         (self.root / "tickets").mkdir()
 
@@ -51,22 +55,26 @@ class Commands(unittest.TestCase):
 echo '{"terminals":[]}'
 '''):
         hc = self.root / 'hc'
-        hc.write_text('''#!/bin/sh
-if [ "$*" = 'server status --json' ]; then
-    echo '{"pid":123}'
-    exit 0
-fi
-''' + body)
+        hc.write_text('#!/bin/sh\n' + body)
         hc.chmod(0o700)
-        # Check the Mac preflight contract even when the CLI runs on Linux.
-        status = subprocess.check_output([hc, 'server', 'status', '--json'], cwd=self.root)
-        self.assertEqual(json.loads(status), {'pid': 123})
+        if self.listener is None and sys.platform in ('darwin', 'linux'):
+            self.listener = self.enterContext(socket.socket(socket.AF_UNIX))
+            self.listener.bind(os.environ['HC_SOCKET'])
+            self.listener.listen()
+            self.listener.setblocking(False)
         return hc
 
     def put(self, ident, **changes):
         (self.root / "tickets" / f"{ident}.md").write_text(ticket(ident, **changes))
 
     def run_cli(self, *args, cwd=None):
+        if self.listener is not None:
+            while True:
+                try:
+                    conn, _ = self.listener.accept()
+                except BlockingIOError:
+                    break
+                conn.close()
         return subprocess.run([BINARY, *args], cwd=cwd or self.root, capture_output=True, text=True, timeout=10)
 
     def read(self, *args, cwd=None):
