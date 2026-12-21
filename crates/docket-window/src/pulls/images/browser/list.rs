@@ -1,4 +1,4 @@
-use super::{Browser, Pair, Shell, Slot, State as SlotState};
+use super::{Browser, ChangeRow, Shell, Slot, State as SlotState};
 use crate::{
     kit,
     theme::{Icon, Theme},
@@ -74,7 +74,7 @@ fn scrollbar(scroll: gpui::UniformListScrollHandle, t: Theme) -> impl IntoElemen
 struct Visible {
     shell: WeakEntity<Shell>,
     id: Arc<()>,
-    pairs: Arc<[Pair]>,
+    rows: Arc<[ChangeRow]>,
 }
 
 impl UniformListDecoration for Visible {
@@ -91,11 +91,11 @@ impl UniformListDecoration for Visible {
         let shell = self.shell.clone();
         let id = Arc::clone(&self.id);
         let wanted: BTreeSet<_> = self
-            .pairs
+            .rows
             .get(range.clone())
             .unwrap_or_default()
             .iter()
-            .flat_map(|pair| [&pair.before, &pair.after])
+            .flat_map(ChangeRow::urls)
             .cloned()
             .collect();
         if shell.upgrade().is_some_and(|shell| {
@@ -160,7 +160,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let browser = self.pulls.picture_browser.as_mut()?;
-        if browser.pairs.is_empty() {
+        if browser.rows.is_empty() {
             return None;
         }
         if let Some(focus) = browser.restore_row.take() {
@@ -172,7 +172,7 @@ impl Shell {
             });
         }
         let id = Arc::clone(&browser.id);
-        let total = browser.pairs.len();
+        let total = browser.rows.len();
         let list = gpui::uniform_list(
             "pull-change-rows",
             total,
@@ -186,7 +186,7 @@ impl Shell {
         .with_decoration(Visible {
             shell: cx.weak_entity(),
             id,
-            pairs: Arc::clone(&browser.pairs),
+            rows: Arc::clone(&browser.rows),
         })
         .flex_1()
         .min_h_0();
@@ -221,7 +221,7 @@ impl Shell {
     }
 
     fn change_footer(browser: &Browser, t: Theme) -> Div {
-        let total = browser.pairs.len();
+        let total = browser.rows.len();
         let visible_states = browser
             .wanted
             .iter()
@@ -270,7 +270,8 @@ impl Shell {
     }
 
     fn change_header(browser: &Browser, t: Theme, cx: &Context<Self>) -> Div {
-        let total = browser.pairs.len();
+        let total = browser.rows.len();
+        let pictures = browser.rows.iter().flat_map(ChangeRow::urls).count();
         let number = browser.card.url.rsplit('/').next().unwrap_or("");
         let noun = if total == 1 { "change" } else { "changes" };
         div()
@@ -295,10 +296,12 @@ impl Shell {
                             .truncate()
                             .child(format!("Pictures · #{number}")),
                     )
-                    .child(div().text_sm().text_color(rgb(t.muted)).child(format!(
-                        "{total} {noun} · {} pictures",
-                        total.saturating_mul(2)
-                    ))),
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(t.muted))
+                            .child(format!("{total} {noun} · {pictures} pictures")),
+                    ),
             )
             .child(
                 div()
@@ -329,15 +332,15 @@ impl Shell {
 
     fn change_row(&self, i: usize, t: Theme, cx: &Context<Self>) -> Option<Div> {
         let browser = self.pulls.picture_browser.as_ref()?;
-        let pair = browser.pairs.get(i)?;
-        let label = format!("{:02}  {}", i.saturating_add(1), pair.name);
+        let row = browser.rows.get(i)?;
+        let label = format!("{:02}  {}", i.saturating_add(1), row.name);
         let (row_height, well_height, image_height) = if self.size.width < px(860.) {
             (px(226.), px(126.), px(118.))
         } else {
             (px(250.), px(148.), px(140.))
         };
-        let preview = |side, url: &str| {
-            let image = self.browser_picture(url).map(|image| {
+        let preview = |side, url: Option<&str>| {
+            let image = url.and_then(|url| self.browser_picture(url)).map(|image| {
                 img(Arc::clone(image))
                     .w_full()
                     .h(image_height)
@@ -363,30 +366,28 @@ impl Shell {
                         .overflow_hidden()
                         .rounded(px(5.))
                         .bg(rgb(t.well))
-                        .children(image)
-                        .when(self.browser_picture(url).is_none(), |d| {
-                            d.child(self.browser_status(url, t, cx))
-                        }),
+                        .when(image.is_none(), |d| match url {
+                            Some(url) => d.child(self.browser_status(url, t, cx)),
+                            None => d.child(div().text_sm().text_color(rgb(t.muted)).child("New")),
+                        })
+                        .children(image),
                 )
         };
-        let open = kit::secondary(
-            t,
-            ("open-comparison", i),
-            "Open comparison".into(),
-            kit::State::Rest,
-        )
-        .map(crate::hit!(format!(
-            "Open comparison {}",
-            i.saturating_add(1)
-        )))
-        .flex_none()
-        .text_sm()
-        .h(px(30.))
-        .when_some(
-            browser.row_focus.as_ref().filter(|(row, _)| *row == i),
-            |button, (_, focus)| button.track_focus(focus),
-        )
-        .on_click(cx.listener(move |s, _, w, cx| s.open_pull_comparison(i, w, cx)));
+        let action = if row.before.is_some() {
+            "Open comparison"
+        } else {
+            "Open picture"
+        };
+        let open = kit::secondary(t, ("open-comparison", i), action.into(), kit::State::Rest)
+            .map(crate::hit!(format!("{action} {}", i.saturating_add(1))))
+            .flex_none()
+            .text_sm()
+            .h(px(30.))
+            .when_some(
+                browser.row_focus.as_ref().filter(|(row, _)| *row == i),
+                |button, (_, focus)| button.track_focus(focus),
+            )
+            .on_click(cx.listener(move |s, _, w, cx| s.open_pull_comparison(i, w, cx)));
         Some(
             div().h(row_height).pb_4().child(
                 div()
@@ -422,8 +423,8 @@ impl Shell {
                             .min_w_0()
                             .flex()
                             .gap_4()
-                            .child(preview("Before", &pair.before))
-                            .child(preview("After", &pair.after)),
+                            .child(preview("Before", row.before.as_deref()))
+                            .child(preview("After", Some(&row.after))),
                     ),
             ),
         )
@@ -445,20 +446,20 @@ impl Shell {
         let Some(browser) = &mut self.pulls.picture_browser else {
             return;
         };
-        let Some(pair) = browser.pairs.get(i) else {
+        let Some(row) = browser.rows.get(i) else {
             return;
         };
-        let paths = vec![pair.before.clone(), pair.after.clone()];
+        let paths = row.urls().cloned().collect();
         let entries = vec![crate::paired::Entry::Pair {
-            before: Some(pair.before.clone()),
-            after: pair.after.clone(),
-            caption: pair.name.clone(),
+            before: row.before.clone(),
+            after: row.after.clone(),
+            caption: row.name.clone(),
         }];
         match Viewer::stream(
             paths,
             entries,
             browser.local_root.clone(),
-            Some((i, browser.pairs.len())),
+            Some((i, browser.rows.len())),
         ) {
             Ok(viewer) => self.viewer = Some(viewer),
             Err(error) => {
@@ -509,18 +510,17 @@ impl Shell {
         let search = browser.finder.as_ref()?;
         let query = search.read(cx).text.to_lowercase();
         let rows = browser
-            .pairs
+            .rows
             .iter()
             .enumerate()
-            .filter(|(i, pair)| {
-                pair.name.to_lowercase().contains(&query)
-                    || i.saturating_add(1).to_string() == query
+            .filter(|(i, row)| {
+                row.name.to_lowercase().contains(&query) || i.saturating_add(1).to_string() == query
             })
-            .map(|(i, pair)| {
+            .map(|(i, row)| {
                 kit::secondary(
                     t,
                     ("jump-change", i),
-                    format!("{} · {}", i.saturating_add(1), pair.name),
+                    format!("{} · {}", i.saturating_add(1), row.name),
                     kit::State::Rest,
                 )
                 .on_click(cx.listener(move |s, _, w, cx| {
