@@ -3606,8 +3606,8 @@ fn go_wording_on_graph_and_reader() {
 }
 
 #[test]
-fn design_does_not_relabel_stopped_board_card() {
-    if !isolated("design_does_not_relabel_stopped_board_card") {
+fn design_wait_stops_an_ended_trial_from_counting_as_stalled() {
+    if !isolated("design_wait_stops_an_ended_trial_from_counting_as_stalled") {
         return;
     }
     fs::File::create_new(env::temp_dir().join("build")).unwrap();
@@ -3624,10 +3624,9 @@ fn design_does_not_relabel_stopped_board_card() {
     if s.visible("tile-test-1") {
         s.hit("tile-test-1");
     }
-    let text = "turn ended · awaiting coordinator";
-    s.text_at(text, 0);
-    s.app
-        .update(|cx| cx.set_global(super::TextTargets::default()));
+    let text = "board test-1.1 · No coordinator handoff recorded";
+    s.bounds(text);
+    s.bounds("1 stalled");
     docket_core::Repository::write(&root, |repo| {
         let mut ticket = repo.get("test-1.1").unwrap().clone();
         ticket.labels.push("design".into());
@@ -3639,12 +3638,13 @@ fn design_does_not_relabel_stopped_board_card() {
         s.state().pickup_by_repo[&root]["test-1.1"].pickup,
         "needs_design"
     );
-    s.text_at(text, 0);
+    assert!(!s.visible(text));
+    assert!(!s.visible("1 stalled"));
 }
 
 #[test]
-fn ended_turn_on_go_and_board() {
-    if !isolated("ended_turn_on_go_and_board") {
+fn unreported_turn_on_go_and_board() {
+    if !isolated("unreported_turn_on_go_and_board") {
         return;
     }
     fs::File::create(env::temp_dir().join("build")).unwrap();
@@ -3679,9 +3679,9 @@ fn ended_turn_on_go_and_board() {
         let board = s
             .shell
             .update(&mut s.app, |shell, _| shell.dashboard(&repo));
-        let [_, ready, _, building, _, _] = &board.headers;
-        assert_eq!((ready.count, building.count), (0, 1));
-        s.text_at("turn ended · awaiting coordinator", 0);
+        let [_, ready, _, building, stalled, _] = &board.lanes.headers;
+        assert_eq!((ready.count, building.count, stalled.count), (0, 0, 1));
+        s.bounds("board test-1.1 · No coordinator handoff recorded");
 
         stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
         s.wait(120_000);
@@ -3750,7 +3750,7 @@ fn stalled_go_group_and_status_follow_the_same_observation() {
         );
         assert_eq!(state.go_by_repo[&root], 2);
         assert!(s.bounds("read go test-1.5").bottom() < s.bounds("Stuck · nobody on it 2").top());
-        s.bounds("2 stalled");
+        assert!(!s.visible("stalled chip"));
         s.bounds("1 waiting on test-1.2");
         watch_shot(&mut s, &format!("stalled-{width}"));
         s.text_at("Nothing is working on this", 0);

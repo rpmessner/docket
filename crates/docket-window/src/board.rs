@@ -1,8 +1,8 @@
 //! One scrolling board, with fixed headings aligned to the nonempty state lanes.
 pub(crate) mod sections;
 pub(crate) mod standalone;
-use crate::theme::Icon;
 use crate::{Event, Shell, list::mode, overview::Item, theme::Theme};
+use crate::{display_state::Display, theme::Icon};
 use docket_core::graph::{
     EpicGroup, State,
     dashboard::{
@@ -17,6 +17,12 @@ pub(crate) const UNASSIGNED: &str = "@none";
 pub(crate) use docket_core::graph::dashboard::{Project, projects};
 
 pub(crate) type Dashboard<'a> = docket_core::graph::dashboard::Dashboard<'a, 6>;
+
+pub(crate) struct TicketBoard<'a> {
+    pub lanes: Dashboard<'a>,
+    pub handoffs: Vec<Card<'a>>,
+}
+
 type Row<'a> = docket_core::graph::dashboard::Row<'a, 6>;
 
 fn visible_lane(header: &Header, mode: mode::State) -> bool {
@@ -150,7 +156,7 @@ impl Item for Project {
 }
 
 impl Shell {
-    pub(crate) fn dashboard<'a>(&self, repo: &'a docket_core::Repository) -> Dashboard<'a> {
+    pub(crate) fn dashboard<'a>(&self, repo: &'a docket_core::Repository) -> TicketBoard<'a> {
         let scope = self.graph.board_epic().map_or(Scope::All, |id| {
             Scope::Project((id != UNASSIGNED).then_some(id))
         });
@@ -161,65 +167,93 @@ impl Shell {
         &self,
         repo: &'a docket_core::Repository,
         scope: Scope<'_>,
-    ) -> Dashboard<'a> {
-        let active = self.board_claims(repo, false);
-        let mut board = display_board(repo, active.as_ref(), scope, &self.board_waits(repo));
+    ) -> TicketBoard<'a> {
+        let waits = self.board_waits(repo);
+        let mut board = display_board(repo, self.live.as_ref(), scope, &waits);
         let review: std::collections::BTreeSet<_> = repo.review_edges().map(|(_, id)| id).collect();
+        let mut handoffs = Vec::new();
         for row in &mut board.rows {
-            for (header, cell) in board.headers.iter().zip(&mut row.cells) {
-                for card in &mut cell.cards {
-                    if card.unreadable.is_some() {
-                        continue;
-                    }
-                    if header.lane.state() != State::Closed
-                        && let Some(build) = self.terminals.get(&card.ticket.id)
-                        && build.turn != docket_core::herdr::Turn::Building
+            let mut moved = Vec::new();
+            for (header, cell) in board.headers.iter_mut().zip(&mut row.cells) {
+                // Done keeps its capped list and uncapped count from Core.
+                if header.lane.state() == State::Closed {
+                    continue;
+                }
+                for mut card in std::mem::take(&mut cell.cards) {
+                    let display = self.ticket_display(repo, card.ticket);
+                    let next = match display {
+                        Display::Handoff(_) => None,
+                        Display::Ticket(State::Ready) => {
+                            Some(match waits.slots.get(&card.ticket.id) {
+                                Some(docket_core::capacity::SlotWait::LimitUnset) => {
+                                    Lane::Tickets(State::Blocked)
+                                }
+                                Some(_) => Lane::SlotWait,
+                                None => Lane::Tickets(State::Ready),
+                            })
+                        }
+                        Display::Ticket(_) | Display::Unreadable(_) | Display::Stalled(_) => {
+                            Some(Lane::Tickets(display.state()))
+                        }
+                    };
+                    if matches!(display, Display::Stalled(_) | Display::Handoff(_)) {
+                        if let Some(label) = display.reason() {
+                            card.detail = format!("{} · {label}", card.ticket.id);
+                            card.compact = None;
+                        }
+                    } else if review.contains(card.ticket.id.as_str()) && card.unreadable.is_none()
                     {
-                        let state = self.model.as_ref().map_or_else(
-                            || docket_core::pickup::Pickup::from(build.turn),
-                            |model| {
-                                model
-                                    // Show the stopped turn, not its next dispatch requirement.
-                                    .pickup_with_design(
-                                        &self.pulls,
-                                        &repo.root,
-                                        card.ticket,
-                                        false,
-                                        Some(build),
-                                        None,
-                                    )
-                                    .state
-                            },
-                        );
-                        let label = state.label();
-                        card.detail.clone_from(&card.ticket.id);
-                        card.compact = Some(if state == docket_core::pickup::Pickup::TurnEnded {
-                            format!("{label} · awaiting coordinator")
-                        } else {
-                            label.into()
-                        });
-                    } else if review.contains(card.ticket.id.as_str()) {
                         card.detail = format!("{} · in review", card.ticket.id);
                         card.compact = Some("in review".into());
+                    } else if next != Some(header.lane) && !card.waiting {
+                        card.detail.clone_from(&card.ticket.id);
+                        card.compact = None;
                     }
+                    if next == Some(header.lane) {
+                        cell.cards.push(card);
+                    } else if let Some(lane) = next {
+                        moved.push((lane, card));
+                    } else {
+                        handoffs.push(card);
+                    }
+                }
+                header.count = header
+                    .count
+                    .saturating_sub(cell.count.saturating_sub(cell.cards.len()));
+                cell.count = cell.cards.len();
+            }
+            for (lane, card) in moved {
+                if let Some((header, cell)) = board
+                    .headers
+                    .iter_mut()
+                    .zip(&mut row.cells)
+                    .find(|(header, _)| header.lane == lane)
+                {
+                    header.count = header.count.saturating_add(1);
+                    cell.count = cell.count.saturating_add(1);
+                    cell.cards.push(card);
                 }
             }
         }
+        handoffs.sort_by(|a, b| {
+            (a.ticket.priority, &a.ticket.id).cmp(&(b.ticket.priority, &b.ticket.id))
+        });
         crate::results::label_board(self.checkout_questions(&repo.root), &mut board);
-        board
+        TicketBoard {
+            lanes: board,
+            handoffs,
+        }
     }
-    // A stopped turn can still be assigned work. Keep that Board group unless
-    // the claimed ticket has a Stalled lane; the epic map has no such lane.
+
+    // The epic map has no Stalled or handoff lane. Keep its assignment grouping.
     fn board_claims(
         &self,
         repo: &docket_core::Repository,
-        aggregate_stalled: bool,
     ) -> Option<std::collections::BTreeSet<String>> {
         let mut claims = self.live.clone()?;
         for (id, build) in &self.terminals {
             if build.turn != docket_core::herdr::Turn::Building
                 && let Some(ticket) = repo.get(id)
-                && (aggregate_stalled || ticket.status() != docket_core::Status::InProgress)
                 && docket_core::graph::state(repo, ticket, self.live.as_ref()) == State::Ready
             {
                 claims.insert(id.clone());
@@ -255,7 +289,7 @@ impl Shell {
     fn board_tiles(&self, repo: &docket_core::Repository) -> Vec<Project> {
         projects_with_waits(
             repo,
-            self.board_claims(repo, true).as_ref(),
+            self.board_claims(repo).as_ref(),
             &self.board_waits(repo),
         )
     }
@@ -329,13 +363,14 @@ impl Shell {
                 );
             } else {
                 let board = self.scoped_dashboard(repo, Scope::All);
-                let [blocked, _, _, _, _, closed] = &board.headers;
+                let [blocked, _, _, _, _, closed] = &board.lanes.headers;
                 done = done.saturating_add(closed.count);
                 let count = board
+                    .lanes
                     .headers
                     .iter()
                     .map(|h| h.count)
-                    .fold(0, usize::saturating_add);
+                    .fold(board.handoffs.len(), usize::saturating_add);
                 if count == 0 || (!mode.visible(State::Ready) && blocked.count == 0) {
                     continue;
                 }
@@ -462,7 +497,7 @@ impl Theme {
         let cards = div().flex().flex_col().gap(px(CARD_GAP)).children(
             cell.cards
                 .iter()
-                .map(|card| self.card(card, lane, repo, shell, cx)),
+                .map(|card| self.card(card, Some(lane), repo, shell, cx)),
         );
         let hidden = cell.count.saturating_sub(cell.cards.len());
         if hidden == 0 {
@@ -598,12 +633,13 @@ impl Theme {
 
     fn board(
         self,
-        board: &Dashboard<'_>,
+        ticket_board: &TicketBoard<'_>,
         repo: &docket_core::Repository,
         shell: &Shell,
         inline: bool,
         cx: &Context<Shell>,
     ) -> Div {
+        let board = &ticket_board.lanes;
         let mode = shell.filters().board;
         let [blocked, _, _, _, _, done] = &board.headers;
         let scroll = &shell.scroll;
@@ -619,6 +655,9 @@ impl Theme {
             .pb_4();
         rows = rows.children(self.board_notice(mode, blocked.count, board.empty, cx));
         rows = rows.child(self.lanes(board, repo, shell, cx));
+        if mode.visible(State::Ready) && !ticket_board.handoffs.is_empty() {
+            rows = rows.child(self.handoff_shelf(&ticket_board.handoffs, repo, shell, cx));
+        }
         let included = |row: &&Row<'_>| {
             mode.visible(State::Ready) || row.cells.first().is_some_and(|cell| cell.count > 0)
         };
@@ -690,6 +729,37 @@ impl Theme {
             lanes = lanes.child(lane);
         }
         lanes
+    }
+
+    fn handoff_shelf(
+        self,
+        handoffs: &[Card<'_>],
+        repo: &docket_core::Repository,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let title = format!("Coordinator handoff ({})", handoffs.len());
+        div()
+            .mt_4()
+            .p_2()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(rgb(self.border))
+            .bg(rgb(self.chrome))
+            .child(
+                div()
+                    .pb_2()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .map(crate::hit!(title.clone()))
+                    .child(title),
+            )
+            .children(handoffs.chunks(3).map(|row| {
+                columns().pb_1().children(row.iter().map(|card| {
+                    column()
+                        .flex_col()
+                        .child(self.card(card, None, repo, shell, cx))
+                }))
+            }))
     }
 
     fn finished_project(
@@ -875,14 +945,22 @@ impl Theme {
         )
     }
 
-    fn card_number(self, card: &Card<'_>, state: State, compact: bool, cx: &Context<Shell>) -> Div {
+    fn card_number(
+        self,
+        card: &Card<'_>,
+        state: Option<State>,
+        compact: bool,
+        cx: &Context<Shell>,
+    ) -> Div {
         let approved = crate::go::wording(card.ticket).label.is_some();
         div()
             .flex()
             .items_center()
             .gap_1()
             .flex_wrap()
-            .child(self.state_mark_sized(state, 12.))
+            .when_some(state, |row, state| {
+                row.child(self.state_mark_sized(state, 12.))
+            })
             .when(approved || !compact, |number| {
                 number.child(div().flex().items_center().w(px(15.)).when(approved, |d| {
                     d.child(Icon::Approved.draw(15., self.color(State::Ready)))
@@ -903,21 +981,15 @@ impl Theme {
     fn card(
         self,
         card: &Card<'_>,
-        lane: Lane,
+        lane: Option<Lane>,
         repo: &docket_core::Repository,
         shell: &Shell,
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
-        let state = lane.state();
-        let color = self.color(state);
+        let state = lane.map(Lane::state);
+        let color = state.map_or(self.muted, |st| self.color(st));
         let compact = shell.ticket_width() < 800;
         let id = card.ticket.id.clone();
-        let stopped = card.unreadable.is_none()
-            && card.ticket.status() != docket_core::Status::Closed
-            && shell
-                .terminals
-                .get(&id)
-                .is_some_and(|b| b.turn != docket_core::herdr::Turn::Building);
         let root = repo.root.clone();
         let key_root = root.clone();
         let key_id = id.clone();
@@ -967,14 +1039,6 @@ impl Theme {
             }))
             .child(number)
             .child(Board.plain(cx, card.ticket.title.clone()))
-            .when_some(card.compact.as_ref().filter(|_| stopped), |d, reason| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(self.muted))
-                        .child(Board.plain(cx, reason.clone())),
-                )
-            })
             .children(
                 self.card_status(card, lane, compact, cx)
                     .into_iter()
@@ -985,21 +1049,21 @@ impl Theme {
     fn card_status(
         self,
         card: &Card<'_>,
-        lane: Lane,
+        lane: Option<Lane>,
         compact: bool,
         cx: &Context<Shell>,
     ) -> [Option<Div>; 2] {
-        let state = lane.state();
-        let slot = lane == Lane::SlotWait;
+        let state = lane.map(Lane::state);
+        let slot = lane == Some(Lane::SlotWait);
         let color = if slot || card.unreadable.is_some() {
             self.muted
         } else {
-            self.color(state)
+            state.map_or(self.muted, |st| self.color(st))
         };
         let detail = card
             .detail
             .split_once(" · ")
-            .filter(|_| state != State::Closed)
+            .filter(|_| state != Some(State::Closed))
             .map(|(_, detail)| {
                 let detail = if slot && compact { "Slot wait" } else { detail };
                 div()

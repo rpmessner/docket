@@ -653,6 +653,7 @@ mod results;
 mod scope_card;
 mod scroll_padding;
 mod stale_focus;
+mod stalled_display;
 mod unreadable_records;
 mod work_branch;
 mod zero_waiting;
