@@ -1573,17 +1573,11 @@ fn collision_past<'a>(
 }
 
 fn evidence(
-    read: &CollisionRead<'_>,
+    admission: &AdmissionRank<'_>,
     seen: &Seen<'_>,
     records: &Records,
     lines: &[WaitLine],
-    rosters: &BTreeMap<Target, &RosterMark>,
-) -> BTreeMap<String, (JobKind, CollisionObservation)> {
-    if read.projects.is_empty() {
-        return BTreeMap::new();
-    }
-    let past = collision_past(read.history, lines);
-    let claims = claims(read.projects, seen, records, rosters, &past);
+) -> Scores {
     let candidates: BTreeMap<&str, JobKind> = records
         .iter()
         .filter(|(_, r)| {
@@ -1615,16 +1609,7 @@ fn evidence(
     candidates
         .into_iter()
         .filter_map(|(id, job)| {
-            let observation = score(
-                read.projects,
-                &claims,
-                id,
-                job,
-                past.get(id),
-                records.get(id),
-                rosters,
-            )?;
-            Some((id.to_owned(), (job, observation)))
+            Some((id.to_owned(), (job, admission.score_for(id, job, records)?)))
         })
         .collect()
 }
@@ -1822,13 +1807,22 @@ struct AdmissionRank<'a> {
 
 impl AdmissionRank<'_> {
     fn score(&self, job: &Job, records: &Records) -> Option<CollisionObservation> {
+        self.score_for(&job.ticket, job.kind, records)
+    }
+
+    fn score_for(
+        &self,
+        ticket: &str,
+        job: JobKind,
+        records: &Records,
+    ) -> Option<CollisionObservation> {
         score(
             self.projects,
             &self.claims,
-            &job.ticket,
-            job.kind,
-            self.past.get(job.ticket.as_str()),
-            records.get(&job.ticket),
+            ticket,
+            job,
+            self.past.get(ticket),
+            records.get(ticket),
             self.rosters,
         )
     }
@@ -1901,10 +1895,7 @@ fn select(
     waiting: &[Job],
     occupied: &[Occupied],
 ) -> Ranked {
-    let mut ranked = Ranked {
-        scores: evidence(read, seen, &replayed.records, lines, rosters),
-        ..Ranked::default()
-    };
+    let mut ranked = Ranked::default();
     let paused = paused(&replayed.pauses);
     let skip: BTreeSet<_> = lines
         .iter()
@@ -1937,6 +1928,7 @@ fn select(
         past,
         next_id: read.history.len().saturating_add(lines.len()),
     };
+    ranked.scores = evidence(&admission, seen, &replayed.records, lines);
     if enforce {
         ranked.grants = rank::rank_admitted(
             &candidates,

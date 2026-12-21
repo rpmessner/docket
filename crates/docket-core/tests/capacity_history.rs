@@ -26,6 +26,7 @@ mod tests {
             staying: &[],
             review: &[],
             done: &BTreeSet::new(),
+            specified: &BTreeSet::new(),
             reports: &BTreeMap::new(),
             built: &BTreeSet::new(),
             coordinator: None,
