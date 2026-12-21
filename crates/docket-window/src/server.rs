@@ -1,6 +1,6 @@
 use crate::Shell;
 use docket_platform::control::Endpoint;
-use docket_wire::{Reply, Request};
+use docket_wire::{Reply, ReplyFormat, Request};
 use gpui::{AppContext, Context, Window};
 use std::io;
 
@@ -10,11 +10,12 @@ pub(super) fn listen(window: &Window, cx: &Context<Shell>) -> io::Result<()> {
     cx.spawn_in(window, async move |this, cx| {
         while let Ok(stream) = endpoint.accept().await {
             let (stream, request) = cx
-                .background_spawn(async move {
-                    stream.receive(|s| docket_wire::read::<Request>(s).map(|(r, _)| r))
-                })
+                .background_spawn(async move { stream.receive(docket_wire::read_request) })
                 .await;
-            let (header, bytes) = if let Ok(request) = request {
+            let format = request
+                .as_ref()
+                .map_or(ReplyFormat::Inline, |(_, format)| *format);
+            let (header, bytes) = if let Ok((request, _)) = request {
                 let Ok(Ok(result)) = cx.update(|window, app| {
                     let send = matches!(request, Request::Send(_));
                     let result = this.update(app, |shell, cx| {
@@ -48,10 +49,13 @@ pub(super) fn listen(window: &Window, cx: &Context<Shell>) -> io::Result<()> {
                 };
                 result
             } else {
-                (Reply::Error("invalid window request".into()), Vec::new())
+                (
+                    Reply::Error(docket_wire::INVALID_REQUEST.into()),
+                    Vec::new(),
+                )
             };
             cx.background_spawn(async move {
-                drop(docket_wire::write(&stream, &header, &bytes));
+                drop(docket_wire::write_reply(&stream, format, &header, &bytes));
             })
             .await;
         }
