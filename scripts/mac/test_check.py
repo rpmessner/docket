@@ -22,6 +22,9 @@ DEFAULT = [
     'python3 -B -m unittest discover -s scripts -p test_enrollment.py',
     'python3 -B scripts/updater_checks.py'
     ' ScheduleRollout.test_enrolled_launch_agent_checks_in_under_default_path'
+    ' ScheduleRollout.test_launch_agent_reaches_cargo_under_default_path'
+    ' ScheduleRollout.test_failed_scheduled_build_logs_the_command_and_safe_diagnostics'
+    ' ScheduleRollout.test_legacy_mac_enrollment_without_cargo_explains_how_to_recover'
     ' ScheduleRollout.test_scheduled_poll_explains_missing_enrollment_prerequisites'
     ' ScheduleRollout.test_unverified_sha_not_in_published_integration_history_rejected',
     'cargo test --workspace --locked --no-run',

@@ -19,7 +19,7 @@ import sys
 import time
 
 from enrollment import (
-    SOURCE, canonical_build_source, consent_lock, grant, read, registration,
+    MISSING_CARGO_RECORD, SOURCE, canonical_build_source, consent_lock, grant, read, registration,
     update_root, valid_desktop, validate, write,
 )
 from removal import closed_window
@@ -690,6 +690,8 @@ def configuration_issue(record, hc, source):
         return 'missing machine alias', f'Enrollment has no alias for this machine. {reenroll}'
     if shutil.which(hc) is None:
         return 'missing hc', f'Herdr executable not found. Install Herdr or fix PATH. {reenroll}'
+    if sys.platform == 'darwin' and 'cargo' not in record:
+        return 'missing cargo path', MISSING_CARGO_RECORD
     path = Path(source)
     if not path.is_dir() or path.is_symlink():
         return 'missing updater source', f'Updater source is absent or redirected. {reenroll}'

@@ -14,13 +14,14 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import uuid
 
-from enrollment import consent_lock, grant, identity, locked_install, read, validate, write
+from enrollment import consent_lock, grant, identity, locked_install, read, registration, validate, write
 from mac.install import install, installed_cli
 from managed import bind, check_bindings, inventory, manifest, prepare, register, rollback_bindings
 
@@ -45,22 +46,45 @@ class RollbackFailed(Exception):
     pass
 
 
-def build(source, folder, target, components):
+def log_build_failure(args, detail, env, token):
+    message = f'Build command failed: {shlex.join(map(str, args))}\n{detail}'
+    secrets = {value for key, value in env.items() if value and re.search(
+        r'TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_KEY|PRIVATE_KEY|AUTHORIZATION', key, re.I)}
+    if token:
+        secrets.add(token)
+    for secret in sorted(secrets, key=len, reverse=True):
+        message = message.replace(secret, '<redacted>')
+    # Cargo and Git errors can include registry URLs or HTTP credentials.
+    message = re.sub(r'(https?://)[^/\s]*@', r'\1<redacted>@', message, flags=re.I)
+    message = re.sub(r'(https?://[^\s?#]+)[?#][^\s]*', r'\1?<redacted>', message, flags=re.I)
+    message = re.sub(r'(\bauthorization\s*:[ \t]*)[^\r\n]*', r'\1<redacted>', message, flags=re.I)
+    print(message.rstrip(), file=sys.stderr)
+
+
+def build(source, folder, target, components, *, cargo, token):
     with tempfile.TemporaryDirectory(dir=folder.parent) as scratch:
         checkout = Path(scratch) / 'source'
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
         env.update(DOCKET_SOURCE_SHA=target.revision, DOCKET_UPDATE_BUILD=folder.name,
                    CARGO_TARGET_DIR=str(Path(scratch) / 'target'))
-        subprocess.check_call(['git', 'clone', '-qn', '--no-hardlinks', '--', source, checkout], env=env)
 
-        def run(*args):
-            return subprocess.check_output(args, cwd=checkout, env=env, text=True).strip()
+        def run(*args, cwd=checkout):
+            try:
+                return subprocess.run(args, cwd=cwd, env=env, text=True, errors='replace',
+                                      capture_output=True, check=True).stdout.strip()
+            except subprocess.CalledProcessError as error:
+                log_build_failure(args, f'exit {error.returncode}\n{error.stderr}', os.environ, token)
+                raise
+            except OSError as error:
+                log_build_failure(args, str(error), os.environ, token)
+                raise
 
+        run('git', 'clone', '-qn', '--no-hardlinks', '--', source, checkout, cwd=scratch)
         run('git', 'checkout', '-q', '--detach', target.revision)
         if run('git', 'rev-parse', 'HEAD') != target.revision:
             raise ValueError('wrong checkout')
         if sys.platform == 'darwin':
-            install(folder / 'Docket.app', folder, run, checkout / 'scripts/mac/Docket.icns')
+            install(folder / 'Docket.app', folder, run, checkout / 'scripts/mac/Docket.icns', cargo=cargo)
         else:
             with installed_cli(folder / 'bin/docket', run):
                 pass  # Linux uses this same executable for `docket ui`.
@@ -80,7 +104,9 @@ class Updater:
         self.components, self.window = components, window
         if not root.is_absolute() or not source.is_absolute():
             raise ValueError('absolute local paths required')
-        self.token = grant(root)
+        record = registration(root) or {}
+        self.token = record.get('token')
+        self.cargo = record.get('cargo', 'cargo')
         self.current = root / 'current'
         self.pending = root / 'pending.json'
         self.state = 'NotEnrolled'
@@ -334,7 +360,7 @@ class Updater:
         if 'Stage' in effects:
             self.candidate = self.root / ('build-' + uuid.uuid4().hex)
             self.candidate.mkdir(mode=0o700)
-            build(self.source, self.candidate, target, self.components)
+            build(self.source, self.candidate, target, self.components, cargo=self.cargo, token=self.token)
             register(self.candidate)
             self.finish(target, False)
 

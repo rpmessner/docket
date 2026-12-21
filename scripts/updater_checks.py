@@ -24,14 +24,16 @@ from updater_schedule import SchedulePoller
 
 
 
-# Run updater_schedule.py's entry point as Linux, like the in-process tests (setUp
-# patches sys.platform). On a Mac it would otherwise build and codesign a real
-# Docket.app and open it through LaunchServices, which a test must never do.
-AS_LINUX = (
-    "import os, runpy, sys; sys.platform = 'linux'; sys.argv = sys.argv[1:]; "
+# Use Linux for successful fixture updates to avoid codesign and LaunchServices.
+# The Mac fixtures stop at or before Cargo and never run either of those tools.
+AS_PLATFORM = (
+    "import os, runpy, sys; sys.platform = {platform!r}; sys.argv = sys.argv[1:]; "
     "sys.path.insert(0, os.path.dirname(sys.argv[0])); "
     "runpy.run_path(sys.argv[0], run_name='__main__')"
 )
+AS_LINUX = AS_PLATFORM.format(platform='linux')
+AS_MAC = AS_PLATFORM.format(platform='darwin')
+
 
 class Fixture(unittest.TestCase):
     def setUp(self):
@@ -801,6 +803,106 @@ sys.exit(2)
         registry = json.loads(subprocess.check_output(
             [cli, 'updater', 'check-ins', '--json'], env=dict(os.environ, XDG_DATA_HOME=str(desktop_data))))
         self.assertEqual([(m['alias'], m['stage']) for m in registry['machines']], [('fixture-mac', 'current')])
+
+    def enroll_mac_job(self):
+        root = update_root()
+        revoke(root)
+        (self.home / '.gitconfig').write_text(
+            f'[url "{self.source}"]\n\tinsteadOf = https://github.com/rpmessner/docket.git\n')
+        desktop_data = self.home / 'desktop-data'
+        desktop_data.mkdir(mode=0o700)
+        state = json.loads(self.hc_state.read_text())
+        state['checkin'] = [os.environ['DOCKET_TEST_CLI'], str(desktop_data)]
+        self.hc_state.write_text(json.dumps(state))
+        bootstrap = Path(__file__).with_name('bootstrap')
+        master, slave = pty.openpty()
+        try:
+            os.write(master, b'enroll\n')
+            result = subprocess.run([sys.executable, '-c', AS_MAC, bootstrap, '--enroll',
+                                     '--desktop', 'desktop', '--alias', 'fixture-mac'],
+                                    stdin=slave, text=True, capture_output=True, timeout=10)
+        finally:
+            os.close(master)
+            os.close(slave)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plist_path, = schedule_os.job_paths(platform='darwin')
+        return plistlib.loads(plist_path.read_bytes()), desktop_data
+
+    def run_mac_job(self, plist, **extra_env):
+        python, script, *args = plist['ProgramArguments']
+        self.assertNotIn('EnvironmentVariables', plist)
+        with Path(plist['StandardErrorPath']).open('w') as log:
+            result = subprocess.run([python, '-c', AS_MAC, script, *args], stderr=log,
+                                    env=dict(os.environ, PATH='/usr/bin:/bin:/usr/sbin:/sbin',
+                                             DOCKET_UPDATER_CLI=os.environ['DOCKET_TEST_CLI'], **extra_env),
+                                    timeout=20)
+        self.assertEqual(result.returncode, 0)
+        return json.loads((update_root() / 'schedule-status.json').read_text())
+
+    def test_launch_agent_reaches_cargo_under_default_path(self):
+        cargo = self.tools / 'cargo'
+        proxy = self.tools / 'rustup-proxy'
+        cargo.rename(proxy)
+        cargo.symlink_to(proxy.name)
+        plist, _ = self.enroll_mac_job()
+        # Switch the proxy target after enrollment, as a toolchain update can do.
+        cargo.unlink()
+        proxy.unlink()
+        next_proxy = self.tools / 'next-rustup-proxy'
+        next_proxy.write_text('''#!/bin/sh
+set -eu
+test "$PATH" = /usr/bin:/bin:/usr/sbin:/sbin
+test "$1 $2 $3 $4 $5 $7" = 'install --path crates/docket-cli --locked --root --force'
+test "$(git rev-parse HEAD)" = "$DOCKET_SOURCE_SHA"
+printf '%s\\n' "$DOCKET_SOURCE_SHA" > "$HOME/cargo-ran"
+exit 23
+''')
+        next_proxy.chmod(0o700)
+        cargo.symlink_to(next_proxy.name)
+        status = self.run_mac_job(plist)
+        marker = self.home / 'cargo-ran'
+        self.assertTrue(marker.exists(), status)
+        self.assertEqual(marker.read_text(), self.rev1 + '\n')
+
+    def test_failed_scheduled_build_logs_the_command_and_safe_diagnostics(self):
+        plist, desktop_data = self.enroll_mac_job()
+        token = grant(update_root())
+        (self.tools / 'cargo').write_text(f'''#!/bin/sh
+printf 'error: fixture build stopped\\n' >&2
+printf 'enrollment %s and environment %s\\n' '{token}' "$CARGO_REGISTRIES_TEST_TOKEN" >&2
+printf 'remote https://fixture-user:fixture-password@example.invalid/code?token=fixture-query\\n' >&2
+exit 23
+''')
+        status = self.run_mac_job(plist, CARGO_REGISTRIES_TEST_TOKEN='fixture-env-token')
+        self.assertEqual((status['status'], status['failure_stage']), ('retry', 'build'))
+        registry = json.loads(subprocess.check_output(
+            [os.environ['DOCKET_TEST_CLI'], 'updater', 'check-ins', '--json'],
+            env=dict(os.environ, XDG_DATA_HOME=str(desktop_data))))
+        machine, = registry['machines']
+        self.assertEqual((machine['stage'], machine['error_code']), ('failed', 'build'))
+        log = Path(plist['StandardErrorPath']).read_text()
+        self.assertIn("cargo' install --path crates/docket-cli --locked", log)
+        self.assertIn('error: fixture build stopped', log)
+        for secret in (token, 'fixture-env-token', 'fixture-password', 'fixture-query'):
+            self.assertNotIn(secret, log)
+
+    def test_legacy_mac_enrollment_without_cargo_explains_how_to_recover(self):
+        plist, _ = self.enroll_mac_job()
+        path = update_root() / 'enrollment.json'
+        record = json.loads(path.read_text())
+        del record['cargo']
+        path.write_text(json.dumps(record))
+        guidance = ('This enrollment predates the recorded Cargo path. '
+                    'Run scripts/bootstrap --revoke and enroll again.')
+
+        bootstrap = Path(__file__).with_name('bootstrap')
+        result = subprocess.run([sys.executable, '-c', AS_MAC, bootstrap, '--check'],
+                                text=True, capture_output=True, timeout=10)
+        self.assertEqual((result.returncode, result.stdout), (1, guidance + '\n'))
+        status = self.run_mac_job(plist)
+        self.assertEqual((status['status'], status['last_error']), ('missing cargo path', guidance))
+        self.assertEqual(Path(plist['StandardErrorPath']).read_text(), guidance + '\n')
+        self.assertFalse(self.hc_log.exists() and 'install-receipt' in self.hc_log.read_text())
 
     def test_scheduled_poll_explains_missing_enrollment_prerequisites(self):
         script = Path(__file__).with_name('updater_schedule.py')
