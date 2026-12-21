@@ -4,7 +4,7 @@ title: "Mac top bar: clipped request button, off-centre selected chip, Answered 
 type: bug
 status: open
 priority: 1
-parent: null
+parent: docket-xg4
 blocked_by: ["docket-6wr"]
 related: []
 supersedes: []
@@ -13,6 +13,7 @@ labels: ["design"]
 created: 2026-12-18
 closed: null
 close_reason: null
+stage: "build"
 ---
 
 ## For you
