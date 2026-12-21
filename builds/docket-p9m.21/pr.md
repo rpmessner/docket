@@ -21,7 +21,7 @@ The lookup and the merge check share one factory policy loader. The lookup is ro
 - **Already working:** docket-p9m.16's head-bound gate check makes a prototyping build that goes build → publish read `type_prototyping` on its passing gate. A new regression test passed before any change. A failed gate at that head, a stage move alone, or a personal project still return `missing`.
 - **Before:** the routing test returned two nulls instead of `prototyping` and `false`, and the registered-row test two nulls instead of `production` and `true`.
 - **After:** 54 CLI receipt tests pass. The lookup makes no `gh` call. Changing the cached review rule moves both the lookup and the verdict; removing the factory ref keeps the type, while the verdict refuses. Production JSON and personal verdict tests are unchanged byte for byte.
-- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 3daab715 on base 40833877.
+- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 5dbdbda6 after merging integration ebe4d3b2. Conflicts in `config.rs`, `pull/receipt.rs` and `pull/receipt/store.rs` kept both sides: integration's `ProjectMergeSettings` and row explanation, and this change's `ReviewRouting` and shared factory loader (unreadable protected paths give no review route). 54 receipt tests pass.
 - **Not verified:** a live GitHub merge or an installed dispatch run.
 
 ## Merge Danger
