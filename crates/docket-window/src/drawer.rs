@@ -14,6 +14,7 @@ pub(super) struct Sections {
     pub documents: Vec<String>,
     question: bool,
     blocks: Option<Vec<markdown::Block>>,
+    document_path: Option<std::path::PathBuf>,
     listing_failed: bool,
 }
 
@@ -51,11 +52,15 @@ impl Sections {
             Ok(files) => (files, false),
             Err(_error) => (Vec::new(), true),
         };
+        let mut document_path = None;
         let blocks = match document {
             None => Some(markdown::parse(&ticket.body)),
             Some(name) if documents.iter().any(|d| d == name) => {
                 match read_file(repo, &ticket.id, name) {
-                    Ok(text) => Some(markdown::parse(&text)),
+                    Ok(text) => {
+                        document_path = Some(repo.root.join("builds").join(&ticket.id).join(name));
+                        Some(markdown::document(&text))
+                    }
                     Err(_error) => None,
                 }
             }
@@ -84,6 +89,7 @@ impl Sections {
             documents,
             question,
             blocks,
+            document_path,
             listing_failed,
         }
     }
@@ -97,15 +103,28 @@ impl Shell {
         }
     }
     pub(super) fn refresh_drawer(&mut self) {
-        self.drawer = Sections::default();
+        let next = self.read_drawer();
+        if self.drawer.document_path != next.document_path
+            || (next.document_path.is_some() && self.drawer.blocks != next.blocks)
+        {
+            self.mermaid.replace(if next.document_path.is_some() {
+                next.blocks.as_deref().unwrap_or_default()
+            } else {
+                &[]
+            });
+        }
+        self.drawer = next;
+    }
+
+    fn read_drawer(&self) -> Sections {
         if !self.screen.drawer() {
-            return;
+            return Sections::default();
         }
         let Some(repo) = self.repo() else {
-            return;
+            return Sections::default();
         };
         let Some(ticket) = self.ticket_id().and_then(|id| repo.get(id)) else {
-            return;
+            return Sections::default();
         };
         if let Some(watch) = self
             .model
@@ -120,7 +139,7 @@ impl Shell {
             }
         }
         let question = self.waiting_question(&ticket.id).is_some();
-        self.drawer = Sections::read(repo, ticket, self.document.as_deref(), question);
+        Sections::read(repo, ticket, self.document.as_deref(), question)
     }
 }
 

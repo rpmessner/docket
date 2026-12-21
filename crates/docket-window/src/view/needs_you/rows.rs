@@ -78,9 +78,9 @@ fn metadata(ticket: Option<&str>, status: Option<&str>) -> String {
         .join(" · ")
 }
 
-fn ask<'a>(root: &'a Path, q: &'a question::Question, done: bool) -> Entry<'a> {
+fn ask<'a>(root: &'a Path, q: &'a question::Question) -> Entry<'a> {
     let h = &q.header;
-    let status = (done || h.status != question::State::Open).then_some(match h.status {
+    let status = (h.status != question::State::Open).then_some(match h.status {
         question::State::Answered => "Answered",
         question::State::Withdrawn => "Withdrawn",
         question::State::NeedsEvidence => "Waiting for evidence",
@@ -102,13 +102,31 @@ fn ask<'a>(root: &'a Path, q: &'a question::Question, done: bool) -> Entry<'a> {
         1 => Some("1 picture".into()),
         n => Some(format!("{n} pictures")),
     };
+    let reopen = h.status == question::State::Open
+        && q.history
+            .iter()
+            .any(|entry| entry.action == question::Action::Reopen);
+    let date = if h.status == question::State::SetAside {
+        q.history
+            .iter()
+            .rev()
+            .find(|entry| entry.action == question::Action::SetAside)
+            .map_or(h.created.as_str(), |entry| entry.at.as_str())
+    } else {
+        &h.created
+    };
     Entry::new(
         Kind::Question,
         root,
         &h.id,
         &h.title,
-        h.answered.as_deref().unwrap_or(&h.created),
-        metadata(h.ticket.as_deref(), status.or(detail.as_deref())),
+        date,
+        metadata(
+            h.ticket.as_deref(),
+            status
+                .or(reopen.then_some("Reopened"))
+                .or(detail.as_deref()),
+        ),
     )
 }
 
@@ -203,7 +221,8 @@ fn go<'a>(shell: &'a Shell, repo: &'a docket_core::Repository, done: bool) -> Ve
 fn decisions<'a>(shell: &'a Shell, entries: &mut Vec<Entry<'a>>, now: &jiff::Zoned) {
     let ledger = &shell.desk.needs_you;
     let done = ledger.filter == Filter::Done;
-    let include = |kind| ledger.kind.is_none_or(|selected| selected == kind);
+    let aside = ledger.filter == Filter::SetAside;
+    let include = |kind| !aside && ledger.kind.is_none_or(|selected| selected == kind);
     for (index, checkout) in shell.ledger_checkouts() {
         let root = checkout.root.as_path();
         if include(Kind::Pull) && !done && checkout.lists_pulls() {
@@ -219,22 +238,20 @@ fn decisions<'a>(shell: &'a Shell, entries: &mut Vec<Entry<'a>>, now: &jiff::Zon
         let Some(repo) = checkout.readable() else {
             continue;
         };
-        if include(Kind::Question) {
+        if aside || (!done && include(Kind::Question)) {
             entries.extend(
                 shell
                     .repo_questions(index)
                     .iter()
                     .filter(|q| {
-                        if done {
-                            crate::answered::listed(q)
+                        if aside {
+                            q.header.status == question::State::SetAside
+                                && crate::questions::waiting(q)
                         } else {
-                            crate::questions::waiting(q)
+                            crate::questions::open_decision(q)
                         }
                     })
-                    .map(|q| {
-                        let row = ask(root, q, done);
-                        if done { row } else { row.dated(now) }
-                    }),
+                    .map(|q| ask(root, q).dated(now)),
             );
         }
         if include(Kind::Step) {
@@ -256,10 +273,17 @@ pub(super) fn entries(shell: &Shell) -> Vec<Entry<'_>> {
     let ledger = &shell.desk.needs_you;
     let now = jiff::Zoned::now();
     let mut entries = Vec::new();
-    if matches!(ledger.filter, Filter::Open | Filter::Done) {
+    if matches!(
+        ledger.filter,
+        Filter::Open | Filter::Done | Filter::SetAside
+    ) {
         decisions(shell, &mut entries, &now);
     }
-    if ledger.filter != Filter::Done && ledger.kind.is_none_or(|kind| kind == Kind::Mail) {
+    if matches!(
+        ledger.filter,
+        Filter::Open | Filter::Saved | Filter::Dismissed
+    ) && ledger.kind.is_none_or(|kind| kind == Kind::Mail)
+    {
         entries.extend(
             shell
                 .letters_in(ledger.filter.folder())

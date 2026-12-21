@@ -3,6 +3,7 @@ use docket_wire::Detail;
 use std::{env, fs, io::Write};
 
 const URL: &str = "https://github.com/demo/alpha/pull/7";
+const WARNING: &str = "Approval notice not confirmed";
 
 fn reinstall(s: &mut Session) {
     let model = Model::read(&s.dir.path().join("config.toml"));
@@ -40,6 +41,85 @@ fn approval_notices(s: &mut Session) -> usize {
         .iter()
         .filter(|r| matches!(&r.detail, Detail::NoticeSent { subject } if subject == &format!("pull {URL}")))
         .count()
+}
+
+fn exhaust_approval(s: &mut Session) {
+    fs::File::create_new(env::temp_dir().join("fail")).unwrap();
+    s.hit("Approve");
+    s.draw();
+    for _ in 0..5 {
+        reinstall(s);
+        s.draw();
+    }
+    let attempt = format!("docket pull show {URL} --json");
+    assert_eq!(messages().matches(&attempt).count(), 4, "{}", messages());
+}
+
+#[test]
+fn capped_approval_resends_only_its_notice() {
+    if !isolated("approval_retry::capped_approval_resends_only_its_notice") {
+        return;
+    }
+    let mut s = open();
+    let root = s.dir.path().join("alpha");
+    let line = format!("docket pull show {URL} --json");
+    exhaust_approval(&mut s);
+    assert!(s.visible(WARNING));
+    assert!(s.visible("approval slot"));
+    assert!(!s.visible("Approve"));
+    assert_eq!(approval_notices(&mut s), 0);
+    let store = docket_core::pull::receipt::Store::local(URL, &root, false).unwrap();
+    let head = crate::pulls::tests::HEAD;
+    let approval = store.approved_at(head).unwrap();
+
+    s.hit("Resend notice");
+    s.draw();
+    assert!(s.visible(WARNING));
+    assert!(s.visible("Resend notice"));
+    reinstall(&mut s);
+    assert_eq!(messages().matches(&line).count(), 5);
+
+    fs::remove_file(env::temp_dir().join("fail")).unwrap();
+    let attempt = docket_core::owner_ops::pull_notice::try_approval_attempt(&root, URL)
+        .unwrap()
+        .unwrap();
+    s.hit("Resend notice");
+    s.draw();
+    assert_eq!(messages().matches(&line).count(), 5);
+    assert!(s.visible(WARNING));
+    drop(attempt);
+    s.hit("Resend notice");
+    s.draw();
+    assert!(!s.visible(WARNING));
+    assert!(s.visible("Coordinator notified · t99"));
+    assert_eq!(messages().matches(&line).count(), 6);
+    assert_eq!(approval_notices(&mut s), 1);
+    assert_eq!(store.approved_at(head).unwrap(), approval);
+    assert_eq!(
+        docket_core::owner_ops::notice_book::load(&root)
+            .unwrap()
+            .other,
+        []
+    );
+}
+
+#[test]
+fn resend_rechecks_the_head_even_before_the_card_refreshes() {
+    if !isolated("approval_retry::resend_rechecks_the_head_even_before_the_card_refreshes") {
+        return;
+    }
+    let mut s = open();
+    exhaust_approval(&mut s);
+    assert!(s.visible("Resend notice"));
+    fs::remove_file(env::temp_dir().join("fail")).unwrap();
+    let pushed = SAMPLE.replace(crate::pulls::tests::HEAD, &"b".repeat(40));
+    stub(s.dir.path(), &format!("echo '{pushed}'"));
+    let before = messages();
+    s.hit("Resend notice");
+    s.draw();
+    assert_eq!(messages(), before);
+    assert!(!s.visible(WARNING));
+    assert!(s.visible("Approve"));
 }
 
 // Approve while the coordinator's terminal cannot be reached; once it can be,

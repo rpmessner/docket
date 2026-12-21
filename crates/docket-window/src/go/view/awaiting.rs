@@ -138,12 +138,13 @@ impl Shell {
             self.builds.as_deref(),
         );
         capacity.waiting_for_limit().then(|| {
-            let message = "Choose Set build limit below to let approved work start.";
+            let label = crate::builds::SET_GLOBAL_LIMIT;
+            let message = format!("Choose {label} below to let approved work start.");
             div()
                 .px_3()
                 .py_1()
                 .text_color(rgb(t.needs_you))
-                .map(crate::hit!(message))
+                .map(crate::hit!(message.clone()))
                 .child(message)
         })
     }
@@ -322,6 +323,50 @@ impl Shell {
             cx,
         )
     }
+    pub(super) fn desk_go_ready(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let proposal = docket_core::work_approval::check(ticket);
+        let state = graph::state(repo, ticket, self.live.as_ref());
+        let wait = wait_line(repo, ticket, state);
+        let eligible = crate::go::wording(ticket).label.is_none() && proposal.gaps.is_empty();
+        let actions = self.approval_buttons(Some(repo), ticket, eligible, t, cx);
+        let header = self.approval_card(
+            (ticket, proposal),
+            "",
+            (Some(repo), state, wait, self.live.as_ref()),
+            div(),
+            t,
+            cx,
+        );
+        let content = column().p_3().gap_3().child(header).child(
+            div()
+                .text_sm()
+                .text_color(rgb(t.muted))
+                .child("Approves work to start, not a pull request."),
+        );
+        let content = crate::scroll_cue::wrap(
+            div()
+                .id("review-ready-go")
+                .track_scroll(&self.go.scroll)
+                .overflow_y_scroll()
+                .min_h_0()
+                .flex_1()
+                .child(content),
+            &self.go.scroll,
+            t.background,
+            t,
+        );
+        column()
+            .flex_1()
+            .min_h_0()
+            .child(content)
+            .child(Self::review_action_rail(actions.justify_end(), t))
+    }
     fn approval_buttons(
         &self,
         repo: Option<&Repository>,
@@ -391,7 +436,11 @@ impl Shell {
             .text_size(px(11.5))
             .child(GoText.plain(
                 cx,
-                format!("{id} · {} · {age}", ticket.ticket_type.as_str()),
+                if age.is_empty() {
+                    format!("{id} · {}", ticket.ticket_type.as_str())
+                } else {
+                    format!("{id} · {} · {age}", ticket.ticket_type.as_str())
+                },
             ))
             .when(stale_claim(ticket, live), |m| {
                 m.child(
@@ -448,7 +497,7 @@ impl Shell {
                     None => c.child(parent_title),
                 }
             })
-            .child(card::answers(proposal, false, t, cx));
+            .child(card::answers(proposal, self.desk_go_reader(id), t, cx));
         let row = column()
             .map(crate::hit!(format!("approval row {id}")))
             .px(px(8.))

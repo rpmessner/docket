@@ -620,19 +620,22 @@ impl Shell {
                 || !self.repo().is_some_and(|r| {
                     let dashboard = self.dashboard(r);
                     let mode = self.filters().board;
-                    dashboard.rows.iter().any(|row| {
-                        row.cells
-                            .iter()
-                            .zip(&dashboard.headers)
-                            .any(|(cell, header)| {
-                                mode.visible(header.lane.state())
-                                    && if event == Event::ShowGraph {
-                                        cell.count > 0 && row.epic_id == Some(id)
-                                    } else {
-                                        cell.cards.iter().any(|c| c.ticket.id == id)
-                                    }
-                            })
-                    })
+                    (event == Event::Pick
+                        && mode.visible(docket_core::graph::State::Ready)
+                        && dashboard.handoffs.iter().any(|card| card.ticket.id == id))
+                        || dashboard.lanes.rows.iter().any(|row| {
+                            row.cells
+                                .iter()
+                                .zip(&dashboard.lanes.headers)
+                                .any(|(cell, header)| {
+                                    mode.visible(header.lane.state())
+                                        && if event == Event::ShowGraph {
+                                            cell.count > 0 && row.epic_id == Some(id)
+                                        } else {
+                                            cell.cards.iter().any(|c| c.ticket.id == id)
+                                        }
+                                })
+                        })
                 })
             {
                 return Err("not a board target".into());

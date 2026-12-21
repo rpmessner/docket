@@ -8,8 +8,6 @@ pub(super) struct Body {
     pub specified: usize,
     pub changes: BTreeMap<String, Vec<String>>,
     pub captures: Vec<String>,
-    /// Every picture in body order, wherever it sits. The viewer counts these too.
-    pub pictures: Vec<String>,
     pub rows: BTreeMap<String, Vec<[Cell; 2]>>,
     pub ambiguous: bool,
 }
@@ -17,6 +15,7 @@ pub(super) struct Body {
 pub(super) struct Cell {
     text: String,
     pub images: Vec<String>,
+    pub marked_new: bool,
 }
 
 impl Body {
@@ -55,7 +54,10 @@ impl Body {
         }
     }
 
-    pub(super) fn parse(source: &str) -> Self {
+    pub(super) fn parse(source: &str) -> Result<Self, ()> {
+        if source.len() > super::PULL_BODY_LIMIT {
+            return Err(());
+        }
         let mut body = Self::default();
         let mut section = String::new();
         let mut line = String::new();
@@ -65,8 +67,9 @@ impl Body {
         let mut events = Parser::new_ext(
             source,
             Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH,
-        );
-        while let Some(event) = events.next() {
+        )
+        .into_offset_iter();
+        while let Some((event, range)) = events.next() {
             if let Event::Start(
                 tag @ (Tag::BlockQuote(_)
                 | Tag::CodeBlock(_)
@@ -75,17 +78,13 @@ impl Body {
                 | Tag::Image { .. }),
             ) = &event
             {
-                if let Tag::Image { dest_url, .. } = tag {
-                    body.pictures.push(dest_url.to_string());
-                    if let Some(cell) = cells.last_mut() {
-                        cell.images.push(dest_url.to_string());
-                    }
+                if let Tag::Image { dest_url, .. } = tag
+                    && let Some(cell) = cells.last_mut()
+                {
+                    cell.images.push(dest_url.to_string());
                 }
                 let mut depth = 1usize;
-                for nested in events.by_ref() {
-                    if let Event::Start(Tag::Image { dest_url, .. }) = &nested {
-                        body.pictures.push(dest_url.to_string());
-                    }
+                for (nested, _) in events.by_ref() {
                     if matches!(nested, Event::Start(_)) {
                         depth = depth.saturating_add(1);
                     }
@@ -130,7 +129,10 @@ impl Body {
                 body.line(&section, &line);
                 line.clear();
             } else if matches!(event, Event::Start(Tag::TableCell)) {
-                cells.push(Cell::default());
+                cells.push(Cell {
+                    marked_new: source.get(range).is_some_and(|raw| raw.trim() == "new"),
+                    ..Cell::default()
+                });
             } else if matches!(event, Event::End(TagEnd::TableHead)) {
                 table = section == "Evidence"
                     && cells
@@ -151,6 +153,6 @@ impl Body {
                 cells.clear();
             }
         }
-        body
+        Ok(body)
     }
 }

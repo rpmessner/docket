@@ -94,45 +94,33 @@ fn direct_footer() {
         return;
     }
     for width in [240_u16, 658, 1198] {
+        let (count, limit) = if width == 1198 {
+            ("3 running in all projects", "Limit for all projects: 8")
+        } else {
+            ("3 running", "Limit: 8")
+        };
         for (state, labels) in [
-            (
-                "well",
-                ["Coordinator: t42", "Focus", "3 running", "Builds: 8"],
-            ),
+            ("well", ["Coordinator: t42", "Focus", count, limit]),
             (
                 "none",
-                [
-                    "No coordinator",
-                    "Start coordinator",
-                    "3 running",
-                    "Builds: 8",
-                ],
+                ["No coordinator", "Start coordinator", count, limit],
             ),
             (
                 "attention",
                 [
                     "Herdr offline",
-                    "3 stalled",
+                    "",
                     if width == 658 {
-                        "Running: unknown · Waiting for Herdr"
-                    } else {
                         "Running: unknown · Approved work waits for Herdr"
+                    } else {
+                        "Running in all projects: unknown · Approved work waits for Herdr"
                     },
-                    "Set build limit",
+                    "Set limit for all projects",
                 ],
             ),
         ] {
             let mut s = fixture(width, state);
-            if state == "attention" {
-                let chip = s.bounds("3 stalled");
-                s.app.update(|cx| {
-                    let text = &cx.global::<crate::input_tests::TextTargets>().0["stalled label"];
-                    assert_eq!(text.text(), "3 stalled");
-                    let bounds = text.bounds();
-                    assert!(bounds.left() >= chip.left() && bounds.right() <= chip.right());
-                    assert!(bounds.top() >= chip.top() && bounds.bottom() <= chip.bottom());
-                });
-            }
+            assert!(!s.visible("stalled chip"));
             if width == 240 {
                 let panel = s.bounds("footer panel");
                 let second = if state == "none" { "Start" } else { labels[1] };
@@ -142,7 +130,10 @@ fn direct_footer() {
                     second,
                     "running status",
                     "build indicator",
-                ] {
+                ]
+                .into_iter()
+                .filter(|label| !label.is_empty())
+                {
                     let cell = s.bounds(label);
                     assert!(
                         cell.left() >= left
@@ -166,11 +157,15 @@ fn direct_footer() {
             let mut left = panel.left();
             let t = s.window_theme();
             let colors = if state == "attention" {
-                [t.colors[0], t.colors[2], t.muted, t.colors[0]]
+                [t.colors[0], t.needs_you, t.muted, t.colors[0]]
             } else {
-                [t.foreground; 4]
+                [t.foreground, t.foreground, t.muted, t.foreground]
             };
-            for (label, color) in labels.into_iter().zip(colors) {
+            for (label, color) in labels
+                .into_iter()
+                .zip(colors)
+                .filter(|(label, _)| !label.is_empty())
+            {
                 let cell = s.bounds(label);
                 assert!(
                     cell.left() >= left
@@ -182,7 +177,6 @@ fn direct_footer() {
                 left = cell.right();
                 assert_ink(&frame, cell, color);
             }
-            assert_eq!(s.visible("3 stalled"), state == "attention");
         }
     }
 }
@@ -195,17 +189,23 @@ fn one_line_footer_fits_whole_labels() {
     ) {
         return;
     }
-    let full_slots = "Running: unknown · Approved work waits for Herdr";
+    let full_slots = "Running in all projects: unknown · Approved work waits for Herdr";
     let partial_herdr = "Herdr's hc not found at ~/.local/bin/hc or on PATH";
     for (width, state, herdr, slots, checkins) in [
         (
             658,
             "missing",
             "Herdr: hc not found",
-            "Running: unknown · Waiting for Herdr",
+            "Running: unknown · Approved work waits for Herdr",
             false,
         ),
-        (900, "missing", "Herdr: hc not found", full_slots, true),
+        (
+            900,
+            "missing",
+            "Herdr: hc not found",
+            "Running: unknown · Approved work waits for Herdr",
+            true,
+        ),
         (1198, "missing", partial_herdr, full_slots, true),
         (1198, "quiet", "Herdr offline", full_slots, true),
     ] {
@@ -250,19 +250,20 @@ fn footer_keeps_whole_words_below_the_pictured_width() {
     assert_unclipped(&mut s, "coordinator status", 12.5);
     assert_unclipped(&mut s, "running status", 11.8);
     assert!(s.bounds("build indicator").right() <= s.bounds("footer panel").right());
-    s.check_selectable("hc not found", "hc not");
+    s.check_selectable("Herdr: hc not found", "Herdr: hc");
 
     let mut s = fixture(240, "missing");
     assert_unclipped(&mut s, "coordinator status", 12.5);
     let panel = s.bounds("footer panel");
-    let chip = s.bounds("3 stalled");
+    assert!(!s.visible("stalled chip"));
     let limit = s.bounds("Limit");
-    assert!(chip.right() <= limit.left() && limit.right() <= panel.right());
-    assert!(!s.visible("Running"));
+    let running = s.bounds("Running");
+    assert!(s.bounds("coordinator status").right() <= running.left());
+    assert!(running.right() <= limit.left() && limit.right() <= panel.right());
     assert_tooltip(
         &mut s,
-        "Limit",
-        "Set build limit · Running: unknown · Approved work waits for Herdr",
+        "Running",
+        "Running in all projects: unknown · Approved work waits for Herdr",
     );
 }
 
@@ -373,7 +374,7 @@ fn footer_ended_and_full() {
             "3 running · Approved work waits: limit reached",
             theme.muted,
         ),
-        ("Builds: 3", theme.foreground),
+        ("Limit: 3", theme.foreground),
     ] {
         assert_ink(&frame, s.bounds(label), color);
     }
@@ -421,10 +422,10 @@ fn footer_tab_order() {
     super::key(&mut s, "enter");
     assert!(s.visible("Global-+"));
     for label in [
-        "Builds: 7",
-        "Builds: 8",
-        "Set build limit",
-        "3 running · repo 3/1",
+        "Limit: 7",
+        "Limit: 8",
+        "Set limit for all projects",
+        "alpha: 3 of 1",
     ] {
         super::key(&mut s, "tab");
         super::key(&mut s, "space");

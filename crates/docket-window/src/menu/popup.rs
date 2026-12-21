@@ -426,7 +426,7 @@ impl Shell {
                     self.pin(&root, cx);
                 }
             }
-            Subject::Pull(root, url, _) => self.run_pull_menu(&root, url, action, cx),
+            Subject::Pull(root, url, _) => self.run_pull_menu(&root, url, action, w, cx),
             Subject::Question(_, id) => {
                 if let Action::Inspect(i) = action {
                     self.click_question(&id, crate::questions::Command::Inspect(i), cx);

@@ -154,15 +154,25 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
 fn list_holds(
     repo: &Repository,
     holds: &BTreeMap<String, docket_core::pickup::Hold>,
+    config: &docket_core::coordinator::Config,
 ) -> Result<(), CliError> {
+    use crate::parked_hold::ParkedWait;
+    use docket_core::pickup::HoldKind;
+
     #[derive(serde::Serialize)]
     struct Listed<'a> {
         #[serde(flatten)]
         hold: &'a docket_core::pickup::Hold,
+        #[serde(flatten)]
+        parked_wait: Option<ParkedWait<'a>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         other_open_ask: Option<&'a String>,
     }
     let others = repo.other_open_asks(holds)?;
+    let read_succeeded = holds
+        .values()
+        .any(|hold| matches!(hold.kind(), Some(HoldKind::ParkedRepo(_))))
+        && docket_core::herdr::snapshot().is_ok();
     let rows: BTreeMap<_, _> = holds
         .iter()
         .map(|(id, hold)| {
@@ -170,6 +180,7 @@ fn list_holds(
                 id,
                 Listed {
                     hold,
+                    parked_wait: ParkedWait::observe(hold, config, read_succeeded),
                     other_open_ask: others.get(id),
                 },
             )
@@ -184,8 +195,9 @@ fn hold_or_release(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
         if !args.words.is_empty() || options.len() != 1 {
             return Err(usage("use hold --list without a ticket or reason").into());
         }
-        let holds = repo.active_holds(&docket_core::coordinator::Config::read()?.repos)?;
-        return list_holds(&repo, &holds);
+        let config = docket_core::coordinator::Config::read()?;
+        let holds = repo.active_holds(&config.repos)?;
+        return list_holds(&repo, &holds, &config);
     }
     let [id] = args.words.as_slice() else {
         return Err(usage("give one ticket id").into());

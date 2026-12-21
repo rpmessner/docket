@@ -168,6 +168,20 @@ impl Claimed {
             }
         }
     }
+
+    pub(super) fn observe_window(
+        &self,
+        snapshot: &mut std::io::Result<docket_core::herdr::Snapshot>,
+    ) {
+        self.observe(snapshot);
+        if let Ok(observed) = snapshot {
+            observed.inspect_live_usage_limits(
+                self.0
+                    .iter()
+                    .flat_map(|(_, ids)| ids.iter().map(String::as_str)),
+            );
+        }
+    }
 }
 
 type InitiativeLinks = BTreeMap<PathBuf, BTreeMap<String, docket_core::coordinator::link::Link>>;
@@ -211,6 +225,9 @@ pub(super) struct StageFeed {
     targets: BTreeMap<PathBuf, (PathBuf, Vec<String>)>,
 }
 
+type StagesByRoot = BTreeMap<PathBuf, crate::graph::stages::Stages>;
+type HandoffsByRoot = BTreeMap<PathBuf, BTreeMap<String, crate::display_state::QueueEvidence>>;
+
 impl StageFeed {
     fn new(notices: &mut Vec<String>) -> Self {
         match Watch::new() {
@@ -232,26 +249,35 @@ impl StageFeed {
         }
     }
 
-    pub(super) fn read(&self) -> BTreeMap<PathBuf, crate::graph::stages::Stages> {
-        self.targets
-            .iter()
-            .map(|(root, (main, ids))| {
-                let stages = ids
-                    .iter()
-                    .filter_map(|id| {
-                        let Ok(record) = docket_core::doc::read_loop_in(main, id) else {
-                            return None;
-                        };
-                        let (stage, off_graph) = record.current_stage()?;
-                        Some((
-                            id.clone(),
-                            crate::graph::stages::Stage::new(stage, off_graph),
-                        ))
-                    })
-                    .collect();
-                (root.clone(), stages)
-            })
-            .collect()
+    pub(super) fn read(&self) -> (StagesByRoot, HandoffsByRoot) {
+        let mut stages_by_root = BTreeMap::new();
+        let mut handoffs_by_root = BTreeMap::new();
+        for (root, (main, ids)) in &self.targets {
+            let mut stages = BTreeMap::new();
+            let mut handoffs = BTreeMap::new();
+            for id in ids {
+                let Ok(record) = docket_core::doc::read_loop_in(main, id) else {
+                    continue;
+                };
+                let observed = record.current_stage();
+                if let Some((stage, off_graph)) = observed {
+                    stages.insert(
+                        id.clone(),
+                        crate::graph::stages::Stage::new(stage, off_graph),
+                    );
+                }
+                if let Some(evidence) = crate::display_state::QueueEvidence::read(
+                    main,
+                    id,
+                    observed.map(|(stage, _)| stage),
+                ) {
+                    handoffs.insert(id.clone(), evidence);
+                }
+            }
+            stages_by_root.insert(root.clone(), stages);
+            handoffs_by_root.insert(root.clone(), handoffs);
+        }
+        (stages_by_root, handoffs_by_root)
     }
 }
 
@@ -281,7 +307,8 @@ pub(super) struct Model {
     // optimistic drawer edit must not manufacture a second Go edge.
     pub queue: BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
-    pub stages: BTreeMap<PathBuf, crate::graph::stages::Stages>,
+    pub stages: StagesByRoot,
+    pub handoffs: HandoffsByRoot,
     pub stage_feed: StageFeed,
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
@@ -353,7 +380,7 @@ impl Model {
                 })
                 .collect(),
         );
-        self.claimed.observe(&mut snapshot);
+        self.claimed.observe_window(&mut snapshot);
         self.global = self.routing.global_link(&snapshot);
         self.routes = self.routing.links(&snapshot);
         self.initiative_ids = InitiativeIds(std::sync::Arc::new(
@@ -684,7 +711,7 @@ impl Model {
                 .push(format!("Could not read {}: {e}.", config.display())),
         }
         model.refresh_parking();
-        model.stages = model.stage_feed.read();
+        (model.stages, model.handoffs) = model.stage_feed.read();
         let snapshot = model.feed.read();
         model.set_questions(snapshot);
         model
@@ -795,7 +822,7 @@ mod tests {
                 .is_ready()
         );
         assert_eq!(
-            model.stage_feed.read()[root]["test-1"],
+            model.stage_feed.read().0[root]["test-1"],
             crate::graph::stages::Stage::new("review", true)
         );
     }

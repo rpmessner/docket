@@ -6,7 +6,7 @@ use super::{
 use crate::{
     Repository, RepositoryError,
     design_review::{Designs, Review},
-    evidence::{PICTURE_LIMIT, Source},
+    evidence::Source,
     forge::{self, Repo},
     pull::{
         receipt::{Store, Verdict},
@@ -101,13 +101,13 @@ pub fn design_evidence(
         &pull.base_ref_oid,
         &pull.head_ref_oid,
     );
-    if review.tickets.is_empty() {
+    if review.tickets.is_empty() && review.gaps.is_empty() {
         DesignEvidence::Unmarked
     } else if review.unreadable {
         DesignEvidence::Unreadable(review)
     } else if !pull.url.eq_ignore_ascii_case(&repo.pull(pull.number)) {
         DesignEvidence::WrongOrigin(review)
-    } else if review.images.is_empty() || review.images.len() > PICTURE_LIMIT {
+    } else if review.images.is_empty() {
         DesignEvidence::Checked(review)
     } else {
         DesignEvidence::NeedsPictures(review)
