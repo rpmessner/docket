@@ -191,7 +191,8 @@ mod tests {
         let dir = runtime();
         let root = dir.path().join("docket");
         drop(UnixListener::bind(root.join("17.sock")).expect("stale"));
-        let first = UnixListener::bind(root.join("18.sock")).expect("first");
+        let first_path = root.join("18.sock");
+        let first = UnixListener::bind(&first_path).expect("first");
         let second = UnixListener::bind(root.join("19.sock")).expect("second");
         std::os::unix::fs::symlink("19.sock", root.join("20.sock")).expect("alias");
         let result = ui(&dir)
@@ -237,14 +238,19 @@ mod tests {
                 .status
                 .success()
         );
+        // A concurrent fork can keep the listener open until exec closes its inherited fd.
+        let inherited = first.try_clone().expect("duplicate listener");
+        std::fs::remove_file(&first_path).expect("unlink retired listener");
         drop(first);
+        let result = ui(&dir)
+            .args(["send", "graph"])
+            .output()
+            .expect("only live");
+        drop(inherited);
         assert!(
-            ui(&dir)
-                .args(["send", "graph"])
-                .output()
-                .expect("only live")
-                .status
-                .success()
+            result.status.success(),
+            "{}",
+            std::str::from_utf8(&result.stderr).expect("stderr")
         );
         server.join().expect("server");
         assert!(root.join("17.sock").exists());
