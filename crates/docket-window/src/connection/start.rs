@@ -1,5 +1,8 @@
 //! One in-flight owner request per main checkout and scope, including linked worktrees.
-use super::LaunchNotice;
+use super::{
+    LaunchNotice,
+    resume::{Slot, UNCONFIRMED},
+};
 use crate::Shell;
 use docket_core::coordinator::{
     Config, Route,
@@ -322,6 +325,17 @@ fn changed_route(
     }
 }
 
+fn unconfirmed(address: &str, before: &Link, after: &Link) -> String {
+    if before.stopped.is_some() && before.stopped == after.stopped {
+        UNCONFIRMED.into()
+    } else {
+        format!(
+            "Herdr did not confirm {address} as coordinator within {} seconds. Check the terminal.",
+            APPEARANCE_TIMEOUT.as_secs()
+        )
+    }
+}
+
 pub(super) fn launch(
     config: &Config,
     root: &Path,
@@ -341,11 +355,17 @@ pub(super) fn launch(
     if before.state(false) == State::Offline {
         return (Some(before), Err("Herdr is offline.".into()));
     }
+    if original.stopped.is_some() && before.stopped != original.stopped {
+        return (
+            Some(before),
+            Err("Sessions changed. No start command ran.".into()),
+        );
+    }
     if before.main != original.main || before.route != original.route {
         let result = changed_route(&before, original, expected);
         return (Some(before), result);
     }
-    let Ok(confirmed) = step(before.state(false), event) else {
+    let Ok(confirmed) = step(before.window_state(false), event) else {
         return (
             Some(before),
             Err("Sessions changed. No start command ran.".into()),
@@ -420,13 +440,8 @@ pub(super) fn launch(
             {
                 return fallback(format!("Terminal {chat} is gone."));
             }
-            return (
-                Some(link),
-                Err(format!(
-                    "Herdr did not confirm {address} as coordinator within {} seconds. Check the terminal.",
-                    APPEARANCE_TIMEOUT.as_secs()
-                )),
-            );
+            let reason = unconfirmed(address, &before, &link);
+            return (Some(link), Err(reason));
         }
         std::thread::sleep(Duration::from_millis(500));
     }
@@ -434,7 +449,10 @@ pub(super) fn launch(
 
 impl Shell {
     pub(crate) fn starting(&self, link: &Link) -> bool {
-        self.connections.pending.get(&link.main) == Some(&State::Starting)
+        matches!(
+            self.connections.pending.get(&link.main),
+            Some(State::Starting | State::Resuming)
+        )
     }
 
     pub(super) fn coordinator_action(&mut self, root: &Path, event: Event, cx: &mut Context<Self>) {
@@ -442,44 +460,68 @@ impl Shell {
         let Some(link) = model.routes.get(root) else {
             return;
         };
-        let state = self
-            .connections
-            .pending
-            .get(&link.main)
-            .copied()
-            .unwrap_or_else(|| link.state(self.delivery_trouble(root)));
+        let state = self.repo_coordinator_state(root, link);
         let Ok(next) = step(state, event) else { return };
+        if next.to == State::Resuming && matches!(self.connections.choosing.get(root), Some(Ok(())))
+        {
+            return;
+        }
         if !matches!(
             next.effects,
             [Effect::FocusTerminal | Effect::Launch | Effect::LaunchFresh]
         ) {
             return;
         }
+        let slot = Slot::Repo(root.to_owned());
         let Some(command) = model.routing.launcher(root) else {
+            if next.to == State::Resuming
+                && let Some(address) = &link.stopped
+            {
+                self.connections.resume.fail(
+                    slot,
+                    address.clone(),
+                    "Launcher needed. Set coordinator_start.".into(),
+                );
+                cx.notify();
+            }
             return;
         };
         let original = link.clone();
         self.connections.pending.insert(link.main.clone(), next.to);
         self.connections.launch_notices.remove(root);
+        self.connections.resume.clear_failure(&slot);
         let config = model.routing.clone();
         let root = root.to_owned();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (main, root, link, result) = cx
+            let (main, root, link, result, config, stopped) = cx
                 .background_spawn(async move {
                     let (link, result) = launch(&config, &root, None, &original, &command, event);
-                    (original.main, root, link, result)
+                    let stopped = original
+                        .stopped
+                        .filter(|a| link.as_ref().and_then(|l| l.stopped.as_ref()) == Some(a));
+                    (original.main, root, link, result, config, stopped)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
                 shell.connections.pending.remove(&main);
+                if next.to == State::Resuming
+                    && shell.model.as_ref().is_none_or(|m| m.routing != config)
+                {
+                    cx.notify();
+                    return;
+                }
                 shell.replace_link(&root, link, cx);
-                if result.is_ok() && next.to == State::Starting {
+                if result.is_ok() && matches!(next.to, State::Starting | State::Resuming) {
                     shell.wake_ready(cx);
                 }
                 let notice = match result {
                     Ok(Outcome::Connected) => None,
                     Ok(Outcome::CoordinatorOnly) => Some(LaunchNotice::CoordinatorOnly),
+                    Err(reason) if let Some(address) = stopped => {
+                        shell.connections.resume.fail(slot, address, reason);
+                        None
+                    }
                     Err(reason) if reason.starts_with("error:") || reason.contains(": error:") => {
                         Some(LaunchNotice::Diagnostic(reason))
                     }

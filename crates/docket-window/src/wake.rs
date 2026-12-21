@@ -819,7 +819,7 @@ impl Shell {
                     let mut snapshot = docket_core::herdr::window_snapshot();
                     claimed.observe(&mut snapshot);
                     (
-                        config.global(&snapshot),
+                        config.global_link(&snapshot),
                         config.links(&snapshot),
                         config.notice_scopes(&snapshot),
                         snapshot,

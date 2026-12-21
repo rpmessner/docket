@@ -49,6 +49,7 @@ pub(crate) struct Terminal {
     state: State,
     pub(crate) labels: Option<Labels>,
     pub(crate) cwd: Option<PathBuf>,
+    argv: Option<Vec<String>>,
     #[serde(default)]
     pub(crate) pid: Option<u32>,
     pub(crate) status: Option<Status>,
@@ -58,6 +59,7 @@ pub(crate) struct Terminal {
 pub(crate) struct Program {
     pub(crate) name: String,
     pub(crate) cwd: Option<PathBuf>,
+    argv: Option<Vec<String>>,
     #[serde(default)]
     pub(crate) pid: Option<u32>,
 }
@@ -159,6 +161,18 @@ impl Terminal {
             return Err("agent no longer in foreground");
         }
         Ok(&status.state)
+    }
+
+    /// Match the launcher's `agent_running` and `retire` checks. Do not treat a
+    /// busy foreground job (or a missing argv) as a shell ready to replace.
+    pub(crate) fn recoverable_shell(&self, role: &str) -> bool {
+        self.live()
+            && self.labels.as_ref().and_then(|l| l.role.as_deref()) == Some(role)
+            && self.foreground_agent().is_err()
+            && self.argv.as_ref().is_some_and(|argv| {
+                !argv.is_empty()
+                    && self.foreground.as_ref().and_then(|p| p.argv.as_ref()) == Some(argv)
+            })
     }
 
     /// A coordinator running a child command still owns its agent. Delivery re-checks its state.

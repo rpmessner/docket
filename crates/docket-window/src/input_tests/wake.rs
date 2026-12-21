@@ -11,6 +11,7 @@ mod executable;
 mod marked_pull;
 mod onboarding;
 mod reflow;
+mod resume;
 mod scoped;
 mod send_back;
 mod slots;
@@ -38,7 +39,11 @@ pub(crate) fn isolated_case(test: &str, case: &str) -> bool {
         tempfile::tempdir()
     }
     .expect("bin");
-    recording_herdr(bin.path());
+    if test.starts_with("resume::") {
+        resume::recording_herdr(bin.path());
+    } else {
+        recording_herdr(bin.path());
+    }
     recording_desktop(bin.path());
     run_isolated(test, case, &bin)
 }
@@ -2691,8 +2696,18 @@ esac"#,
         s.hit("All projects");
         s.bounds("No global coordinator");
         assert!(!s.visible("Start coordinator"));
-        s.hit("global-start");
-        s.bounds("Global coordinator: t99");
+        s.hit("Start global coordinator");
+        s.bounds("Global coordinator · Live");
+        assert!(!s.visible("Global coordinator: t99"));
+        let position = s.bounds("Global coordinator · Live").center();
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.draw();
+        s.wait(1000);
+        s.draw();
+        s.bounds("Tooltip Global coordinator · Live · t99");
         // Simulate a loaded host during Focus's live identity check.
         let read = bin.join("focus-read");
         if !read.exists() {
@@ -2724,7 +2739,7 @@ esac"#,
         assert!(!s.visible("global-fresh"));
         watch_shot(&mut s, &format!("global-ended-{width}"));
         s.hit("global-resume");
-        s.bounds("Global coordinator: t99");
+        s.bounds("Global coordinator · Live");
         assert_eq!(
             fs::read_to_string(bin.join("calls")).unwrap(),
             "--global --focus\n--global --focus --expect t99\n--global --focus\n"
@@ -4325,14 +4340,14 @@ fn two_tickets_one_build() {
             .unwrap();
     }
     reload(&mut s, Some("t99"));
-    s.bounds("1 running");
-    s.bounds("Builds: 8");
+    s.bounds("1 running in all projects");
+    s.bounds("Limit for all projects: 8");
     assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
     s.bounds("building test-1.1");
     s.bounds("building test-2");
-    assert!(!s.visible("Choose Set build limit below to let approved work start."));
+    assert!(!s.visible("Choose Set limit for all projects below to let approved work start."));
     assert_eq!(messages(), "");
 }
 
@@ -4343,10 +4358,14 @@ fn pickup_shot(s: &mut Session, width: f32, view: &str) {
 }
 
 fn check_limit_prompt(s: &mut Session, width: f32) {
-    s.bounds("1 running");
-    let label = "Set build limit";
+    s.bounds(if width < 860. {
+        "1 running"
+    } else {
+        "1 running in all projects"
+    });
+    let label = "Set limit for all projects";
     assert!(s.bounds(label).right() <= gpui::px(width));
-    s.bounds("Choose Set build limit below to let approved work start.");
+    s.bounds("Choose Set limit for all projects below to let approved work start.");
     pickup_shot(s, width, "go");
     s.hit(label);
     s.bounds("Global-Clear");
