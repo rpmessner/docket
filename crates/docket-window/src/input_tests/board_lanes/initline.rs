@@ -91,10 +91,10 @@ echo "$3" > "$TMPDIR/started""#,
 
 fn fixture(view: &str, width: f32, selection: usize, before: bool) -> Session {
     let height = match (view, width, before) {
-        ("line", 658., false) => 748.,
-        ("line", 658., true) => 734.,
-        ("line", _, false) => 777.,
-        ("line", _, true) => 763.,
+        ("line", 658., false) => 768.,
+        ("line", 658., true) => 754.,
+        ("line", _, false) => 809.,
+        ("line", _, true) => 795.,
         _ => 800.,
     };
     let mut data = DATA;

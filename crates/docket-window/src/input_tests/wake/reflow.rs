@@ -129,16 +129,23 @@ fn mail_reflow(width: f32, folder: Folder, index: usize) {
         s.hit("Dismissed");
     }
     let measure = |s: &mut Session| {
+        let origin = s.bounds("review desk queue").origin;
+        let mut bounds = |name: &str| {
+            let mut rect = s.bounds(name);
+            rect.origin = rect.origin.relative_to(&origin);
+            rect
+        };
         (
-            s.bounds(&row),
-            s.bounds(&below).origin,
-            ["title", "project"].map(|cell| s.bounds(&format!("decision {cell} {title}"))),
+            bounds(&row),
+            bounds(&below).origin,
+            ["title", "project"].map(|cell| bounds(&format!("decision {cell} {title}"))),
         )
     };
     let rest = measure(&mut s);
     assert!(rest.0.bottom() <= rest.1.y);
-    for cell in rest.2 {
-        pointer(&mut s, cell.center());
+    for cell in ["title", "project"] {
+        let position = s.bounds(&format!("decision {cell} {title}")).center();
+        pointer(&mut s, position);
         assert_eq!(rest, measure(&mut s), "hover {row} at {width}");
     }
     s.hit(&row);

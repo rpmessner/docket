@@ -127,6 +127,7 @@ fn named_map_work_has_its_own_approval_group() {
     s.hit("decision Survey canal crossings");
     s.bounds("Map 1");
     s.bounds("Canal Access Map");
+    s.click_target("desk queue tab");
     s.click_target("Review work approvals");
 
     s.bounds("Approved 31");

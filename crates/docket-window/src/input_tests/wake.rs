@@ -4782,7 +4782,7 @@ fn go_tab_retries_single_and_batch_while_another_checkout_is_open() {
         return;
     }
     for batch in [false, true] {
-        let mut s = Session::sized(1198., 689.);
+        let mut s = Session::sized(1198., 854.);
         stub(s.dir.path(), "echo '[]'");
         let root = s.dir.path().join("alpha");
         if batch {
