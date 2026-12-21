@@ -459,9 +459,10 @@ impl Shell {
         path: Option<&OsStr>,
     ) -> Result<RowDetails, &'static str> {
         let mut approvals = BTreeMap::new();
-        let route = (!watched)
-            .then(|| Config::read().ok().filter(|config| config.contains(root)))
-            .flatten();
+        let route = match (!watched).then(Config::read) {
+            Some(Ok(config)) if config.contains(root) => Some(config),
+            _ => None,
+        };
         let merge_info = forge::merge_info::Reader::new(path);
         for row in rows {
             if !repo.pull(row.number).eq_ignore_ascii_case(&row.url) {

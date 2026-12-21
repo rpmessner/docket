@@ -59,7 +59,10 @@ impl<'a> Reader<'a> {
         store: &Store<'_>,
         command: Command,
     ) -> Option<T> {
-        serde_json::from_slice(&self.read(store, command, 524_288)?).ok()
+        let Ok(value) = serde_json::from_slice(&self.read(store, command, 524_288)?) else {
+            return None;
+        };
+        Some(value)
     }
 
     fn read(&self, store: &Store<'_>, command: Command, limit: u64) -> Option<Vec<u8>> {
@@ -68,14 +71,16 @@ impl<'a> Reader<'a> {
         if remaining.is_zero() {
             return None;
         }
-        forge::response(docket_platform::checkout::run(
+        let Ok(bytes) = forge::response(docket_platform::checkout::run(
             store.checkout(),
             self.path,
             remaining.min(Duration::from_secs(5)),
             limit,
             command,
-        ))
-        .ok()
+        )) else {
+            return None;
+        };
+        Some(bytes)
     }
 
     pub(in crate::pulls) fn evaluate(&self, store: &Store<'_>, pull: &Pull) -> MergeInfo {
@@ -178,7 +183,7 @@ impl Live {
 
 fn read_changes(
     pull: &Pull,
-    live: impl Fn() -> Option<Live>,
+    mut live: impl FnMut() -> Option<Live>,
     page: impl FnMut(u64) -> Option<Vec<docket_core::pull::records::ChangedFile>>,
 ) -> Option<FileList> {
     let before = live().filter(|live| live.matches(pull))?;

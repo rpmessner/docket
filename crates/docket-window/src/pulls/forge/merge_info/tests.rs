@@ -1,7 +1,6 @@
 use super::{FileList, Live, read_changes};
 use crate::pulls::{Pull, forge::parse, tests::SAMPLE};
 use docket_core::pull::records::ChangedFile;
-use std::cell::Cell;
 
 fn fixture() -> (Pull, impl Fn() -> Live) {
     let base = "b".repeat(40);
@@ -60,20 +59,26 @@ fn no_file_read_for_a_head_other_than_the_displayed_head() {
 #[test]
 fn discards_paths_if_the_base_moves_during_pagination() {
     let (row, metadata) = fixture();
-    let paged = Cell::new(false);
-    let live = || {
-        let mut live = metadata();
-        if paged.get() {
-            live.base_ref_oid = "d".repeat(40);
-        }
-        Some(live)
-    };
+    let mut pins = [
+        metadata(),
+        Live {
+            base_ref_oid: "d".repeat(40),
+            ..metadata()
+        },
+    ]
+    .into_iter();
+    let mut pages = Vec::new();
     assert_eq!(
-        read_changes(&row, live, |_| {
-            paged.set(true);
-            Some(renamed_from_protected())
-        }),
+        read_changes(
+            &row,
+            || pins.next(),
+            |page| {
+                pages.push(page);
+                Some(renamed_from_protected())
+            }
+        ),
         None
     );
-    assert!(paged.get());
+    assert_eq!(pages, [1]);
+    assert!(pins.next().is_none());
 }

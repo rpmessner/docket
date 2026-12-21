@@ -22,7 +22,7 @@ fn personal_card_shows_both_outstanding_requirements() {
 fn personal_cards_remove_each_chip_as_its_requirement_is_met() {
     let mut s = personal();
     assert_eq!(visible_chips(&mut s, "alpha", 8), [REVIEW]);
-    assert!(visible_chips(&mut s, "alpha", 9).is_empty());
+    assert_eq!(visible_chips(&mut s, "alpha", 9), Vec::<&str>::new());
 }
 
 #[test]
@@ -33,7 +33,7 @@ fn an_older_heads_requirements_do_not_render_on_a_new_head() {
     });
     s.draw();
     assert!(s.visible("https://github.com/demo/alpha/pull/7 branch"));
-    assert!(visible_chips(&mut s, "alpha", 7).is_empty());
+    assert_eq!(visible_chips(&mut s, "alpha", 7), Vec::<&str>::new());
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn all_projects_keeps_requirements_on_the_branch_row_of_full_cards() {
     });
     s.draw();
     assert!(s.visible("Production") && s.visible("Prototyping"));
-    assert!(visible_chips(&mut s, "alpha", 7).is_empty());
+    assert_eq!(visible_chips(&mut s, "alpha", 7), Vec::<&str>::new());
     assert_eq!(visible_chips(&mut s, "beta", 7), [BUILD]);
     assert_eq!(visible_chips(&mut s, "beta", 8), [PROTECTED]);
     let branch = s.bounds("https://github.com/demo/beta/pull/7 branch");
@@ -69,7 +69,7 @@ fn a_verdict_allowed_by_another_route_does_not_list_typed_requirements() {
     });
     s.draw();
     assert!(s.visible("Personal"));
-    assert!(visible_chips(&mut s, "alpha", 7).is_empty());
+    assert_eq!(visible_chips(&mut s, "alpha", 7), Vec::<&str>::new());
 }
 
 fn personal() -> Session {
