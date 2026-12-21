@@ -190,12 +190,29 @@ impl Config {
         }
         lines
     }
+    fn checkout_keys(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.repos.iter().cloned().map(docket_platform::expand_home)
+    }
+
+    /// Parking state for an exact coordinator key that still names a main checkout.
+    #[must_use]
+    pub fn parked_checkout(&self, path: &Path) -> Option<bool> {
+        if !path.is_absolute()
+            || !self
+                .checkout_keys()
+                .any(|key| key.as_os_str() == path.as_os_str())
+        {
+            return None;
+        }
+        let main = self.scope(path)?.main?;
+        path.canonicalize()
+            .is_ok_and(|checkout| checkout == main)
+            .then(|| self.parked.contains(&main))
+    }
+
     #[must_use]
     pub fn routes(&self, snapshot: &io::Result<Snapshot>) -> BTreeMap<PathBuf, Route> {
-        self.repos
-            .iter()
-            .cloned()
-            .map(docket_platform::expand_home)
+        self.checkout_keys()
             .map(|root| {
                 let route = self.resolve(&root, snapshot);
                 (root, route)
