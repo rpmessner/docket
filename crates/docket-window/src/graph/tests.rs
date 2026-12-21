@@ -60,6 +60,18 @@ fn fit_obeys_both_axes_and_zoom_limits() {
 }
 
 #[test]
+fn opening_keeps_the_top_left_of_oversized_attention() {
+    let top_left = point(350, 120);
+    let camera = Camera::opening(
+        point(800, 360),
+        point(1200, 1000),
+        Some((top_left, point(560, 800))),
+    );
+    assert_eq!(camera.percent, 65);
+    assert_eq!(camera.project(top_left), point(0, 0));
+}
+
+#[test]
 fn largest_epic_routes_miss_every_card() -> std::io::Result<()> {
     // dot-ttt's dependency shape, including isolated tickets and long fan-out.
     let dir = tempfile::tempdir()?;
@@ -106,7 +118,7 @@ fn largest_epic_routes_miss_every_card() -> std::io::Result<()> {
         .epics
         .first()
         .ok_or_else(|| std::io::Error::other("missing epic"))?;
-    check_clearance(&Diagram::new(epic, &repo, &BTreeSet::new()));
+    check_clearance(&Diagram::new(epic, &repo, &BTreeSet::new(), None, None));
     Ok(())
 }
 fn check_clearance(diagram: &Diagram) {
@@ -174,6 +186,7 @@ fn arrows_walk_each_map_group_in_both_directions_without_wrapping() {
         cards: vec![],
         lines: vec![],
         extent: Pos::default(),
+        attention: None,
     })
     .collect();
     let mut view = Viewport {
@@ -207,7 +220,7 @@ fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     let mut view = Viewport::default();
     let mut requested = None;
     let empty = Repository::load(root.path()).expect("empty repo");
-    assert!(view.prepare(&empty, None, &mut requested).is_none());
+    assert!(view.prepare(&empty, None, &mut requested, None).is_none());
     assert!(matches!(&view.diagrams, Some(Ok(d)) if d.is_empty()));
     for id in ["test-1", "test-2"] {
         let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
@@ -232,13 +245,13 @@ fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     }
     let repo = Repository::load(root.path()).expect("repo");
     view.invalidate();
-    assert!(view.prepare(&repo, None, &mut requested).is_none());
+    assert!(view.prepare(&repo, None, &mut requested, None).is_none());
     assert_eq!(requested.as_deref(), Some("test-2"));
-    view.manual = Some(Camera::default());
+    view.framing = Framing::Manual(Camera::default());
     assert!(view.pointer(Event::Press, Point::default()).is_some());
     view.invalidate();
-    assert!(view.prepare(&empty, None, &mut requested).is_some());
-    assert!(view.manual.is_none());
+    assert!(view.prepare(&empty, None, &mut requested, None).is_some());
+    assert!(matches!(view.framing, Framing::Opening));
     assert_eq!(view.gesture, State::Idle);
 }
 
@@ -269,7 +282,7 @@ fn go_lights_follow_direct_and_inherited_approval() {
         }
         let repo = Repository::load(dir.path()).expect("repo");
         let mut viewport = Viewport::default();
-        viewport.prepare(&repo, None, &mut None);
+        viewport.prepare(&repo, None, &mut None, None);
         let summary = &viewport.diagram().expect("epic").summary;
         assert_eq!((summary.go, summary.ready, summary.total), (1, 1, 1));
         let card = viewport

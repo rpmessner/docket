@@ -310,6 +310,7 @@ fn observe(
             live_builds: &working.iter().map(|id| (id.clone(), None)).collect(),
             running: &running,
             startable: &jobs,
+            specified: &BTreeSet::new(),
             staying: &[],
             review: &[],
             done: &BTreeSet::new(),

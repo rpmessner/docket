@@ -58,10 +58,17 @@ impl Shell {
         )
     }
 
-    pub(super) fn requests(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Vec<Div> {
+    pub(super) fn requests(
+        &self,
+        repo: &Repository,
+        only: Option<&str>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Vec<Div> {
         let mut rows: Vec<_> = repo
             .list(None, None)
             .into_iter()
+            .filter(|ticket| only.is_none_or(|id| ticket.id == id))
             .filter_map(|ticket| Some((ticket, ticket.owner_request()?)))
             .collect();
         if rows.is_empty() {

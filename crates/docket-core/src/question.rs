@@ -8,7 +8,7 @@ pub mod review;
 pub(crate) use record::local_evidence;
 mod store;
 pub use record::{Asker, Draft, Entry, Header, Question, pull_identity};
-pub use store::{Change, Questions};
+pub use store::{Change, QuestionDisplay, Questions, UnreadableQuestion};
 
 #[cfg(test)]
 mod tests;
@@ -49,6 +49,13 @@ pub enum Kind {
     Text,
     /// Owner review of a research ticket's results (docket-u0h).
     Review,
+}
+
+impl Kind {
+    #[must_use]
+    pub const fn allows_standing_answer(self) -> bool {
+        matches!(self, Self::Text | Self::Choice)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

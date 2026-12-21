@@ -27,6 +27,8 @@ pub struct Draft {
 pub struct Entry {
     pub at: String,
     pub action: Action,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,7 +122,12 @@ impl Action {
             Self::Reopen => Event::Reopen,
         }
     }
-    fn validate(&self, h: &Header, notes: &[String]) -> io::Result<()> {
+    fn validate(&self, h: &Header, notes: &[String], always: bool) -> io::Result<()> {
+        if always
+            && !(h.kind.allows_standing_answer() && matches!(self, Self::Write(_) | Self::Pick(_)))
+        {
+            return Err(Error::other("Always requires a text or choice answer"));
+        }
         let valid = match self {
             Self::Accept => h.kind == Kind::Confirm,
             Self::Write(text) => h.kind != Kind::Review && !text.trim().is_empty(),
@@ -220,6 +227,12 @@ impl Question {
                     })
             })
     }
+    /// Whether the current answer is marked Always. Reopen clears the current answer.
+    #[must_use]
+    pub fn has_standing_answer(&self) -> bool {
+        self.header.status == State::Answered
+            && self.history.last().is_some_and(|entry| entry.always)
+    }
     /// Historical acceptance for activity displays, not permission to merge.
     #[must_use]
     pub fn accepted_pull(&self, pull_request: &str) -> bool {
@@ -249,12 +262,20 @@ impl Question {
             }
     }
     pub(super) fn apply(&mut self, action: Action, role: Option<crate::Role>) -> io::Result<Step> {
+        self.apply_with_scope(action, role, false)
+    }
+    pub(super) fn apply_with_scope(
+        &mut self,
+        action: Action,
+        role: Option<crate::Role>,
+        always: bool,
+    ) -> io::Result<Step> {
         let next = transition(self.header.status, action.event(role, self.header.kind))?;
         let mut notes = self.evidence.clone();
         if let Action::AddEvidence(items) = &action {
             notes.extend_from_slice(items);
         }
-        action.validate(&self.header, &notes)?;
+        action.validate(&self.header, &notes, always)?;
         let at = jiff::Timestamp::now().to_string();
         for effect in next.effects {
             match effect {
@@ -284,6 +305,7 @@ impl Question {
             by: if signed { role } else { None },
             proposal,
             action,
+            always,
             remote_id: None,
             head: None,
         });
@@ -341,7 +363,7 @@ impl Question {
         let mut added = Vec::new();
         for entry in &self.history {
             entry.at.parse::<jiff::Timestamp>().map_err(Error::other)?;
-            entry.action.validate(h, &self.evidence)?;
+            entry.action.validate(h, &self.evidence, entry.always)?;
             if let Some(head) = &entry.head
                 && (entry.action != Action::Accept || !crate::pull::valid_head(head))
             {

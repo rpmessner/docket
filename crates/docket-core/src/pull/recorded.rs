@@ -26,7 +26,7 @@ pub struct Recorded {
     tickets: BTreeSet<String>,
 }
 
-fn main_root(root: &Path) -> Result<PathBuf, Verdict> {
+pub(super) fn main_root(root: &Path) -> Result<PathBuf, Verdict> {
     if root.join(".git").is_file() {
         Repository::main_checkout(root).map_err(|_error| Verdict::Unavailable)
     } else {
@@ -153,7 +153,9 @@ pub(crate) fn branch_ticket(root: &Path, branch: &str) -> Result<Option<PathBuf>
         .map(|id| main.join("tickets").join(format!("{id}.md"))))
 }
 
-fn branch_ticket_id(branch: &str, prefix: &str) -> Option<String> {
+/// Ticket named by a recorded head branch, with no title or body fallback.
+#[must_use]
+pub fn branch_ticket_id(branch: &str, prefix: &str) -> Option<String> {
     let (kind, rest) = branch.split_once('/')?;
     if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_lowercase()) || rest.contains('/') {
         return None;

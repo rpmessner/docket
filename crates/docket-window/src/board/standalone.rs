@@ -53,7 +53,7 @@ impl Shell {
         let root = &repo.root;
         let owners = owner_ids(
             model.questions.get(root).into_iter().flatten(),
-            model.steps.get(root).into_iter().flatten(),
+            model.complete_steps(root).iter(),
         );
         let reviews = self.pulls.ticket_reviews(root);
         let rows = repo
@@ -149,11 +149,11 @@ pub(crate) fn tiles<'a>(
         } else {
             ("In review", t.color(State::Ready))
         };
-        let number = div()
-            .text_size(px(11.5))
-            .line_height(px(14.))
-            .text_color(rgb(t.accent))
+        let number = t
+            .ticket_id_cached(div().line_height(px(14.)), true)
             .child(row.id.to_owned());
+        #[cfg(test)]
+        let number = number.child(crate::input_tests::text_style_target(row.id.to_owned()));
         names = names.child(
             button(Some(row.id.to_owned()))
                 .flex()

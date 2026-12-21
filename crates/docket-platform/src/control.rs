@@ -70,6 +70,7 @@ struct FrameWriter<'a> {
     start: Instant,
     header: bool,
     left: usize,
+    body_limit: usize,
 }
 
 impl io::Write for FrameWriter<'_> {
@@ -84,7 +85,7 @@ impl io::Write for FrameWriter<'_> {
         self.left = self.left.saturating_sub(n);
         if self.header && n == buf.len() && buf.ends_with(b"\n") {
             self.header = false;
-            self.left = 256 * 1024 * 1024;
+            self.left = self.body_limit;
         }
         Ok(n)
     }
@@ -104,6 +105,16 @@ pub fn reader(stream: &Connection) -> io::Result<io::BufReader<&Connection>> {
 /// # Errors
 /// Fails if a bounded write cannot be arranged.
 pub fn writer(stream: &Connection) -> io::Result<impl io::Write + '_> {
+    writer_with_body_limit(stream, 256 * 1024 * 1024)
+}
+
+/// Set the exact body budget for a length-prefixed frame without changing its header limit.
+/// # Errors
+/// Fails if a bounded write cannot be arranged.
+pub fn writer_with_body_limit(
+    stream: &Connection,
+    body_limit: usize,
+) -> io::Result<impl io::Write + '_> {
     stream
         .socket
         .set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -112,6 +123,7 @@ pub fn writer(stream: &Connection) -> io::Result<impl io::Write + '_> {
         start: Instant::now(),
         header: true,
         left: 16384,
+        body_limit,
     })
 }
 
@@ -202,7 +214,59 @@ pub fn connect(pid: Option<u32>) -> io::Result<(u32, Connection)> {
 /// # Errors
 /// Fails on ambiguous selection or discovery errors, not on absence.
 pub fn discover(pid: Option<u32>) -> io::Result<Option<(u32, Connection)>> {
-    let dir = runtime()?;
+    discover_in(runtime()?, pid, ".sock")
+}
+
+/// Find the unique local pairing courier endpoint, not the automation socket.
+/// # Errors
+/// Fails if no unique pairing window is listening or discovery fails.
+pub fn connect_pairing() -> io::Result<Connection> {
+    discover_in(runtime()?, None, ".pair.sock")?
+        .map(|(_, connection)| connection)
+        .ok_or_else(|| io::ErrorKind::Unsupported.into())
+}
+
+/// Read one pairing courier frame, bounded before decoding.
+/// # Errors
+/// Refuses incomplete or oversized frames and read failures.
+pub fn read_pairing(stream: &Connection, limit: usize) -> io::Result<Vec<u8>> {
+    use io::{BufRead as _, Read as _};
+    let mut reader = reader(stream)?.take(
+        u64::try_from(limit)
+            .map_err(io::Error::other)?
+            .saturating_add(8),
+    );
+    let mut line = Vec::new();
+    if reader.read_until(b'\n', &mut line)? != 7 || line != b"pair/1\n" {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    line.clear();
+    reader.read_until(b'\n', &mut line)?;
+    if line.pop() != Some(b'\n') || line.len() > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(line)
+}
+
+/// # Errors
+/// Refuses invalid pairing frames or write failures.
+pub fn write_pairing(stream: &Connection, bytes: &[u8], limit: usize) -> io::Result<()> {
+    use io::Write as _;
+    if bytes.len() > limit || bytes.contains(&b'\n') {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut writer = writer(stream)?;
+    writer.write_all(b"pair/1\n")?;
+    writer.write_all(bytes)?;
+    writer.write_all(b"\n")?;
+    writer.flush()
+}
+
+fn discover_in(
+    dir: PathBuf,
+    pid: Option<u32>,
+    suffix: &str,
+) -> io::Result<Option<(u32, Connection)>> {
     let mut found = Vec::new();
     let entries = match fs::read_dir(dir) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -213,7 +277,7 @@ pub fn discover(pid: Option<u32>) -> io::Result<Option<(u32, Connection)>> {
         if let Some(name) = file
             .file_name()
             .to_str()
-            .and_then(|name| name.strip_suffix(".sock"))
+            .and_then(|name| name.strip_suffix(suffix))
             && let Ok(id) = name.parse::<u32>()
             && pid.is_none_or(|p| p == id)
             && !file.file_type()?.is_symlink()
@@ -286,15 +350,22 @@ mod server {
         /// # Errors
         /// Fails if the window cannot bind its private socket.
         pub fn bind() -> io::Result<Self> {
-            Self::bind_in(&runtime()?)
+            Self::bind_in(&runtime()?, ".sock")
         }
 
-        fn bind_in(root: &std::path::Path) -> io::Result<Self> {
+        /// Bind the separate pairing courier endpoint from the protected window.
+        /// # Errors
+        /// Fails if the socket cannot be bound.
+        pub fn bind_pairing() -> io::Result<Self> {
+            Self::bind_in(&runtime()?, ".pair.sock")
+        }
+
+        fn bind_in(root: &std::path::Path, suffix: &str) -> io::Result<Self> {
             fs::DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
                 .create(root)?;
-            let path = root.join(format!("{}.sock", std::process::id()));
+            let path = root.join(format!("{}{suffix}", std::process::id()));
             // One window per process. A previous owner of this PID cannot be alive.
             if path
                 .symlink_metadata()
@@ -364,7 +435,7 @@ mod server {
                 .expect("runtime");
             let path = dir.path().join(format!("{}.sock", std::process::id()));
             drop(UnixListener::bind(&path).expect("stale PID"));
-            let endpoint = Endpoint::bind_in(dir.path()).expect("replace");
+            let endpoint = Endpoint::bind_in(dir.path(), ".sock").expect("replace");
             assert_eq!(path.metadata().expect("mode").mode() & 0o777, 0o600);
             for frame in *b"?S" {
                 let mut peer = UnixStream::connect(&path).expect("connect");
@@ -385,14 +456,14 @@ mod server {
         #[test]
         fn quit_unlinks_before_the_listener_drops_and_relaunch_survives_old_drop() {
             let dir = tempfile::tempdir().expect("runtime");
-            let endpoint = Arc::new(Endpoint::bind_in(dir.path()).expect("bind"));
+            let endpoint = Arc::new(Endpoint::bind_in(dir.path(), ".sock").expect("bind"));
             let app = gpui::TestAppContext::single();
             app.update(|cx| {
                 endpoint.unlink_on_quit(cx);
                 cx.shutdown();
             });
             assert!(!endpoint.path.exists());
-            let next = Endpoint::bind_in(dir.path()).expect("relaunch");
+            let next = Endpoint::bind_in(dir.path(), ".sock").expect("relaunch");
             drop(endpoint);
             assert!(UnixStream::connect(&next.path).is_ok());
             let path = next.path.clone();
@@ -403,8 +474,8 @@ mod server {
         #[test]
         fn old_listener_leaves_a_replacement_socket_alone() {
             let dir = tempfile::tempdir().expect("runtime");
-            let old = Endpoint::bind_in(dir.path()).expect("bind");
-            let next = Endpoint::bind_in(dir.path()).expect("replace");
+            let old = Endpoint::bind_in(dir.path(), ".sock").expect("bind");
+            let next = Endpoint::bind_in(dir.path(), ".sock").expect("replace");
             drop(old);
             assert!(UnixStream::connect(&next.path).is_ok());
         }

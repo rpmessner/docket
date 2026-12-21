@@ -59,6 +59,19 @@ fn pending_when_reopened_or_set_aside() {
 }
 
 #[test]
+fn specified_look_does_not_clear_a_pending_pick() {
+    let mut ticket = marked();
+    ticket
+        .body
+        .push_str("\n## Visual change\nSpecified\n> Keep the old layout.\n");
+    assert_eq!(design_wait(&ticket, &[]).unwrap(), None);
+    let mut q = reopened();
+    assert_eq!(design_wait(&ticket, &[q.clone()]).unwrap(), Some("pending"));
+    q.apply(Action::SetAside, Some(crate::Role::Owner)).unwrap();
+    assert_eq!(design_wait(&ticket, &[q]).unwrap(), Some("pending"));
+}
+
+#[test]
 fn not_approved_by_text_or_empty_option() {
     for answer in [
         Action::Write("yes".into()),

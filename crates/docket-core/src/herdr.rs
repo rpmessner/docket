@@ -72,6 +72,8 @@ pub(crate) struct Status {
 pub(crate) struct Labels {
     pub(crate) ticket: Option<String>,
     pub(crate) scratch: Option<String>,
+    #[serde(rename = "docket.launch", default, deserialize_with = "present_scope")]
+    pub(crate) slot_launch: Option<String>,
     pub(crate) role: Option<String>,
     #[serde(rename = "herdr.space")]
     pub(crate) space: Option<String>,
@@ -264,6 +266,7 @@ impl BuildTurn {
 pub struct BuildObservation {
     pub(crate) identity: BuildTurn,
     status: ObservedStatus,
+    slot_launch: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -274,6 +277,19 @@ enum ObservedStatus {
 }
 
 impl BuildObservation {
+    pub(crate) fn proves_launch(&self, id: usize, before: Option<&BuildTurn>) -> bool {
+        self.slot_launch == Some(id)
+            && before.is_none_or(|before| {
+                self.identity.address != before.address
+                    || self.identity.advanced_from(before)
+                    || (self.identity == *before && self.status == ObservedStatus::Working)
+            })
+    }
+
+    pub(crate) fn changed_since(&self, before: Option<&BuildTurn>) -> bool {
+        before != Some(&self.identity) || self.status == ObservedStatus::Working
+    }
+
     pub(crate) fn initial_idle_turn(&self) -> Option<&BuildTurn> {
         (self.status == ObservedStatus::Idle && self.identity.turn == 0).then_some(&self.identity)
     }
@@ -308,6 +324,10 @@ impl Snapshot {
                         turn,
                     },
                     status,
+                    slot_launch: terminal
+                        .labels
+                        .as_ref()
+                        .and_then(|labels| labels.slot_launch.as_ref()?.parse().into_iter().next()),
                 });
             for id in ticket_ids(label).collect::<BTreeSet<_>>() {
                 builds
@@ -883,12 +903,16 @@ pub fn missing_client(snapshot: &io::Result<Snapshot>) -> Option<&'static str> {
 enum Client {
     Direct(PathBuf),
     Desktop(std::ffi::OsString),
+    Fixture { script: PathBuf, root: PathBuf },
 }
 
 impl Client {
     fn command(&self) -> Command {
         match self {
             Self::Direct(program) => Command::new(program),
+            Self::Fixture { script, root } => {
+                docket_platform::herdr::recording_command(script, root)
+            }
             Self::Desktop(path) => {
                 let mut hc = Command::new("hc");
                 hc.env("PATH", path);
@@ -904,26 +928,91 @@ fn client(deadline: Instant) -> io::Result<Command> {
 
 fn checked_client(deadline: Instant) -> io::Result<Client> {
     remaining(deadline)?;
-    match FIXTURE.get() {
-        Some(Some(Recording::Direct(path))) if path.is_absolute() => {
-            Ok(Client::Direct(path.clone()))
-        }
-        Some(Some(Recording::Mac(path))) if path.is_absolute() => {
-            mac::checked_client(Client::Direct(path.clone()), deadline)
-        }
-        None if !cfg!(test) => match docket_platform::herdr::desktop_path()? {
-            Some(path) => mac::checked_client(Client::Desktop(path), deadline),
-            None => Ok(docket_platform::herdr::client_path()?
-                .map_or_else(|| Client::Direct("hc".into()), Client::Desktop)),
-        },
-        _ => Err(io::ErrorKind::PermissionDenied.into()),
+    if test_client_only() {
+        let (client, mac) = recording_client()?;
+        return if mac {
+            mac::checked_client(client, deadline)
+        } else {
+            Ok(client)
+        };
     }
+    match docket_platform::herdr::desktop_path()? {
+        Some(path) => mac::checked_client(Client::Desktop(path), deadline),
+        None => Ok(docket_platform::herdr::client_path()?
+            .map_or_else(|| Client::Direct("hc".into()), Client::Desktop)),
+    }
+}
+
+fn test_client_only() -> bool {
+    cfg!(any(test, feature = "herdr-test")) || FIXTURE.get().is_some()
+}
+
+fn recording_client() -> io::Result<(Client, bool)> {
+    if let Some(recording) = FIXTURE.get() {
+        let (path, mac) = match recording {
+            Some(Recording::Direct(path)) => (path, false),
+            Some(Recording::Mac(path)) => (path, true),
+            None => return Err(io::ErrorKind::PermissionDenied.into()),
+        };
+        check_recording_script(path)?;
+        let script = path.canonicalize()?;
+        let root = script
+            .parent()
+            .ok_or(io::ErrorKind::InvalidInput)?
+            .to_owned();
+        return Ok((Client::Fixture { script, root }, mac));
+    }
+    // CLI integration tests launch a separate binary. Only admit scripts in
+    // its explicitly selected fixture root, never a live hc from PATH or HOME.
+    let root = std::env::var_os("DOCKET_HERDR_FIXTURE_ROOT")
+        .filter(|root| Path::new(root).is_absolute())
+        .ok_or(io::ErrorKind::PermissionDenied)?;
+    let root = Path::new(&root).canonicalize()?;
+    let search = docket_platform::herdr::client_path()?.unwrap_or_default();
+    for dir in std::env::split_paths(&search) {
+        if let Ok(dir) = dir.canonicalize()
+            && dir.starts_with(&root)
+            && let Ok(script) = dir.join("hc").canonicalize()
+            && script.starts_with(&root)
+            && check_recording_script(&script).is_ok()
+        {
+            let mac = docket_platform::herdr::desktop_path()?.is_some();
+            return Ok((Client::Fixture { script, root }, mac));
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
+
+fn check_recording_script(path: &Path) -> io::Result<()> {
+    if !path.is_absolute() || !path.symlink_metadata()?.is_file() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let mut header = [0; 2];
+    std::fs::File::open(path)?.read_exact(&mut header)?;
+    if &header != b"#!" {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
+// Notice delivery may treat an I/O refusal as best effort. An unconfigured
+// test must fail before that recovery path (including the recipient lookup).
+pub(crate) fn require_notice_fixture() {
+    assert!(
+        !test_client_only() || recording_client().is_ok(),
+        "test notice requires a recording hc"
+    );
 }
 
 /// Run one `hc` command with a caller-supplied deadline.
 /// # Errors
 /// Returns an error on failed execution, timeout, oversized or invalid JSON.
+/// # Panics
+/// In a test, a send without a recording client is a test setup error.
 pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Result<T> {
+    if args.first() == Some(&"send") {
+        require_notice_fixture();
+    }
     run(client(deadline)?.args(args), deadline, None)
 }
 
@@ -937,6 +1026,7 @@ pub enum Far<'a> {
     Act(&'a crate::remote::Request),
     Notify(&'a crate::remote::Request),
     Retire(&'a crate::remote::Key),
+    Pair(&'a [u8]),
 }
 
 /// Only these commands can cross the machine boundary.
@@ -985,6 +1075,11 @@ fn far_command<T: DeserializeOwned>(
         Far::Act(request) => (&["act", "--owner"], serde_json::to_vec(request)?),
         Far::Notify(request) => (&["notify"], serde_json::to_vec(request)?),
         Far::Retire(key) => (&["retire"], serde_json::to_vec(key)?),
+        Far::Pair(bytes) => {
+            let _request: crate::pull::signed::exchange_wire::Request =
+                crate::pull::signed::exchange_wire::decode(bytes)?;
+            (&["pair"], bytes.to_vec())
+        }
     };
     run(
         command
@@ -1184,7 +1279,7 @@ exit 1"#,
     }
 
     #[test]
-    fn far_client_enumerates_only_four_verbs() {
+    fn far_client_enumerates_only_allowed_verbs() {
         use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let hc = dir.path().join("hc");
@@ -1240,6 +1335,7 @@ printf true
             Far::Act(&request),
             Far::Notify(&request),
             Far::Retire(&key),
+            Far::Pair(br#"{"v":1,"store":"s","op":"hello","body":{}}"#),
         ] {
             let verb = match op {
                 Far::Snapshot(_)
@@ -1250,6 +1346,7 @@ printf true
                 Far::Act(_) => "act --owner",
                 Far::Notify(_) => "notify",
                 Far::Retire(_) => "retire",
+                Far::Pair(_) => "pair",
             };
             let mut fake = Command::new("sh");
             fake.arg(&hc).env("VERB", verb);

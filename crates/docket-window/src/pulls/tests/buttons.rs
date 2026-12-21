@@ -51,6 +51,46 @@ fn pull(state: &str, index: usize, ticket: &str) -> crate::pulls::Pull {
     p
 }
 
+pub(crate) fn carried(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
+    seed(feed, root, &["ready"], false, now);
+    let cache = feed.listings.get_mut(root).unwrap();
+    let row = cache.rows.as_mut().unwrap().first_mut().unwrap();
+    let earlier = format!("7b4c1e2{:033}", 0);
+    cache
+        .approvals
+        .insert(row.url.clone(), Saved::Receipt(earlier.clone()));
+    row.carried_from = Some(earlier);
+}
+
+pub(crate) fn blocked(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
+    seed(feed, root, &["ready"], false, now);
+    let row = feed
+        .listings
+        .get_mut(root)
+        .unwrap()
+        .rows
+        .as_mut()
+        .unwrap()
+        .first_mut()
+        .unwrap();
+    row.explanation.open_blockers = Ok(vec!["harbor-21".into()]);
+}
+
+pub(crate) fn release(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
+    seed(feed, root, &["ready"], false, now);
+    let row = feed
+        .listings
+        .get_mut(root)
+        .unwrap()
+        .rows
+        .as_mut()
+        .unwrap()
+        .first_mut()
+        .unwrap();
+    row.base_ref_name = "release".into();
+    row.explanation.release_target = true;
+}
+
 pub(crate) fn title() -> String {
     "A long pull title ".repeat(10).chars().take(160).collect()
 }
@@ -138,6 +178,13 @@ pub(crate) fn harbor_help_pair(feed: &mut Feed, root: &std::path::Path) {
 
     cache.rows = Some(vec![first, second]);
     cache.error = None;
+}
+
+pub(crate) fn empty_read(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
+    feed.listings
+        .get_mut(root)
+        .unwrap()
+        .finish(Ok(Vec::new()), now);
 }
 
 pub(crate) fn set_empty(feed: &mut Feed, root: &std::path::Path) {
@@ -361,7 +408,7 @@ fn seed_rows<'a>(
             "checking" => p.evidence = Evidence::Checking,
             "loading" => {
                 p.screenshots = 2;
-                feed.description.loading_fixture(&p);
+                feed.description.loading_fixture(root, &p);
             }
             "missing" => {
                 let r = Arc::make_mut(&mut p.review);

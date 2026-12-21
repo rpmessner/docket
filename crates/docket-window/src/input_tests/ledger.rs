@@ -75,6 +75,82 @@ fn ledger_groups() {
     }
 }
 #[test]
+fn named_map_work_has_its_own_approval_group() {
+    use docket_core::{Repository, Role};
+    use std::{fs, io::Write};
+
+    let mut s = fixture::window(1758., 1650., 1000);
+    let root = s.dir.path().join("docket");
+    let complete = super::COMPLETE;
+    let map = "docket-map";
+    let research = "docket-map.1";
+    for (id, text) in [
+        (
+            map,
+            complete
+                .replace("type: task", "type: epic")
+                .replace("labels: []", "labels: [wayfinder:map]")
+                .replace("Read me", "Canal Access Map"),
+        ),
+        (
+            research,
+            complete
+                .replace("parent: null", "parent: docket-map")
+                .replace("labels: []", "labels: [wayfinder:research]")
+                .replace("Read me", "Survey canal crossings"),
+        ),
+    ] {
+        fs::File::create_new(root.join("tickets").join(format!("{id}.md")))
+            .unwrap()
+            .write_all(text.replace("test-1", id).as_bytes())
+            .unwrap();
+    }
+    let mut repo = Repository::load(&root).unwrap();
+    repo.edit_go(research, true, Some(Role::Owner)).unwrap();
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.model.as_mut().unwrap().repos[0] = repo.into();
+        cx.notify();
+    });
+    s.draw();
+
+    s.hit("Needs you");
+    s.hit("Needs you filter Done");
+    s.bounds("decision Survey canal crossings");
+    assert!(
+        s.visible("decision metadata docket-map.1 · Map"),
+        "named map work is not labeled Map in Done"
+    );
+    s.hit("decision Survey canal crossings");
+    s.bounds("Map 1");
+    s.bounds("Canal Access Map");
+    s.hit("Back to list");
+    s.click_target("Go approvals");
+    s.click_target("Review work approvals");
+
+    s.bounds("Approved 31");
+    assert!(
+        !s.visible("reason docket-map.1"),
+        "named map work is rendered under Stuck"
+    );
+    let in_hand = s.bounds("In hand 24");
+    let map_group = s.bounds("Map 1");
+    let summary = s.bounds("expand docket-map.1");
+    let title = s.bounds("Survey canal crossings");
+    let attribution = s.bounds("Canal Access Map");
+    let stuck = s.bounds("Stuck · nobody on it 2");
+    assert!(in_hand.bottom() <= map_group.top() && map_group.bottom() <= summary.top());
+    assert!(summary.contains(&title.center()) && summary.contains(&attribution.center()));
+    assert!(title.bottom() <= attribution.top() && summary.bottom() <= stuck.top());
+    assert!(!s.visible("Remove Go docket-map.1"));
+    assert!(!s.visible("Move to Backlog docket-map.1"));
+    s.hit("expand docket-map.1");
+    s.bounds("Move to Backlog docket-map.1");
+    s.hit("Remove Go docket-map.1");
+    let saved = Repository::load(&root).unwrap();
+    assert!(saved.go_source(research).is_none());
+    assert!(!s.visible("Map 1"));
+}
+#[test]
 fn ledger_independent_undo() {
     let mut s = fixture::window(658., 1800., 6500);
     let root = s.dir.path().join("docket");

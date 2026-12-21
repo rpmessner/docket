@@ -378,6 +378,8 @@ struct Ready<'a> {
     why: Option<Why>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hold: Option<&'a docket_core::pickup::Hold>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unreadable_hold: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pulls_checked: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -431,6 +433,7 @@ pub(super) struct Facts {
     waits: std::collections::BTreeMap<String, docket_core::capacity::SlotWait>,
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
     holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
+    unreadable_holds: std::collections::BTreeSet<String>,
     questions: Vec<docket_core::question::Question>,
     designs: std::collections::BTreeMap<String, &'static str>,
     steps: std::collections::BTreeSet<String>,
@@ -478,6 +481,7 @@ impl Facts {
             waits: std::collections::BTreeMap::new(),
             terminals,
             holds,
+            unreadable_holds: repo.unreadable_hold_ids().cloned().collect(),
             designs: design_waits(&repo.list(None, None), &questions)?,
             questions,
             steps,
@@ -504,6 +508,9 @@ impl Facts {
         self
     }
     pub(super) fn pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
+        if self.unreadable_holds.contains(&ticket.id) {
+            return docket_core::pickup::Pickup::Held;
+        }
         if let Some(pickup) = self.standing(ticket) {
             return pickup;
         }
@@ -568,6 +575,7 @@ impl Facts {
     }
     pub(super) fn available_offline(&self, repo: &Repository, ticket: &Ticket) -> bool {
         !docket_core::graph::building(ticket, None)
+            || self.unreadable_holds.contains(&ticket.id)
             || self.owner_wait(repo, ticket, None).is_some()
             || self.condition_hold(ticket).is_some()
     }
@@ -579,6 +587,7 @@ impl Facts {
             reviews: Some(evidence.pulls.clone()),
             terminals: evidence.terminals.clone().unwrap_or_default(),
             holds: evidence.holds.cloned().unwrap_or_default(),
+            unreadable_holds: repo.unreadable_hold_ids().cloned().collect(),
             questions: evidence.questions.to_vec(),
             designs: design_waits(&repo.list(None, None), evidence.questions)?,
             steps: evidence
@@ -652,6 +661,9 @@ impl Facts {
     }
     /// The pickup before any slot wait.
     pub(super) fn base_pickup(&self, ticket: &Ticket) -> docket_core::pickup::Pickup {
+        if self.unreadable_holds.contains(&ticket.id) {
+            return docket_core::pickup::Pickup::Held;
+        }
         let hold = self.holds.get(&ticket.id);
         let turn = self.terminals.get(&ticket.id).map(|build| build.turn);
         let reviewed = self
@@ -671,9 +683,7 @@ impl Facts {
     }
 }
 fn questions(repo: &Repository) -> io::Result<Vec<docket_core::question::Question>> {
-    docket_core::question::Questions::open(&repo.root)
-        .and_then(|q| q.list())
-        .map_err(io::Error::other)
+    docket_core::question::Questions::list_for(repo).map_err(io::Error::other)
 }
 
 fn design_waits(
@@ -715,7 +725,7 @@ fn ready_counts(
             State::Blocked if ticket.ticket_type != TicketType::Epic && !ticket.is_backlogged() => {
                 blocked = blocked.saturating_add(1);
             }
-            State::Closed | State::Ready | State::Blocked => (),
+            State::Closed | State::Ready | State::Blocked | State::Stalled => (),
         }
     }
     (blocked, active)
@@ -809,7 +819,9 @@ fn write_ticket_status(
     live: Option<&std::collections::BTreeSet<String>>,
 ) -> io::Result<()> {
     summary(out, ticket, "")?;
-    if let Some(hold) = facts.owner_wait(repo, ticket, live) {
+    if repo.unreadable_hold(&ticket.id) {
+        writeln!(out, "  held: {}", docket_core::pickup::HOLD_UNREADABLE)?;
+    } else if let Some(hold) = facts.owner_wait(repo, ticket, live) {
         writeln!(out, "  waiting on you: {}", hold.instruction())?;
     } else if let Some((kind, hold)) = facts.condition_hold(ticket) {
         let suffix = if hold.clearable == Some(true) {
@@ -906,10 +918,12 @@ pub(crate) fn tickets(
                     ticket,
                     stale_claim: docket_core::graph::stale_claim(ticket, live)
                         && facts.owner_wait(repo, ticket, live).is_none()
-                        && facts.condition_hold(ticket).is_none(),
+                        && facts.condition_hold(ticket).is_none()
+                        && !repo.unreadable_hold(&ticket.id),
                     pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
                     why: facts.why(ticket),
                     hold: facts.holds.get(&ticket.id),
+                    unreadable_hold: repo.unreadable_hold(&ticket.id),
                     pulls_checked: matches!(list, List::Go { .. })
                         .then_some(facts.reviews.is_some()),
                     send_back: SendBack::for_ticket(&facts.questions, &ticket.id),

@@ -254,8 +254,11 @@ impl Repository {
     /// # Errors
     /// Refuses any other checkout, missing or non-closed tickets and failed I/O.
     pub fn clean_closed(root: &Path, id: &str) -> Result<(), RepositoryError> {
+        let checkout = root.canonicalize().map_err(|e| io(root, e))?;
+        let root = checkout.as_path();
         Self::with_store(root, |dir| {
-            if Self::main_checkout(root)? != root {
+            let main = Self::main_checkout(root)?;
+            if main.canonicalize().map_err(|e| io(&main, e))? != root {
                 return Err(invalid(
                     root,
                     "Run check --clean-closed in the main checkout.",

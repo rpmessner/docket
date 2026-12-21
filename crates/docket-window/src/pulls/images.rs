@@ -287,8 +287,6 @@ fn prune(dir: &Path, budget: u64) {
 }
 
 mod queue;
-#[cfg(test)]
-use queue::{Queue, turn};
 pub(crate) use queue::{Visibility, prioritize};
 
 #[derive(Default, Clone)]
@@ -300,7 +298,25 @@ pub(crate) struct Description {
     pending: std::collections::BTreeMap<usize, Visibility>,
     tasks: Vec<Arc<gpui::Task<()>>>,
     // Only a resting-card request should open the viewer on completion.
-    card: Option<(String, String)>,
+    card: Option<Card>,
+}
+
+#[derive(Clone)]
+struct Card {
+    root: PathBuf,
+    url: String,
+    head: String,
+}
+
+impl Card {
+    fn new(root: &Path, pull: &super::Pull) -> Self {
+        let (url, head) = pull.key();
+        Self {
+            root: root.to_owned(),
+            url,
+            head,
+        }
+    }
 }
 
 impl Description {
@@ -363,15 +379,18 @@ pub(super) fn screenshot_count_for(body: &str, source: docket_core::evidence::So
 
 impl Description {
     #[cfg(test)]
-    pub(super) fn loading_fixture(&mut self, p: &super::Pull) {
-        self.card = Some(p.key());
+    pub(super) fn loading_fixture(&mut self, root: &Path, p: &super::Pull) {
+        self.card = Some(Card::new(root, p));
         self.source = Arc::clone(&p.body);
         self.pending.insert(0, Visibility::default());
     }
 
-    fn matches_card(&self, p: &super::Pull) -> bool {
-        self.card.as_ref().is_some_and(|(url, head)| {
-            url == &p.url && head == &p.head_ref_oid && self.source == p.body
+    fn matches_card(&self, root: &Path, p: &super::Pull) -> bool {
+        self.card.as_ref().is_some_and(|card| {
+            card.root == root
+                && card.url == p.url
+                && card.head == p.head_ref_oid
+                && self.source == p.body
         })
     }
 
@@ -382,8 +401,8 @@ impl Description {
             .map(|(url, _)| url.clone())
     }
 
-    fn card_state(&self, p: &super::Pull) -> State {
-        if !self.matches_card(p) {
+    fn card_state(&self, root: &Path, p: &super::Pull) -> State {
+        if !self.matches_card(root, p) {
             State::Idle
         } else if !self.pending.is_empty() {
             State::Loading
@@ -394,8 +413,8 @@ impl Description {
         }
     }
 
-    pub(super) fn card_label(&self, p: &super::Pull) -> (String, usize, bool) {
-        let state = self.card_state(p);
+    pub(super) fn card_label(&self, root: &Path, p: &super::Pull) -> (String, usize, bool) {
+        let state = self.card_state(root, p);
         let loading = state == State::Loading;
         let failed = if matches!(state, State::Ready | State::Failed) {
             self.pictures
@@ -573,36 +592,36 @@ impl Shell {
             .child(format!("Image unavailable · {alt}"))
             .child(link)
     }
-    fn resting_pull(&self, url: &str) -> Option<&super::Pull> {
-        if self.desk.decision == crate::State::Pulls
-            && self.decisions_visible()
-            && !self.all_projects()
-        {
-            self.pull(url)
-        } else {
-            None
+    fn resting_pull(&self, root: &Path, url: &str) -> Option<&super::Pull> {
+        if self.desk.decision != crate::State::Pulls || !self.decisions_visible() {
+            return None;
         }
+        self.pull_action_checkout(root, url)?;
+        self.pull_in(root, url)
     }
 
-    pub(super) fn card_screenshots(&mut self, url: &str, cx: &mut Context<Self>) {
-        let Some(p) = self.resting_pull(url) else {
+    pub(super) fn card_screenshots(&mut self, root: &Path, url: &str, cx: &mut Context<Self>) {
+        let Some(p) = self.resting_pull(root, url) else {
             return;
         };
-        let state = self.pulls.description.card_state(p);
-        self.card_event(url, state, Event::Click, cx);
+        let state = self.pulls.description.card_state(root, p);
+        self.card_event(root, url, state, Event::Click, cx);
     }
 
-    fn card_event(&mut self, url: &str, state: State, event: Event, cx: &mut Context<Self>) {
+    fn card_event(
+        &mut self,
+        root: &Path,
+        url: &str,
+        state: State,
+        event: Event,
+        cx: &mut Context<Self>,
+    ) {
         let Ok(next) = step(state, event) else { return };
         for effect in next.effects {
             match effect {
                 Effect::Fetch => {
-                    if let Some(p) = self.resting_pull(url) {
-                        self.load_description(
-                            Arc::clone(&p.body),
-                            Some((p.url.clone(), p.head_ref_oid.clone())),
-                            cx,
-                        );
+                    if let Some(p) = self.resting_pull(root, url) {
+                        self.load_description(Arc::clone(&p.body), Some(Card::new(root, p)), cx);
                     }
                 }
                 Effect::Show => {
@@ -620,10 +639,10 @@ impl Shell {
 
     fn current_card(&self) -> bool {
         let d = &self.pulls.description;
-        d.card
-            .as_ref()
-            .and_then(|(url, _)| self.resting_pull(url))
-            .is_some_and(|p| d.matches_card(p))
+        d.card.as_ref().is_some_and(|card| {
+            self.resting_pull(&card.root, &card.url)
+                .is_some_and(|p| d.matches_card(&card.root, p))
+        })
     }
 
     pub(super) fn prepare_description(&mut self, cx: &Context<Self>) {
@@ -636,27 +655,24 @@ impl Shell {
             .as_deref()
             .and_then(|url| self.pull(url))
             .map_or_else(Arc::default, |p| Arc::clone(&p.body));
-        if self.pulls.description.source == source {
-            self.pulls.description.card = None;
+        if self.pulls.description.card.is_none() && self.pulls.description.source == source {
             return;
         }
         self.load_description(source, None, cx);
     }
 
-    fn load_description(
-        &mut self,
-        source: Arc<str>,
-        card: Option<(String, String)>,
-        cx: &Context<Self>,
-    ) {
+    fn load_description(&mut self, source: Arc<str>, card: Option<Card>, cx: &Context<Self>) {
         let blocks: Arc<[Block]> = markdown::parse(&source).into();
-        let root = self.decision_root().map(Path::to_owned);
-        let evidence_source = root
-            .as_deref()
-            .map_or(docket_core::evidence::Source::PrAssets, |r| {
-                self.evidence_source(r)
-            });
-        let local_root = evidence_source.is_local().then(|| root.clone()).flatten();
+        let root = card
+            .as_ref()
+            .map(|c| &*c.root)
+            .or_else(|| self.decision_root());
+        let evidence_source = root.map_or(docket_core::evidence::Source::PrAssets, |r| {
+            self.evidence_source(r)
+        });
+        let local_root = root
+            .filter(|_| evidence_source.is_local())
+            .map(Path::to_owned);
         let urls = screenshot_urls_for(&blocks, evidence_source);
         self.pulls.description = Description {
             source,
@@ -693,15 +709,15 @@ impl Shell {
                         *slot = Some(image);
                     }
                     if d.pending.is_empty()
-                        && let Some((url, _)) = &d.card
+                        && let Some(card) = &d.card
                     {
-                        let url = url.clone();
+                        let card = card.clone();
                         let event = if d.pictures.iter().any(|(_, image)| image.is_some()) {
                             Event::Loaded
                         } else {
                             Event::Unavailable
                         };
-                        s.card_event(&url, State::Loading, event, cx);
+                        s.card_event(&card.root, &card.url, State::Loading, event, cx);
                     } else {
                         cx.notify();
                     }
@@ -842,6 +858,12 @@ mod tests {
 
     #[test]
     fn sixteen_pictures() {
+        use std::{
+            future::poll_fn,
+            pin::pin,
+            task::{Context, Poll, Waker},
+        };
+
         let tmp = tempfile::tempdir().expect("scratch");
         let dir = tmp.path();
         let png = dir.join("image.png");
@@ -849,43 +871,85 @@ mod tests {
         crate::pulls::tests::stub(
             dir,
             &format!(
-                "echo fetch >> calls.txt; /bin/sleep 0.4; exec /bin/cat '{}'",
+                "echo fetch >> ../calls.txt; exec /bin/cat '{}'",
                 png.display()
             ),
         );
-        let cache = dir.join("cache");
-        for expected in [16, 0] {
-            let start = std::time::Instant::now();
-            std::thread::scope(|scope| {
-                for i in 0..COUNT {
-                    let url = format!(
-                        "https://github.com/demo/app/blob/{}/ticket/a/{i}.png?raw=true",
-                        "a".repeat(40)
-                    );
-                    let cache = &cache;
-                    scope.spawn(move || {
-                        static POOL: Mutex<Queue> = Queue::new();
-                        let _turn = gpui::block_on(turn(&POOL, Visibility::default(), false));
-                        assert!(load(cache, &url, Some(dir.as_os_str())).is_ok());
-                    });
+        let calls = || {
+            fs::read_to_string(dir.join("calls.txt"))
+                .expect("calls")
+                .lines()
+                .count()
+        };
+        let mut shell = Shell::empty(Some(crate::journal::Journal(dir.to_owned())));
+        shell.pulls.path = Some(dir.as_os_str().into());
+        let loader = shell.picture_loader_for(None);
+        let urls: Vec<_> = (0..COUNT)
+            .map(|i| {
+                format!(
+                    "https://github.com/demo/app/blob/{}/ticket/a/{i}.png?raw=true",
+                    "a".repeat(40)
+                )
+            })
+            .collect();
+        let dispatcher: Arc<dyn gpui::PlatformDispatcher> = Arc::new(gpui::TestDispatcher::new(0));
+        let executor = gpui::BackgroundExecutor::new(Arc::clone(&dispatcher));
+        let mut loading: Vec<_> = urls
+            .iter()
+            .map(|url| {
+                Box::pin(Arc::clone(&loader).picture(
+                    url,
+                    Visibility::default(),
+                    false,
+                    executor.clone(),
+                ))
+            })
+            .collect();
+        let mut all = pin!(poll_fn(|cx| {
+            loading.retain_mut(|picture| match picture.as_mut().poll(cx) {
+                Poll::Pending => true,
+                Poll::Ready(image) => {
+                    image.expect("loaded picture");
+                    false
                 }
             });
-            let log = cache.join("calls.txt");
-            let calls = fs::read_to_string(&log).expect("calls").lines().count();
-            assert!(
-                start.elapsed() < Duration::from_secs(4),
-                "serial loading: {:?}",
-                start.elapsed()
-            );
-            assert_eq!(calls, expected);
-            for entry in fs::read_dir(&cache).expect("entries") {
-                fs::File::open(entry.expect("entry").path())
-                    .expect("file")
-                    .set_modified(std::time::SystemTime::UNIX_EPOCH)
-                    .expect("age");
+            if loading.is_empty() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
             }
-            fs::File::create(log).expect("clear");
+        }));
+
+        // GPUI only runs the enqueued downloads when we pump the test executor.
+        assert!(
+            all.as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        executor.run_until_parked();
+        let first_batch = calls();
+        assert!(
+            first_batch > 1,
+            "serial loading: {first_batch} download in flight"
+        );
+        gpui::ForegroundExecutor::new(dispatcher).block_test(all);
+        assert_eq!(calls(), 16);
+
+        let cache = dir.join("pull-images");
+        for entry in fs::read_dir(&cache).expect("entries") {
+            fs::File::open(entry.expect("entry").path())
+                .expect("file")
+                .set_modified(std::time::SystemTime::UNIX_EPOCH)
+                .expect("age");
         }
+        for url in &urls {
+            assert!(load(&cache, url, Some(dir.as_os_str())).is_ok());
+        }
+        assert_eq!(
+            calls(),
+            16,
+            "aged pinned pictures should still come from disk"
+        );
     }
 
     #[test]

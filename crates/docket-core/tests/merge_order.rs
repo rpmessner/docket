@@ -4,7 +4,9 @@
 #[cfg(test)]
 mod merge_order {
     use docket_core::pull::{
-        receipt::{Allowed, BaseFreshness, CheckRollup, LiveCheck, Refused, Store, Verdict},
+        receipt::{
+            Allowed, BaseFreshness, CheckRollup, LiveCheck, PullHead, Refused, Store, Verdict,
+        },
         records::{ChangedFile, FileList},
     };
     use std::{
@@ -190,10 +192,13 @@ mod merge_order {
         }
 
         fn verdict(&self, head: &str, branch: &str) -> Result<Allowed, Refused> {
-            self.store()
-                .merge_verdict(head, branch, "main", LiveCheck::PASSING, &[], || {
-                    FileList::Unreadable
-                })
+            self.store().merge_verdict(
+                PullHead::new(head, branch, "main"),
+                || LiveCheck::PASSING,
+                || Some(git(&self.code, &["rev-parse", "main"])),
+                &[],
+                || FileList::Unreadable,
+            )
         }
     }
 
@@ -205,6 +210,52 @@ mod merge_order {
         Err(Refused::Blocked(
             ids.iter().map(|&id| id.to_owned()).collect(),
         ))
+    }
+
+    #[test]
+    fn an_unapproved_pull_explains_its_open_blocker() {
+        let fixture = Fixture::plain(&["test-2"]);
+        let head = fixture.work("b.txt");
+        assert_eq!(fixture.verdict(&head, BRANCH), Err(Verdict::Missing.into()));
+        let store = fixture.store();
+        let pull = PullHead::new(&head, BRANCH, "main");
+        assert_eq!(
+            store.row_explanation(pull).open_blockers,
+            Ok(vec!["test-2".into()])
+        );
+        fixture.set("test-2", "closed");
+        assert_eq!(store.row_explanation(pull).open_blockers, Ok(vec![]));
+    }
+
+    #[test]
+    fn a_release_target_is_explained_even_when_the_verdict_is_wrong_target() {
+        let fixture = Fixture::new(
+            &[],
+            "prefix = 'test'\nwork_branch = 'integration'\nrelease_branches = ['release']\n",
+        );
+        git(
+            &fixture.root,
+            &["update-ref", "refs/remotes/origin/integration", "main"],
+        );
+        let head = fixture.work("b.txt");
+        let store = fixture.store();
+        let pull = PullHead::new(&head, BRANCH, "release");
+        assert_eq!(
+            store.merge_verdict(
+                pull,
+                || LiveCheck::PASSING,
+                || None,
+                &[],
+                || FileList::Unreadable
+            ),
+            Err(Verdict::WrongTarget.into())
+        );
+        assert!(store.row_explanation(pull).release_target);
+        assert!(
+            !store
+                .row_explanation(PullHead::new(&head, BRANCH, "integration"))
+                .release_target
+        );
     }
 
     #[test]
@@ -253,9 +304,13 @@ mod merge_order {
             .expect("store")
             .with_repos(Vec::new());
         assert_eq!(
-            store.merge_verdict(&head, BRANCH, "main", LiveCheck::PASSING, &[], || {
-                FileList::Unreadable
-            }),
+            store.merge_verdict(
+                PullHead::new(&head, BRANCH, "main"),
+                || LiveCheck::PASSING,
+                || panic!("no carry to corroborate"),
+                &[],
+                || FileList::Unreadable,
+            ),
             unavailable
         );
         // A writer holds the foreign project past the read bound.
@@ -300,9 +355,13 @@ mod merge_order {
             .expect("store")
             .with_repos(Vec::new());
         assert_eq!(
-            store.merge_verdict(&head, BRANCH, "main", LiveCheck::PASSING, &[], || {
-                FileList::Unreadable
-            }),
+            store.merge_verdict(
+                PullHead::new(&head, BRANCH, "main"),
+                || LiveCheck::PASSING,
+                || panic!("no carry to corroborate"),
+                &[],
+                || FileList::Unreadable,
+            ),
             Err(Refused::Verdict(Verdict::Missing))
         );
         fixture.approve(&head);
@@ -370,10 +429,9 @@ mod merge_order {
         let store = fixture.store();
         assert_eq!(
             store.merge_verdict(
-                &head,
-                BRANCH,
-                "develop",
-                LiveCheck::PASSING,
+                PullHead::new(&head, BRANCH, "develop"),
+                || LiveCheck::PASSING,
+                || panic!("no carry to corroborate"),
                 &passing,
                 records
             ),
@@ -383,10 +441,9 @@ mod merge_order {
         fixture.approve(&head);
         assert_eq!(
             store.merge_verdict(
-                &head,
-                BRANCH,
-                "develop",
-                LiveCheck::PASSING,
+                PullHead::new(&head, BRANCH, "develop"),
+                || LiveCheck::PASSING,
+                || panic!("no carry to corroborate"),
                 &passing,
                 records
             ),
@@ -408,9 +465,13 @@ mod merge_order {
         };
         // Step 1's live refusal comes before the blocker.
         assert_eq!(
-            fixture
-                .store()
-                .merge_verdict(&head, BRANCH, "main", behind, &[], || FileList::Unreadable),
+            fixture.store().merge_verdict(
+                PullHead::new(&head, BRANCH, "main"),
+                || behind,
+                || panic!("no carry to corroborate"),
+                &[],
+                || FileList::Unreadable,
+            ),
             Err(Refused::Verdict(Verdict::BaseBehind))
         );
         assert_eq!(fixture.verdict(&head, BRANCH), blocked(&["other-1"]));

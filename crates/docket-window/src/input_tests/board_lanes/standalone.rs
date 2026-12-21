@@ -91,6 +91,36 @@ fn fixture(width: f32, count: usize, far: bool) -> Session {
 }
 
 #[test]
+fn standalone_ticket_ids_use_the_monospace_ticket_style() {
+    use crate::{input_tests::PaintedTextStyles, theme};
+    use gpui::{px, rgb};
+
+    for width in [658., 1198.] {
+        let mut s = fixture(width, 2, false);
+        let accent = s.shell.update(&mut s.app, |shell, _| {
+            let model = shell.model.as_mut().unwrap();
+            model.theme = theme::Theme::default().pinned();
+            model.theme.accent
+        });
+        s.draw();
+        for id in ["docket-21m", "docket-tn7"] {
+            s.app.update(|cx| {
+                let (style, rem) = &cx.global::<PaintedTextStyles>().0[id];
+                assert_eq!(style.font_family.as_ref(), theme::mono(cx), "{width} {id}");
+                assert_eq!(style.font_size.to_pixels(*rem), px(12.), "{width} {id}");
+                assert_eq!(style.line_height_in_pixels(*rem), px(14.), "{width} {id}");
+                assert_eq!(style.color, rgb(accent).into(), "{width} {id}");
+            });
+            assert_eq!(
+                s.bounds(&format!("standalone-{id}")).size.height,
+                px(40.),
+                "{width} {id}"
+            );
+        }
+    }
+}
+
+#[test]
 fn standalone_actions() {
     let mut s = fixture(658., 2, false);
     assert!(!s.visible("standalone-all"));

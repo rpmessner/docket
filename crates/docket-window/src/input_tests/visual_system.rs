@@ -237,6 +237,19 @@ fn harbor_fixture(width: f32, height: f32, appearance: Appearance) -> (Session, 
     (s, harbor, beacon)
 }
 
+#[test]
+fn all_projects_pr_cards_call_ready_to_merge_mergeable() {
+    let (mut s, harbor, beacon) = harbor_fixture(658., 1400., Appearance::Light);
+    go_action(&mut s, Action::AllProjects);
+    go_action(&mut s, Action::Pulls);
+    reseed_pulls(&mut s, &harbor, &beacon);
+
+    assert!(s.visible("Mergeable"), "expected the PR status Mergeable");
+    assert!(!s.visible("Ready"), "Ready is a ticket status");
+    assert!(s.visible("Sent back in harbor"));
+    assert!(s.visible("Pull harbor #41 Approved"));
+}
+
 fn reseed_pulls(s: &mut Session, harbor: &Path, beacon: &Path) {
     s.shell.update(&mut s.app, |shell, cx| {
         let now = cx.background_executor().now();
@@ -278,6 +291,332 @@ fn capture(s: &mut Session, out: Option<&Path>, folder: &str, name: &str, greysc
         } else {
             docket_platform::save_capture(&path, &bytes).expect("save color png");
         }
+    }
+}
+
+const ATLAS: &str = "atlas-1";
+const CLAIM: &str = "atlas-1.4";
+
+const ATLAS_ROWS: &[TicketSpec<'_>] = &[
+    (
+        ATLAS,
+        "Release the Atlas desk",
+        "epic",
+        "open",
+        1,
+        None,
+        &[],
+    ),
+    (
+        "atlas-1.1",
+        "Publish the release notes",
+        "task",
+        "open",
+        1,
+        Some(ATLAS),
+        &[CLAIM],
+    ),
+    (
+        "atlas-1.2",
+        "Check the preview at 658 pixels",
+        "task",
+        "open",
+        1,
+        Some(ATLAS),
+        &[],
+    ),
+    (
+        "atlas-1.3",
+        "Wire the calendar controls",
+        "task",
+        "in_progress",
+        1,
+        Some(ATLAS),
+        &[],
+    ),
+    (
+        CLAIM,
+        "Record the Atlas walkthrough",
+        "task",
+        "in_progress",
+        1,
+        Some(ATLAS),
+        &[],
+    ),
+    (
+        "atlas-1.5",
+        "Name the ticket states",
+        "task",
+        "closed",
+        1,
+        Some(ATLAS),
+        &[],
+    ),
+    (
+        "atlas-1.6",
+        "Pick the status mark",
+        "task",
+        "closed",
+        1,
+        Some(ATLAS),
+        &[],
+    ),
+    (
+        "atlas-1.7",
+        "Draft the desk layout",
+        "task",
+        "closed",
+        1,
+        Some(ATLAS),
+        &[],
+    ),
+];
+
+fn atlas_status_fixture(width: f32) -> Session {
+    atlas_status_fixture_with(width, &[])
+}
+
+fn atlas_status_fixture_with(width: f32, extra: &[TicketSpec<'_>]) -> Session {
+    let (shell, dir) = atlas_shell(extra, Appearance::Dark);
+    let mut s = Session::with_shell(shell, dir, width, 900.);
+    s.app
+        .simulate_window_scale_factor_change(s.handle.into(), 1.);
+    s
+}
+
+mod status_followup;
+
+fn atlas_shell(extra: &[TicketSpec<'_>], appearance: Appearance) -> (Shell, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("atlas");
+    fs::create_dir_all(root.join("tickets")).unwrap();
+    init_git(&root, "atlas");
+    for &(id, title, kind, status, priority, parent, blocked) in ATLAS_ROWS.iter().chain(extra) {
+        write_ticket(
+            &root,
+            id,
+            &ticket_md(id, title, kind, status, priority, parent, blocked),
+        );
+    }
+    let path = root.join("builds").join(ATLAS);
+    fs::create_dir_all(&path).unwrap();
+    fs::File::create_new(path.join("brief.md"))
+        .unwrap()
+        .write_all(b"# Brief\n\nRelease the Atlas desk.\n")
+        .unwrap();
+    let mut model = Model {
+        theme: Theme::default().resolve(Some(appearance)).pinned(),
+        ..Model::default()
+    };
+    model.add_repo(docket_core::Repository::load(&root).unwrap());
+    let mut shell = Shell::empty(None);
+    shell.model = Some(model);
+    shell.live = Some(BTreeSet::from(["atlas-1.3".to_owned()]));
+    (shell, dir)
+}
+
+#[test]
+fn status_vocabulary_graph_paints_two_pause_bars() {
+    let mut s = atlas_status_fixture(1198.);
+    go_action(&mut s, Action::Graph(Some(ATLAS.into())));
+    let bytes = s.shell.update(&mut s.app, |shell, cx| {
+        shell.graph.capture_motion = Some(cx.reduce_motion());
+        let (_, bytes) = shell.request(Request::Shot);
+        shell.graph.capture_motion = None;
+        bytes
+    });
+    let frame = image::load_from_memory(&bytes).unwrap().into_rgba8();
+    let mark = s.bounds(&format!("node {CLAIM} mark"));
+    let [_, red, green, blue] = s.window_theme().needs_you.to_be_bytes();
+    let y = u32::from(mark.center().y);
+    let runs = (u32::from(mark.left())..u32::from(mark.right()))
+        .map(|x| {
+            let color = frame.get_pixel(x, y).0;
+            color[0].abs_diff(red) <= 4
+                && color[1].abs_diff(green) <= 4
+                && color[2].abs_diff(blue) <= 4
+        })
+        .fold((0_u32, false), |(runs, previous), on| {
+            (runs.saturating_add(u32::from(on && !previous)), on)
+        })
+        .0;
+    assert_eq!(runs, 2, "Stalled must paint two needs-you bars");
+    for prefix in ["Graph count", "Graph legend"] {
+        let mut left = gpui::px(0.);
+        for (_, word) in ATLAS_STATES {
+            let bounds = s.bounds(&format!("{prefix} {word}"));
+            assert!(bounds.left() > left, "{prefix} {word} is out of order");
+            left = bounds.left();
+        }
+    }
+    for (id, word) in ATLAS_STATES {
+        let prefix = if word == "Building" {
+            "node"
+        } else {
+            "Graph node"
+        };
+        assert!(s.visible(&format!("{prefix} {id} {word}")), "{id}: {word}");
+    }
+}
+
+const ATLAS_STATES: [(&str, &str); 5] = [
+    ("atlas-1.1", "Blocked"),
+    ("atlas-1.2", "Ready"),
+    ("atlas-1.3", "Building"),
+    (CLAIM, "Stalled"),
+    ("atlas-1.5", "Done"),
+];
+
+fn atlas_board(s: &mut Session) {
+    go_action(s, Action::Board);
+    if s.visible("tile-atlas-1") {
+        s.hit("tile-atlas-1");
+        s.draw();
+    }
+    s.hit("Show Done");
+    s.draw();
+}
+
+#[test]
+fn status_vocabulary_board_lanes() {
+    let mut s = atlas_status_fixture(1198.);
+    atlas_board(&mut s);
+    let mut prev = gpui::px(0.);
+    for (id, word) in ATLAS_STATES {
+        let count = if word == "Done" { 3 } else { 1 };
+        let heading = s.bounds(&format!("{word} ({count})"));
+        let card = s.bounds(id);
+        assert!(
+            heading.left() > prev
+                && card.left() >= heading.left()
+                && card.right() <= heading.right() + gpui::px(1.),
+            "{id}: {word} heading {heading:?}, card {card:?}",
+        );
+        prev = heading.left();
+    }
+}
+
+#[test]
+fn status_vocabulary_list_words_and_filter_order() {
+    let mut s = atlas_status_fixture(1198.);
+    go_action(&mut s, Action::List);
+    s.hit("List status Done");
+    s.draw();
+    let mut prev = gpui::px(0.);
+    for (id, word) in ATLAS_STATES {
+        assert!(s.visible(&format!("List {id} {word}")), "{id}: {word}");
+        let filter = s.bounds(&format!("List status {word}"));
+        assert!(filter.left() > prev, "{word} is out of order");
+        prev = filter.left();
+    }
+    s.hit("List status Stalled");
+    s.draw();
+    assert!(!s.visible(CLAIM));
+    s.hit("List status Stalled");
+    s.draw();
+    assert!(s.visible(CLAIM));
+}
+
+#[test]
+fn status_vocabulary_timeline_words() {
+    let mut s = atlas_status_fixture(1198.);
+    go_action(&mut s, Action::Timeline);
+    for row in [
+        "Timeline atlas-1 Epic",
+        "Timeline atlas-1.6 Done",
+        "Timeline atlas-1.7 Done",
+    ] {
+        assert!(s.visible(row), "{row} is missing");
+    }
+    let mut top = gpui::px(0.);
+    for (id, word) in ATLAS_STATES {
+        let row = s.bounds(&format!("Timeline {id} {word}"));
+        assert!(row.top() > top, "{id}: {word} is out of order");
+        top = row.top();
+    }
+    assert!(!s.visible("atlas-1.5 Close as stale"));
+}
+
+#[test]
+fn status_vocabulary_timeline_keeps_closed_epics_out() {
+    let mut s = atlas_status_fixture_with(
+        1198.,
+        &[(
+            "atlas-0",
+            "Previous desk release",
+            "epic",
+            "closed",
+            1,
+            None,
+            &[],
+        )],
+    );
+    go_action(&mut s, Action::Timeline);
+    assert!(s.visible("Timeline atlas-1.5 Done"));
+    assert!(!s.visible("Timeline atlas-0 Closed"));
+    assert!(!s.visible("atlas-0"));
+}
+
+#[test]
+fn status_vocabulary_reader_words() {
+    let mut s = atlas_status_fixture(658.);
+    go_action(&mut s, Action::List);
+    s.hit("Done");
+    for (id, word) in ATLAS_STATES {
+        go_action(&mut s, Action::Select(id.into()));
+        assert!(s.visible(&format!("Reader status {word}")), "{id}: {word}");
+        go_action(&mut s, Action::Close);
+    }
+}
+
+#[test]
+fn status_vocabulary_children_column() {
+    let mut s = atlas_status_fixture(658.);
+    go_action(&mut s, Action::List);
+    go_action(&mut s, Action::Select(ATLAS.into()));
+    let mut aligned = None;
+    for (id, word) in ATLAS_STATES {
+        let badge = s.bounds(&format!("Children {id} {word}"));
+        assert_eq!(
+            *aligned.get_or_insert(badge.left()),
+            badge.left(),
+            "{id}: {word}"
+        );
+    }
+}
+
+#[test]
+fn status_vocabulary_captures() {
+    let Some(dir) = env::var_os("DOCKET_STATUS_SHOTS") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let focus = env::var_os("DOCKET_STATUS_FOCUS").is_some();
+    for width in [1198., 658.] {
+        if focus && width < 1000. {
+            continue;
+        }
+        let mut s = atlas_status_fixture(width);
+        if focus {
+            s.hit("Hide decisions");
+            s.draw();
+        }
+        let name = if width > 1000. { "1198" } else { "658" };
+        go_action(&mut s, Action::List);
+        s.hit("Done");
+        capture(&mut s, Some(&dir), "list", name, false);
+        atlas_board(&mut s);
+        capture(&mut s, Some(&dir), "board", name, false);
+        go_action(&mut s, Action::Graph(Some(ATLAS.into())));
+        capture(&mut s, Some(&dir), "graph", name, false);
+        go_action(&mut s, Action::Timeline);
+        capture(&mut s, Some(&dir), "timeline", name, false);
+        go_action(&mut s, Action::List);
+        go_action(&mut s, Action::Select(CLAIM.into()));
+        capture(&mut s, Some(&dir), "reader-state", name, false);
+        go_action(&mut s, Action::Close);
+        go_action(&mut s, Action::Select(ATLAS.into()));
+        capture(&mut s, Some(&dir), "reader-children", name, false);
     }
 }
 

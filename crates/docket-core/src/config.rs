@@ -5,10 +5,11 @@ use crate::{
     repository::{invalid, io},
     valid_id,
 };
+use docket_platform::REGISTRY_FILES;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     fs,
-    io::{ErrorKind, Write as _},
+    io::ErrorKind,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -82,6 +83,9 @@ struct Registration {
     code_path: Option<PathBuf>,
     prefix: Option<String>,
     docs: Option<Docs>,
+    #[serde(rename = "type")]
+    project_type: Option<toml::Value>,
+    protected_paths: Option<toml::Value>,
 }
 #[derive(Default, Deserialize)]
 struct Registry {
@@ -98,136 +102,40 @@ fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, RepositoryError> 
         Err(e) => Err(io(path, e)),
     }
 }
-const REGISTRY: [&str; 2] = ["projects.toml", "projects.local.toml"];
-const LEGACY_REGISTRY: [&str; 2] = ["foreman.toml", "foreman.local.toml"];
 
-/// One registry file as read; `None` when it is absent.
-#[derive(Debug)]
-struct RegistryFile {
-    name: &'static str,
-    text: Option<String>,
-}
-
-/// One registry location: the shared file and its machine-local overlay.
-#[derive(Debug)]
-struct RegistryFiles {
-    dir: PathBuf,
-    shared: RegistryFile,
-    local: RegistryFile,
-}
-
-impl RegistryFiles {
-    fn read(dir: PathBuf, [shared, local]: [&'static str; 2]) -> Result<Self, RepositoryError> {
-        let file = |name: &'static str| {
-            let path = dir.join(name);
-            match fs::read_to_string(&path) {
-                Ok(text) => Ok(RegistryFile {
-                    name,
-                    text: Some(text),
-                }),
-                // A file where the config folder should be means no registry there.
-                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-                    Ok(RegistryFile { name, text: None })
-                }
-                Err(e) => Err(io(&path, e)),
-            }
-        };
-        let (shared, local) = (file(shared)?, file(local)?);
-        Ok(Self { dir, shared, local })
-    }
-
-    fn present(&self) -> bool {
-        self.shared.text.is_some() || self.local.text.is_some()
-    }
-
-    fn same_contents(&self, other: &Self) -> bool {
-        self.shared.text == other.shared.text && self.local.text == other.local.text
-    }
-
-    fn repos(&self, file: &RegistryFile) -> Result<Vec<Registration>, RepositoryError> {
-        let Some(text) = &file.text else {
-            return Ok(Vec::new());
-        };
-        toml::from_str::<Registry>(text)
-            .map(|registry| registry.repos)
-            .map_err(|e| invalid(&self.dir.join(file.name), e.to_string()))
-    }
-}
-
-/// Choose the registry to read and the notice to print once about it.
-/// Docket's files win; foreman's are used only when docket has none, and never written.
-fn choose_registry(
-    docket: Option<RegistryFiles>,
-    legacy: impl FnOnce() -> Result<Option<RegistryFiles>, RepositoryError>,
-    docket_dir: Option<&Path>,
-) -> Result<(Option<RegistryFiles>, Option<String>), RepositoryError> {
-    if let Some(docket) = docket.filter(RegistryFiles::present) {
-        // Foreman's files only feed the notice, so they cannot break docket's.
-        let notice = if let Ok(Some(legacy)) = legacy()
-            && legacy.present()
-            && !legacy.same_contents(&docket)
-        {
-            Some(format!(
-                "docket: using the project registry in {} and ignoring foreman's in {}, which differs",
-                docket.dir.display(),
-                legacy.dir.display()
-            ))
-        } else {
-            None
-        };
-        return Ok((Some(docket), notice));
-    }
-    let Some(legacy) = legacy()?.filter(RegistryFiles::present) else {
-        return Ok((None, None));
+fn registry(dir: Option<&Path>) -> Result<Option<Vec<Registration>>, RepositoryError> {
+    let Some(dir) = dir else {
+        return Ok(None);
     };
-    let target = docket_dir.map_or_else(
-        || "the folder named by DOCKET_CONFIG_DIR".to_owned(),
-        |dir| dir.display().to_string(),
-    );
-    let copies: Vec<String> = [(&legacy.shared, REGISTRY[0]), (&legacy.local, REGISTRY[1])]
-        .into_iter()
-        .filter(|(file, _)| file.text.is_some())
-        .map(|(file, name)| {
-            format!(
-                "{} to {}",
-                legacy.dir.join(file.name).display(),
-                Path::new(&target).join(name).display()
-            )
-        })
-        .collect();
-    let notice = format!(
-        "docket: reading foreman's project registry; copy {} to stop depending on foreman",
-        copies.join(" and ")
-    );
-    Ok((Some(legacy), Some(notice)))
-}
-
-fn registry() -> Result<Vec<Registration>, RepositoryError> {
-    static NOTICE: std::sync::Once = std::sync::Once::new();
-    let docket_dir = docket_platform::registry_dir();
-    let docket = docket_dir
-        .clone()
-        .map(|dir| RegistryFiles::read(dir, REGISTRY))
-        .transpose()?;
-    let legacy = || {
-        docket_platform::legacy_registry_dir()
-            .map(|dir| RegistryFiles::read(dir, LEGACY_REGISTRY))
-            .transpose()
+    let read = |path: &Path| match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
+        Err(e) => Err(io(path, e)),
     };
-    let (files, notice) = choose_registry(docket, legacy, docket_dir.as_deref())?;
-    let Some(files) = files else {
-        return Ok(Vec::new());
-    };
-    if let Some(notice) = notice {
-        NOTICE.call_once(|| drop(writeln!(std::io::stderr().lock(), "{notice}")));
+    let [shared_path, local_path] = REGISTRY_FILES.map(|name| dir.join(name));
+    let (shared, local) = (read(&shared_path)?, read(&local_path)?);
+    if shared.is_none() && local.is_none() {
+        return Ok(None);
     }
-    let mut repos = files.repos(&files.shared)?;
-    for local in files.repos(&files.local)? {
+    let repos_in = |path: &Path, text: Option<String>| {
+        text.map_or_else(
+            || Ok(Vec::new()),
+            |text| {
+                toml::from_str::<Registry>(&text)
+                    .map(|registry| registry.repos)
+                    .map_err(|e| invalid(path, e.to_string()))
+            },
+        )
+    };
+    let mut repos = repos_in(&shared_path, shared)?;
+    for local in repos_in(&local_path, local)? {
         if let Some(base) = repos.iter_mut().find(|r| r.key == local.key) {
             base.path = local.path.or(base.path.take());
             base.code_path = local.code_path.or(base.code_path.take());
             base.prefix = local.prefix.or(base.prefix.take());
             base.docs = local.docs.or(base.docs.take());
+            base.project_type = local.project_type.or(base.project_type.take());
+            base.protected_paths = local.protected_paths.or(base.protected_paths.take());
         } else {
             repos.push(local);
         }
@@ -236,8 +144,85 @@ fn registry() -> Result<Vec<Registration>, RepositoryError> {
         repo.path = repo.path.take().map(docket_platform::expand_home);
         repo.code_path = repo.code_path.take().map(docket_platform::expand_home);
     }
-    Ok(repos)
+    Ok(Some(repos))
 }
+
+pub(crate) struct ProjectMergeSettings {
+    pub kind: String,
+    pub protected: Option<Vec<String>>,
+}
+
+/// Only an unambiguous project registry entry may opt a checkout into type rules.
+pub(crate) fn project_merge_settings(main: &Path) -> Option<ProjectMergeSettings> {
+    read_project_merge_settings(main, docket_platform::registry_dir().as_deref())
+}
+
+fn read_project_merge_settings(main: &Path, dir: Option<&Path>) -> Option<ProjectMergeSettings> {
+    let Ok(Some(repos)) = registry(dir) else {
+        return None;
+    };
+    let mut matches = repos.into_iter().filter(|repo| {
+        repo.path.as_ref().is_some_and(|path| {
+            path.is_absolute() && path.canonicalize().is_ok_and(|path| path == main)
+        })
+    });
+    let repo = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let kind = match repo.project_type {
+        None => "production".to_owned(),
+        Some(toml::Value::String(kind)) => kind,
+        Some(_) => return None,
+    };
+    let protected = match repo.protected_paths {
+        None => Some(Vec::new()),
+        Some(paths) => {
+            let Ok(paths) = paths.try_into() else {
+                return Some(ProjectMergeSettings {
+                    kind,
+                    protected: None,
+                });
+            };
+            Some(paths)
+        }
+    };
+    Some(ProjectMergeSettings { kind, protected })
+}
+
+#[cfg(test)]
+mod merge_settings_tests {
+    use super::*;
+    use std::io::Write as _;
+
+    #[test]
+    fn readable_type_is_independent_of_the_protected_paths_setting() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let registry = root.join("projects.toml");
+        let entry = format!("[[repos]]\nkey = 'demo'\npath = {root:?}\n");
+        let read = || read_project_merge_settings(&root, Some(&root));
+        let write = |text: &str| {
+            fs::File::create(&registry)
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        };
+
+        assert!(read().is_none());
+        write(&entry);
+        assert_eq!(read().unwrap().kind, "production");
+        write(&format!("{entry}type = 'personal'\nprotected_paths = 1\n"));
+        let settings = read().unwrap();
+        assert_eq!(settings.kind, "personal");
+        assert!(settings.protected.is_none());
+        write(&format!("{entry}type = 1\n"));
+        assert!(read().is_none());
+        write("not valid TOML");
+        assert!(read().is_none());
+    }
+}
+
 impl Repository {
     /// Set up a new ticket repository without replacing existing data.
     /// # Errors
@@ -514,9 +499,8 @@ impl Config {
         if let Some(local) = Self::checkout(root, &main)? {
             return Ok(local);
         }
-        let registered = registry()?
-            .into_iter()
-            .find(|r| r.path.as_ref() == Some(&main));
+        let registered = registry(docket_platform::registry_dir().as_deref())?
+            .and_then(|repos| repos.into_iter().find(|r| r.path.as_ref() == Some(&main)));
         Ok(registered.map_or_else(Self::default, |r| Self {
             prefix: r.prefix,
             docs: r.docs.unwrap_or_default(),
@@ -543,9 +527,13 @@ pub(crate) fn document_root(cwd: &Path, prefix: Option<&str>) -> Result<PathBuf,
             "unknown ticket prefix; use an ID from docket ls matching docket.toml (e.g. prefix = \"app\" for app-1)",
         ));
     }
-    let repos = registry()?;
+    let registry_dir = docket_platform::registry_dir();
+    let repos = registry(registry_dir.as_deref())?;
     if let Some(prefix) = prefix {
-        let mut matches = repos.iter().filter(|r| r.prefix.as_deref() == Some(prefix));
+        let mut matches = repos
+            .iter()
+            .flatten()
+            .filter(|r| r.prefix.as_deref() == Some(prefix));
         if let Some(repo) = matches.next() {
             if matches.next().is_some() {
                 return Err(invalid(
@@ -564,6 +552,18 @@ pub(crate) fn document_root(cwd: &Path, prefix: Option<&str>) -> Result<PathBuf,
         {
             return Ok(main.clone());
         }
+        if repos.is_none() {
+            let Some(dir) = registry_dir else {
+                return Err(invalid(
+                    cwd,
+                    "missing project registry; set DOCKET_CONFIG_DIR and create projects.toml there with a [[repos]] entry containing key, path and prefix",
+                ));
+            };
+            return Err(invalid(
+                &dir.join(REGISTRY_FILES[0]),
+                "missing project registry; create this file with a [[repos]] entry containing key, path and prefix",
+            ));
+        }
         return Err(invalid(
             cwd,
             "unknown ticket prefix; set the matching prefix in docket.toml, e.g. prefix = \"app\" for app-1",
@@ -572,6 +572,7 @@ pub(crate) fn document_root(cwd: &Path, prefix: Option<&str>) -> Result<PathBuf,
     let main = main.ok_or_else(|| invalid(cwd, "no main checkout"))?;
     Ok(repos
         .into_iter()
+        .flatten()
         .find(|r| r.code_path.as_ref() == Some(&main))
         .and_then(|r| r.path)
         .unwrap_or(main))

@@ -110,20 +110,21 @@ fn three_projects(width: f32) -> Session {
 fn ticket_filter_clicks() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 689.);
-        for label in ["Blocked only", "All work", "Show Done", "Hide Done"] {
+        for label in ["Blocked only", "Show Done"] {
+            let check = format!("{label} check");
             s.hit(label);
-            s.draw();
-            assert!(!s.visible(label));
+            assert!(s.visible(&check));
+            s.hit(label);
+            assert!(!s.visible(&check));
         }
         s.hit("Blocked only");
-        s.draw();
         s.hit("Clear filters");
-        s.draw();
         assert!(s.visible("Blocked only"));
+        assert!(!s.visible("Blocked only check"));
         let mut s = three_projects(width);
         s.hit("List");
         s.draw();
-        for label in ["Blocked", "Building"] {
+        for label in ["Blocked", "Building", "Stalled"] {
             s.hit(label);
             s.draw();
         }
@@ -131,7 +132,7 @@ fn ticket_filter_clicks() {
         s.hit("Ready");
         s.draw();
         assert!(!s.visible("Section alpha"));
-        s.hit("Done");
+        s.hit("List status Done");
         s.draw();
         s.hit("Status");
         s.draw();
@@ -553,12 +554,15 @@ fn one_needs_you_count_opens_the_breakdown() {
             s.draw();
             capture(&mut s, &format!("{width}-{mode}-details"));
             assert!(s.visible("Approve"));
-            for label in ["Questions", "Your steps", "Pull requests", "Work approvals"] {
-                if !s.visible(label) {
-                    s.bounds("› pending 1");
-                    s.reveal(label, "›");
-                }
-                assert!(s.visible(&format!("{label} badge 1")), "{label}");
+            s.hit("Needs you");
+            s.bounds("Needs you badge 4");
+            for group in [
+                "Questions 1",
+                "Your steps 1",
+                "Pull requests 1",
+                "Go approvals 1",
+            ] {
+                s.bounds(group);
             }
             s.hit("beta");
             s.hit("Project picker");
@@ -790,11 +794,11 @@ fn all_projects_restores_the_project_card_and_draft() {
 fn all_projects_question_opens_its_own_ticket_for_approval() {
     for (width, link) in [(658., "evidence"), (1198., "question ticket test-1.1")] {
         let mut s = projects(width, 5);
-        s.ask(None);
+        let (_, id) = s.ask(None);
         s.hit("beta");
         s.hit("Project picker");
         s.hit("All projects");
-        s.hit("Question alpha");
+        s.hit(&format!("decision alpha {id}"));
         s.hit(link);
         assert!(s.state().all_projects);
         s.bounds("reader Not decided");
@@ -809,7 +813,7 @@ fn all_projects_question_opens_its_own_ticket_for_approval() {
         }
         s.hit("Undo Go");
         s.hit("Close");
-        s.bounds("Back to questions");
+        s.bounds("Back to list");
     }
 }
 
@@ -824,6 +828,7 @@ fn all_projects_keeps_ticket_project_and_routes_decisions() {
     s.hit("All projects");
     s.draw();
     assert!(s.state().all_projects);
+    s.hit("Questions");
     capture(&mut s, "all-questions");
     s.copy_number("test-1.1");
     s.hit("Question alpha");
@@ -854,10 +859,20 @@ fn all_projects_keeps_ticket_project_and_routes_decisions() {
     s.hit("Pull beta #7");
     s.draw();
     capture(&mut s, "beta-pull");
+    s.hit("Close");
+    s.draw();
+    let approve = s.bounds("Approve").center();
+    assert!(s.bounds("Pull beta #7").contains(&approve));
     s.hit("Approve");
     s.draw();
+    assert_eq!(s.state().decisions, "Pulls");
     let other = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
     assert_approved(&other, "https://github.com/demo/beta/pull/7", HEAD);
+    let alpha = docket_core::pull::receipt::Store::local(ALPHA_PULL, store.root(), false).unwrap();
+    assert_ne!(
+        alpha.check(HEAD),
+        docket_core::pull::receipt::Verdict::OwnerApproved
+    );
     assert_eq!(store.list().expect("alpha").len(), 1);
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
 }

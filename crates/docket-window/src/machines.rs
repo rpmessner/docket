@@ -227,7 +227,7 @@ impl Session {
         };
         self.state = change.to;
         match event {
-            Event::Lost | Event::Failed => self.revision.lost(),
+            Event::Lost | Event::Unconfirmed | Event::Failed => self.revision.lost(),
             Event::Incompatible => self.revision.observe(None, SystemTime::now()),
             Event::Received | Event::Refresh | Event::Wake => {}
         }
@@ -267,7 +267,7 @@ impl Session {
         }
         let event = match &result {
             Ok(_) => Event::Received,
-            Err(Problem::Lost) => Event::Lost,
+            Err(Problem::Lost) => Event::Unconfirmed,
             Err(Problem::Missing | Problem::Old) => Event::Incompatible,
             Err(Problem::Failed(_)) => Event::Failed,
         };
@@ -411,7 +411,37 @@ pub(super) struct Machines {
 impl Machines {
     /// Whether the Rule 1 gate is verified; pairing never opens while it is closed.
     pub(crate) fn signed_gate_enabled(&self) -> bool {
-        self.signed_approvals.gate.is_enabled()
+        self.signed_gate().is_enabled()
+    }
+
+    pub(crate) fn signed_gate(&self) -> &docket_core::pull::signed::DeploymentGate {
+        &self.signed_approvals.gate
+    }
+
+    pub(crate) fn pairing_route(&self, alias: &str) -> Option<crate::pairing::live::Route> {
+        let route = self
+            .routes
+            .iter()
+            .find(|m| m.name == alias && m.state == "connected")?;
+        let data = self.sessions.get(&route.key)?.data.as_ref()?;
+        let mut projects = BTreeMap::new();
+        for project in data
+            .projects
+            .iter()
+            .filter(|p| p.kind == docket_core::remote::Kind::Repos)
+        {
+            if projects
+                .insert(project.name.clone(), project.key.clone())
+                .is_some()
+            {
+                return None;
+            }
+        }
+        Some(crate::pairing::live::Route {
+            projects,
+            store: data.store.clone(),
+            courier: std::sync::Arc::new(transport::PairRoute(route.clone())),
+        })
     }
 
     /// Repository project names on the far machine being viewed, for the pairing sheet.

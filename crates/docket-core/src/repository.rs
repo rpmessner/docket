@@ -61,6 +61,7 @@ pub(crate) fn io(path: &Path, source: std::io::Error) -> RepositoryError {
 #[derive(Debug, Default)]
 struct HoldSnapshot {
     records: BTreeMap<String, crate::pickup::Hold>,
+    unreadable: BTreeSet<String>,
     approvals: BTreeSet<String>,
 }
 
@@ -303,7 +304,7 @@ impl Repository {
         Ok(repository)
     }
 
-    /// Prefer docket.toml, then the Foreman registration, then unambiguous ticket ids.
+    /// Prefer docket.toml, then the Docket registry, then unambiguous ticket IDs.
     #[must_use]
     pub fn prefix(&self) -> Option<&str> {
         if let Some(prefix) = self.config.prefix.as_deref() {

@@ -15,7 +15,6 @@ pub(super) struct Scroll {
     pub preview: ScrollHandle,
     pub timeline: ScrollHandle,
     pub drawer: ScrollHandle,
-    pub repos: ScrollHandle,
     pub notices: ScrollHandle,
     pub finished: ScrollHandle,
 }
@@ -36,7 +35,6 @@ impl Scroll {
             preview: copy(&self.preview),
             timeline: copy(&self.timeline),
             drawer: copy(&self.drawer),
-            repos: copy(&self.repos),
             notices: copy(&self.notices),
             finished: copy(&self.finished),
         }
@@ -253,7 +251,8 @@ impl Shell {
             timeline: xy(self.scroll.timeline.offset()),
             list: xy(self.list_scroll.0.borrow().base_handle.offset()),
             drawer: xy(self.scroll.drawer.offset()),
-            repos: xy(self.scroll.repos.offset()),
+            // Wire compatibility: the old horizontal request strip is gone.
+            repos: [0., 0.],
             notices: xy(self.scroll.notices.offset()),
             finished: xy(self.scroll.finished.offset()),
         }
@@ -327,19 +326,22 @@ impl Shell {
         result
     }
     pub(super) fn prepare(&mut self) {
+        let Some(model) = &self.model else { return };
         let Some(repo) = self
-            .model
-            .as_ref()
-            .and_then(|m| m.repos.get(self.ticket_index()?)?.readable())
+            .ticket_index()
+            .and_then(|index| model.repos.get(index)?.readable())
         else {
             return;
         };
         if self.finder() == State::Dashboard {
             self.graph.prepare_board(repo, self.live.as_ref());
         } else if self.screen.graph()
-            && let Some(cancelled) =
-                self.graph
-                    .prepare(repo, self.live.as_ref(), &mut self.selected)
+            && let Some(cancelled) = self.graph.prepare(
+                repo,
+                self.live.as_ref(),
+                &mut self.selected,
+                model.stages.get(&repo.root),
+            )
         {
             self.cancelled(cancelled);
         }
@@ -616,13 +618,14 @@ impl Shell {
                 self.finder_visible() && self.finder() == State::Dashboard && !self.graph.on_map();
             if !board
                 || !self.repo().is_some_and(|r| {
-                    self.dashboard(r).rows.iter().any(|row| {
-                        let mode = self.filters().board;
+                    let dashboard = self.dashboard(r);
+                    let mode = self.filters().board;
+                    dashboard.rows.iter().any(|row| {
                         row.cells
                             .iter()
-                            .zip(crate::list::COLUMNS)
-                            .any(|(cell, state)| {
-                                mode.visible(state)
+                            .zip(&dashboard.headers)
+                            .any(|(cell, header)| {
+                                mode.visible(header.lane.state())
                                     && if event == Event::ShowGraph {
                                         cell.count > 0 && row.epic_id == Some(id)
                                     } else {
@@ -971,16 +974,23 @@ mod tests {
             Action::Close,
             Action::Graph(Some("test-1".into())),
             Action::Select("test-1.1".into()),
-            Action::ZoomIn,
         ] {
             assert!(matches!(roundtrip(Request::Send(action)), Reply::State(_)));
         }
+        let Reply::State(before) = roundtrip(Request::State) else {
+            panic!("expected focused Graph state");
+        };
+        let zoomed = before.zoom.expect("opening zoom").saturating_add(10);
+        assert!(matches!(
+            roundtrip(Request::Send(Action::ZoomIn)),
+            Reply::State(_)
+        ));
         assert!(matches!(
             roundtrip(Request::Send(Action::Select("not-a-card".into()))),
             Reply::Error(_)
         ));
         assert!(
-            matches!(roundtrip(Request::State),Reply::State(s) if s.screen=="GraphReading" && s.selection.as_deref()==Some("test-1.1") && s.epic.as_deref()==Some("test-1") && s.zoom==Some(35))
+            matches!(roundtrip(Request::State),Reply::State(s) if s.screen=="GraphReading" && s.selection.as_deref()==Some("test-1.1") && s.epic.as_deref()==Some("test-1") && s.zoom==Some(zoomed))
         );
         assert!(
             matches!(roundtrip(Request::Send(Action::EpicMap(Some("active".into())))), Reply::State(s) if s.screen == "Graph" && s.epic.is_none() && s.graph_mode.as_deref() == Some("map"))
