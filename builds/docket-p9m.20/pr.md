@@ -23,7 +23,7 @@ No CLI field, command, wire version, window behaviour or approval write changes.
 - **Before:** all 7 initial explanation tests failed against a stub that returned `NotEvaluated` or `Unknown`.
 - **After:** 11 explanation tests pass, each comparing `merge_evaluation().verdict` with `merge_verdict` for the same inputs. They cover personal with two, one or no unmet requirements, prototyping with no gate, protected renames and one-way changes, unreadable checks, unavailable policy and metadata, production, a moved head, an exact owner approval, carried review and release preflight. The core library's 233 tests pass.
 - CLI, window and core test directories are byte for byte unchanged, and the 49 CLI receipt tests pass, including exact v1 JSON. `verify-merge` with the local guards: 10,080 linked and 9,072 record states, 79 receipt and 5 carry cases, 0 mismatches.
-- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 2cbc5b58 on base 40833877.
+- Gate (`scripts/gate.sh` with a scratch `XDG_RUNTIME_DIR` and `HC_SOCKET` and no real `hc` on PATH, while docket-nwi.31 is open) exit 0 at ec09d727 after merging integration 5ee53984; the one conflict (`pull/receipt/store.rs`, two methods inserted at the same spot) kept both.
 
 ## Merge Danger
 
