@@ -281,6 +281,7 @@ impl Questions {
     }
     /// # Errors
     /// Refuses unknown tickets, invalid drafts, lock conflicts or publication errors.
+    /// Choice and multi drafts with options on design tickets need one distinct capture per option.
     pub fn create(&self, draft: Draft) -> Result<Question, RepositoryError> {
         if draft.kind == super::Kind::Review {
             return Err(invalid(
@@ -402,6 +403,16 @@ impl Questions {
             }
             if let Some(reason) = repeat_answer(draft, &rows) {
                 return Err(invalid(&self.root, reason));
+            }
+            if matches!(draft.kind, super::Kind::Choice | super::Kind::Multi)
+                && !draft.options.is_empty()
+                && ticket.labels.iter().any(|label| label == "design")
+                && !self.enough_option_captures(&ticket.id, draft)
+            {
+                return Err(invalid(
+                    &self.root,
+                    "Ask with --kind design and a capture for each option. A rough mockup is enough for a structure question.",
+                ));
             }
             return Ok(());
         }
