@@ -273,6 +273,25 @@ impl Shell {
     }
 
     pub(super) fn evidence_panel(&self, p: &Pull, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        self.render_evidence_panel(p, t, cx, false)
+    }
+
+    pub(super) fn aligned_evidence_panel(
+        &self,
+        p: &Pull,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        self.render_evidence_panel(p, t, cx, true)
+    }
+
+    fn render_evidence_panel(
+        &self,
+        p: &Pull,
+        t: Theme,
+        cx: &Context<Self>,
+        align_controls: bool,
+    ) -> Option<Div> {
         // pull_actions already reserves 3.5px above the buttons while checking.
         let height = match (
             self.decision_width() < 400,
@@ -324,7 +343,7 @@ impl Shell {
         if !p.review.gaps.is_empty()
             || matches!(p.evidence, Evidence::Checked | Evidence::Pictures(_))
         {
-            panel = grid::render(self, p, t, cx, panel);
+            panel = grid::render(self, p, t, cx, panel, align_controls);
         }
         Some(panel.map(crate::hit!("evidence panel")))
     }

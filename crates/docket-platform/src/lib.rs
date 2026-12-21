@@ -13,8 +13,12 @@ pub mod herdr;
 pub mod https;
 #[cfg(feature = "client")]
 pub mod op;
+#[cfg(feature = "client")]
+pub mod owner_boundary;
 #[cfg(feature = "window")]
 pub use chrome::*;
+mod file_stamp;
+pub use file_stamp::FileStamp;
 #[cfg(feature = "client")]
 pub mod control;
 #[cfg(feature = "window")]
@@ -136,12 +140,6 @@ pub fn foreman_registry_source_dir() -> Option<PathBuf> {
     env::var_os("FOREMAN_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| env::home_dir().map(|home| home.join(".config/foreman")))
-}
-
-/// Foreman's registry, read only while machines move to [`registry_dir`] (removed by docket-m5x).
-#[must_use]
-pub fn legacy_registry_dir() -> Option<PathBuf> {
-    foreman_registry_source_dir()
 }
 
 #[cfg(feature = "client")]

@@ -22,6 +22,49 @@ fn existing_files_round_trip_byte_for_byte() {
 }
 
 #[test]
+fn paired_card_keeps_its_old_shape_and_checks_the_full_revision() {
+    use super::{Draft, Question};
+    let mut q = Question::create(
+        "app-q-0000000000000001".into(),
+        Draft {
+            ticket: Some("app-1".into()),
+            pull: None,
+            title: "Export format".into(),
+            kind: Kind::Text,
+            options: vec![],
+            recommendation: None,
+            asked_by: None,
+            ask: "Which format?".into(),
+            evidence: vec![],
+        },
+    )
+    .expect("question");
+    q.apply_with_scope(
+        Action::Write("Use CSV".into()),
+        Some(crate::Role::Owner),
+        true,
+    )
+    .expect("standing answer");
+    let stored = Question::decode(&q.encode().expect("encode")).expect("replay");
+    assert!(stored.has_standing_answer());
+    let standing = crate::remote::Card::new(stored).expect("paired card");
+    assert_eq!(
+        standing.version,
+        crate::remote::version(&q).expect("stored revision")
+    );
+
+    q.history.last_mut().expect("answer").always = false;
+    let ordinary = crate::remote::Card::new(q).expect("paired card");
+    assert_ne!(standing.version, ordinary.version);
+    assert_eq!(standing.question, ordinary.question);
+    assert!(
+        !serde_json::to_string(&standing)
+            .expect("paired JSON")
+            .contains("\"always\"")
+    );
+}
+
+#[test]
 fn pull_instead_of_ticket_requires_confirm_and_matching_evidence() {
     let text = include_str!("../../../../questions/docket-q-a803719ba89b740d.md");
     let mut q = super::Question::decode(text).expect("fixture");

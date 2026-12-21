@@ -513,19 +513,20 @@ impl Shell {
         {
             return None;
         }
-        let stalled = || {
-            project
+        let ledger = || {
+            let stuck = project
                 .and_then(|p| p.sections.go.rows.as_ref())
                 .into_iter()
                 .flatten()
                 .filter(|r| matches!(r.ledger, Some(docket_core::remote::Ledger::Stuck(_))))
-                .count()
+                .count();
+            crate::view::FooterLedger::Far(stuck)
         };
         let panel = self
             .footer_panel(t)
             .h_auto()
             .min_h(px(44.))
             .children(status);
-        Some(self.finish_footer(panel, false, stalled, t, cx))
+        Some(self.finish_footer(panel, false, ledger, t, cx))
     }
 }

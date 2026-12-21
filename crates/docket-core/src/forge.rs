@@ -119,6 +119,16 @@ pub(crate) fn recent_outcomes(repo: &Repo) -> Command {
     ])
 }
 
+/// Recent closed and merged pull pins for collision reconciliation.
+#[must_use]
+pub fn collision_outcomes(slug: &str) -> Option<Command> {
+    valid_slug(slug).then(|| command(&[
+        "pr", "list", "--repo", &format!("github.com/{slug}"), "--state", "all",
+        "--search", "is:closed sort:updated-desc", "--limit", "50", "--json",
+        "number,url,state,headRefName,headRefOid,baseRefName,baseRefOid,isCrossRepository,mergeCommit",
+    ]))
+}
+
 pub(crate) fn pull_outcome(repo: &Repo, number: u64) -> Command {
     command(&[
         "pr",
@@ -143,7 +153,7 @@ pub fn open_pulls(repo: &Repo) -> Command {
         "--limit",
         &MAX_ROWS.to_string(),
         "--json",
-        "number,title,url,headRefName,headRefOid,baseRefName,baseRefOid,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
+        "number,title,url,headRefName,headRefOid,baseRefName,baseRefOid,createdAt,isDraft,isCrossRepository,mergeable,statusCheckRollup,body,files",
     ])
 }
 

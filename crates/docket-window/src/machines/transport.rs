@@ -86,6 +86,41 @@ pub(super) fn send(machine: &Machine, op: herdr::Far<'_>) -> Option<docket_core:
     Some(receipt)
 }
 
+pub(super) struct PairRoute(pub(super) Machine);
+
+impl PairRoute {
+    fn available(&self, machines: &[Machine]) -> bool {
+        machines
+            .iter()
+            .any(|m| m.key == self.0.key && m.name == self.0.name && m.state == "connected")
+    }
+}
+
+impl docket_core::pull::signed::exchange::Courier for PairRoute {
+    fn send(&self, request: &[u8]) -> std::io::Result<Vec<u8>> {
+        use std::io::{Error, ErrorKind};
+        let connected = || directory().is_some_and(|list| self.available(&list));
+        if !connected() {
+            return Err(ErrorKind::NotConnected.into());
+        }
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(15))
+            .ok_or_else(|| Error::from(ErrorKind::TimedOut))?;
+        let reply: Reply = herdr::far(&self.0.name, deadline, herdr::Far::Pair(request))?;
+        if !connected() || reply.code != 0 || reply.timed_out || reply.truncated {
+            return Err(ErrorKind::NotConnected.into());
+        }
+        if reply.stdout.len() > 22_000 {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let bytes = decode(&reply.stdout).ok_or_else(|| Error::from(ErrorKind::InvalidData))?;
+        if bytes.len() > docket_core::pull::signed::exchange_wire::LIMIT {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        Ok(bytes)
+    }
+}
+
 pub(super) fn fetch(machine: &Machine, lookup: &[String]) -> Result<Overview, Problem> {
     read(machine, herdr::Far::Snapshot(lookup))
 }
@@ -402,7 +437,42 @@ fn decode(text: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Problem, Reply, unpack};
+    use super::{Identity, Machine, PairRoute, Problem, Reply, unpack};
+
+    #[test]
+    fn pairing_route_refuses_a_renamed_replaced_or_disconnected_machine() {
+        let original = Machine {
+            name: "recording".into(),
+            key: Identity {
+                id: "host".into(),
+                session: Some("first".into()),
+            },
+            state: "connected".into(),
+            since_ms: None,
+        };
+        let route = PairRoute(original.clone());
+        assert!(route.available(std::slice::from_ref(&original)));
+        for changed in [
+            Machine {
+                name: "renamed".into(),
+                ..original.clone()
+            },
+            Machine {
+                key: Identity {
+                    id: "host".into(),
+                    session: Some("second".into()),
+                },
+                ..original.clone()
+            },
+            Machine {
+                state: "offline".into(),
+                ..original
+            },
+        ] {
+            assert!(!route.available(&[changed]));
+        }
+    }
+
     #[test]
     fn only_complete_compatible_replies_install() {
         assert!(super::fixture_document("other").is_err());

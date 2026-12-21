@@ -21,6 +21,45 @@ pub struct Change {
     pub notification: Option<String>,
 }
 
+/// A record the window cannot interpret. The ticket is a display hint only.
+#[derive(Debug)]
+pub struct UnreadableQuestion {
+    pub id: String,
+    pub ticket: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct QuestionDisplay {
+    pub questions: Vec<Question>,
+    pub unreadable: Vec<UnreadableQuestion>,
+}
+
+fn sort_questions(questions: &mut [Question]) {
+    questions.sort_by_key(|q| {
+        (
+            !matches!(q.header.status, State::Open | State::SetAside),
+            q.header.created.clone(),
+            q.header.id.clone(),
+        )
+    });
+}
+
+fn ticket_hint(text: &str, id: &str, prefix: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Hint {
+        id: String,
+        ticket: Option<String>,
+    }
+    let (header, _) = text.strip_prefix("---\n")?.split_once("\n---\n\n")?;
+    let Ok(hint) = serde_json::from_str::<Hint>(header) else {
+        return None;
+    };
+    (valid_question_id(id) && id.starts_with(prefix) && hint.id == id)
+        .then_some(hint.ticket)
+        .flatten()
+        .filter(|ticket| crate::valid_id(ticket) && ticket.starts_with(prefix))
+}
+
 pub(super) fn valid_question_id(id: &str) -> bool {
     id.split_once("-q-").is_some_and(|(prefix, suffix)| {
         !prefix.contains('-')
@@ -30,10 +69,77 @@ pub(super) fn valid_question_id(id: &str) -> bool {
     })
 }
 
+fn newest_answer<'a>(questions: impl Iterator<Item = &'a Question>) -> Option<&'a Question> {
+    questions.max_by_key(|&q| {
+        (
+            q.header.answered.as_deref().map(|at| {
+                at.parse::<jiff::Timestamp>()
+                    .unwrap_or(jiff::Timestamp::MIN)
+            }),
+            &q.header.id,
+        )
+    })
+}
+
+fn repeat_answer(draft: &Draft, rows: &[Question]) -> Option<String> {
+    use super::Kind;
+    let checked = |kind: Kind| kind.allows_standing_answer() || kind == Kind::Confirm;
+    if !checked(draft.kind) {
+        return None;
+    }
+    let candidates = rows.iter().filter(|q| {
+        checked(q.header.kind)
+            && q.header.status == State::Answered
+            && q.header.title.trim() == draft.title.trim()
+            && q.ask.trim() == draft.ask.trim()
+            && (!q.has_standing_answer() || draft.kind.allows_standing_answer())
+    });
+    let earlier = newest_answer(
+        candidates
+            .clone()
+            .filter(|q| q.header.ticket == draft.ticket),
+    );
+    let standing = newest_answer(candidates.filter(|q| q.has_standing_answer()));
+    let question = standing.or(earlier)?;
+    let text = match question.header.answer.as_ref()? {
+        Action::Accept => "accepted".to_owned(),
+        Action::Write(text) => text.clone(),
+        Action::Pick(items) => items.join(", "),
+        Action::SetAside
+        | Action::RequestEvidence
+        | Action::AddEvidence(_)
+        | Action::Reopen
+        | Action::Withdraw
+        | Action::Review(_) => return None,
+    };
+    let label = if question.has_standing_answer() {
+        "Standing answer"
+    } else {
+        "Earlier answer"
+    };
+    let mut reason = format!("Question not filed. {label} ({}): ", question.header.id);
+    for c in text.chars() {
+        if c.is_control() && !matches!(c, '\n' | '\t') {
+            reason.extend(c.escape_debug());
+        } else {
+            reason.push(c);
+        }
+    }
+    if let Some(previous) = earlier.filter(|q| q.header.id != question.header.id) {
+        reason.push_str("\nEarlier answer on this ticket: ");
+        reason.push_str(&previous.header.id);
+    }
+    Some(reason)
+}
+
 impl Questions {
     /// # Errors
     /// Requires the ticket repository's main checkout to have cut over to docket.
     pub fn open(cwd: &Path) -> Result<Self, RepositoryError> {
+        Self::open_snapshot(cwd, None)
+    }
+
+    fn open_snapshot(cwd: &Path, loaded: Option<&Repository>) -> Result<Self, RepositoryError> {
         let root = document_root(cwd, None)?;
         if !root.join("docket.toml").is_file() {
             return Err(invalid(
@@ -41,12 +147,21 @@ impl Questions {
                 "questions require docket.toml in the main checkout with the ticket prefix, e.g. prefix = \"app\"",
             ));
         }
-        let prefix = Repository::load(&root)?
-            .prefix()
-            .ok_or_else(|| invalid(&root, "missing prefix"))?
-            .to_owned();
+        let prefix = match loaded.filter(|repo| repo.root == root) {
+            Some(repo) => repo.prefix().map(str::to_owned),
+            None => Repository::load(&root)?.prefix().map(str::to_owned),
+        }
+        .ok_or_else(|| invalid(&root, "missing prefix"))?;
         Ok(Self { root, prefix })
     }
+    /// Read current questions using the caller's validated ticket snapshot.
+    /// A different main checkout still needs its own validation.
+    /// # Errors
+    /// Refuses unreadable question records or an unconfigured store.
+    pub fn list_for(repo: &Repository) -> Result<Vec<Question>, RepositoryError> {
+        Self::open_snapshot(&repo.root, Some(repo))?.list()
+    }
+
     /// Open with a prefix already read, for callers holding the ticket store lock:
     /// `Repository::load` would wait on that lock.
     pub(crate) fn with_prefix(cwd: &Path, prefix: &str) -> Option<Self> {
@@ -79,9 +194,14 @@ impl Questions {
     }
     // IDs come from a validated argument or a single file stem in the store.
     fn read_file(&self, id: &str) -> Result<(Question, String), RepositoryError> {
+        let (path, text) = self.read_text(id)?;
+        Ok((Self::decode(&path, &self.prefix, &text)?, text))
+    }
+
+    fn read_text(&self, id: &str) -> Result<(PathBuf, String), RepositoryError> {
         let path = Records::Questions.source(&self.root, id)?;
         let text = crate::repository::read_record(&path)?;
-        Ok((Self::decode(&path, &self.prefix, &text)?, text))
+        Ok((path, text))
     }
     pub(crate) fn decode(
         path: &Path,
@@ -130,17 +250,51 @@ impl Questions {
             questions.push(self.read_file(&id)?.0);
         }
         self.validate_chains(&questions)?;
-        questions.sort_by_key(|q| {
-            (
-                !matches!(q.header.status, State::Open | State::SetAside),
-                q.header.created.clone(),
-                q.header.id.clone(),
-            )
-        });
+        sort_questions(&mut questions);
         Ok(questions)
+    }
+
+    /// Read ordinary question cards for the window, retaining a diagnostic for each bad file.
+    /// Never use a partial list as approval, review or design-chain evidence.
+    /// # Errors
+    /// Returns enumeration errors and, on a complete read, invalid design chains.
+    pub fn read_for_display(&self) -> Result<QuestionDisplay, RepositoryError> {
+        let mut questions = Vec::new();
+        let mut unreadable = Vec::new();
+        let prefix = format!("{}-", self.prefix);
+        for id in Records::Questions.joined(&self.root)? {
+            let ticket = if let Ok((path, text)) = self.read_text(&id) {
+                if let Ok(question) = Self::decode(&path, &self.prefix, &text) {
+                    questions.push(question);
+                    continue;
+                }
+                ticket_hint(&text, &id, &prefix)
+            } else {
+                None
+            };
+            unreadable.push(UnreadableQuestion { id, ticket });
+        }
+        if unreadable.is_empty() {
+            self.validate_chains(&questions)?;
+        } else {
+            questions.retain(|q| {
+                !matches!(q.header.kind, super::Kind::Design | super::Kind::Review)
+                    && q.header.pull.is_none()
+                    && !q
+                        .evidence
+                        .iter()
+                        .any(|item| crate::forge::mentions_pull(item))
+            });
+        }
+        sort_questions(&mut questions);
+        Ok(QuestionDisplay {
+            questions,
+            unreadable,
+        })
     }
     /// # Errors
     /// Refuses unknown tickets, invalid drafts, lock conflicts or publication errors.
+    /// Choice and multi drafts with options on design tickets need one distinct capture per option.
     pub fn create(&self, draft: Draft) -> Result<Question, RepositoryError> {
         if draft.kind == super::Kind::Review {
             return Err(invalid(
@@ -172,6 +326,7 @@ impl Questions {
                 Some(crate::Role::Owner),
                 Some(card),
                 Some(head),
+                false,
             )
             .map(|change| change.question)
         })
@@ -259,6 +414,19 @@ impl Questions {
                     review::question_refusal(&ticket.id, state),
                 ));
             }
+            if let Some(reason) = repeat_answer(draft, &rows) {
+                return Err(invalid(&self.root, reason));
+            }
+            if matches!(draft.kind, super::Kind::Choice | super::Kind::Multi)
+                && !draft.options.is_empty()
+                && ticket.labels.iter().any(|label| label == "design")
+                && !self.enough_option_captures(&ticket.id, draft)
+            {
+                return Err(invalid(
+                    &self.root,
+                    "Ask with --kind design and a capture for each option. A rough mockup is enough for a structure question.",
+                ));
+            }
             return Ok(());
         }
         if !review::research(ticket) {
@@ -336,7 +504,18 @@ impl Questions {
         action: Action,
         role: Option<crate::Role>,
     ) -> Result<Change, RepositoryError> {
-        self.publish(id, action, role, None)
+        self.publish(id, action, role, None, false)
+    }
+    /// Mark a text or choice answer as standing when recording it.
+    /// # Errors
+    /// Refuses non-owner responses, non-standing kinds and failed writes.
+    pub fn change_always(
+        &self,
+        id: &str,
+        action: Action,
+        role: Option<crate::Role>,
+    ) -> Result<Change, RepositoryError> {
+        self.publish(id, action, role, None, true)
     }
     /// Apply a window response only to the exact card the owner saw.
     /// # Errors
@@ -347,6 +526,23 @@ impl Questions {
             action,
             Some(crate::Role::Owner),
             Some(card),
+            false,
+        )
+    }
+    /// Mark a text or choice answer as standing on the exact card the owner saw.
+    /// # Errors
+    /// Refuses stale cards, non-standing kinds and failed writes.
+    pub fn respond_always(
+        &self,
+        card: &Question,
+        action: Action,
+    ) -> Result<Change, RepositoryError> {
+        self.publish(
+            &card.header.id,
+            action,
+            Some(crate::Role::Owner),
+            Some(card),
+            true,
         )
     }
     fn publish(
@@ -355,9 +551,10 @@ impl Questions {
         action: Action,
         role: Option<crate::Role>,
         expected: Option<&Question>,
+        always: bool,
     ) -> Result<Change, RepositoryError> {
         Repository::with_write_lock(&self.root, || {
-            self.publish_locked(id, action, role, expected, None)
+            self.publish_locked(id, action, role, expected, None, always)
         })
     }
     pub(crate) fn remote_change(
@@ -378,7 +575,7 @@ impl Questions {
                     notification: None,
                 }));
             };
-            let mut change = self.prepare(question, action, Some(crate::Role::Owner))?;
+            let mut change = self.prepare(question, action, Some(crate::Role::Owner), false)?;
             if let Some(entry) = change.question.history.last_mut() {
                 entry.remote_id = Some(request.id.clone());
             }
@@ -394,6 +591,7 @@ impl Questions {
         role: Option<crate::Role>,
         expected: Option<&Question>,
         head: Option<&str>,
+        always: bool,
     ) -> Result<Change, RepositoryError> {
         let (question, original) = self.read(id)?;
         if expected.is_some_and(|card| card != &question) {
@@ -402,7 +600,7 @@ impl Questions {
                 "question changed; read it again before responding",
             ));
         }
-        let mut change = self.prepare(question, action, role)?;
+        let mut change = self.prepare(question, action, role, always)?;
         if let Some(head) = head {
             change
                 .question
@@ -417,6 +615,7 @@ impl Questions {
         mut question: Question,
         action: Action,
         role: Option<crate::Role>,
+        always: bool,
     ) -> Result<Change, RepositoryError> {
         if question.header.kind == super::Kind::Design && !self.current(&question)? {
             return Err(invalid(&self.root, "superseded design is read-only"));
@@ -429,7 +628,9 @@ impl Questions {
         }
         let id = question.header.id.clone();
         let path = self.directory()?.join(format!("{id}.md"));
-        let next = question.apply(action, role).map_err(|e| io(&path, e))?;
+        let next = question
+            .apply_with_scope(action, role, always)
+            .map_err(|e| io(&path, e))?;
         if !next.effects.contains(&Effect::Publish) {
             return Err(invalid(&path, "question transition does not publish"));
         }

@@ -7,10 +7,10 @@ use gpui::{
     Animation, AnimationExt, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px, rgb,
 };
 
-#[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
     pub editor: Option<&'a gpui::Entity<crate::editor::Editor>>,
     pub marked: Option<&'a std::collections::BTreeSet<usize>>,
+    pub always: Option<gpui::Stateful<Div>>,
     pub resend: bool,
     pub online: bool,
 }
@@ -73,6 +73,23 @@ fn secondary_actions(
 }
 fn label(text: &'static str, t: Theme) -> Div {
     div().text_xs().text_color(rgb(t.muted)).child(text)
+}
+fn check_mark(t: Theme, checked: bool) -> Div {
+    div()
+        .size(px(18.))
+        .flex_none()
+        .rounded(px(5.))
+        .border_2()
+        .border_color(rgb(t.needs_you))
+        .bg(rgb(t.well))
+        .when(checked, |b| b.child(Icon::Check.draw(14., t.accent)))
+}
+fn toggled(checked: bool) -> gpui::Toggled {
+    if checked {
+        gpui::Toggled::True
+    } else {
+        gpui::Toggled::False
+    }
 }
 fn question_frame(t: Theme) -> Div {
     stack()
@@ -177,6 +194,13 @@ pub(super) fn receipt(action: &Action) -> String {
     }
 }
 
+fn question_warning(t: Theme, record: &docket_core::question::UnreadableQuestion) -> Div {
+    let subject = record.ticket.as_ref().unwrap_or(&record.id);
+    kit::unreadable_record(t, format!("{subject} · Question unreadable"))
+        .mt_3()
+        .map(crate::hit!(format!("question unreadable {subject}")))
+}
+
 impl Shell {
     pub(crate) fn ticket_question(
         &mut self,
@@ -252,21 +276,31 @@ impl Shell {
             return self.combined_questions(t, cx);
         }
         let (open, count) = self.waiting_cards();
+        let unreadable = self
+            .checkout_root()
+            .zip(self.model.as_ref())
+            .map_or(&[][..], |(root, model)| model.partial_questions(root));
         let title = if count == 0 && self.inbox.highlight.is_none() {
-            "Nothing is waiting on you. See Answered for past decisions.".to_owned()
+            if unreadable.is_empty() {
+                "Nothing is waiting on you. See Answered for past decisions.".to_owned()
+            } else {
+                "Questions".to_owned()
+            }
         } else {
             format!("Waiting on you · {count}")
         };
         let mut list = stack().p_4().gap_0().child(
             div()
-                .when(count != 0 || self.inbox.highlight.is_some(), |d| {
-                    d.text_size(px(18.))
-                })
+                .when(
+                    count != 0 || !unreadable.is_empty() || self.inbox.highlight.is_some(),
+                    |d| d.text_size(px(18.)),
+                )
                 .when(self.inbox.highlight.is_some(), |d| {
                     d.text_color(rgb(t.closed))
                 })
                 .child(title),
         );
+        list = list.children(unreadable.iter().map(|record| question_warning(t, record)));
         for q in open {
             list = list.child(self.waiting_card(q, t, cx));
         }
@@ -336,6 +370,14 @@ impl Shell {
             "{} waiting · Oldest first",
             self.queue_count(false)
         ));
+        if let Some(model) = &self.model {
+            list = list.children(model.active_projects().flat_map(|(_, repo)| {
+                model
+                    .partial_questions(&repo.root)
+                    .iter()
+                    .map(|record| question_warning(t, record))
+            }));
+        }
         for (i, (root, q)) in items.into_iter().enumerate() {
             let name = crate::model::name(root);
             let target = crate::scope::Row::Question(root.clone(), q.header.id.clone());
@@ -369,6 +411,16 @@ impl Shell {
         }
         list
     }
+    pub(crate) fn needs_you_question(&self, id: &str, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        let card = self
+            .inbox
+            .exits
+            .get(id)
+            .map(|exit| &exit.original)
+            .or_else(|| self.question(id))?;
+        Some(stack().p_3().child(self.waiting_card(card, t, cx)))
+    }
+
     fn waiting_card(&self, q: &Question, t: Theme, cx: &Context<Self>) -> gpui::AnyElement {
         let id = &q.header.id;
         let content = div().pt_3().child(self.question_card(q, t, cx));
@@ -846,12 +898,62 @@ impl Shell {
             }
         }
     }
+    fn always_checkbox(
+        &self,
+        q: &Question,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        if !waiting(q) || !q.header.kind.allows_standing_answer() {
+            return None;
+        }
+        let root = self.inbox_root()?.to_owned();
+        let id = q.header.id.clone();
+        let revision = q.history.len();
+        let checked = self.inbox.always.get(&id) == Some(&revision);
+        let text = "Always give this answer";
+        Some(
+            kit::control(
+                t,
+                "always",
+                text.into(),
+                kit::Kind::Check,
+                t.accent,
+                Rail::Rest,
+            )
+            .bg(gpui::transparent_black())
+            .border_color(gpui::transparent_black())
+            .px_1()
+            .gap_2()
+            .when(q.header.kind == Kind::Choice, |d| d.h(px(26.)))
+            .aria_toggled(toggled(checked))
+            .child(check_mark(t, checked))
+            .child(text)
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.inbox_root() == Some(root.as_path())
+                    && s.question(&id).is_some_and(|q| {
+                        waiting(q)
+                            && q.header.kind.allows_standing_answer()
+                            && q.history.len() == revision
+                    })
+                {
+                    if s.inbox.always.get(&id) == Some(&revision) {
+                        s.inbox.always.remove(&id);
+                    } else {
+                        s.inbox.always.insert(id.clone(), revision);
+                    }
+                    cx.notify();
+                }
+            })),
+        )
+    }
     fn responses(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
         let id = &q.header.id;
         let inputs =
             Inputs {
                 editor: self.inbox.editors.get(id),
                 marked: self.inbox.marked.get(id),
+                always: self.always_checkbox(q, t, cx),
                 online: true,
                 resend: self.inbox.notices.get(id).is_some_and(|n| {
                     n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
@@ -863,6 +965,32 @@ impl Shell {
             .as_deref()
             .and_then(|ticket| self.local_chat(ticket, t, cx));
         Self::answer_controls(q, t, cx, inputs, chat, self.reply_to(id))
+    }
+    fn write_answer_button(
+        kind: Kind,
+        input: gpui::Entity<crate::editor::Editor>,
+        t: Theme,
+        cx: &Context<Self>,
+        reply: impl Fn(&mut Self, Response, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<Div> {
+        let style = if kind == Kind::Text {
+            kit::Kind::Primary
+        } else {
+            kit::Kind::Secondary
+        };
+        kit::control(
+            t,
+            "write",
+            "Send answer".into(),
+            style,
+            t.accent,
+            Rail::Rest,
+        )
+        .px_2()
+        .on_click(cx.listener(move |s, _, _, cx| {
+            let text = input.read(cx).text.clone();
+            reply(s, Response::Write(text), cx);
+        }))
     }
     pub(crate) fn answer_controls(
         q: &Question,
@@ -891,6 +1019,7 @@ impl Shell {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(kit::tab_key);
         let mut actions = row().justify_between();
+        let mut always = inputs.always;
         if waiting(q) {
             if inputs.online && h.kind == Kind::Confirm {
                 body = body.child(
@@ -900,11 +1029,16 @@ impl Shell {
                 );
             }
             if inputs.online && matches!(h.kind, Kind::Choice | Kind::Multi) {
-                body = body.child(Self::options(q, t, cx, inputs.marked, reply.clone()));
+                body = body.child(Self::options(
+                    q,
+                    t,
+                    cx,
+                    inputs.marked,
+                    always.take(),
+                    reply.clone(),
+                ));
             }
             if let Some(input) = inputs.editor {
-                let send = reply.clone();
-                let input = input.clone();
                 body = body
                     .child(label(
                         if h.kind == Kind::Text {
@@ -918,25 +1052,12 @@ impl Shell {
                 if !inputs.online {
                     return body;
                 }
-                actions = actions.child(
-                    kit::control(
-                        t,
-                        "write",
-                        "Send answer".into(),
-                        if h.kind == Kind::Text {
-                            kit::Kind::Primary
-                        } else {
-                            kit::Kind::Secondary
-                        },
-                        t.accent,
-                        Rail::Rest,
-                    )
-                    .px_2()
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        let text = input.read(cx).text.clone();
-                        send(s, Response::Write(text), cx);
-                    })),
-                );
+                let submit = Self::write_answer_button(h.kind, input.clone(), t, cx, reply.clone());
+                actions = if let Some(always) = always {
+                    actions.child(row().child(submit).child(always))
+                } else {
+                    actions.child(submit)
+                };
             }
             if !inputs.online {
                 return body;
@@ -968,17 +1089,23 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
         checked: Option<&std::collections::BTreeSet<usize>>,
+        always: Option<gpui::Stateful<Div>>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
         let multi = q.header.kind == Kind::Multi;
-        let mut options = stack().gap_1().child(label(
+        let heading = label(
             if multi {
                 "Choose one or more"
             } else {
                 "Choose one to answer"
             },
             t,
-        ));
+        );
+        let heading = match always {
+            Some(always) => row().justify_between().child(heading).child(always),
+            None => heading,
+        };
+        let mut options = stack().gap_1().child(heading);
         let mut selected = Vec::new();
         for (n, opt) in q.header.options.iter().enumerate() {
             let marked = checked.is_some_and(|set| set.contains(&n));
@@ -1026,21 +1153,7 @@ impl Shell {
                     }))
                     .border_color(rgb(if recommended { t.accent } else { t.background }))
                     .when(multi, |d| {
-                        d.aria_toggled(if marked {
-                            gpui::Toggled::True
-                        } else {
-                            gpui::Toggled::False
-                        })
-                        .child(
-                            div()
-                                .size(px(18.))
-                                .flex_none()
-                                .rounded(px(5.))
-                                .border_2()
-                                .border_color(rgb(t.needs_you))
-                                .bg(rgb(t.well))
-                                .when(marked, |b| b.child(Icon::Check.draw(14., t.accent))),
-                        )
+                        d.aria_toggled(toggled(marked)).child(check_mark(t, marked))
                     })
                     .child(text)
                     .when(!multi, |d| d.child(Icon::Right.draw(14., t.accent)))

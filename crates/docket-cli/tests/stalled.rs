@@ -180,6 +180,85 @@ echo '[{"number":7,"body":"Tickets: '"$body"'.","files":[],"title":"Rebuild inde
             }
         }
     }
+    #[test]
+    fn unreadable_hold_blocks_only_its_ticket_without_hiding_a_live_build() {
+        #[derive(Deserialize)]
+        struct ReadyHold {
+            id: String,
+            pickup: String,
+            #[serde(default)]
+            unreadable_hold: bool,
+        }
+        #[derive(Deserialize)]
+        struct Slots {
+            running: usize,
+            ids: Vec<String>,
+            next: Vec<String>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fixture(root);
+        crate::executable::install(
+            &root.join("hc"),
+            r#"#!/bin/sh
+case "$1" in
+ls) if [ -f live ]; then echo '{"terminals":[{"address":"t8","state":"live"}]}'; else echo '{"terminals":[]}'; fi ;;
+get) echo '{"address":"t8","state":"live","labels":{"ticket":"docket-dnc.37.3"},"status":{"state":"working"}}' ;;
+*) exit 1 ;;
+esac"#,
+            0o700,
+        );
+        let capacity =
+            || serde_json::from_str::<Slots>(&run(root, &["capacity", "--json"])).unwrap();
+        assert!(capacity().next.iter().any(|id| id == ROOT));
+        run(
+            root,
+            &[
+                "hold",
+                ROOT,
+                "--reason",
+                "Await another check",
+                "--waits-on",
+                "rescope",
+            ],
+        );
+        let path = root.join(".git/docket/hold").join(ROOT);
+        let record = fs::read_to_string(&path).unwrap();
+        let text = format!(
+            "{},\"future_field\":true}}",
+            record.strip_suffix('}').unwrap()
+        );
+        fs::File::create(&path)
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+
+        let ready: Vec<ReadyHold> =
+            serde_json::from_str(&run(root, &["ready", "--go", "--json"])).unwrap();
+        let held = ready.iter().find(|row| row.id == ROOT).unwrap();
+        assert_eq!(held.pickup, "held");
+        assert!(held.unreadable_hold);
+        let free: Vec<ReadyHold> =
+            serde_json::from_str(&run(root, &["ready", "--go", "--unclaimed", "--json"])).unwrap();
+        assert_eq!(
+            free.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            [LONE]
+        );
+        let stalled = report(root, "held");
+        let held = stalled.tickets.iter().find(|row| row.id == ROOT).unwrap();
+        assert_eq!(held.accounted.reason.as_deref(), Some("Hold unreadable"));
+        assert!(
+            run_human(root, &["stalled"])
+                .contains(&format!("{ROOT} Land integration — held: Hold unreadable"))
+        );
+        assert_eq!(capacity().next, [LONE]);
+        fs::File::create(root.join("live")).unwrap();
+        let working = capacity();
+        assert_eq!(working.running, 1);
+        assert_eq!(working.ids, [ROOT]);
+        assert_eq!(fs::read_to_string(path).unwrap(), text);
+    }
+
     fn scoped_fixture(root: &Path) {
         fixture(root);
         for (id, kind, parent) in [
@@ -220,6 +299,122 @@ echo '{"address":"'"$2"'","state":"live","cwd":"'"$PWD"'","labels":{"role":"coor
 esac"#,
             0o700,
         );
+    }
+
+    fn inherited_go_fixture(root: &Path) {
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        run(root, &["init", "--prefix", "test"]);
+        run(root, &["build-limit", "4", "--owner"]);
+        fs::create_dir_all(root.join("docket")).unwrap();
+        writeln!(
+            fs::File::create(root.join("docket/config.toml")).unwrap(),
+            "repos = ['{}']\n[builds]\nglobal = 4",
+            root.display()
+        )
+        .unwrap();
+        crate::executable::install(
+            &root.join("hc"),
+            "#!/bin/sh\necho '{\"terminals\":[]}'\n",
+            0o700,
+        );
+        for (id, kind, parent) in [
+            ("test-1", "epic", "null"),
+            ("test-1.1", "task", "test-1"),
+            ("test-1.1.1", "task", "test-1.1"),
+            ("test-1.1.1.1", "task", "test-1.1.1"),
+            ("test-1.1.1.2", "task", "test-1.1.1"),
+        ] {
+            let text = include_str!("../../docket-core/tests/fixtures/complete.ticket")
+                .replace("id: test-1", &format!("id: {id}"))
+                .replace("type: task", &format!("type: {kind}"))
+                .replace("parent: null", &format!("parent: {parent}"));
+            fs::File::create_new(root.join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        run(root, &["go", "test-1", "--owner"]);
+    }
+
+    #[test]
+    fn children_keep_inherited_go_and_slots_after_their_task_parent_closes() {
+        #[derive(Debug, Deserialize, PartialEq, Eq)]
+        struct Ready {
+            id: String,
+            go_from: Option<String>,
+            pickup: String,
+        }
+        #[derive(Deserialize)]
+        struct Capacity {
+            next: Vec<String>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        inherited_go_fixture(root);
+        let parent = "test-1.1.1";
+        let children = ["test-1.1.1.1", "test-1.1.1.2"];
+        let read_children = || {
+            serde_json::from_str::<Vec<Ready>>(&run(root, &["ready", "--go", "--json"]))
+                .unwrap()
+                .into_iter()
+                .filter(|row| children.contains(&row.id.as_str()))
+                .collect::<Vec<_>>()
+        };
+        let before = read_children();
+        assert_eq!(before.len(), 2);
+        assert!(
+            before
+                .iter()
+                .all(|row| row.go_from.as_deref() == Some("test-1") && row.pickup == "unclaimed"),
+            "{before:?}"
+        );
+        run(root, &["close", parent, "--reason", "Parent work finished"]);
+        assert_eq!(read_children(), before);
+
+        let slots: Capacity = serde_json::from_str(&run(root, &["capacity", "--json"])).unwrap();
+        assert_eq!(slots.next, ["test-1.1", children[0], children[1]]);
+        assert!(read_children().iter().all(|row| row.pickup == "granted"));
+
+        run(root, &["go", children[0], "--owner"]);
+        run(
+            root,
+            &[
+                "hold",
+                children[0],
+                "--reason",
+                "Pause",
+                "--waits-on",
+                "rescope",
+            ],
+        );
+        run(
+            root,
+            &[
+                "triage",
+                children[1],
+                "park",
+                "--reason",
+                "Later",
+                "--owner",
+            ],
+        );
+        assert_eq!(
+            read_children(),
+            [Ready {
+                id: children[0].into(),
+                go_from: None,
+                pickup: "held".into(),
+            }]
+        );
+        let slots: Capacity = serde_json::from_str(&run(root, &["capacity", "--json"])).unwrap();
+        assert_eq!(slots.next, ["test-1.1"]);
     }
 
     #[test]

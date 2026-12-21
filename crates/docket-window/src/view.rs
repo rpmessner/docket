@@ -1,4 +1,5 @@
 pub(crate) mod messages;
+pub(crate) mod needs_you;
 pub(crate) mod panes;
 mod picker;
 pub(super) use picker::{
@@ -13,6 +14,12 @@ use gpui::{Div, Window, div, prelude::*, px, rgb};
 pub(super) use strip::Strip;
 
 pub(super) const STALLED_TIP: &str = "See Decisions → Work approvals → Stuck.";
+
+#[derive(Clone, Copy)]
+pub(super) enum FooterLedger {
+    Local(usize),
+    Far(usize),
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum FooterDensity {
@@ -334,7 +341,7 @@ impl Shell {
                 cx.stop_propagation();
                 window.prevent_default();
                 if s.pairing.open() {
-                    s.pairing_cancel();
+                    s.pairing_cancel(cx);
                     cx.notify();
                 } else if s.go.menu.take().is_some() {
                     cx.notify();
@@ -409,7 +416,7 @@ impl Shell {
         Some(self.finish_footer(
             footer.children(status),
             scoped,
-            || self.repo().map_or(0, |repo| self.stalled(repo).len()),
+            || FooterLedger::Local(self.repo().map_or(0, |repo| self.stalled(repo).len())),
             t,
             cx,
         ))
@@ -430,7 +437,14 @@ impl Shell {
                             8.
                         }))
                     });
-            self.footer_row(panel.children(status), false, || stalled, fit, t, cx)
+            self.footer_row(
+                panel.children(status),
+                false,
+                || FooterLedger::Local(stalled),
+                fit,
+                t,
+                cx,
+            )
         };
         let font = crate::theme::font(cx);
         let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
@@ -476,11 +490,11 @@ impl Shell {
         &self,
         footer: Div,
         scoped: bool,
-        stalled: impl FnOnce() -> usize,
+        ledger: impl FnOnce() -> FooterLedger,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let row = self.footer_row(footer, scoped, stalled, FooterFit::LEGACY, t, cx);
+        let row = self.footer_row(footer, scoped, ledger, FooterFit::LEGACY, t, cx);
         self.frame_footer(row, scoped, t, cx)
     }
 
@@ -488,13 +502,13 @@ impl Shell {
         &self,
         mut footer: Div,
         scoped: bool,
-        stalled: impl FnOnce() -> usize,
+        ledger: impl FnOnce() -> FooterLedger,
         fit: FooterFit,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
         if let Some(indicator) = self.build_indicator(fit, t, cx) {
-            footer = Self::stalled_chip(footer, stalled(), self.compact_footer(), t)
+            footer = Self::ledger_chip(footer, ledger(), self.compact_footer(), t)
                 .child(div().flex_grow(1.))
                 .children(self.checkins_footer_trigger(fit, t, cx))
                 .child(indicator.when(scoped, Styled::flex_none));
@@ -521,21 +535,34 @@ impl Shell {
         }
         t.frame(footer, false)
     }
-    pub(crate) fn stalled_chip(footer: Div, count: usize, compact: bool, t: Theme) -> Div {
+    fn ledger_chip(footer: Div, ledger: FooterLedger, compact: bool, t: Theme) -> Div {
+        let (count, word, ink, compact_inset) = match ledger {
+            FooterLedger::Local(count) => (count, "stalled", t.colors[2], 2.),
+            FooterLedger::Far(count) => (
+                count,
+                "stuck",
+                t.color(docket_core::graph::State::Blocked),
+                4.,
+            ),
+        };
         footer.when(count > 0, |bar| {
-            let label = format!("{count} stalled");
+            let label = format!("{count} {word}");
             let chip = t
-                .pill(t.colors[2])
-                .id("stalled")
+                .pill(ink)
+                .id(word)
                 .flex_none()
                 .h(px(26.))
                 .text_size(px(11.5))
-                .px(px(if compact { 2. } else { 8. }))
+                .px(px(if compact { compact_inset } else { 8. }))
                 .map(crate::hit!(label.clone()));
             #[cfg(test)]
             let (chip, label) = {
                 let text = gpui::StyledText::new(label);
-                let probe = crate::input_tests::text_target("stalled label", text.layout().clone());
+                let target = match ledger {
+                    FooterLedger::Local(_) => "stalled label",
+                    FooterLedger::Far(_) => "stuck label",
+                };
+                let probe = crate::input_tests::text_target(target, text.layout().clone());
                 (chip.child(probe), text)
             };
             bar.child(chip.child(label).tooltip(move |_, cx| {

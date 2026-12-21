@@ -1,27 +1,7 @@
 use super::*;
 use crate::kit;
-use docket_core::{
-    question::delivery::DeliveryError,
-    steps::{Delivery as Saved, DeliveryState},
-};
+use docket_core::steps::{Delivery as Saved, DeliveryState};
 use std::path::Path;
-
-pub(super) enum Attempt {
-    First(Notice),
-    Resend(Saved),
-}
-impl Attempt {
-    pub(super) fn run(self, root: &Path) -> (Option<Saved>, Result<(), DeliveryError>) {
-        let notice = match self {
-            Self::First(n) => Ok(n),
-            Self::Resend(saved) => Steps::open(root).and_then(|s| s.resend(&saved)),
-        };
-        match notice.and_then(|n| n.attempt_recorded()) {
-            Ok((saved, result)) => (Some(saved), result),
-            Err(e) => (None, Err(DeliveryError::Uncertain(e.to_string()))),
-        }
-    }
-}
 
 pub(super) fn label(row: &OwnerStep) -> String {
     row.ticket.as_ref().map_or_else(

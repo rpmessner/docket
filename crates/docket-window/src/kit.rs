@@ -236,6 +236,32 @@ pub(crate) fn primary(t: Theme, id: impl Into<ElementId>, label: String, state: 
 pub(crate) fn secondary(t: Theme, id: impl Into<ElementId>, label: String, state: State) -> Button {
     control(t, id, label, Kind::Secondary, t.accent, state)
 }
+pub(crate) fn unreadable_record(t: Theme, label: impl Into<gpui::SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x_3()
+        .rounded(px(5.))
+        .border_l_2()
+        .border_color(rgb(t.needs_you))
+        .bg(rgb(t.wash(t.needs_you, 8)))
+        .px_3()
+        .py_2()
+        .text_size(px(13.))
+        .child(
+            div()
+                .text_color(rgb(t.needs_you))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .text_color(rgb(t.foreground))
+                .child("Update docket to read it."),
+        )
+}
+
 pub(crate) fn status_receipt(t: Theme, label: String, color: u32, icon: Option<Icon>) -> Div {
     div()
         .flex()

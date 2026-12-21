@@ -100,6 +100,9 @@ pub fn report(history: &[WaitLine]) -> Report {
     let mut clock: Option<Timestamp> = None;
 
     for line in history {
+        if line.event == Event::Collision {
+            continue;
+        }
         if let Some(previous) = clock {
             let secs = secs_between(previous, line.at);
             if !waiting.is_empty() {
@@ -118,7 +121,7 @@ pub fn report(history: &[WaitLine]) -> Report {
             Event::Startable | Event::Waiting => {
                 waiting.entry(ticket).or_insert(line.at);
             }
-            Event::Lapsed => {
+            Event::Lapsed | Event::Revoked | Event::LaunchFailed => {
                 occupied.remove(ticket);
                 waiting.entry(ticket).or_insert(line.at);
             }
@@ -155,7 +158,7 @@ pub fn report(history: &[WaitLine]) -> Report {
                 waiting.remove(ticket);
                 occupied.remove(ticket);
             }
-            Event::Seen => {}
+            Event::Seen | Event::Collision | Event::Redeemed => {}
         }
     }
 
