@@ -1,16 +1,20 @@
-use super::{Shell, Theme, start};
+use super::{
+    Shell, Theme,
+    resume::{Phase, Slot, UNCONFIRMED},
+    start,
+};
 use docket_core::{
     coordinator::{
         Config,
-        global::{Effect, Event, Global, State, step},
+        global::{Effect, Event, Global, GlobalLink, State, step},
     },
     herdr,
 };
 use gpui::{Div, prelude::*, px, rgb};
 use std::time::{Duration, Instant};
 
-fn launch(config: &Config, original: &Global, event: Event) -> Result<(), String> {
-    let read = || config.global(&herdr::window_snapshot());
+fn launch(config: &Config, original: &GlobalLink, event: Event) -> Result<(), String> {
+    let read = || config.global_link(&herdr::window_snapshot());
     let before = read();
     if &before != original {
         return Err("Global coordinator changed. Check Herdr and try again.".into());
@@ -23,7 +27,7 @@ fn launch(config: &Config, original: &Global, event: Event) -> Result<(), String
     if command.as_os_str().is_empty() {
         return Err("Set coordinator_start to a launcher or remove the empty setting.".into());
     }
-    let expected = before.address();
+    let expected = before.route.address();
     let address = start::invoke(
         &command,
         None,
@@ -33,49 +37,61 @@ fn launch(config: &Config, original: &Global, event: Event) -> Result<(), String
     let started = Instant::now();
     loop {
         let current = read();
-        if current.address() == Some(&address)
-            && (expected.is_some() || matches!(current, Global::Global { .. }))
+        if current.route.address() == Some(&address)
+            && (expected.is_some() || matches!(current.route, Global::Global { .. }))
         {
             return Ok(());
         }
         if expected.is_some()
-            || matches!(current, Global::Offline | Global::Conflict { .. })
+            || matches!(current.route, Global::Offline)
+            || (matches!(current.route, Global::Conflict { .. }) && current.stopped.is_none())
             || started.elapsed() >= start::APPEARANCE_TIMEOUT
         {
-            return Err(format!(
-                "Herdr did not confirm {address} as global coordinator."
-            ));
+            return Err(
+                if before.stopped.is_some() && current.stopped == before.stopped {
+                    UNCONFIRMED.into()
+                } else {
+                    format!("Herdr did not confirm {address} as global coordinator.")
+                },
+            );
         }
         std::thread::sleep(Duration::from_millis(500));
     }
 }
 
 impl Shell {
-    fn global_action(&mut self, original: &Global, event: Event, cx: &mut Context<Self>) {
+    pub(super) fn global_action(
+        &mut self,
+        original: &GlobalLink,
+        event: Event,
+        cx: &mut Context<Self>,
+    ) {
         let Some(model) = &self.model else { return };
         if self.connections.global_pending.is_some() || &model.global != original {
             return;
         }
-        let Ok(action) = step(original.state(), event) else {
+        let Ok(action) = step(self.global_coordinator_state(original), event) else {
             return;
         };
         let original = original.clone();
         let config = model.routing.clone();
         self.connections.global_pending = Some(action.to);
         self.connections.global_error = None;
+        self.connections.resume.clear_failure(&Slot::Global);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (error, global, routes, scopes, contacts, config) = cx
+            let (error, global, routes, scopes, contacts, config, stopped) = cx
                 .background_spawn(async move {
                     let error = launch(&config, &original, event).err();
                     let snapshot = herdr::window_snapshot();
                     (
                         error,
-                        config.global(&snapshot),
+                        config.global_link(&snapshot),
                         config.links(&snapshot),
                         config.notice_scopes(&snapshot),
                         config.watched_contacts(&snapshot),
                         config,
+                        original.stopped,
                     )
                 })
                 .await;
@@ -84,7 +100,15 @@ impl Shell {
                 if let Some(model) = &mut shell.model
                     && model.routing == config
                 {
-                    shell.connections.global_error = error;
+                    if let Some(reason) = error {
+                        if let Some(address) =
+                            stopped.filter(|a| global.stopped.as_ref() == Some(a))
+                        {
+                            shell.connections.resume.fail(Slot::Global, address, reason);
+                        } else {
+                            shell.connections.global_error = Some(reason);
+                        }
+                    }
                     model.global = global;
                     model.routes = routes;
                     model.scopes = scopes;
@@ -100,16 +124,24 @@ impl Shell {
     pub(crate) fn global_control(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         let model = self.model.as_ref()?;
         let global = &model.global;
-        let state = self
-            .connections
-            .global_pending
-            .unwrap_or_else(|| global.state());
+        let state = self.global_coordinator_state(global);
+        if let Some(phase) = Phase::global(state) {
+            return Some(
+                super::coordinator_row(t, self.compact_footer()).child(self.resume_trigger(
+                    Slot::Global,
+                    phase,
+                    t,
+                    cx,
+                )),
+            );
+        }
         let text = match state {
+            State::Stopped | State::Resuming | State::ResumeFailed => return None,
             State::Present => "Global coordinator · Live".into(),
             State::Missing => "No global coordinator".into(),
             State::Ended => "Global coordinator ended".into(),
             State::Several => {
-                if let Global::Conflict { fix } = global {
+                if let Global::Conflict { fix } = &global.route {
                     fix.clone()
                 } else {
                     return None;
@@ -120,7 +152,7 @@ impl Shell {
             State::Focusing => "Focusing global coordinator…".into(),
         };
         let detail = if state == State::Present {
-            format!("{text} · {}", global.address()?)
+            format!("{text} · {}", global.route.address()?)
         } else {
             text.clone()
         };
@@ -136,7 +168,10 @@ impl Shell {
             )
             .text_color(rgb(match state {
                 State::Offline | State::Several => t.colors[0],
-                State::Starting
+                State::Stopped
+                | State::Resuming
+                | State::ResumeFailed
+                | State::Starting
                 | State::Focusing
                 | State::Present
                 | State::Missing

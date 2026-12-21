@@ -274,7 +274,7 @@ pub(super) struct Model {
     pub claimed: Claimed,
     pub initiatives: InitiativeLinks,
     pub scopes: BTreeMap<PathBuf, BTreeMap<String, docket_core::coordinator::Route>>,
-    pub global: docket_core::coordinator::global::Global,
+    pub global: docket_core::coordinator::global::GlobalLink,
     pub watched_contacts: BTreeMap<PathBuf, docket_core::coordinator::PullContact>,
     pub notifications: Option<bool>,
     // Compare disk candidates before checking liveness. A poll failure or an
@@ -354,7 +354,7 @@ impl Model {
                 .collect(),
         );
         self.claimed.observe(&mut snapshot);
-        self.global = self.routing.global(&snapshot);
+        self.global = self.routing.global_link(&snapshot);
         self.routes = self.routing.links(&snapshot);
         self.initiative_ids = InitiativeIds(std::sync::Arc::new(
             self.active_projects()

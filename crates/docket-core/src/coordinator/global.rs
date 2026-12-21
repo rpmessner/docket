@@ -5,30 +5,34 @@ use serde::Serialize;
 use std::io;
 
 docket_fsm::machine! {
-    states { Offline, Present, Missing, Several, Ended, Starting, Focusing }
-    events { Unavailable, Found, Empty, Conflict, Hangup, Start, Resume, Fresh, Focus }
+    states { Offline, Present, Missing, Several, Ended, Stopped, Starting, Focusing, Resuming, ResumeFailed }
+    events { Unavailable, Found, Empty, Conflict, Hangup, BareShell, Failed, Start, Resume, Fresh, Focus }
     effects { Launch, LaunchFresh, FocusTerminal }
-    refusals { NotMissing, NotPresent, NotEnded, Busy }
+    refusals { NotMissing, NotPresent, NotEnded, NotStopped, Busy }
     transitions {
-        Offline | Present | Missing | Several | Ended | Starting | Focusing + Unavailable => Offline;
-        Offline | Present | Missing | Several | Ended | Starting | Focusing + Found => Present;
-        Offline | Present | Missing | Several | Ended | Starting | Focusing + Empty => Missing;
-        Offline | Present | Missing | Several | Ended | Starting | Focusing + Conflict => Several;
-        Offline | Present | Missing | Several | Ended | Starting | Focusing + Hangup => Ended;
+        Offline | Present | Missing | Several | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + Unavailable => Offline;
+        Offline | Present | Missing | Several | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + Found => Present;
+        Offline | Present | Missing | Several | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + Empty => Missing;
+        Offline | Present | Missing | Several | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + Conflict => Several;
+        Offline | Present | Missing | Several | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + Hangup => Ended;
+        Offline | Present | Missing | Several | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + BareShell => Stopped;
+        Stopped + Failed => ResumeFailed;
         Missing + Start => Starting / [Launch];
         Present + Focus => Focusing / [FocusTerminal];
         Ended + Resume => Starting / [Launch];
+        Stopped | ResumeFailed + Resume => Resuming / [Launch];
         Ended + Fresh => Starting / [LaunchFresh];
     }
     refuse {
-        Offline | Present | Several | Ended + Start => NotMissing;
-        Offline | Missing | Several | Ended + Focus => NotPresent;
+        Offline | Present | Missing | Several | Ended | Starting | Focusing | Resuming | ResumeFailed + Failed => NotStopped;
+        Offline | Present | Several | Ended | Stopped | ResumeFailed + Start => NotMissing;
+        Offline | Missing | Several | Ended | Stopped | ResumeFailed + Focus => NotPresent;
         Offline | Present | Missing | Several + Resume => NotEnded;
-        Offline | Present | Missing | Several + Fresh => NotEnded;
-        Starting | Focusing + Start => Busy;
-        Starting | Focusing + Focus => Busy;
-        Starting | Focusing + Resume => Busy;
-        Starting | Focusing + Fresh => Busy;
+        Offline | Present | Missing | Several | Stopped | ResumeFailed + Fresh => NotEnded;
+        Starting | Focusing | Resuming + Start => Busy;
+        Starting | Focusing | Resuming + Focus => Busy;
+        Starting | Focusing | Resuming + Resume => Busy;
+        Starting | Focusing | Resuming + Fresh => Busy;
     }
 }
 
@@ -73,6 +77,34 @@ impl Global {
     }
 }
 
+/// Window launch observation. Keep Resume separate from the serialized
+/// authority report: an idle shell still cannot receive notices.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GlobalLink {
+    pub route: Global,
+    pub stopped: Option<String>,
+}
+
+impl From<Global> for GlobalLink {
+    fn from(route: Global) -> Self {
+        Self {
+            route,
+            stopped: None,
+        }
+    }
+}
+
+impl GlobalLink {
+    #[must_use]
+    pub fn state(&self) -> State {
+        if self.stopped.is_some() {
+            step(State::Offline, Event::BareShell).map_or(State::Offline, |s| s.to)
+        } else {
+            self.route.state()
+        }
+    }
+}
+
 #[derive(PartialEq, Eq)]
 pub(super) enum Role {
     Repo,
@@ -100,8 +132,13 @@ pub(super) fn role(t: &Terminal) -> Role {
 impl Config {
     #[must_use]
     pub fn global(&self, live: &io::Result<Snapshot>) -> Global {
+        self.global_link(live).route
+    }
+
+    #[must_use]
+    pub fn global_link(&self, live: &io::Result<Snapshot>) -> GlobalLink {
         let Ok(snapshot) = live else {
-            return Global::Offline;
+            return Global::Offline.into();
         };
         let labels: Vec<_> = snapshot
             .terminals
@@ -126,7 +163,8 @@ impl Config {
                             .collect::<Vec<_>>()
                             .join(", ")
                     ),
-                };
+                }
+                .into();
             }
         };
         if let Some((address, t)) = candidate {
@@ -135,7 +173,7 @@ impl Config {
                     fix: format!(
                         "{address} has both roles. Remove role=coordinator or role=global-coordinator."
                     ),
-                };
+                }.into();
             }
             if role(t) == Role::Repo || self.coordinators.values().any(|a| a == address) {
                 return Global::Conflict {
@@ -147,12 +185,14 @@ impl Config {
                             "[coordinators]"
                         }
                     ),
-                };
+                }
+                .into();
             }
             if t.scope().is_some() {
                 return Global::Conflict {
                     fix: format!("{address} has a scope. Remove it from the global coordinator."),
-                };
+                }
+                .into();
             }
             if !legacy
                 && self
@@ -165,7 +205,7 @@ impl Config {
                     fix: format!(
                         "{address} is inside a repo. Remove role=global-coordinator and start it outside the repo."
                     ),
-                };
+                }.into();
             }
             if t.agent().is_ok() {
                 return if legacy {
@@ -176,17 +216,23 @@ impl Config {
                     Global::Global {
                         address: address.clone(),
                     }
-                };
+                }
+                .into();
             }
             if !legacy {
-                return Global::Conflict {
-                    fix: format!(
-                        "{address} cannot receive notices. Restore it or remove role=global-coordinator."
-                    ),
+                return GlobalLink {
+                    route: Global::Conflict {
+                        fix: format!(
+                            "{address} cannot receive notices. Restore it or remove role=global-coordinator."
+                        ),
+                    },
+                    stopped: t
+                        .recoverable_shell("global-coordinator")
+                        .then(|| address.clone()),
                 };
             }
         }
-        Self::global_history(snapshot)
+        Self::global_history(snapshot).into()
     }
 
     fn global_history(snapshot: &Snapshot) -> Global {
@@ -219,8 +265,13 @@ mod tests {
                 let expected = match row.event {
                     Event::Start => from == State::Missing,
                     Event::Focus => from == State::Present,
-                    Event::Resume | Event::Fresh => from == State::Ended,
-                    Event::Found
+                    Event::Resume => {
+                        matches!(from, State::Ended | State::Stopped | State::ResumeFailed)
+                    }
+                    Event::Fresh => from == State::Ended,
+                    Event::Failed => from == State::Stopped,
+                    Event::BareShell
+                    | Event::Found
                     | Event::Hangup
                     | Event::Unavailable
                     | Event::Conflict

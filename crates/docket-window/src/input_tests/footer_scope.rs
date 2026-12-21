@@ -71,7 +71,7 @@ fn fixture(width: f32) -> Session {
             .routing
             .initiative_links(&root, vec![EPIC.into()], &snapshot),
     );
-    model.global = Global::Global {
+    model.global.route = Global::Global {
         address: "t1dx".into(),
     };
     model.limits.global = Some(10);
@@ -115,6 +115,17 @@ fn hover(s: &mut Session, label: &str, tip: &str) {
     s.wait(1000);
     s.draw();
     s.bounds(&format!("Tooltip {tip}"));
+}
+
+fn footer_text(s: &mut Session, text: &str) {
+    let panel = s.bounds("footer panel");
+    s.app.update(|cx| {
+        let layout = &cx.global::<super::TextTargets>().0[text];
+        assert!(
+            panel.contains(&layout.bounds().center()),
+            "{text}: not in the footer"
+        );
+    });
 }
 
 fn one_row(s: &mut Session, labels: &[&str]) {
@@ -191,6 +202,7 @@ fn epic_footer_names_its_start_action() {
             cx.notify();
         });
         s.draw();
+        footer_text(&mut s, "Harbour desk rollout");
         s.bounds(if width < 700. {
             "shown Covered"
         } else {
@@ -244,10 +256,11 @@ fn capacity_has_scope_at_both_footer_widths() {
             ],
         );
         s.shell.update(&mut s.app, |shell, cx| {
-            shell.model.as_mut().unwrap().global = Global::Missing;
+            shell.model.as_mut().unwrap().global.route = Global::Missing;
             cx.notify();
         });
         s.draw();
+        footer_text(&mut s, "No global coordinator");
         one_row(
             &mut s,
             &[

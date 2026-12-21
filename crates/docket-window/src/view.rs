@@ -387,10 +387,16 @@ impl Shell {
             .on_key_down(crate::kit::tab_key)
             .map(crate::hit!("footer panel"))
     }
-    fn local_footer_panel(&self, t: Theme) -> Div {
+    fn local_footer_panel(&self, t: Theme, scoped: bool) -> Div {
         self.footer_panel(t)
             .when(self.narrow_window() && !self.compact_footer(), |panel| {
-                panel.gap(px(4.)).px(px(7.))
+                if self.all_projects() {
+                    panel.gap(px(3.)).px(px(4.))
+                } else if scoped {
+                    panel.gap(px(3.)).px(px(6.))
+                } else {
+                    panel.gap(px(4.)).px(px(7.))
+                }
             })
     }
 
@@ -417,9 +423,9 @@ impl Shell {
                 ),
             );
         }
-        let mut footer = self.local_footer_panel(t);
         let initiative = self.initiative_line(t, cx);
         let scoped = initiative.is_some();
+        let mut footer = self.local_footer_panel(t, scoped);
         let status = if self.all_projects() || self.checkout_root().is_none() {
             self.global_control(t, cx)
         } else if let Some(line) = initiative {
@@ -448,7 +454,7 @@ impl Shell {
                 .checkout_root()
                 .and_then(|root| self.connection_controls(root, fit, t, cx));
             let panel = self
-                .local_footer_panel(t)
+                .local_footer_panel(t, false)
                 .when(!self.narrow_window(), |p| p.gap(px(6.)).px(px(6.)));
             self.footer_row(
                 panel.children(status),
@@ -594,7 +600,7 @@ impl Shell {
             } else if self.compact_footer() {
                 2.
             } else if self.narrow_window() {
-                5.
+                if self.all_projects() { 4. } else { 5. }
             } else {
                 8.
             }))
@@ -796,6 +802,7 @@ impl Shell {
     ) {
         self.prepare();
         self.finish_visit();
+        self.prepare_resume(cx);
         #[cfg(test)]
         if crate::input_tests::kit::show_sheet() {
             self.prepare_checkins(cx);
@@ -818,6 +825,7 @@ impl Shell {
         let mut panels = Vec::new();
         panels.extend(self.limit_controls(t, cx));
         panels.extend(self.checkins_footer_popover(t, cx));
+        panels.extend(self.resume_popover(t, cx));
         panels
     }
     fn monitor(this: gpui::Entity<Self>, start: std::time::Instant) -> impl IntoElement {
@@ -971,7 +979,8 @@ impl Shell {
         }
         let root = root
             .capture_key_down(cx.listener(Self::request_menu_key))
-            .capture_key_down(cx.listener(Self::limits_key));
+            .capture_key_down(cx.listener(Self::limits_key))
+            .capture_key_down(cx.listener(Self::resume_key));
         let root = root.capture_key_down(cx.listener(Self::revision_key));
         let root = root.capture_key_down(cx.listener(Self::checkins_key));
         let root = root.capture_key_down(cx.listener(Self::text_key));

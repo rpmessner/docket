@@ -1,5 +1,6 @@
 mod global;
 mod initiative;
+mod resume;
 mod start;
 
 /// `status` only talks to an existing desktop. Never gate hc reads or sends on it.
@@ -46,6 +47,7 @@ pub(super) struct Actions {
     launch_notices: BTreeMap<PathBuf, (Event, LaunchNotice)>,
     visible: Option<PathBuf>,
     checking: Option<gpui::Task<()>>,
+    pub(crate) resume: resume::Popover,
 }
 
 impl Actions {
@@ -239,6 +241,18 @@ fn footer_diagnostic<'a>(text: &'a str, link: &Link, density: FooterDensity) -> 
     }
 }
 
+fn connection_action(state: State) -> Option<(&'static str, &'static str, Event)> {
+    if state.can_focus() {
+        Some(("focus-coordinator", "Focus", Event::Focus))
+    } else if state.can_resume() {
+        Some(("resume-coordinator", "Resume coordinator", Event::Resume))
+    } else if state.can_start() {
+        Some(("status-start", "Start coordinator", Event::Start))
+    } else {
+        None
+    }
+}
+
 fn absent(root: &Path) -> String {
     format!(
         "No coordinator is running for {}.",
@@ -289,7 +303,13 @@ impl Shell {
             self.window_warning(root)
         };
         let mut text = match link.state(self.delivery_trouble(root)) {
-            State::Starting | State::Focusing => return None,
+            State::Starting
+            | State::Focusing
+            | State::Stopped
+            | State::Resuming
+            | State::ResumeFailed => {
+                return None;
+            }
             State::Covered => format!(
                 "Global coordinator {} covers {}",
                 link.route.address()?,
@@ -348,7 +368,10 @@ impl Shell {
             | State::Ended
             | State::Choose
             | State::Trouble
-            | State::Uncovered => None,
+            | State::Uncovered
+            | State::Stopped
+            | State::Resuming
+            | State::ResumeFailed => None,
         }
     }
 
@@ -392,6 +415,15 @@ impl Shell {
         let message = |id, text: String| message_with_detail(id, text.clone(), text, fit, t, cx);
         let link = self.link(root)?;
         let compact = self.compact_footer();
+        let state = self.repo_coordinator_state(root, link);
+        if let Some(phase) = resume::Phase::repo(state) {
+            return Some(coordinator_row(t, compact).child(self.resume_trigger(
+                resume::Slot::Repo(root.to_owned()),
+                phase,
+                t,
+                cx,
+            )));
+        }
         let compact_layout = self.narrow_window() || fit.short_capacity();
         let mut group = coordinator_row(t, compact_layout);
         if let Some((_, LaunchNotice::InlineError(reason))) =
@@ -404,7 +436,6 @@ impl Shell {
         if self.progress(link).is_some() {
             return Some(group.child(message("progress", text)));
         }
-        let state = link.state(self.delivery_trouble(root));
         let focus = state.can_focus();
         let warning = self.coordinator_warning(root).is_some();
         let launcher = self.model.as_ref()?.routing.launcher(root);
@@ -429,17 +460,7 @@ impl Shell {
                 })
                 .tooltip(move |_, cx| cx.new(|_| Tip(text.clone(), t)).into()),
         );
-        let (id, label, event): (_, String, _) = if focus {
-            ("focus-coordinator", "Focus".into(), Event::Focus)
-        } else if state.can_resume() {
-            (
-                "resume-coordinator",
-                "Resume coordinator".into(),
-                Event::Resume,
-            )
-        } else if state.can_start() {
-            ("status-start", "Start coordinator".into(), Event::Start)
-        } else {
+        let Some((id, label, event)) = connection_action(state) else {
             return Some(group);
         };
         let Some(launcher) = launcher else {
@@ -463,16 +484,16 @@ impl Shell {
             }
         }
         let short = if compact {
-            label.trim_end_matches(" coordinator").to_owned()
+            label.trim_end_matches(" coordinator")
         } else {
-            label.clone()
+            label
         };
-        let button = crate::kit::secondary(t, id, short, crate::kit::State::Rest)
-            .aria_label(label.clone())
+        let button = crate::kit::secondary(t, id, short.into(), crate::kit::State::Rest)
+            .aria_label(label)
             .when(compact_layout && !compact, |b| b.px(px(8.)))
             .when(compact, |b| {
                 b.px(px(3.))
-                    .tooltip(move |_, cx| cx.new(|_| Tip(label.clone(), t)).into())
+                    .tooltip(move |_, cx| cx.new(|_| Tip(label.into(), t)).into())
             });
         let address = link.route.own_address().map(str::to_owned);
         let path = root.to_owned();
@@ -608,6 +629,12 @@ impl Shell {
     }
 
     fn choose(&mut self, root: &Path, selected: Session, cx: &mut Context<Self>) {
+        if self
+            .link(root)
+            .is_some_and(|link| self.connections.pending.get(&link.main) == Some(&State::Resuming))
+        {
+            return;
+        }
         let Some(model) = &self.model else { return };
         let config = model.routing.clone();
         let path = root.to_owned();

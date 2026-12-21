@@ -30,15 +30,15 @@ docket_fsm::machine! {
 /// either belong to the menu; any other press dismisses it.
 #[derive(Default)]
 pub(crate) struct Edges {
-    trigger: Option<Bounds<Pixels>>,
-    panel: Option<Bounds<Pixels>>,
+    pub(crate) trigger: Option<Bounds<Pixels>>,
+    pub(crate) panel: Option<Bounds<Pixels>>,
 }
 
 impl Edges {
-    fn inside(&self, point: gpui::Point<Pixels>) -> bool {
+    pub(crate) fn inside(&self, point: gpui::Point<Pixels>) -> bool {
         self.panel.is_some_and(|b| b.contains(&point)) || self.on_trigger(point)
     }
-    fn on_trigger(&self, point: gpui::Point<Pixels>) -> bool {
+    pub(crate) fn on_trigger(&self, point: gpui::Point<Pixels>) -> bool {
         self.trigger.is_some_and(|b| b.contains(&point))
     }
 }
@@ -334,6 +334,7 @@ impl Shell {
         let waiting = status.waiting;
         let tight = self.compact_footer();
         let compact = tight || (!far && (self.narrow_window() || fit.short_capacity()));
+        let compact_global = compact && !far && self.all_projects();
         let title = match (far, capacity.limit) {
             (true, Some(n)) => format!("Builds: {n}"),
             (true, None) => "Set build limit".into(),
@@ -360,7 +361,15 @@ impl Shell {
         )
         .map(crate::hit!("build indicator"))
         .aria_label(title)
-        .when(compact, |b| b.px(px(if tight { 3. } else { 7. })))
+        .when(compact, |b| {
+            b.px(px(if tight {
+                3.
+            } else if compact_global {
+                4.
+            } else {
+                7.
+            }))
+        })
         .when(capacity.limit.is_none(), |b| b.text_color(rgb(t.colors[0])))
         .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(detail.clone(), t)).into())
         .on_click(cx.listener(move |shell, _, _, cx| {
@@ -400,7 +409,7 @@ impl Shell {
                 .justify_end()
                 .min_w(px(if compact { 80. } else { 226. }))
                 .when(!tight && !waiting, Styled::flex_none)
-                .gap(px(if tight {
+                .gap(px(if tight || compact_global {
                     3.
                 } else if compact {
                     4.
@@ -462,15 +471,29 @@ impl Shell {
         // A press on the other menu's trigger is not outside: that trigger
         // switches menus in this same click.
         let local = self.machines.selected.is_none();
-        if self.limits_open() {
+        let resume = &mut self.connections.resume;
+        if local && resume.open() {
+            if resume.inside(e.position)
+                || self.limit_edges.on_trigger(e.position)
+                || self.checkins.on_trigger(e.position)
+            {
+                return false;
+            }
+            resume.close();
+        } else if self.limits_open() {
             if self.limit_edges.inside(e.position)
-                || (local && self.checkins.on_trigger(e.position))
+                || (local
+                    && (self.checkins.on_trigger(e.position)
+                        || self.connections.resume.on_trigger(e.position)))
             {
                 return false;
             }
             self.dismiss_limits();
         } else if local && self.checkins.open() {
-            if self.checkins.inside(e.position) || self.limit_edges.on_trigger(e.position) {
+            if self.checkins.inside(e.position)
+                || self.limit_edges.on_trigger(e.position)
+                || self.connections.resume.on_trigger(e.position)
+            {
                 return false;
             }
             self.checkins.close();
@@ -515,6 +538,7 @@ impl Shell {
         self.limits = next.to;
         if self.limits == State::Open {
             self.checkins.close();
+            self.connections.resume.close();
         }
         self.limit_error = None;
         self.click(Some(if event == Event::Toggle {

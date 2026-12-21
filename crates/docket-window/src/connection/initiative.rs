@@ -193,6 +193,11 @@ impl Shell {
         repo.initiative(ticket)
     }
 
+    pub(super) fn has_scoped_footer(&self, root: &Path) -> bool {
+        self.selected_initiative()
+            .is_some_and(|id| self.scoped_link(root, id).is_some())
+    }
+
     pub(crate) fn initiative_line(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         let id = self.selected_initiative()?;
         let root = self.checkout_root()?;
@@ -244,7 +249,7 @@ impl Shell {
                 .flex()
                 .items_center()
                 .min_w_0()
-                .gap(px(if compact { 4. } else { 10. }))
+                .gap(px(if compact { 3. } else { 10. }))
                 .when(!compact, |row| {
                     row.child(Icon::Layers.draw(16., t.identity))
                 })
