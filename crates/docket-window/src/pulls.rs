@@ -420,10 +420,12 @@ impl Shell {
 
     fn fetch_pulls(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
         let Some(model) = &self.model else { return };
-        let all = self.combined_pull_queue();
+        let desk_all = self.all_projects() && self.desk_open_pulls();
+        let all = self.combined_pull_queue() || desk_all;
         let now = cx.background_executor().now();
         for (index, repo) in model.repos.iter().enumerate() {
             if !repo.lists_pulls()
+                || (trigger == Trigger::Manual && desk_all && model.parked.contains(&repo.root))
                 || (trigger == Trigger::Switch && index != self.repo)
                 || (trigger == Trigger::Manual
                     && !all

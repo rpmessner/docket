@@ -197,7 +197,7 @@ fn compact_light_keeps_metadata_below_the_title() {
     let title = s.bounds("decision title Keep offline drafts for 30 days?");
     let project = s.bounds("decision project Keep offline drafts for 30 days?");
     assert!(title.bottom() <= project.top());
-    assert!(s.visible("By age"));
+    assert!(s.visible("Queue order"));
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn done_lists_outcomes_without_counting_them_as_waiting() {
     s.draw();
     shot(&mut s, "done-dark", "after");
     s.bounds("Needs you badge 7");
-    s.bounds("decision title Use a shorter invite link?");
+    assert!(!s.visible("decision title Use a shorter invite link?"));
     s.bounds("decision title Check the example report");
     s.bounds("Go approvals 3");
     s.bounds("decision title Sync notes when back online");
@@ -241,13 +241,96 @@ fn go_reader_in_all_projects_only_approves_the_selected_checkout() {
 fn opening_a_question_replaces_the_ledger_until_back() {
     let mut s = desk(1198., 786., Appearance::Dark);
     s.hit("Needs you");
-    s.click_target("Questions");
+    s.click_target("Switch queue");
+    s.click_target("desk queue Questions");
     s.hit("decision Keep offline drafts for 30 days?");
     s.bounds("Accept");
     assert!(!s.visible("decision Who should get the weekly digest?"));
     s.hit("Back to list");
     s.bounds("decision Who should get the weekly digest?");
     assert!(!s.visible("decision Check the invite on a phone"));
+}
+
+#[test]
+fn wide_desk_keeps_the_queue_beside_the_open_item() {
+    let mut s = desk(1758., 854., Appearance::Dark);
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.set_split(Some(1)).unwrap();
+        cx.notify();
+    });
+    s.draw();
+    s.hit("decision Keep offline drafts for 30 days?");
+    let accept = s.bounds("Accept");
+    let next = "decision Who should get the weekly digest?";
+    assert!(s.visible(next), "opening the reader removed the wide queue");
+    assert!(s.bounds(next).right() <= accept.left());
+}
+
+#[test]
+fn history_opens_answered_questions_in_one_click() {
+    let mut s = desk(658., 760., Appearance::Light);
+    s.hit("Decisions");
+    assert!(s.visible("History"), "no one-click entry to History");
+    s.click_target("History");
+    s.bounds("answer search");
+    assert!(s.visible("Answered questions"));
+}
+
+#[test]
+fn previewing_a_design_choice_does_not_publish_before_confirm() {
+    let mut s = desk(658., 854., Appearance::Light);
+    pictures::seed_questions(&mut s);
+    let store = question::Questions::open(&s.dir.path().join("alpha")).unwrap();
+    let question = store
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|q| q.header.title == "How should the forecast read?")
+        .unwrap();
+    let id = question.header.id;
+    s.hit("Decisions");
+    s.hit("decision How should the forecast read?");
+    if s.bounds("Neither").bottom() > s.bounds("review desk actions").top() {
+        s.scroll_at(320., -405.);
+    }
+    assert!(s.bounds("Neither").bottom() <= s.bounds("review desk actions").top());
+    s.hit("Neither");
+    assert_eq!(
+        store.show(&id).unwrap().header.status,
+        question::State::Open,
+        "selecting a preview published the design pick"
+    );
+    s.hit("Confirm pick");
+    assert_eq!(
+        store.show(&id).unwrap().header.answer,
+        Some(question::Action::Pick(vec!["Neither".into()]))
+    );
+}
+
+#[test]
+fn changing_an_answer_shows_the_previous_answer_in_the_open_desk() {
+    let mut s = desk(658., 760., Appearance::Light);
+    let root = s.dir.path().join("alpha");
+    let store = question::Questions::open(&root).unwrap();
+    let answered = store
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|q| q.header.status == question::State::Answered)
+        .unwrap();
+    s.hit("Decisions");
+    s.hit("History");
+    s.hit(&format!("answer {}", answered.header.id));
+    s.hit("Change answer");
+    assert!(
+        s.visible("previous answer"),
+        "the reopened question looks like a new ask"
+    );
+    s.bounds("Accept");
+    assert_eq!(
+        store.show(&answered.header.id).unwrap().header.status,
+        question::State::Open
+    );
 }
 
 #[test]
@@ -271,6 +354,7 @@ fn a_set_aside_question_leaves_the_open_queue_and_count() {
         !s.visible("Needs you badge 2"),
         "Set aside still counts in Open"
     );
+    s.hit("History");
     s.hit("Set aside");
     s.wait(1201);
     s.wait(201);

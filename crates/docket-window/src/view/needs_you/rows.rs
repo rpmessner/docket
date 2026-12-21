@@ -78,9 +78,9 @@ fn metadata(ticket: Option<&str>, status: Option<&str>) -> String {
         .join(" · ")
 }
 
-fn ask<'a>(root: &'a Path, q: &'a question::Question, done: bool) -> Entry<'a> {
+fn ask<'a>(root: &'a Path, q: &'a question::Question) -> Entry<'a> {
     let h = &q.header;
-    let status = (done || h.status != question::State::Open).then_some(match h.status {
+    let status = (h.status != question::State::Open).then_some(match h.status {
         question::State::Answered => "Answered",
         question::State::Withdrawn => "Withdrawn",
         question::State::NeedsEvidence => "Waiting for evidence",
@@ -102,13 +102,31 @@ fn ask<'a>(root: &'a Path, q: &'a question::Question, done: bool) -> Entry<'a> {
         1 => Some("1 picture".into()),
         n => Some(format!("{n} pictures")),
     };
+    let reopen = h.status == question::State::Open
+        && q.history
+            .iter()
+            .any(|entry| entry.action == question::Action::Reopen);
+    let date = if h.status == question::State::SetAside {
+        q.history
+            .iter()
+            .rev()
+            .find(|entry| entry.action == question::Action::SetAside)
+            .map_or(h.created.as_str(), |entry| entry.at.as_str())
+    } else {
+        &h.created
+    };
     Entry::new(
         Kind::Question,
         root,
         &h.id,
         &h.title,
-        h.answered.as_deref().unwrap_or(&h.created),
-        metadata(h.ticket.as_deref(), status.or(detail.as_deref())),
+        date,
+        metadata(
+            h.ticket.as_deref(),
+            status
+                .or(reopen.then_some("Reopened"))
+                .or(detail.as_deref()),
+        ),
     )
 }
 
@@ -220,7 +238,7 @@ fn decisions<'a>(shell: &'a Shell, entries: &mut Vec<Entry<'a>>, now: &jiff::Zon
         let Some(repo) = checkout.readable() else {
             continue;
         };
-        if aside || include(Kind::Question) {
+        if aside || (!done && include(Kind::Question)) {
             entries.extend(
                 shell
                     .repo_questions(index)
@@ -229,16 +247,11 @@ fn decisions<'a>(shell: &'a Shell, entries: &mut Vec<Entry<'a>>, now: &jiff::Zon
                         if aside {
                             q.header.status == question::State::SetAside
                                 && crate::questions::waiting(q)
-                        } else if done {
-                            crate::answered::listed(q)
                         } else {
                             crate::questions::open_decision(q)
                         }
                     })
-                    .map(|q| {
-                        let row = ask(root, q, done);
-                        if done { row } else { row.dated(now) }
-                    }),
+                    .map(|q| ask(root, q).dated(now)),
             );
         }
         if include(Kind::Step) {

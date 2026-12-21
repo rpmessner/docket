@@ -332,6 +332,7 @@ impl Shell {
         self.decision_transition(event, Some(id.to_owned()))?;
         if event == Event::Reopen && self.desk.answers == answered::State::Detail {
             self.decision_transition(Event::ShowQuestions, Some(id.to_owned()))?;
+            self.show_reopened_at_desk(id);
         }
         Ok(())
     }

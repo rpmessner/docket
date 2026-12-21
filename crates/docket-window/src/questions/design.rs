@@ -61,6 +61,7 @@ pub(crate) struct Review {
     pictures: Vec<Picture>,
     grid: bool,
     first_column: usize,
+    desk_pick: Option<String>,
     clicked: bool,
 }
 
@@ -109,6 +110,7 @@ impl Review {
             local_root: None,
             grid: mapping.named_sides(),
             first_column: 0,
+            desk_pick: None,
             pictures,
             clicked: false,
         })
@@ -133,6 +135,19 @@ impl Review {
             }
         }
         Some(review)
+    }
+
+    fn desk_option(&self) -> Option<&str> {
+        self.desk_pick
+            .as_deref()
+            .or_else(|| {
+                self.card
+                    .header
+                    .recommendation
+                    .as_deref()
+                    .filter(|option| self.card.header.options.iter().any(|item| item == option))
+            })
+            .or_else(|| self.card.header.options.first().map(String::as_str))
     }
 
     fn source(&self) -> Option<crate::machines::Source> {
@@ -429,16 +444,22 @@ impl Shell {
 
     pub(crate) fn show_review(&mut self, r: &Review, url: Option<&str>) {
         let id = &r.card.header.id;
-        if let Some(p) = r
+        let desk_choice = self
+            .desk_question_reader(id)
+            .then(|| r.desk_option())
+            .flatten();
+        let mut candidates = r
             .pictures
             .iter()
-            .find(|p| p.state == State::Loaded && url.map_or(!p.shared, |u| u == p.url))
+            .filter(|p| p.state == State::Loaded && url.map_or(!p.shared, |u| u == p.url));
+        let picked = desk_choice.and_then(|choice| candidates.clone().find(|p| p.option == choice));
+        if let Some(p) = picked.or_else(|| candidates.next())
             && let Ok(viewer) = r.viewer(
-                if p.shared
-                    && let Some(option) =
-                        self.viewer.as_ref().and_then(|v| v.grid_option.as_deref())
-                {
-                    option
+                if p.shared {
+                    self.viewer
+                        .as_ref()
+                        .and_then(|v| v.grid_option.as_deref())
+                        .unwrap_or(&p.option)
                 } else {
                     &p.option
                 },
