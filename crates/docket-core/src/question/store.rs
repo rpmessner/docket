@@ -136,6 +136,10 @@ impl Questions {
     /// # Errors
     /// Requires the ticket repository's main checkout to have cut over to docket.
     pub fn open(cwd: &Path) -> Result<Self, RepositoryError> {
+        Self::open_snapshot(cwd, None)
+    }
+
+    fn open_snapshot(cwd: &Path, loaded: Option<&Repository>) -> Result<Self, RepositoryError> {
         let root = document_root(cwd, None)?;
         if !root.join("docket.toml").is_file() {
             return Err(invalid(
@@ -143,12 +147,21 @@ impl Questions {
                 "questions require docket.toml in the main checkout with the ticket prefix, e.g. prefix = \"app\"",
             ));
         }
-        let prefix = Repository::load(&root)?
-            .prefix()
-            .ok_or_else(|| invalid(&root, "missing prefix"))?
-            .to_owned();
+        let prefix = match loaded.filter(|repo| repo.root == root) {
+            Some(repo) => repo.prefix().map(str::to_owned),
+            None => Repository::load(&root)?.prefix().map(str::to_owned),
+        }
+        .ok_or_else(|| invalid(&root, "missing prefix"))?;
         Ok(Self { root, prefix })
     }
+    /// Read current questions using the caller's validated ticket snapshot.
+    /// A different main checkout still needs its own validation.
+    /// # Errors
+    /// Refuses unreadable question records or an unconfigured store.
+    pub fn list_for(repo: &Repository) -> Result<Vec<Question>, RepositoryError> {
+        Self::open_snapshot(&repo.root, Some(repo))?.list()
+    }
+
     /// Open with a prefix already read, for callers holding the ticket store lock:
     /// `Repository::load` would wait on that lock.
     pub(crate) fn with_prefix(cwd: &Path, prefix: &str) -> Option<Self> {
@@ -281,6 +294,7 @@ impl Questions {
     }
     /// # Errors
     /// Refuses unknown tickets, invalid drafts, lock conflicts or publication errors.
+    /// Choice and multi drafts with options on design tickets need one distinct capture per option.
     pub fn create(&self, draft: Draft) -> Result<Question, RepositoryError> {
         if draft.kind == super::Kind::Review {
             return Err(invalid(
@@ -402,6 +416,16 @@ impl Questions {
             }
             if let Some(reason) = repeat_answer(draft, &rows) {
                 return Err(invalid(&self.root, reason));
+            }
+            if matches!(draft.kind, super::Kind::Choice | super::Kind::Multi)
+                && !draft.options.is_empty()
+                && ticket.labels.iter().any(|label| label == "design")
+                && !self.enough_option_captures(&ticket.id, draft)
+            {
+                return Err(invalid(
+                    &self.root,
+                    "Ask with --kind design and a capture for each option. A rough mockup is enough for a structure question.",
+                ));
             }
             return Ok(());
         }
