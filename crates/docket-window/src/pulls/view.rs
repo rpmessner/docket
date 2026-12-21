@@ -1331,7 +1331,7 @@ impl Shell {
             }));
         header::Action::Pictures {
             control: surround(control),
-            probe: div().flex().child(surround(button("screenshots-probe"))),
+            probe: div().flex().child(surround(button("pictures-probe"))),
         }
     }
 
