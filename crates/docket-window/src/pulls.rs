@@ -156,6 +156,7 @@ pub(super) struct Feed {
     order: order::Order,
     comparisons: BTreeMap<approval::Comparison, Option<u64>>,
     description: images::Description,
+    picture_browser: Option<images::browser::Browser>,
     disclosures: BTreeMap<String, checklist::State>,
     requested: Option<Trigger>,
     receipts: BTreeMap<String, Receipt>,

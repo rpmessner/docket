@@ -330,12 +330,14 @@ fn twenty_pictures_publish_as_ten_bound_pairs_that_require_checks() {
         }
     }
     let repo = forge::design_origin("https://github.com/demo/alpha").unwrap();
-    let metadata: PullMetadata = serde_json::from_value(serde_json::json!({
+    let metadata: PullMetadata = serde_json::from_str(&format!(
+        r#"{{
         "number": 1, "title": "Demo", "url": "https://github.com/demo/alpha/pull/1",
-        "headRefName": "feat/docket-av0-index", "headRefOid": HEAD,
-        "baseRefName": "main", "baseRefOid": BASE, "createdAt": "2026-01-01",
+        "headRefName": "feat/docket-av0-index", "headRefOid": "{HEAD}",
+        "baseRefName": "main", "baseRefOid": "{BASE}", "createdAt": "2026-01-01",
         "isDraft": false, "mergeable": "MERGEABLE"
-    }))
+    }}"#
+    ))
     .unwrap();
     assert!(
         matches!(pull::design_evidence(&metadata, &source, &designs, &repo),
@@ -426,5 +428,5 @@ fn body_budget_counts_utf8_bytes_without_accepting_a_valid_prefix() {
         published.gaps[0].to_string(),
         "64 KiB size limit exceeded for PR body"
     );
-    assert!(published.images.is_empty());
+    assert_eq!(published.images, []);
 }

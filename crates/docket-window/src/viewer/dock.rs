@@ -22,7 +22,10 @@ pub(crate) fn segment(
 }
 impl Viewer {
     pub(super) fn pair_reason(&self) -> Option<&'static str> {
-        if !matches!(self.gallery, Gallery::Screenshots { .. }) {
+        if !matches!(
+            self.gallery,
+            Gallery::Screenshots { .. } | Gallery::Stream(_)
+        ) {
             None
         } else if self.changes.is_empty() {
             Some("No complete Before / After rows. Showing single pictures.")
@@ -38,10 +41,12 @@ impl Viewer {
             | Gallery::Screenshots {
                 local_root: Some(_),
                 ..
-            } => "Open in image viewer",
+            }
+            | Gallery::Stream(Some(_)) => "Open in image viewer",
             Gallery::Screenshots {
                 local_root: None, ..
-            } => "Open in browser",
+            }
+            | Gallery::Stream(None) => "Open in browser",
         };
         kit::icon_button(
             t,
@@ -60,10 +65,12 @@ impl Viewer {
                     | Gallery::Screenshots {
                         local_root: Some(root),
                         ..
-                    } => crate::evidence::desktop_image(root, path),
+                    }
+                    | Gallery::Stream(Some(root)) => crate::evidence::desktop_image(root, path),
                     Gallery::Screenshots {
                         local_root: None, ..
-                    } => Ok(path.into()),
+                    }
+                    | Gallery::Stream(None) => Ok(path.into()),
                 };
                 match target {
                     Ok(path) => {
@@ -133,7 +140,7 @@ impl Viewer {
                 icon,
                 32.,
                 state,
-                cx.listener(move |s, _, _, cx| s.viewer_input(event, cx)),
+                cx.listener(move |s, _, w, cx| s.viewer_input(event, w, cx)),
             );
             div()
                 .flex_none()
@@ -147,7 +154,9 @@ impl Viewer {
         };
         let row = || div().flex().flex_none().items_center().gap_1();
         let pages = row()
-            .child(tool("Previous", Icon::Left, Event::Previous))
+            .when(self.comparison.is_none(), |d| {
+                d.child(tool("Previous", Icon::Left, Event::Previous))
+            })
             .child(
                 div()
                     .map(crate::hit!(count.clone()))
@@ -155,7 +164,9 @@ impl Viewer {
                     .text_color(rgb(t.foreground))
                     .child(count),
             )
-            .child(tool("Next", Icon::Right, Event::Next));
+            .when(self.comparison.is_none(), |d| {
+                d.child(tool("Next", Icon::Right, Event::Next))
+            });
         let zoom = row()
             .child(tool("Zoom out", Icon::Minus, Event::Reduce))
             .child(tool("Fit", Icon::Scan, Event::Reset))
@@ -190,6 +201,7 @@ impl Shell {
     ) -> Option<Div> {
         let (options, name) = self.design_toolbar(v.path()?, t, cx).unzip();
         let (index, total, caption) = v.page(comparisons, name)?;
+        let (index, total) = v.comparison.unwrap_or((index, total));
         let count = format!("{} of {total}", index.saturating_add(1));
         let controls = div()
             .flex()
@@ -199,7 +211,9 @@ impl Shell {
             .w_full()
             .gap_3()
             .children(self.mode_switch(v, t, cx))
-            .when(comparisons, |d| d.children(Self::side_switch(v, t, cx)))
+            .when(comparisons && v.comparison.is_none(), |d| {
+                d.children(Self::side_switch(v, t, cx))
+            })
             .child(v.tools(count, comparisons, t, cx));
         Some(
             div()
