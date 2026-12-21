@@ -2,7 +2,7 @@
 id: docket-1ph.8
 title: "Rethink the right-hand decisions panel from the ground up"
 type: feature
-status: open
+status: closed
 priority: 1
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-21
+close_reason: "PR #494 approved and merged at 87e8c8a9; installed (receipt generation 64) and the window relaunched on it"
+stage: "end"
 ---
 
 ## For you

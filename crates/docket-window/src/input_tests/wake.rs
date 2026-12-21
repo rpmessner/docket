@@ -11,6 +11,7 @@ mod executable;
 mod marked_pull;
 mod onboarding;
 mod reflow;
+mod resume;
 mod scoped;
 mod send_back;
 mod slots;
@@ -38,7 +39,11 @@ pub(crate) fn isolated_case(test: &str, case: &str) -> bool {
         tempfile::tempdir()
     }
     .expect("bin");
-    recording_herdr(bin.path());
+    if test.starts_with("resume::") {
+        resume::recording_herdr(bin.path());
+    } else {
+        recording_herdr(bin.path());
+    }
     recording_desktop(bin.path());
     run_isolated(test, case, &bin)
 }
