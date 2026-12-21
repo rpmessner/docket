@@ -290,6 +290,10 @@ fn previewing_a_design_choice_does_not_publish_before_confirm() {
     let id = question.header.id;
     s.hit("Decisions");
     s.hit("decision How should the forecast read?");
+    assert!(
+        !s.visible("Send answer"),
+        "the pick footer has a second submit"
+    );
     if s.bounds("Neither").bottom() > s.bounds("review desk actions").top() {
         s.scroll_at(320., -405.);
     }

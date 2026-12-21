@@ -1081,6 +1081,7 @@ impl Shell {
     }
     fn write_answer_button(
         kind: Kind,
+        label: &'static str,
         input: gpui::Entity<crate::editor::Editor>,
         t: Theme,
         cx: &Context<Self>,
@@ -1091,19 +1092,12 @@ impl Shell {
         } else {
             kit::Kind::Secondary
         };
-        kit::control(
-            t,
-            "write",
-            "Send answer".into(),
-            style,
-            t.accent,
-            Rail::Rest,
-        )
-        .px_2()
-        .on_click(cx.listener(move |s, _, _, cx| {
-            let text = input.read(cx).text.clone();
-            reply(s, Response::Write(text), cx);
-        }))
+        kit::control(t, "write", label.into(), style, t.accent, Rail::Rest)
+            .px_2()
+            .on_click(cx.listener(move |s, _, _, cx| {
+                let text = input.read(cx).text.clone();
+                reply(s, Response::Write(text), cx);
+            }))
     }
     pub(crate) fn answer_controls(
         q: &Question,
@@ -1184,30 +1178,46 @@ impl Shell {
                 if !inputs.online {
                     return (body, div());
                 }
-                let submit = Self::write_answer_button(h.kind, input.clone(), t, cx, reply.clone());
-                actions = if let Some(always) = always {
-                    actions.child(row().child(submit).child(always))
+                let inline = desk && h.kind == Kind::Design;
+                let submit = Self::write_answer_button(
+                    h.kind,
+                    if inline {
+                        "Send written answer"
+                    } else {
+                        "Send answer"
+                    },
+                    input.clone(),
+                    t,
+                    cx,
+                    reply.clone(),
+                );
+                if inline {
+                    body = body.child(row().child(submit));
+                } else if let Some(always) = always {
+                    actions = actions.child(row().child(submit).child(always));
                 } else {
-                    actions.child(submit)
-                };
+                    actions = actions.child(submit);
+                }
             }
             if !inputs.online {
                 return (body, div());
             }
-            actions = actions.child(
-                secondary_actions(
-                    t,
-                    button(
-                        "ask",
-                        "Ask for more evidence",
-                        false,
-                        Response::RequestEvidence,
-                    ),
-                    (h.status == Status::Open)
-                        .then(|| button("later", "Not now", false, Response::SetAside)),
-                )
-                .ml_auto(),
+            let ask = button(
+                "ask",
+                "Ask for more evidence",
+                false,
+                Response::RequestEvidence,
             );
+            let later = (h.status == Status::Open)
+                .then(|| button("later", "Not now", false, Response::SetAside));
+            actions = actions.child(if desk {
+                row().child(ask).children(later).ml_auto()
+            } else {
+                secondary_actions(t, ask, later).ml_auto()
+            });
+            if desk && h.kind == Kind::Design {
+                body = body.children(chat.take());
+            }
         } else if inputs.online && h.status == Status::Answered {
             actions = actions.child(button("reopen", "Change answer", false, Response::Reopen));
         }
