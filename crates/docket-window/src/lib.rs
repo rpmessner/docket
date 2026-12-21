@@ -641,7 +641,7 @@ impl Shell {
                             .as_deref()
                             .map(|root| update::read_observed(root, docket_wire::SOURCE_SHA));
                         (
-                            config.global(&snapshot),
+                            config.global_link(&snapshot),
                             config.links(&snapshot),
                             ids.observe(&config, &snapshot),
                             config.notice_scopes(&snapshot),

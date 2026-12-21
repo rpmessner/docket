@@ -717,6 +717,7 @@ impl Shell {
     ) {
         self.prepare();
         self.finish_visit();
+        self.prepare_resume(cx);
         #[cfg(test)]
         if crate::input_tests::kit::show_sheet() {
             self.prepare_checkins(cx);
@@ -739,6 +740,7 @@ impl Shell {
         let mut panels = Vec::new();
         panels.extend(self.limit_controls(t, cx));
         panels.extend(self.checkins_footer_popover(t, cx));
+        panels.extend(self.resume_popover(t, cx));
         panels
     }
     fn monitor(this: gpui::Entity<Self>, start: std::time::Instant) -> impl IntoElement {
@@ -892,7 +894,8 @@ impl Shell {
         }
         let root = root
             .capture_key_down(cx.listener(Self::request_menu_key))
-            .capture_key_down(cx.listener(Self::limits_key));
+            .capture_key_down(cx.listener(Self::limits_key))
+            .capture_key_down(cx.listener(Self::resume_key));
         let root = root.capture_key_down(cx.listener(Self::revision_key));
         let root = root.capture_key_down(cx.listener(Self::checkins_key));
         let root = root.capture_key_down(cx.listener(Self::text_key));
