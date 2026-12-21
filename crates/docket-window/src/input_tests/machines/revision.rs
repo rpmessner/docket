@@ -46,6 +46,32 @@ fn light_or_dark(s: &mut Session, appearance: docket_platform::Appearance) {
 }
 
 #[test]
+fn revision_dot_overlaps_the_local_tab_corner_with_remote_tabs() {
+    use gpui::{px, size};
+
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.machines.strip_fixture(&["studio", "travel-mac"]);
+            shell.revision.relation = Some(docket_wire::Relation::Different);
+        });
+        s.draw();
+
+        let local = s.bounds("Local machine");
+        let dot = s.bounds("Revision mismatch");
+        assert_eq!(dot.size, size(px(8.), px(8.)));
+        assert!(
+            (px(0.)..=px(12.)).contains(&(local.right() - dot.right())),
+            "at width {width}, dot {dot:?} does not sit at the right edge of Local {local:?}"
+        );
+        assert!(
+            dot.top() < local.top() && dot.bottom() > local.top(),
+            "at width {width}, dot {dot:?} does not overlap the top edge of Local {local:?}"
+        );
+    }
+}
+
+#[test]
 fn revision_line_is_absent_when_the_revisions_agree() {
     let mut s = Session::sized(658., 810.);
     let agreed = peer(Some(HERE), Some(HERE), Updater::Current);

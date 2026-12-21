@@ -220,7 +220,8 @@ impl Shell {
         let local_label = local
             .as_ref()
             .map_or_else(|| "Local".to_owned(), |n| format!("Local  {n}"));
-        let group = kit::group(t).p_0().child(
+        let anchor = if grouped { div() } else { kit::group(t).p_0() };
+        let local_tab = anchor.child(
             kit::rail_tab(
                 t,
                 "machine-local",
@@ -254,7 +255,7 @@ impl Shell {
                 b.on_click(cx.listener(|s, _, w, cx| s.switch(None, w, cx)))
             }),
         );
-        group
+        local_tab
             .relative()
             .children(self.revision_marker(t, cx))
             .children(self.revision_card(t, cx))
@@ -265,9 +266,9 @@ impl Shell {
     pub(crate) fn machine_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
         let selected = &self.machines.selected;
         let grouped = self.machine_grouped();
-        let mut bar = self.local_machine(t, grouped, cx);
+        let local = self.local_machine(t, grouped, cx);
         if !grouped {
-            return self.pairing_button(self.add_button(kit::group(t).child(bar), t, cx), t, cx);
+            return self.pairing_button(self.add_button(kit::group(t).child(local), t, cx), t, cx);
         }
         // Keep keyboard traversal stable even as the strip promotes the
         // current machine to the front of its scroll viewport.
@@ -339,8 +340,10 @@ impl Shell {
                 }),
             );
         }
-        bar = bar.child(buttons);
-        let tabs = bar
+        let tabs = kit::group(t)
+            .p_0()
+            .child(local)
+            .child(buttons)
             .id("machine-tabs")
             .map(crate::hit!("Machine tabs"))
             .role(gpui::Role::TabList)
