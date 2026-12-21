@@ -411,6 +411,7 @@ mod tests {
         p90_times_ten(waits)
     }
 
+    // docket-nwi.28: P0 dot-yoq starts ahead of docket-dnc.37.19, delaying dot-ieu too.
     // Tier 8 orders ticket IDs naturally, as docket's Go queue does; the
     // prototype compared them bytewise (docket-xg4.10 before docket-xg4.3).
     // Siblings of epic docket-xg4 share one Go clock, so only that tie-break
@@ -419,7 +420,28 @@ mod tests {
     // Coordinator decision, docket-nwi.9: natural order replaces "the
     // prototype's grants"; these are every grant that moved.
     // (job, ticket, our grant, prototype grant, slot), times in microseconds.
-    const MOVED: [(usize, &str, i64, i64, Slot); 16] = [
+    const MOVED: [(usize, &str, i64, i64, Slot); 19] = [
+        (
+            199,
+            "docket-dnc.37.19",
+            1_797_215_535_906_000,
+            1_797_215_514_303_000,
+            Slot::Shared,
+        ),
+        (
+            198,
+            "dot-yoq",
+            1_797_215_514_303_000,
+            1_797_215_535_906_000,
+            Slot::Shared,
+        ),
+        (
+            195,
+            "dot-ieu",
+            1_797_215_643_558_000,
+            1_797_215_665_161_000,
+            Slot::Shared,
+        ),
         (
             686,
             "docket-xg4.10",
@@ -535,7 +557,7 @@ mod tests {
     ];
 
     #[test]
-    fn lending_off_matches_the_prototype_up_to_the_id_tie_break() {
+    fn lending_off_matches_the_prototype_except_for_p0_and_the_id_tie_break() {
         let world = world();
         let run = simulate(&world, Lending::Off);
         let expected: Vec<(i64, usize, Slot)> = world
@@ -589,12 +611,12 @@ mod tests {
             .map(|p| go_to_start_hundredths(&world, &run, p))
             .collect();
         assert_eq!(p90, [91, 120, 80]);
-        // Slot-wait p90, tenths of a minute: 4.9, 1.4 and 10.5, as in the prototype.
+        // Slot-wait p90, minutes: 4.9, 1.4 and 10.2 (dotfiles was 10.5 before P0).
         let waits: Vec<i64> = projects
             .iter()
             .map(|p| rounded(slot_wait_p90_times_ten(&world, &run, p), 60_000_000))
             .collect();
-        assert_eq!(waits, [49, 14, 105]);
+        assert_eq!(waits, [49, 14, 102]);
         // Idle slots with work waiting: 305.6 minutes (the prototype: 305.3).
         assert_eq!(
             rounded(run.idle.checked_mul(10).expect("range"), 60_000_000),
