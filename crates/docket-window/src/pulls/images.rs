@@ -287,8 +287,6 @@ fn prune(dir: &Path, budget: u64) {
 }
 
 mod queue;
-#[cfg(test)]
-use queue::{Queue, turn};
 pub(crate) use queue::{Visibility, prioritize};
 
 #[derive(Default, Clone)]
@@ -860,6 +858,12 @@ mod tests {
 
     #[test]
     fn sixteen_pictures() {
+        use std::{
+            future::poll_fn,
+            pin::pin,
+            task::{Context, Poll, Waker},
+        };
+
         let tmp = tempfile::tempdir().expect("scratch");
         let dir = tmp.path();
         let png = dir.join("image.png");
@@ -867,43 +871,85 @@ mod tests {
         crate::pulls::tests::stub(
             dir,
             &format!(
-                "echo fetch >> calls.txt; /bin/sleep 0.4; exec /bin/cat '{}'",
+                "echo fetch >> ../calls.txt; exec /bin/cat '{}'",
                 png.display()
             ),
         );
-        let cache = dir.join("cache");
-        for expected in [16, 0] {
-            let start = std::time::Instant::now();
-            std::thread::scope(|scope| {
-                for i in 0..COUNT {
-                    let url = format!(
-                        "https://github.com/demo/app/blob/{}/ticket/a/{i}.png?raw=true",
-                        "a".repeat(40)
-                    );
-                    let cache = &cache;
-                    scope.spawn(move || {
-                        static POOL: Mutex<Queue> = Queue::new();
-                        let _turn = gpui::block_on(turn(&POOL, Visibility::default(), false));
-                        assert!(load(cache, &url, Some(dir.as_os_str())).is_ok());
-                    });
+        let calls = || {
+            fs::read_to_string(dir.join("calls.txt"))
+                .expect("calls")
+                .lines()
+                .count()
+        };
+        let mut shell = Shell::empty(Some(crate::journal::Journal(dir.to_owned())));
+        shell.pulls.path = Some(dir.as_os_str().into());
+        let loader = shell.picture_loader_for(None);
+        let urls: Vec<_> = (0..COUNT)
+            .map(|i| {
+                format!(
+                    "https://github.com/demo/app/blob/{}/ticket/a/{i}.png?raw=true",
+                    "a".repeat(40)
+                )
+            })
+            .collect();
+        let dispatcher: Arc<dyn gpui::PlatformDispatcher> = Arc::new(gpui::TestDispatcher::new(0));
+        let executor = gpui::BackgroundExecutor::new(Arc::clone(&dispatcher));
+        let mut loading: Vec<_> = urls
+            .iter()
+            .map(|url| {
+                Box::pin(Arc::clone(&loader).picture(
+                    url,
+                    Visibility::default(),
+                    false,
+                    executor.clone(),
+                ))
+            })
+            .collect();
+        let mut all = pin!(poll_fn(|cx| {
+            loading.retain_mut(|picture| match picture.as_mut().poll(cx) {
+                Poll::Pending => true,
+                Poll::Ready(image) => {
+                    image.expect("loaded picture");
+                    false
                 }
             });
-            let log = cache.join("calls.txt");
-            let calls = fs::read_to_string(&log).expect("calls").lines().count();
-            assert!(
-                start.elapsed() < Duration::from_secs(4),
-                "serial loading: {:?}",
-                start.elapsed()
-            );
-            assert_eq!(calls, expected);
-            for entry in fs::read_dir(&cache).expect("entries") {
-                fs::File::open(entry.expect("entry").path())
-                    .expect("file")
-                    .set_modified(std::time::SystemTime::UNIX_EPOCH)
-                    .expect("age");
+            if loading.is_empty() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
             }
-            fs::File::create(log).expect("clear");
+        }));
+
+        // GPUI only runs the enqueued downloads when we pump the test executor.
+        assert!(
+            all.as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        executor.run_until_parked();
+        let first_batch = calls();
+        assert!(
+            first_batch > 1,
+            "serial loading: {first_batch} download in flight"
+        );
+        gpui::ForegroundExecutor::new(dispatcher).block_test(all);
+        assert_eq!(calls(), 16);
+
+        let cache = dir.join("pull-images");
+        for entry in fs::read_dir(&cache).expect("entries") {
+            fs::File::open(entry.expect("entry").path())
+                .expect("file")
+                .set_modified(std::time::SystemTime::UNIX_EPOCH)
+                .expect("age");
         }
+        for url in &urls {
+            assert!(load(&cache, url, Some(dir.as_os_str())).is_ok());
+        }
+        assert_eq!(
+            calls(),
+            16,
+            "aged pinned pictures should still come from disk"
+        );
     }
 
     #[test]

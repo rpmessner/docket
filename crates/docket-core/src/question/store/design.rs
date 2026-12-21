@@ -1,7 +1,7 @@
 use super::{Question, Questions, Repository, RepositoryError, invalid, io};
 use crate::{
     forge,
-    question::{DesignOptions, DesignVerdict, Kind, State},
+    question::{DesignOptions, DesignVerdict, Kind, State, design::segment},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -9,6 +9,29 @@ use std::{
 };
 
 impl Questions {
+    pub(super) fn enough_option_captures(&self, ticket: &str, draft: &super::Draft) -> bool {
+        use crate::evidence::{Source, valid_local_path};
+
+        let source = Source::for_repo(&self.root);
+        let captures: BTreeSet<_> = draft
+            .evidence
+            .iter()
+            .filter(|item| match source {
+                Source::Local => valid_local_path(item),
+                Source::PrAssets => forge::design_asset(item).is_some_and(|(_, stem)| {
+                    stem.split_once('/').is_some_and(|(id, path)| {
+                        id == ticket
+                            && path
+                                .split_once('/')
+                                .is_some_and(|(change, file)| segment(change) && segment(file))
+                    })
+                }),
+            })
+            .map(|item| source.canonical_key(item))
+            .collect();
+        captures.len() >= draft.options.len()
+    }
+
     pub(crate) fn origin(root: &std::path::Path) -> Result<forge::Repo, RepositoryError> {
         let mut git = Repository::checkout_git(root);
         git.args(["remote", "get-url", "--all", "origin"]);

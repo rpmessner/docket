@@ -186,6 +186,10 @@ fn init_git(repo: &Path, name: &str) {
 }
 
 pub(super) fn fixture_shell() -> (Shell, tempfile::TempDir) {
+    fixture_shell_with_last_project("form-bench")
+}
+
+pub(super) fn fixture_shell_with_last_project(last_project: &str) -> (Shell, tempfile::TempDir) {
     isolate_herdr();
     let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().expect("temp root"))
         .expect("tempdir");
@@ -199,7 +203,7 @@ pub(super) fn fixture_shell() -> (Shell, tempfile::TempDir) {
         ("dotcraft", "dc", 2),
         ("skyline", "sk", 3),
         ("herald", "hr", 0),
-        ("form-bench", "fb", 1),
+        (last_project, "fb", 1),
     ];
     for &(name, prefix, qcount) in specs {
         let repo = dir.path().join(name);

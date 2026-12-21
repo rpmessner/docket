@@ -54,11 +54,12 @@ fn local_status_precedence_keeps_cli_lane_contract() {
         .headers
         .iter()
         .zip(&row.cells)
+        .filter(|(header, _)| header.lane != Lane::SlotWait)
         .map(|(header, cell)| {
             let [card] = cell.cards.as_slice() else {
-                panic!("expected one ticket in {}", header.title)
+                panic!("expected one ticket in {}", header.lane.title())
             };
-            (header.title, card.ticket.id.as_str())
+            (header.lane.title(), card.ticket.id.as_str())
         })
         .collect();
     assert_eq!(
@@ -73,7 +74,7 @@ fn local_status_precedence_keeps_cli_lane_contract() {
     );
     let legacy = dashboard(&repo, Some(&live));
     assert_eq!(
-        legacy.headers.each_ref().map(|h| h.title),
+        legacy.headers.each_ref().map(|h| h.lane.title()),
         ["Blocked", "Ready", "Building", "Done"]
     );
     assert_eq!(legacy.headers.each_ref().map(|h| h.count), [2, 1, 1, 1]);
@@ -96,7 +97,7 @@ fn unreadable_question_takes_precedence_over_a_stalled_claim_on_board() {
     let [row] = board.rows.as_slice() else {
         panic!("expected one Board row")
     };
-    let [blocked, _, _, stalled, _] = &row.cells;
+    let [blocked, _, _, _, stalled, _] = &row.cells;
     assert!(stalled.cards.is_empty());
     let [card] = blocked.cards.as_slice() else {
         panic!("expected the claimed ticket in Blocked")
