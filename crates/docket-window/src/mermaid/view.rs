@@ -5,7 +5,10 @@ use gpui::{
 use std::sync::Arc;
 
 use super::{Drawing, Event, Preview, Reader, Source, State};
-use crate::{Shell, theme::Theme};
+use crate::{
+    Shell,
+    theme::{Icon, Theme},
+};
 
 impl Reader {
     pub(crate) fn card(
@@ -94,7 +97,14 @@ impl Reader {
                     .hover(|d| d.bg(rgb(theme.surface)))
                     .focus_visible(|d| d.bg(rgb(theme.border)))
                     .map(crate::hit!(format!("Mermaid code {index}")))
-                    .child(if preview.code_open { "⌄" } else { "›" })
+                    .child(
+                        if preview.code_open {
+                            Icon::Down
+                        } else {
+                            Icon::Right
+                        }
+                        .draw(12., theme.accent),
+                    )
                     .child("Mermaid code")
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         if let Some(preview) = shell.mermaid.previews.get_mut(&index)
@@ -207,7 +217,8 @@ impl Source {
             .font_features(FontFeatures::disable_ligatures());
         let pane = crate::selection::Pane::Reader;
         let Some(rows) = self.rows.as_ref() else {
-            return area.p_2().child(pane.plain(cx, self.text.to_string()));
+            let code = self.text.strip_suffix('\n').unwrap_or(&self.text);
+            return area.p_2().child(pane.plain(cx, code.to_owned()));
         };
         let text = Arc::clone(&self.text);
         let rows = Arc::clone(rows);

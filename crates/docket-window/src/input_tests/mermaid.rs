@@ -28,6 +28,7 @@ fn mermaid_source_opens_below_the_drawing_without_replacing_it() {
     s.hit("Mermaid code 0");
     assert!(s.visible("Mermaid source 0"));
     assert!(s.bounds("Mermaid diagram 0").bottom() <= s.bounds("Mermaid source 0").top());
+    assert_source_has_no_empty_last_row(&mut s, FLOW);
     s.hit("Mermaid code 0");
     assert!(!s.visible("Mermaid source 0"));
     assert!(s.visible("Mermaid diagram 0"));
@@ -35,13 +36,27 @@ fn mermaid_source_opens_below_the_drawing_without_replacing_it() {
 
 #[test]
 fn invalid_mermaid_shows_the_diagnostic_and_source_without_clicking() {
-    let mut s =
-        open_document("```mermaid\nflowchart LR\n  A[Return arrives] --> B[Inspect item\n```\n");
+    let invalid = "flowchart LR\n  A[Return arrives] --> B[Inspect item\n";
+    let mut s = open_document(&format!("```mermaid\n{invalid}```\n"));
     s.draw();
     assert!(s.visible("Couldn’t read this Mermaid diagram"));
     assert!(s.visible("Mermaid source 0"));
     assert!(!s.visible("Mermaid code 0"));
     assert!(!s.visible("Drawing stopped"));
+    assert_source_has_no_empty_last_row(&mut s, invalid);
+}
+
+fn assert_source_has_no_empty_last_row(s: &mut Session, fence: &str) {
+    let code = fence
+        .strip_suffix('\n')
+        .expect("fixture has a fence newline");
+    s.app.update(|cx| {
+        let rendered = &cx.global::<TextTargets>().0;
+        assert!(
+            rendered.contains_key(code),
+            "rendered source has an extra final row"
+        );
+    });
 }
 
 #[test]
