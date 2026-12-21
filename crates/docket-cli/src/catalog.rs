@@ -443,7 +443,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "repo",
         "Add a checkout or request a place in the window.",
-        "add --owner | request | status | withdraw",
+        "add --owner | request | status | review-routing | withdraw",
         "Run in the checkout. Only the owner can add it.",
         &[],
         ["repo add --owner", "repo request", "repo status"],
@@ -482,6 +482,16 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[],
         ["repo status", "repo status --json"],
         "none, Requested, Added, Declined or Withdrawn."
+    ),
+    command!(
+        Read,
+        "repo review-routing",
+        "Read this project's build review route before opening a pull request.",
+        "",
+        "Reads owner project settings and the shared factory's cached default branch.\nDoes not fetch or look up a pull request.",
+        &[],
+        ["repo review-routing", "repo review-routing --json"],
+        "Project type and whether review is required. JSON uses null for unknown values."
     ),
     command!(
         Write,
