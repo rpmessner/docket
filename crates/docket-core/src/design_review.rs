@@ -21,6 +21,7 @@ struct Pick {
     identity: String,
     answered: Option<String>,
     changes: Vec<String>,
+    new_changes: BTreeSet<String>,
     proposal_images: Vec<String>,
 }
 
@@ -157,12 +158,21 @@ impl Designs {
                 .verdict(true)
                 .map_err(|e| crate::repository::io(main, e))?;
             if let Some(option) = verdict.approved_option
-                && let Some(changes) = h.design_options.as_ref().and_then(|o| o.changes(&option))
+                && let Some(options) = &h.design_options
+                && let Some(changes) = options.changes(&option)
             {
+                let changes: Vec<_> = changes.map(|(name, _)| name.to_owned()).collect();
+                let named_sides = options.named_sides();
+                let new_changes = changes
+                    .iter()
+                    .filter(|name| named_sides && options.shared_before(name).is_none())
+                    .cloned()
+                    .collect();
                 *slot = Some(Pick {
                     identity: format!("{} {} {option}", h.id, verdict.proposal),
                     answered: h.answered.clone(),
-                    changes: changes.map(|(name, _)| name.to_owned()).collect(),
+                    changes,
+                    new_changes,
                     proposal_images: q.evidence.clone(),
                 });
             }
@@ -284,7 +294,7 @@ impl Designs {
                 result.gap(id, "Design", "missing");
             }
             for name in &pick.changes {
-                result.change(body, id, name, slug, &pick.proposal_images, &mut seen);
+                result.change(body, id, name, slug, Some(pick), &mut seen);
             }
         }
         if body
@@ -353,7 +363,7 @@ impl Review {
             self.gap(id, "Visual change", "missing");
         }
         for name in names {
-            self.change(body, id, name, slug, &[], seen);
+            self.change(body, id, name, slug, None, seen);
         }
     }
 
@@ -363,7 +373,7 @@ impl Review {
         id: &str,
         name: &str,
         slug: &str,
-        proposal_images: &[String],
+        pick: Option<&Pick>,
         seen: &mut BTreeSet<String>,
     ) {
         let key = format!("{id}/{name}");
@@ -393,11 +403,19 @@ impl Review {
             for (side, cell) in ["Before", "After"].into_iter().zip(row) {
                 let source = self.source;
                 let reason = match cell.images.as_slice() {
+                    [] if side == "Before"
+                        && cell.marked_new
+                        && pick.is_some_and(|pick| pick.new_changes.contains(name)) =>
+                    {
+                        continue;
+                    }
                     [] => "missing",
                     [url] if !source.valid_review_image(url, id, name, slug) => "invalid",
                     [url]
-                        if proposal_images.iter().any(|proposal| {
-                            source.canonical_key(proposal) == source.canonical_key(url)
+                        if pick.is_some_and(|pick| {
+                            pick.proposal_images.iter().any(|proposal| {
+                                source.canonical_key(proposal) == source.canonical_key(url)
+                            })
                         }) =>
                     {
                         "proposal image reused for"
