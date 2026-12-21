@@ -89,27 +89,26 @@ fn zero_count_has_a_neutral_tile() {
 }
 
 #[test]
-fn review_desk_title_uses_board_tab_styling() {
+fn review_desk_title_is_a_heading_not_a_tab() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 720.);
-        let board = s.bounds("Board");
         let font = |s: &mut Session, label: &str| {
             s.app.update(|cx| cx.global::<super::Targets>().1[label])
         };
         let size = font(&mut s, "Board");
-        if !s.visible("Needs you") {
+        if !s.visible("Review desk") {
             s.hit("Decisions");
         }
-        let tab = s.bounds("Review desk");
-        assert_eq!(tab.size.height, board.size.height);
-        assert_eq!(font(&mut s, "Review desk"), size);
-        assert!(s.bounds("Decision strip").contains(&tab.center()));
-        s.assert_ink("Review desk", |t| t.background);
+        let heading = s.bounds("Review desk");
+        assert!(font(&mut s, "Review desk") > size);
+        assert!(s.bounds("Decision strip").contains(&heading.center()));
+        s.assert_ink("Review desk", |t| t.chrome);
+        s.assert_no_ink("Review desk", |t| t.accent);
     }
 }
 
 #[test]
-fn default_split_keeps_the_ledger_tab_and_badge_whole() {
+fn default_split_keeps_the_review_desk_controls_whole() {
     use crate::pulls::tests::{SAMPLE, stub};
     let mut s = Session::sized(1198., 720.);
     s.ask(None);
@@ -118,9 +117,11 @@ fn default_split_keeps_the_ledger_tab_and_badge_whole() {
     s.draw();
     s.draw();
     let strip = s.bounds("Decision strip");
-    let tab = s.bounds("Needs you");
-    assert!(tab.left() >= strip.left() && tab.right() <= strip.right());
-    assert!(tab.contains(&s.bounds("Needs you badge 3").center()));
+    for label in ["Review desk", "Switch queue", "History"] {
+        let element = s.bounds(label);
+        assert!(element.left() >= strip.left() && element.right() <= strip.right());
+    }
+    s.assert_desk_count(3);
     assert!(!s.visible("›"));
 }
 
@@ -132,7 +133,7 @@ fn board_and_question_signals() {
     s.assert_ink("test-1.1", |t| t.colors[1]);
     s.hit("question badge");
     s.draw();
-    s.assert_ink("Needs you badge 2", |t| t.wash(t.needs_you, 15));
+    s.assert_desk_count(2);
     s.assert_ink("recommendation", |t| t.wash(t.accent, 15));
 }
 

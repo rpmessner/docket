@@ -66,7 +66,7 @@ impl Session {
 fn menu_pairs_at_both_widths() {
     use crate::pulls::tests::{SAMPLE, stub};
     for width in [658_u16, 1198] {
-        let mut s = Session::sized(f32::from(width), 540.);
+        let mut s = Session::sized(f32::from(width), 580.);
         s.app
             .simulate_window_scale_factor_change(s.handle.into(), 1.);
         let name = "station-time-zone-comparison-before-and-after-daylight-saving.html";

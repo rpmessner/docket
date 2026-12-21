@@ -37,14 +37,14 @@ fn ended_swipe(s: &mut Session, direction: NavigationDirection) {
 }
 
 #[test]
-fn non_scrolling_needs_you_tab_leaves_two_finger_swipe_to_history() {
+fn review_desk_heading_leaves_two_finger_swipe_to_history() {
     let mut s = Session::open();
     s.hit("Timeline");
     s.hit("Needs you");
     let before = s.state().history_position;
     assert!(before > 0);
     s.app.update(|cx| cx.set_global(Page(Back)));
-    let position = s.bounds("Needs you").center();
+    let position = s.bounds("Review desk").center();
     s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
         position,
         ..Default::default()
