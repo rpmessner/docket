@@ -2,24 +2,30 @@ use super::{Session, buttons, fixture, linked, project, show};
 use crate::input_tests::kit::key;
 use gpui::{MouseMoveEvent, PlatformInput, point, px};
 
-const COPY: &str = "Copy number docket-dnc.37.17";
+const TICKET: &str = "docket-dnc.37.17";
+const OTHER_TICKET: &str = "photo-kit.37.17";
 
 #[test]
 fn pull_card_ends_one_padding_below_its_content() {
     for width in [658, 1198] {
         let mut s = fixture(width, 980.);
-        for (state, last_line) in [
-            ("ready", "Send back is available only for blockers"),
-            ("sent", "pull reason"),
-        ] {
-            show(&mut s, &[state], false);
-            let card = s.bounds("pull row");
-            let content = s.bounds(last_line);
-            assert_eq!(
-                card.bottom() - content.bottom(),
-                px(12.),
-                "{width} {state}: space below {last_line}"
-            );
+        for all in [false, true] {
+            if all {
+                select_all(&mut s);
+            }
+            for (state, last_line) in [
+                ("ready", "Send back is available only for blockers"),
+                ("sent", "pull reason"),
+            ] {
+                show(&mut s, &[state], false);
+                let card = s.bounds("pull row");
+                let content = s.bounds(last_line);
+                assert_eq!(
+                    card.bottom() - content.bottom(),
+                    px(12.),
+                    "{width} all={all} {state}: space below {last_line}"
+                );
+            }
         }
     }
 }
@@ -27,7 +33,7 @@ fn pull_card_ends_one_padding_below_its_content() {
 fn select_all(s: &mut Session) {
     s.hit("Project picker");
     s.hit("All projects");
-    if !s.visible("Pull requests") && !s.visible("›") {
+    if !s.visible("Review desk") && s.visible("Decisions") {
         s.hit("Decisions");
     }
     s.hit("Pull requests");
@@ -35,46 +41,44 @@ fn select_all(s: &mut Session) {
 }
 
 #[test]
-fn combined_cards_start_and_end_one_padding_from_content() {
+fn compact_card_starts_with_one_padding_and_reveals_copy_beside_status() {
     for width in [658, 1198] {
-        let mut s = fixture(width, 980.);
+        let mut s = linked_fixture(width);
         select_all(&mut s);
-        for state in ["ready", "sent"] {
-            show(&mut s, &[state], false);
-            let card = s.bounds("Pull alpha #7");
-            assert_eq!(
-                s.bounds("pull status #7").top() - card.top(),
-                px(12.),
-                "{width} {state}"
-            );
-            assert_eq!(
-                card.bottom() - s.bounds("evidence panel").bottom(),
-                px(12.),
-                "{width} {state}"
-            );
-        }
+        show_other_target(&mut s);
+        let card = s.bounds("Pull alpha #11");
+        let status = s.bounds("Pull alpha #11 Other target branch");
+        let copy = s.bounds(&format!("Number area {OTHER_TICKET}"));
+        assert_eq!(status.top() - card.top(), px(12.), "{width}");
+        assert!(s.bounds("pull source #11").right() <= copy.left());
+        assert!(copy.right() <= status.left());
+        check_reveal(&mut s, OTHER_TICKET, "Pull alpha #11", "pull title #11");
     }
+}
+
+fn linked_fixture(width: u16) -> Session {
+    project(width, 980., "photo-kit", |root| {
+        linked::setup(root, "working");
+    })
+}
+
+fn show_other_target(s: &mut Session) {
+    let root = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, cx| {
+        buttons::fitted_other_target(&mut shell.pulls, &root, cx.background_executor().now());
+    });
+    s.draw();
 }
 
 #[test]
 fn other_target_cards_end_after_their_explanation() {
     for width in [658, 1198] {
-        let mut s = project(width, 980., "photo-kit", |root| {
-            linked::setup(root, "working");
-        });
+        let mut s = linked_fixture(width);
         for all in [false, true] {
             if all {
                 select_all(&mut s);
             }
-            let root = s.dir.path().join("alpha");
-            s.shell.update(&mut s.app, |shell, cx| {
-                buttons::linked_target_branch(
-                    &mut shell.pulls,
-                    &root,
-                    cx.background_executor().now(),
-                );
-            });
-            s.draw();
+            show_other_target(&mut s);
             let card = s.bounds("Pull alpha #11");
             let explanation = s.bounds("You merge and deploy this one yourself.");
             assert_eq!(
@@ -100,8 +104,8 @@ fn copy_and_pictures_fit_beside_the_project_label() {
     }
 }
 
-fn copy_is_painted(s: &mut Session) -> bool {
-    let button = s.bounds(COPY);
+fn copy_is_painted(s: &mut Session, ticket: &str) -> bool {
+    let button = s.bounds(&format!("Copy number {ticket}"));
     s.app
         .update_window(s.handle.into(), |_, w, _| {
             let inner = button.scale(w.scale_factor());
@@ -126,46 +130,48 @@ fn copy_reveals_in_the_header_without_moving_or_covering_the_title() {
                 select_all(&mut s);
             }
             show(&mut s, &["ready"], true);
-            let (source, title) = if all {
-                ("pull source #7", "pull title #7")
-            } else {
-                ("Local · alpha", "pull title slot")
-            };
-            let title_at_rest = s.bounds(title);
-            let card = s.bounds("Pull alpha #7");
-            let copy = s.bounds("Number area docket-dnc.37.17");
-            assert!(s.bounds(source).right() <= copy.left(), "{width} all={all}");
-            assert!(copy.bottom() <= title_at_rest.top(), "{width} all={all}");
-            if all {
-                assert!(copy.right() <= s.bounds("pull status #7").left());
-            }
-            assert!(!copy_is_painted(&mut s), "rest {width} all={all}");
-            s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-                position: title_at_rest.center(),
-                ..Default::default()
-            }));
-            s.draw();
-            assert!(copy_is_painted(&mut s), "hover {width} all={all}");
-            assert_eq!(s.bounds(title), title_at_rest);
-            assert_eq!(s.bounds("Pull alpha #7"), card);
-            s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-                position: point(px(1.), px(1.)),
-                ..Default::default()
-            }));
-            s.draw();
-            assert!(!copy_is_painted(&mut s), "pointer left {width} all={all}");
-            for _ in 0..32 {
-                key(&mut s, "tab");
-                if copy_is_painted(&mut s) {
-                    break;
-                }
-            }
-            assert!(copy_is_painted(&mut s), "focus {width} all={all}");
-            assert_eq!(s.bounds(title), title_at_rest);
-            assert_eq!(s.bounds("Pull alpha #7"), card);
-            key(&mut s, "enter");
-            assert_eq!(s.clipboard().as_deref(), Some("docket-dnc.37.17"));
-            assert_eq!(s.state().decisions, "Pulls");
+            let copy = s.bounds(&format!("Number area {TICKET}"));
+            let source = s.bounds("Local · alpha");
+            assert!(source.right() <= copy.left(), "{width} all={all}");
+            assert_eq!(source.top() - s.bounds("Pull alpha #7").top(), px(12.));
+            check_reveal(&mut s, TICKET, "Pull alpha #7", "pull title slot");
         }
     }
+}
+
+fn check_reveal(s: &mut Session, ticket: &str, row: &str, title: &str) {
+    let title_at_rest = s.bounds(title);
+    let card = s.bounds(row);
+    let copy = s.bounds(&format!("Number area {ticket}"));
+    assert!(
+        copy.bottom() <= title_at_rest.top(),
+        "{row} title clearance"
+    );
+    assert!(!copy_is_painted(s, ticket), "{row} at rest");
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: title_at_rest.center(),
+        ..Default::default()
+    }));
+    s.draw();
+    assert!(copy_is_painted(s, ticket), "{row} on hover");
+    assert_eq!(s.bounds(title), title_at_rest);
+    assert_eq!(s.bounds(row), card);
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: point(px(1.), px(1.)),
+        ..Default::default()
+    }));
+    s.draw();
+    assert!(!copy_is_painted(s, ticket), "{row} after pointer leave");
+    for _ in 0..32 {
+        key(s, "tab");
+        if copy_is_painted(s, ticket) {
+            break;
+        }
+    }
+    assert!(copy_is_painted(s, ticket), "{row} on focus");
+    assert_eq!(s.bounds(title), title_at_rest);
+    assert_eq!(s.bounds(row), card);
+    key(s, "enter");
+    assert_eq!(s.clipboard().as_deref(), Some(ticket));
+    assert_eq!(s.state().decisions, "Pulls");
 }

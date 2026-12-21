@@ -1,5 +1,7 @@
 use std::{collections::BTreeMap, fs, io::Write, path::Path};
 
+use docket_platform::write_lock::WriteLock;
+
 use super::{Repository, RepositoryError, invalid, io};
 use crate::{Ticket, parse, print};
 
@@ -20,8 +22,7 @@ enum Proposal {
     Exempt,
 }
 
-/// Per-checkout write locks, taken in this order and released in reverse.
-const WRITE_LOCKS: [&str; 2] = [".docket-write-lock", ".foreman-write-lock"];
+const WRITE_LOCK: &str = ".docket-write-lock";
 
 impl RepositoryError {
     /// Another writer holds this checkout's write lock.
@@ -29,7 +30,7 @@ impl RepositoryError {
     pub fn is_write_locked(&self) -> bool {
         matches!(self, Self::Io { path, source }
             if source.kind() == std::io::ErrorKind::AlreadyExists
-                && WRITE_LOCKS.iter().any(|name| path.ends_with(name)))
+                && path.ends_with(WRITE_LOCK))
     }
 }
 
@@ -111,7 +112,7 @@ impl Repository {
         }
     }
 
-    /// Read, edit and validate under the same per-worktree lock as foreman.
+    /// Read, edit and validate under the per-worktree write lock.
     ///
     /// # Errors
     /// Refuses a busy checkout, invalid edit, concurrent change or failed I/O.
@@ -291,22 +292,10 @@ impl Repository {
         root: &Path,
         operation: impl FnOnce() -> Result<T, RepositoryError>,
     ) -> Result<T, RepositoryError> {
-        let dir = Self::git_dir(root)?;
-        // Always in this order. The foreman name keeps out older docket and foreman writers
-        // until docket-m5x drops it.
-        let locks = WRITE_LOCKS.map(|name| dir.join(name));
-        for (taken, lock) in locks.iter().enumerate() {
-            if let Err(error) = fs::create_dir(lock) {
-                for held in locks.iter().take(taken).rev() {
-                    fs::remove_dir(held).map_err(|e| io(held, e))?;
-                }
-                return Err(io(lock, error));
-            }
-        }
+        let path = Self::git_dir(root)?.join(WRITE_LOCK);
+        let lock = WriteLock::acquire(&path).map_err(|e| io(&path, e))?;
         let result = operation();
-        for lock in locks.iter().rev() {
-            fs::remove_dir(lock).map_err(|error| io(lock, error))?;
-        }
+        lock.release().map_err(|e| io(&path, e))?;
         result
     }
 

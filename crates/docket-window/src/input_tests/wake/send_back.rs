@@ -83,10 +83,11 @@ fn combined_send_back() {
     s.draw();
     s.hit("Pull requests");
     s.draw();
-    s.hit("Pull beta #7");
-    s.draw();
+    let send = s.bounds(BUTTON).center();
+    assert!(s.bounds("Pull beta #7").contains(&send));
     s.hit(BUTTON);
     s.draw();
+    assert_eq!(s.state().decisions, "Pulls");
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
     assert_eq!(list(Some(URL)).expect("alpha").len(), 0);
     assert_eq!(

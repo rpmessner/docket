@@ -16,6 +16,14 @@ class Setup(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(prefix='viewer home ')
         self.addCleanup(scratch.cleanup)
         self.home = Path(scratch.name).resolve()
+        fake_bin = self.home / 'bin'
+        fake_bin.mkdir()
+        self.hc = fake_bin / 'hc'
+        self.hc.write_text('#!/bin/sh\n'
+                           'test "$*" = "machine ls --json" || exit 2\n'
+                           'printf \'{"machines":[{"name":"other","id":"other-1"},'
+                           '{"name":"desktop","id":"desk-77","state":"connected"}]}\\n\'\n')
+        self.hc.chmod(0o700)
 
     def setup_command(self, action, answer=None, *, extra_args=(), extra_env=None):
         master, slave = pty.openpty()
@@ -24,7 +32,10 @@ class Setup(unittest.TestCase):
                 os.write(master, (answer + '\n').encode())
             env = dict(os.environ, HOME=str(self.home),
                        XDG_DATA_HOME=str(self.home / 'data'),
-                       XDG_CONFIG_HOME=str(self.home / 'config'))
+                       XDG_CONFIG_HOME=str(self.home / 'config'),
+                       PATH=f'{self.hc.parent}:{os.environ["PATH"]}')
+            if action == '--enroll' and not extra_args:
+                extra_args = ('--desktop', 'desktop', '--alias', 'viewer-7')
             if extra_env:
                 env.update(extra_env)
             return subprocess.run([Path(__file__).with_name('bootstrap'), action, *extra_args],
@@ -36,6 +47,7 @@ class Setup(unittest.TestCase):
             os.close(slave)
 
     def test_local_grant_is_once_and_revocable(self):
+        self.prepare_remote()
         enrolled = self.setup_command('--enroll', 'enroll')
         self.assertEqual(enrolled.returncode, 0, enrolled.stderr)
         for phrase in ('owner', 'github.com/rpmessner/docket', 'runs new code', 'click',
@@ -66,13 +78,15 @@ class Setup(unittest.TestCase):
         self.assertFalse(list(self.home.rglob('*.json')))
 
     def test_enroll_pins_desktop_installs_os_job_and_revoke_withdraws_it(self):
+        self.prepare_remote()
         enrolled = self.setup_command('--enroll', 'enroll',
-                                      extra_args=('--desktop', 'desktop', '--desktop-id', 'desk-1'))
+                                      extra_args=('--desktop', 'desktop', '--desktop-id', 'desk-77',
+                                                  '--alias', 'viewer-7'))
         self.assertEqual(enrolled.returncode, 0, enrolled.stderr)
-        self.assertIn('Pin desktop desktop (desk-1)', enrolled.stdout)
+        self.assertIn('Pin desktop desktop (desk-77)', enrolled.stdout)
         record, = self.home.rglob('enrollment.json')
         data = json.loads(record.read_text())
-        self.assertEqual(data['desktop'], dict(name='desktop', id='desk-1'))
+        self.assertEqual(data['desktop'], dict(name='desktop', id='desk-77'))
         self.assertEqual(data['source'], enrollment.SOURCE)
         old_home = os.environ.get('HOME')
         old_cfg = os.environ.get('XDG_CONFIG_HOME')
@@ -93,23 +107,54 @@ class Setup(unittest.TestCase):
             else:
                 os.environ['XDG_CONFIG_HOME'] = old_cfg
 
-    def test_enroll_resolves_desktop_id_via_hc(self):
-        fake_bin = self.home / 'bin'
-        fake_bin.mkdir()
-        hc = fake_bin / 'hc'
-        hc.write_text('#!/bin/sh\n'
-                      'printf \'{"machines":[{"name":"desktop","id":"desk-77","state":"connected"}]}\\n\'\n')
-        hc.chmod(0o700)
-        enrolled = self.setup_command(
-            '--enroll', 'enroll',
-            extra_args=('--desktop', 'desktop'),
-            extra_env={'PATH': f"{fake_bin}:{os.environ.get('PATH', '')}"},
-        )
+    def test_enroll_confirms_directory_identity_and_owner_alias(self):
+        self.prepare_remote()
+        enrolled = self.setup_command('--enroll', 'viewer-7\nenroll', extra_args=('--desktop', 'desktop'))
         self.assertEqual(enrolled.returncode, 0, enrolled.stderr)
         record, = self.home.rglob('enrollment.json')
-        self.assertEqual(json.loads(record.read_text())['desktop'], dict(name='desktop', id='desk-77'))
+        data = json.loads(record.read_text())
+        self.assertIn('Pin desktop desktop (desk-77)', enrolled.stdout)
+        self.assertIn('viewer-7', enrolled.stdout)
+        self.assertEqual(data['desktop'], dict(name='desktop', id='desk-77'))
+        self.assertEqual(data['alias'], 'viewer-7')
+
+    def test_enroll_never_guesses_the_desktop_or_accepts_an_invalid_alias(self):
+        for args, error in (
+            (('--alias', 'viewer-7'), 'choose --desktop'),
+            (('--desktop', 'desktop', '--alias', '.bad'), 'choose --alias'),
+            (('--desktop', 'desktop', '--alias', 'viewer-7', '--desktop-id', 'wrong'),
+             'does not match the expected Herdr ID'),
+        ):
+            with self.subTest(args=args):
+                result = self.setup_command('--enroll', 'enroll', extra_args=args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+        self.assertFalse(list(self.home.rglob('enrollment.json')))
+
+    def prepare_remote(self):
+        remote = self.home / 'fixture-remote'
+        subprocess.run(['git', 'init', '-q', '-b', 'main', str(remote)], check=True)
+        subprocess.run(['git', '-C', str(remote), '-c', 'user.name=Fixture',
+                        '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Published',
+                        '--allow-empty'], check=True)
+        (self.home / '.gitconfig').write_text(
+            f'[url "{remote}"]\n\tinsteadOf = https://github.com/rpmessner/docket.git\n')
+        return remote
+
+    def test_enroll_prepares_private_source_from_canonical_remote(self):
+        remote = self.prepare_remote()
+        enrolled = self.setup_command('--enroll', 'enroll')
+        self.assertEqual(enrolled.returncode, 0, enrolled.stderr)
+        self.assertIn('https://github.com/rpmessner/docket.git', enrolled.stdout)
+        record, = self.home.rglob('enrollment.json')
+        source = record.parent / 'source.git'
+        data = json.loads(record.read_text())
+        self.assertEqual(data['build_source'], {'path': str(source), 'remote': 'origin'})
+        self.assertEqual(subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'refs/heads/main']),
+                         subprocess.check_output(['git', '-C', str(remote), 'rev-parse', 'HEAD']))
 
     def test_os_schedule_linux_and_mac_units_and_withdrawal(self):
+        self.prepare_remote()
         old_home = os.environ.get('HOME')
         old_cfg = os.environ.get('XDG_CONFIG_HOME')
         os.environ['HOME'] = str(self.home)
@@ -121,7 +166,8 @@ class Setup(unittest.TestCase):
             with self.assertRaises(ValueError):
                 schedule_os.install(root, platform='darwin')
 
-            enrollment.enroll(root, desktop=dict(name='desktop', id='desk-1'))
+            enrollment.enroll(root, desktop=dict(name='desktop', id='desk-1'), alias='viewer-7',
+                              hc=self.hc, provision_source=True)
 
             linux_cmds = []
             written = schedule_os.install(root, platform='linux', runner=linux_cmds.append)
@@ -129,6 +175,10 @@ class Setup(unittest.TestCase):
             self.assertTrue(all(p.is_file() for p in written))
             timer_text = (self.home / 'config/systemd/user/docket-updater.timer').read_text()
             self.assertIn('OnUnitActiveSec=300s', timer_text)
+            for unit in written:
+                if unit.suffix == '.service':
+                    self.assertIn(f'--hc "{self.hc}" --source "{root / "source.git"}" --fetch-remote origin',
+                                  unit.read_text())
             self.assertIn(['systemctl', '--user', 'daemon-reload'], linux_cmds)
             self.assertIn(['systemctl', '--user', 'enable', '--now', *schedule_os.LINUX_ENABLED], linux_cmds)
             # Idempotent reinstall does not bounce systemd.
@@ -150,6 +200,14 @@ class Setup(unittest.TestCase):
             self.assertEqual(mac_written[0].name, 'org.docketapp.docket-updater.plist')
             plist = plistlib.loads(mac_written[0].read_bytes())
             self.assertEqual(plist['Label'], 'org.docketapp.docket-updater')
+            self.assertEqual(plist['ProgramArguments'][2:],
+                             ['--trigger', 'timer', '--hc', str(self.hc),
+                              '--source', str(root / 'source.git'), '--fetch-remote', 'origin'])
+            self.assertEqual(subprocess.check_output(
+                [plist['ProgramArguments'][5], 'machine', 'ls', '--json'], text=True,
+                env={'HOME': str(self.home), 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}),
+                '{"machines":[{"name":"other","id":"other-1"},'
+                '{"name":"desktop","id":"desk-77","state":"connected"}]}\n')
             self.assertTrue(plist['RunAtLoad'])
             self.assertEqual(plist['StartInterval'], 300)
             self.assertEqual(plist['WatchPaths'], ['/Library/Preferences/SystemConfiguration'])

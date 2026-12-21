@@ -1,5 +1,8 @@
 use crate::{Effect, Event, Shell, State, answered, editor::Editor, navigation, theme::Theme};
-use docket_core::question::{Action, Asker, Kind, Question, Questions, State as Status, delivery};
+use docket_core::{
+    owner_ops::{self, QuestionError, QuestionNotice, QuestionRepeat},
+    question::{Action, Asker, Kind, Question, Questions, State as Status, delivery},
+};
 use docket_wire::Response;
 use gpui::{AppContext, Context, Entity};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,25 +14,17 @@ mod feedback;
 
 #[derive(Clone)]
 struct Notice {
-    ticket: Option<String>,
-    asker: Option<Asker>,
+    job: QuestionNotice,
     target: String,
-    root: std::path::PathBuf,
-    message: String,
     revision: usize,
-    status: Status,
     result: Option<Result<(), String>>,
 }
 impl Notice {
-    fn new(q: &Question, root: &std::path::Path, message: String) -> Self {
+    fn new(job: QuestionNotice) -> Self {
         Self {
-            ticket: q.header.ticket.clone(),
-            asker: q.header.asked_by.clone(),
-            root: root.to_owned(),
+            revision: job.revision,
+            job,
             target: String::new(),
-            message,
-            revision: q.history.len(),
-            status: q.header.status,
             result: None,
         }
     }
@@ -40,6 +35,7 @@ pub(super) struct Inbox {
     pub(super) editors: BTreeMap<String, Entity<Editor>>,
     editor_snapshots: BTreeMap<String, crate::editor::EditorSnapshot>,
     marked: BTreeMap<String, BTreeSet<usize>>,
+    always: BTreeMap<String, usize>,
     notices: BTreeMap<String, Notice>,
     pending: Option<String>,
     pub(super) error: Option<(String, String)>,
@@ -80,6 +76,7 @@ impl Inbox {
             design: self.design.clone(),
             answers: answered::Panel::restore(&self.answers.position()),
             marked: self.marked.clone(),
+            always: self.always.clone(),
             notices: self.notices.clone(),
             error: self.error.clone(),
             ..Self::default()
@@ -110,17 +107,32 @@ impl Command {
         }
     }
 }
+fn response_error(error: &QuestionError) -> String {
+    match error {
+        QuestionError::EmptyAnswer => "Write an answer before sending.".into(),
+        QuestionError::Save(e) => format!(
+            "Could not save response: {}. Try again.",
+            crate::model::cause(e)
+        ),
+    }
+}
+
 /// Waiting in Questions. Reviews of research results wait in Results instead.
 pub(super) fn waiting(q: &Question) -> bool {
     matches!(q.header.status, Status::Open | Status::SetAside) && q.header.kind != Kind::Review
+}
+
+pub(super) fn open_decision(q: &Question) -> bool {
+    q.header.status == Status::Open && waiting(q)
 }
 impl Shell {
     /// Queue delivery of a published answer to its asker, as Questions does.
     pub(super) fn queue_notice(&mut self, q: &Question, root: &std::path::Path, message: String) {
         let id = q.header.id.clone();
-        self.inbox
-            .notices
-            .insert(id.clone(), Notice::new(q, root, message));
+        self.inbox.notices.insert(
+            id.clone(),
+            Notice::new(QuestionNotice::new(q, root, message)),
+        );
         self.inbox.pending = Some(id);
     }
     /// Settle a delivery without Herdr, for screenshots of a delivered receipt.
@@ -215,7 +227,7 @@ impl Shell {
         }
         self.prepare_design(cx);
         if self.desk.answers != answered::State::Waiting {
-            if self.desk.answers == answered::State::List && self.answered_count() > 0 {
+            if self.desk.answers == answered::State::List && self.has_answer_history() {
                 self.inbox.answers.prepare(t, cx);
             }
             return;
@@ -227,6 +239,7 @@ impl Shell {
             .map(|q| q.header.id.clone())
             .collect();
         self.inbox.editors.retain(|id, _| ids.contains(id));
+        self.inbox.always.retain(|id, _| ids.contains(id));
         self.inbox.heights.retain(|id, _| ids.contains(id));
         for id in ids {
             self.inbox.heights.entry(id.clone()).or_default();
@@ -319,6 +332,7 @@ impl Shell {
         self.decision_transition(event, Some(id.to_owned()))?;
         if event == Event::Reopen && self.desk.answers == answered::State::Detail {
             self.decision_transition(Event::ShowQuestions, Some(id.to_owned()))?;
+            self.show_reopened_at_desk(id);
         }
         Ok(())
     }
@@ -384,14 +398,12 @@ impl Shell {
             }
             Response::Accept => Action::Accept,
             Response::Pick(items) => Action::Pick(items),
-            Response::Write(text) if text.trim().is_empty() => {
-                return Err("Write an answer before sending.".into());
-            }
             Response::Write(text) => Action::Write(text),
             Response::RequestEvidence => Action::RequestEvidence,
             Response::SetAside => Action::SetAside,
             Response::Reopen => Action::Reopen,
         };
+        owner_ops::validate_question(&action).map_err(|e| response_error(&e))?;
         let root = self
             .decision_checkout()
             .and_then(crate::model::Checkout::readable)
@@ -404,22 +416,19 @@ impl Shell {
             return Err("Response already recorded. Wait for the card to move.".into());
         }
         let receipt = cards::receipt(&action);
-        let change = Questions::open(&root)
-            .and_then(|store| store.respond(q, action))
-            .map_err(|e| {
-                format!(
-                    "Could not save response: {}. Try again.",
-                    crate::model::cause(&e)
-                )
-            })?;
+        let repeat = if matches!(action, Action::Write(_) | Action::Pick(_))
+            && self.inbox.always.get(id) == Some(&revision)
+        {
+            QuestionRepeat::Always
+        } else {
+            QuestionRepeat::Once
+        };
+        let change = owner_ops::respond_question(&root, q, action, repeat, self.parked(&root))
+            .map_err(|e| response_error(&e))?;
         self.last_write = Some(Instant::now());
         self.inbox.notices.remove(id);
-        if let Some(message) = change.notification
-            && !self.parked(&root)
-        {
-            self.inbox
-                .notices
-                .insert(id.to_owned(), Notice::new(&change.question, &root, message));
+        if let Some(job) = change.notice {
+            self.inbox.notices.insert(id.to_owned(), Notice::new(job));
             self.inbox.pending = Some(id.to_owned());
         }
         if let Some(card) = self
@@ -438,6 +447,7 @@ impl Shell {
         }
         self.inbox.editors.remove(id);
         self.inbox.marked.remove(id);
+        self.inbox.always.remove(id);
         Ok(())
     }
     pub(super) fn deliver(&mut self, cx: &mut Context<Self>) {
@@ -464,21 +474,13 @@ impl Shell {
             return;
         };
         let revision = job.revision;
-        let root = job.root.clone();
+        let root = job.job.root.clone();
         let repo = Some(crate::model::name(&root));
         let config = self.model.as_ref().map(|m| m.routing.clone());
         cx.spawn(async move |this, cx| {
             let (id, (target, delivered)) = cx
                 .background_spawn(async move {
-                    let routes =
-                        config.map(|c| c.notices(&job.root, &docket_core::herdr::snapshot()));
-                    let result = send(
-                        job.asker.as_ref(),
-                        routes.as_ref().map(|r| r.ticket(job.ticket.as_deref())),
-                        &id,
-                        job.status,
-                        &job.message,
-                    );
+                    let result = job.job.deliver_using(config.as_ref(), send);
                     (id, result)
                 })
                 .await;

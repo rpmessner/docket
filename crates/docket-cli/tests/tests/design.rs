@@ -21,6 +21,142 @@ fn setup() -> Repo {
 mod launcher;
 mod verification;
 
+fn mark_design(repo: &Repo) {
+    let ticket = repo.cwd.join("tickets/test-1.md");
+    let text = std::fs::read_to_string(&ticket).expect("ticket");
+    let staged = ticket.with_extension("tmp");
+    super::seed(&staged, &text.replace("labels: []", "labels: [design]"));
+    std::fs::rename(staged, ticket).expect("design ticket");
+}
+
+fn layout_question(kind: &str) -> Vec<&str> {
+    let mut args = vec![
+        "new",
+        "--ticket",
+        "test-1",
+        "--kind",
+        kind,
+        "--title",
+        "Decision tabs: which structure to draw",
+        "--ask",
+        "Which layout?",
+    ];
+    if matches!(kind, "choice" | "multi" | "design") {
+        args.extend(["--option", "One bar", "--option", "Two bars"]);
+    }
+    args
+}
+
+#[test]
+fn design_ticket_refuses_choice_or_multi_without_enough_distinct_captures() {
+    let repo = setup();
+    mark_design(&repo);
+    let wrong_ticket = IMAGE.replace("test-1", "test-2");
+    for kind in ["choice", "multi"] {
+        for evidence in [
+            vec![],
+            vec!["notes.md"],
+            vec![IMAGE],
+            vec![IMAGE, IMAGE],
+            vec![IMAGE, &wrong_ticket],
+        ] {
+            let mut args = layout_question(kind);
+            for item in evidence {
+                args.extend(["--evidence", item]);
+            }
+            let out = repo.cmd(&args).output().expect("new");
+            assert_eq!(out.status.code(), Some(2), "{out:?}");
+            assert!(out.stdout.is_empty(), "{out:?}");
+            let stderr = std::str::from_utf8(&out.stderr).expect("refusal");
+            assert!(stderr.contains("Ask with --kind design and a capture for each option. A rough mockup is enough for a structure question."), "{stderr}");
+        }
+    }
+    let out = repo.cmd(&["ls", "--json"]).output().expect("list");
+    assert!(out.status.success(), "{out:?}");
+    let questions: Vec<docket_core::question::Question> =
+        serde_json::from_slice(&out.stdout).expect("JSON");
+    assert!(questions.is_empty(), "{questions:?}");
+}
+
+#[test]
+fn choice_without_captures_still_works_on_an_unlabelled_ticket() {
+    let repo = Repo::new();
+    assert_eq!(
+        repo.ok(&layout_question("choice")).header.kind,
+        docket_core::question::Kind::Choice
+    );
+}
+
+#[test]
+fn text_and_confirm_without_captures_still_work_on_a_design_ticket() {
+    use docket_core::question::Kind;
+    let repo = Repo::new();
+    mark_design(&repo);
+    for (kind, expected) in [("text", Kind::Text), ("confirm", Kind::Confirm)] {
+        assert_eq!(repo.ok(&layout_question(kind)).header.kind, expected);
+    }
+}
+
+#[test]
+fn design_ticket_accepts_two_distinct_captures_on_a_choice() {
+    let repo = setup();
+    mark_design(&repo);
+    let second = IMAGE.replace("a.png", "b.png");
+    let mut args = layout_question("choice");
+    args.extend(["--evidence", IMAGE, "--evidence", &second]);
+    assert_eq!(repo.ok(&args).evidence, [IMAGE, second.as_str()]);
+}
+
+#[test]
+fn linked_design_ticket_accepts_local_captures_on_a_multi_question() {
+    let repo = Repo::new();
+    mark_design(&repo);
+    repo.git(&["init", "-q", "code"]);
+    let staged = repo.cwd.join("docket.toml.tmp");
+    super::seed(
+        &staged,
+        "prefix = 'test'\ncode_repo = './code'\nwork_branch = 'main'\n",
+    );
+    std::fs::rename(staged, repo.cwd.join("docket.toml")).expect("linked config");
+    repo.git(&["add", "docket.toml"]);
+    repo.git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "Link code",
+    ]);
+    let mut args = layout_question("multi");
+    let first = "builds/test-1/evidence/one.png";
+    let second = "builds/test-1/evidence/two.png";
+    args.extend(["--evidence", first, "--evidence", second]);
+    assert_eq!(repo.ok(&args).evidence, [first, second]);
+}
+
+#[test]
+fn design_ticket_accepts_a_design_question_with_a_capture_per_option() {
+    let repo = setup();
+    mark_design(&repo);
+    let first = IMAGE.replace("badge", "layout");
+    let second = first.replace("a.png", "b.png");
+    let mapping =
+        format!(r#"{{"One bar":{{"layout":["{first}"]}},"Two bars":{{"layout":["{second}"]}}}}"#);
+    let mut args = layout_question("design");
+    args.extend([
+        "--evidence",
+        &first,
+        "--evidence",
+        &second,
+        "--design-options",
+        &mapping,
+    ]);
+    let q = repo.ok(&args);
+    assert_eq!(q.header.kind, docket_core::question::Kind::Design);
+    assert_eq!(q.evidence, [first, second]);
+}
+
 #[derive(Deserialize)]
 struct Verdict {
     design_approved: bool,

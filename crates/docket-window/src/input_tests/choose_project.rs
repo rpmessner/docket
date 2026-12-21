@@ -108,15 +108,12 @@ fn choose_project_tabs() {
         s.hit("Project picker");
         s.bounds("All projects badge 9");
         s.hit("All projects");
-        for tab in [
-            "Questions 0",
-            "Your steps 6",
-            "Pull requests 0",
-            "Work approvals 3",
-            "Answered 4",
-        ] {
-            s.bounds(&format!("tab {tab}"));
-        }
+        s.bounds("Needs you badge 9");
+        s.bounds("Your steps 6");
+        s.bounds("Go approvals 3");
+        assert!(!s.visible("Questions 0"));
+        s.hit("Done");
+        assert!(!s.visible("Questions 4"));
         for (label, tab, first, second) in [
             ("Your steps", "steps", "5 steps", "1 step"),
             (
@@ -148,7 +145,7 @@ fn choose_project_tabs() {
             assert!(!s.state().all_projects);
             assert_eq!(s.state().decisions, before.decisions);
             assert_eq!(s.state().split_basis_points, before.split_basis_points);
-            s.side_over(gpui::NavigationDirection::Back, label);
+            s.side_over(gpui::NavigationDirection::Back, "Needs you");
             assert!(s.state().all_projects);
             s.bounds("choose beta");
         }
@@ -192,7 +189,9 @@ fn approved_only_is_reachable_without_a_pending_badge() {
     s.shell
         .update(&mut s.app, |shell, _| shell.model = Some(model));
     s.draw();
-    s.bounds("tab Work approvals 0");
+    assert!(!s.visible("Needs you badge 0"));
+    s.hit("Done");
+    s.bounds("Go approvals 2");
     s.hit("Work approvals");
     s.hit("choose beta 0 ready · 2 approved");
     s.bounds("Approved 2");
@@ -209,7 +208,7 @@ fn chooser_empty() {
         ),
         ("Answered", "No answered questions in any project."),
     ] {
-        s.bounds(&format!("tab {label} 0"));
+        assert!(!s.visible("Needs you badge 0"));
         s.hit(label);
         s.bounds(message);
         assert!(!s.visible("choose alpha"));

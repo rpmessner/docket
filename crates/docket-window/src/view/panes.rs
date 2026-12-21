@@ -265,6 +265,7 @@ impl Shell {
                 label != "Inbox" && selected == event
             }),
             count,
+            unread: false,
         })
         .collect();
         if far.is_none()
@@ -277,6 +278,7 @@ impl Shell {
                     event: Some(Event::ShowQuestions),
                     active: self.desk.results && self.desk.decision == State::Questions,
                     count,
+                    unread: false,
                 },
             );
         }
@@ -287,19 +289,25 @@ impl Shell {
                 active: answered,
                 count: if far.is_some() {
                     0
-                } else if self.all_projects() {
-                    self.model
-                        .iter()
-                        .flat_map(crate::model::Model::active_projects)
-                        .filter(|(_, r)| r.readable().is_some())
-                        .map(|(i, _)| self.answers_at(i))
-                        .fold(0, usize::saturating_add)
                 } else {
-                    self.answered_count()
+                    self.legacy_answered_count()
                 },
+                unread: false,
             });
         }
         items
+    }
+    fn legacy_answered_count(&self) -> usize {
+        if self.all_projects() {
+            self.model
+                .iter()
+                .flat_map(crate::model::Model::active_projects)
+                .filter(|(_, repo)| repo.readable().is_some())
+                .map(|(index, _)| self.answers_at(index))
+                .fold(0, usize::saturating_add)
+        } else {
+            self.answered_count()
+        }
     }
     fn combined_body(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         if let Some(tab) = self.chooser_tab() {
@@ -339,24 +347,26 @@ impl Shell {
         None
     }
     fn pull_toolbar(&self, t: Theme, cx: &Context<Self>) -> Div {
-        row()
-            .justify_between()
-            .child(self.pull_link(t, cx))
-            .child(crate::kit::icon_button(
-                t,
-                "close-pull",
-                "Close",
-                Icon::Error,
-                66.,
-                crate::kit::State::Rest,
-                cx.listener(|s, _, _, cx| {
-                    if s.decision_transition(Event::Close, None).is_ok() {
-                        cx.notify();
-                    }
-                }),
-            ))
+        row().justify_between().child(self.pull_link(t, cx)).when(
+            !self.local_ledger() || !self.desk.needs_you.reading(),
+            |bar| {
+                bar.child(crate::kit::icon_button(
+                    t,
+                    "close-pull",
+                    "Close",
+                    Icon::Error,
+                    66.,
+                    crate::kit::State::Rest,
+                    cx.listener(|s, _, _, cx| {
+                        if s.decision_transition(Event::Close, None).is_ok() {
+                            cx.notify();
+                        }
+                    }),
+                ))
+            },
+        )
     }
-    fn scroll_pane(
+    pub(super) fn scroll_pane(
         id: &'static str,
         handle: &gpui::ScrollHandle,
         body: impl IntoElement,
@@ -376,6 +386,25 @@ impl Shell {
         )
     }
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
+        if self.ledger_listing() {
+            let queue = self.needs_you_body(t, cx);
+            return if self.review_desk_wide() {
+                Self::review_desk_pair(queue, self.review_desk_unselected(t, cx), t)
+            } else {
+                queue
+            };
+        }
+        let body = self.decision_content(t, cx);
+        if self.local_ledger() && self.desk.needs_you.reading() && !self.desk.results {
+            self.ledger_reader(body, t, cx)
+        } else {
+            body
+        }
+    }
+    fn decision_content(&self, t: Theme, cx: &Context<Self>) -> Div {
+        if let Some(reader) = self.needs_you_detail(t, cx) {
+            return reader;
+        }
         if self.desk.mail.active {
             return self.message_panel(t, cx);
         }
@@ -404,15 +433,7 @@ impl Shell {
             return self.go_panel(repo, t, cx);
         }
         if self.desk.decision == State::PullReading {
-            return body
-                .p_3()
-                .child(self.pull_toolbar(t, cx))
-                .child(Self::scroll_pane(
-                    "pull-card",
-                    &self.scroll.pull_card,
-                    self.pull_description(repo, t, cx),
-                    t,
-                ));
+            return body.child(self.pull_reader(repo, t, cx));
         }
         if self.desk.decision == State::Pulls {
             return body.child(Self::scroll_pane(
@@ -472,7 +493,29 @@ impl Shell {
             .map(crate::hit!("questions viewport")),
         )
     }
-    fn outage(&self, t: Theme) -> Option<Div> {
+    fn pull_reader(&self, repo: &crate::model::Checkout, t: Theme, cx: &Context<Self>) -> Div {
+        let rail = self.local_ledger() && self.desk.needs_you.reading();
+        let (description, actions) = self.pull_description(repo, rail, t, cx);
+        stack()
+            .min_h_0()
+            .flex_1()
+            .gap_0()
+            .child(
+                stack()
+                    .min_h_0()
+                    .flex_1()
+                    .p_3()
+                    .child(self.pull_toolbar(t, cx))
+                    .child(Self::scroll_pane(
+                        "pull-card",
+                        &self.scroll.pull_card,
+                        description,
+                        t,
+                    )),
+            )
+            .children(actions.map(|actions| Self::review_action_rail(actions, t)))
+    }
+    pub(super) fn outage(&self, t: Theme) -> Option<Div> {
         if self.all_projects()
             && self
                 .model
@@ -549,10 +592,12 @@ impl Shell {
         };
         let mut modal = if image_visible {
             self.modal(t, w, cx)
+                .or_else(|| self.pull_change_list(t, w, cx))
         } else {
             None
         };
-        let wide_pair = self.split_visible() && self.showing_pairs();
+        let wide_pair =
+            self.split_visible() && (self.showing_pairs() || self.pull_picture_browser_open());
         let bookends = layout.reading() && self.repo().is_some();
         if self.tickets_visible() {
             let mut left = self

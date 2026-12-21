@@ -16,10 +16,13 @@ mod colours;
 mod design;
 mod divider;
 mod dock;
+mod dock_badge;
 mod docket_web_shots;
 mod finished;
 mod footer_menus;
+mod graph_fit;
 mod graph_input;
+mod graph_stages;
 mod history;
 pub(crate) mod kit;
 mod list;
@@ -27,6 +30,7 @@ mod list_header;
 mod local_evidence;
 mod menu;
 mod messages;
+mod needs_you;
 mod pairing;
 mod pane_pulls;
 mod projects;
@@ -115,6 +119,25 @@ pub(super) fn text_target(name: &'static str, layout: gpui::TextLayout) -> impl 
     )
     .absolute()
 }
+#[derive(Default)]
+pub(super) struct PaintedTextStyles(
+    std::collections::BTreeMap<String, (gpui::TextStyle, gpui::Pixels)>,
+);
+impl gpui::Global for PaintedTextStyles {}
+
+pub(super) fn text_style_target(name: String) -> impl gpui::IntoElement {
+    use gpui::Styled;
+    gpui::canvas(
+        |_, _, _| (),
+        move |_, (), window, cx| {
+            cx.default_global::<PaintedTextStyles>()
+                .0
+                .insert(name, (window.text_style(), window.rem_size()));
+        },
+    )
+    .absolute()
+}
+
 impl gpui::Global for Targets {}
 pub(super) fn target(name: impl Into<String>) -> impl gpui::IntoElement {
     use gpui::Styled;
@@ -320,6 +343,7 @@ fn repo_switch_approves_only_destination_and_restores_scrolled_pull() {
     s.hit("beta");
     s.draw();
     assert_eq!(s.state().screen, "Pulls");
+    s.hit("Pull requests");
     s.hit("Approve");
     s.draw();
     let store = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
@@ -628,10 +652,23 @@ mod results;
 mod scope_card;
 mod scroll_padding;
 mod stale_focus;
+mod unreadable_records;
 mod work_branch;
 mod zero_waiting;
 
 const COMPLETE: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+
+fn decision_route(label: &str) -> Option<(&'static str, &'static str, Option<&'static str>)> {
+    match label {
+        "Questions" => Some(("Open", "Questions", Some("Review questions"))),
+        "Your steps" => Some(("Open", "Your steps", Some("Review steps"))),
+        "Pull requests" => Some(("Open", "Pull requests", Some("Review pull requests"))),
+        "Work approvals" => Some(("Open", "Go approvals", Some("Review work approvals"))),
+        "Answered" => Some(("Done", "Questions", Some("Browse question history"))),
+        "Inbox" => Some(("Open", "To read", None)),
+        _ => None,
+    }
+}
 
 fn proposed_task(
     repo: &docket_core::Repository,
@@ -779,6 +816,10 @@ impl Session {
         assert!(!self.state().all_projects);
     }
     fn reveal(&mut self, label: &str, edge: &str) {
+        if self.visible("Needs you") && decision_route(label).is_some() {
+            // Local queues no longer have an offscreen tab to reveal.
+            return;
+        }
         for _ in 0..4 {
             if self.visible(label) {
                 return;
@@ -820,14 +861,70 @@ impl Session {
         self.draw();
     }
     fn hit(&mut self, label: &str) {
-        // The leading Inbox tab can push later tabs behind a whole-tab edge.
-        // Exercise the real edge control; bounds/visible still test the initial viewport.
+        // Detailed queue tests still exercise the real click paths. Only the
+        // route to the queue changed; bounds/visible always inspect raw targets.
+        if self.visible("Review desk") {
+            match label {
+                "Done" if !self.visible("Done") => {
+                    self.click_target("History");
+                    self.click_target("Other decisions");
+                    return;
+                }
+                "Needs you filter Done" => {
+                    self.click_target("History");
+                    self.click_target("Other decisions");
+                    return;
+                }
+                "Open" if self.visible("Open decisions") => {
+                    self.click_target("Open decisions");
+                    return;
+                }
+                "Saved" | "Dismissed" if !self.visible(label) => {
+                    self.click_target("History");
+                    self.click_target(label);
+                    return;
+                }
+                "All kinds" => {
+                    self.click_target("Switch queue");
+                    self.click_target("desk queue All decisions");
+                    return;
+                }
+                "By age" if !self.visible(label) && self.visible("Queue order") => {
+                    self.click_target("Queue order");
+                    self.click_target(label);
+                    return;
+                }
+                _ => {}
+            }
+            if let Some((_, kind, action)) = decision_route(label) {
+                if label == "Answered" {
+                    self.click_target("History");
+                } else {
+                    self.choose_desk_queue(kind);
+                    if let Some(action) = action {
+                        self.click_target(action);
+                    }
+                }
+                return;
+            }
+        }
+        // A remote or watched queue can still have a whole-tab edge.
         if matches!(label, "Pull requests" | "Work approvals")
             && !self.visible(label)
             && self.visible("›")
         {
             self.reveal(label, "›");
         }
+        self.click_target(label);
+    }
+    fn choose_desk_queue(&mut self, label: &str) {
+        if !self.visible("Switch queue") {
+            self.click_target("Review desk");
+        }
+        self.click_target("Switch queue");
+        self.click_target(&format!("desk queue {label}"));
+    }
+    fn click_target(&mut self, label: &str) {
         let p = self.bounds(label).center();
         self.click(p.x.into(), p.y.into());
     }
@@ -1483,7 +1580,7 @@ fn host_link_opens_the_selected_checkout_even_without_rows() {
             .update(&mut s.app, |shell, _| shell.evidence.recorded = None);
     }
     s.hit("beta");
-    s.draw();
+    s.hit("Pull requests");
     s.hit("host pulls");
     assert_eq!(
         s.state().recorded_open.as_deref(),
@@ -1513,6 +1610,7 @@ fn pulls_switch_refreshes_only_destination_and_refresh_keeps_last_good() {
     assert_eq!(s.state().pulls.get(&beta), Some(&Vec::new()));
     assert_eq!(s.state().pulls[&alpha], [7]);
     stub(s.dir.path(), &both);
+    s.hit("Pull requests");
     s.hit("Refresh");
     assert_eq!(s.state().pulls[&beta], [7]);
     stub(s.dir.path(), "exit 1");
@@ -1592,10 +1690,10 @@ fn pulls_approve_across_painted_button_logs_once_and_refetches() {
                 let Detail::Click { hit } = &r.detail else {
                     return None;
                 };
-                Some(hit.as_deref())
+                hit.as_deref()
             })
             .collect();
-        assert_eq!(clicks, [Some("Pull requests"), Some("Approve #7")]);
+        assert_eq!(clicks, ["Pull requests", "Approve #7"]);
         assert_eq!(
             s.state().pulls.get(&s.dir.path().join("alpha")),
             Some(&Vec::new())
@@ -1825,7 +1923,7 @@ fn pull_retry_does_not_write_a_ticket() {
     });
     s.hit("Pull requests");
     s.draw();
-    let lock = root.join(".git/.foreman-write-lock");
+    let lock = root.join(".git/.docket-write-lock");
     fs::create_dir(&lock).expect("busy checkout");
     s.hit("Approve");
     let load = || docket_core::Repository::load(&root).expect("reload");
@@ -2001,11 +2099,8 @@ fn pull_subject_opens_its_url_and_approve_preserves_files_evidence() {
     });
     s.draw();
     s.draw();
-    let questions = s.bounds("Questions");
-    s.reveal("Pull requests", "›");
-    let pulls = s.bounds("Pull requests");
-    assert_eq!(questions.origin.y, pulls.origin.y);
-    assert!(pulls.right() <= px(860.));
+    assert!(s.bounds("Needs you").right() <= px(860.));
+    assert!(!s.visible("›"));
     let subject = s.bounds("pull subject");
     assert!(subject.right() <= px(830.));
     assert!(subject.size.height < px(25.));
@@ -2062,7 +2157,7 @@ fn approve_pull_preserves_open_confirm() {
 fn go_failure_explains_a_busy_checkout_and_can_retry() {
     let mut s = Session::open();
     s.ask(None);
-    let lock = s.dir.path().join("alpha/.git/.foreman-write-lock");
+    let lock = s.dir.path().join("alpha/.git/.docket-write-lock");
     fs::create_dir(&lock).expect("busy");
     s.hit("test-1.1");
     s.draw();
@@ -2927,6 +3022,11 @@ fn clicks_name_the_board_ticket_repo_and_controls() {
         let Detail::Navigation(t) = &clicks.next().expect("navigation").detail else {
             panic!("missing navigation for {hit}: {records:?}")
         };
+        let from = if event == "ShowQuestions" {
+            "Questions"
+        } else {
+            state
+        };
         assert_eq!(
             (
                 t.state.as_str(),
@@ -2934,7 +3034,7 @@ fn clicks_name_the_board_ticket_repo_and_controls() {
                 t.next.as_str(),
                 t.target.as_deref()
             ),
-            (state, event, next, Some(hit))
+            (from, event, next, Some(hit))
         );
         state = next;
     }

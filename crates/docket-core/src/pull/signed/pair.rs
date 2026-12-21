@@ -597,11 +597,20 @@ impl TrustStore {
     }
 
     fn save_unlocked(&self, file: &TrustFile) -> io::Result<()> {
+        self.save_checked(file, || Ok(()))
+    }
+
+    fn save_checked(
+        &self,
+        file: &TrustFile,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
         fs::create_dir_all(&self.root)?;
         let mut temp = tempfile::NamedTempFile::new_in(&self.root)?;
         serde_json::to_writer_pretty(&mut temp, file)?;
         temp.as_file().sync_all()?;
         let target = self.file_path();
+        check()?;
         let _persisted = temp.persist(&target).map_err(|e| e.error)?;
         let dir = fs::File::open(&self.root)?;
         dir.sync_all()
@@ -629,6 +638,31 @@ impl TrustStore {
     /// # Errors
     /// Refuses duplicate active pairings, reused epochs, or mismatched transcript IDs.
     pub fn pin(&self, record: PairingRecord) -> io::Result<()> {
+        self.pin_checked(record, || Ok(()))
+    }
+
+    /// Check the live deadline under the pairing lock, immediately before publication.
+    /// # Errors
+    /// Fails after the deadline or if the trust store refuses the record.
+    pub(crate) fn pin_before(
+        &self,
+        record: PairingRecord,
+        deadline: std::time::Instant,
+        sampled: std::time::Instant,
+    ) -> io::Result<()> {
+        self.pin_checked(record, || {
+            if sampled.max(std::time::Instant::now()) >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            Ok(())
+        })
+    }
+
+    fn pin_checked(
+        &self,
+        record: PairingRecord,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
         self.with_lock(|_| {
             let mut file = self.load_unlocked()?;
             if file
@@ -657,7 +691,7 @@ impl TrustStore {
                 file.next_epoch = record.epoch.saturating_add(1);
             }
             file.pairings.push(record);
-            self.save_unlocked(&file)
+            self.save_checked(&file, check)
         })
     }
 
@@ -706,8 +740,28 @@ impl TrustStore {
         self.with_lock(|lock| lock.find_active_recording(transcript_id, epoch))
     }
 
-    /// Revoke a pairing locally on the approving window: destroys the private key
-    /// immediately and marks `RevocationPending` (or `Revoked` if `acknowledged`).
+    /// Stop using an approving key before waiting for a far acknowledgement.
+    /// # Errors
+    /// Fails if the approving record cannot be read or disabled.
+    pub(crate) fn stop_approving(
+        &self,
+        transcript_id: &str,
+        epoch: u64,
+        at: jiff::Timestamp,
+    ) -> io::Result<PairingRecord> {
+        self.with_lock(|_| {
+            let mut file = self.load_unlocked()?;
+            let record = find_approving_mut(&mut file, transcript_id, epoch)?;
+            let previous = record.clone();
+            if record.is_active() {
+                record.status = PairStatus::RevocationPending { at: at.to_string() };
+                self.save_unlocked(&file)?;
+            }
+            Ok(previous)
+        })
+    }
+
+    /// Disable and destroy the approving key, recording `Revoked` only when acknowledged.
     ///
     /// # Errors
     /// Fails if the pairing is not found or key destruction fails.
@@ -719,25 +773,21 @@ impl TrustStore {
         acknowledged: bool,
         at: jiff::Timestamp,
     ) -> io::Result<PairingRecord> {
+        self.stop_approving(transcript_id, epoch, at)?;
         self.with_lock(|_| {
             let mut file = self.load_unlocked()?;
-            let record = file
-                .pairings
-                .iter_mut()
-                .find(|p| p.transcript_id == transcript_id && p.epoch == epoch)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Pairing not found"))?;
+            let record = find_approving_mut(&mut file, transcript_id, epoch)?;
             provider.destroy(&record.key_handle)?;
-            record.status = if acknowledged {
-                PairStatus::Revoked {
+            if acknowledged && !matches!(record.status, PairStatus::Revoked { .. }) {
+                record.status = PairStatus::Revoked {
                     at: at.to_string(),
                     by: Direction::Approving,
-                }
-            } else {
-                PairStatus::RevocationPending { at: at.to_string() }
-            };
-            let updated = record.clone();
-            self.save_unlocked(&file)?;
-            Ok(updated)
+                };
+                let updated = record.clone();
+                self.save_unlocked(&file)?;
+                return Ok(updated);
+            }
+            Ok(record.clone())
         })
     }
 
@@ -754,6 +804,21 @@ impl TrustStore {
     ) -> io::Result<PairingRecord> {
         self.with_lock(|lock| lock.revoke_recording(transcript_id, epoch, by, at))
     }
+}
+
+fn find_approving_mut<'a>(
+    file: &'a mut TrustFile,
+    transcript_id: &str,
+    epoch: u64,
+) -> io::Result<&'a mut PairingRecord> {
+    file.pairings
+        .iter_mut()
+        .find(|p| {
+            p.transcript_id == transcript_id
+                && p.epoch == epoch
+                && p.local_role == Direction::Approving
+        })
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Approving pairing not found"))
 }
 
 /// Helper to create a fresh `PairContribution` with a newly generated key and 256-bit nonce.

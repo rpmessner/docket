@@ -22,11 +22,15 @@ pub(super) struct Item {
     pub event: Option<Nav>,
     pub active: bool,
     pub count: usize,
+    pub unread: bool,
 }
 impl Item {
     fn button(&self, t: Theme, selected: bool) -> gpui::Stateful<Div> {
         if self.event.is_some() {
             super::panes::decision_tab(t, self.label, selected, self.count)
+                .when(self.unread, |tab| {
+                    tab.child(Theme::spot(t.identity).map(crate::hit!("Needs you unread")))
+                })
         } else {
             tab(t, self.label, selected)
                 .flex_none()
@@ -255,6 +259,9 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        if self.local_ledger() {
+            return self.review_desk_header(t, cx);
+        }
         let far = self.machines.selected.is_some();
         let reading = if far {
             self.machines.reading()
@@ -280,9 +287,10 @@ impl Shell {
                 .when(snug && i != 0, |d| {
                     d.px(Pixels::from(f64::from(Theme::SNUG_TAB_PAD)))
                 })
-                .when(!far && (i != active || reading), |d| {
-                    d.child(mark(cx, Subject::Tab(item.label, event)))
-                })
+                .when(
+                    !far && label != "Needs you" && (i != active || reading),
+                    |d| d.child(mark(cx, Subject::Tab(item.label, event))),
+                )
                 .map(crate::hit!(format!("tab {} {}", item.label, item.count)));
             if disabled {
                 let reason = format!("{} is not available from another machine yet.", item.label);

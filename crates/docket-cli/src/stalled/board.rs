@@ -106,6 +106,7 @@ fn unreported<'a>(
             || ticket.status() != Status::InProgress
             || ticket.ticket_type == TicketType::Epic
             || skipped.iter().any(|row| row.id == id)
+            || repo.unreadable_hold(id)
             || docket_core::pickup::open_question(evidence.questions, id).is_some()
             || evidence.steps.iter().any(|step| {
                 step.ticket.as_deref() == Some(id) && step.state == docket_core::steps::State::Open

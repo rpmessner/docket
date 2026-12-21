@@ -119,6 +119,16 @@ pub(crate) fn recent_outcomes(repo: &Repo) -> Command {
     ])
 }
 
+/// Recent closed and merged pull pins for collision reconciliation.
+#[must_use]
+pub fn collision_outcomes(slug: &str) -> Option<Command> {
+    valid_slug(slug).then(|| command(&[
+        "pr", "list", "--repo", &format!("github.com/{slug}"), "--state", "all",
+        "--search", "is:closed sort:updated-desc", "--limit", "50", "--json",
+        "number,url,state,headRefName,headRefOid,baseRefName,baseRefOid,isCrossRepository,mergeCommit",
+    ]))
+}
+
 pub(crate) fn pull_outcome(repo: &Repo, number: u64) -> Command {
     command(&[
         "pr",
@@ -143,7 +153,7 @@ pub fn open_pulls(repo: &Repo) -> Command {
         "--limit",
         &MAX_ROWS.to_string(),
         "--json",
-        "number,title,url,headRefName,headRefOid,baseRefName,baseRefOid,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
+        "number,title,url,headRefName,headRefOid,baseRefName,baseRefOid,createdAt,isDraft,isCrossRepository,mergeable,statusCheckRollup,body,files",
     ])
 }
 
@@ -404,11 +414,17 @@ pub fn image_repo(url: &str) -> Option<&str> {
 /// with non-unreserved bytes in `<branch>` percent-encoded (notably `/` -> `%2F`).
 #[must_use]
 pub fn compare_endpoint(slug: &str, branch: &str, head: &str) -> Option<String> {
+    if !valid_slug(slug) || !crate::pull::valid_head(head) {
+        return None;
+    }
+    let encoded = encode_branch(branch)?;
+    Some(format!("repos/{slug}/compare/{encoded}...{head}"))
+}
+
+fn encode_branch(branch: &str) -> Option<String> {
     use std::fmt::Write as _;
 
-    if !valid_slug(slug)
-        || !crate::pull::valid_head(head)
-        || branch.is_empty()
+    if branch.is_empty()
         || branch.starts_with('/')
         || branch.ends_with('/')
         || branch.contains("//")
@@ -428,7 +444,43 @@ pub fn compare_endpoint(slug: &str, branch: &str, head: &str) -> Option<String> 
             return None;
         }
     }
-    Some(format!("repos/{slug}/compare/{encoded}...{head}"))
+    Some(encoded)
+}
+
+/// Read the exact `refs/heads/<branch>` in the pull request's base repository.
+#[must_use]
+pub fn base_ref_command(slug: &str, branch: &str) -> Option<Command> {
+    if !valid_slug(slug) {
+        return None;
+    }
+    let endpoint = format!("repos/{slug}/git/ref/heads/{}", encode_branch(branch)?);
+    Some(command(&["api", &endpoint, "--hostname", "github.com"]))
+}
+
+/// Decode GitHub's exact, commit-valued reference; a missing or mismatched ref proves nothing.
+#[must_use]
+pub fn base_ref_tip(bytes: &[u8], branch: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct GitRef {
+        r#ref: String,
+        object: GitObject,
+    }
+    #[derive(serde::Deserialize)]
+    struct GitObject {
+        r#type: String,
+        sha: String,
+    }
+
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return None;
+    }
+    let Ok(tip) = serde_json::from_slice::<GitRef>(bytes) else {
+        return None;
+    };
+    (tip.r#ref.strip_prefix("refs/heads/") == Some(branch)
+        && tip.object.r#type == "commit"
+        && crate::pull::valid_head(&tip.object.sha))
+    .then_some(tip.object.sha)
 }
 
 const COMPARE_JQ: &str =

@@ -102,7 +102,7 @@ fn tickets(root: &Path) {
 }
 mod footer;
 
-fn sample_shell(subject: &str) -> (crate::Shell, tempfile::TempDir) {
+pub(super) fn sample_shell(subject: &str) -> (crate::Shell, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("alpha");
     tickets(&root);
@@ -385,7 +385,11 @@ fn rail_measure_list() {
             "Age",
             "Last change",
         ] {
-            let b = s.bounds(label);
+            let b = s.bounds(if label == "Done" {
+                "List status Done"
+            } else {
+                label
+            });
             assert!(
                 b.left() >= px(16.) && b.right() <= end && b.size.height >= px(24.),
                 "{width} {label} {b:?}"

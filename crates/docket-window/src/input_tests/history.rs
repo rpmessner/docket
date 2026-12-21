@@ -37,14 +37,14 @@ fn ended_swipe(s: &mut Session, direction: NavigationDirection) {
 }
 
 #[test]
-fn two_finger_start_scrolls_overflowing_tabs_without_travelling() {
+fn non_scrolling_needs_you_tab_leaves_two_finger_swipe_to_history() {
     let mut s = Session::open();
     s.hit("Timeline");
-    s.hit("Inbox");
+    s.hit("Needs you");
     let before = s.state().history_position;
     assert!(before > 0);
     s.app.update(|cx| cx.set_global(Page(Back)));
-    let position = s.bounds("Questions").center();
+    let position = s.bounds("Needs you").center();
     s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
         position,
         ..Default::default()
@@ -56,10 +56,10 @@ fn two_finger_start_scrolls_overflowing_tabs_without_travelling() {
         ..Default::default()
     }));
     s.draw();
-    assert!(!s.visible("tab Inbox 0"));
-    s.bounds("‹ active true");
-    assert_eq!(s.state().history_position, before);
-    assert_eq!(s.state().decisions, "Inbox");
+    assert!(!s.visible("‹") && !s.visible("›"));
+    s.bounds("Review desk");
+    s.bounds("Switch queue");
+    assert_eq!(s.state().history_position, before.saturating_sub(1));
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn map_graph_and_reader_are_distinct_visits() {
     s.side_over(Back, "brief.md");
     assert_eq!(s.state().screen, "Graph");
     assert_eq!(s.state().ticket_selection, None);
-    s.side_over(Forward, "Questions");
+    s.side_over(Forward, "Review desk");
     assert_eq!(s.state().screen, "GraphReading");
     s.side(Back);
     s.side(Back);
@@ -169,15 +169,16 @@ fn projects_and_combined_scope_branch_at_the_current_visit() {
 #[test]
 fn combined_question_history_keeps_the_ticket_project() {
     let mut s = Session::open();
-    s.ask(None);
+    let (_, id) = s.ask(None);
+    let row = format!("decision alpha {id}");
     s.hit("beta");
     s.hit("Project picker");
     s.hit("All projects");
-    s.hit("Question alpha");
+    s.hit(&row);
     assert!(s.visible("Accept"));
     s.side(Back);
     assert!(s.state().all_projects);
-    assert!(s.visible("Question alpha"));
+    assert!(s.visible(&row));
     s.side(Forward);
     assert!(s.visible("Accept"));
     assert_eq!(s.state().repo.as_deref(), Some("beta"));
@@ -245,7 +246,7 @@ fn alt_arrows_branch_and_defer_to_the_editor() {
     s.hit("Work approvals");
     s.side(Forward);
     let state = s.state();
-    assert_eq!((state.history_length, state.history_position), (3, 2));
+    assert_eq!((state.history_length, state.history_position), (4, 3));
     assert_eq!(state.screen, "Go");
 }
 
@@ -350,17 +351,23 @@ fn selected_question_scroll_and_removed_target() {
         shell.scroll.questions.set_offset(point(px(0.), px(0.)));
     });
     s.side(Back);
+    s.bounds("Switch queue");
+    s.side(Back);
     assert_eq!(s.state().question, Some(id));
     assert_eq!(s.state().scroll.questions, offset);
+    s.side(Forward);
     s.side(Forward);
     s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_mut().expect("model").questions.clear();
     });
     s.draw();
-    assert_eq!(s.state().history_length, 3);
+    assert_eq!(s.state().history_length, 4);
+    s.side(Back);
+    s.bounds("Switch queue");
     s.side(Back);
     assert_eq!(s.state().history_position, 0);
     assert_eq!(s.state().question, None);
+    s.side(Forward);
     s.side(Forward);
     assert_eq!(s.state().screen, "Go");
 }

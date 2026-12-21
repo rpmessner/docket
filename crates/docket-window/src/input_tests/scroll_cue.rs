@@ -438,14 +438,32 @@ fn add_extra_questions(repo: &Path, model: &mut Model, count: usize) {
 fn overflowing_list_shows_bottom_handle_and_fitting_questions_shows_none() {
     for appearance in [Dark, Light] {
         let (shell, dir) = fixture_shell();
-        let mut s = Session::with_shell(shell, dir, 1198., 720.);
+        let app = gpui::HeadlessAppContext::with_platform(
+            docket_platform::headless_text_system(),
+            std::sync::Arc::new(()),
+            docket_platform::current_headless_renderer,
+        );
+        // Keep the single question clear of the bottom even with wider native text.
+        let mut s = Session::with_app(app, shell, dir, 1198., 768.);
+        s.app
+            .simulate_window_scale_factor_change(s.handle.into(), 1.);
         s.shell.update(&mut s.app, |shell, cx| {
             shell.model.as_mut().unwrap().theme =
                 Theme::default().resolve(Some(appearance)).pinned();
             shell.activate(Event::ShowList, None, cx);
         });
-        let png = shot_bytes(&mut s);
-        let frame = image::load_from_memory(&png).expect("png").into_rgba8();
+        s.draw();
+        s.hit("Questions");
+        s.draw();
+        // Read pixels in the frame whose layout the scroll handles measured.
+        let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
+        let overflow = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.scroll.questions.max_offset().y);
+        assert!(
+            overflow < px(2.),
+            "Questions ({appearance:?}) overflow: {overflow:?}"
+        );
         let list_bounds = s.bounds("list viewport");
         let questions_bounds = s.bounds("questions viewport");
         assert!(
@@ -555,6 +573,8 @@ fn board_timeline_and_overflowing_questions_show_edge_cue() {
                 Theme::default().resolve(Some(appearance)).pinned();
             shell.activate(Event::Home, None, cx);
         });
+        s.draw();
+        s.hit("Questions");
         let map_png = shot_bytes(&mut s);
         let map_frame = image::load_from_memory(&map_png).expect("png").into_rgba8();
         let overview_bounds = s.bounds("overview viewport");

@@ -1,11 +1,15 @@
 use super::{Checkout, Event, Icon, Pull, Receipt, Shell, State, Theme, decision};
 use crate::kit::{self, State as Face};
-use crate::pulls::design::{Evidence, picture};
+use crate::pulls::{
+    design::{Evidence, picture},
+    notice,
+};
 use docket_core::pull::sent_back::{Delivery, Record};
 use gpui::{Div, Stateful, div, prelude::*, px, rgb};
 
 type Button = Stateful<Div>;
 type Note = (String, u32);
+const CARRY_PREFIX: &str = "Approval carried from ";
 
 fn inactive(button: Button, t: Theme) -> Button {
     button
@@ -27,6 +31,24 @@ fn approved(t: Theme, receipt: Option<&Receipt>, parked: bool) -> Note {
             (String::new(), t.closed)
         }
     }
+}
+
+fn pull_note(reason: String, color: u32, carried: bool, cx: &gpui::App) -> Div {
+    div()
+        .h(px(18.))
+        .flex_none()
+        .line_height(px(18.))
+        .text_right()
+        .truncate()
+        .text_size(px(12.))
+        .text_color(rgb(color))
+        .map(crate::hit!("pull reason"))
+        .map(crate::hit!(reason.clone()))
+        .child(if carried {
+            super::identifier_note(reason, CARRY_PREFIX.len(), color, cx).into_any_element()
+        } else {
+            reason.into_any_element()
+        })
 }
 
 fn sent(t: Theme, record: &Record, parked: bool) -> Note {
@@ -172,6 +194,70 @@ impl Shell {
         (send, note)
     }
 
+    pub(super) fn approval_notice_line(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        state: State,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        const WARNING: &str = "Approval notice not confirmed";
+        if state != State::Approved {
+            return None;
+        }
+        let busy = self.approval_notice(repo, p)? == notice::State::Resending;
+        let copy = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(t.colors[0]))
+                    .map(crate::hit!(WARNING))
+                    .child(WARNING),
+            )
+            .child(div().text_color(rgb(t.muted)).child(if busy {
+                "Waiting for delivery confirmation."
+            } else {
+                "Docket stopped trying to notify the coordinator."
+            }));
+        let root = repo.root.clone();
+        let pull = p.clone();
+        let face = if busy {
+            Face::Busy("Resending…")
+        } else {
+            Face::Rest
+        };
+        let button = kit::secondary(
+            t,
+            ("resend-approval-notice", p.number),
+            "Resend notice".into(),
+            face,
+        )
+        .map(crate::hit!(if busy {
+            "Resending…"
+        } else {
+            "Resend notice"
+        }))
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            cx.stop_propagation();
+            shell.resend_approval(&root, &pull, cx);
+        }));
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_3()
+                .gap_y_1()
+                .text_size(px(13.))
+                .child(copy)
+                .child(button),
+        )
+    }
+
     fn approval_button(
         &self,
         repo: &Checkout,
@@ -189,8 +275,23 @@ impl Shell {
                     .h(px(32.))
                     .border_1()
                     .border_color(gpui::transparent_black())
-                    .id(("approve", p.number));
-            return (done, approved(t, receipt, self.parked(&repo.root)));
+                    .id(("approve", p.number))
+                    .map(crate::hit!("Approved on Local"));
+            let receipt = if self.approval_notice(repo, p).is_some() {
+                None
+            } else {
+                self.resent_approval(repo, p).or(receipt)
+            };
+            let note = p.carried_from.as_deref().map_or_else(
+                || approved(t, receipt, self.parked(&repo.root)),
+                |head| {
+                    (
+                        format!("{CARRY_PREFIX}{}", head.get(..7).unwrap_or(head)),
+                        t.muted,
+                    )
+                },
+            );
+            return (done, note);
         }
         if state == State::Checking {
             if p.evidence == Evidence::Checking {
@@ -235,6 +336,7 @@ impl Shell {
         let root = repo.root.clone();
         if let Action::Review(id) = action {
             let id = id.to_owned();
+            let url = p.url.clone();
             let review = kit::secondary(
                 t,
                 ("review", p.number),
@@ -243,7 +345,7 @@ impl Shell {
             )
             .on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
-                shell.review_question(&root, &id, cx);
+                shell.review_question(&root, &url, &id, cx);
             }));
             return (
                 review,
@@ -270,14 +372,21 @@ impl Shell {
                     cx.stop_propagation();
                     shell.pull_click(&format!("Approve #{}", pull.number));
                     if shell
-                        .decision_checkout()
+                        .pull_action_checkout(&root, &pull.url)
                         .is_some_and(|r| watched == r.watched())
                     {
                         shell.approve(&root, &pull, cx);
                     }
                 }));
         let note = self.pulls.failure(&p.url).map_or_else(
-            || ("Send back is available only for blockers".into(), t.muted),
+            || {
+                let text = if p.open_blockers().is_empty() {
+                    "Send back is available only for blockers"
+                } else {
+                    ""
+                };
+                (text.into(), t.muted)
+            },
             |error| (error, t.colors[2]),
         );
         (approve, note)
@@ -366,7 +475,7 @@ impl Shell {
                 .justify_between()
                 .flex_wrap()
                 .gap_2()
-                .pt_1()
+                .when(state != State::Release, Styled::pt_1)
                 .child(
                     div()
                         .text_sm()
@@ -377,6 +486,7 @@ impl Shell {
         };
         let (send, approve, (reason, color)) = match state {
             State::OtherTarget => return muted("You merge and deploy this one yourself."),
+            State::Release => return muted("Release branch"),
             State::Stacked => return muted("Waiting for the one below it."),
             State::Unrecorded => return muted("Not from Docket. Managed on GitHub."),
             State::Failing | State::Conflicts | State::SentBack | State::MissingEvidence => {
@@ -426,6 +536,8 @@ impl Shell {
         };
         let buttons = div()
             .id(("pull-actions", p.number))
+            .relative()
+            .right_1()
             .flex()
             .items_center()
             .gap_2()
@@ -442,18 +554,11 @@ impl Shell {
             // Match the checklist's 26px disclosure while its 22.5px checking line is shown.
             .when(p.evidence == Evidence::Checking, |d| d.mt(px(3.5)))
             .child(row.child(buttons))
-            .child(
-                div()
-                    .h(px(18.))
-                    .flex_none()
-                    .line_height(px(18.))
-                    .text_right()
-                    .truncate()
-                    .text_size(px(12.))
-                    .text_color(rgb(color))
-                    .map(crate::hit!("pull reason"))
-                    .map(crate::hit!(reason.clone()))
-                    .child(reason),
-            )
+            .child(pull_note(
+                reason,
+                color,
+                state == State::Approved && p.carried_from.is_some(),
+                cx,
+            ))
     }
 }

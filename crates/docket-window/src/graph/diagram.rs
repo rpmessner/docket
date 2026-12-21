@@ -14,8 +14,44 @@ pub(super) struct Card {
     pub finished: bool,
     pub sample: super::motion::Sample,
     pub in_review: bool,
+    pub stage: Option<super::stages::Stage>,
     pub unblocks: usize,
     pub origin: Pos,
+}
+impl Card {
+    fn new(
+        node: &graph::Node<'_>,
+        repo: &super::Repository,
+        review: &super::BTreeSet<&str>,
+        live: Option<&super::BTreeSet<String>>,
+        stages: Option<&super::stages::Stages>,
+        origin: Pos,
+    ) -> Self {
+        let ticket = node.ticket;
+        let state = if ticket.ticket_type == docket_core::TicketType::Epic {
+            node.state
+        } else {
+            graph::display_state(repo, ticket, live)
+        };
+        Self {
+            id: ticket.id.clone(),
+            title: ticket.title.clone(),
+            state,
+            finished: repo.finished_epic(&ticket.id).is_some(),
+            go: repo.finished_epic(&ticket.id).map_or_else(
+                || crate::go::wording(ticket).label,
+                |_| Some("Finished".into()),
+            ),
+            sample: super::motion::Sample::default(),
+            in_review: review.contains(ticket.id.as_str()),
+            stage: stages
+                .filter(|_| state == Status::Building)
+                .and_then(|stages| stages.get(&ticket.id))
+                .cloned(),
+            unblocks: node.unblocks,
+            origin,
+        }
+    }
 }
 pub(super) struct Line {
     pub from: String,
@@ -37,7 +73,31 @@ pub(super) struct Diagram {
     pub cards: Vec<Card>,
     pub lines: Vec<Line>,
     pub extent: Pos,
+    pub attention: Option<(Pos, Pos)>,
 }
+
+fn attention_bounds(cards: &[Card], first_column: i64) -> Option<(Pos, Pos)> {
+    let priority = |card: &Card| match card.state {
+        Status::Blocked | Status::Building => 3,
+        Status::Ready => 2,
+        Status::Closed | Status::Stalled => u8::from(card.origin.x == first_column),
+    };
+    let highest = cards.iter().map(priority).max()?;
+    cards
+        .iter()
+        .filter(|card| priority(card) == highest)
+        .map(|card| card.origin)
+        .fold(None, |bounds, min| {
+            let max = sum(min, point(WIDTH, HEIGHT));
+            Some(bounds.map_or((min, max), |(a, b)| {
+                (
+                    point(a.x.min(min.x), a.y.min(min.y)),
+                    point(b.x.max(max.x), b.y.max(max.y)),
+                )
+            }))
+        })
+}
+
 fn index(i: usize) -> i64 {
     i64::try_from(i).unwrap_or(i64::MAX)
 }
@@ -46,6 +106,8 @@ impl Diagram {
         epic: &graph::Epic<'_>,
         repo: &super::Repository,
         review: &super::BTreeSet<&str>,
+        live: Option<&super::BTreeSet<String>>,
+        stages: Option<&super::stages::Stages>,
     ) -> Self {
         let tracks = epic
             .edges
@@ -72,23 +134,10 @@ impl Diagram {
             .enumerate()
             .map(|(i, n)| (n.ticket.id.as_str(), (i, n)))
             .collect();
-        let cards = epic
+        let cards: Vec<_> = epic
             .nodes
             .iter()
-            .map(|n| Card {
-                id: n.ticket.id.clone(),
-                title: n.ticket.title.clone(),
-                state: n.state,
-                finished: repo.finished_epic(&n.ticket.id).is_some(),
-                go: repo.finished_epic(&n.ticket.id).map_or_else(
-                    || crate::go::wording(n.ticket).label,
-                    |_| Some("Finished".into()),
-                ),
-                sample: super::motion::Sample::default(),
-                in_review: review.contains(n.ticket.id.as_str()),
-                unblocks: n.unblocks,
-                origin: point(x(n.layer), y(n.row)),
-            })
+            .map(|n| Card::new(n, repo, review, live, stages, point(x(n.layer), y(n.row))))
             .collect();
         let mut lines = Vec::new();
         for edge in &epic.edges {
@@ -132,6 +181,7 @@ impl Diagram {
             light: 0,
             id: epic.id.to_owned(),
             title: epic.title.to_owned(),
+            attention: attention_bounds(&cards, x(0)),
             cards,
             lines,
             extent: point(
@@ -139,5 +189,41 @@ impl Diagram {
                 y(bottom).saturating_add(HEIGHT + 24),
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attention_falls_back_to_ready_then_the_first_column() {
+        let card = |state, x, y| Card {
+            id: String::new(),
+            title: String::new(),
+            state,
+            go: None,
+            finished: false,
+            sample: super::super::motion::Sample::default(),
+            in_review: false,
+            stage: None,
+            unblocks: 0,
+            origin: point(x, y),
+        };
+        let mut cards = [
+            card(Status::Closed, 24, 24),
+            card(Status::Stalled, 24, 92),
+            card(Status::Ready, 298, 92),
+            card(Status::Stalled, 298, 160),
+        ];
+        assert_eq!(
+            attention_bounds(&cards, 24),
+            Some((point(298, 92), point(508, 138)))
+        );
+        cards[2].state = Status::Closed;
+        assert_eq!(
+            attention_bounds(&cards, 24),
+            Some((point(24, 24), point(234, 138)))
+        );
     }
 }

@@ -29,6 +29,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "repo add --owner"),
         (Write, "repo request"),
         (Read, "repo status"),
+        (Read, "repo review-routing --json"),
         (Write, "repo withdraw"),
         (Write, "registry adopt"),
         (Write, "init"),
@@ -40,9 +41,6 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "build-limit 2 --owner"),
         (Write, "capacity set 2 --owner"),
         (Write, "capacity order /a /b --owner"),
-        (Write, "slot ask ID fix_round"),
-        (Write, "slot self ID"),
-        (Write, "slot release ID"),
         (Write, "work-branch staging --owner"),
         (Write, "work-branch --clear --owner"),
         (Write, "park-unmarked"),
@@ -103,10 +101,18 @@ fn cases() -> &'static [(Job, &'static str)] {
     ]
 }
 
+const SLOTS: &[(Job, &str)] = &[
+    (Job::Write, "slot ask ID fix_round"),
+    (Job::Write, "slot self ID"),
+    (Job::Write, "slot redeem ID fix_round 42 --self --json"),
+    (Job::Write, "slot launch-failed ID 42"),
+    (Job::Write, "slot release ID"),
+];
+
 #[test]
 fn catalog_routes_keep_their_jobs() {
     let mut covered = std::collections::BTreeSet::new();
-    for &(job, line) in cases() {
+    for &(job, line) in cases().iter().chain(SLOTS) {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
         let request = parse(&input).expect(line);
         assert!(matches!(&request, Request::Run(_)), "{line}");

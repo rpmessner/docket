@@ -113,7 +113,10 @@ pub fn read_loop(cwd: &Path, ticket: &str) -> Result<LoopRecord, RepositoryError
     read_loop_at(&path, ticket)
 }
 
-pub(crate) fn read_loop_in(main: &Path, ticket: &str) -> Result<LoopRecord, RepositoryError> {
+/// Read a ticket's build loop from an already resolved main checkout.
+/// # Errors
+/// Returns a path-specific error for missing, unreadable or malformed records.
+pub fn read_loop_in(main: &Path, ticket: &str) -> Result<LoopRecord, RepositoryError> {
     if !valid_id(ticket) {
         return Err(invalid(main, "invalid ticket id"));
     }
@@ -234,6 +237,41 @@ fn terminal_address(token: &str) -> bool {
 }
 
 impl LoopRecord {
+    /// The checked-out work named by the launcher, excluding detached journals.
+    pub(crate) fn build_checkout(&self) -> Option<(&Path, &str, &str)> {
+        Some((
+            Path::new(self.worktree.as_deref()?),
+            self.branch.as_deref()?,
+            self.base_sha.as_deref()?,
+        ))
+    }
+
+    pub(crate) fn abandoned(&self) -> bool {
+        self.stage_log
+            .iter()
+            .rev()
+            .find(|entry| entry.to.is_some())
+            .is_some_and(|entry| {
+                // Dispatch's unchanged retire writes this after removing the worktree and branch.
+                entry.to.as_deref() == Some("end")
+                    && entry.reason.as_deref() == Some("retired without a pull request")
+                    && entry
+                        .evidence
+                        .as_deref()
+                        .is_some_and(|evidence| evidence.starts_with("retire --"))
+            })
+    }
+
+    /// The destination and off-graph flag of the last stage move. Events do not move a build.
+    #[must_use]
+    pub fn current_stage(&self) -> Option<(&str, bool)> {
+        let entry = self.stage_log.iter().rfind(|entry| entry.kind == "stage")?;
+        Some((
+            entry.to.as_deref()?,
+            entry.graph.as_deref() == Some("off-graph"),
+        ))
+    }
+
     pub(crate) fn launcher(&self, ticket: &str, terminal: &str, cwd: &Path) -> Option<&str> {
         (self.terminal.as_deref() == Some(terminal)
             && self.worktree.as_deref().map(Path::new) == Some(cwd)

@@ -39,9 +39,11 @@ class Commands(unittest.TestCase):
             clients.extend(['/opt/homebrew/bin/hc', '/usr/local/bin/hc'])
         for client in clients:
             self.assertFalse(Path(client).exists(), f'fixture PATH exposes {client}')
-        self.enterContext(patch.dict(os.environ, PATH='/usr/bin', HOME=str(self.root), XDG_RUNTIME_DIR=str(self.root),
-                                     XDG_CONFIG_HOME=str(self.root),
-                                     XDG_DATA_HOME=str(self.root / '.local/share')))
+        # Darwin control discovery can create $XDG_RUNTIME_DIR/docket even without a window.
+        self.enterContext(patch.dict(os.environ, PATH='/usr/bin', HOME=str(self.root),
+                                     XDG_RUNTIME_DIR=str(self.root / 'run'), XDG_CONFIG_HOME=str(self.root),
+                                     XDG_DATA_HOME=str(self.root / '.local/share'),
+                                     DOCKET_HERDR_FIXTURE_ROOT=str(self.root)))
         subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
         (self.root / "tickets").mkdir()
 
@@ -500,7 +502,7 @@ fi
             self.assertTrue(any(r.returncode == 0 for r in results))
             for result in results:
                 if result.returncode:
-                    self.assertRegex(result.stderr, 'Ticket changed|(docket|foreman)-write-lock: File exists')
+                    self.assertRegex(result.stderr, 'Ticket changed|docket-write-lock: write lock')
                 else:
                     self.assertEqual(json.loads(result.stdout)['go'], winner)
             with tempfile.TemporaryDirectory() as clone:

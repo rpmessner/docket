@@ -7,10 +7,10 @@ use gpui::{
     Animation, AnimationExt, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px, rgb,
 };
 
-#[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
     pub editor: Option<&'a gpui::Entity<crate::editor::Editor>>,
     pub marked: Option<&'a std::collections::BTreeSet<usize>>,
+    pub always: Option<gpui::Stateful<Div>>,
     pub resend: bool,
     pub online: bool,
 }
@@ -51,8 +51,45 @@ fn stack() -> Div {
 fn row() -> Div {
     div().flex().flex_wrap().items_center().gap_2()
 }
+fn secondary_actions(
+    t: Theme,
+    ask: gpui::Stateful<Div>,
+    later: Option<gpui::Stateful<Div>>,
+) -> Div {
+    match (t.is_light(), later) {
+        (true, Some(later)) => {
+            let fill = rgb(t.wash(t.foreground, 10));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(ask.bg(fill))
+                .child(later.bg(fill))
+        }
+        (_, later) => kit::group(t)
+            .child(ask.border_0())
+            .children(later.map(Styled::border_0)),
+    }
+}
 fn label(text: &'static str, t: Theme) -> Div {
     div().text_xs().text_color(rgb(t.muted)).child(text)
+}
+fn check_mark(t: Theme, checked: bool) -> Div {
+    div()
+        .size(px(18.))
+        .flex_none()
+        .rounded(px(5.))
+        .border_2()
+        .border_color(rgb(t.needs_you))
+        .bg(rgb(t.well))
+        .when(checked, |b| b.child(Icon::Check.draw(14., t.accent)))
+}
+fn toggled(checked: bool) -> gpui::Toggled {
+    if checked {
+        gpui::Toggled::True
+    } else {
+        gpui::Toggled::False
+    }
 }
 fn question_frame(t: Theme) -> Div {
     stack()
@@ -157,6 +194,13 @@ pub(super) fn receipt(action: &Action) -> String {
     }
 }
 
+fn question_warning(t: Theme, record: &docket_core::question::UnreadableQuestion) -> Div {
+    let subject = record.ticket.as_ref().unwrap_or(&record.id);
+    kit::unreadable_record(t, format!("{subject} · Question unreadable"))
+        .mt_3()
+        .map(crate::hit!(format!("question unreadable {subject}")))
+}
+
 impl Shell {
     pub(crate) fn ticket_question(
         &mut self,
@@ -232,42 +276,53 @@ impl Shell {
             return self.combined_questions(t, cx);
         }
         let (open, count) = self.waiting_cards();
+        let unreadable = self
+            .checkout_root()
+            .zip(self.model.as_ref())
+            .map_or(&[][..], |(root, model)| model.partial_questions(root));
         let title = if count == 0 && self.inbox.highlight.is_none() {
-            "Nothing is waiting on you. See Answered for past decisions.".to_owned()
+            if unreadable.is_empty() {
+                "Nothing is waiting on you. See Answered for past decisions.".to_owned()
+            } else {
+                "Questions".to_owned()
+            }
         } else {
             format!("Waiting on you · {count}")
         };
         let mut list = stack().p_4().gap_0().child(
             div()
-                .when(count != 0 || self.inbox.highlight.is_some(), |d| {
-                    d.text_size(px(18.))
-                })
+                .when(
+                    count != 0 || !unreadable.is_empty() || self.inbox.highlight.is_some(),
+                    |d| d.text_size(px(18.)),
+                )
                 .when(self.inbox.highlight.is_some(), |d| {
                     d.text_color(rgb(t.closed))
                 })
                 .child(title),
         );
+        list = list.children(unreadable.iter().map(|record| question_warning(t, record)));
         for q in open {
             list = list.child(self.waiting_card(q, t, cx));
         }
-        for (status, title) in [
-            (Status::NeedsEvidence, "Waiting for evidence"),
-            (Status::Withdrawn, "Withdrawn"),
-        ] {
-            let mut items = self
-                .questions()
-                .iter()
-                .rev()
-                .filter(|q| {
-                    q.header.status == status && !self.inbox.exits.contains_key(&q.header.id)
-                })
-                .peekable();
-            if items.peek().is_some() {
-                list = list.child(div().pt_3().text_size(px(16.)).child(title));
-            }
-            for q in items {
-                list = list.child(div().pt_3().child(self.question_card(q, t, cx)));
-            }
+        let mut items = self
+            .questions()
+            .iter()
+            .rev()
+            .filter(|q| {
+                q.header.status == Status::NeedsEvidence
+                    && !self.inbox.exits.contains_key(&q.header.id)
+            })
+            .peekable();
+        if items.peek().is_some() {
+            list = list.child(
+                div()
+                    .pt_3()
+                    .text_size(px(16.))
+                    .child("Waiting for evidence"),
+            );
+        }
+        for q in items {
+            list = list.child(div().pt_3().child(self.question_card(q, t, cx)));
         }
         list
     }
@@ -315,6 +370,14 @@ impl Shell {
             "{} waiting · Oldest first",
             self.queue_count(false)
         ));
+        if let Some(model) = &self.model {
+            list = list.children(model.active_projects().flat_map(|(_, repo)| {
+                model
+                    .partial_questions(&repo.root)
+                    .iter()
+                    .map(|record| question_warning(t, record))
+            }));
+        }
         for (i, (root, q)) in items.into_iter().enumerate() {
             let name = crate::model::name(root);
             let target = crate::scope::Row::Question(root.clone(), q.header.id.clone());
@@ -348,6 +411,35 @@ impl Shell {
         }
         list
     }
+    pub(crate) fn needs_you_question(&self, id: &str, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        let card = self
+            .inbox
+            .exits
+            .get(id)
+            .map(|exit| &exit.original)
+            .or_else(|| self.question(id))?;
+        let (content, actions) = self.question_parts(card, true, t, cx);
+        Some(
+            stack()
+                .gap_0()
+                .flex_1()
+                .min_h_0()
+                .child(crate::scroll_cue::wrap(
+                    div()
+                        .id("review-desk-question")
+                        .track_scroll(&self.scroll.questions)
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(content),
+                    &self.scroll.questions,
+                    t.background,
+                    t,
+                ))
+                .children(actions.map(|actions| Self::review_action_rail(actions, t))),
+        )
+    }
+
     fn waiting_card(&self, q: &Question, t: Theme, cx: &Context<Self>) -> gpui::AnyElement {
         let id = &q.header.id;
         let content = div().pt_3().child(self.question_card(q, t, cx));
@@ -450,6 +542,7 @@ impl Shell {
         };
         let mut items = meta_items();
         let needs_you = waiting(q)
+            && (!self.desk_question_reader(id) || h.status == Status::Open)
             && exit.is_none()
             && (h.kind != Kind::Design || self.superseded_by(id).is_none());
         if needs_you {
@@ -612,6 +705,53 @@ impl Shell {
             && h.status == Status::Open
             && self.desk.engaged.as_ref() != Some(&h.id)
     }
+    fn previous_answer(q: &Question, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        if q.header.status != Status::Open {
+            return None;
+        }
+        let reopen = q
+            .history
+            .iter()
+            .rposition(|entry| entry.action == Action::Reopen)?;
+        let previous = q.history.get(..reopen)?.iter().rev().find(|entry| {
+            matches!(
+                entry.action,
+                Action::Accept | Action::Write(_) | Action::Pick(_)
+            )
+        })?;
+        let now = jiff::Zoned::now();
+        let date = |value: &str| {
+            value.parse().map_or_else(
+                |_| value.to_owned(),
+                |at| crate::answered::date(at, &now, false),
+            )
+        };
+        let reopened = date(&q.history.get(reopen)?.at);
+        let asked = date(&q.header.created);
+        Some(
+            stack()
+                .gap_1()
+                .p_3()
+                .rounded_md()
+                .bg(rgb(t.surface))
+                .map(crate::hit!("previous answer"))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(t.foreground))
+                        .child(format!("Reopened {reopened} · Originally asked {asked}")),
+                )
+                .child(Questions.plain(
+                    cx,
+                    format!(
+                        "Previous answer · {}: {}",
+                        date(&previous.at),
+                        answer(&previous.action)
+                    ),
+                )),
+        )
+    }
+
     fn question_title(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
         let h = &q.header;
         let title = card_text(
@@ -636,6 +776,17 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
+        let (card, actions) = self.question_parts(q, false, t, cx);
+        card.children(actions)
+    }
+
+    pub(crate) fn question_parts(
+        &self,
+        q: &Question,
+        desk: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (gpui::Stateful<Div>, Option<Div>) {
         let h = &q.header;
         let id = &h.id;
         let exit = self.inbox.exits.get(id);
@@ -668,10 +819,24 @@ impl Shell {
             } else {
                 t.border
             }))
-            .text_size(px(13.))
+            .when(desk, |frame| {
+                frame.border_0().bg(rgb(t.background)).p_5().gap_3()
+            })
+            .text_size(px(if desk { 15. } else { 13. }))
             .text_color(rgb(t.muted))
             .child(self.question_meta(q, t, cx))
-            .child(self.question_title(q, t, cx))
+            .child(if desk {
+                div()
+                    .text_size(px(23.))
+                    .line_height(px(29.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(t.foreground))
+                    .map(crate::hit!("title slot"))
+                    .child(Questions.plain(cx, h.title.clone()))
+            } else {
+                self.question_title(q, t, cx)
+            })
+            .children(desk.then(|| Self::previous_answer(q, t, cx)).flatten())
             .child(if exit.is_some() {
                 Questions.plain(cx, q.ask.clone())
             } else {
@@ -685,13 +850,24 @@ impl Shell {
         if let Some(exit) = exit
             && h.kind == Kind::Design
         {
-            return card.child(t.recorded(format!("✓  {}", exit.label), false));
+            return (
+                card.child(t.recorded(format!("✓  {}", exit.label), false)),
+                None,
+            );
         }
+        let mut confirm = None;
         if h.kind == Kind::Design {
-            let (proposal, count, expanded) = self.design_card(q, t, cx);
+            let (proposal, count, expanded) =
+                if desk && waiting(q) && self.superseded_by(id).is_none() {
+                    let (view, count, action) = self.design_desk(q, t, cx);
+                    confirm = action;
+                    (view, count, true)
+                } else {
+                    self.design_card(q, t, cx)
+                };
             card = card.child(proposal);
             if !expanded {
-                return card;
+                return (card, None);
             }
             skip = count;
         }
@@ -699,9 +875,12 @@ impl Shell {
             card = card.child(self.question_evidence(q, skip, t, cx));
         }
         if let Some(exit) = exit {
-            return card.child(t.recorded(format!("✓  {}", exit.label), false));
+            return (
+                card.child(t.recorded(format!("✓  {}", exit.label), false)),
+                None,
+            );
         }
-        self.question_reply(card, q, t, cx)
+        self.question_reply(card, q, desk, confirm, t, cx)
     }
     fn question_evidence(&self, q: &Question, skip: usize, t: Theme, cx: &Context<Self>) -> Div {
         let id = &q.header.id;
@@ -746,9 +925,11 @@ impl Shell {
         &self,
         mut card: gpui::Stateful<Div>,
         q: &Question,
+        desk: bool,
+        confirm: Option<gpui::Stateful<Div>>,
         t: Theme,
         cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
+    ) -> (gpui::Stateful<Div>, Option<Div>) {
         let h = &q.header;
         let id = &h.id;
         if let Some(error) = self.inbox.card_error(id) {
@@ -774,10 +955,15 @@ impl Shell {
             );
         }
         if h.kind == Kind::Design && self.superseded_by(id).is_some() {
-            return card;
+            return (card, None);
         }
-        card.children(self.delivery_notice(q, t))
-            .child(self.responses(q, t, cx))
+        let (inputs, actions) = self.responses(q, desk, t, cx);
+        let rendered = card.children(self.delivery_notice(q, t));
+        if desk {
+            (rendered.child(inputs), Some(actions.children(confirm)))
+        } else {
+            (rendered.child(inputs.child(actions)), None)
+        }
     }
     fn delivery_notice(&self, q: &Question, t: Theme) -> Option<Div> {
         let h = &q.header;
@@ -825,12 +1011,62 @@ impl Shell {
             }
         }
     }
-    fn responses(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
+    fn always_checkbox(
+        &self,
+        q: &Question,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        if !waiting(q) || !q.header.kind.allows_standing_answer() {
+            return None;
+        }
+        let root = self.inbox_root()?.to_owned();
+        let id = q.header.id.clone();
+        let revision = q.history.len();
+        let checked = self.inbox.always.get(&id) == Some(&revision);
+        let text = "Always give this answer";
+        Some(
+            kit::control(
+                t,
+                "always",
+                text.into(),
+                kit::Kind::Check,
+                t.accent,
+                Rail::Rest,
+            )
+            .bg(gpui::transparent_black())
+            .border_color(gpui::transparent_black())
+            .px_1()
+            .gap_2()
+            .when(q.header.kind == Kind::Choice, |d| d.h(px(26.)))
+            .aria_toggled(toggled(checked))
+            .child(check_mark(t, checked))
+            .child(text)
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.inbox_root() == Some(root.as_path())
+                    && s.question(&id).is_some_and(|q| {
+                        waiting(q)
+                            && q.header.kind.allows_standing_answer()
+                            && q.history.len() == revision
+                    })
+                {
+                    if s.inbox.always.get(&id) == Some(&revision) {
+                        s.inbox.always.remove(&id);
+                    } else {
+                        s.inbox.always.insert(id.clone(), revision);
+                    }
+                    cx.notify();
+                }
+            })),
+        )
+    }
+    fn responses(&self, q: &Question, desk: bool, t: Theme, cx: &Context<Self>) -> (Div, Div) {
         let id = &q.header.id;
         let inputs =
             Inputs {
                 editor: self.inbox.editors.get(id),
                 marked: self.inbox.marked.get(id),
+                always: self.always_checkbox(q, t, cx),
                 online: true,
                 resend: self.inbox.notices.get(id).is_some_and(|n| {
                     n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
@@ -841,18 +1077,46 @@ impl Shell {
             .ticket
             .as_deref()
             .and_then(|ticket| self.local_chat(ticket, t, cx));
-        Self::answer_controls(q, t, cx, inputs, chat, self.reply_to(id))
+        Self::answer_sections(q, t, cx, inputs, chat, self.reply_to(id), desk)
+    }
+    fn write_answer_button(
+        kind: Kind,
+        label: &'static str,
+        input: gpui::Entity<crate::editor::Editor>,
+        t: Theme,
+        cx: &Context<Self>,
+        reply: impl Fn(&mut Self, Response, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<Div> {
+        let style = if kind == Kind::Text {
+            kit::Kind::Primary
+        } else {
+            kit::Kind::Secondary
+        };
+        kit::control(t, "write", label.into(), style, t.accent, Rail::Rest)
+            .px_2()
+            .on_click(cx.listener(move |s, _, _, cx| {
+                let text = input.read(cx).text.clone();
+                reply(s, Response::Write(text), cx);
+            }))
     }
     pub(crate) fn answer_controls(
         q: &Question,
         t: Theme,
         cx: &Context<Self>,
         inputs: Inputs<'_>,
-        mut chat: Option<Div>,
+        chat: Option<Div>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
-        let h = &q.header;
-        let button = |name: &'static str, text: &'static str, primary: bool, response: Response| {
+        let (fields, actions) = Self::answer_sections(q, t, cx, inputs, chat, reply, false);
+        fields.child(actions)
+    }
+
+    fn response_buttons<'a>(
+        t: Theme,
+        cx: &'a Context<Self>,
+        reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
+    ) -> impl Fn(&'static str, &'static str, bool, Response) -> gpui::Stateful<Div> + 'a {
+        move |name, text, primary, response| {
             let send = reply.clone();
             let kind = if primary {
                 kit::Kind::Primary
@@ -864,26 +1128,51 @@ impl Shell {
                 .on_click(cx.listener(move |s, _, _, cx| {
                     send(s, response.clone(), cx);
                 }))
-        };
+        }
+    }
+
+    fn answer_sections(
+        q: &Question,
+        t: Theme,
+        cx: &Context<Self>,
+        inputs: Inputs<'_>,
+        mut chat: Option<Div>,
+        reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
+        desk: bool,
+    ) -> (Div, Div) {
+        let h = &q.header;
+        let button = Self::response_buttons(t, cx, reply.clone());
         // Expanding a compact title on press moves the button before release.
         let mut body = stack()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(kit::tab_key);
-        let mut actions = row().justify_between();
+        let mut actions = if desk {
+            row().flex_wrap().justify_end()
+        } else {
+            row().justify_between()
+        };
+        let mut accept = None;
+        let mut always = inputs.always;
         if waiting(q) {
             if inputs.online && h.kind == Kind::Confirm {
-                body = body.child(
-                    row()
-                        .child(button("accept", "Accept", true, Response::Accept))
-                        .children(chat.take()),
-                );
+                let button = button("accept", "Accept", true, Response::Accept);
+                if desk {
+                    accept = Some(button);
+                } else {
+                    body = body.child(row().child(button).children(chat.take()));
+                }
             }
             if inputs.online && matches!(h.kind, Kind::Choice | Kind::Multi) {
-                body = body.child(Self::options(q, t, cx, inputs.marked, reply.clone()));
+                body = body.child(Self::options(
+                    q,
+                    t,
+                    cx,
+                    inputs.marked,
+                    always.take(),
+                    reply.clone(),
+                ));
             }
             if let Some(input) = inputs.editor {
-                let send = reply.clone();
-                let input = input.clone();
                 body = body
                     .child(label(
                         if h.kind == Kind::Text {
@@ -895,71 +1184,78 @@ impl Shell {
                     ))
                     .child(input.clone());
                 if !inputs.online {
-                    return body;
+                    return (body, div());
                 }
-                actions = actions.child(
-                    kit::control(
-                        t,
-                        "write",
-                        "Send answer".into(),
-                        if h.kind == Kind::Text {
-                            kit::Kind::Primary
-                        } else {
-                            kit::Kind::Secondary
-                        },
-                        t.accent,
-                        Rail::Rest,
-                    )
-                    .px_2()
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        let text = input.read(cx).text.clone();
-                        send(s, Response::Write(text), cx);
-                    })),
+                let inline = desk && h.kind == Kind::Design;
+                let submit = Self::write_answer_button(
+                    h.kind,
+                    if inline {
+                        "Send written answer"
+                    } else {
+                        "Send answer"
+                    },
+                    input.clone(),
+                    t,
+                    cx,
+                    reply,
                 );
+                if inline {
+                    body = body.child(row().child(submit));
+                } else if let Some(always) = always {
+                    actions = actions.child(row().child(submit).child(always));
+                } else {
+                    actions = actions.child(submit);
+                }
             }
             if !inputs.online {
-                return body;
+                return (body, div());
             }
-            actions = actions.child(
-                kit::group(t)
-                    .ml_auto()
-                    .child(
-                        button(
-                            "ask",
-                            "Ask for more evidence",
-                            false,
-                            Response::RequestEvidence,
-                        )
-                        .border_0(),
-                    )
-                    .when(h.status == Status::Open, |g| {
-                        g.child(button("later", "Not now", false, Response::SetAside).border_0())
-                    }),
+            let ask = button(
+                "ask",
+                "Ask for more evidence",
+                false,
+                Response::RequestEvidence,
             );
+            let later = (h.status == Status::Open)
+                .then(|| button("later", "Not now", false, Response::SetAside));
+            actions = actions.child(if desk {
+                row().child(ask).children(later).ml_auto()
+            } else {
+                secondary_actions(t, ask, later).ml_auto()
+            });
+            if desk && h.kind == Kind::Design {
+                body = body.children(chat.take());
+            }
         } else if inputs.online && h.status == Status::Answered {
             actions = actions.child(button("reopen", "Change answer", false, Response::Reopen));
         }
         if inputs.online && inputs.resend {
             actions = actions.child(button("retry", "Resend", false, Response::Resend));
         }
-        body.child(actions.children(chat))
+        (body, actions.children(chat).children(accept))
     }
     fn options(
         q: &Question,
         t: Theme,
         cx: &Context<Self>,
         checked: Option<&std::collections::BTreeSet<usize>>,
+        always: Option<gpui::Stateful<Div>>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
         let multi = q.header.kind == Kind::Multi;
-        let mut options = stack().gap_1().child(label(
+        let heading = label(
             if multi {
                 "Choose one or more"
             } else {
                 "Choose one to answer"
             },
             t,
-        ));
+        );
+        let heading = match always {
+            Some(always) => row().justify_between().child(heading).child(always),
+            None => heading,
+        };
+        let mut options = stack().gap_1().child(heading);
         let mut selected = Vec::new();
         for (n, opt) in q.header.options.iter().enumerate() {
             let marked = checked.is_some_and(|set| set.contains(&n));
@@ -1007,21 +1303,7 @@ impl Shell {
                     }))
                     .border_color(rgb(if recommended { t.accent } else { t.background }))
                     .when(multi, |d| {
-                        d.aria_toggled(if marked {
-                            gpui::Toggled::True
-                        } else {
-                            gpui::Toggled::False
-                        })
-                        .child(
-                            div()
-                                .size(px(18.))
-                                .flex_none()
-                                .rounded(px(5.))
-                                .border_2()
-                                .border_color(rgb(t.needs_you))
-                                .bg(rgb(t.well))
-                                .when(marked, |b| b.child(Icon::Check.draw(14., t.accent))),
-                        )
+                        d.aria_toggled(toggled(marked)).child(check_mark(t, marked))
                     })
                     .child(text)
                     .when(!multi, |d| d.child(Icon::Right.draw(14., t.accent)))

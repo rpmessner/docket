@@ -262,15 +262,23 @@ impl Shell {
         }
         out
     }
-    fn decisions(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Vec<Div> {
+    fn decisions(
+        &self,
+        repo: &Repository,
+        only: Option<&str>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Vec<Div> {
         let mut sections = repo
             .new_tickets()
             .into_iter()
+            .filter(|ticket| only.is_none_or(|id| ticket.id == id))
             .map(|ticket| self.new_row(super::Source::Local(repo), ticket, t, cx))
             .collect::<Vec<_>>();
         sections.extend(
             repo.list(None, Some("epic"))
                 .into_iter()
+                .filter(|ticket| only.is_none_or(|id| ticket.id == id))
                 .filter_map(|ticket| {
                     let count = repo.finished_epic(&ticket.id)?;
                     let actions = self.finished_controls(repo, &ticket.id, false, t, cx)?;
@@ -283,7 +291,10 @@ impl Shell {
                     ))
                 }),
         );
-        let waiting = repo.waiting_go(self.live.as_ref());
+        let mut waiting = repo.waiting_go(self.live.as_ref());
+        if let Some(id) = only {
+            waiting.retain(|ticket| ticket.id == id);
+        }
         let count = sections.len().saturating_add(waiting.len());
         if count > 0 {
             sections.insert(
@@ -291,24 +302,14 @@ impl Shell {
                 group("Needs your decision", count, Icon::Pen, t.needs_you, t),
             );
         }
-        let ready = waiting.partition_point(|ticket| {
-            graph::state(repo, ticket, self.live.as_ref()) == graph::State::Ready
-        });
-        let rows: Vec<_> = waiting
-            .into_iter()
-            .map(|ticket| (ticket, check(ticket)))
-            .collect();
-        if ready > 0 {
-            let ids = rows
-                .iter()
-                .take(ready)
-                .filter(|(_, proposal)| proposal.gaps.is_empty())
-                .map(|(ticket, _)| ticket.id.clone())
-                .collect();
-            sections.push(self.go_bar(t, ids, ready, cx));
+        if only.is_none()
+            && let Some(batch) = self.ready_go_bar(repo, &waiting, t, cx)
+        {
+            sections.push(batch);
         }
         let date = today();
-        for (ticket, proposal) in rows {
+        for ticket in waiting {
+            let proposal = check(ticket);
             let age = match days_ago(&date, &ticket.created) {
                 Some(0) => "today".into(),
                 Some(days) => format!("{days}d"),
@@ -318,7 +319,73 @@ impl Shell {
         }
         sections
     }
+    fn ready_go_bar(
+        &self,
+        repo: &Repository,
+        waiting: &[&Ticket],
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let ready = waiting.iter().take_while(|ticket| {
+            graph::state(repo, ticket, self.live.as_ref()) == graph::State::Ready
+        });
+        let count = ready.clone().count();
+        (count > 0).then(|| {
+            self.go_bar(
+                t,
+                ready
+                    .filter(|ticket| check(ticket).gaps.is_empty())
+                    .map(|ticket| ticket.id.clone())
+                    .collect(),
+                count,
+                cx,
+            )
+        })
+    }
+
+    pub(crate) fn desk_ready_go(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        if self.all_projects() {
+            return None;
+        }
+        let repo = self.repo()?;
+        self.ready_go_bar(repo, &repo.waiting_go(self.live.as_ref()), t, cx)
+    }
+
     pub(crate) fn go_panel(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
+        self.go_content(repo, None, t, cx)
+    }
+    pub(crate) fn needs_you_go(
+        &self,
+        repo: &Repository,
+        id: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        if self.desk_go_reader(id) {
+            if let Some(ticket) = repo
+                .new_tickets()
+                .into_iter()
+                .find(|ticket| ticket.id == id)
+            {
+                return self.desk_go_proposal(repo, ticket, t, cx);
+            }
+            if let Some(ticket) = repo
+                .waiting_go(self.live.as_ref())
+                .into_iter()
+                .find(|ticket| ticket.id == id)
+            {
+                return self.desk_go_ready(repo, ticket, t, cx);
+            }
+        }
+        self.go_content(repo, Some(id), t, cx)
+    }
+    fn go_content(
+        &self,
+        repo: &Repository,
+        only: Option<&str>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let status = self.model.as_ref().and_then(|model| {
             if model.parked.contains(&repo.root) {
                 Some("Project parked")
@@ -332,9 +399,9 @@ impl Shell {
             .into_iter()
             .map(|message| column().p_3().map(crate::hit!(message)).child(message))
             .collect();
-        sections.extend(self.decisions(repo, t, cx));
-        sections.extend(self.requests(repo, t, cx));
-        sections.extend(self.ledger(repo, t, cx));
+        sections.extend(self.decisions(repo, only, t, cx));
+        sections.extend(self.requests(repo, only, t, cx));
+        sections.extend(self.ledger(repo, only, t, cx));
         if sections.is_empty() {
             sections.push(Self::empty_go(repo, t));
         }

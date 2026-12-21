@@ -1,7 +1,7 @@
 //! Edge scroll cues for vertically scrolling panes.
 use crate::theme::Theme;
 use gpui::{
-    Bounds, Div, Pixels, ScrollHandle, UniformListScrollHandle, canvas, div, fill,
+    Bounds, Div, ListState, Pixels, ScrollHandle, UniformListScrollHandle, canvas, div, fill,
     linear_color_stop, linear_gradient, point, prelude::*, px, rgba, size,
 };
 
@@ -121,6 +121,18 @@ fn paint_bottom_cue(window: &mut gpui::Window, bounds: Bounds<Pixels>, bg: u32, 
     }
 }
 
+fn paint_edges(window: &mut gpui::Window, bounds: Bounds<Pixels>, state: Edges, bg: u32, t: Theme) {
+    if u32::from(bounds.size.height) == 0 {
+        return;
+    }
+    if state.top {
+        paint_fade(window, bounds, bg, TOP_FADE_HEIGHT, true);
+    }
+    if state.bottom {
+        paint_bottom_cue(window, bounds, bg, t);
+    }
+}
+
 fn paint_for(
     window: &mut gpui::Window,
     bounds: Bounds<Pixels>,
@@ -128,16 +140,13 @@ fn paint_for(
     bg: u32,
     t: Theme,
 ) {
-    if u32::from(bounds.size.height) == 0 {
-        return;
-    }
-    let state = edges(u32::from(handle.max_offset().y), handle.offset().y);
-    if state.top {
-        paint_fade(window, bounds, bg, TOP_FADE_HEIGHT, true);
-    }
-    if state.bottom {
-        paint_bottom_cue(window, bounds, bg, t);
-    }
+    paint_edges(
+        window,
+        bounds,
+        edges(u32::from(handle.max_offset().y), handle.offset().y),
+        bg,
+        t,
+    );
 }
 
 pub(crate) fn wrap_fitted(
@@ -187,6 +196,36 @@ pub(crate) fn wrap_list(
                 move |bounds, (), window, _| {
                     let base = handle.0.borrow().base_handle.clone();
                     paint_for(window, bounds, &base, bg, t);
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+}
+
+pub(crate) fn wrap_variable_list(
+    content: impl IntoElement,
+    state: &ListState,
+    bg: u32,
+    t: Theme,
+) -> Div {
+    let state = state.clone();
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(content)
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    let edges = edges(
+                        u32::from(state.max_offset_for_scrollbar().y),
+                        state.scroll_px_offset_for_scrollbar().y,
+                    );
+                    paint_edges(window, bounds, edges, bg, t);
                 },
             )
             .absolute()

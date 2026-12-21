@@ -1416,6 +1416,7 @@ impl Shell {
                 .get(&key)
                 .map(|(_, editor)| editor),
             marked: d.map(|d| &d.marked),
+            always: None,
             resend,
             online,
         };

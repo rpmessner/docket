@@ -6,10 +6,13 @@ use super::{
 use crate::theme::Icon;
 use crate::theme::Theme;
 use crate::{kit, model::Checkout};
+use std::collections::BTreeMap;
 mod actions;
 use gpui::{Div, div, prelude::*, rgb};
 
 const HEADER_HELP: &str = "Approve records your assent in docket; Send back asks the coordinator for a fix. Neither merges or changes the pull request.";
+
+type QueueRow<'a> = (&'a Checkout, &'a Pull, &'a super::Cache);
 
 fn pull_color(t: Theme, state: State) -> u32 {
     match state {
@@ -20,6 +23,7 @@ fn pull_color(t: Theme, state: State) -> u32 {
         | State::Checking
         | State::MissingEvidence
         | State::OtherTarget
+        | State::Release
         | State::Unrecorded
         | State::Stacked => t.muted,
         State::Failing | State::Conflicts | State::SentBack => t.colors[2],
@@ -112,6 +116,41 @@ fn pull_summary(title: Div, meta: Div) -> Div {
         .child(title)
         .child(meta.map(crate::hit!("pull metadata")))
 }
+fn identifier_note(
+    text: String,
+    prefix_len: usize,
+    color: u32,
+    cx: &gpui::App,
+) -> gpui::StyledText {
+    let style = gpui::TextStyle {
+        color: rgb(color).into(),
+        font_family: crate::theme::ui_font(cx).into(),
+        ..Default::default()
+    };
+    let mut identifier = style.to_run(text.len().saturating_sub(prefix_len));
+    identifier.font.family = crate::theme::mono(cx).into();
+    gpui::StyledText::new(text).with_runs(vec![style.to_run(prefix_len), identifier])
+}
+
+fn merge_blocker_line(p: &Pull, t: Theme, cx: &gpui::App) -> Option<Div> {
+    if p.explanation.release_target {
+        return None;
+    }
+    let (prefix, ids) = match p.open_blockers() {
+        [] => return None,
+        [id] => ("Merge blocked by ticket ", id.clone()),
+        ids => ("Merge blocked by tickets ", ids.join(", ")),
+    };
+    let text = format!("{prefix}{ids}");
+    Some(
+        div()
+            .text_size(gpui::px(12.))
+            .line_height(gpui::px(18.))
+            .map(crate::hit!(text.clone()))
+            .child(identifier_note(text, prefix.len(), t.colors[2], cx)),
+    )
+}
+
 fn earlier_receipt(t: Theme, label: String) -> Div {
     div()
         .text_sm()
@@ -160,6 +199,7 @@ fn combined_pull_header(
         | State::Checking
         | State::SentBack
         | State::OtherTarget
+        | State::Release
         | State::Unrecorded
         | State::Stacked => None,
     };
@@ -190,7 +230,7 @@ fn combined_pull_header(
         .children(ticket.map(|id| crate::number::pull_header_copy(id, t)))
         .child(
             kit::status_receipt(t, status.into(), color, icon)
-                .map(crate::hit!(format!("pull status #{number}")))
+                .map(crate::hit!(format!("Pull {name} #{number} {status}")))
                 .h(gpui::px(22.))
                 .px(gpui::px(8.))
                 .text_size(gpui::px(11.)),
@@ -354,7 +394,7 @@ impl Shell {
         let state = cache.decision(p);
         let status = match state {
             State::Approved => "Approved",
-            State::Mergeable => "Ready",
+            State::Mergeable => "Mergeable",
             State::MissingEvidence => "Not ready: design evidence",
             State::Checking if !p.evidence.pictures().is_empty() => "Cannot check design",
             State::Checking => "Checking design evidence",
@@ -364,10 +404,10 @@ impl Shell {
             State::Pending => "Pending",
             State::SentBack => "Sent back",
             State::OtherTarget => "Other target branch",
-            State::Unrecorded => "Managed on GitHub",
+            State::Release | State::Unrecorded => "Managed on GitHub",
             State::Stacked => "Waiting on parent",
         };
-        let target = if cache.restricted() {
+        let target = if cache.restricted() || state == State::Release {
             format!(" · → {}", p.base_ref_name)
         } else {
             String::new()
@@ -397,7 +437,10 @@ impl Shell {
                 status,
                 repo.readable().and_then(|r| p.ticket_hint(r)),
             ))
-            .children(self.check_lines(p, t, false, cx))
+            .children(merge_blocker_line(p, t, cx))
+            .when(state != State::Release, |row| {
+                row.children(self.check_lines(p, t, false, cx))
+            })
             .child(
                 div()
                     .line_clamp(2)
@@ -409,6 +452,7 @@ impl Shell {
             .when_some(
                 match state {
                     State::OtherTarget => Some("You merge and deploy this one yourself."),
+                    State::Release => Some("Release branch"),
                     State::Unrecorded => Some("Not from Docket. Managed on GitHub."),
                     State::Stacked => Some("Waiting for the one below it."),
                     State::Mergeable
@@ -435,17 +479,90 @@ impl Shell {
                 row.child(self.pulls.earlier_label(&earlier))
             })
             .on_click(cx.listener(move |s, _, _, cx| {
-                if s.all_projects() && s.desk.decision == crate::State::Pulls {
-                    s.set_row(crate::scope::Row::Pull(root.clone(), url.clone()));
-                    if !s.selectable_pull(&url)
-                        || s.decision_transition(crate::Event::Pick, Some(url.clone()))
-                            .is_err()
-                    {
-                        s.set_row(crate::scope::Row::List);
-                    }
-                    cx.notify();
-                }
+                s.open_listed_pull(&root, url.clone(), cx);
             }))
+    }
+
+    pub(crate) fn desk_pull_refresh(&self, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let busy = self.pulls.listings.iter().any(|(root, cache)| {
+            cache.busy()
+                && if self.all_projects() {
+                    !self.parked(root)
+                } else {
+                    self.decision_root() == Some(root.as_path())
+                }
+        });
+        let state = if busy {
+            kit::State::Busy("Refreshing…")
+        } else {
+            kit::State::Rest
+        };
+        kit::secondary(t, "desk-refresh", "Refresh".into(), state).on_click(cx.listener(
+            |s, _, _, cx| {
+                if s.desk_open_pulls() {
+                    s.pull_click("Refresh");
+                    s.fetch_pulls(super::Trigger::Manual, cx);
+                }
+            },
+        ))
+    }
+
+    fn queue_header(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let caches = || {
+            self.model
+                .iter()
+                .flat_map(|model| &model.repos)
+                .filter(|repo| repo.lists_pulls())
+                .filter_map(|repo| self.pulls.listings.get(&repo.root))
+        };
+        let oldest = caches()
+            .filter_map(|cache| Some((cache.last_read()?, cache)))
+            .min_by_key(|(read, _)| *read)
+            .and_then(|(_, cache)| cache.age(cx.background_executor().now()));
+        let busy = caches().any(super::Cache::busy);
+        let face = if busy {
+            kit::State::Busy("Refreshing…")
+        } else {
+            kit::State::Rest
+        };
+        let refresh = kit::secondary(t, "refresh-all-pulls", "Refresh".into(), face)
+            .flex_row_reverse()
+            .child(Icon::Refresh.draw(15., if busy { t.colors[0] } else { t.muted }))
+            .on_click(cx.listener(|shell, _, _, cx| {
+                if shell.combined_pull_queue() {
+                    shell.pull_click("Refresh");
+                    shell.fetch_pulls(super::Trigger::Manual, cx);
+                }
+            }));
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .flex_none()
+            .ml_auto()
+            .when_some(oldest, |row, age| {
+                row.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(t.muted))
+                        .map(crate::hit!(age.clone()))
+                        .child(age),
+                )
+            })
+            .child(refresh);
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(waiting_header(
+                t,
+                self.queue_count(true),
+                Some("Oldest first".into()),
+                self.decision_width() < 400,
+            ))
+            .child(controls)
     }
 
     pub(crate) fn combined_pulls(&self, t: Theme, cx: &Context<Self>) -> Div {
@@ -469,12 +586,7 @@ impl Shell {
                 )));
             }
         }
-        list = list.child(waiting_header(
-            t,
-            self.queue_count(true),
-            Some("Oldest first".into()),
-            false,
-        ));
+        list = list.child(self.queue_header(t, cx));
         let mut recorded = Vec::new();
         let mut stacked = Vec::new();
         let mut orphan_stacked = Vec::new();
@@ -487,7 +599,7 @@ impl Shell {
                     stacked.push(item);
                 }
                 decision::Scope::Stacked => orphan_stacked.push(item),
-                decision::Scope::OtherTarget => other_target.push(item),
+                decision::Scope::OtherTarget | decision::Scope::Release => other_target.push(item),
                 decision::Scope::Unrecorded => unrecorded.push(item),
             }
         }
@@ -498,7 +610,8 @@ impl Shell {
                 .map(|(_, p, _)| *p)
                 .collect()
         };
-        for (repo, p, cache) in recorded.into_iter().chain(orphan_stacked) {
+        list = self.combined_recorded_cards(list, recorded, &repo_stacked, t, cx);
+        for (repo, p, cache) in orphan_stacked {
             let children = repo_stacked(&repo.root);
             list = push_stack(list, p, &children, cache, true, t, &|pull| {
                 self.combined_pull_card(repo, pull, cache, t, cx)
@@ -537,6 +650,83 @@ impl Shell {
         }
         list
     }
+    fn combined_recorded_cards<'a>(
+        &self,
+        mut list: Div,
+        recorded: Vec<QueueRow<'a>>,
+        repo_stacked: &impl Fn(&std::path::Path) -> Vec<&'a Pull>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let mut sent = BTreeMap::<_, Vec<_>>::new();
+        let mut rest = Vec::new();
+        let render = |repo: &Checkout, pull: &Pull, cache: &super::Cache| {
+            if cache.scope(pull) == decision::Scope::Allowed {
+                self.listed_pull(repo, pull, t, cx)
+            } else {
+                self.combined_pull_card(repo, pull, cache, t, cx)
+            }
+        };
+        for (repo, p, cache) in recorded {
+            if cache.waiting(p) {
+                list = push_stack(
+                    list,
+                    p,
+                    &repo_stacked(&repo.root),
+                    cache,
+                    true,
+                    t,
+                    &|pull| render(repo, pull, cache),
+                );
+            } else if cache.decision(p) == State::SentBack {
+                sent.entry(&repo.root).or_default().push((repo, p, cache));
+            } else {
+                rest.push((repo, p, cache));
+            }
+        }
+        for (root, rows) in sent {
+            let name = crate::model::name(root);
+            let heading = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rgb(t.muted))
+                .map(crate::hit!(format!("Sent back in {name}")))
+                .child(t.mark(&name))
+                .child(name)
+                .child(div().flex_1().h(gpui::px(1.)).bg(rgb(t.border)));
+            let mut group = div().flex().flex_col().gap_2().mt_2().child(heading);
+            let children = repo_stacked(root);
+            for (repo, p, cache) in rows {
+                group = push_stack(group, p, &children, cache, true, t, &|pull| {
+                    render(repo, pull, cache)
+                });
+            }
+            list = list.child(group);
+        }
+        for (repo, p, cache) in rest {
+            list = push_stack(
+                list,
+                p,
+                &repo_stacked(&repo.root),
+                cache,
+                true,
+                t,
+                &|pull| {
+                    if pull.carried_from.is_some() && cache.scope(pull) == decision::Scope::Allowed
+                    {
+                        self.listed_pull(repo, pull, t, cx)
+                    } else {
+                        self.combined_pull_card(repo, pull, cache, t, cx)
+                    }
+                },
+            );
+        }
+        list
+    }
+
     fn unavailable_pulls(&self, repo: &Checkout, t: Theme) -> Option<Div> {
         self.model
             .as_ref()?
@@ -655,7 +845,7 @@ impl Shell {
                 decision::Scope::Allowed => recorded.push(p),
                 decision::Scope::Stacked if c.stacked_parent(p).is_some() => stacked.push(p),
                 decision::Scope::Stacked => orphan_stacked.push(p),
-                decision::Scope::OtherTarget => other_target.push(p),
+                decision::Scope::OtherTarget | decision::Scope::Release => other_target.push(p),
                 decision::Scope::Unrecorded => unrecorded.push(p),
             }
         }
@@ -712,8 +902,17 @@ impl Shell {
         let url = p.url.clone();
         let subject =
             crate::menu::Subject::Pull(repo.root.clone(), url.clone(), p.head_ref_oid.clone());
+        let combined = self.all_projects();
+        let id = if combined {
+            gpui::ElementId::from((
+                gpui::ElementId::Path(repo.root.as_path().into()),
+                format!("queue-{}", p.number),
+            ))
+        } else {
+            gpui::ElementId::from(("pull", p.number))
+        };
         self.pull_row(repo, p, t, cx, false)
-            .id(("pull", p.number))
+            .id(id)
             .group("ticket-number")
             .map(crate::hit!("pull row"))
             .map(crate::hit!(format!(
@@ -721,10 +920,31 @@ impl Shell {
                 crate::model::name(&repo.root),
                 p.number
             )))
-            .child(crate::menu::mark(cx, subject))
+            .when(!combined, |row| row.child(crate::menu::mark(cx, subject)))
             .cursor_pointer()
             .hover(|d| d.border_color(rgb(t.accent)))
-            .on_click(cx.listener(move |s, _, _, cx| s.open_pull_card(url.clone(), cx)))
+            .on_click(cx.listener({
+                let root = repo.root.clone();
+                move |s, _, _, cx| s.open_listed_pull(&root, url.clone(), cx)
+            }))
+    }
+
+    fn open_listed_pull(&mut self, root: &std::path::Path, url: String, cx: &mut Context<Self>) {
+        if !self.all_projects() {
+            self.open_pull_card(url, cx);
+            return;
+        }
+        if self.desk.decision == crate::State::Pulls {
+            self.set_row(crate::scope::Row::Pull(root.to_owned(), url.clone()));
+            if !self.selectable_pull(&url)
+                || self
+                    .decision_transition(crate::Event::Pick, Some(url))
+                    .is_err()
+            {
+                self.set_row(crate::scope::Row::List);
+            }
+            cx.notify();
+        }
     }
 
     fn open_pull_card(&mut self, url: String, cx: &mut Context<Self>) {
@@ -761,7 +981,7 @@ impl Shell {
                 Some(Event::Approve) | None => None,
             }
         };
-        let (label, failed, loading) = self.pulls.description.card_label(pull);
+        let (label, failed, loading) = self.pulls.description.card_label(root, pull);
         let screenshots = pull.screenshots > 0 && !loading;
         let retry = (screenshots && failed == pull.screenshots).then_some(label);
         Some((crate::menu::Target::Pull { screenshots, fix }, retry))
@@ -771,13 +991,14 @@ impl Shell {
         root: &std::path::Path,
         url: String,
         action: crate::menu::Action,
+        w: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
         use crate::menu::Action;
         match action {
             Action::OpenPull => self.open_pull_card(url, cx),
             Action::OpenGithub => self.launch_pull(url, cx),
-            Action::ViewScreenshots => self.card_screenshots(&url, cx),
+            Action::ViewScreenshots => self.card_screenshots(root, &url, w, cx),
             Action::SendBack | Action::SendAgain => {
                 if let Some(pull) = self.pull(&url).cloned() {
                     let event = if action == Action::SendAgain {
@@ -835,14 +1056,31 @@ impl Shell {
             })),
         )
     }
-    pub(crate) fn pull_description(&self, repo: &Checkout, t: Theme, cx: &Context<Self>) -> Div {
+    pub(crate) fn pull_description(
+        &self,
+        repo: &Checkout,
+        rail: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Div, Option<Div>) {
         let Some(p) = self.desk.pull.as_deref().and_then(|url| self.pull(url)) else {
-            return div().child("This pull request is no longer in the open list.");
+            return (
+                div().child("This pull request is no longer in the open list."),
+                None,
+            );
         };
+        let (summary, actions) = self.pull_row_parts(repo, p, true, rail, t, cx);
         let card = div()
             .flex()
             .flex_col()
             .gap_2()
+            .when(rail, |d| {
+                d.child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                    "Pull request #{} · Head {}",
+                    p.number,
+                    p.head_ref_oid.chars().take(12).collect::<String>()
+                )))
+            })
             .when(self.all_projects(), |d| {
                 d.child(
                     div()
@@ -850,18 +1088,24 @@ impl Shell {
                         .child(crate::model::name(&repo.root)),
                 )
             })
-            .child(self.pull_row(repo, p, t, cx, true).flex_none());
+            .child(summary.flex_none());
         let blocks = &self.pulls.description.blocks;
         if blocks.is_empty() {
-            return card.child(
-                div()
-                    .p_3()
-                    .text_color(rgb(t.muted))
-                    .child("No description provided."),
+            return (
+                card.child(
+                    div()
+                        .p_3()
+                        .text_color(rgb(t.muted))
+                        .child("No description provided."),
+                ),
+                actions,
             );
         }
         let prose = crate::prose::Prose::new(t, self, cx).pull();
-        card.children(blocks.iter().enumerate().map(|(i, b)| prose.block(i, b)))
+        (
+            card.children(blocks.iter().enumerate().map(|(i, b)| prose.block(i, b))),
+            actions,
+        )
     }
     pub(crate) fn read_only_pull(
         t: Theme,
@@ -905,10 +1149,24 @@ impl Shell {
         cache: Option<&super::Cache>,
         t: Theme,
         expanded: bool,
+        repo_chip: Option<Div>,
     ) -> Div {
-        let (status, reason) = p.status();
         let muted = cache.is_some_and(|c| c.scope(p) != decision::Scope::Allowed);
-        let show_target = cache.is_some_and(super::Cache::restricted);
+        let carried = p.carried_from.is_some() && !muted;
+        let (status, reason) = if p.explanation.release_target {
+            (State::Release, None)
+        } else if carried {
+            (State::Approved, None)
+        } else {
+            p.status()
+        };
+        let status_label = if status == State::Release {
+            "Managed on GitHub".to_owned()
+        } else {
+            format!("{status:?}")
+        };
+        let show_target =
+            status == State::Release || carried || cache.is_some_and(super::Cache::restricted);
         let color = if muted {
             t.muted
         } else {
@@ -952,7 +1210,8 @@ impl Shell {
                     .when(!matches!(status, State::Failing | State::Conflicts), |d| {
                         d.child(Theme::spot(color))
                     })
-                    .child(pane.plain(cx, format!("{status:?}"))),
+                    .map(crate::hit!(status_label.clone()))
+                    .child(pane.plain(cx, status_label)),
             )
             .when_some(reason, |meta, text| {
                 meta.child(div().child(pane.plain(cx, text)))
@@ -986,10 +1245,16 @@ impl Shell {
                         )
                     }),
             );
-        pull_summary(title, meta)
+        pull_summary(title, meta.children(repo_chip)).children(merge_blocker_line(p, t, cx))
     }
-    fn review_question(&mut self, root: &std::path::Path, id: &str, cx: &mut Context<Self>) {
-        if self.decision_root() != Some(root) {
+    fn review_question(
+        &mut self,
+        root: &std::path::Path,
+        url: &str,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pull_action_checkout(root, url).is_none() {
             return;
         }
         if self.all_projects() {
@@ -999,17 +1264,12 @@ impl Shell {
             self.activate(crate::Event::ShowQuestions, Some(id.to_owned()), cx);
         }
     }
-    fn screenshot_button(&self, p: &Pull, t: Theme, cx: &Context<Self>) -> Div {
-        let (mut label, failed, loading) = self.pulls.description.card_label(p);
-        if !loading
-            && failed == 0
-            && !p.review.images.is_empty()
-            && p.review.gaps.is_empty()
-            && p.evidence.available()
-        {
-            let n = p.review.images.len() / 2;
-            label = format!("{label} · {n} {}", if n == 1 { "pair" } else { "pairs" });
-        }
+    fn screenshot_button(&self, repo: &Checkout, p: &Pull, t: Theme, cx: &Context<Self>) -> Div {
+        let (label, failed, loading) = super::images::browser::label(p).map_or_else(
+            || self.pulls.description.card_label(&repo.root, p),
+            |label| (label, 0, false),
+        );
+        let root = repo.root.clone();
         let url = p.url.clone();
         let state = if loading {
             kit::State::Disabled
@@ -1025,9 +1285,9 @@ impl Shell {
             .text_size(gpui::px(12.))
             .flex_row_reverse()
             .child(Icon::Layers.draw(14., t.foreground))
-            .on_click(cx.listener(move |shell, _, _, cx| {
+            .on_click(cx.listener(move |shell, _, w, cx| {
                 cx.stop_propagation();
-                shell.card_screenshots(&url, cx);
+                shell.card_screenshots(&root, &url, w, cx);
             }));
         // Borrow space from the card padding and gap without moving the title.
         div()
@@ -1036,6 +1296,7 @@ impl Shell {
             .gap_2()
             .min_w_0()
             .max_w(gpui::relative(0.78))
+            .mr_1()
             .my(gpui::px(-4.))
             .child(button)
             .when(failed > 0, |d| {
@@ -1169,6 +1430,17 @@ impl Shell {
         cx: &Context<Self>,
         expanded: bool,
     ) -> Div {
+        self.pull_row_parts(repo, p, expanded, false, t, cx).0
+    }
+    fn pull_row_parts(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        expanded: bool,
+        rail: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Div, Option<Div>) {
         let pane = if expanded {
             crate::selection::Pane::PullCard
         } else {
@@ -1192,12 +1464,31 @@ impl Shell {
             t,
             stripe,
             format!("Local · {}", crate::model::name(&repo.root)),
-            (!expanded && p.screenshots > 0).then(|| self.screenshot_button(p, t, cx)),
+            (!expanded && p.screenshots > 0).then(|| self.screenshot_button(repo, p, t, cx)),
             ticket.filter(|_| !expanded),
         )
         .map(crate::hit!("measured pull"))
-        .child(Self::pull_content(cx, pane, p, cache, t, expanded))
-        .children(self.check_lines(p, t, expanded, cx));
+        .child(Self::pull_content(
+            cx,
+            pane,
+            p,
+            cache,
+            t,
+            expanded,
+            (self.all_projects() && !expanded).then(|| {
+                let name = crate::model::name(&repo.root);
+                t.pill(t.muted)
+                    .flex_none()
+                    .text_size(gpui::px(11.5))
+                    .whitespace_nowrap()
+                    .map(crate::hit!(format!("Repo chip {name}")))
+                    .child(name)
+            }),
+        ))
+        .children(self.approval_notice_line(repo, p, state, t, cx))
+        .when(state != State::Release, |row| {
+            row.children(self.check_lines(p, t, expanded, cx))
+        });
         if let Some(earlier) = cache.and_then(|c| c.stale(p, questions)) {
             block = block.child(earlier_receipt(t, self.pulls.earlier_label(&earlier)));
         }
@@ -1210,7 +1501,7 @@ impl Shell {
                 )
                 .child(div().flex_1());
         }
-        if let Some(panel) = self.evidence_panel(p, t, cx) {
+        if let Some(panel) = self.aligned_evidence_panel(p, t, cx) {
             block = block.child(panel);
         }
         if !p.review.gaps.is_empty()
@@ -1219,6 +1510,7 @@ impl Shell {
                 State::SentBack
                     | State::Approved
                     | State::OtherTarget
+                    | State::Release
                     | State::Unrecorded
                     | State::Stacked
             )
@@ -1229,14 +1521,40 @@ impl Shell {
                     .child("Send back asks the coordinator for the missing evidence."),
             );
         }
-        let chat = ticket.and_then(|id| self.local_chat(id, t, cx));
-        // Chat follows the existing decision controls in keyboard order.
-        let row = row.children(chat.map(|button| button.tab_index(1).tab_stop(false).tab_group()));
+        let row = row.children(self.pull_row_chat(repo, p, t, cx));
         let actions = if state == State::Unrecorded && expanded {
             self.record_actions(repo, p, t, cx)
         } else {
             self.pull_actions(repo, p, state, row, t, cx)
         };
-        block.child(actions)
+        if rail {
+            (block, Some(actions))
+        } else {
+            (block.child(actions), None)
+        }
+    }
+
+    fn pull_row_chat(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let repo = repo.readable()?;
+        let id = p.ticket_hint(repo)?;
+        let button = if self.combined_pull_queue() {
+            self.pull_chat(repo, id, t, cx)
+        } else {
+            self.local_chat(id, t, cx)
+        }?;
+        Some(
+            button
+                .relative()
+                .right_1()
+                .tab_index(1)
+                .tab_stop(false)
+                .tab_group(),
+        )
     }
 }

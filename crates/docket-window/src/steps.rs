@@ -12,11 +12,10 @@ use crate::{
     },
 };
 use docket_core::{
-    Role,
-    steps::{Action, Notice, OwnerStep, State, Steps},
+    owner_ops::{self, StepError, StepNoticeAttempt as Attempt, StepOutcome},
+    steps::{OwnerStep, State, Steps},
 };
 use gpui::{Div, Entity, ScrollHandle, SharedString, div, prelude::*, px, rgb};
-use results::Attempt;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -164,6 +163,10 @@ impl Panel {
         self.focus = id;
         self.scroll = ScrollHandle::default();
     }
+    pub(super) fn open_in_desk(&mut self, id: &str) {
+        self.focus(Some(id.to_owned()));
+        self.opened.insert(id.to_owned());
+    }
     pub(super) fn snapshot(&self) -> Self {
         let scroll = ScrollHandle::default();
         scroll.set_offset(self.scroll.offset());
@@ -191,6 +194,22 @@ impl Panel {
         self.draft.clear();
     }
 }
+fn step_outcome(response: Option<&(Field, String)>) -> StepOutcome<'_> {
+    match response {
+        None => StepOutcome::Done(None),
+        Some((Field::Result, text)) => StepOutcome::Done(Some(text)),
+        Some((Field::Reason, text)) => StepOutcome::CannotDo(text),
+    }
+}
+
+fn step_error(error: &StepError) -> String {
+    match error {
+        StepError::EmptyReason => "Enter a reason before sending.".into(),
+        StepError::EmptyResult => "Enter a result or cancel and choose Done.".into(),
+        StepError::Save(e) => format!("Could not save step: {e}"),
+    }
+}
+
 fn outcome(state: State) -> &'static str {
     match state {
         State::Done => "Done",
@@ -261,6 +280,22 @@ pub(super) fn history_row(record: &OwnerStep, t: Theme, cx: &Context<Shell>) -> 
             )
         })
 }
+fn step_warning(t: Theme, id: &str) -> Div {
+    crate::kit::unreadable_record(t, "Step unreadable")
+        .mt_3()
+        .mb_2()
+        .child(
+            div()
+                .w_full()
+                .truncate()
+                .font_family("monospace")
+                .text_size(px(11.))
+                .text_color(rgb(t.muted))
+                .child(id.escape_debug().to_string()),
+        )
+        .map(crate::hit!(format!("step unreadable {id}")))
+}
+
 impl Shell {
     pub(super) fn owner_rows(&self, index: usize) -> &[OwnerStep] {
         self.model
@@ -273,6 +308,61 @@ impl Shell {
             .iter()
             .filter(|r| r.state == State::Open)
             .count()
+    }
+    pub(crate) fn needs_you_step(
+        &self,
+        index: usize,
+        id: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let root = &self.model.as_ref()?.repos.get(index)?.root;
+        let record = self.owner_rows(index).iter().find(|step| step.id == id)?;
+        let route = self
+            .model
+            .as_ref()?
+            .routes
+            .get(root)
+            .filter(|route| route.route.address().is_none())
+            .map(|route| route.route.to_string());
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .px_4()
+            .pt_2()
+            .children(self.result_list(root, route.as_deref(), t, cx));
+        let mut rail = None;
+        if record.state == State::Open {
+            let (fields, actions) = self.step_response_controls(record, true, t, cx);
+            content = content.child(self.step_row(record, t, cx)).children(fields);
+            rail = Some(Self::review_action_rail(actions.justify_end(), t));
+        } else {
+            content = content.child(
+                history_row(record, t, cx).when_some(record.ticket.as_deref(), |row, id| {
+                    crate::number::named_line(row, &record.id, id, t)
+                }),
+            );
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(crate::scroll_cue::wrap(
+                    div()
+                        .id("review-step")
+                        .track_scroll(&self.steps.scroll)
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(content),
+                    &self.steps.scroll,
+                    t.background,
+                    t,
+                ))
+                .children(rail),
+        )
     }
     pub(super) fn step_list(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut list = div()
@@ -296,6 +386,12 @@ impl Shell {
                     .child("Could not read your steps. Check the repository notice."),
             );
         }
+        let unreadable = self
+            .model
+            .as_ref()
+            .and_then(|m| m.unreadable_step_records.get(&root))
+            .map_or(&[][..], Vec::as_slice);
+        list = list.children(unreadable.iter().map(|id| step_warning(t, id)));
         // The footer already explains the current missing or ambiguous route.
         // Preserve unrelated send failures and receipts from an earlier route.
         let route_problem = self
@@ -312,7 +408,7 @@ impl Shell {
             .iter()
             .partition(|s| s.state == State::Open);
         open.sort_by_key(|s| Some(&s.id) != self.steps.focus.as_ref());
-        if open.is_empty() {
+        if open.is_empty() && unreadable.is_empty() {
             list = list.child(
                 div()
                     .relative()
@@ -399,8 +495,11 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        let hold = self.repo()?.owner_hold(id, self.live.as_ref())?;
-        let step = self.owner_rows(self.repo).iter().find(|s| {
+        let index = self.step_action_index()?;
+        let model = self.model.as_ref()?;
+        let repo = model.repos.get(index)?.readable()?;
+        let hold = repo.owner_hold(id, self.live.as_ref())?;
+        let step = model.complete_steps(&repo.root).iter().find(|s| {
             s.ticket.as_deref() == Some(id) && s.created == hold.at && s.state == State::Open
         })?;
         let row = div()
@@ -443,6 +542,12 @@ impl Shell {
         link.on_click(cx.listener(move |s, event, _, cx| {
             if s.selection.is_click(event) {
                 if ticket {
+                    if let Some(root) = s.ledger_work_root().map(std::path::Path::to_owned)
+                        && s.all_projects()
+                        && !s.target_project(&root)
+                    {
+                        return;
+                    }
                     s.evidence.error = s.open_decision_ticket(&target).err();
                 } else {
                     s.open_step_link(&target);
@@ -523,7 +628,7 @@ impl Shell {
             .border_b_1()
             .border_color(rgb(t.border))
             .child(self.step_heading(r, text, t, cx))
-            .when_some(self.checkout_root(), |d, root| {
+            .when_some(self.decision_root(), |d, root| {
                 d.child(crate::menu::mark(
                     cx,
                     crate::menu::Subject::Step(root.to_owned(), r.id.clone()),
@@ -616,8 +721,22 @@ impl Shell {
                 })),
             )
     }
-    fn step_actions(&self, record: &OwnerStep, mut row: Div, t: Theme, cx: &Context<Self>) -> Div {
+    fn step_actions(&self, record: &OwnerStep, row: Div, t: Theme, cx: &Context<Self>) -> Div {
+        if self.desk_step_reader(&record.id) {
+            return row;
+        }
+        let (fields, actions) = self.step_response_controls(record, false, t, cx);
+        row.children(fields).child(actions)
+    }
+    fn step_response_controls(
+        &self,
+        record: &OwnerStep,
+        desk: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Vec<Div>, Div) {
         use crate::kit::{self, State::Rest};
+        let mut fields = Vec::new();
         let id = record.id.clone();
         let mut actions = div().flex().flex_wrap().items_center().gap_2().pt_1();
         let editing = self
@@ -628,18 +747,18 @@ impl Shell {
             .map(|(_, field)| *field);
         if let Some(text) = &record.copy {
             let line = self.copy_line(&id, text, t, cx);
-            if self.desk.layout.narrow() && editing.is_none() {
+            if !desk && self.desk.layout.narrow() && editing.is_none() {
                 actions = actions.child(line);
             } else {
-                row = row.child(line);
+                fields.push(line);
             }
         }
         if self.steps.pending.contains(&id) {
-            return row.child(actions.child("Saving…"));
+            return (fields, actions.child("Saving…"));
         }
         if let Some(field) = editing {
             let send = field.send_label();
-            row = row.child(field.input(t, self.steps.editor.clone(), &self.steps.draft));
+            fields.push(field.input(t, self.steps.editor.clone(), &self.steps.draft));
             actions = actions
                 .child(
                     kit::secondary(t, "step-cancel", "Cancel".into(), Rest).on_click(cx.listener(
@@ -678,7 +797,8 @@ impl Shell {
                 );
             }
         }
-        row.child(
+        (
+            fields,
             actions.children(
                 record
                     .ticket
@@ -758,31 +878,35 @@ impl Shell {
         self.steps.editing = Some((key, kind));
         cx.notify();
     }
+    fn step_action_index(&self) -> Option<usize> {
+        if self.ledger_work_root().is_some() {
+            self.decision_index()
+        } else {
+            self.ticket_index()
+        }
+    }
     fn respond_step(
         &mut self,
         id: &str,
         response: Option<(Field, String)>,
         cx: &mut Context<Self>,
     ) {
-        let Some(root) = self.repo().map(|r| r.root.clone()) else {
+        let Some(index) = self.step_action_index() else {
             return;
         };
-        let Some(seen) = self
-            .owner_rows(self.repo)
-            .iter()
-            .find(|r| r.id == id)
-            .cloned()
+        let Some(root) = self
+            .model
+            .as_ref()
+            .and_then(|model| model.repos.get(index))
+            .map(|repo| repo.root.clone())
         else {
             return;
         };
-        if let Some((kind, text)) = &response
-            && text.trim().is_empty()
-        {
-            let message = match kind {
-                Field::Reason => "Enter a reason before sending.",
-                Field::Result => "Enter a result or cancel and choose Done.",
-            };
-            self.steps.errors.insert(id.to_owned(), message.into());
+        let Some(seen) = self.owner_rows(index).iter().find(|r| r.id == id).cloned() else {
+            return;
+        };
+        if let Err(error) = step_outcome(response.as_ref()).validate() {
+            self.steps.errors.insert(id.to_owned(), step_error(&error));
             cx.notify();
             return;
         }
@@ -795,12 +919,7 @@ impl Shell {
             let target = root.clone();
             let result = cx
                 .background_spawn(async move {
-                    let action = match &response {
-                        None => Action::Done(None),
-                        Some((Field::Result, text)) => Action::Done(Some(text)),
-                        Some((Field::Reason, text)) => Action::CannotDo(text),
-                    };
-                    Steps::open(&target)?.respond(&seen, action, Role::Owner)
+                    owner_ops::respond_step(&target, &seen, step_outcome(response.as_ref()))
                 })
                 .await;
             drop(this.update(cx, |s, cx| {
@@ -848,9 +967,7 @@ impl Shell {
                         }
                     }
                     Err(e) => {
-                        s.steps
-                            .errors
-                            .insert(id, format!("Could not save step: {e}"));
+                        s.steps.errors.insert(id, step_error(&e));
                     }
                 }
             }));

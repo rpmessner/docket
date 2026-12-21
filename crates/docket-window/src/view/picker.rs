@@ -278,7 +278,10 @@ impl Shell {
             return [0, 0, self.pull_count(i).unwrap_or_default(), 0];
         }
         [
-            self.waiting_count(i),
+            self.repo_questions(i)
+                .iter()
+                .filter(|q| crate::questions::open_decision(q))
+                .count(),
             self.step_badge(i),
             self.pull_count(i).unwrap_or_default(),
             self.go_count(i),

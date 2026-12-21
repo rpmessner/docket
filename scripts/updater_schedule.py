@@ -18,11 +18,15 @@ import subprocess
 import sys
 import time
 
-from enrollment import SOURCE, consent_lock, grant, read, registration, update_root, valid_desktop, validate, write
+from enrollment import (
+    SOURCE, canonical_build_source, consent_lock, grant, read, registration,
+    update_root, valid_desktop, validate, write,
+)
 from removal import closed_window
 import schedule_os
 import signal
 from updater import RollbackFailed, Target, Updater
+from updater_hc import DesktopUnreachable, MalformedReceipt, exec_json
 from updater_checkins import (
     PendingReports, build_report, classify_worker_outcome,
     enrollment_id, send_desktop_checkin,
@@ -37,14 +41,6 @@ TRIGGERS = {
 }
 
 
-class DesktopUnreachable(Exception):
-    """Desktop offline, Herdr route unavailable, or source fetch unreachable."""
-
-
-class MalformedReceipt(Exception):
-    """Malformed receipt, desktop identity mismatch, or unverified revision."""
-
-
 class ReplayedReceipt(Exception):
     """Older generation or conflicting SHA for an observed generation."""
 
@@ -56,7 +52,7 @@ class IncompatibleUpdater(Exception):
 def parse_receipt(raw_text):
     try:
         data = json.loads(raw_text)
-    except (TypeError, json.JSONDecodeError) as error:
+    except (TypeError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise MalformedReceipt('invalid receipt json') from error
     if not isinstance(data, dict):
         raise MalformedReceipt('receipt must be a json object')
@@ -97,21 +93,10 @@ def read_desktop_receipt(desktop, *, hc='hc', timeout=15):
     if entry.get('state') != 'connected':
         raise DesktopUnreachable('desktop offline')
     try:
-        raw = subprocess.check_output(
-            [hc, 'exec', '--on', desktop['name'], '--json', '--timeout', str(timeout),
-             '--', 'docket', 'install-receipt', '--json'],
-            text=True, timeout=timeout + 5,
-        )
-        reply = json.loads(raw)
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
+        reply = exec_json(hc, ['docket', 'install-receipt', '--json'],
+                          timeout=timeout, desktop=desktop['name'])
+    except (OSError, subprocess.SubprocessError) as error:
         raise DesktopUnreachable('herdr exec failed') from error
-    if (not isinstance(reply, dict)
-            or type(reply.get('code')) is not int
-            or type(reply.get('timed_out')) is not bool
-            or type(reply.get('truncated')) is not bool
-            or not isinstance(reply.get('stdout'), str)
-            or not isinstance(reply.get('stderr'), str)):
-        raise DesktopUnreachable('invalid herdr exec reply')
     if reply['timed_out'] or reply['truncated'] or reply.get('signal') is not None or reply['code'] != 0:
         raise DesktopUnreachable('desktop receipt unavailable')
     return parse_receipt(reply['stdout'])
@@ -125,10 +110,14 @@ def verify_integration_history(source, sha, *,
         raise ValueError('absolute pinned source path required')
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
     if fetch_remote is not None:
-        fetch = subprocess.run(
-            ['git', '-C', str(source), 'fetch', '-q', '--prune', fetch_remote],
-            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+        try:
+            fetch = subprocess.run(
+                ['git', '-C', str(source), 'fetch', '-q', '--prune', '--', fetch_remote],
+                env=dict(env, GIT_TERMINAL_PROMPT='0'), stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise DesktopUnreachable('pinned source unreachable') from error
         if fetch.returncode != 0:
             raise DesktopUnreachable('pinned source unreachable')
     tips = []
@@ -210,6 +199,13 @@ def save_high_water(root, desktop, target):
                 return
         write(path, dict(version=1, source=SOURCE, desktop=desktop,
                          generation=target.generation, revision=target.revision))
+
+
+def write_schedule_status(root, payload):
+    validate(root)
+    path = root / 'schedule-status.json'
+    if not path.is_symlink():
+        write(path, payload)
 
 
 def classify_target(high_water, candidate):
@@ -325,11 +321,10 @@ class SchedulePoller:
         if not self.root.exists():
             return
         try:
-            validate(self.root)
-            path = self.root / 'schedule-status.json'
-            if path.is_symlink():
-                return
             payload = dict(version=1, state=self.state, status=self.status)
+            if isinstance(self.last_error, MalformedReceipt):
+                payload['last_error'] = str(self.last_error)
+                print(f'desktop receipt rejected: {self.last_error}', file=sys.stderr)
             previous = self._read_status()
             if (self.status == 'offline'
                     and previous
@@ -365,11 +360,12 @@ class SchedulePoller:
                         'Ready': 'relaunch',
                     }
                     payload['failure_stage'] = stage_map.get(stage, stage.lower())
-            write(path, payload)
+            write_schedule_status(self.root, payload)
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
     def sync(self):
+        self.last_error = None
         reg = registration(self.root)
         if reg is None:
             self.step('Revoke')
@@ -391,6 +387,7 @@ class SchedulePoller:
         event_name = TRIGGERS.get(kind.lower(), kind)
         if event_name not in TRIGGERS.values():
             raise ValueError(f'unknown trigger: {kind}')
+        self.last_error = None
         reg = registration(self.root)
         if reg is None:
             self.step('Revoke')
@@ -403,7 +400,6 @@ class SchedulePoller:
         elif reg['token'] != self.token:
             self.token = reg['token']
             self.step('TokenChanged')
-        self.last_error = None
         self.step(event_name)
         reg = registration(self.root)
         if reg is None:
@@ -456,6 +452,8 @@ class SchedulePoller:
                     self.status = 'not enrolled'
                 else:
                     self.status = worker_state.lower()
+                    if self.worker.failure and isinstance(self.worker.failure[1], MalformedReceipt):
+                        self.last_error = self.worker.failure[1]
                 self._report_checkin(reg, candidate, worker_state)
         self._write_status()
         return self.state
@@ -492,9 +490,13 @@ class SchedulePoller:
             error_code=error_code,
         )
         sender = self.checkin_sender or (lambda d, r: send_desktop_checkin(d, r, hc=self.hc))
-        self.pending_reports.deliver(desktop, report, sender)
+        try:
+            self.pending_reports.deliver(desktop, report, sender)
+        except MalformedReceipt as error:
+            print(f'bad desktop check-in reply: {error}', file=sys.stderr)
 
     def relaunch(self):
+        self.last_error = None
         reg = registration(self.root)
         if reg is None:
             self.step('Revoke')
@@ -680,6 +682,22 @@ class InteractiveWindow:
         raise RuntimeError('relaunched window did not confirm the staged revision')
 
 
+def configuration_issue(record, hc, source):
+    reenroll = 'Run scripts/bootstrap --revoke and enroll again.'
+    if record['desktop'] is None:
+        return 'missing desktop', f'Enrollment has no pinned desktop. {reenroll}'
+    if record['alias'] is None:
+        return 'missing machine alias', f'Enrollment has no alias for this machine. {reenroll}'
+    if shutil.which(hc) is None:
+        return 'missing hc', f'Herdr executable not found. Install Herdr or fix PATH. {reenroll}'
+    path = Path(source)
+    if not path.is_dir() or path.is_symlink():
+        return 'missing updater source', f'Updater source is absent or redirected. {reenroll}'
+    if source == record.get('build_source', {}).get('path') and not canonical_build_source(path):
+        return 'invalid updater source', 'Updater mirror no longer matches the canonical Docket source.'
+    return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -690,25 +708,37 @@ def main(argv=None):
     parser.add_argument('--wait-pid', type=int, help='PID of the open window to close during --relaunch')
     parser.add_argument('--cli', help='Path to docket CLI for policy table')
     parser.add_argument('--source', help='Path to locally pinned git mirror/source')
-    parser.add_argument('--hc', default='hc', help='Path to hc executable')
+    parser.add_argument('--hc', help='Path to hc executable (defaults to enrollment)')
     parser.add_argument('--ref', action='append', dest='refs',
                         help='Trusted published integration ref (repeatable)')
     parser.add_argument('--fetch-remote', help='Git remote name to fetch before verifying history')
     args = parser.parse_args(argv)
     root = update_root()
-    if grant(root) is None:
+    record = registration(root)
+    if record is None:
         schedule_os.withdraw()
         return 0
+    enrolled_source = record.get('build_source', {})
+    hc = args.hc or record.get('hc') or 'hc'
+    source = args.source or enrolled_source.get('path') or os.getenv('DOCKET_UPDATER_SOURCE') or str(root / 'source.git')
+    fetch_remote = args.fetch_remote
+    if fetch_remote is None and source == enrolled_source.get('path'):
+        fetch_remote = enrolled_source['remote']
+    issue = configuration_issue(record, hc, source)
+    if issue:
+        status, reason = issue
+        print(reason, file=sys.stderr)
+        write_schedule_status(root, dict(version=1, state='Scheduled', status=status, last_error=reason))
+        return 1 if args.sync or args.relaunch else 0
     if args.sync:
         schedule_os.install(root)
         return 0
     cli = args.cli or os.getenv('DOCKET_UPDATER_CLI') or shutil.which('docket') or str(Path.home() / '.cargo/bin/docket')
-    source = args.source or os.getenv('DOCKET_UPDATER_SOURCE') or str(root / 'source.git')
     refs = tuple(args.refs) if args.refs else ('refs/heads/main', 'refs/heads/integration')
     window = InteractiveWindow(wait_pid=args.wait_pid) if args.relaunch else HeadlessWindow()
     poller = SchedulePoller(
         Path(cli), root, Path(source), NoopComponents(), window,
-        hc=args.hc, integration_refs=refs, fetch_remote=args.fetch_remote,
+        hc=hc, integration_refs=refs, fetch_remote=fetch_remote,
     )
     if args.relaunch:
         result = poller.relaunch()
