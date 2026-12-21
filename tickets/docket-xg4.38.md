@@ -2,7 +2,7 @@
 id: docket-xg4.38
 title: "A design with more than 8 changes can't publish: 16-picture limit vs one before/after pair per change"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-21
+close_reason: "PR #492 approved and merged at 5aaa2fe6; installed (receipt generation 64 at 87e8c8a9); gate passed"
+stage: "end"
 ---
 
 ## For you

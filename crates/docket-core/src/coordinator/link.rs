@@ -9,35 +9,39 @@ use std::{
 };
 
 docket_fsm::machine! {
-    states { Offline, Own, Covered, Choose, Trouble, Uncovered, Ended, Starting, Focusing }
-    events { Unavailable, Found, Fallback, Candidates, DeliveryProblem, Empty, Hangup, Start, Resume, Fresh, Focus, Select }
+    states { Offline, Own, Covered, Choose, Trouble, Uncovered, Ended, Stopped, Starting, Focusing, Resuming, ResumeFailed }
+    events { Unavailable, Found, Fallback, Candidates, DeliveryProblem, Empty, Hangup, BareShell, Failed, Start, Resume, Fresh, Focus, Select }
     effects { Launch, LaunchFresh, FocusTerminal, Label, ClearFocusError }
-    refusals { NotEmpty, NotEnded, NotConnected, NotChoosing, Busy }
+    refusals { NotEmpty, NotEnded, NotConnected, NotChoosing, NotStopped, Busy }
     transitions {
-        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + Unavailable => Offline;
-        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + Found => Own / [ClearFocusError];
-        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + Fallback => Covered / [ClearFocusError];
-        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + Candidates => Choose / [ClearFocusError];
-        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + DeliveryProblem => Trouble;
-        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + Empty => Uncovered / [ClearFocusError];
-        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing + Hangup => Ended / [ClearFocusError];
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + Unavailable => Offline;
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + Found => Own / [ClearFocusError];
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + Fallback => Covered / [ClearFocusError];
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + Candidates => Choose / [ClearFocusError];
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + DeliveryProblem => Trouble;
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + Empty => Uncovered / [ClearFocusError];
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + Hangup => Ended / [ClearFocusError];
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Stopped | Starting | Focusing | Resuming | ResumeFailed + BareShell => Stopped / [ClearFocusError];
+        Stopped + Failed => ResumeFailed;
         Uncovered | Covered + Start => Starting / [Launch];
         Ended + Resume => Starting / [Launch];
+        Stopped | ResumeFailed + Resume => Resuming / [Launch];
         Ended + Fresh => Starting / [LaunchFresh];
         Own + Focus => Focusing / [FocusTerminal];
         Choose | Covered | Uncovered | Ended + Select => Choose / [Label];
     }
     refuse {
-        Offline | Own | Choose | Trouble | Ended + Start => NotEmpty;
+        Offline | Own | Covered | Choose | Trouble | Uncovered | Ended | Starting | Focusing | Resuming | ResumeFailed + Failed => NotStopped;
+        Offline | Own | Choose | Trouble | Ended | Stopped | ResumeFailed + Start => NotEmpty;
         Offline | Own | Choose | Trouble | Uncovered | Covered + Resume => NotEnded;
-        Offline | Own | Choose | Trouble | Uncovered | Covered + Fresh => NotEnded;
-        Offline | Choose | Trouble | Uncovered | Covered | Ended + Focus => NotConnected;
-        Offline | Own | Trouble + Select => NotChoosing;
-        Starting | Focusing + Resume => Busy;
-        Starting | Focusing + Fresh => Busy;
-        Starting | Focusing + Start => Busy;
-        Starting | Focusing + Focus => Busy;
-        Starting | Focusing + Select => Busy;
+        Offline | Own | Choose | Trouble | Uncovered | Covered | Stopped | ResumeFailed + Fresh => NotEnded;
+        Offline | Choose | Trouble | Uncovered | Covered | Ended | Stopped | ResumeFailed + Focus => NotConnected;
+        Offline | Own | Trouble | Stopped | ResumeFailed + Select => NotChoosing;
+        Starting | Focusing | Resuming + Resume => Busy;
+        Starting | Focusing | Resuming + Fresh => Busy;
+        Starting | Focusing | Resuming + Start => Busy;
+        Starting | Focusing | Resuming + Focus => Busy;
+        Starting | Focusing | Resuming + Select => Busy;
     }
 }
 
@@ -60,6 +64,8 @@ pub struct Ended {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     pub ended: Option<Ended>,
+    /// A unique, replaceable shell for the window's Resume action; never a notice destination.
+    pub stopped: Option<String>,
     pub main: PathBuf,
     pub route: Route,
     /// Navigation only; never a notice destination or coordinator candidate.
@@ -102,6 +108,38 @@ impl Link {
             self.observation
         };
         step(State::Offline, event).map_or(State::Offline, |s| s.to)
+    }
+
+    #[must_use]
+    pub fn window_state(&self, failed: bool) -> State {
+        if self.stopped.is_some() {
+            step(State::Offline, Event::BareShell).map_or(State::Offline, |s| s.to)
+        } else {
+            self.state(failed)
+        }
+    }
+
+    fn stopped_terminal(&self, snapshot: &Snapshot) -> Option<String> {
+        // These are the two routes produced for a single unreachable repo label.
+        if !matches!(self.observation, Event::Candidates | Event::Fallback)
+            || !matches!(
+                self.route,
+                Route::Unreachable { .. }
+                    | Route::Covered {
+                        warning: Some(_),
+                        ..
+                    }
+            )
+        {
+            return None;
+        }
+        let candidate = self.sessions.iter().find(|s| s.labelled)?;
+        let terminal = snapshot.terminals.get(&candidate.address)?;
+        let cwd = terminal.cwd.as_ref()?;
+        (terminal.recoverable_shell("coordinator")
+            && cwd.is_absolute()
+            && (*cwd == self.main || cwd.canonicalize().is_ok_and(|p| p == self.main)))
+        .then(|| candidate.address.clone())
     }
 }
 
@@ -278,6 +316,7 @@ impl Config {
             stale: Vec::new(),
             observation: Event::Unavailable,
             ended: None,
+            stopped: None,
         };
         let Ok(snapshot) = snapshot else {
             return link;
@@ -347,6 +386,9 @@ impl Config {
         } else {
             Event::Empty
         };
+        if verified && initiative.is_none() {
+            link.stopped = link.stopped_terminal(snapshot);
+        }
         if matches!(link.observation, Event::Empty | Event::Fallback)
             && let Some((address, terminal)) = snapshot
                 .finished
@@ -422,6 +464,7 @@ mod tests {
                             | Event::Empty
                             | Event::Candidates
                             | Event::Hangup
+                            | Event::BareShell
                     )
                 );
                 let launches =
@@ -430,7 +473,8 @@ mod tests {
                     launches,
                     (matches!(from, State::Uncovered | State::Covered)
                         && row.event == Event::Start)
-                        || (from == State::Ended && row.event == Event::Resume)
+                        || (matches!(from, State::Ended | State::Stopped | State::ResumeFailed)
+                            && row.event == Event::Resume)
                 );
                 assert_eq!(
                     step(from, row.event).is_ok_and(|s| s.effects.contains(&Effect::LaunchFresh)),

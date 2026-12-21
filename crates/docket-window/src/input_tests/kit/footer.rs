@@ -94,19 +94,16 @@ fn direct_footer() {
         return;
     }
     for width in [240_u16, 658, 1198] {
+        let (count, limit) = if width == 1198 {
+            ("3 running in all projects", "Limit for all projects: 8")
+        } else {
+            ("3 running", "Limit: 8")
+        };
         for (state, labels) in [
-            (
-                "well",
-                ["Coordinator: t42", "Focus", "3 running", "Builds: 8"],
-            ),
+            ("well", ["Coordinator: t42", "Focus", count, limit]),
             (
                 "none",
-                [
-                    "No coordinator",
-                    "Start coordinator",
-                    "3 running",
-                    "Builds: 8",
-                ],
+                ["No coordinator", "Start coordinator", count, limit],
             ),
             (
                 "attention",
@@ -116,9 +113,9 @@ fn direct_footer() {
                     if width == 658 {
                         "Running: unknown · Waiting for Herdr"
                     } else {
-                        "Running: unknown · Approved work waits for Herdr"
+                        "Running in all projects: unknown · Approved work waits for Herdr"
                     },
-                    "Set build limit",
+                    "Set limit for all projects",
                 ],
             ),
         ] {
@@ -166,9 +163,9 @@ fn direct_footer() {
             let mut left = panel.left();
             let t = s.window_theme();
             let colors = if state == "attention" {
-                [t.colors[0], t.colors[2], t.muted, t.colors[0]]
+                [t.colors[0], t.needs_you, t.muted, t.colors[0]]
             } else {
-                [t.foreground; 4]
+                [t.foreground, t.foreground, t.muted, t.foreground]
             };
             for (label, color) in labels.into_iter().zip(colors) {
                 let cell = s.bounds(label);
@@ -195,7 +192,7 @@ fn one_line_footer_fits_whole_labels() {
     ) {
         return;
     }
-    let full_slots = "Running: unknown · Approved work waits for Herdr";
+    let full_slots = "Running in all projects: unknown · Approved work waits for Herdr";
     let partial_herdr = "Herdr's hc not found at ~/.local/bin/hc or on PATH";
     for (width, state, herdr, slots, checkins) in [
         (
@@ -205,7 +202,13 @@ fn one_line_footer_fits_whole_labels() {
             "Running: unknown · Waiting for Herdr",
             false,
         ),
-        (900, "missing", "Herdr: hc not found", full_slots, true),
+        (
+            900,
+            "missing",
+            "Herdr: hc not found",
+            "Running: unknown · Approved work waits for Herdr",
+            true,
+        ),
         (1198, "missing", partial_herdr, full_slots, true),
         (1198, "quiet", "Herdr offline", full_slots, true),
     ] {
@@ -262,7 +265,7 @@ fn footer_keeps_whole_words_below_the_pictured_width() {
     assert_tooltip(
         &mut s,
         "Limit",
-        "Set build limit · Running: unknown · Approved work waits for Herdr",
+        "Set limit for all projects · Running in all projects: unknown · Approved work waits for Herdr",
     );
 }
 
@@ -373,7 +376,7 @@ fn footer_ended_and_full() {
             "3 running · Approved work waits: limit reached",
             theme.muted,
         ),
-        ("Builds: 3", theme.foreground),
+        ("Limit: 3", theme.foreground),
     ] {
         assert_ink(&frame, s.bounds(label), color);
     }
@@ -421,10 +424,10 @@ fn footer_tab_order() {
     super::key(&mut s, "enter");
     assert!(s.visible("Global-+"));
     for label in [
-        "Builds: 7",
-        "Builds: 8",
-        "Set build limit",
-        "3 running · repo 3/1",
+        "Limit: 7",
+        "Limit: 8",
+        "Set limit for all projects",
+        "alpha: 3 of 1",
     ] {
         super::key(&mut s, "tab");
         super::key(&mut s, "space");
