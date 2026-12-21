@@ -76,14 +76,14 @@ fn answered_questions_do_not_add_to_open_attention() {
             cx.notify();
         });
         s.draw();
-        s.assert_ink("Needs you badge 3", |t| t.wash(t.needs_you, 15));
+        s.bounds("Review desk");
         s.bounds(&format!("answer {answered_id}"));
         assert!(!s.visible("Questions 1"));
         s.hit("Open");
         s.bounds("Questions 1");
         s.bounds("Pull requests 1");
         s.bounds("Go approvals 1");
-        s.assert_ink("Needs you badge 3", |t| t.wash(t.needs_you, 15));
+        s.assert_desk_count(3);
     }
 }
 

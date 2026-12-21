@@ -1,0 +1,269 @@
+use super::{COMPLETE, Model, Session};
+use docket_core::{
+    graph::State,
+    herdr::{Build, Turn},
+    question::{Draft, Kind, Questions},
+    stalled::UsageLimit,
+};
+use std::{fs, io::Write as _, path::Path};
+
+fn write(path: &Path, value: &str) {
+    fs::File::create(path)
+        .unwrap()
+        .write_all(value.as_bytes())
+        .unwrap();
+}
+
+fn id(n: u8) -> String {
+    format!("harbor-{n:02}")
+}
+
+fn fixture(width: f32, question: bool) -> Session {
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("alpha");
+    write(&root.join("docket.toml"), "prefix = 'harbor'\n");
+    for n in 1..=13 {
+        let id = id(n);
+        write(
+            &root.join(format!("tickets/{id}.md")),
+            &COMPLETE
+                .replace("test-1", &id)
+                .replace("Read me", &format!("Harbor work {n}"))
+                .replace("status: open", "status: in_progress"),
+        );
+        if (5..=10).contains(&n) {
+            let folder = root.join("builds").join(&id);
+            fs::create_dir_all(&folder).unwrap();
+            let stage = match n {
+                5 | 6 => "build",
+                7 | 8 => "review",
+                _ => "publish",
+            };
+            let detail = if stage == "build" {
+                let report = folder.join("report.md");
+                write(&report, "A current report.");
+                format!(
+                    "- Report: {}\n- Terminal: t{n}\n- Branch: feat/{id}\n",
+                    report.display()
+                )
+            } else {
+                String::new()
+            };
+            write(
+                &folder.join("loop.md"),
+                &format!(
+                    "# Loop: {id} (factory blueprint pilot)\n\n- 2026-12-19 Fixture\n{detail}- Stage log: {{\"at\":\"2026-12-19T10:00:00Z\",\"kind\":\"stage\",\"to\":\"{stage}\",\"graph\":\"allowed\"}}\n"
+                ),
+            );
+        }
+        let turn = match n {
+            1 => Turn::Blocked,
+            3 => Turn::Error,
+            5..=10 => Turn::Ended,
+            4 | 11 | 12 => Turn::Building,
+            _ => continue,
+        };
+        shell.terminals.insert(
+            id,
+            Build {
+                terminal: format!("t{n}"),
+                turn,
+                gate: None,
+                usage_limit: (n == 3).then(|| UsageLimit {
+                    harness: Some("pi".into()),
+                    detail: "Usage limit reached".into(),
+                    reset_at: None,
+                }),
+            },
+        );
+    }
+    shell.live = Some([id(4), id(11), id(12)].into());
+    shell.gate_stalled.insert(id(4), 46);
+    break_record(&root, question);
+    let config = dir.path().join("config.toml");
+    write(
+        &config,
+        &format!("repos = [{root:?}]\nnotifications = false\n"),
+    );
+    shell.model = Some(Model::read(&config));
+    let mut s = Session::with_shell(shell, dir, width, 850.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.request(docket_wire::Request::Send(docket_wire::Action::FocusEpic(
+            "@none".into(),
+        )));
+    });
+    s.draw();
+    s
+}
+
+fn break_record(root: &Path, question: bool) {
+    if question {
+        let store = Questions::open(root).unwrap();
+        let q = store
+            .create(Draft {
+                ticket: Some(id(13)),
+                pull: None,
+                title: "Fixture question".into(),
+                kind: Kind::Confirm,
+                options: Vec::new(),
+                recommendation: Some("yes".into()),
+                asked_by: None,
+                ask: "Check the fixture.".into(),
+                evidence: Vec::new(),
+            })
+            .unwrap();
+        let path = root.join(format!(".git/docket/questions/{}.md", q.header.id));
+        let text = fs::read_to_string(&path).unwrap();
+        write(
+            &path,
+            &text.replacen("\"id\":", "\"future_field\": true, \"id\":", 1),
+        );
+    } else {
+        let path = root.join(".git/docket/hold/harbor-13");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write(&path, "unreadable hold");
+    }
+}
+
+#[test]
+fn stalled_lane_filter_and_chip_use_the_same_four_tickets() {
+    let mut s = fixture(1198., false);
+    for (n, reason) in [
+        (1, "Attention in Herdr"),
+        (2, "No build running"),
+        (3, "Usage limit reached"),
+        (4, "Gate not responding"),
+    ] {
+        assert!(s.visible(&format!("board {} · {reason}", id(n))));
+    }
+    s.bounds("Stalled (4)");
+    s.hit("4 stalled");
+    assert_eq!(s.state().screen, "List");
+    for n in 1..=13 {
+        let found = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.list_contains(&id(n)));
+        assert_eq!(found, n <= 4, "{} in the Stalled List", id(n));
+        if n <= 4 {
+            s.bounds(&format!("List {} Stalled", id(n)));
+        }
+    }
+}
+
+#[test]
+fn handoff_shelf_names_each_ticket_next_action() {
+    let mut s = fixture(658., false);
+    s.bounds("Coordinator handoff (6)");
+    s.bounds("Building (2)");
+    for n in 5..=10 {
+        let label = if n <= 8 {
+            "Waiting for review"
+        } else {
+            "Waiting to publish"
+        };
+        s.bounds(&format!("board {} · {label}", id(n)));
+    }
+}
+
+#[test]
+fn unreadable_hold_and_question_are_blocked_on_board_and_list() {
+    for (question, warning) in [(false, "Hold unreadable"), (true, "Question unreadable")] {
+        let mut s = fixture(658., question);
+        s.bounds("Blocked (1)");
+        s.bounds(&format!("{warning} harbor-13"));
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.view_all(None, State::Blocked, cx);
+        });
+        s.draw();
+        s.bounds("List harbor-13 Blocked");
+        s.bounds(&format!("List harbor-13 · {warning}"));
+    }
+}
+
+fn rank_claim(s: &mut Session, stopped: bool) {
+    use docket_core::slots::{
+        Job, JobKind, Occupied, ProjectSlots, Size, SlotSettings,
+        history::{Event, WaitLine},
+        reading::{Seen, read},
+    };
+    use std::collections::{BTreeMap, BTreeSet};
+    let now = jiff::Timestamp::now();
+    let history: Vec<_> = [
+        Event::Startable,
+        Event::Waiting,
+        Event::Granted,
+        Event::Started,
+        Event::Freed,
+    ]
+    .into_iter()
+    .filter(|_| stopped)
+    .map(|event| WaitLine::new(now, event, "harbor", "harbor-02", JobKind::New))
+    .collect();
+    let running = [Occupied {
+        ticket: "harbor-11".into(),
+        project: "harbor".into(),
+    }];
+    let reading = read(
+        &history,
+        &Seen {
+            now,
+            settings: &SlotSettings {
+                total: 1,
+                projects: vec![ProjectSlots {
+                    name: "harbor".into(),
+                    parked: false,
+                    cap: None,
+                }],
+                ..Default::default()
+            },
+            working: &[String::from("harbor-11")].into(),
+            live_builds: &[(String::from("harbor-11"), None)].into(),
+            running: &running,
+            startable: &[Job {
+                ticket: "harbor-02".into(),
+                project: "harbor".into(),
+                kind: JobKind::New,
+                priority: 2,
+                size: Size::default(),
+                go_at: now,
+                unblocks: 0,
+            }],
+            specified: &BTreeSet::new(),
+            staying: &[],
+            review: &[],
+            done: &BTreeSet::new(),
+            built: &BTreeSet::new(),
+            reports: &BTreeMap::new(),
+            coordinator: None,
+        },
+    );
+    assert_eq!(
+        reading.waiting.iter().any(|job| job.ticket == "harbor-02"),
+        !stopped
+    );
+    assert_eq!(reading.granted.len(), 0);
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.model.as_mut().unwrap().limits.global = Some(1);
+        shell.slots = Some(crate::SlotReading::Ranked(reading));
+        cx.notify();
+    });
+    s.draw();
+}
+
+#[test]
+fn prepared_claim_in_the_slot_line_is_not_stalled() {
+    let mut s = fixture(1198., false);
+    rank_claim(&mut s, false);
+    s.bounds("Stalled (3)");
+    s.hit("3 stalled");
+    assert!(!s.visible("List harbor-02 Stalled"));
+}
+
+#[test]
+fn vanished_claim_after_started_then_freed_is_stalled() {
+    let mut s = fixture(1198., false);
+    rank_claim(&mut s, true);
+    s.bounds("board harbor-02 · No build running");
+    s.hit("4 stalled");
+    s.bounds("List harbor-02 Stalled");
+}

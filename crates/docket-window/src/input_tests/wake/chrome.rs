@@ -56,7 +56,15 @@ fn coordinator_label_fits() {
                         format!("Coordinator: {name}")
                     },
                 ),
-                ("running status", "0 running".to_owned()),
+                (
+                    "running status",
+                    if width < 860. {
+                        "0 running"
+                    } else {
+                        "0 running in all projects"
+                    }
+                    .to_owned(),
+                ),
             ] {
                 let cell = s.bounds(label);
                 let layout = layouts

@@ -272,7 +272,7 @@ fn scene_with(
         s.hit("Decisions");
         s.draw();
     }
-    s.hit("tab Results 1");
+    s.click_target("Research results");
     s.draw();
     Scene { s, root, review }
 }
@@ -288,6 +288,28 @@ fn heading_index(section: &str) -> usize {
 }
 
 impl Session {
+    fn save_results_comment(&mut self) {
+        let viewport = |s: &mut Self| {
+            s.shell
+                .update(&mut s.app, |shell, _| shell.results_scroll().bounds())
+        };
+        let note = viewport(self);
+        let save = self.bounds("Save comment");
+        if !note.contains(&save.center()) {
+            self.dispatch(PlatformInput::Scroll(ScrollEvent {
+                position: note.center(),
+                delta: ScrollDelta::Pixels(
+                    point(px(0.), note.bottom()).relative_to(&point(px(0.), save.bottom())),
+                ),
+                ..Default::default()
+            }));
+            self.draw();
+        }
+        let save = self.bounds("Save comment");
+        assert!(viewport(self).contains(&save.center()));
+        self.click_target("Save comment");
+    }
+
     fn write_comment(&mut self, text: &str) {
         let editor = self
             .shell
@@ -398,16 +420,16 @@ fn accepting_a_review_leaves_only_the_question_in_the_badges() {
 }
 
 #[test]
-fn results_tab_shows_only_while_a_review_waits() {
+fn results_button_shows_in_the_queue_while_a_review_waits() {
     let mut c = scene(1198., Dark, View::Review);
-    assert!(c.s.visible("tab Results 1"));
+    assert!(!c.s.visible("Research results"));
     assert!(c.s.visible("Results header"));
     // The review is not a second question.
-    c.s.hit("Needs you");
+    c.s.click_target("Back to list");
     c.s.draw();
     c.s.bounds("Questions 1");
     assert!(!c.s.visible("Questions 2"));
-    assert!(c.s.visible("tab Results 1"));
+    assert!(c.s.visible("Research results"));
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("harbour");
     fs::create_dir_all(&root).unwrap();
@@ -417,8 +439,7 @@ fn results_tab_shows_only_while_a_review_waits() {
     shell.model = Some(model);
     let mut plain = Session::with_shell(shell, dir, 1198., 780.);
     plain.draw();
-    assert!(!plain.visible("tab Results 0"));
-    assert!(!plain.visible("tab Results 1"));
+    assert!(!plain.visible("Research results"));
     drop(c.root);
 }
 
@@ -433,7 +454,7 @@ fn comment_then_send_back_records_the_verdict_for_the_build() {
     c.s.draw();
     assert!(c.s.visible("Comment composer"));
     c.s.write_comment("Split ferries out of this table");
-    c.s.hit("Save comment");
+    c.s.save_results_comment();
     c.s.draw();
     assert!(!c.s.visible("Comment composer"));
     let saved = Drafts::open(&c.root).unwrap().load(&c.review).unwrap();
@@ -545,7 +566,7 @@ fn review_comment_plain_enter_still_adds_a_line() {
     c.s.list_key("enter");
     c.s.write_comment("Second");
     assert!(c.s.visible("Comment composer"));
-    c.s.hit("Save comment");
+    c.s.save_results_comment();
     c.s.draw();
     let saved = Drafts::open(&c.root).unwrap().load(&c.review).unwrap();
     assert_eq!(saved.last(), Some(&comment("Summary", "First\nSecond")));

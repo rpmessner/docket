@@ -60,6 +60,7 @@ step 'Build the CLI alone and read the same ticket' build_cli
 step 'Updater enrollment and scheduled check-in (scratch home)' check_updater
 step 'Compile workspace tests without opening a window' cargo test --workspace --locked --no-run
 step 'Platform tests' cargo test --locked -p docket-platform --features window
+step 'Herdr snapshot timing and history' cargo test --locked -p docket-core --test herdr_snapshot
 
 if [[ ${1-} == --full ]]; then
     # Like the workflow's always(), run every requested suite even after a failure.

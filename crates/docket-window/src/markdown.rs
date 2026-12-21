@@ -19,11 +19,12 @@ pub(super) enum Kind {
     Paragraph,
     Heading(u8),
     Code,
+    Mermaid(crate::mermaid::Source),
     Diff,
     Rule,
     Table(Vec<Vec<Vec<Span>>>),
 }
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Block {
     pub kind: Kind,
     pub spans: Vec<Span>,
@@ -41,6 +42,7 @@ struct Reader {
     style: Style,
     parents: Vec<Style>,
     images: Vec<usize>,
+    diagrams: bool,
 }
 impl Reader {
     fn flush(&mut self) {
@@ -51,6 +53,10 @@ impl Reader {
             return;
         }
         let mut block = std::mem::take(&mut self.current);
+        if let Kind::Mermaid(source) = &mut block.kind {
+            *source = crate::mermaid::Source::new(&block.spans);
+            block.spans.clear();
+        }
         block.quoted = self.quotes > 0;
         block.depth = self.lists.len().saturating_sub(1);
         self.blocks.push(block);
@@ -69,6 +75,11 @@ impl Reader {
                 if lang.split_whitespace().next() == Some("diff") =>
             {
                 self.current.kind = Kind::Diff;
+            }
+            Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(lang))
+                if self.diagrams && lang.split_whitespace().next() == Some("mermaid") =>
+            {
+                self.current.kind = Kind::Mermaid(crate::mermaid::Source::default());
             }
             Tag::CodeBlock(_) => self.current.kind = Kind::Code,
             Tag::BlockQuote(_) => {
@@ -177,12 +188,23 @@ impl Reader {
 }
 
 pub(super) fn parse(source: &str) -> Vec<Block> {
+    parse_with_diagrams(source, false)
+}
+
+pub(super) fn document(source: &str) -> Vec<Block> {
+    parse_with_diagrams(source, true)
+}
+
+fn parse_with_diagrams(source: &str, diagrams: bool) -> Vec<Block> {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
         | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
     let mut events = Parser::new_ext(source, options);
-    let mut reader = Reader::default();
+    let mut reader = Reader {
+        diagrams,
+        ..Reader::default()
+    };
     while let Some(event) = events.next() {
         let mut style = reader.style.clone();
         let text = match event {

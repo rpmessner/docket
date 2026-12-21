@@ -1,4 +1,5 @@
 mod image;
+pub(super) mod merge_info;
 mod row;
 use super::{Duration, Path};
 use docket_core::forge;
@@ -78,6 +79,7 @@ fn into_pull(
         sent_back: None,
         carried_from: None,
         explanation: docket_core::pull::receipt::RowExplanation::default(),
+        merge_info: None,
     }
 }
 

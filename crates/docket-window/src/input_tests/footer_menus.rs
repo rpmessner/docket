@@ -5,7 +5,7 @@ fn open_build_limit(s: &mut Session) {
     s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_mut().expect("loaded").config_path = path;
     });
-    s.hit("Set build limit");
+    s.hit("Set limit for all projects");
     s.draw();
     assert!(s.visible("Global-+"));
 }
@@ -26,7 +26,7 @@ fn build_limit_escape_closes_the_menu() {
     open_build_limit(&mut s);
     kit::key(&mut s, "escape");
     assert!(!s.visible("Global-+"));
-    assert!(s.visible("Set build limit"));
+    assert!(s.visible("Set limit for all projects"));
 }
 
 #[test]
@@ -34,11 +34,11 @@ fn build_limit_inside_plus_stays_open_and_changes_value() {
     let mut s = Session::open();
     open_build_limit(&mut s);
     s.hit("Global-+");
-    assert!(s.visible("Builds: 1"));
+    assert!(s.visible("Limit for all projects: 1"));
     assert!(s.visible("Total: 1"));
     assert!(s.visible("Global-+"));
     s.hit("Global-+");
-    assert!(s.visible("Builds: 2"));
+    assert!(s.visible("Limit for all projects: 2"));
     assert!(s.visible("Total: 2"));
     assert!(s.visible("Global-+"));
 }
@@ -66,7 +66,7 @@ fn builds_menu_shows_the_machine_allocation_not_the_pickup_count() {
         });
     });
     s.draw();
-    assert!(s.visible("6 running · 1 granted · 3 waiting"));
+    assert!(s.visible("6 running in all projects · 1 granted · 3 waiting"));
     s.hit("build indicator");
     let guaranteed = s.bounds("Guaranteed: 3 (docket, skills, dotfiles)");
     let shared = s.bounds("Shared: 5");
@@ -98,7 +98,7 @@ fn builds_menu_explains_a_full_machine_with_more_projects_than_slots() {
         });
     });
     s.draw();
-    assert!(s.visible("2 running · 1 granted · 2 waiting:"));
+    assert!(s.visible("2 running in all projects · 1 granted · 2 waiting:"));
     assert!(s.visible("all slots busy"));
     s.hit("build indicator");
     let guarantee = s.bounds("Guaranteed: 3");
@@ -133,7 +133,7 @@ fn builds_menu_brings_lent_slots_forward() {
         });
     });
     s.draw();
-    assert!(s.visible("6 running · 1 granted · 3 waiting"));
+    assert!(s.visible("6 running in all projects · 1 granted · 3 waiting"));
     assert!(s.visible("· 2 lent"));
 }
 
@@ -141,9 +141,9 @@ fn builds_menu_brings_lent_slots_forward() {
 fn build_limit_trigger_press_closes_its_own_menu_once() {
     let mut s = Session::open();
     open_build_limit(&mut s);
-    s.hit("Set build limit");
+    s.hit("Set limit for all projects");
     assert!(!s.visible("Global-+"));
-    s.hit("Set build limit");
+    s.hit("Set limit for all projects");
     assert!(s.visible("Global-+"));
 }
 

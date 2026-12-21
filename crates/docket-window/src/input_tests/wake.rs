@@ -11,6 +11,7 @@ mod executable;
 mod marked_pull;
 mod onboarding;
 mod reflow;
+mod resume;
 mod scoped;
 mod send_back;
 mod slots;
@@ -38,7 +39,11 @@ pub(crate) fn isolated_case(test: &str, case: &str) -> bool {
         tempfile::tempdir()
     }
     .expect("bin");
-    recording_herdr(bin.path());
+    if test.starts_with("resume::") {
+        resume::recording_herdr(bin.path());
+    } else {
+        recording_herdr(bin.path());
+    }
     recording_desktop(bin.path());
     run_isolated(test, case, &bin)
 }
@@ -47,11 +52,6 @@ fn recording_herdr(bin: &Path) {
     executable::install_hc(
         &bin.join("hc"),
         r#"if test "$*" = 'ls --json' && test -f "$TMPDIR/listings"; then echo ls >> "$TMPDIR/listings"; fi
-if test "$*" = 'server status --json'; then
-  : > "$TMPDIR/preflight"
-  echo '{"pid":123}'
-  exit 0
-fi
 if test "$1 $2" = 'get t99' && test -f "$TMPDIR/unreachable"; then exit 1; fi
 if test -f "$TMPDIR/scoped"; then
   if test "$1" = ls && test -f "$TMPDIR/slow-list"; then
@@ -195,14 +195,7 @@ fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
     }
     let output = runner
         .args(["--exact", case])
-        .env(
-            "DOCKET_WAKE_TEST",
-            if test.starts_with("scoped::mac_") {
-                "mac"
-            } else {
-                "1"
-            },
-        )
+        .env("DOCKET_WAKE_TEST", "1")
         .env(
             "STATUS",
             if matches!(test, "pulls" | "approved_merge" | "send_back::watched") {
@@ -2703,8 +2696,18 @@ esac"#,
         s.hit("All projects");
         s.bounds("No global coordinator");
         assert!(!s.visible("Start coordinator"));
-        s.hit("global-start");
-        s.bounds("Global coordinator: t99");
+        s.hit("Start global coordinator");
+        s.bounds("Global coordinator · Live");
+        assert!(!s.visible("Global coordinator: t99"));
+        let position = s.bounds("Global coordinator · Live").center();
+        s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.draw();
+        s.wait(1000);
+        s.draw();
+        s.bounds("Tooltip Global coordinator · Live · t99");
         // Simulate a loaded host during Focus's live identity check.
         let read = bin.join("focus-read");
         if !read.exists() {
@@ -2736,7 +2739,7 @@ esac"#,
         assert!(!s.visible("global-fresh"));
         watch_shot(&mut s, &format!("global-ended-{width}"));
         s.hit("global-resume");
-        s.bounds("Global coordinator: t99");
+        s.bounds("Global coordinator · Live");
         assert_eq!(
             fs::read_to_string(bin.join("calls")).unwrap(),
             "--global --focus\n--global --focus --expect t99\n--global --focus\n"
@@ -3591,8 +3594,8 @@ fn go_wording_on_graph_and_reader() {
 }
 
 #[test]
-fn design_does_not_relabel_stopped_board_card() {
-    if !isolated("design_does_not_relabel_stopped_board_card") {
+fn design_wait_stops_an_ended_trial_from_counting_as_stalled() {
+    if !isolated("design_wait_stops_an_ended_trial_from_counting_as_stalled") {
         return;
     }
     fs::File::create_new(env::temp_dir().join("build")).unwrap();
@@ -3609,10 +3612,9 @@ fn design_does_not_relabel_stopped_board_card() {
     if s.visible("tile-test-1") {
         s.hit("tile-test-1");
     }
-    let text = "turn ended · awaiting coordinator";
-    s.text_at(text, 0);
-    s.app
-        .update(|cx| cx.set_global(super::TextTargets::default()));
+    let text = "board test-1.1 · No coordinator handoff recorded";
+    s.bounds(text);
+    s.bounds("1 stalled");
     docket_core::Repository::write(&root, |repo| {
         let mut ticket = repo.get("test-1.1").unwrap().clone();
         ticket.labels.push("design".into());
@@ -3624,12 +3626,13 @@ fn design_does_not_relabel_stopped_board_card() {
         s.state().pickup_by_repo[&root]["test-1.1"].pickup,
         "needs_design"
     );
-    s.text_at(text, 0);
+    assert!(!s.visible(text));
+    assert!(!s.visible("1 stalled"));
 }
 
 #[test]
-fn ended_turn_on_go_and_board() {
-    if !isolated("ended_turn_on_go_and_board") {
+fn unreported_turn_on_go_and_board() {
+    if !isolated("unreported_turn_on_go_and_board") {
         return;
     }
     fs::File::create(env::temp_dir().join("build")).unwrap();
@@ -3664,9 +3667,9 @@ fn ended_turn_on_go_and_board() {
         let board = s
             .shell
             .update(&mut s.app, |shell, _| shell.dashboard(&repo));
-        let [_, ready, _, building, _, _] = &board.headers;
-        assert_eq!((ready.count, building.count), (0, 1));
-        s.text_at("turn ended · awaiting coordinator", 0);
+        let [_, ready, _, building, stalled, _] = &board.lanes.headers;
+        assert_eq!((ready.count, building.count, stalled.count), (0, 0, 1));
+        s.bounds("board test-1.1 · No coordinator handoff recorded");
 
         stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
         s.wait(120_000);
@@ -3735,7 +3738,7 @@ fn stalled_go_group_and_status_follow_the_same_observation() {
         );
         assert_eq!(state.go_by_repo[&root], 2);
         assert!(s.bounds("read go test-1.5").bottom() < s.bounds("Stuck · nobody on it 2").top());
-        s.bounds("2 stalled");
+        assert!(!s.visible("stalled chip"));
         s.bounds("1 waiting on test-1.2");
         watch_shot(&mut s, &format!("stalled-{width}"));
         s.text_at("Nothing is working on this", 0);
@@ -4337,14 +4340,14 @@ fn two_tickets_one_build() {
             .unwrap();
     }
     reload(&mut s, Some("t99"));
-    s.bounds("1 running");
-    s.bounds("Builds: 8");
+    s.bounds("1 running in all projects");
+    s.bounds("Limit for all projects: 8");
     assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
     s.bounds("building test-1.1");
     s.bounds("building test-2");
-    assert!(!s.visible("Choose Set build limit below to let approved work start."));
+    assert!(!s.visible("Choose Set limit for all projects below to let approved work start."));
     assert_eq!(messages(), "");
 }
 
@@ -4355,10 +4358,14 @@ fn pickup_shot(s: &mut Session, width: f32, view: &str) {
 }
 
 fn check_limit_prompt(s: &mut Session, width: f32) {
-    s.bounds("1 running");
-    let label = "Set build limit";
+    s.bounds(if width < 860. {
+        "1 running"
+    } else {
+        "1 running in all projects"
+    });
+    let label = "Set limit for all projects";
     assert!(s.bounds(label).right() <= gpui::px(width));
-    s.bounds("Choose Set build limit below to let approved work start.");
+    s.bounds("Choose Set limit for all projects below to let approved work start.");
     pickup_shot(s, width, "go");
     s.hit(label);
     s.bounds("Global-Clear");
@@ -4777,7 +4784,7 @@ fn go_tab_retries_single_and_batch_while_another_checkout_is_open() {
         return;
     }
     for batch in [false, true] {
-        let mut s = Session::sized(1198., 689.);
+        let mut s = Session::sized(1198., 854.);
         stub(s.dir.path(), "echo '[]'");
         let root = s.dir.path().join("alpha");
         if batch {

@@ -476,6 +476,7 @@ docket hold app-1 --waits-on owner --reason 'Open Filters and choose Saved. You 
 docket hold app-2 --reason 'Wait for the new API' --waits-on lib-7
 docket hold app-3 --reason 'Split the import and export tasks'  # re-scope
 docket hold app-4 --reason 'Wait for review' --waits-on https://github.com/demo/app/pull/12
+docket hold app-5 --reason 'Wait for the library project to return' --waits-on 'parked-repo:/absolute/main/checkout'
 docket hold --list --json
 docket release app-2
 ```
@@ -498,6 +499,13 @@ use `--waits-on` with the open question or step ID from a configured repo instea
 `hold.waits_on`, the question title or step instruction in `hold.ask_text` and your note
 in `hold.reason`. `hold --list --json` includes `other_open_ask` when another open ask
 exists on the ticket. Check that ID before releasing a duplicate.
+
+For `parked-repo:`, use the exact absolute main checkout path from `docket coordinator --json`.
+The target must be parked. This hold creates no owner step and does not expire.
+`docket hold --list --json` and `docket stalled --json` (under `parked_holds`, keyed by ticket ID)
+include `parked_repo` and `waits_on`. They add `ready_to_resume: true` only when a successful
+coordinator read confirms the project is no longer parked. If the read fails or the checkout is
+missing, the signal is absent. Run `docket release <ticket-id>` to lift the hold when you resume.
 
 Otherwise the main checkout removes a hold only after two full reads agree:
 the held ticket closed, the awaited ticket or ask closed, or the owner revoked the original Go.

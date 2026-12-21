@@ -7,8 +7,10 @@ use std::{
     process::Command,
 };
 
-/// A search path only for Herdr children requiring passive status probes.
-/// Linux SSH reads need the same search path, not the macOS app probes.
+mod client;
+pub use client::Client;
+
+/// Search path for the macOS desktop app probes and launchers.
 /// # Errors
 /// Returns an error if a search directory cannot be encoded in PATH.
 pub fn desktop_path() -> io::Result<Option<OsString>> {
@@ -30,6 +32,27 @@ pub fn client_path() -> io::Result<Option<OsString>> {
         env::var_os("HOME").as_deref().map(Path::new),
     )
     .map(Some)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn probe_socket(path: &Path) -> io::Result<()> {
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
+    let addr = SocketAddrUnix::new(path)?;
+    #[cfg(target_os = "linux")]
+    let socket = rustix::net::socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        rustix::net::SocketFlags::CLOEXEC | rustix::net::SocketFlags::NONBLOCK,
+        None,
+    )?;
+    #[cfg(target_os = "macos")]
+    let socket = {
+        let socket = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+        rustix::io::fcntl_setfd(&socket, rustix::io::FdFlags::CLOEXEC)?;
+        rustix::io::ioctl_fionbio(&socket, true)?;
+        socket
+    };
+    Ok(rustix::net::connect(&socket, &addr)?)
 }
 
 /// Start a recording client without any inherited Herdr socket or session.

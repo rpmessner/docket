@@ -167,7 +167,8 @@ impl Repository {
             | HoldKind::Instruction
             | HoldKind::Rescope
             | HoldKind::Pull
-            | HoldKind::Condition(_) => return None,
+            | HoldKind::Condition(_)
+            | HoldKind::ParkedRepo(_) => return None,
             HoldKind::Ask => {}
         }
         let root = Self::configured_ask_root(id, roots)?;
@@ -226,7 +227,7 @@ impl Repository {
 
     fn validate_recheck(
         &self,
-        target: HoldKind,
+        target: HoldKind<'_>,
         recheck: Option<&Recheck>,
     ) -> Result<(), RepositoryError> {
         if target.requires_recheck() {
@@ -245,6 +246,32 @@ impl Repository {
         Ok(())
     }
 
+    fn write_target<'a>(&self, waits_on: &'a str) -> Result<HoldKind<'a>, RepositoryError> {
+        let parked_repo_key = "use a main checkout path from docket coordinator --json";
+        let target = HoldKind::parse(waits_on).ok_or_else(|| {
+            let message = if waits_on.starts_with("parked-repo:") {
+                parked_repo_key
+            } else {
+                "expected a valid wait target"
+            };
+            invalid(&self.root, message)
+        })?;
+        if let HoldKind::ParkedRepo(path) = target {
+            let config = crate::coordinator::Config::read().map_err(|e| io(&self.root, e))?;
+            match config.parked_checkout(path) {
+                Some(true) => {}
+                Some(false) => {
+                    return Err(invalid(
+                        path,
+                        "project is not parked; use a different wait target",
+                    ));
+                }
+                None => return Err(invalid(path, parked_repo_key)),
+            }
+        }
+        Ok(target)
+    }
+
     /// # Errors
     /// Requires ready approval, an identified session, an open wait target, and valid recheck rules.
     /// Refuses a reason that is a slot wait (docs/specs/build-slots.md, decision 26), for every wait target.
@@ -260,8 +287,7 @@ impl Repository {
         if is_slot_wait(reason) {
             return Err(invalid(&self.root, REFUSAL));
         }
-        let target = HoldKind::parse(waits_on)
-            .ok_or_else(|| invalid(&self.root, "expected a valid wait target"))?;
+        let target = self.write_target(waits_on)?;
         self.validate_recheck(target, recheck.as_ref())?;
         if target == HoldKind::Ticket
             && !matches!(self.target(waits_on,roots),Some((_, status)) if status != Status::Closed)
@@ -284,7 +310,8 @@ impl Repository {
             | HoldKind::Instruction
             | HoldKind::Rescope
             | HoldKind::Pull
-            | HoldKind::Condition(_) => None,
+            | HoldKind::Condition(_)
+            | HoldKind::ParkedRepo(_) => None,
             HoldKind::Ask => {
                 let root = Self::configured_ask_root(waits_on, roots).ok_or_else(ask_error)?;
                 let store = Asks::open(&root)?;

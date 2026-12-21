@@ -1,0 +1,142 @@
+use super::{Appearance, Session, desk, question, sidebar_pictures};
+use gpui::{EntityInputHandler, px, size};
+
+impl Session {
+    fn resize_desk_test(&mut self, width: f32) {
+        self.app
+            .update_window(self.handle.into(), |_, w, cx| {
+                w.resize(size(px(width), px(854.)));
+                w.bounds_changed(cx);
+            })
+            .unwrap();
+        self.draw();
+    }
+
+    fn type_answer_draft(&mut self, id: &str, draft: &str) {
+        let editor = self
+            .shell
+            .update(&mut self.app, |s, _| s.inbox.editors[id].clone());
+        self.app
+            .update_window(self.handle.into(), |_, w, cx| {
+                editor.update(cx, |input, cx| {
+                    input.focus.focus(w, cx);
+                    input.replace_text_in_range(None, draft, w, cx);
+                });
+            })
+            .unwrap();
+        self.draw();
+    }
+}
+
+#[test]
+fn narrow_back_returns_focus_to_the_row_and_resume_reopens_it() {
+    let mut s = Session::sized(658., 854.);
+    let (_, id) = s.ask(None);
+    s.hit("Decisions");
+    s.click_target("decision Ready?");
+    assert!(s.visible("Tickets") && s.visible("Decisions"));
+    assert!(!s.visible("desk queue tab") && !s.visible("desk item tab"));
+    s.bounds("Back to list");
+    s.list_key("space");
+    s.bounds("Resume item");
+    assert!(!s.visible("Accept"));
+    s.list_key("enter"); // Back returned focus to the original row.
+    s.bounds("Accept");
+    assert_eq!(s.state().question.as_deref(), Some(id.as_str()));
+    s.click_target("Back to list");
+    s.click_target("Resume item");
+    s.bounds("Accept");
+}
+
+#[test]
+fn draft_survives_queue_switching_and_resize_then_saves() {
+    let mut s = Session::sized(1198., 854.);
+    let (store, id) = s.ask(None);
+    s.hit("decision Ready?");
+    let draft = "Keep offline drafts for 30 days.";
+    s.type_answer_draft(&id, draft);
+    s.click_target("desk queue tab");
+    assert!(!s.visible("Send answer"));
+    s.resize_desk_test(658.);
+    assert!(!s.visible("desk item tab"));
+    s.hit("Resume item");
+    s.bounds("Send answer");
+    s.resize_desk_test(1198.);
+    s.bounds("desk item tab");
+    assert!(store.show(&id).unwrap().header.answer.is_none());
+    s.hit("Send answer");
+    assert_eq!(
+        store.show(&id).unwrap().header.answer,
+        Some(question::Action::Write(draft.into()))
+    );
+}
+
+#[test]
+fn a_stale_save_refusal_leaves_the_reopened_reader_and_draft_intact() {
+    let mut s = Session::sized(658., 854.);
+    let (store, id) = s.ask(None);
+    s.hit("Decisions");
+    s.hit("decision Ready?");
+    let draft = "Send to review when ready.";
+    s.type_answer_draft(&id, draft);
+    s.hit("Back to list");
+    let current = store.show(&id).unwrap();
+    store.respond(&current, question::Action::Accept).unwrap();
+    s.hit("Resume item");
+    s.hit("Send answer");
+    assert_eq!(
+        store.show(&id).unwrap().header.answer,
+        Some(question::Action::Accept)
+    );
+    s.bounds("Back to list");
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert!(
+            shell
+                .inbox
+                .error
+                .as_ref()
+                .is_some_and(|(question, _)| question == &id)
+        );
+        assert_eq!(shell.inbox.editors[&id].read(cx).text, draft);
+    });
+}
+
+#[test]
+fn split_item_title_is_bounded_and_revealed_on_keyboard_focus() {
+    let mut s = Session::sized(1198., 854.);
+    let title = "Review the offline draft retention, conflict recovery, and mobile handover before choosing a rollout plan";
+    drop(s.ask_named(None, "test-1.1", title, "test-1.1", "Yes"));
+    s.hit(&format!("decision {title}"));
+    let strip = s.bounds("Decision strip");
+    let tab = s.bounds("desk item tab");
+    assert!(tab.right() <= strip.right());
+    assert!(!s.visible("desk full item title"));
+    s.list_key("shift-tab");
+    s.list_key("tab");
+    let tip = s.bounds("desk full item title");
+    assert!(tip.left() >= strip.left() && tip.right() <= strip.right());
+    s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position: tab.center(),
+        ..Default::default()
+    }));
+    s.draw();
+    s.wait(800);
+    s.draw();
+    s.bounds(&format!("Tooltip {title}"));
+}
+
+#[test]
+fn research_results_are_a_button_and_have_a_keyboard_return_to_the_queue() {
+    let mut s = desk(658., 854., Appearance::Light);
+    sidebar_pictures::seed(&mut s);
+    s.hit("Decisions");
+    assert!(!s.visible("tab Results 1"));
+    assert!(s.bounds("Research results").bottom() <= s.bounds("Queue order").top());
+    s.click_target("Research results");
+    s.bounds("Results header");
+    assert!(!s.visible("desk queue tab") && !s.visible("desk item tab"));
+    s.list_key("enter");
+    assert!(!s.visible("Results header"));
+    s.list_key("space");
+    s.bounds("Results header");
+}

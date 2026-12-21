@@ -13,7 +13,8 @@ use docket_core::Repository;
 use gpui::{Div, Window, div, prelude::*, px, rgb};
 pub(super) use strip::Strip;
 
-pub(super) const STALLED_TIP: &str = "See Decisions → Work approvals → Stuck.";
+const STALLED_TIP: &str = "Show stalled tickets";
+const STUCK_TIP: &str = "See Decisions → Work approvals → Stuck.";
 
 #[derive(Clone, Copy)]
 pub(super) enum FooterLedger {
@@ -27,6 +28,7 @@ pub(super) enum FooterDensity {
     Full,
     SearchPath,
     ShortHerdr,
+    ShortCapacity,
     CheckinsIcon,
     ShortSlots,
     WholeWords,
@@ -43,6 +45,10 @@ impl FooterFit {
         density: FooterDensity::Legacy,
         measuring: false,
     };
+
+    pub(super) fn short_capacity(self) -> bool {
+        matches!(self.density, FooterDensity::ShortCapacity) || self.checkins_icon()
+    }
 
     pub(super) fn checkins_icon(self) -> bool {
         matches!(
@@ -404,26 +410,45 @@ impl Shell {
             .on_key_down(crate::kit::tab_key)
             .map(crate::hit!("footer panel"))
     }
+    fn local_footer_panel(&self, t: Theme, scoped: bool) -> Div {
+        self.footer_panel(t)
+            .when(self.narrow_window() && !self.compact_footer(), |panel| {
+                if self.all_projects() {
+                    panel.gap(px(3.)).px(px(4.))
+                } else if scoped {
+                    panel.gap(px(3.)).px(px(6.))
+                } else {
+                    panel.gap(px(4.)).px(px(7.))
+                }
+            })
+    }
+
     fn footer(&self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
-        let mut footer = self.footer_panel(t);
         if !self.all_projects()
             && let Some(root) = self.checkout_root().filter(|r| self.parked(r))
         {
             let text = format!("{} · Parked", model::name(root));
-            return Some(t.frame(
-                footer.child(crate::connection::message("parked", text, t, cx)),
-                false,
-            ));
+            return Some(
+                t.frame(
+                    self.footer_panel(t)
+                        .child(crate::connection::message("parked", text, t, cx)),
+                    false,
+                ),
+            );
         }
         if self.watched() {
             let text = self.connection_text(self.checkout_root()?, false)?;
-            return Some(t.frame(
-                footer.child(crate::connection::message("watched", text, t, cx)),
-                false,
-            ));
+            return Some(
+                t.frame(
+                    self.footer_panel(t)
+                        .child(crate::connection::message("watched", text, t, cx)),
+                    false,
+                ),
+            );
         }
         let initiative = self.initiative_line(t, cx);
         let scoped = initiative.is_some();
+        let mut footer = self.local_footer_panel(t, scoped);
         let status = if self.all_projects() || self.checkout_root().is_none() {
             self.global_control(t, cx)
         } else if let Some(line) = initiative {
@@ -431,7 +456,7 @@ impl Shell {
             Some(line)
         } else {
             let root = self.checkout_root()?;
-            if self.fit_offline_footer(root) {
+            if self.fit_offline_footer(root) || self.coordinator_warning(root).is_some() {
                 return Some(self.local_footer(t, window, cx));
             }
             self.connection_controls(root, FooterFit::LEGACY, t, cx)
@@ -439,27 +464,28 @@ impl Shell {
         Some(self.finish_footer(
             footer.children(status),
             scoped,
-            || FooterLedger::Local(self.repo().map_or(0, |repo| self.stalled(repo).len())),
+            || {
+                FooterLedger::Local(
+                    self.repo()
+                        .map_or(0, |repo| self.stalled_display_count(repo)),
+                )
+            },
             t,
             cx,
         ))
     }
     fn local_footer(&self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         use gpui::{AvailableSpace, size};
-        let stalled = self.repo().map_or(0, |repo| self.stalled(repo).len());
+        let stalled = self
+            .repo()
+            .map_or(0, |repo| self.stalled_display_count(repo));
         let build_row = |fit, cx: &Context<Self>| {
             let status = self
                 .checkout_root()
                 .and_then(|root| self.connection_controls(root, fit, t, cx));
-            let panel =
-                self.footer_panel(t)
-                    .when(!self.compact_footer() && fit.checkins_icon(), |p| {
-                        p.gap(px(if matches!(fit.density, FooterDensity::WholeWords) {
-                            6.
-                        } else {
-                            8.
-                        }))
-                    });
+            let panel = self
+                .local_footer_panel(t, false)
+                .when(!self.narrow_window(), |p| p.gap(px(6.)).px(px(6.)));
             self.footer_row(
                 panel.children(status),
                 false,
@@ -477,6 +503,7 @@ impl Shell {
             FooterDensity::Full,
             FooterDensity::SearchPath,
             FooterDensity::ShortHerdr,
+            FooterDensity::ShortCapacity,
             FooterDensity::CheckinsIcon,
             FooterDensity::ShortSlots,
         ]
@@ -531,10 +558,22 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         if let Some(indicator) = self.build_indicator(fit, t, cx) {
-            footer = Self::ledger_chip(footer, ledger(), self.compact_footer(), t)
-                .child(div().flex_grow(1.))
-                .children(self.checkins_footer_trigger(fit, t, cx))
-                .child(indicator.when(scoped, Styled::flex_none));
+            let checkins_fit =
+                if self.narrow_window() && self.repo().is_some_and(|r| r.repo_limit.is_some()) {
+                    FooterFit {
+                        density: FooterDensity::CheckinsIcon,
+                        ..fit
+                    }
+                } else {
+                    fit
+                };
+            footer = match ledger() {
+                FooterLedger::Local(count) => footer.children(self.stalled_button(count, t, cx)),
+                FooterLedger::Far(count) => footer.children(self.stuck_chip(count, t)),
+            }
+            .child(div().min_w_0().flex_grow(1.))
+            .children(self.checkins_footer_trigger(checkins_fit, t, cx))
+            .child(indicator.when(scoped, Styled::flex_none));
         }
         footer
     }
@@ -558,41 +597,94 @@ impl Shell {
         }
         t.frame(footer, false)
     }
-    fn ledger_chip(footer: Div, ledger: FooterLedger, compact: bool, t: Theme) -> Div {
-        let (count, word, ink, compact_inset) = match ledger {
-            FooterLedger::Local(count) => (count, "stalled", t.colors[2], 2.),
-            FooterLedger::Far(count) => (
-                count,
-                "stuck",
-                t.color(docket_core::graph::State::Blocked),
-                4.,
-            ),
+    fn stalled_button(
+        &self,
+        count: usize,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        if count == 0 {
+            return None;
+        }
+        let root = self.repo()?.root.clone();
+        let tip = if self.all_projects() {
+            format!("{STALLED_TIP} in {}", model::name(&root))
+        } else {
+            STALLED_TIP.into()
         };
-        footer.when(count > 0, |bar| {
-            let label = format!("{count} {word}");
-            let chip = t
-                .pill(ink)
-                .id(word)
-                .flex_none()
-                .h(px(26.))
-                .text_size(px(11.5))
-                .px(px(if compact { compact_inset } else { 8. }))
-                .map(crate::hit!(label.clone()));
-            #[cfg(test)]
-            let (chip, label) = {
-                let text = gpui::StyledText::new(label);
-                let target = match ledger {
-                    FooterLedger::Local(_) => "stalled label",
-                    FooterLedger::Far(_) => "stuck label",
-                };
-                let probe = crate::input_tests::text_target(target, text.layout().clone());
-                (chip.child(probe), text)
-            };
-            bar.child(chip.child(label).tooltip(move |_, cx| {
-                cx.new(|_| crate::connection::Tip(STALLED_TIP.into(), t))
-                    .into()
+        let state = docket_core::graph::State::Stalled;
+        let ink = t.color(state);
+        let label = format!("{count} stalled");
+        let tiny = self.single_width() < 300;
+        let chip = div()
+            .id("stalled")
+            .role(gpui::Role::Button)
+            .aria_label(label.clone())
+            .focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .flex_none()
+            .h(px(26.))
+            .px(px(if tiny {
+                1.
+            } else if self.compact_footer() {
+                2.
+            } else if self.narrow_window() {
+                if self.all_projects() { 4. } else { 5. }
+            } else {
+                8.
             }))
-        })
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(t.control_border()))
+            .bg(rgb(t.wash(ink, 15)))
+            .text_color(rgb(ink))
+            .text_size(px(11.5))
+            .hover(move |d| d.bg(rgb(t.wash(ink, 25))))
+            .focus_visible(move |d| crate::kit::ring(d, t))
+            .map(crate::hit!(label.clone()))
+            .map(crate::hit!("stalled chip"))
+            .when(!tiny, |button| button.child(t.state_mark_sized(state, 12.)));
+        #[cfg(test)]
+        let (chip, label) = {
+            let text = gpui::StyledText::new(label);
+            let probe = crate::input_tests::text_target("stalled label", text.layout().clone());
+            (chip.child(probe), text)
+        };
+        Some(
+            chip.child(label)
+                .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
+                .on_click(cx.listener(move |shell, _, _, cx| shell.open_stalled_list(&root, cx))),
+        )
+    }
+
+    fn stuck_chip(&self, count: usize, t: Theme) -> Option<gpui::Stateful<Div>> {
+        if count == 0 {
+            return None;
+        }
+        let label = format!("{count} stuck");
+        let ink = t.color(docket_core::graph::State::Blocked);
+        let chip = t
+            .pill(ink)
+            .id("stuck")
+            .flex_none()
+            .h(px(26.))
+            .text_size(px(11.5))
+            .px(px(if self.compact_footer() { 4. } else { 8. }))
+            .map(crate::hit!(label.clone()));
+        #[cfg(test)]
+        let (chip, label) = {
+            let text = gpui::StyledText::new(label);
+            let probe = crate::input_tests::text_target("stuck label", text.layout().clone());
+            (chip.child(probe), text)
+        };
+        Some(chip.child(label).tooltip(move |_, cx| {
+            cx.new(|_| crate::connection::Tip(STUCK_TIP.into(), t))
+                .into()
+        }))
     }
 }
 fn code_header(link: &docket_core::CodeLink, t: Theme) -> Div {
@@ -655,6 +747,7 @@ impl Render for Shell {
         self.selection.frame(t.border);
         self.dismiss_stale_picture_browser(cx);
         if let Some(name) = self.machines.selected.clone() {
+            self.mermaid.cancel();
             self.checkins.close();
             self.prepare_limits(cx);
             window.set_window_title(&format!("docket · {name}"));
@@ -667,6 +760,7 @@ impl Render for Shell {
                 .font_family(ui_font);
         }
         window.set_window_title("docket");
+        self.prepare_mermaid(t, cx);
         self.prepare_local(start, t, window, cx);
         let mut header = self.top_bar(t, cx);
         let mut body = self.panes(t, window, cx);
@@ -741,6 +835,7 @@ impl Shell {
     ) {
         self.prepare();
         self.finish_visit();
+        self.prepare_resume(cx);
         #[cfg(test)]
         if crate::input_tests::kit::show_sheet() {
             self.prepare_checkins(cx);
@@ -763,6 +858,7 @@ impl Shell {
         let mut panels = Vec::new();
         panels.extend(self.limit_controls(t, cx));
         panels.extend(self.checkins_footer_popover(t, cx));
+        panels.extend(self.resume_popover(t, cx));
         panels
     }
     fn monitor(this: gpui::Entity<Self>, start: std::time::Instant) -> impl IntoElement {
@@ -917,7 +1013,8 @@ impl Shell {
         }
         let root = root
             .capture_key_down(cx.listener(Self::request_menu_key))
-            .capture_key_down(cx.listener(Self::limits_key));
+            .capture_key_down(cx.listener(Self::limits_key))
+            .capture_key_down(cx.listener(Self::resume_key));
         let root = root.capture_key_down(cx.listener(Self::revision_key));
         let root = root.capture_key_down(cx.listener(Self::checkins_key));
         let root = root.capture_key_down(cx.listener(Self::text_key));

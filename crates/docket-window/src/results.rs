@@ -173,8 +173,10 @@ fn comments_label(lead: &str, n: usize) -> String {
     }
 }
 
-/// The research ticket waits on the owner: Blocked lane, labelled with the review.
-/// Sent back, the build is working again, so the card stays where it is.
+pub(crate) fn waiting_for_review(questions: &[Question], ticket: &docket_core::Ticket) -> bool {
+    review::research(ticket) && review::stage(questions, &ticket.id) == review::State::Waiting
+}
+
 pub(crate) fn label_board(questions: &[Question], board: &mut crate::board::Dashboard<'_>) {
     if !questions
         .iter()
@@ -183,13 +185,19 @@ pub(crate) fn label_board(questions: &[Question], board: &mut crate::board::Dash
         return;
     }
     for row in &mut board.rows {
-        for cell in &mut row.cells {
+        for (header, cell) in board.headers.iter().zip(&mut row.cells) {
+            if header.lane.state() == docket_core::graph::State::Stalled {
+                continue;
+            }
             for card in &mut cell.cards {
                 if card.unreadable.is_some() || !review::research(card.ticket) {
                     continue;
                 }
                 let label = match review::stage(questions, &card.ticket.id) {
-                    review::State::Waiting => "results to review",
+                    review::State::Waiting => {
+                        card.waiting = true;
+                        "results to review"
+                    }
                     review::State::Revising => "revising after your comments",
                     review::State::Building | review::State::Accepted => continue,
                 };
@@ -197,26 +205,6 @@ pub(crate) fn label_board(questions: &[Question], board: &mut crate::board::Dash
                 card.compact = Some(label.into());
             }
         }
-        let [blocked, ready, slot_wait, building, stalled, _] = &mut row.cells;
-        for from in [ready, slot_wait, building, stalled] {
-            while let Some(at) = from.cards.iter().position(|c| {
-                review::research(c.ticket)
-                    && review::stage(questions, &c.ticket.id) == review::State::Waiting
-            }) {
-                let mut card = from.cards.remove(at);
-                from.count = from.count.saturating_sub(1);
-                card.waiting = true;
-                blocked.cards.push(card);
-                blocked.count = blocked.count.saturating_add(1);
-            }
-        }
-    }
-    for (n, header) in board.headers.iter_mut().enumerate() {
-        header.count = board
-            .rows
-            .iter()
-            .filter_map(|r| r.cells.get(n))
-            .fold(0, |sum, c| sum.saturating_add(c.count));
     }
 }
 
