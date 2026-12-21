@@ -640,6 +640,11 @@ mod tests {
         let scored = read(&home, &root);
         assert_eq!(scored.next, baseline.next);
         assert_eq!(tickets(&scored.granted), tickets(&baseline.granted));
+        let capacity = capacity_rows(&home);
+        let current = capacity.last().unwrap();
+        let alternate = current.counterfactual.as_ref().unwrap();
+        assert_eq!(alternate.free_after, 2);
+        assert_eq!(recorded_tickets(&alternate.grants), [c.as_str()]);
         for candidate in [&a, &b] {
             let blockers = exact(&home, HistoryEvent::Granted, candidate);
             let blocker = blockers.first().unwrap();
@@ -648,6 +653,154 @@ mod tests {
         }
         assert_eq!(
             observed_verdict(&home, HistoryEvent::Granted, &c),
+            Some(CollisionVerdict::Clear)
+        );
+    }
+
+    fn capacity_files(home: &Path) -> Vec<PathBuf> {
+        let mut paths: Vec<_> = std::fs::read_dir(home.join(".local/share/docket/wait-capacity"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct CapacityRow {
+        version: u8,
+        free_before: usize,
+        free_after: usize,
+        occupants: Vec<RecordedTicket>,
+        grants: Vec<RecordedTicket>,
+        candidates: Vec<RecordedCandidate>,
+        projects: Vec<RecordedProject>,
+        counterfactual: Option<RecordedCounterfactual>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct RecordedTicket {
+        ticket: String,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct RecordedCandidate {
+        ticket: String,
+        score: String,
+        exclusion: Option<String>,
+        priority: u8,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct RecordedProject {
+        target: docket_core::slots::collision::Target,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct RecordedCounterfactual {
+        free_after: usize,
+        grants: Vec<RecordedTicket>,
+    }
+
+    fn recorded_tickets(rows: &[RecordedTicket]) -> Vec<&str> {
+        rows.iter().map(|row| row.ticket.as_str()).collect()
+    }
+
+    fn capacity_rows(home: &Path) -> Vec<CapacityRow> {
+        capacity_files(home)
+            .into_iter()
+            .flat_map(|path| {
+                std::fs::read_to_string(path)
+                    .unwrap()
+                    .lines()
+                    .map(|line| {
+                        let (_, fields) = line.split_once('\t').unwrap();
+                        let (payload, _) = fields.split_once('\t').unwrap();
+                        serde_json::from_str(payload).unwrap()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_read_records_the_counterfactual_claim_without_changing_the_actual_grants() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        configure(&home, &[&root], "[builds]\nglobal = 2\n");
+        let first = collision_ticket(&home, &root, "same.rs", "0");
+        let second = collision_ticket(&home, &root, "same.rs", "1");
+        let clear = collision_ticket(&home, &root, "clear.rs", "2");
+        pull_roster(&home, &[]);
+        assert_eq!(read(&home, &root).next, [first.as_str(), second.as_str()]);
+        let rows = capacity_rows(&home);
+        let [row] = rows.as_slice() else {
+            panic!("expected one snapshot: {rows:?}")
+        };
+        assert_eq!(row.version, 2);
+        assert_eq!((row.free_before, row.free_after), (2, 0));
+        assert_eq!(
+            recorded_tickets(&row.grants),
+            [first.as_str(), second.as_str()]
+        );
+        assert_eq!(
+            recorded_tickets(&row.counterfactual.as_ref().unwrap().grants),
+            [first.as_str(), clear.as_str()]
+        );
+        let waiting = row.candidates.iter().find(|c| c.ticket == clear).unwrap();
+        assert_eq!(waiting.score, "clear");
+        assert_eq!(waiting.exclusion.as_deref(), Some("no_free_slot"));
+        assert_eq!(waiting.priority, 2);
+        assert_eq!(row.projects.first().unwrap().target.branch, "main");
+
+        // Re-reading an unchanged slot decision still samples capacity. Its
+        // earlier actual grants are now occupants, not new grants.
+        assert_eq!(read(&home, &root).next, [first.as_str(), second.as_str()]);
+        let rows = capacity_rows(&home);
+        let [_, stable] = rows.as_slice() else {
+            panic!("expected two snapshots: {rows:?}")
+        };
+        assert_eq!(stable.occupants.len(), 2);
+        assert_eq!(recorded_tickets(&stable.grants), Vec::<&str>::new());
+        assert_eq!(stable.free_before, 0);
+    }
+
+    #[test]
+    fn a_full_capacity_evidence_day_does_not_pause_grants() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        pull_roster(&home, &[]);
+        assert_eq!(read(&home, &root).next, Vec::<String>::new());
+        let paths = capacity_files(&home);
+        let [path] = paths.as_slice() else {
+            panic!("expected one daily file: {paths:?}")
+        };
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        let full = 128 * 1024 * 1024;
+        file.set_len(full).unwrap();
+        let ticket = collision_ticket(&home, &root, "clear.rs", "0");
+        assert_eq!(read(&home, &root).next, [ticket]);
+        assert_eq!(file.metadata().unwrap().len(), full);
+    }
+
+    #[test]
+    fn an_unwritable_capacity_stream_does_not_pause_grants() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        pull_roster(&home, &[]);
+        let journal = home.join(".local/share/docket");
+        std::fs::create_dir_all(&journal).unwrap();
+        File::create(journal.join("wait-capacity")).unwrap();
+        let ticket = collision_ticket(&home, &root, "clear.rs", "0");
+        assert_eq!(read(&home, &root).next, [ticket.as_str()]);
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Granted, &ticket),
             Some(CollisionVerdict::Clear)
         );
     }
@@ -687,6 +840,11 @@ mod tests {
             .collect();
         assert!(!grants.contains(&b));
         assert_eq!(grants, [a, c]);
+        let rows = capacity_rows(&home);
+        assert!(rows.iter().all(|row| row.counterfactual.is_none()));
+        let first = rows.first().unwrap();
+        let blocked = first.candidates.iter().find(|job| job.ticket == b).unwrap();
+        assert_eq!(blocked.exclusion.as_deref(), Some("collision_blocked"));
     }
 
     #[test]

@@ -14,7 +14,7 @@ use super::{
     },
     history::{Event as Line, WaitLine},
     lifecycle::{self, Effect, Event, State},
-    pause, rank,
+    pause, rank, snapshot,
 };
 use crate::herdr::{BuildObservation, BuildTurn};
 use jiff::{SignedDuration, Timestamp};
@@ -103,6 +103,8 @@ pub struct Queued {
 pub struct Reading {
     /// New history lines, in order.
     pub lines: Vec<WaitLine>,
+    /// Record-only evidence for the wait journal's daily observation stream.
+    pub capacity_snapshot: Option<Box<snapshot::Snapshot>>,
     /// Every live grant on this machine, oldest first.
     pub granted: Vec<Live>,
     /// Every waiting job on this machine, in line order.
@@ -1571,17 +1573,11 @@ fn collision_past<'a>(
 }
 
 fn evidence(
-    read: &CollisionRead<'_>,
+    admission: &AdmissionRank<'_>,
     seen: &Seen<'_>,
     records: &Records,
     lines: &[WaitLine],
-    rosters: &BTreeMap<Target, &RosterMark>,
-) -> BTreeMap<String, (JobKind, CollisionObservation)> {
-    if read.projects.is_empty() {
-        return BTreeMap::new();
-    }
-    let past = collision_past(read.history, lines);
-    let claims = claims(read.projects, seen, records, rosters, &past);
+) -> Scores {
     let candidates: BTreeMap<&str, JobKind> = records
         .iter()
         .filter(|(_, r)| {
@@ -1613,16 +1609,7 @@ fn evidence(
     candidates
         .into_iter()
         .filter_map(|(id, job)| {
-            let observation = score(
-                read.projects,
-                &claims,
-                id,
-                job,
-                past.get(id),
-                records.get(id),
-                rosters,
-            )?;
-            Some((id.to_owned(), (job, observation)))
+            Some((id.to_owned(), (job, admission.score_for(id, job, records)?)))
         })
         .collect()
 }
@@ -1801,11 +1788,13 @@ fn slot_use(records: &Records, seen: &Seen<'_>) -> SlotUse {
 
 type Scores = BTreeMap<String, (JobKind, CollisionObservation)>;
 
+#[derive(Default)]
 struct Ranked {
     grants: Vec<super::Grant>,
     pins: BTreeMap<String, AdmissionGrant>,
     waits: BTreeMap<String, CollisionVerdict>,
     scores: Scores,
+    capacity_snapshot: Option<snapshot::Snapshot>,
 }
 
 struct AdmissionRank<'a> {
@@ -1818,24 +1807,33 @@ struct AdmissionRank<'a> {
 
 impl AdmissionRank<'_> {
     fn score(&self, job: &Job, records: &Records) -> Option<CollisionObservation> {
+        self.score_for(&job.ticket, job.kind, records)
+    }
+
+    fn score_for(
+        &self,
+        ticket: &str,
+        job: JobKind,
+        records: &Records,
+    ) -> Option<CollisionObservation> {
         score(
             self.projects,
             &self.claims,
-            &job.ticket,
-            job.kind,
-            self.past.get(job.ticket.as_str()),
-            records.get(&job.ticket),
+            ticket,
+            job,
+            self.past.get(ticket),
+            records.get(ticket),
             self.rosters,
         )
     }
 
     fn offer(&mut self, job: &Job, records: &Records, ranked: &mut Ranked) -> bool {
-        let Some(project) = self
-            .projects
-            .get(&job.project)
-            .filter(|_| enforced(self.projects, &job.project))
-        else {
-            return true;
+        !enforced(self.projects, &job.project) || self.offer_checked(job, records, ranked)
+    }
+
+    fn offer_checked(&mut self, job: &Job, records: &Records, ranked: &mut Ranked) -> bool {
+        let Some(project) = self.projects.get(&job.project) else {
+            return false;
         };
         let Some(record) = records.get(&job.ticket) else {
             return false;
@@ -1897,12 +1895,7 @@ fn select(
     waiting: &[Job],
     occupied: &[Occupied],
 ) -> Ranked {
-    let mut ranked = Ranked {
-        grants: Vec::new(),
-        pins: BTreeMap::new(),
-        waits: BTreeMap::new(),
-        scores: evidence(read, seen, &replayed.records, lines, rosters),
-    };
+    let mut ranked = Ranked::default();
     let paused = paused(&replayed.pauses);
     let skip: BTreeSet<_> = lines
         .iter()
@@ -1914,7 +1907,8 @@ fn select(
         .filter(|job| !skip.contains(job.ticket.as_str()))
         .cloned()
         .collect();
-    if !read.projects.values().any(|project| project.enforce) {
+    let enforce = read.projects.values().any(|project| project.enforce);
+    if !enforce {
         ranked.grants = rank(
             &candidates,
             occupied,
@@ -1922,6 +1916,8 @@ fn select(
             &paused,
             &replayed.starts,
         );
+    }
+    if read.projects.is_empty() {
         return ranked;
     }
     let past = collision_past(read.history, lines);
@@ -1932,18 +1928,79 @@ fn select(
         past,
         next_id: read.history.len().saturating_add(lines.len()),
     };
-    ranked.grants = rank::rank_admitted(
-        &candidates,
-        occupied,
-        seen.settings,
-        &paused,
-        &replayed.starts,
-        |job| admission.offer(job, &replayed.records, &mut ranked),
+    ranked.scores = evidence(&admission, seen, &replayed.records, lines);
+    if enforce {
+        ranked.grants = rank::rank_admitted(
+            &candidates,
+            occupied,
+            seen.settings,
+            &paused,
+            &replayed.starts,
+            |job| admission.offer(job, &replayed.records, &mut ranked),
+        );
+        enforced_waits(&admission, &replayed.records, waiting, &mut ranked);
+    }
+    let overrides = alternate_job_scores(&admission, &replayed.records, waiting, &ranked.scores);
+    let alternate = (!enforce).then(|| {
+        let mut shadow = Ranked::default();
+        rank::rank_admitted(
+            &candidates,
+            occupied,
+            seen.settings,
+            &paused,
+            &replayed.starts,
+            |job| admission.offer_checked(job, &replayed.records, &mut shadow),
+        )
+    });
+    ranked.capacity_snapshot = Some(
+        snapshot::Inputs {
+            at: seen.now,
+            jobs: waiting,
+            occupants: occupied,
+            settings: seen.settings,
+            paused: &paused,
+            starts: &replayed.starts,
+            projects: read.projects,
+            scores: &ranked.scores,
+            overrides: &overrides,
+            skipped: &skip,
+            blocked: &ranked.waits,
+        }
+        .capture(alternate),
     );
+    ranked
+}
+
+fn alternate_job_scores(
+    admission: &AdmissionRank<'_>,
+    records: &Records,
+    waiting: &[Job],
+    scores: &Scores,
+) -> BTreeMap<String, CollisionObservation> {
+    waiting
+        .iter()
+        .filter_map(|job| {
+            if scores
+                .get(&job.ticket)
+                .is_some_and(|(kind, _)| *kind == job.kind)
+            {
+                return None;
+            }
+            Some((job.ticket.clone(), admission.score(job, records)?))
+        })
+        .collect()
+}
+
+fn enforced_waits(
+    admission: &AdmissionRank<'_>,
+    records: &Records,
+    waiting: &[Job],
+    ranked: &mut Ranked,
+) {
     for job in waiting.iter().filter(|job| {
-        enforced(read.projects, &job.project) && !ranked.pins.contains_key(&job.ticket)
+        enforced(admission.projects, &job.project) && !ranked.pins.contains_key(&job.ticket)
     }) {
-        if let Some(observation) = admission.score(job, &replayed.records) {
+        if let Some(observation) = admission.score(job, records) {
             if observation.verdict != CollisionVerdict::Clear {
                 ranked
                     .waits
@@ -1954,7 +2011,6 @@ fn select(
                 .insert(job.ticket.clone(), (job.kind, observation));
         }
     }
-    ranked
 }
 
 fn write_rank(
@@ -2009,6 +2065,9 @@ fn write_rank(
     for line in &mut granted {
         attach_score(line);
     }
+    if let Some(snapshot) = &mut ranked.capacity_snapshot {
+        snapshot.finish(occupied, &granted);
+    }
     lines.extend(granted);
 }
 
@@ -2059,6 +2118,7 @@ fn rank_and_report(
         grants,
         waits: collision_waits,
         scores,
+        capacity_snapshot,
         ..
     } = ranked;
     lines.extend(collision_changes(read.history, &records, seen.now, scores));
@@ -2075,6 +2135,7 @@ fn rank_and_report(
     let order = line(&admissible, &occupied, seen.settings, &starts);
     Reading {
         lines,
+        capacity_snapshot: capacity_snapshot.map(Box::new),
         granted: live(&records),
         waiting: queue(&order),
         guaranteed_in_line: order
