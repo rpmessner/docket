@@ -218,7 +218,7 @@ fn global_live() {
         return;
     }
     let mut session = global(&["pi"]);
-    session.bounds("Global coordinator: t42");
+    session.bounds("Global coordinator · Live");
     session.bounds("global-focus");
     assert!(!session.visible("Global coordinator: stopped"));
 }
@@ -281,6 +281,9 @@ fn failed_resume(session: &mut Session, role: &str, expected: &str) {
     exit 1"#,
     );
     fs::rename(bin.join("gh"), bin.join("coordinator-start")).unwrap();
+    let panel = session.bounds("footer panel");
+    let stopped = session.bounds(&format!("{role}: stopped"));
+    assert!(stopped.left() >= panel.left() && stopped.right() <= panel.right());
     session.hit(&format!("{role}: stopped"));
     click_before_completion(session, "Resume");
     session.bounds(&format!("{role}: resuming…"));
@@ -290,7 +293,11 @@ fn failed_resume(session: &mut Session, role: &str, expected: &str) {
     click_before_completion(session, "Resuming…");
     session.draw();
     session.draw();
-    session.bounds(&format!("{role}: resume failed"));
+    let panel = session.bounds("footer panel");
+    let failed = session.bounds(&format!("{role}: resume failed"));
+    let limit = session.bounds("build indicator");
+    assert!(failed.left() >= panel.left() && failed.right() <= limit.left());
+    assert!(limit.right() <= panel.right());
     session.bounds("Fixture launcher refused to resume");
     assert_eq!(
         fs::read_to_string(bin.join("resume-calls")).unwrap(),
@@ -420,7 +427,7 @@ fn global_resume_shows_live_after_herdr_confirms_it() {
     );
     session.hit("Global coordinator: stopped");
     session.hit("Resume");
-    session.bounds("Global coordinator: t43");
+    session.bounds("Global coordinator · Live");
     session.bounds("global-focus");
     assert!(!session.visible("Resume"));
 }

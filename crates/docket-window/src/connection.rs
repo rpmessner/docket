@@ -233,9 +233,10 @@ fn footer_diagnostic<'a>(text: &'a str, link: &Link, density: FooterDensity) -> 
     match density {
         FooterDensity::Legacy | FooterDensity::Full => text,
         FooterDensity::SearchPath => reason,
-        FooterDensity::ShortHerdr | FooterDensity::CheckinsIcon | FooterDensity::ShortSlots => {
-            "Herdr: hc not found"
-        }
+        FooterDensity::ShortHerdr
+        | FooterDensity::ShortCapacity
+        | FooterDensity::CheckinsIcon
+        | FooterDensity::ShortSlots => "Herdr: hc not found",
         FooterDensity::WholeWords => "hc not found",
     }
 }
@@ -414,16 +415,17 @@ impl Shell {
         let message = |id, text: String| message_with_detail(id, text.clone(), text, fit, t, cx);
         let link = self.link(root)?;
         let compact = self.compact_footer();
-        let mut group = coordinator_row(t, compact);
         let state = self.repo_coordinator_state(root, link);
         if let Some(phase) = resume::Phase::repo(state) {
-            return Some(group.child(self.resume_trigger(
+            return Some(coordinator_row(t, compact).child(self.resume_trigger(
                 resume::Slot::Repo(root.to_owned()),
                 phase,
                 t,
                 cx,
             )));
         }
+        let compact_layout = self.narrow_window() || fit.short_capacity();
+        let mut group = coordinator_row(t, compact_layout);
         if let Some((_, LaunchNotice::InlineError(reason))) =
             self.connections.launch_notices.get(root)
         {
@@ -437,7 +439,7 @@ impl Shell {
         let focus = state.can_focus();
         let warning = self.coordinator_warning(root).is_some();
         let launcher = self.model.as_ref()?.routing.launcher(root);
-        if state == State::Offline && !compact {
+        if state == State::Offline && !compact_layout {
             group = group.gap(px(10.)).min_w_0();
         }
         let summary = if state == State::Offline && text == "Cannot verify sessions in Herdr." {
@@ -488,6 +490,7 @@ impl Shell {
         };
         let button = crate::kit::secondary(t, id, short.into(), crate::kit::State::Rest)
             .aria_label(label)
+            .when(compact_layout && !compact, |b| b.px(px(8.)))
             .when(compact, |b| {
                 b.px(px(3.))
                     .tooltip(move |_, cx| cx.new(|_| Tip(label.into(), t)).into())
