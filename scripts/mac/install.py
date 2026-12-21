@@ -10,8 +10,9 @@ import subprocess
 import sys
 import tempfile
 
-if __name__ == '__main__':
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if not __package__:
+    # The paired installer also runs as a script beside the standalone launch check.
+    sys.path.append(str(Path(__file__).resolve().parents[1]))
 from consumer_contract import ROOT, add_override, check_manual
 
 APP = Path.home() / 'Applications/Docket.app'
