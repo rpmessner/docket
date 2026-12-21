@@ -38,6 +38,24 @@ fn mixed_body(id: &str, hash: &str) -> String {
 }
 
 #[test]
+fn unmatched_table_keys_keep_the_ordinary_picture_viewer() {
+    if !isolated("marked_pull::new_screen::unmatched_table_keys_keep_the_ordinary_picture_viewer") {
+        return;
+    }
+    let (mut s, _, _, text) = setup(658, false);
+    let text = text
+        .replace("test-1.1/warning-colours |", "test-1.1/old-colours |")
+        .replace("test-1.1/badge |", "test-1.1/old-counter |");
+    refresh(&mut s, &text);
+    assert!(s.visible("Not ready · 2 of 2 changes need fixes"));
+    assert!(!s.visible("Approve"));
+    s.hit("View 4 pictures");
+    s.draw();
+    assert_eq!(s.state().viewer, Some(asset("warning-colours", "before")));
+    assert!(!s.visible("Pull request changes"));
+}
+
+#[test]
 fn opens_the_new_picture_and_existing_pair_but_refuses_an_unreadable_after() {
     if !isolated(
         "marked_pull::new_screen::opens_the_new_picture_and_existing_pair_but_refuses_an_unreadable_after",
