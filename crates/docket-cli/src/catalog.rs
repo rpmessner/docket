@@ -307,6 +307,16 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Read,
+        "contract",
+        "Print the versioned contract for Docket's consumers.",
+        "--json",
+        "Works outside a checkout. Gives the consumer declaration paths, pickup values, guard settings keys and dispatch JSON fields.",
+        &[],
+        ["contract --json"],
+        "The installed Docket's contract as JSON."
+    ),
+    command!(
+        Read,
         "ready",
         "Find unblocked work in priority order.",
         "[options]",
