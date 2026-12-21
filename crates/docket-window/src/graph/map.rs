@@ -90,6 +90,9 @@ impl Viewport {
                 } else if e.keystroke.key == "escape" && !s.divider.dragging() {
                     if s.screen.graph() {
                         drop(s.graph_back());
+                    } else if s.cancel_epic_park(cx) {
+                        cx.stop_propagation();
+                        return;
                     } else if !s.graph.on_map() {
                         drop(s.epic_map(None, None));
                     }

@@ -287,11 +287,13 @@ impl Shell {
     }
 
     fn board_tiles(&self, repo: &docket_core::Repository) -> Vec<Project> {
-        projects_with_waits(
+        let mut projects = projects_with_waits(
             repo,
             self.board_claims(repo).as_ref(),
             &self.board_waits(repo),
-        )
+        );
+        projects.retain(|p| !repo.parked_epics().iter().any(|group| group.id == p.id()));
+        projects
     }
     pub(crate) fn board_view(
         &self,
@@ -310,10 +312,21 @@ impl Shell {
                 .flex_col()
                 .size_full()
                 .child(map.map_bar(t, cx))
+                .children(self.epic_park_feedback(&repo.root, t, cx))
                 .children(self.epic_message(repo, t, cx))
                 .child(self.board_overview(repo, &projects, t, cx))
         } else {
-            t.board(&self.dashboard(repo), repo, self, false, cx)
+            let lanes = t.board(&self.dashboard(repo), repo, self, false, cx);
+            if let Some(feedback) = self.epic_park_feedback(&repo.root, t, cx) {
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(feedback)
+                    .child(lanes)
+            } else {
+                lanes
+            }
         };
         self.graph.map_keys(content, cx)
     }
@@ -346,14 +359,30 @@ impl Shell {
                 list = list.child(
                     section
                         .child(Self::section(&repo.root, tiles.len(), t))
+                        .children(self.epic_park_feedback(&repo.root, t, cx))
                         .children(self.epic_message(repo, t, cx))
                         .child(self.graph.map.group_rows(
                             &tiles,
                             |p, _| {
                                 let body = div()
                                     .child(p.content(t, self.coverage_chip(repo, p.id(), t), false))
+                                    .children(self.epic_park_trigger(repo, p.id(), t, cx))
                                     .children(self.finished_action(repo, p.id(), t, cx));
-                                (body, self.standalone_tiles(repo, p, t, cx))
+                                let inline = self.epic_park_inline(&repo.root, p.id(), t, cx);
+                                let standalone = self.standalone_tiles(repo, p, t, cx);
+                                let below = if inline.is_some() || standalone.is_some() {
+                                    Some(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_2()
+                                            .children(inline)
+                                            .children(standalone),
+                                    )
+                                } else {
+                                    None
+                                };
+                                (body, below)
                             },
                             crate::overview::TileSource::Local(Some(&repo.root)),
                             None,
@@ -377,6 +406,7 @@ impl Shell {
                 list = list.child(
                     section
                         .child(Self::section(&repo.root, count, t))
+                        .children(self.epic_park_feedback(&repo.root, t, cx))
                         .child(t.board(&board, repo, self, true, cx)),
                 );
             }
