@@ -3,7 +3,7 @@ use docket_core::{
     question::Question,
     remote::{self, Config, Kind, Overview, Project, Pull, Section, Sections},
 };
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 fn route(id: &str) -> Machine {
     Machine {
         name: "work_mac".into(),
@@ -622,6 +622,31 @@ impl Machines {
     }
 }
 impl super::Shell {
+    pub(crate) fn status_followup_far_fixture(
+        &mut self,
+        repo: &docket_core::Repository,
+        page: &str,
+    ) {
+        let stalled = self.stalled(repo);
+        let builds = self.builds.as_deref().unwrap();
+        self.machines.studio(repo, builds, page);
+        let session = self.machines.session_mut().unwrap();
+        let project = &mut session.data.as_mut().unwrap().projects[0];
+        project.name = "Atlas".into();
+        project.sections.pulls = Section::new(Ok(vec![]));
+        if let Some(approvals) = &mut project.sections.approvals {
+            approvals.ready.clear();
+            approvals.proposals.clear();
+        }
+        let work = project.sections.go.rows.as_mut().unwrap();
+        work.retain(|row| row.approved_by.is_some());
+        for row in work {
+            if let Some(entry) = stalled.iter().find(|entry| entry.id == row.id) {
+                row.ledger = Some(remote::Ledger::Stuck(entry.why.clone()));
+            }
+        }
+    }
+
     pub(crate) fn studio_receipt(&mut self, cx: &mut gpui::Context<Self>) {
         let Some(target) = self.machines.work_control("ready") else {
             panic!("requires studio snapshot");
@@ -841,6 +866,24 @@ fn unsupported_or_offline_never_means_an_empty_ticket_read() {
     current.store = "b".repeat(32);
     session.install(current);
     assert!(!rows(&session));
+}
+
+#[test]
+fn unconfirmed_snapshot_waits_for_the_next_poll_without_installing() {
+    let mut machines = Machines {
+        selected: Some("work_mac".into()),
+        ..Default::default()
+    };
+    let route = route("core");
+    let (_, generation) = machines.observe(Some(vec![route.clone()])).pop().unwrap();
+    assert!(machines.observe(Some(vec![route.clone()])).is_empty());
+    let session = machines.session_mut().unwrap();
+    session.finish(generation, Err(Problem::Lost));
+    assert_eq!(session.state, State::Offline);
+    assert!(session.data.is_none());
+    assert!(machines.observe(Some(vec![route.clone()])).is_empty());
+    machines.session_mut().unwrap().next = Instant::now();
+    assert_eq!(machines.observe(Some(vec![route])).len(), 1);
 }
 
 #[test]

@@ -120,6 +120,23 @@ impl<'a> PullHead<'a> {
     }
 }
 
+/// Read-only details for a listed pull. Not a merge verdict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowExplanation {
+    /// No blocker list is available for watch-only pulls.
+    pub open_blockers: Result<Vec<String>, Verdict>,
+    pub release_target: bool,
+}
+
+impl Default for RowExplanation {
+    fn default() -> Self {
+        Self {
+            open_blockers: Err(Verdict::Unavailable),
+            release_target: false,
+        }
+    }
+}
+
 /// Fresh pull metadata for the rules that inspect changes. Records-only needs just the files.
 #[derive(Debug)]
 pub struct PullChanges<'a> {
@@ -429,13 +446,14 @@ impl<'a> Store<'a> {
         Policy::load(&skills?, &kind, protected)
     }
 
-    fn type_stages(&self, head_ref_name: &str) -> Option<Stages> {
+    fn type_stages(&self, head_ref_name: &str, head: &str) -> Option<(String, Stages)> {
         let Ok(Some(ticket)) = super::super::recorded::branch_ticket(&self.checkout, head_ref_name)
         else {
             return None;
         };
         let id = ticket.file_stem()?.to_str()?;
-        Stages::load(ticket.parent()?.parent()?, id, head_ref_name)
+        let stages = Stages::load(ticket.parent()?.parent()?, id, head_ref_name, head)?;
+        Some((id.to_owned(), stages))
     }
 
     fn typed_approval<'b>(
@@ -450,17 +468,27 @@ impl<'a> Store<'a> {
         let Some(policy) = self.type_policy() else {
             return Err(reason);
         };
-        let Some(stages) = self.type_stages(head.branch) else {
+        let Some((ticket, stages)) = self.type_stages(head.branch, head.oid) else {
+            return Err(reason);
+        };
+        let Some(gate_head) = stages.gate_head(head.oid, |tested| {
+            self.carry_graph(head).is_ok_and(|mut graph| {
+                matches!(
+                    merge_types::gate_carries(&mut graph, head.oid, tested, &ticket),
+                    Ok(true)
+                )
+            })
+        }) else {
             return Err(reason);
         };
         let review_clean = policy.needs_review()
-            && stages.review.as_deref().is_some_and(|review| {
+            && stages.review_clean(|review| {
                 review == head.oid || self.carry_from(head, |oid| oid == review).is_ok()
             });
         merge_types::verdict(
             approval,
             head.oid,
-            stages.gate.as_deref().map(|gate_head| Evidence {
+            Some(Evidence {
                 policy,
                 gate_head,
                 review_clean,
@@ -517,6 +545,22 @@ impl<'a> Store<'a> {
                 .allows_records(refused, head.base, checks, || changes.files.clone())
                 .map(|()| Allowed::Records)
                 .map_err(Refused::Verdict),
+        }
+    }
+
+    /// Explain the listed head using the current ticket and target rules, without reading
+    /// approval receipts or requiring the pull to qualify for merging.
+    #[must_use]
+    pub fn row_explanation(&self, head: PullHead<'_>) -> RowExplanation {
+        let release_target = self.rules().is_release_target(head.base);
+        let open_blockers = if self.watched || !valid_head(head.oid) {
+            Err(Verdict::Unavailable)
+        } else {
+            self.open_blockers(head.branch)
+        };
+        RowExplanation {
+            open_blockers,
+            release_target,
         }
     }
 
@@ -605,14 +649,17 @@ impl<'a> Store<'a> {
         head: PullHead<'_>,
         attested: impl Fn(&str) -> bool,
     ) -> Result<(Carry, GitGraph), NoCarry> {
+        let mut graph = self.carry_graph(head)?;
+        let candidate = carry(&mut graph, head.oid, attested, || self.visual(head.branch))?;
+        Ok((candidate, graph))
+    }
+
+    fn carry_graph(&self, head: PullHead<'_>) -> Result<GitGraph, NoCarry> {
         let repo = match Repository::code_link(&self.checkout) {
             Some(link) => link.checkout.map_err(|_error| NoCarry::Unreadable)?,
             None => self.checkout.clone(),
         };
-        let mut graph =
-            GitGraph::open(&repo, head.base, head.oid).map_err(|_error| NoCarry::Unreadable)?;
-        let candidate = carry(&mut graph, head.oid, attested, || self.visual(head.branch))?;
-        Ok((candidate, graph))
+        GitGraph::open(&repo, head.base, head.oid).map_err(|_error| NoCarry::Unreadable)
     }
 
     /// Whether the ticket the head branch names may need new pictures (decision 12). A branch

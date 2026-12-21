@@ -232,6 +232,191 @@ x-house:
         refused(root, true, "missing");
     }
 
+    fn check(kind: &str, head: &str, result: &str, stage: &str) -> String {
+        format!(
+            "- Stage log: {{\"at\":\"2026-12-19T12:00:00Z\",\"kind\":\"check\",\"check\":\"{kind}\",\"head\":\"{head}\",\"result\":\"{result}\",\"stage\":\"{stage}\",\"foreman\":\"t1\",\"evidence\":\"builds/demo-1/pr.md\"}}\n"
+        )
+    }
+
+    fn carried_gate_check(head: &str, tested: &str) -> String {
+        check("gate", head, "pass", "publish").replace(
+            "/pr.md\"}",
+            &format!("/gates.json\",\"tested\":\"{tested}\"}}"),
+        )
+    }
+
+    #[test]
+    fn carried_gate_accepts_a_tree_equal_base_merge_and_publish_documents() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        git(root, &["branch", "-M", "main"]);
+        git(root, &["checkout", "-qb", "feat/demo-1-work"]);
+        put(&root.join("app.rs"), "pull work\n");
+        git(root, &["add", "app.rs"]);
+        git_out(root, &["commit", "-qm", "pull work"]);
+        let tested = git_out(root, &["rev-parse", "HEAD"]);
+        git(root, &["checkout", "-q", "main"]);
+        git_out(
+            root,
+            &[
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "base moves without changing the tree",
+            ],
+        );
+        git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git(root, &["checkout", "-q", "feat/demo-1-work"]);
+        git_out(
+            root,
+            &["merge", "--no-ff", "--no-edit", "-q", "origin/main"],
+        );
+        put(&root.join("builds/demo-1/pr.md"), "published body\n");
+        git(root, &["add", "builds/demo-1/pr.md"]);
+        git_out(
+            root,
+            &["commit", "-qm", "docs(demo-1): publish change documents"],
+        );
+        let head = git_out(root, &["rev-parse", "HEAD"]);
+        typed_pull(root, &head, "");
+        loop_text(
+            root,
+            &(carried_gate_check(&head, &tested) + &check("review", &head, "pass", "publish")),
+        );
+        assert_eq!(show(root, true).reason, "type_personal");
+
+        loop_text(
+            root,
+            &(carried_gate_check(&head, OLD) + &check("review", &head, "pass", "publish")),
+        );
+        refused(root, true, "missing");
+
+        git_out(
+            root,
+            &["commit", "--allow-empty", "-qm", "not a base merge"],
+        );
+        let advanced = git_out(root, &["rev-parse", "HEAD"]);
+        typed_pull(root, &advanced, "");
+        loop_text(
+            root,
+            &(carried_gate_check(&advanced, &head)
+                + &check("review", &advanced, "pass", "publish")),
+        );
+        refused(root, true, "missing");
+    }
+
+    #[test]
+    fn carried_gate_refuses_a_clean_base_merge_that_changes_the_tested_tree() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        git(root, &["branch", "-M", "main"]);
+        let tested = git_out(root, &["rev-parse", "HEAD"]);
+        git(root, &["branch", "feat/demo-1-work"]);
+        put(&root.join("app.rs"), "base change\n");
+        git(root, &["add", "app.rs"]);
+        git_out(root, &["commit", "-qm", "base change"]);
+        git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git(root, &["checkout", "-q", "feat/demo-1-work"]);
+        git_out(
+            root,
+            &["merge", "--no-ff", "--no-edit", "-q", "origin/main"],
+        );
+        let head = git_out(root, &["rev-parse", "HEAD"]);
+        typed_pull(root, &head, "");
+        loop_text(root, &carried_gate_check(&head, &tested));
+        refused(root, true, "missing");
+    }
+
+    #[test]
+    fn carried_gate_refuses_code_in_a_publish_documents_commit() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        let tested = git_out(root, &["rev-parse", "HEAD"]);
+        put(&root.join("app.rs"), "untested change\n");
+        git(root, &["add", "app.rs"]);
+        git_out(
+            root,
+            &["commit", "-qm", "docs(demo-1): publish change documents"],
+        );
+        let head = git_out(root, &["rev-parse", "HEAD"]);
+        typed_pull(root, &head, "");
+        loop_text(root, &carried_gate_check(&head, &tested));
+        refused(root, true, "missing");
+    }
+
+    #[test]
+    fn personal_pull_uses_head_checks_after_try_it_and_a_gate_rerun() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        loop_text(
+            root,
+            &(stage("build", "review", OLD)
+                + &stage("review", "correct", OLD)
+                + &stage("correct", "review", HEAD)
+                + &stage("review", "try-it", HEAD)
+                + &stage("try-it", "publish", HEAD)
+                + &check("review", HEAD, "pass", "try-it")
+                + &check("gate", HEAD, "pass", "publish")),
+        );
+        assert_eq!(show(root, true).reason, "type_personal");
+    }
+
+    #[test]
+    fn latest_gate_failure_at_the_live_head_overrides_a_legacy_pass() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        let mut log = stage("build", "review", HEAD)
+            + &check("review", HEAD, "pass", "publish")
+            + &check("gate", HEAD, "pass", "publish")
+            + &check("gate", HEAD, "fail", "publish")
+            + &check("gate", OLD, "pass", "publish");
+        loop_text(root, &log);
+        refused(root, true, "missing");
+        log.push_str(&check("gate", HEAD, "pass", "publish"));
+        loop_text(root, &log);
+        assert_eq!(show(root, true).reason, "type_personal");
+    }
+
+    #[test]
+    fn latest_review_findings_or_send_back_at_the_live_head_override_a_pass() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        let passed = stage("build", "review", HEAD)
+            + &stage("review", "publish", HEAD)
+            + &check("review", HEAD, "pass", "review");
+        for result in ["findings", "sent-back"] {
+            loop_text(
+                root,
+                &(passed.clone() + &check("review", HEAD, result, "correct")),
+            );
+            refused(root, true, "missing");
+        }
+    }
+
+    #[test]
+    fn prototyping_uses_a_gate_check_without_review_and_ignores_other_heads() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        loop_text(root, &check("gate", OLD, "pass", "publish"));
+        refused(root, true, "missing");
+        loop_text(
+            root,
+            &(check("gate", HEAD, "pass", "publish") + &check("gate", OLD, "fail", "publish")),
+        );
+        assert_eq!(show(root, true).reason, "type_prototyping");
+    }
+
+    #[test]
+    fn personal_does_not_use_a_review_check_from_another_head() {
+        let dir = typed_setup("personal");
+        let root = dir.path();
+        loop_text(
+            root,
+            &(stage("build", "review", HEAD) + &check("review", OLD, "pass", "try-it")),
+        );
+        refused(root, true, "missing");
+    }
+
     #[test]
     fn linked_typed_pull_requires_fresh_base_without_an_owner_receipt() {
         let dir = typed_setup("personal");
@@ -295,7 +480,7 @@ x-house:
         );
         loop_text(
             root,
-            &(stage("build", "review", HEAD) + &stage("review", "publish", HEAD)),
+            &(stage("review", "publish", HEAD) + &check("gate", HEAD, "pass", "publish")),
         );
         git(root, &["add", "builds/demo-1/loop.md"]);
         git_out(root, &["commit", "-qm", "publish loop"]);
@@ -356,12 +541,15 @@ x-house:
     fn production_keeps_the_exact_prior_json_even_with_a_clean_loop_record() {
         let dir = typed_setup("production");
         let root = dir.path();
-        loop_text(
-            root,
-            &(stage("build", "review", HEAD) + &stage("review", "publish", HEAD)),
-        );
         let expected = format!(
             "{{\"version\":1,\"pull\":\"{URL}\",\"head\":\"{HEAD}\",\"approved\":false,\"approved_at\":null,\"reason\":\"missing\"}}\n"
+        );
+        loop_text(
+            root,
+            &(stage("build", "review", HEAD)
+                + &stage("review", "publish", HEAD)
+                + &check("gate", HEAD, "pass", "publish")
+                + &check("review", HEAD, "pass", "try-it")),
         );
         for kind in ["production", "unknown"] {
             project_type(root, kind);
@@ -829,6 +1017,10 @@ x-house:
 
     #[test]
     fn paired_v2_receipt_keeps_exact_six_key_v1_verdict_and_survives_unpair() {
+        #[derive(serde::Deserialize)]
+        struct UnpairReport {
+            status: docket_core::pull::signed::PairStatus,
+        }
         let dir = setup("repos");
         let root = dir.path();
         let transcript_id = seed_v2_receipt(root);
@@ -887,6 +1079,14 @@ x-house:
             "--json",
         ]);
         assert!(unpaired.status.success(), "{unpaired:?}");
+        let outcome: UnpairReport = serde_json::from_slice(&unpaired.stdout).unwrap();
+        assert!(matches!(
+            outcome.status,
+            docket_core::pull::signed::PairStatus::Revoked { .. }
+        ));
+        assert!(std::str::from_utf8(&unpaired.stderr).unwrap().contains(
+            "Cannot verify key deletion: no hardware key provider is configured on this host"
+        ));
         let after_unpair = show(root, true);
         assert!(after_unpair.approved);
         assert_eq!(after_unpair.reason, "owner_approved");
@@ -1027,13 +1227,19 @@ x-house:
 
     /// Text output needs a terminal; `script` supplies one.
     fn show_text(root: &Path) -> String {
-        let output = Command::new("script")
-            .args(["-qec"])
-            .arg(format!(
-                "'{}' pull show {URL}",
-                env!("CARGO_BIN_EXE_docket")
-            ))
-            .arg("/dev/null")
+        let bin = env!("CARGO_BIN_EXE_docket");
+        let mut script = Command::new("script");
+        // BSD script takes argv after the log path. util-linux -c takes a shell command.
+        if cfg!(target_os = "macos") {
+            script.args(["-q", "/dev/null", bin, "pull", "show", URL]);
+        } else {
+            script.env("SHELL", "/bin/sh").env("DOCKET_BIN", bin).args([
+                "-qec",
+                &format!("\"$DOCKET_BIN\" pull show {URL}"),
+                "/dev/null",
+            ]);
+        }
+        let output = script
             .current_dir(root)
             .envs(super::support::sandbox(root))
             .env("HOME", root)

@@ -385,14 +385,23 @@ fn answers() {
     let mut s = Session::open();
     scoped(&s);
     stub(s.dir.path(), "echo '[]'");
-    for address in ["t55", "t88"] {
+    for (address, title) in [
+        ("t55", "Publish the timetable?"),
+        ("t88", "Publish the fares?"),
+    ] {
         if address == "t55" {
             fs::File::create(env::temp_dir().join("build")).unwrap();
         }
-        let (_, id) = s.ask(Some(docket_core::question::Asker {
-            address: address.into(),
-            name: None,
-        }));
+        let (_, id) = s.ask_named(
+            Some(docket_core::question::Asker {
+                address: address.into(),
+                name: None,
+            }),
+            "test-1.1",
+            title,
+            "test-1.1",
+            "Yes",
+        );
         super::reload_override(&mut s);
         s.shell.update(&mut s.app, |shell, cx| {
             for action in [

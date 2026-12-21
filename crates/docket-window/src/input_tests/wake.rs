@@ -1276,6 +1276,58 @@ esac"#;
     );
 }
 #[test]
+fn pull_refresh_records_pin_changes_without_reading_capacity() {
+    #[derive(serde::Deserialize)]
+    struct Pin {
+        pull: String,
+        head: String,
+        target: String,
+        base: String,
+    }
+    if !isolated("pull_refresh_records_pin_changes_without_reading_capacity") {
+        return;
+    }
+    let mut s = Session::open();
+    let base = "b".repeat(40);
+    let next_head = "c".repeat(40);
+    let next_base = "d".repeat(40);
+    let first = SAMPLE.replace(
+        "\"baseRefName\":\"main\"",
+        &format!("\"baseRefName\":\"main\",\"baseRefOid\":\"{base}\",\"isCrossRepository\":false"),
+    );
+    stub(s.dir.path(), &format!("echo '{first}'"));
+    reload_override(&mut s);
+    let moved = first
+        .replace(super::HEAD, &next_head)
+        .replace(&base, &next_base)
+        .replace("\"main\"", "\"release\"");
+    stub(s.dir.path(), &format!("echo '{moved}'"));
+    s.wait(120_000);
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+
+    let data = docket_platform::data_dir().expect("isolated data");
+    let rows = fs::read_to_string(data.join("pull-observations/demo/alpha/7.jsonl"))
+        .expect("observed listing pins");
+    let pins: Vec<Pin> = rows
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let expected = [
+        (super::HEAD, "main", base.as_str()),
+        (next_head.as_str(), "release", next_base.as_str()),
+    ];
+    assert_eq!(pins.len(), expected.len(), "{rows}");
+    for (pin, (head, target, base)) in pins.iter().zip(expected) {
+        assert_eq!(pin.pull, "https://github.com/demo/alpha/pull/7");
+        assert_eq!(pin.head, head);
+        assert_eq!(pin.target, target);
+        assert_eq!(pin.base, base);
+    }
+    assert!(!data.join("wait-history.jsonl").exists());
+}
+
+#[test]
 fn held_merge() {
     enum Timing {
         MergeFirst,
@@ -1827,6 +1879,41 @@ fn board_map() {
     }
 }
 
+fn add_unassigned_board_task(tickets: &Path) {
+    let task = fs::read_to_string(tickets.join("test-1.1.md")).expect("task");
+    fs::File::create_new(tickets.join("test-5.md"))
+        .expect("unassigned ticket")
+        .write_all(
+            task.replace("test-1.1", "test-5")
+                .replace("parent: test-1", "parent: null")
+                .as_bytes(),
+        )
+        .expect("unassigned task");
+}
+
+#[test]
+fn board_section_headings_share_the_outer_left_edge() {
+    for width in [658., 1198.] {
+        let mut s = board_fixture(width, 4);
+        add_unassigned_board_task(&s.dir.path().join("alpha/tickets"));
+        reload_override(&mut s);
+        s.hit("Board");
+        s.hit("All");
+        s.draw();
+        // The probe is inside the All chip's 1 px border.
+        let left = s.bounds("All").left() - gpui::px(1.);
+        let headings = [
+            "Active",
+            "Cross-blocked",
+            "Idle",
+            "Finished",
+            "Outside epics",
+        ];
+        let edges = headings.map(|name| s.bounds(&format!("Board heading {name}")).left());
+        assert_eq!(edges, [left; 5], "{width}px: {headings:?}");
+    }
+}
+
 #[test]
 fn board_finished_and_unassigned() {
     if !isolated("board_finished_and_unassigned") {
@@ -1845,15 +1932,7 @@ fn board_finished_and_unassigned() {
             )
             .expect("task");
     }
-    let task = fs::read_to_string(tickets.join("test-1.1.md")).expect("task");
-    fs::File::create_new(tickets.join("test-5.md"))
-        .expect("ticket")
-        .write_all(
-            task.replace("test-1.1", "test-5")
-                .replace("parent: test-1", "parent: null")
-                .as_bytes(),
-        )
-        .expect("unassigned");
+    add_unassigned_board_task(&tickets);
     reload_override(&mut s);
     s.graph();
     s.hit("Epic map");
@@ -2278,7 +2357,7 @@ fn graph_batch() {
     s.graph();
     assert_eq!(s.state().decisions, "Pulls");
     preview_all(&mut s);
-    let lock = root.join(".git/.foreman-write-lock");
+    let lock = root.join(".git/.docket-write-lock");
     fs::create_dir(&lock).expect("lock");
     s.list_key("tab");
     s.list_key("enter");
@@ -2310,7 +2389,7 @@ fn graph_batch() {
         messages(),
         "send --json --if working t99 [docket] ready: test-1.1 test-2.1\n"
     );
-    let lock = root.join(".git/.foreman-write-lock");
+    let lock = root.join(".git/.docket-write-lock");
     fs::create_dir(&lock).expect("lock");
     s.hit("Undo Approved 2");
     fs::remove_dir(lock).expect("unlock");
@@ -2358,7 +2437,7 @@ fn graph_batch() {
 fn check_graph_undo_expiry(mut s: Session, root: &Path) {
     let can_undo = |s: &mut Session| s.visible("Undo Approved 1");
     assert!(can_undo(&mut s));
-    let lock = root.join(".git/.foreman-write-lock");
+    let lock = root.join(".git/.docket-write-lock");
     fs::create_dir(&lock).expect("lock");
     s.click_graph("All epics · Approve 1");
     assert!(!can_undo(&mut s), "next mark attempt retires previous undo");
@@ -3309,6 +3388,7 @@ fn parked_project_stays_quiet_with_a_live_coordinator() {
             cx,
         );
     });
+    s.hit("Questions");
     s.hit("Accept");
     s.draw();
     assert!(store.show(&id).unwrap().header.answer.is_some());
@@ -3584,7 +3664,7 @@ fn ended_turn_on_go_and_board() {
         let board = s
             .shell
             .update(&mut s.app, |shell, _| shell.dashboard(&repo));
-        let [_, ready, building, _, _] = &board.headers;
+        let [_, ready, _, building, _, _] = &board.headers;
         assert_eq!((ready.count, building.count), (0, 1));
         s.text_at("turn ended · awaiting coordinator", 0);
 
@@ -4096,7 +4176,13 @@ fn step_questions(s: &mut Session) {
             docket_core::question::Action::Accept,
         )
         .unwrap();
-    let _question = s.ask(None);
+    let _question = s.ask_named(
+        None,
+        "test-1.1",
+        "Ready for the next edition?",
+        "test-1.1",
+        "Yes",
+    );
 }
 fn step_tickets(alpha: &Path) {
     let template = super::COMPLETE;
@@ -4285,14 +4371,37 @@ fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
     install_with_limits(s, full);
     s.hit("Board");
     s.hit("tile-test-1");
-    assert!(
-        s.visible("board test-4 · Waiting for a slot") || s.visible("board Waiting for a slot")
-    );
+    if width > 1000. {
+        s.hit("Hide decisions");
+    }
+    let [blocked, ready, slot, building] =
+        ["Blocked (1)", "Ready (1)", "Slot wait (1)", "Building (1)"].map(|label| s.bounds(label));
+    assert!(blocked.right() < ready.left());
+    assert!(ready.right() < slot.left());
+    assert!(slot.right() < building.left());
+    assert_eq!(s.bounds("test-4").right(), slot.right());
+    assert_eq!(s.bounds("test-2").right(), blocked.right());
+    let reason = if width < 800. {
+        "Slot wait"
+    } else {
+        "Waiting for a slot"
+    };
+    s.bounds(&format!("board test-4 · {reason}"));
     pickup_shot(s, width, "full");
+    s.hit("Blocked only");
+    s.bounds("test-2");
+    assert!(!s.visible("test-4"));
+    assert!(!s.visible("Slot wait (1)"));
+    s.hit("Blocked only");
     install_with_limits(s, Model::read(config));
     pickup_shot(s, width, "board");
-    assert!(s.visible("board test-4 · Builds: set limit") || s.visible("board Builds: set limit"));
+    assert!(!s.visible("Slot wait (0)"));
+    assert!(!s.visible("Slot wait (1)"));
+    s.bounds("board test-4 · Builds: set limit");
     assert_eq!(s.bounds("test-4").origin.x, s.bounds("test-2").origin.x);
+    if width > 1000. {
+        s.hit("Show decisions");
+    }
 }
 
 #[test]

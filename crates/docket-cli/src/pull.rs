@@ -573,16 +573,41 @@ pub(super) fn unpair(args: &crate::args::Args<'_>) -> Result<(), CliError> {
     let existing = trust
         .find_historical(transcript_id, epoch)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Pairing not found"))?;
-    let updated = match existing.local_role {
+    let (updated, deletion_warning) = match existing.local_role {
         Direction::Recording => trust.with_lock(|lock| {
             let rec = lock.revoke_recording(transcript_id, epoch, Direction::Recording, now)?;
             journal.retire_epoch(transcript_id, epoch)?;
-            Ok(rec)
+            let deletion = docket_core::pull::signed::KeyProvider::destroy(
+                &UnavailableKeyProvider,
+                &rec.key_handle,
+            );
+            let warning = match deletion {
+                Ok(()) => None,
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => Some(e),
+                Err(e) => return Err(e),
+            };
+            Ok((rec, warning))
         })?,
         Direction::Approving => {
-            trust.revoke_approving(transcript_id, epoch, &UnavailableKeyProvider, false, now)?
+            match trust.revoke_approving(transcript_id, epoch, &UnavailableKeyProvider, false, now)
+            {
+                Ok(rec) => (rec, None),
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+                    let rec = trust
+                        .find_historical(transcript_id, epoch)?
+                        .filter(|r| !r.is_active())
+                        .ok_or_else(|| {
+                            io::Error::other("The approving pairing was not disabled")
+                        })?;
+                    (rec, Some(e))
+                }
+                Err(e) => return Err(e.into()),
+            }
         }
     };
+    if let Some(warning) = deletion_warning {
+        writeln!(io::stderr().lock(), "warning: {warning}")?;
+    }
     if args.json {
         output::json(&Revoked {
             transcript_id: &updated.transcript_id,

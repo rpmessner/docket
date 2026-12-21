@@ -2,17 +2,18 @@
 id: docket-elz
 title: "Graph nodes show a building ticket's factory stage"
 type: feature
-status: open
+status: closed
 priority: 2
-parent: null
+parent: docket-c9s
 blocked_by: []
 related: []
 supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-20
+close_reason: "Merged as pull request 457."
+stage: "end"
 ---
 
 ## For you

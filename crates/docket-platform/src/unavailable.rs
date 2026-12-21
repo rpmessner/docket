@@ -46,6 +46,12 @@ impl Watch {
 
     /// # Errors
     /// No watch can be constructed on this backend.
+    pub fn file(&self, _: &Path) -> io::Result<()> {
+        match *self {}
+    }
+
+    /// # Errors
+    /// No watch can be constructed on this backend.
     pub fn changed(&self) -> std::future::Ready<io::Result<()>> {
         match *self {}
     }

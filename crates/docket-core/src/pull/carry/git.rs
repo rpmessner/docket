@@ -122,6 +122,14 @@ impl GitGraph {
         text(self.git(limit, args)?, "git output")
     }
 
+    pub(in crate::pull) fn subject(&self, id: &str) -> io::Result<String> {
+        let subject = self.read(
+            SMALL,
+            &["show", "-s", "--format=%s", "--no-notes", &oid(id)?],
+        )?;
+        Ok(subject.trim_end_matches('\n').to_owned())
+    }
+
     fn first_parent_line(&self, tip: &str) -> io::Result<HashSet<String>> {
         Ok(self
             .read(LARGE, &["rev-list", "--first-parent", &oid(tip)?])?

@@ -238,7 +238,11 @@ pub fn work(repo: &Repository, roots: &[PathBuf], live: Option<&BTreeSet<String>
             approved_by: repo.go_source(&t.id).map(|mark| mark.id.clone()),
             blocked_by: t.blocked_by.clone(),
             progress: format!("{:?}", graph::state(repo, t, live)),
-            hold: holds.get(&t.id).map(|h| h.reason.clone()),
+            hold: if repo.unreadable_hold(&t.id) {
+                Some(crate::pickup::HOLD_UNREADABLE.into())
+            } else {
+                holds.get(&t.id).map(|h| h.reason.clone())
+            },
         })
         .collect()
 }

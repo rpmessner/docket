@@ -1,6 +1,6 @@
 //! Centered pairing sheet over a dimmed window (`docket-6wr`, "Centered sheet").
 //! Copy is as approved in the design pack; changing a word is a question first.
-use super::{APPROVING_FALLBACK, Event, RECORDING_FALLBACK, SCRIM, State};
+use super::{APPROVING_FALLBACK, Event, ExchangeAction, SCRIM, State};
 use crate::{Shell, kit, theme::Theme, view::width};
 use docket_core::pull::signed::{
     ApprovalJournal, Direction, PairStatus, PairingRecord, UnavailableKeyProvider,
@@ -106,6 +106,10 @@ impl Shell {
     /// Open the sheet from the far strip or a Setup card. The sheet opens on the pairing
     /// already on disk when there is one; a new pairing starts only with the Rule 1 gate on.
     pub(crate) fn pairing_open(&mut self, recording: &str) {
+        if self.pairing.open() {
+            return;
+        }
+        self.pairing.route = self.machines.pairing_route(recording);
         self.pairing.role = Direction::Approving;
         APPROVING_FALLBACK.clone_into(&mut self.pairing.approving);
         recording.clone_into(&mut self.pairing.recording);
@@ -113,9 +117,19 @@ impl Shell {
         let records = self.pairing.records();
         let mine: Vec<&PairingRecord> = records
             .iter()
-            .filter(|r| r.recording_name == recording && r.local_role == Direction::Approving)
+            .filter(|r| {
+                r.local_role == Direction::Approving
+                    && (r.recording_name == recording
+                        || self
+                            .pairing
+                            .route
+                            .as_ref()
+                            .is_some_and(|route| r.store == route.store))
+            })
             .collect();
         if let Some(r) = mine.iter().find(|r| matches!(r.status, PairStatus::Active)) {
+            self.pairing.approving.clone_from(&r.approving_name);
+            self.pairing.recording.clone_from(&r.recording_name);
             self.pairing.pair = Some((r.transcript_id.clone(), r.epoch));
             self.pairing.state = State::Paired;
             return;
@@ -138,8 +152,17 @@ impl Shell {
     }
 
     /// Escape and Cancel. Ceremony states discard provisional state; a pairing stays.
-    pub(crate) fn pairing_cancel(&mut self) {
-        self.pairing.fire(Event::Cancel);
+    pub(crate) fn pairing_cancel(&mut self, cx: &mut Context<Self>) {
+        if self.pairing.peer.live()
+            && matches!(
+                self.pairing.state,
+                State::Connecting | State::Compare | State::Waiting
+            )
+        {
+            self.advance_live_pairing(ExchangeAction::Cancel, cx);
+        } else if !self.pairing.work.running() {
+            self.pairing.fire(Event::Cancel);
+        }
     }
 
     pub(crate) fn pairing_begin(&mut self) {
@@ -169,7 +192,7 @@ impl Shell {
             return;
         };
         let event = match self.pairing.role {
-            Direction::Approving => Some(self.unpair_approving(&transcript, epoch)),
+            Direction::Approving => self.unpair_approving(&transcript, epoch),
             Direction::Recording => self.unpair_recording(&transcript, epoch),
         };
         if let Some(event) = event {
@@ -178,7 +201,7 @@ impl Shell {
     }
 
     /// Approving side: ask the far window to revoke, then record the local stop.
-    fn unpair_approving(&mut self, transcript: &str, epoch: u64) -> Event {
+    fn unpair_approving(&mut self, transcript: &str, epoch: u64) -> Option<Event> {
         let peer = Arc::clone(&self.pairing.peer);
         let acknowledged = peer.revoke(transcript, epoch).is_ok();
         let at = jiff::Timestamp::now();
@@ -187,12 +210,13 @@ impl Shell {
         });
         if let Err(e) = recorded {
             self.pairing.error = Some(e.to_string());
+            return None;
         }
-        if acknowledged {
+        Some(if acknowledged {
             Event::ConfirmUnpair
         } else {
             Event::ConfirmUnpairOffline
-        }
+        })
     }
 
     /// Recording side: revoke locally at the protected lock and retire the epoch, as
@@ -202,9 +226,12 @@ impl Shell {
             let journal = ApprovalJournal::new(trust.root().to_path_buf());
             let now = docket_core::pull::signed::Timestamp::now();
             trust.with_lock(|lock| {
-                lock.revoke_recording(transcript, epoch, Direction::Recording, now)?;
+                let record = lock.revoke_recording(transcript, epoch, Direction::Recording, now)?;
                 journal.retire_epoch(transcript, epoch)?;
-                Ok(())
+                docket_core::pull::signed::KeyProvider::destroy(
+                    &UnavailableKeyProvider,
+                    &record.key_handle,
+                )
             })
         });
         match recorded {
@@ -219,6 +246,16 @@ impl Shell {
     /// Pairing button on the local screen: an active recording pairing opens Paired; an
     /// incoming request from an approving window opens the comparison.
     pub(crate) fn pairing_open_local(&mut self) {
+        if self.pairing.open() {
+            return;
+        }
+        self.pairing.route = None;
+        if let Some(comparison) = self.pairing.peer.comparison() {
+            self.pairing.role = Direction::Recording;
+            self.pairing.pair = None;
+            self.pairing.show_live_code(comparison);
+            return;
+        }
         let records = self.pairing.records();
         let paired = records.iter().find(|r| {
             r.local_role == Direction::Recording && matches!(r.status, PairStatus::Active)
@@ -226,7 +263,7 @@ impl Shell {
         if let Some(r) = paired {
             self.pairing.role = Direction::Recording;
             r.approving_name.clone_into(&mut self.pairing.approving);
-            RECORDING_FALLBACK.clone_into(&mut self.pairing.recording);
+            r.recording_name.clone_into(&mut self.pairing.recording);
             self.pairing.pair = Some((r.transcript_id.clone(), r.epoch));
             self.pairing.state = State::Paired;
             return;
@@ -263,6 +300,7 @@ impl Shell {
             .map(crate::hit!("Pairing"))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.pairing_open_local();
+                Self::start_countdown(cx);
                 cx.notify();
             }));
         // The waiting badge sits beside the button, as pictured.
@@ -357,7 +395,7 @@ impl Shell {
         if e.keystroke.key == "escape" && self.pairing.open() {
             cx.stop_propagation();
             window.prevent_default();
-            self.pairing_cancel();
+            self.pairing_cancel(cx);
             cx.notify();
         }
     }
@@ -717,12 +755,20 @@ impl Shell {
     fn pairing_action(&mut self, action: &Action, cx: &mut Context<Self>) {
         match action {
             Action::Begin => {
-                self.pairing_begin();
+                if self.pairing.peer.live() {
+                    self.begin_live_pairing(cx);
+                } else {
+                    self.pairing_begin();
+                }
                 Self::start_countdown(cx);
             }
+            Action::Confirm if self.pairing.peer.live() => {
+                self.advance_live_pairing(ExchangeAction::Confirm, cx);
+            }
             Action::Confirm => self.pairing_confirm(),
-            Action::Cancel | Action::Close | Action::KeepPaired => self.pairing_cancel(),
+            Action::Cancel | Action::Close | Action::KeepPaired => self.pairing_cancel(cx),
             Action::Unpair => self.pairing_unpair(),
+            Action::ConfirmUnpair if self.pairing.peer.live() => self.unpair_live(cx),
             Action::ConfirmUnpair => self.pairing_confirm_unpair(),
             Action::Retry | Action::Restart => {
                 self.pairing_retry();
@@ -743,9 +789,21 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let live = this.update(cx, |s, cx| {
-                    s.pairing.tick(Instant::now());
+                    if s.pairing.peer.live() {
+                        let action = if s.pairing.work.cancelling() {
+                            ExchangeAction::Cancel
+                        } else {
+                            ExchangeAction::Status
+                        };
+                        s.advance_live_pairing(action, cx);
+                    } else {
+                        s.pairing.tick(Instant::now());
+                    }
                     cx.notify();
-                    matches!(s.pairing.state, State::Compare | State::Waiting)
+                    matches!(
+                        s.pairing.state,
+                        State::Connecting | State::Compare | State::Waiting
+                    )
                 });
                 if !matches!(live, Ok(true)) {
                     break;
