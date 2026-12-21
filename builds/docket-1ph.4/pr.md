@@ -30,7 +30,7 @@ From `~/dev/utils/phoneinbox`, run `python3 -B .pi/try-inbox.py --40` in a termi
 
 ## Evidence
 
-Captured: b6c30477891ab8c4b84c2d69c0cd3ee0dfb21034 0777e3843d931305e426896f29ee8d20790efbbf
+Captured: 29730edbf4c0191cd17c404208c147a63857b16d 3131ee0cbbb5c75ce7697ee452767cc809a261f9
 
 Terminal captures in Foot on headless Sway with made-up records, at 40×36 dark and 60×36 light. New screen, so no before.
 

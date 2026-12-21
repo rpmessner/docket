@@ -13,7 +13,7 @@ labels: ["design"]
 created: 2026-12-20
 closed: null
 close_reason: null
-stage: "build"
+stage: "correct"
 ---
 
 ## For you
@@ -39,3 +39,6 @@ Yes
 
 ## Details
 Interfaces: reads through the shared owner operations (docket-1ph.3); produces the queue, detail and review states that the write tickets add to.
+
+## Notes
+- 2026-12-20 user: 2026-12-21 coordinator: gated and ready at 0777e384 (base b6c30477), pictures and manifest in place (before: new), but publish refuses at push: docket's PR check demands a Before for every change, even a new screen. Blocked on docket-xg4.46; publish right after it merges.
