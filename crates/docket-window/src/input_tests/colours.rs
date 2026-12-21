@@ -89,7 +89,7 @@ fn zero_count_has_a_neutral_tile() {
 }
 
 #[test]
-fn decision_tabs_match_board() {
+fn review_desk_title_uses_board_tab_styling() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 720.);
         let board = s.bounds("Board");
@@ -100,11 +100,11 @@ fn decision_tabs_match_board() {
         if !s.visible("Needs you") {
             s.hit("Decisions");
         }
-        let tab = s.bounds("Needs you");
+        let tab = s.bounds("Review desk");
         assert_eq!(tab.size.height, board.size.height);
-        assert_eq!(font(&mut s, "Needs you"), size);
-        assert_eq!(tab.bottom(), s.bounds("Decision strip").bottom());
-        s.assert_ink("Needs you", |t| t.background);
+        assert_eq!(font(&mut s, "Review desk"), size);
+        assert!(s.bounds("Decision strip").contains(&tab.center()));
+        s.assert_ink("Review desk", |t| t.background);
     }
 }
 

@@ -163,6 +163,10 @@ impl Panel {
         self.focus = id;
         self.scroll = ScrollHandle::default();
     }
+    pub(super) fn open_in_desk(&mut self, id: &str) {
+        self.focus(Some(id.to_owned()));
+        self.opened.insert(id.to_owned());
+    }
     pub(super) fn snapshot(&self) -> Self {
         let scroll = ScrollHandle::default();
         scroll.set_offset(self.scroll.offset());
@@ -321,19 +325,43 @@ impl Shell {
             .get(root)
             .filter(|route| route.route.address().is_none())
             .map(|route| route.route.to_string());
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .px_4()
+            .pt_2()
+            .children(self.result_list(root, route.as_deref(), t, cx));
+        let mut rail = None;
+        if record.state == State::Open {
+            let (fields, actions) = self.step_response_controls(record, true, t, cx);
+            content = content.child(self.step_row(record, t, cx)).children(fields);
+            rail = Some(Self::review_action_rail(actions.justify_end(), t));
+        } else {
+            content = content.child(
+                history_row(record, t, cx).when_some(record.ticket.as_deref(), |row, id| {
+                    crate::number::named_line(row, &record.id, id, t)
+                }),
+            );
+        }
         Some(
             div()
                 .flex()
                 .flex_col()
-                .px_4()
-                .children(self.result_list(root, route.as_deref(), t, cx))
-                .child(if record.state == State::Open {
-                    self.step_row(record, t, cx)
-                } else {
-                    history_row(record, t, cx).when_some(record.ticket.as_deref(), |row, id| {
-                        crate::number::named_line(row, &record.id, id, t)
-                    })
-                }),
+                .flex_1()
+                .min_h_0()
+                .child(crate::scroll_cue::wrap(
+                    div()
+                        .id("review-step")
+                        .track_scroll(&self.steps.scroll)
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(content),
+                    &self.steps.scroll,
+                    t.background,
+                    t,
+                ))
+                .children(rail),
         )
     }
     pub(super) fn step_list(&self, t: Theme, cx: &Context<Self>) -> Div {
@@ -693,8 +721,22 @@ impl Shell {
                 })),
             )
     }
-    fn step_actions(&self, record: &OwnerStep, mut row: Div, t: Theme, cx: &Context<Self>) -> Div {
+    fn step_actions(&self, record: &OwnerStep, row: Div, t: Theme, cx: &Context<Self>) -> Div {
+        if self.desk_step_reader(&record.id) {
+            return row;
+        }
+        let (fields, actions) = self.step_response_controls(record, false, t, cx);
+        row.children(fields).child(actions)
+    }
+    fn step_response_controls(
+        &self,
+        record: &OwnerStep,
+        desk: bool,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Vec<Div>, Div) {
         use crate::kit::{self, State::Rest};
+        let mut fields = Vec::new();
         let id = record.id.clone();
         let mut actions = div().flex().flex_wrap().items_center().gap_2().pt_1();
         let editing = self
@@ -705,18 +747,18 @@ impl Shell {
             .map(|(_, field)| *field);
         if let Some(text) = &record.copy {
             let line = self.copy_line(&id, text, t, cx);
-            if self.desk.layout.narrow() && editing.is_none() {
+            if !desk && self.desk.layout.narrow() && editing.is_none() {
                 actions = actions.child(line);
             } else {
-                row = row.child(line);
+                fields.push(line);
             }
         }
         if self.steps.pending.contains(&id) {
-            return row.child(actions.child("Saving…"));
+            return (fields, actions.child("Saving…"));
         }
         if let Some(field) = editing {
             let send = field.send_label();
-            row = row.child(field.input(t, self.steps.editor.clone(), &self.steps.draft));
+            fields.push(field.input(t, self.steps.editor.clone(), &self.steps.draft));
             actions = actions
                 .child(
                     kit::secondary(t, "step-cancel", "Cancel".into(), Rest).on_click(cx.listener(
@@ -755,7 +797,8 @@ impl Shell {
                 );
             }
         }
-        row.child(
+        (
+            fields,
             actions.children(
                 record
                     .ticket

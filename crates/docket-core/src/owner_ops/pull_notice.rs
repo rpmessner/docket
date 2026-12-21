@@ -3,7 +3,11 @@ use crate::{
     coordinator::{Config, Route},
     question::delivery::{self, DeliveryError},
 };
-use std::{io, path::Path};
+use std::{
+    fs::{self, File, TryLockError},
+    io,
+    path::Path,
+};
 
 /// The initial notice for a saved approval; resolving or notifying never republishes it.
 #[derive(Debug)]
@@ -140,8 +144,80 @@ impl ApprovalNotice {
 /// Maximum number of resends after an uncertain approval paste.
 pub const MAX_RESENDS: u8 = 3;
 
+/// The cap uses the same outcome as a paste in progress. Inspect only a snapshot
+/// outside the final automatic paste or an explicit resend.
+#[must_use]
+pub fn capped_approval(record: &Record) -> bool {
+    matches!(record.subject, Subject::Approval(..))
+        && record.outcome == Outcome::Uncertain
+        && record.resends >= MAX_RESENDS
+}
+
+fn attempt_lock(root: &Path, url: &str, create: bool) -> io::Result<File> {
+    let (_, number) = crate::forge::pull_identity(url)
+        .ok_or_else(|| io::Error::other("expected an approval pull URL"))?;
+    let dir = store::directory(root)?.join(format!("approval-notice-attempt-{number}"));
+    if create {
+        match fs::create_dir(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    if !dir.symlink_metadata()?.is_dir() {
+        return Err(io::Error::other("expected a real notice attempt directory"));
+    }
+    File::open(dir)
+}
+
+/// Reserve a final automatic attempt or a manual resend across windows. This
+/// does not hold the notice-book lock during network or terminal I/O.
+/// # Errors
+/// Refuses an inaccessible or redirected lock directory.
+pub fn try_approval_attempt(root: &Path, url: &str) -> io::Result<Option<File>> {
+    let lock = attempt_lock(root, url, true)?;
+    match lock.try_lock() {
+        Ok(()) => Ok(Some(lock)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// Inspect a candidate from the notice-book snapshot. `None` means an attempt
+/// is in progress: keep the previous observation for this subject.
+/// # Errors
+/// Refuses an inaccessible notice book or lock directory.
+pub fn stable_cap(root: &Path, record: &Record) -> io::Result<Option<bool>> {
+    let Subject::Approval(url, ..) = &record.subject else {
+        return Ok(Some(false));
+    };
+    if !capped_approval(record) {
+        return Ok(Some(false));
+    }
+    let lock = match attempt_lock(root, url, false) {
+        Ok(lock) => lock,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Some(true)),
+        Err(e) => return Err(e),
+    };
+    match lock.try_lock_shared() {
+        Ok(()) => Ok(Some(store::load(root)?.other.contains(record))),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
 fn is_approval(row: &Record, url: &str, head: &str, watched: bool) -> bool {
     matches!(&row.subject, Subject::Approval(u, h, w) if u == url && h == head && *w == watched)
+}
+
+/// Remove the exact previously capped record after a confirmed manual paste.
+/// # Errors
+/// Refuses an unreadable or unwritable notice store.
+pub fn settle_approval_resend(root: &Path, record: &Record) -> io::Result<()> {
+    if !capped_approval(record) {
+        return Err(io::Error::other("expected a capped approval notice"));
+    }
+    store::update(root, |book| book.other.retain(|row| row != record))
 }
 
 /// Keep a failed approval until a paste is confirmed. Returns whether the uncertain resend cap

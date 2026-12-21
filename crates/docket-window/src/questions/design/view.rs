@@ -141,6 +141,181 @@ impl Shell {
         )
     }
 
+    pub(in crate::questions) fn design_desk(
+        &self,
+        q: &Question,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Div, usize, Option<gpui::Stateful<Div>>) {
+        use crate::kit;
+        let id = &q.header.id;
+        let initial;
+        let review = if let Some(review) = self.inbox.design.as_ref().filter(|r| &r.card == q) {
+            review
+        } else if let Ok(review) = Review::new(q) {
+            initial = review;
+            &initial
+        } else {
+            let (error, count, _) = self.design_card(q, t, cx);
+            return (error, count, None);
+        };
+        let count = review.pictures.len();
+        let Some(pick) = review.desk_option() else {
+            return (div(), count, None);
+        };
+        let body = Self::desk_comparisons(review, pick, t, cx);
+        let options = q.header.options.iter().enumerate().map(|(n, option)| {
+            let selected = option == pick;
+            let id = id.clone();
+            let key = option.clone();
+            let choose = move |s: &mut Shell, cx: &mut Context<Shell>| {
+                if s.desk_question_reader(&id)
+                    && let Some(r) = &mut s.inbox.design
+                    && r.card.header.id == id
+                    && r.card.header.options.contains(&key)
+                {
+                    r.desk_pick = Some(key.clone());
+                    cx.notify();
+                }
+            };
+            let click = choose.clone();
+            kit::control(
+                t,
+                ("desk-design-option", n),
+                option.clone(),
+                kit::Kind::Sort,
+                t.accent,
+                selected.into(),
+            )
+            .h(px(34.))
+            .w_full()
+            .justify_start()
+            .aria_selected(selected)
+            .on_click(cx.listener(move |s, _, _, cx| click(s, cx)))
+            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
+                if !e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                    choose(s, cx);
+                    cx.stop_propagation();
+                }
+            }))
+        });
+        (
+            body.child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Your pick"),
+            )
+            .children(options),
+            count,
+            Some(self.desk_pick_button(review, pick, t, cx)),
+        )
+    }
+
+    fn desk_pick_button(
+        &self,
+        review: &Review,
+        pick: &str,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        use crate::kit;
+        let q = &review.card;
+        let ready = review.can_pick(q, pick);
+        let confirm = kit::primary(
+            t,
+            "desk-confirm-pick",
+            "Confirm pick".into(),
+            if ready {
+                kit::State::Rest
+            } else {
+                kit::State::Disabled
+            },
+        );
+        if !ready {
+            return confirm;
+        }
+        let pick = pick.to_owned();
+        let painted = q.clone();
+        let action = self.reply_to(&q.header.id);
+        let submit = move |s: &mut Shell, cx: &mut Context<Shell>| {
+            if s.desk_question_reader(&painted.header.id)
+                && s.question(&painted.header.id) == Some(&painted)
+                && s.inbox
+                    .design
+                    .as_ref()
+                    .is_some_and(|r| r.desk_option() == Some(&pick))
+            {
+                action(s, Response::Pick(vec![pick.clone()]), cx);
+            }
+        };
+        let click = submit.clone();
+        confirm
+            .on_click(cx.listener(move |s, _, _, cx| click(s, cx)))
+            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
+                if !e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                    submit(s, cx);
+                    cx.stop_propagation();
+                }
+            }))
+    }
+
+    fn desk_comparisons(review: &Review, pick: &str, t: Theme, cx: &Context<Self>) -> Div {
+        let failed = review
+            .pictures
+            .iter()
+            .filter(|p| p.state == State::Failed)
+            .count();
+        let q = &review.card;
+        let mut body = stack().gap_2().child(Self::review_trigger(
+            q.header.id.clone(),
+            None,
+            review.pictures.len(),
+            failed,
+            review.local_root.is_some(),
+            t,
+            cx,
+        ));
+        if let Some(changes) = q
+            .header
+            .design_options
+            .as_ref()
+            .and_then(|map| map.changes(pick))
+        {
+            for (change, urls) in changes {
+                let pictures =
+                    row().children(urls.iter().enumerate().filter_map(|(index, url)| {
+                        let (n, picture) = review
+                            .pictures
+                            .iter()
+                            .enumerate()
+                            .find(|(_, p)| p.url == *url)?;
+                        let caption = match (urls.len(), index) {
+                            (2, 0) => "Before".into(),
+                            (1 | 2, _) => format!("After · {pick}"),
+                            _ => format!("Picture {}", index.saturating_add(1)),
+                        };
+                        Some(
+                            stack()
+                                .flex_1()
+                                .rounded_md()
+                                .p_2()
+                                .bg(rgb(t.surface))
+                                .child(div().text_xs().child(caption))
+                                .child(picture.tile(n, false, t, cx)),
+                        )
+                    }));
+                body = body
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(change.to_owned()),
+                    )
+                    .child(pictures);
+            }
+        }
+        Self::grid_retries(body, review, t, cx)
+    }
+
     fn review_trigger(
         key: String,
         source: Option<crate::machines::Source>,

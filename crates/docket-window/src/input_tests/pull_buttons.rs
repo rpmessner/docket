@@ -74,10 +74,7 @@ fn project(width: u16, height: f32, prefix: &str, setup: impl FnOnce(&std::path:
         });
         s.draw();
     }
-    if !s.visible("Pull requests") {
-        s.hit("›");
-        s.draw();
-    }
+    s.reveal("Pull requests", "›");
     s.hit("Pull requests");
     s.draw();
     s

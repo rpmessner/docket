@@ -10,6 +10,7 @@ use docket_core::{
 const URL: &str = "https://github.com/demo/alpha/pull/158";
 const BASE: &str = "1111111111111111111111111111111111111111";
 const FIX: &str = "Send back for a fix";
+mod many_pictures;
 mod summary;
 const READY: &str = "Design evidence ready · 2 changes · 4 pictures";
 const MISSING: &str = "test-1.1/warning-colours: missing Before";
@@ -157,11 +158,18 @@ fn cards() {
         assert!(s.visible(READY));
         assert!(s.visible("Approve"));
         watch_shot(&mut s, &format!("ready-{width}"));
-        s.hit("View 4 pictures · 2 pairs");
+        s.hit("View 2 changes");
+        s.draw();
+        assert!(s.visible("Pull request changes"));
+        s.hit("Open comparison 1");
         s.draw();
         assert!(s.state().viewer.is_some());
         s.list_key("escape");
         s.draw();
+        assert!(s.visible("Pull request changes"));
+        s.list_key("escape");
+        s.draw();
+        assert!(!s.visible("Pull request changes"));
         let receipts = Store::local(URL, store.root(), false).unwrap();
         assert_eq!(receipts.check(HEAD), Verdict::Missing);
         listing(&s, &missing(&text), HEAD);
@@ -200,7 +208,7 @@ fn ready_pull_card_controls_share_a_sixteen_pixel_right_inset() {
         for label in ["Show changes", "Hide changes"] {
             let card = s.bounds("measured pull").right();
             // The Pictures and approval probes sit inside their 1 px borders.
-            let pictures = s.bounds("View 4 pictures · 2 pairs").right() + px(1.);
+            let pictures = s.bounds("View 2 changes").right() + px(1.);
             let approval = s.bounds("approval slot").right() + px(1.);
             let changes = s.bounds(label);
             if split == Some(90) {
