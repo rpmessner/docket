@@ -10,8 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod mac;
-
 #[derive(Deserialize)]
 struct Listing {
     terminals: Vec<Summary>,
@@ -416,41 +414,24 @@ impl Snapshot {
         let Ok(deadline) = scan_deadline(Duration::from_secs(3)) else {
             return;
         };
-        let approved: BTreeSet<String> = repo
+        let approved: BTreeSet<&str> = repo
             .approved_work()
             .filter(|t| {
                 t.status() != crate::Status::Closed && t.ticket_type != crate::TicketType::Epic
             })
-            .map(|t| t.id.clone())
+            .map(|t| t.id.as_str())
             .collect();
         if approved.is_empty() {
             return;
         }
         let live = self.ticket_terminals();
-        let mut checked_live = BTreeSet::new();
-        for (id, build) in &live {
-            if !approved.contains(id)
-                || build.turn == Turn::Building
-                || !checked_live.insert(build.terminal.clone())
-            {
-                continue;
-            }
-            let app = self
-                .terminals
-                .get(&build.terminal)
-                .and_then(|t| t.status.as_ref()?.app.as_deref());
-            if let Ok(screen) = read_screen(&hc, &build.terminal, deadline)
-                && let Some(limit) = crate::stalled::usage_limit::detect(&screen, app)
-            {
-                self.usage_limits.insert(build.terminal.clone(), limit);
-            }
-        }
+        self.scan_live_usage_limits(&hc, deadline, &approved, &live);
         let main = loop_root(&repo.root);
         for id in approved {
-            if live.contains_key(&id) || Instant::now() >= deadline {
+            if live.contains_key(id) || Instant::now() >= deadline {
                 continue;
             }
-            let Some(ticket) = repo.get(&id) else {
+            let Some(ticket) = repo.get(id) else {
                 continue;
             };
             let unblocked = ticket
@@ -459,15 +440,60 @@ impl Snapshot {
                 .all(|blocker| repo.blocker_closed(ticket, blocker));
             let has_loop = main
                 .as_deref()
-                .is_some_and(|root| root.join("builds").join(&id).join("loop.md").is_file());
+                .is_some_and(|root| root.join("builds").join(id).join("loop.md").is_file());
             if ticket.status() != crate::Status::InProgress && !unblocked && !has_loop {
                 continue;
             }
-            if let Some((addr, app)) = latest_finished_build(&hc, main.as_deref(), &id, deadline)
+            if let Some((addr, app)) = latest_finished_build(&hc, main.as_deref(), id, deadline)
                 && let Ok(screen) = read_screen(&hc, &addr, deadline)
                 && let Some(limit) = crate::stalled::usage_limit::detect(&screen, app.as_deref())
             {
-                self.finished_usage_limits.insert(id, (addr, limit));
+                self.finished_usage_limits
+                    .insert(id.to_owned(), (addr, limit));
+            }
+        }
+    }
+
+    /// Read each stopped live terminal at most once, with a single three-second
+    /// budget for the entire observation. Does not scan finished terminal history.
+    pub fn inspect_live_usage_limits<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
+        let ids: BTreeSet<&str> = ids.into_iter().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let (Ok(hc), Ok(deadline)) = (snapshot_client(), scan_deadline(Duration::from_secs(3)))
+        else {
+            return;
+        };
+        self.scan_live_usage_limits(&hc, deadline, &ids, &self.ticket_terminals());
+    }
+
+    fn scan_live_usage_limits(
+        &mut self,
+        hc: &Client,
+        deadline: Instant,
+        ids: &BTreeSet<&str>,
+        live: &BTreeMap<String, Build>,
+    ) {
+        let mut checked = BTreeSet::new();
+        for (id, build) in live {
+            if Instant::now() >= deadline {
+                break;
+            }
+            if !ids.contains(id.as_str())
+                || build.turn == Turn::Building
+                || !checked.insert(&build.terminal)
+            {
+                continue;
+            }
+            let app = self
+                .terminals
+                .get(&build.terminal)
+                .and_then(|t| t.status.as_ref()?.app.as_deref());
+            if let Ok(screen) = read_screen(hc, &build.terminal, deadline)
+                && let Some(limit) = crate::stalled::usage_limit::detect(&screen, app)
+            {
+                self.usage_limits.insert(build.terminal.clone(), limit);
             }
         }
     }
@@ -642,7 +668,7 @@ pub fn coordinator_snapshot() -> io::Result<Snapshot> {
 
 fn scan_deadline(normal: Duration) -> io::Result<Instant> {
     // Direct recorders test window behavior, not process startup speed under load.
-    let budget = if matches!(FIXTURE.get(), Some(Some(Recording::Direct(_)))) {
+    let budget = if matches!(FIXTURE.get(), Some(Some(_))) {
         Duration::from_secs(30)
     } else {
         normal
@@ -777,15 +803,15 @@ pub fn stopped_addresses() -> io::Result<BTreeSet<String>> {
 // retry one timeout, and cap each scan independently of the number of terminals.
 fn snapshot_query<T: DeserializeOwned>(hc: &Client, args: &[&str], end: Instant) -> io::Result<T> {
     // Direct recorders test window behavior, not process startup speed. Keep
-    // the scan deadline, but leave per-call retries to real and Mac clients.
-    if matches!(FIXTURE.get(), Some(Some(Recording::Direct(_)))) {
-        return run(hc.command().args(args), end, None);
+    // the scan deadline, but leave per-call retries to real clients.
+    if matches!(FIXTURE.get(), Some(Some(_))) {
+        return run(hc.command()?.args(args), end, None);
     }
     let read = |millis| {
         let deadline = Instant::now()
             .checked_add(Duration::from_millis(millis))
             .ok_or(io::ErrorKind::TimedOut)?;
-        run(hc.command().args(args), end.min(deadline), None)
+        run(hc.command()?.args(args), end.min(deadline), None)
     };
     match read(500) {
         Err(err) if err.kind() == io::ErrorKind::TimedOut => read(750),
@@ -794,7 +820,7 @@ fn snapshot_query<T: DeserializeOwned>(hc: &Client, args: &[&str], end: Instant)
 }
 
 fn snapshot_client() -> io::Result<Client> {
-    checked_client(
+    resolve_client(
         Instant::now()
             .checked_add(Duration::from_secs(1))
             .ok_or(io::ErrorKind::TimedOut)?,
@@ -870,31 +896,14 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
 
 // Integration tests link a non-cfg(test) copy of core. Pin the client once for
 // the entire process, including GPUI's background workers. Never fall back to PATH.
-#[derive(PartialEq, Eq)]
-enum Recording {
-    Direct(PathBuf),
-    Mac(PathBuf),
-}
-static FIXTURE: std::sync::OnceLock<Option<Recording>> = std::sync::OnceLock::new();
+static FIXTURE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
 
 /// Restrict this process to one recording client, or disable Herdr entirely.
 /// # Errors
 /// A process cannot change its client after isolation.
 #[doc(hidden)]
 pub fn isolate_client(client: Option<&Path>) -> io::Result<()> {
-    pin(client.map(|path| Recording::Direct(path.to_owned())))
-}
-
-/// Exercise the macOS preflight against the same pinned recorder on any host.
-/// # Errors
-/// A process cannot change its client or probe policy after isolation.
-#[doc(hidden)]
-pub fn isolate_mac_client(client: &Path) -> io::Result<()> {
-    pin(Some(Recording::Mac(client.to_owned())))
-}
-
-fn pin(client: Option<Recording>) -> io::Result<()> {
-    if let Err(requested) = FIXTURE.set(client)
+    if let Err(requested) = FIXTURE.set(client.map(Path::to_owned))
         && FIXTURE.get() != Some(&requested)
     {
         return Err(io::Error::other("Herdr fixture changed"));
@@ -912,69 +921,58 @@ pub fn missing_client(snapshot: &io::Result<Snapshot>) -> Option<&'static str> {
         .map(|_| "Herdr's hc not found at ~/.local/bin/hc or on PATH")
 }
 
-// Reuse a successful passive check within one operation, never across refreshes.
 #[derive(Debug)]
 enum Client {
-    Direct(PathBuf),
-    Desktop(std::ffi::OsString),
     Fixture { script: PathBuf, root: PathBuf },
+    Platform(docket_platform::herdr::Client),
 }
 
 impl Client {
-    fn command(&self) -> Command {
+    fn command(&self) -> io::Result<Command> {
         match self {
-            Self::Direct(program) => Command::new(program),
+            Self::Fixture { script, root } => {
+                Ok(docket_platform::herdr::recording_command(script, root))
+            }
+            Self::Platform(client) => client.command(),
+        }
+    }
+
+    fn startable_command(&self) -> Command {
+        match self {
             Self::Fixture { script, root } => {
                 docket_platform::herdr::recording_command(script, root)
             }
-            Self::Desktop(path) => {
-                let mut hc = Command::new("hc");
-                hc.env("PATH", path);
-                hc
-            }
+            Self::Platform(client) => client.startable_command(),
         }
     }
 }
 
 fn client(deadline: Instant) -> io::Result<Command> {
-    Ok(checked_client(deadline)?.command())
+    resolve_client(deadline)?.command()
 }
 
-fn checked_client(deadline: Instant) -> io::Result<Client> {
+fn resolve_client(deadline: Instant) -> io::Result<Client> {
     remaining(deadline)?;
     if test_client_only() {
-        let (client, mac) = recording_client()?;
-        return if mac {
-            mac::checked_client(client, deadline)
-        } else {
-            Ok(client)
-        };
+        return recording_client();
     }
-    match docket_platform::herdr::desktop_path()? {
-        Some(path) => mac::checked_client(Client::Desktop(path), deadline),
-        None => Ok(docket_platform::herdr::client_path()?
-            .map_or_else(|| Client::Direct("hc".into()), Client::Desktop)),
-    }
+    docket_platform::herdr::Client::resolve().map(Client::Platform)
 }
 
 fn test_client_only() -> bool {
     cfg!(any(test, feature = "herdr-test")) || FIXTURE.get().is_some()
 }
 
-fn recording_client() -> io::Result<(Client, bool)> {
+fn recording_client() -> io::Result<Client> {
     if let Some(recording) = FIXTURE.get() {
-        let (path, mac) = match recording {
-            Some(Recording::Direct(path)) => (path, false),
-            Some(Recording::Mac(path)) => (path, true),
-            None => return Err(io::ErrorKind::PermissionDenied.into()),
-        };
+        let path = recording.as_ref().ok_or(io::ErrorKind::PermissionDenied)?;
         check_recording_script(path)?;
         let script = path.canonicalize()?;
         let root = script
             .parent()
             .ok_or(io::ErrorKind::InvalidInput)?
             .to_owned();
-        return Ok((Client::Fixture { script, root }, mac));
+        return Ok(Client::Fixture { script, root });
     }
     // CLI integration tests launch a separate binary. Only admit scripts in
     // its explicitly selected fixture root, never a live hc from PATH or HOME.
@@ -990,8 +988,7 @@ fn recording_client() -> io::Result<(Client, bool)> {
             && script.starts_with(&root)
             && check_recording_script(&script).is_ok()
         {
-            let mac = docket_platform::herdr::desktop_path()?.is_some();
-            return Ok((Client::Fixture { script, root }, mac));
+            return Ok(Client::Fixture { script, root });
         }
     }
     Err(io::ErrorKind::NotFound.into())
@@ -1125,7 +1122,8 @@ pub fn add_machine(name: &str, target: &str) -> io::Result<()> {
     let end = Instant::now()
         .checked_add(Duration::from_secs(20))
         .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))?;
-    add_with(client(end)?, name, target, end)
+    // A deliberate registration can wake a core, unlike background reads.
+    add_with(resolve_client(end)?.startable_command(), name, target, end)
 }
 
 fn add_with(mut command: Command, name: &str, target: &str, deadline: Instant) -> io::Result<()> {

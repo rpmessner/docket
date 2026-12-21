@@ -459,6 +459,11 @@ impl Shell {
         path: Option<&OsStr>,
     ) -> Result<RowDetails, &'static str> {
         let mut approvals = BTreeMap::new();
+        let route = match (!watched).then(Config::read) {
+            Some(Ok(config)) if config.contains(root) => Some(config),
+            _ => None,
+        };
+        let merge_info = forge::merge_info::Reader::new(path);
         for row in rows {
             if !repo.pull(row.number).eq_ignore_ascii_case(&row.url) {
                 return Err("Pull request does not match this remote");
@@ -485,6 +490,13 @@ impl Shell {
                         .map_err(|_error| "Cannot verify saved approval")?
             {
                 approvals.insert(row.url.clone(), approval::Saved::History(record.head));
+            }
+            if !watched {
+                let store = match &route {
+                    Some(config) => store.with_repos(config.repos.clone()),
+                    None => store,
+                };
+                row.merge_info = Some(merge_info.evaluate(&store, row));
             }
         }
         let recorded = Self::load_recorded(root, rules.work_branch().is_some())?;

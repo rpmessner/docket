@@ -130,10 +130,10 @@ fn decision_strip_keeps_font_and_height_during_resize() {
 }
 
 #[test]
-fn decision_tab_stays_visible_across_scroll_drag_and_resize() {
+fn desk_heading_stays_visible_across_scroll_drag_and_resize() {
     let mut s = Session::open();
     s.hit("Needs you");
-    let position = s.bounds("Needs you").center();
+    let position = s.bounds("Review desk").center();
     s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
         position,
         ..Default::default()
@@ -144,7 +144,7 @@ fn decision_tab_stays_visible_across_scroll_drag_and_resize() {
         ..Default::default()
     }));
     s.draw();
-    s.bounds("Needs you");
+    s.bounds("Review desk");
     assert!(!s.visible("‹"));
     assert!(!s.visible("›"));
     s.press(position.x.into(), position.y.into());
@@ -157,12 +157,12 @@ fn decision_tab_stays_visible_across_scroll_drag_and_resize() {
     }));
     s.draw();
     s.release(moved.x.into(), moved.y.into());
-    s.bounds("Needs you");
+    s.bounds("Review desk");
     s.bounds("Switch queue");
     s.press(650., 350.);
     s.drag_to(700.);
     s.release(700., 350.);
-    s.bounds("Needs you");
+    s.bounds("Review desk");
     assert!(!s.visible("‹"));
 }
 

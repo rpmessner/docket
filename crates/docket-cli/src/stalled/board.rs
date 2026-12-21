@@ -1,5 +1,11 @@
 use super::{Accounted, CliError, Evidence, Repository, output};
-use docket_core::{Approval, Decision, Status, TicketType, pickup::Pickup, stalled::StaleHold};
+use crate::parked_hold::ParkedWait;
+use docket_core::{
+    Approval, Decision, Status, TicketType,
+    coordinator::Config,
+    pickup::{Hold, Pickup},
+    stalled::StaleHold,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +22,8 @@ pub(super) struct Board<'a> {
     #[serde(rename = "board")]
     availability: Availability,
     stale_holds: Vec<StaleHold>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    parked_holds: BTreeMap<&'a str, ParkedHold<'a>>,
     finished_epics: Vec<Finished<'a>>,
     go_outside_queue: Vec<Outside<'a>>,
     needs_design: Vec<Design<'a>>,
@@ -25,7 +33,37 @@ pub(super) struct Board<'a> {
     unreported_reason: Option<&'static str>,
 }
 
-impl Board<'_> {
+#[derive(Serialize)]
+struct ParkedHold<'a> {
+    waits_on: &'a str,
+    #[serde(flatten)]
+    wait: ParkedWait<'a>,
+}
+
+impl<'a> Board<'a> {
+    pub(super) fn observe_parked_holds(
+        &mut self,
+        holds: &'a BTreeMap<String, Hold>,
+        config: &Config,
+        read_succeeded: bool,
+        owns: &dyn Fn(&str) -> bool,
+    ) {
+        for (id, hold) in holds.iter().filter(|(id, _)| owns(id)) {
+            if let Some(wait) = ParkedWait::observe(hold, config, read_succeeded) {
+                if wait.ready() {
+                    self.availability = Availability::Work;
+                }
+                self.parked_holds.insert(
+                    id,
+                    ParkedHold {
+                        waits_on: &hold.waits_on,
+                        wait,
+                    },
+                );
+            }
+        }
+    }
+
     fn stopped_build(&mut self, id: &str, state: &Accounted, reason: Option<&'static str>) {
         let stop = Stop {
             id: id.to_owned(),

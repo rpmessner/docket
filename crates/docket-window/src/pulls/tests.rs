@@ -7,6 +7,7 @@ use std::{fs, os::unix::fs::PermissionsExt};
 // gh 2.106 pr list, sanitized and reduced to the fields we consume.
 pub(crate) const HEAD: &str = "abcdef1234567890abcdef1234567890abcdef12";
 pub(crate) mod buttons;
+pub(crate) mod project_type;
 
 pub(crate) fn seed_reviews(feed: &mut super::Feed, root: &Path, ids: &[&str]) {
     let mut cache = super::Cache::new(super::Instant::now());

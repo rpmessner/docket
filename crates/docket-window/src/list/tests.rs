@@ -77,5 +77,6 @@ fn row(id: &str, state: State, priority: u8, age: i32, changed: i32) -> Row {
         changed,
         epic: None,
         progress: None,
+        display: Display::Ticket(state),
     }
 }

@@ -555,7 +555,7 @@ fn one_needs_you_count_opens_the_breakdown() {
             capture(&mut s, &format!("{width}-{mode}-details"));
             assert!(s.visible("Approve"));
             s.hit("Needs you");
-            s.bounds("Needs you badge 4");
+            s.assert_desk_count(4);
             for group in [
                 "Questions 1",
                 "Your steps 1",
@@ -813,7 +813,11 @@ fn all_projects_question_opens_its_own_ticket_for_approval() {
         }
         s.hit("Undo Go");
         s.hit("Close");
-        s.bounds("Back to list");
+        s.bounds(if width < 860. {
+            "Back to list"
+        } else {
+            "desk queue tab"
+        });
     }
 }
 

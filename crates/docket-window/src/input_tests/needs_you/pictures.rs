@@ -115,7 +115,7 @@ fn native_review_desk_pictures() {
             s.hit(&hit);
             s.draw();
             shot(&mut s, &format!("{size}/{name}"), &side);
-            if s.visible("Back to list") {
+            if s.visible("Back to list") || s.visible("desk queue tab") {
                 s.hit("Back to list");
             }
         }

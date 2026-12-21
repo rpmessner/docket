@@ -281,7 +281,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         &docket_platform::window_config()?,
     )?);
     let (states, board) = if json {
-        board::observe(
+        let (states, mut board) = board::observe(
             repo,
             &main,
             &evidence,
@@ -289,7 +289,9 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
             (pulls.branches.as_ref(), pull_skip),
             &owns,
             &slots,
-        )?
+        )?;
+        board.observe_parked_holds(&holds, &config, evidence.terminals.is_some(), &owns);
+        (states, board)
     } else {
         (
             docket_core::stalled::account_slotted(repo, &evidence, jiff::Timestamp::now(), &slots),

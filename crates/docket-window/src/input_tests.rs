@@ -29,6 +29,7 @@ mod list;
 mod list_header;
 mod local_evidence;
 mod menu;
+mod mermaid;
 mod messages;
 mod needs_you;
 mod pairing;
@@ -62,12 +63,7 @@ pub(super) fn isolate_herdr() {
         );
         hc
     });
-    if env::var("DOCKET_WAKE_TEST").as_deref() == Ok("mac") {
-        docket_core::herdr::isolate_mac_client(client.as_deref().expect("recording hc"))
-            .expect("fixed Mac Herdr fixture");
-    } else {
-        docket_core::herdr::isolate_client(client.as_deref()).expect("fixed Herdr fixture");
-    }
+    docket_core::herdr::isolate_client(client.as_deref()).expect("fixed Herdr fixture");
 }
 
 #[test]
@@ -653,6 +649,7 @@ mod results;
 mod scope_card;
 mod scroll_padding;
 mod stale_focus;
+mod stalled_display;
 mod unreadable_records;
 mod work_branch;
 mod zero_waiting;
@@ -817,7 +814,7 @@ impl Session {
         assert!(!self.state().all_projects);
     }
     fn reveal(&mut self, label: &str, edge: &str) {
-        if self.visible("Needs you") && decision_route(label).is_some() {
+        if self.visible("Review desk") && decision_route(label).is_some() {
             // Local queues no longer have an offscreen tab to reveal.
             return;
         }
@@ -866,6 +863,14 @@ impl Session {
         // route to the queue changed; bounds/visible always inspect raw targets.
         if self.visible("Review desk") {
             match label {
+                "Needs you" => {
+                    self.choose_desk_queue("All decisions");
+                    return;
+                }
+                "Back to list" if self.visible("desk queue tab") => {
+                    self.click_target("desk queue tab");
+                    return;
+                }
                 "Done" if !self.visible("Done") => {
                     self.click_target("History");
                     self.click_target("Other decisions");
@@ -920,10 +925,19 @@ impl Session {
     }
     fn choose_desk_queue(&mut self, label: &str) {
         if !self.visible("Switch queue") {
-            self.click_target("Review desk");
+            self.click_target("Open");
         }
         self.click_target("Switch queue");
         self.click_target(&format!("desk queue {label}"));
+    }
+    fn assert_desk_count(&mut self, count: usize) {
+        self.click_target("Switch queue");
+        let label = format!("All decisions · {count}");
+        assert!(
+            self.visible(&label) || self.visible(&format!("{label} known")),
+            "expected {label}"
+        );
+        self.list_key("escape");
     }
     fn click_target(&mut self, label: &str) {
         let p = self.bounds(label).center();
@@ -2100,7 +2114,7 @@ fn pull_subject_opens_its_url_and_approve_preserves_files_evidence() {
     });
     s.draw();
     s.draw();
-    assert!(s.bounds("Needs you").right() <= px(860.));
+    assert!(s.bounds("Review desk").right() <= px(860.));
     assert!(!s.visible("›"));
     let subject = s.bounds("pull subject");
     assert!(subject.right() <= px(830.));
