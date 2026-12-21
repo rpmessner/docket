@@ -317,7 +317,7 @@ fn linked_repo_missing_local_picture_blocks_approval_and_recovers_on_check_again
     assert!(s.visible("Check again"));
     assert!(s.visible("Missing local picture blocks approval"));
     assert!(s.visible("Send back for a fix"));
-    assert!(s.visible("View 1 picture"));
+    assert!(s.visible("View 1 change"));
 
     // Approval check itself must also refuse while the local picture is missing.
     let recheck_err = s

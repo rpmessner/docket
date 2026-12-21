@@ -84,6 +84,27 @@ fn last_change_opens_in_place_and_locked_approval_rechecks_all_twenty_pictures()
     s.list_key("escape");
     s.draw();
     assert!(s.visible("10  Relay run 10"));
+    let focus = s
+        .app
+        .update_window(s.handle.into(), |_, w, cx| {
+            w.focused(cx)
+                .map(|h| format!("{h:?}: rendered {}", h.is_rendered(w)))
+        })
+        .unwrap();
+    s.dispatch(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    }));
+    s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    }));
+    s.draw();
+    assert!(
+        s.visible("10 of 10"),
+        "Enter should reopen the focused row after return: {focus:?}"
+    );
+    s.list_key("escape");
     s.list_key("escape");
     s.draw();
     assert!(s.visible("Approve"));

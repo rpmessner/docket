@@ -117,6 +117,7 @@ pub(in crate::pulls) struct Browser {
     focus: FocusHandle,
     return_focus: Option<FocusHandle>,
     row_focus: Option<(usize, FocusHandle)>,
+    restore_row: Option<FocusHandle>,
     finder: Option<gpui::Entity<crate::editor::Editor>>,
 }
 
@@ -167,6 +168,7 @@ impl Shell {
             focus,
             return_focus,
             row_focus: None,
+            restore_row: None,
             finder: None,
         });
         cx.notify();
@@ -222,13 +224,13 @@ impl Shell {
     }
 
     pub(crate) fn return_to_pull_pictures(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(browser) = self.pulls.picture_browser.as_ref() else {
+        let Some(browser) = self.pulls.picture_browser.as_mut() else {
             return;
         };
         if browser.pairs.is_empty() {
             self.close_pull_picture_browser(w, cx);
         } else if let Some((_, focus)) = &browser.row_focus {
-            focus.focus(w, cx);
+            browser.restore_row = Some(focus.clone());
         } else {
             browser.focus.focus(w, cx);
         }

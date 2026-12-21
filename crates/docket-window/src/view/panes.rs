@@ -576,7 +576,7 @@ impl Shell {
         };
         let mut modal = if image_visible {
             self.modal(t, w, cx)
-                .or_else(|| self.pull_change_list(t, cx))
+                .or_else(|| self.pull_change_list(t, w, cx))
         } else {
             None
         };

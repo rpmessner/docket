@@ -153,10 +153,23 @@ impl Shell {
         }
     }
 
-    pub(crate) fn pull_change_list(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        let browser = self.pulls.picture_browser.as_ref()?;
+    pub(crate) fn pull_change_list(
+        &mut self,
+        t: Theme,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let browser = self.pulls.picture_browser.as_mut()?;
         if browser.pairs.is_empty() {
             return None;
+        }
+        if let Some(focus) = browser.restore_row.take() {
+            // GPUI removes unpainted focus handles when restoring a virtual list.
+            w.defer(cx, move |w, cx| {
+                if focus.is_rendered(w) {
+                    focus.focus(w, cx);
+                }
+            });
         }
         let id = Arc::clone(&browser.id);
         let total = browser.pairs.len();
@@ -318,11 +331,16 @@ impl Shell {
         let browser = self.pulls.picture_browser.as_ref()?;
         let pair = browser.pairs.get(i)?;
         let label = format!("{:02}  {}", i.saturating_add(1), pair.name);
+        let (row_height, well_height, image_height) = if self.size.width < px(860.) {
+            (px(226.), px(126.), px(118.))
+        } else {
+            (px(250.), px(148.), px(140.))
+        };
         let preview = |side, url: &str| {
             let image = self.browser_picture(url).map(|image| {
                 img(Arc::clone(image))
                     .w_full()
-                    .h(px(140.))
+                    .h(image_height)
                     .flex_none()
                     .object_fit(gpui::ObjectFit::Contain)
             });
@@ -335,7 +353,7 @@ impl Shell {
                 .child(div().text_sm().text_color(rgb(t.muted)).child(side))
                 .child(
                     div()
-                        .h(px(148.))
+                        .h(well_height)
                         .flex_none()
                         .flex()
                         .items_center()
@@ -370,7 +388,7 @@ impl Shell {
         )
         .on_click(cx.listener(move |s, _, w, cx| s.open_pull_comparison(i, w, cx)));
         Some(
-            div().h(px(250.)).pb_4().child(
+            div().h(row_height).pb_4().child(
                 div()
                     .size_full()
                     .rounded(px(9.))
@@ -449,11 +467,9 @@ impl Shell {
                 return;
             }
         }
-        browser.row_focus = Some((
-            i,
-            w.focused(cx)
-                .unwrap_or_else(|| cx.focus_handle().tab_stop(true)),
-        ));
+        if browser.row_focus.as_ref().is_none_or(|(row, _)| *row != i) {
+            browser.row_focus = Some((i, cx.focus_handle().tab_stop(true)));
+        }
         cx.notify();
     }
 
