@@ -9,6 +9,7 @@ use forge::Pull;
 pub(crate) use forge::checkout;
 pub(super) mod images;
 pub(crate) use images::load as load_image;
+mod notice;
 mod order;
 mod refresh;
 mod throttle;
@@ -156,10 +157,13 @@ pub(super) struct Feed {
     order: order::Order,
     comparisons: BTreeMap<approval::Comparison, Option<u64>>,
     description: images::Description,
+    picture_browser: Option<images::browser::Browser>,
     disclosures: BTreeMap<String, checklist::State>,
     requested: Option<Trigger>,
     receipts: BTreeMap<String, Receipt>,
     approved_notices: BTreeMap<(String, String), Receipt>,
+    resending: std::collections::BTreeSet<notice::Key>,
+    resent: BTreeMap<notice::Key, Receipt>,
     subjects: BTreeMap<String, PullSubject>,
     sending: BTreeMap<(String, String), Receipt>,
     fix_errors: BTreeMap<(String, String), String>,
@@ -420,10 +424,12 @@ impl Shell {
 
     fn fetch_pulls(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
         let Some(model) = &self.model else { return };
-        let all = self.combined_pull_queue();
+        let desk_all = self.all_projects() && self.desk_open_pulls();
+        let all = self.combined_pull_queue() || desk_all;
         let now = cx.background_executor().now();
         for (index, repo) in model.repos.iter().enumerate() {
             if !repo.lists_pulls()
+                || (trigger == Trigger::Manual && desk_all && model.parked.contains(&repo.root))
                 || (trigger == Trigger::Switch && index != self.repo)
                 || (trigger == Trigger::Manual
                     && !all

@@ -2,7 +2,7 @@
 id: docket-fbu
 title: "Words-only structure question on a design ticket -> docket question new refuses it without a capture per option"
 type: chore
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 483."
+stage: "end"
 ---
 
 ## For you

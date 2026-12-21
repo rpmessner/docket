@@ -268,6 +268,19 @@ impl History {
         file.write_all(text.as_bytes())?;
         file.sync_data()
     }
+
+    /// Append a successful rank's evidence while still holding the machine
+    /// lock. If a row or day exceeds its budget, leave a gap rather than a
+    /// partial snapshot. This best-effort stream is never read to grant slots.
+    /// # Errors
+    /// Fails if the evidence file cannot be created or appended.
+    pub fn append_capacity(
+        &self,
+        _lock: &MachineLock,
+        snapshot: &super::snapshot::Snapshot,
+    ) -> io::Result<()> {
+        super::capacity_journal::append(&self.dir, snapshot)
+    }
 }
 
 /// True for an empty file or one whose last byte is a newline.

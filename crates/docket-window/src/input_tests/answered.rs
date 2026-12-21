@@ -44,7 +44,7 @@ impl Session {
 }
 
 #[test]
-fn done_questions_show_a_muted_count_without_adding_to_attention() {
+fn answered_questions_do_not_add_to_open_attention() {
     use docket_platform::Appearance::{Dark, Light};
     for appearance in [Dark, Light] {
         let mut s = Session::sized(1198., 720.);
@@ -56,7 +56,7 @@ fn done_questions_show_a_muted_count_without_adding_to_attention() {
         });
         s.draw();
         s.hit("Needs you");
-        s.hit("Done");
+        s.hit("History");
         assert!(!s.visible("Questions 0"));
 
         let (store, open_id) = s.ask(None);
@@ -77,8 +77,8 @@ fn done_questions_show_a_muted_count_without_adding_to_attention() {
         });
         s.draw();
         s.assert_ink("Needs you badge 3", |t| t.wash(t.needs_you, 15));
-        s.assert_ink("Questions 1", |t| t.muted);
-        s.assert_no_ink("Questions 1", |t| t.wash(t.needs_you, 15));
+        s.bounds(&format!("answer {answered_id}"));
+        assert!(!s.visible("Questions 1"));
         s.hit("Open");
         s.bounds("Questions 1");
         s.bounds("Pull requests 1");
@@ -255,8 +255,8 @@ fn answered_tab_count_captures() {
             }
             s.hit("Needs you");
             s.bounds("Pull requests 2");
-            s.hit("Done");
-            s.bounds("Questions 109");
+            s.hit("History");
+            s.bounds("answer search");
 
             let bytes = s.shell.update(&mut s.app, |shell, cx| {
                 shell.scale = 1.;
@@ -451,10 +451,7 @@ fn withdrawn_ledger_renders_compact_expanded_and_filtered_in_both_sizes_and_them
     for (width, appearance) in [(1198., Dark), (658., Light), (1198., Light), (658., Dark)] {
         let (mut s, id) = withdrawn_session(width, appearance, true);
         let withdrawn = format!("answer {id}");
-        s.hit("Needs you");
-        s.hit("Done");
-        s.bounds("Questions 5");
-        s.hit("Answered");
+        s.hit("History");
         s.draw();
         s.hit("All");
         s.draw();

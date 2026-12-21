@@ -394,6 +394,7 @@ impl Machine {
                 snapshot: herdr::snapshot,
                 pulls: pull_source,
                 history_cursor: None,
+                notify: |lines: &[WaitLine]| self.notify(reader, config, lines),
             },
         )
     }
@@ -404,12 +405,18 @@ impl Machine {
         config: &Config,
         settings: &SlotSettings,
         mode: Reader<'_>,
-        source: Read<'_, impl FnOnce() -> io::Result<Snapshot>, impl Fn(&Path) -> Pulls + Sync>,
+        source: Read<
+            '_,
+            impl FnOnce() -> io::Result<Snapshot>,
+            impl Fn(&Path) -> Pulls + Sync,
+            impl FnOnce(&[WaitLine]),
+        >,
     ) -> io::Result<(Option<Snapshot>, Facts, Slots)> {
         let Read {
             snapshot,
             pulls,
             mut history_cursor,
+            notify,
         } = source;
         let (coordinator, action, lock_wait) = match mode {
             Reader::Coordinator(action) => (reader.prefix(), action, LOCK_WAIT),
@@ -475,8 +482,14 @@ impl Machine {
                             &collision,
                         ) {
                             Err(refusal) => Slots::Refused(refusal),
-                            Ok(reading) => match history.append(&reading.lines) {
-                                Ok(()) => Slots::Ranked(reading),
+                            Ok(mut reading) => match history.append(&reading.lines) {
+                                Ok(()) => {
+                                    if let Some(evidence) = reading.capacity_snapshot.take() {
+                                        // Never turn a successful grant into a refusal for telemetry.
+                                        drop(history.append_capacity(&lock, &evidence));
+                                    }
+                                    Slots::Ranked(reading)
+                                }
                                 Err(error) => Slots::Paused(error),
                             },
                         }
@@ -486,7 +499,9 @@ impl Machine {
                 outcome
             }
         };
-        self.notify(reader, config, &slots);
+        if let Slots::Ranked(reading) = &slots {
+            notify(&reading.lines);
+        }
         Ok((Some(snapshot), reader_facts(projects), slots))
     }
 
@@ -504,11 +519,8 @@ impl Machine {
     /// One notice per grant this read wrote (decision 22). Parked or unreachable
     /// routes send nothing; a refused or unknown delivery is not retried, as
     /// ready notices are not after an ambiguous paste.
-    fn notify(&self, reader: &Repository, config: &Config, slots: &Slots) {
-        let Slots::Ranked(reading) = slots else {
-            return;
-        };
-        let owed = notice::owed(&reading.lines);
+    fn notify(&self, reader: &Repository, config: &Config, lines: &[WaitLine]) {
+        let owed = notice::owed(lines);
         if owed.is_empty() {
             return;
         }
@@ -532,10 +544,11 @@ impl Machine {
     }
 }
 
-struct Read<'a, Observe, PullSource> {
+struct Read<'a, Observe, PullSource, Notify> {
     snapshot: Observe,
     pulls: PullSource,
     history_cursor: Option<&'a mut Cursor>,
+    notify: Notify,
 }
 
 fn read_history<'a>(
@@ -591,6 +604,7 @@ pub(super) fn window(
                 reviews: reviews.get(root).cloned(),
                 roster: collision_rosters.get(root).cloned(),
             },
+            notify: |lines: &[WaitLine]| machine.notify(&reader, &config, lines),
         },
     )?;
     let usage = match (&snapshot, &slots) {

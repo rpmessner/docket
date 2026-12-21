@@ -113,7 +113,7 @@ fn choose_project_tabs() {
         s.bounds("Go approvals 3");
         assert!(!s.visible("Questions 0"));
         s.hit("Done");
-        s.bounds("Questions 4");
+        assert!(!s.visible("Questions 4"));
         for (label, tab, first, second) in [
             ("Your steps", "steps", "5 steps", "1 step"),
             (

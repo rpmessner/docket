@@ -16,9 +16,11 @@ mod colours;
 mod design;
 mod divider;
 mod dock;
+mod dock_badge;
 mod docket_web_shots;
 mod finished;
 mod footer_menus;
+mod graph_fit;
 mod graph_input;
 mod graph_stages;
 mod history;
@@ -862,16 +864,50 @@ impl Session {
     fn hit(&mut self, label: &str) {
         // Detailed queue tests still exercise the real click paths. Only the
         // route to the queue changed; bounds/visible always inspect raw targets.
-        if self.visible("Needs you")
-            && let Some((filter, kind, action)) = decision_route(label)
-        {
-            self.hit("Needs you");
-            self.hit(filter);
-            self.click_target(kind);
-            if let Some(action) = action {
-                self.click_target(action);
+        if self.visible("Review desk") {
+            match label {
+                "Done" if !self.visible("Done") => {
+                    self.click_target("History");
+                    self.click_target("Other decisions");
+                    return;
+                }
+                "Needs you filter Done" => {
+                    self.click_target("History");
+                    self.click_target("Other decisions");
+                    return;
+                }
+                "Open" if self.visible("Open decisions") => {
+                    self.click_target("Open decisions");
+                    return;
+                }
+                "Saved" | "Dismissed" if !self.visible(label) => {
+                    self.click_target("History");
+                    self.click_target(label);
+                    return;
+                }
+                "All kinds" => {
+                    self.click_target("Switch queue");
+                    self.click_target("desk queue All decisions");
+                    return;
+                }
+                "By age" if !self.visible(label) && self.visible("Queue order") => {
+                    self.click_target("Queue order");
+                    self.click_target(label);
+                    return;
+                }
+                _ => {}
             }
-            return;
+            if let Some((_, kind, action)) = decision_route(label) {
+                if label == "Answered" {
+                    self.click_target("History");
+                } else {
+                    self.choose_desk_queue(kind);
+                    if let Some(action) = action {
+                        self.click_target(action);
+                    }
+                }
+                return;
+            }
         }
         // A remote or watched queue can still have a whole-tab edge.
         if matches!(label, "Pull requests" | "Work approvals")
@@ -881,6 +917,13 @@ impl Session {
             self.reveal(label, "›");
         }
         self.click_target(label);
+    }
+    fn choose_desk_queue(&mut self, label: &str) {
+        if !self.visible("Switch queue") {
+            self.click_target("Review desk");
+        }
+        self.click_target("Switch queue");
+        self.click_target(&format!("desk queue {label}"));
     }
     fn click_target(&mut self, label: &str) {
         let p = self.bounds(label).center();

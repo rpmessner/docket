@@ -147,9 +147,18 @@ fn registry(dir: Option<&Path>) -> Result<Option<Vec<Registration>>, RepositoryE
     Ok(Some(repos))
 }
 
+pub(crate) struct ProjectMergeSettings {
+    pub kind: String,
+    pub protected: Option<Vec<String>>,
+}
+
 /// Only an unambiguous project registry entry may opt a checkout into type rules.
-pub(crate) fn project_merge_settings(main: &Path) -> Option<(String, Vec<String>)> {
-    let Ok(Some(repos)) = registry(docket_platform::registry_dir().as_deref()) else {
+pub(crate) fn project_merge_settings(main: &Path) -> Option<ProjectMergeSettings> {
+    read_project_merge_settings(main, docket_platform::registry_dir().as_deref())
+}
+
+fn read_project_merge_settings(main: &Path, dir: Option<&Path>) -> Option<ProjectMergeSettings> {
+    let Ok(Some(repos)) = registry(dir) else {
         return None;
     };
     let mut matches = repos.into_iter().filter(|repo| {
@@ -161,19 +170,57 @@ pub(crate) fn project_merge_settings(main: &Path) -> Option<(String, Vec<String>
     if matches.next().is_some() {
         return None;
     }
+    let kind = match repo.project_type {
+        None => "production".to_owned(),
+        Some(toml::Value::String(kind)) => kind,
+        Some(_) => return None,
+    };
     let protected = match repo.protected_paths {
-        None => Vec::new(),
+        None => Some(Vec::new()),
         Some(paths) => {
             let Ok(paths) = paths.try_into() else {
-                return None;
+                return Some(ProjectMergeSettings {
+                    kind,
+                    protected: None,
+                });
             };
-            paths
+            Some(paths)
         }
     };
-    let toml::Value::String(kind) = repo.project_type? else {
-        return None;
-    };
-    Some((kind, protected))
+    Some(ProjectMergeSettings { kind, protected })
+}
+
+#[cfg(test)]
+mod merge_settings_tests {
+    use super::*;
+    use std::io::Write as _;
+
+    #[test]
+    fn readable_type_is_independent_of_the_protected_paths_setting() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let registry = root.join("projects.toml");
+        let entry = format!("[[repos]]\nkey = 'demo'\npath = {root:?}\n");
+        let read = || read_project_merge_settings(&root, Some(&root));
+        let write = |text: &str| {
+            fs::File::create(&registry)
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        };
+
+        assert!(read().is_none());
+        write(&entry);
+        assert_eq!(read().unwrap().kind, "production");
+        write(&format!("{entry}type = 'personal'\nprotected_paths = 1\n"));
+        let settings = read().unwrap();
+        assert_eq!(settings.kind, "personal");
+        assert!(settings.protected.is_none());
+        write(&format!("{entry}type = 1\n"));
+        assert!(read().is_none());
+        write("not valid TOML");
+        assert!(read().is_none());
+    }
 }
 
 impl Repository {

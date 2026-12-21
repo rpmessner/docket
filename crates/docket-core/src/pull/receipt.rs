@@ -1,4 +1,5 @@
 //! Local v1 and paired remote v2 approval receipts. Never infer an approval from question history.
+mod explanation;
 mod store;
 use super::{
     pull_identity,
@@ -9,8 +10,18 @@ use super::{
     },
     valid_head,
 };
+pub use explanation::{ChangeCheck, MergeEvaluation, ProjectType, Requirement, TypedPolicy};
 use serde::{Deserialize, Serialize};
-pub use store::{Allowed, PairedPublish, PullChanges, PullHead, RowExplanation, Store};
+pub use store::{
+    Allowed, PairedPublish, PullChanges, PullHead, RowExplanation, Store, review_routing,
+};
+
+/// Pre-pull build review routing.
+#[derive(Debug, Default, Serialize)]
+pub struct ReviewRouting {
+    pub project_type: Option<String>,
+    pub needs_review: Option<bool>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

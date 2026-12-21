@@ -78,7 +78,7 @@ impl Viewport {
             id: source.to_owned(),
             offset: self.map.scroll.offset(),
             expanded: self.map.expanded.clone(),
-            camera: self.manual,
+            camera: self.framing,
         });
     }
 
@@ -88,8 +88,8 @@ impl Viewport {
             self.map.expanded = origin.expanded;
             self.map.highlight = Some(origin.id);
             self.current = index;
-            self.reset();
-            self.manual = origin.camera;
+            self.selected = None;
+            self.framing = origin.camera;
         }
     }
 

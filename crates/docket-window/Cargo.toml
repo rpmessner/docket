@@ -27,6 +27,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 tempfile = "3.27"
 
 [dev-dependencies]
+docket-core = { version = "0.1.0", path = "../docket-core", features = ["herdr-test"] }
 gpui_platform = { version = "0.3", features = ["test-support"] }
 
 [lints]

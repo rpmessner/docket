@@ -2,7 +2,7 @@
 id: docket-39o
 title: "docket ui state fails once the window's state passes 16 KB"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 477."
+stage: "end"
 ---
 
 ## For you

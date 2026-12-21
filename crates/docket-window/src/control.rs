@@ -15,7 +15,6 @@ pub(super) struct Scroll {
     pub preview: ScrollHandle,
     pub timeline: ScrollHandle,
     pub drawer: ScrollHandle,
-    pub repos: ScrollHandle,
     pub notices: ScrollHandle,
     pub finished: ScrollHandle,
 }
@@ -36,7 +35,6 @@ impl Scroll {
             preview: copy(&self.preview),
             timeline: copy(&self.timeline),
             drawer: copy(&self.drawer),
-            repos: copy(&self.repos),
             notices: copy(&self.notices),
             finished: copy(&self.finished),
         }
@@ -253,7 +251,8 @@ impl Shell {
             timeline: xy(self.scroll.timeline.offset()),
             list: xy(self.list_scroll.0.borrow().base_handle.offset()),
             drawer: xy(self.scroll.drawer.offset()),
-            repos: xy(self.scroll.repos.offset()),
+            // Wire compatibility: the old horizontal request strip is gone.
+            repos: [0., 0.],
             notices: xy(self.scroll.notices.offset()),
             finished: xy(self.scroll.finished.offset()),
         }
@@ -975,16 +974,23 @@ mod tests {
             Action::Close,
             Action::Graph(Some("test-1".into())),
             Action::Select("test-1.1".into()),
-            Action::ZoomIn,
         ] {
             assert!(matches!(roundtrip(Request::Send(action)), Reply::State(_)));
         }
+        let Reply::State(before) = roundtrip(Request::State) else {
+            panic!("expected focused Graph state");
+        };
+        let zoomed = before.zoom.expect("opening zoom").saturating_add(10);
+        assert!(matches!(
+            roundtrip(Request::Send(Action::ZoomIn)),
+            Reply::State(_)
+        ));
         assert!(matches!(
             roundtrip(Request::Send(Action::Select("not-a-card".into()))),
             Reply::Error(_)
         ));
         assert!(
-            matches!(roundtrip(Request::State),Reply::State(s) if s.screen=="GraphReading" && s.selection.as_deref()==Some("test-1.1") && s.epic.as_deref()==Some("test-1") && s.zoom==Some(35))
+            matches!(roundtrip(Request::State),Reply::State(s) if s.screen=="GraphReading" && s.selection.as_deref()==Some("test-1.1") && s.epic.as_deref()==Some("test-1") && s.zoom==Some(zoomed))
         );
         assert!(
             matches!(roundtrip(Request::Send(Action::EpicMap(Some("active".into())))), Reply::State(s) if s.screen == "Graph" && s.epic.is_none() && s.graph_mode.as_deref() == Some("map"))
