@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-20
 closed: null
 close_reason: null
-stage: "merge-approval"
+stage: "build"
 ---
 
 ## For you
@@ -39,3 +39,5 @@ No
 
 ## Notes
 - 2026-12-20 user: 2026-12-20 coordinator: upstream follow-up for Herdr, not filed (outward-facing, owner's call): hc 0.1.23 'hc server status' may start a core (crates/herdr-core/src/platform/unix.rs, status_may_start_core() returns true), and hc has no no-autostart flag. docket's passive socket check leaves a tiny race if the listener dies between the probe and hc connecting; a native no-autostart flag would close it.
+- 2026-12-20 user: 2026-12-20 coordinator: Herdr issue herdrdev/herdr-core#293 reports that a plain connect to the core socket can succeed while the core is dead (the holder keeps the socket). If so, the socket preflight would let hc run and autostart a core. When this ticket's conflict round runs, check that case with a scratch core: kill the core, keep the holder, and confirm whether the probe still accepts.
+- 2026-12-20 user: 2026-12-20 owner via owner-chat: no upstream asks to Herdr. The gap where the server dies between docket's listening check and hc connecting is closed on our side if possible in the conflict round; otherwise recorded here as an accepted small gap. The held-socket case from Herdr issue 293 (connect accepts while the core is dead) must be tested and, if real, handled on our side too.
