@@ -2,7 +2,7 @@
 id: docket-p9m.21
 title: "Prototyping builds that skip review: gate evidence and a pre-PR review-routing read"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-p9m
 blocked_by: ["docket-p9m.16"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-21
+close_reason: "PR #473 approved and merged at b6c30477; installed (receipt generation 64 at 87e8c8a9); gate passed"
+stage: "end"
 ---
 
 ## For you
