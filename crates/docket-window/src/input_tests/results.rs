@@ -330,13 +330,16 @@ fn waiting_review_counts_in_the_project_and_decisions_badges() {
         (
             c.s.visible("repo 0 needs you 2"),
             c.s.visible("decision total 2"),
+            c.s.visible("Needs you badge 1"),
         ),
-        (true, true),
+        (true, true, true),
         "rendered badges: {:?}",
         c.s.app.read_global::<Targets, _>(|targets, _| targets
             .0
             .keys()
-            .filter(|label| { label.contains("needs you") || label.starts_with("decision total") })
+            .filter(|label| {
+                label.to_lowercase().contains("needs you") || label.starts_with("decision total")
+            })
             .cloned()
             .collect::<Vec<_>>()),
     );
@@ -346,7 +349,7 @@ fn waiting_review_counts_in_the_project_and_decisions_badges() {
 fn project_badge_opens_results_when_only_a_review_waits() {
     for width in [658., 1198.] {
         let mut c = count_scene(width, Dark, false);
-        c.s.hit("tab Questions 0");
+        c.s.hit("Needs you");
         c.s.draw();
         assert!(!c.s.visible("Results header"));
         c.s.hit("repo 0 needs you 1");
@@ -360,7 +363,7 @@ fn accepting_a_review_leaves_only_the_question_in_the_badges() {
     for (width, appearance) in [(658_u16, Dark), (658, Light), (1198, Dark), (1198, Light)] {
         let mut c = count_scene(f32::from(width), appearance, true);
         let s = &mut c.s;
-        assert!(s.visible("tab Questions 1"));
+        assert!(s.visible("Needs you badge 1"));
         assert!(s.visible("Results badge 1"));
         assert!(s.visible("repo 0 needs you 2"));
         if width == 1198 {
@@ -385,7 +388,7 @@ fn accepting_a_review_leaves_only_the_question_in_the_badges() {
         assert!(s.visible("Review receipt"));
         assert!(s.visible("tab Results 0"));
         assert!(!s.visible("Results badge 0") && !s.visible("Results badge 1"));
-        assert!(s.visible("tab Questions 1"));
+        assert!(s.visible("Needs you badge 1"));
         assert!(s.visible("repo 0 needs you 1"));
         if width == 658 {
             assert!(s.visible("decision total 1"));

@@ -248,11 +248,12 @@ impl Shell {
     }
 
     pub(super) fn ledger_tabs(&self) -> Vec<super::strip::Item> {
-        let count = if self.all_projects() {
-            self.all_counts().into_iter().fold(0, usize::saturating_add)
+        let counts = if self.all_projects() {
+            self.all_counts()
         } else {
-            self.needs_you(self.repo)
+            self.project_counts(self.repo)
         };
+        let count = counts.into_iter().fold(0, usize::saturating_add);
         let mut tabs = vec![super::strip::Item {
             label: "Needs you",
             event: Some(Nav::ShowQuestions),
