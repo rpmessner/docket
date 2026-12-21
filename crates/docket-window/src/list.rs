@@ -4,7 +4,7 @@ pub(super) use view::Search;
 #[cfg(test)]
 mod tests;
 
-use crate::{Shell, epic_progress::EpicProgress};
+use crate::{Shell, display_state::Display, epic_progress::EpicProgress};
 use docket_core::{
     TicketType,
     graph::{self, State},
@@ -68,6 +68,7 @@ struct Row {
     changed: i32,
     epic: Option<String>,
     progress: Option<EpicProgress>,
+    display: Display,
 }
 pub(super) fn matches_query(lowercase_query: &str, id: &str, title: &str) -> bool {
     if lowercase_query.is_empty() {
@@ -110,6 +111,12 @@ impl Filters {
     fn empty(&self, count: usize) -> &'static str {
         if count == 0 {
             "This repo has no tickets yet."
+        } else if self.query.is_empty()
+            && self.epic.is_none()
+            && self.status.len() == 1
+            && self.status.contains(&State::Stalled)
+        {
+            "No stalled tickets."
         } else if self.query.is_empty()
             && self.epic.is_none()
             && self.status == Self::default().status
@@ -182,9 +189,9 @@ impl Shell {
                     repo.get(id)
                         .is_some_and(|t| t.ticket_type == TicketType::Epic)
                 });
-                let display = graph::display_state(repo, ticket, self.live.as_ref());
+                let display = self.ticket_display(repo, ticket);
                 if let Some(epic) = epic {
-                    progress.entry(epic).or_default().add(display);
+                    progress.entry(epic).or_default().add(display.state());
                 }
                 let (age, changed) = timeline
                     .and_then(|chart| chart.dates.get(&ticket.id))
@@ -208,8 +215,9 @@ impl Shell {
                     state: if is_epic {
                         graph::state(repo, ticket, self.live.as_ref())
                     } else {
-                        display
+                        display.state()
                     },
+                    display,
                     priority: ticket.priority,
                     age,
                     changed,

@@ -145,6 +145,29 @@ fn fixture(view: &str, width: f32, selection: usize, before: bool) -> Session {
             "docket-m8p.17".into(),
         ]);
         if !rows {
+            let repo = model.repos[0].readable().unwrap();
+            shell.live = Some(
+                repo.list(Some("in_progress"), None)
+                    .into_iter()
+                    .map(|t| t.id.clone())
+                    .collect(),
+            );
+            for id in [
+                "docket-q4a.18",
+                "docket-k6f.18",
+                "docket-m8p.18",
+                "docket-v2z.17",
+            ] {
+                shell.terminals.insert(
+                    id.into(),
+                    docket_core::herdr::Build {
+                        terminal: "t42".into(),
+                        turn: docket_core::herdr::Turn::Blocked,
+                        gate: None,
+                        usage_limit: None,
+                    },
+                );
+            }
             shell.graph.map.highlight = Some(format!("docket-{}", DATA[selection].0));
         }
         if view == "line" {

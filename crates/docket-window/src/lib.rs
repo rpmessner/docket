@@ -22,6 +22,7 @@ macro_rules! hit {
 pub(crate) use hit;
 mod backlog;
 mod desk;
+mod display_state;
 mod divider;
 mod drawer;
 mod editor;
@@ -531,7 +532,7 @@ impl Shell {
                 cx.background_executor()
                     .timer(Duration::from_millis(40))
                     .await;
-                let (next, stages) = cx
+                let (next, (stages, handoffs)) = cx
                     .background_spawn(async move {
                         let stages = feed.read();
                         (feed, stages)
@@ -542,9 +543,10 @@ impl Shell {
                     .update(cx, |shell, cx| {
                         let mut changed = false;
                         if let Some(model) = &mut shell.model
-                            && model.stages != stages
+                            && (model.stages != stages || model.handoffs != handoffs)
                         {
                             model.stages = stages;
+                            model.handoffs = handoffs;
                             shell.graph.invalidate();
                             changed = true;
                         }
@@ -638,7 +640,7 @@ impl Shell {
                 ) = cx
                     .background_spawn(async move {
                         let (mut snapshot, slots) = SlotReading::observe(slot_input, &mut history);
-                        claimed.observe(&mut snapshot);
+                        claimed.observe_window(&mut snapshot);
                         let observed_update = update_root
                             .as_deref()
                             .map(|root| update::read_observed(root, docket_wire::SOURCE_SHA));

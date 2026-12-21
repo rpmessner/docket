@@ -460,14 +460,21 @@ impl Shell {
         Some(self.finish_footer(
             footer.children(status),
             scoped,
-            || FooterLedger::Local(self.repo().map_or(0, |repo| self.stalled(repo).len())),
+            || {
+                FooterLedger::Local(
+                    self.repo()
+                        .map_or(0, |repo| self.stalled_display_count(repo)),
+                )
+            },
             t,
             cx,
         ))
     }
     fn local_footer(&self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         use gpui::{AvailableSpace, size};
-        let stalled = self.repo().map_or(0, |repo| self.stalled(repo).len());
+        let stalled = self
+            .repo()
+            .map_or(0, |repo| self.stalled_display_count(repo));
         let build_row = |fit, cx: &Context<Self>| {
             let status = self
                 .checkout_root()
