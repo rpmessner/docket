@@ -6,12 +6,12 @@ The top bar now shows one **N repo requests** button instead of a scrolling stri
 
 ## Evidence
 
-Captured: ebe4d3b20402744dcef79e12fafaed24ce04b3e9 06503124089ae446ff2a82cf1aead971ac0827fb
+Captured: b6c30477891ab8c4b84c2d69c0cd3ee0dfb21034 6a5454a4484ea0295d9b060f0b67f9011723cb36
 
 - **RED** (`t49s`): `cargo test -p docket-window --locked repo_request_count_fits_instead_of_clipping_inline_requests` failed at 658 px because it found no single count trigger. The native baseline also clipped the second review button at both widths.
-- **GREEN** (`t4ct`, `t4h6`): `cargo test -p docket-window --locked input_tests::topbar` passed 20 tests. `cargo test -p docket-window --locked input_tests::wake::onboarding` passed all three tests, covering Add, Decline, and the stale-request refusal through the menu. The full gate passed these tests again at the final HEAD.
-- **Pictures:** `evidence/manifest.json` maps all four approved changes to full-window before and after PNGs. I used the same synthetic projects and requests at 1198 px dark and 658 px light. Needs you is visible on both sides. The old build has no menu to open, so its open-state picture shows the review panel reached from the old inline button.
-- **Native input:** on headless Sway, Escape closed the menu and both Enter and Space reopened it from the same focus. Down then Enter opened `lookout`; clicking the other row opened `papertrail`. The narrow click-away check on the preceding pin restored the resting top band with zero pixel difference. A separate 480 px check with 49 requests showed the last row after scrolling by keyboard. `after-*-app-shot.png` also shows the open menu in `docket ui shot`. No owner window was opened, captured, or driven. All scratch window and compositor PIDs exited.
+- **GREEN** (`t4ct`, `t4h6`): `cargo test -p docket-window --locked input_tests::topbar` passed 20 tests. `cargo test -p docket-window --locked input_tests::wake::onboarding` passed all three tests, covering Add, Decline, and the stale-request refusal through the menu. The full gate passed these tests again at the tested product head.
+- **Pictures:** `evidence/manifest.json` maps all four approved changes to full-window before and after PNGs. I used the same synthetic projects and requests at 1198 px dark and 658 px light. Needs you is visible on both sides. The old build has no menu to open, so its open-state picture shows the review panel reached from the old inline button. The new captures match the prior captures exactly in the first 288 image pixels at all four before and after pairs.
+- **Native input:** on headless Sway, Escape closed the menu and both Enter and Space reopened it from the same focus. Down then Enter opened `lookout`; clicking the other row opened `papertrail`. The narrow click-away check on the preceding pin restored the resting top band with zero pixel difference. A separate 480 px check with 49 requests showed the last row after scrolling by keyboard. `after-*-app-shot-recapture.png` also shows the open menu in `docket ui shot`. No owner window was opened, captured, or driven. All scratch window and compositor PIDs exited.
 
 ## Review notes
 
@@ -21,21 +21,21 @@ Captured: ebe4d3b20402744dcef79e12fafaed24ce04b3e9 06503124089ae446ff2a82cf1aead
 
 ## Final gate
 
-Passing HEAD: `06503124089ae446ff2a82cf1aead971ac0827fb`. Product commits: `78521dc6`, `9c7767f8`, and `0730a058`. `docket check` returned valid with no errors. The worktree is clean.
+Tested HEAD: `06503124089ae446ff2a82cf1aead971ac0827fb`. The receipt carries that result to `6a5454a4484ea0295d9b060f0b67f9011723cb36` after a documents-only commit. I did not merge or rerun the gate for this capture refresh. Product commits: `78521dc6`, `9c7767f8`, and `0730a058`. `docket check` returned valid with no errors. The worktree is clean.
 
 ```sh
 cd ~/dev/utils/docket
 timeout 6000 python3 ~/.agents/skills/dispatch/scripts/closeout.py gate docket-5de --gate-timeout 5400 --gate 'nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh'
 ```
 
-`t581` exited 0: `check_gate docket-5de: ok` and `gates feat/docket-5de-requests-menu: ok`. `gates.json` records the command and SHA. The final pin includes #490, which guards test builds against contacting live Herdr, so the gate used the standard command. Earlier isolation attempts failed at the sandbox's ownership or ACL boundaries, not on repo-request behavior. The gate receipt above is the final result.
+`t581` exited 0: `check_gate docket-5de: ok` and `gates feat/docket-5de-requests-menu: ok`. `gates.json` records the command and SHA. The tested pin includes #490, which guards test builds against contacting live Herdr, so the gate used the standard command. Earlier isolation attempts failed at the sandbox's ownership or ACL boundaries, not on repo-request behavior. The gate receipt above is the final result.
 
 ## Try it
 
 This is a native desktop change. There is no preview unit, URL, database, walkthrough JSON, or recording. To replay the synthetic narrow demo without changing your own Docket state, run from the build worktree:
 
 ```sh
-python3 target/reqmenu-capture/capture.py after target/debug/docket 658 light 570,32 590,106:review
+REQMENU_CAPTURE_TAG=-recapture python3 target/reqmenu-capture/capture.py after target/debug/docket 658 light 570,32 590,106:review
 ```
 
-It starts and closes an isolated headless Sway window. Open `evidence/after-658-light-open.png`: the full count button and both review rows should be visible. The companion `after-658-light-review.png` shows the existing review for `papertrail`. In a running test installation, press Escape while the menu is open, then Space, and check that the same button reopens it.
+It starts and closes an isolated headless Sway window. Open `evidence/after-658-light-open-recapture.png`: the full count button and both review rows should be visible. The companion `after-658-light-review-recapture.png` shows the existing review for `papertrail`. In a running test installation, press Escape while the menu is open, then Space, and check that the same button reopens it.

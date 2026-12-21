@@ -23,17 +23,17 @@ The open/closed state is a `docket_fsm::machine!`. The ticket's other two items 
 
 ## Try it
 
-From the build worktree `~/dev/utils/reqmenu`, `python3 target/reqmenu-capture/capture.py after target/debug/docket 658 light 570,32 590,106:review` starts and closes an isolated headless window with made-up repos. In `evidence/after-658-light-open.png` the whole count button and both review rows show.
+From the build worktree `~/dev/utils/docket-5de`, `python3 target/reqmenu-capture/capture.py after target/debug/docket 658 light 570,32 590,106:review` starts and closes an isolated headless window with made-up repos. In `evidence/after-658-light-open.png` the whole count button and both review rows show.
 
 ## Evidence
 
-Captured: ebe4d3b20402744dcef79e12fafaed24ce04b3e9 06503124089ae446ff2a82cf1aead971ac0827fb
+Captured: b6c30477891ab8c4b84c2d69c0cd3ee0dfb21034 6a5454a4484ea0295d9b060f0b67f9011723cb36
 
 Native window captures with made-up projects and requests, before at the integration tip and after at the merged head. The old build has no menu, so its open-state picture shows the review reached from the old inline button.
 
 - **Before:** `repo_request_count_fits_instead_of_clipping_inline_requests` failed at 658 px (no single count trigger), and the native baseline clipped the second review button at both widths.
 - **After:** 20 top-bar input tests and the 3 onboarding tests (Add, Decline, stale-request refusal through the menu) pass. On headless Sway: Escape closes, Enter and Space reopen from the same focus, Down+Enter opens lookout, a click opens papertrail, and a 480 px window with 49 requests reaches the last row by keyboard. In the changed area the captures differ from the picked pictures by at most 0.35% at a 6% colour tolerance.
-- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 06503124 on base ebe4d3b2.
+- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 06503124 on base ebe4d3b2; publish reruns it on the merged head.
 - **Not verified:** native macOS and assistive technology.
 
 ## Merge Danger
