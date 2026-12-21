@@ -401,7 +401,13 @@ mod tests {
     #[test]
     fn triage_is_owner_only_and_updates_the_idle_list() {
         let repo = Repo::new();
-        for action in ["still-wanted", "park", "bring-back", "close-stale"] {
+        for action in [
+            "still-wanted",
+            "park",
+            "bring-back",
+            "bring-back-epic",
+            "close-stale",
+        ] {
             let denied = repo.run(env!("CARGO_BIN_EXE_docket"), &["triage", "test-1", action]);
             assert!(!denied.status.success());
             assert!(
@@ -449,6 +455,42 @@ mod tests {
         assert!(!parked.contains("go_from"));
         repo.ok(&["triage", "test-1.1", "bring-back", "--owner"]);
         assert!(child().contains(r#""go_from":"test-1""#));
+    }
+
+    #[test]
+    fn bring_back_epic_names_changed_members_and_leaves_independent_parks_alone() {
+        #[derive(serde::Deserialize)]
+        struct Restored {
+            restored: Vec<String>,
+            skipped: Vec<String>,
+        }
+        let repo = Repo::new();
+        repo.ok(&["update", "test-1", "--type", "epic"]);
+        repo.ok(&["go", "test-1", "--owner"]);
+        for title in [
+            "Restore this",
+            "Edited meanwhile",
+            "Closed meanwhile",
+            "Parked separately",
+        ] {
+            repo.ok(&["new", title, "--body", proposal(), "--parent", "test-1"]);
+        }
+        repo.ok(&["triage", "test-1.4", "park", "--owner"]);
+        repo.ok(&["triage", "test-1", "park", "--owner"]);
+        repo.ok(&["note", "test-1.2", "Keep this decision"]);
+        repo.ok(&["triage", "test-1.3", "close-stale", "--owner"]);
+        let result = repo.ok(&["triage", "test-1", "bring-back-epic", "--owner"]);
+        let result: Restored = serde_json::from_str(&result).unwrap();
+        assert_eq!(result.restored, ["test-1.1"]);
+        assert_eq!(result.skipped, ["Edited meanwhile", "Closed meanwhile"]);
+        assert!(
+            repo.ok(&["show", "test-1.1"])
+                .contains(r#""go_from":"test-1""#)
+        );
+        assert!(repo.file("test-1.2").contains("Keep this decision"));
+        assert!(repo.file("test-1.2").contains("status: deferred"));
+        assert!(repo.file("test-1.3").contains("status: closed"));
+        assert!(repo.file("test-1.4").contains("status: deferred"));
     }
 
     #[test]

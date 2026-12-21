@@ -36,8 +36,9 @@ pub mod work_approval;
 pub use codec::{ParseError, parse, print};
 pub use config::link::{CodeLink, LinkError};
 pub use config::{BranchPolicy, RecordsMerge};
-pub use repository::{ForeignBlocker, message, steps};
 pub use repository::{
-    GoReceipt, Repository, RepositoryError, Tree, Triage, TriageReceipt, Withdrawal,
+    EpicParkPreview, EpicRestore, GoReceipt, ParkedEpic, Repository, RepositoryError, Tree, Triage,
+    TriageReceipt, Withdrawal,
 };
+pub use repository::{ForeignBlocker, message, steps};
 pub use ticket::{Approval, Decision, Role, Status, Ticket, TicketType, natural_cmp, valid_id};
