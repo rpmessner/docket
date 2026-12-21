@@ -21,11 +21,11 @@ Before each attempt, the resend rechecks the live head, the saved approval and t
 
 Made-up data (pull request #7), native window in headless Sway, fake GitHub and Herdr replies.
 
-Captured: ebe4d3b20402744dcef79e12fafaed24ce04b3e9 b080742479ca206c4063617899a592ea945512e9
+Captured: b6c30477891ab8c4b84c2d69c0cd3ee0dfb21034 b6cd1d2fe82c0592a212c5522fa6a502687d9307
 
 - **Before:** `capped_approval_resends_only_its_notice` saw the four automatic attempts, then failed: no warning was visible.
 - **After:** the three `approval_retry` tests pass: recovery when reachable, the capped card, a failed resend that doesn't rearm automatic retries, a held send lock, one confirmed resend that doesn't republish the approval, and a new head arriving before the card refreshes. In the native run, one click sent exactly one paste, left the approval receipt byte-for-byte unchanged, and restored the original card with 0 differing pixels at both widths.
-- Gate (`scripts/gate.sh` with a scratch HOME, `XDG_RUNTIME_DIR` and `HC_SOCKET` and no real `hc` on PATH, while docket-nwi.31 is open) exit 0 at e8c7b1fc after merging integration 5ee53984; it has since merged ebe4d3b2 with no conflicts at b0807424, and publish reruns the gate there. Two conflicts in `pulls/view.rs` and `view/actions.rs` kept both sides: the Release guard, Approved on Local marker and carried-approval note from integration, and the capped-notice row and receipt handling from this change.
+- Gate (`scripts/gate.sh` with a scratch HOME, `XDG_RUNTIME_DIR` and `HC_SOCKET` and no real `hc` on PATH, while docket-nwi.31 is open) exit 0 at e8c7b1fc after merging integration 5ee53984; it has since merged b6c30477 with no conflicts, and publish reruns the gate on that head. Two conflicts in `pulls/view.rs` and `view/actions.rs` kept both sides: the Release guard, Approved on Local marker and carried-approval note from integration, and the capped-notice row and receipt handling from this change.
 - **Not verified:** live GitHub and Herdr delivery, two windows of different versions at once, keyboard-only use. If an earlier paste arrived unconfirmed, a resend can still deliver the notice twice.
 
 ## Merge Danger
