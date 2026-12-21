@@ -2,7 +2,7 @@
 id: docket-6fl
 title: "An idle window burns about half a core: back-to-back polling and re-reads"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 485."
+stage: "end"
 ---
 
 ## For you

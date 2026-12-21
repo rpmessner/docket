@@ -62,7 +62,7 @@ struct Entry {
     answers: crate::answered::Position,
     ledger: crate::view::needs_you::Panel,
     go: Point<Pixels>,
-    camera: Option<crate::graph::Camera>,
+    camera: crate::graph::Framing,
     timeline: crate::timeline::Viewport,
 }
 
@@ -180,7 +180,7 @@ impl Shell {
             answers: self.inbox.answers.position(),
             ledger: self.desk.needs_you.position(),
             go: self.go.scroll.offset(),
-            camera: self.graph.manual,
+            camera: self.graph.framing,
             timeline: self.time_view.resting(),
         })
     }
@@ -366,7 +366,7 @@ impl Shell {
             .set_offset(entry.list);
         self.go.scroll.set_offset(entry.go);
         self.steps.scroll.set_offset(entry.steps);
-        self.graph.manual = entry.camera;
+        self.graph.framing = entry.camera;
         self.time_view = entry.timeline;
         Ok(())
     }

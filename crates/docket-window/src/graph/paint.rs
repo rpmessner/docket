@@ -31,11 +31,11 @@ fn marker(points: &[Pos], elapsed: u64) -> Option<Pos> {
     None
 }
 
-fn dashed_route(points: &[Pos], camera: Camera, hot: bool) -> PathBuilder {
+fn dashed_route(points: &[Pos], camera: Camera, weight: Pixels) -> PathBuilder {
     const DASH: i64 = 7;
     const GAP: i64 = 5;
     let period = DASH.saturating_add(GAP);
-    let mut path = PathBuilder::stroke(if hot { px(2.5) } else { px(1.5) });
+    let mut path = PathBuilder::stroke(weight);
     let mut cursor = 0_i64;
     for pair in points.windows(2) {
         let &[a, b] = pair else { continue };
@@ -73,8 +73,8 @@ fn dashed_route(points: &[Pos], camera: Camera, hot: bool) -> PathBuilder {
 
 // Each pair of bends is separated by at least a row. Even in the tightest
 // gutter the six-pixel fillets clear the card and arrowhead.
-fn route(points: &[Pos], camera: Camera, hot: bool) -> PathBuilder {
-    let mut path = PathBuilder::stroke(if hot { px(2.5) } else { px(1.5) });
+fn route(points: &[Pos], camera: Camera, weight: Pixels) -> PathBuilder {
+    let mut path = PathBuilder::stroke(weight);
     let screen = |p| camera.project(p).map(pixels);
     if let Some(&first) = points.first() {
         path.move_to(screen(first));
@@ -135,10 +135,17 @@ impl Diagram {
             }
         };
         for (priority, line) in strokes {
-            let path = if line.closed {
-                dashed_route(&line.points, camera, priority.0)
+            let weight = if priority.0 {
+                px(2.5)
+            } else if camera.below_readable() {
+                px(1.)
             } else {
-                route(&line.points, camera, priority.0)
+                px(1.5)
+            };
+            let path = if line.closed {
+                dashed_route(&line.points, camera, weight)
+            } else {
+                route(&line.points, camera, weight)
             };
             draw(path, priority);
             if let Some(&end) = line.points.last() {
