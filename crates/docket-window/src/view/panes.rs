@@ -386,16 +386,11 @@ impl Shell {
         )
     }
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
-        if self.ledger_listing() {
-            let queue = self.needs_you_body(t, cx);
-            return if self.review_desk_wide() {
-                Self::review_desk_pair(queue, self.review_desk_unselected(t, cx), t)
-            } else {
-                queue
-            };
+        if self.review_queue_visible() && !self.desk.results {
+            return self.review_desk_queue(t, cx);
         }
         let body = self.decision_content(t, cx);
-        if self.local_ledger() && self.desk.needs_you.reading() && !self.desk.results {
+        if self.local_ledger() && (self.desk.needs_you.reading() || self.desk.results) {
             self.ledger_reader(body, t, cx)
         } else {
             body

@@ -151,7 +151,7 @@ fn message_actions() {
     shell.desk.layout = crate::desk::State::NarrowDecisions;
     let mut s = Session::with_shell(shell, dir, 658., 960.);
     let stalled = s.state().stalled_by_repo;
-    s.bounds("Needs you unread");
+    s.bounds("Review desk unread 5");
     s.choose_desk_queue("To read");
     let count_unread = |s: &Session| {
         s.shell

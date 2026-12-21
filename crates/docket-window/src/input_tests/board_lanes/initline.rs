@@ -91,10 +91,10 @@ echo "$3" > "$TMPDIR/started""#,
 
 fn fixture(view: &str, width: f32, selection: usize, before: bool) -> Session {
     let height = match (view, width, before) {
-        ("line", 658., false) => 748.,
-        ("line", 658., true) => 734.,
-        ("line", _, false) => 777.,
-        ("line", _, true) => 763.,
+        ("line", 658., false) => 768.,
+        ("line", 658., true) => 754.,
+        ("line", _, false) => 809.,
+        ("line", _, true) => 795.,
         _ => 800.,
     };
     let mut data = DATA;
@@ -145,6 +145,29 @@ fn fixture(view: &str, width: f32, selection: usize, before: bool) -> Session {
             "docket-m8p.17".into(),
         ]);
         if !rows {
+            let repo = model.repos[0].readable().unwrap();
+            shell.live = Some(
+                repo.list(Some("in_progress"), None)
+                    .into_iter()
+                    .map(|t| t.id.clone())
+                    .collect(),
+            );
+            for id in [
+                "docket-q4a.18",
+                "docket-k6f.18",
+                "docket-m8p.18",
+                "docket-v2z.17",
+            ] {
+                shell.terminals.insert(
+                    id.into(),
+                    docket_core::herdr::Build {
+                        terminal: "t42".into(),
+                        turn: docket_core::herdr::Turn::Blocked,
+                        gate: None,
+                        usage_limit: None,
+                    },
+                );
+            }
             shell.graph.map.highlight = Some(format!("docket-{}", DATA[selection].0));
         }
         if view == "line" {

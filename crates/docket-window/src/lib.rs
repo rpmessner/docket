@@ -22,6 +22,7 @@ macro_rules! hit {
 pub(crate) use hit;
 mod backlog;
 mod desk;
+mod display_state;
 mod divider;
 mod drawer;
 mod editor;
@@ -46,6 +47,7 @@ mod list;
 mod machines;
 mod markdown;
 mod menu;
+mod mermaid;
 mod model;
 mod navigation;
 mod number;
@@ -122,6 +124,7 @@ struct Shell {
     selected: Option<String>,
     document: Option<String>,
     drawer: drawer::Sections,
+    mermaid: mermaid::Reader,
     inbox: questions::Inbox,
     results: results::Results,
     steps: steps::Panel,
@@ -321,6 +324,7 @@ impl Shell {
             selected: None,
             document: None,
             drawer: drawer::Sections::default(),
+            mermaid: mermaid::Reader::default(),
             inbox: questions::Inbox::default(),
             results: results::Results::default(),
             steps: steps::Panel::default(),
@@ -528,7 +532,7 @@ impl Shell {
                 cx.background_executor()
                     .timer(Duration::from_millis(40))
                     .await;
-                let (next, stages) = cx
+                let (next, (stages, handoffs)) = cx
                     .background_spawn(async move {
                         let stages = feed.read();
                         (feed, stages)
@@ -539,9 +543,10 @@ impl Shell {
                     .update(cx, |shell, cx| {
                         let mut changed = false;
                         if let Some(model) = &mut shell.model
-                            && model.stages != stages
+                            && (model.stages != stages || model.handoffs != handoffs)
                         {
                             model.stages = stages;
+                            model.handoffs = handoffs;
                             shell.graph.invalidate();
                             changed = true;
                         }
@@ -635,12 +640,12 @@ impl Shell {
                 ) = cx
                     .background_spawn(async move {
                         let (mut snapshot, slots) = SlotReading::observe(slot_input, &mut history);
-                        claimed.observe(&mut snapshot);
+                        claimed.observe_window(&mut snapshot);
                         let observed_update = update_root
                             .as_deref()
                             .map(|root| update::read_observed(root, docket_wire::SOURCE_SHA));
                         (
-                            config.global(&snapshot),
+                            config.global_link(&snapshot),
                             config.links(&snapshot),
                             ids.observe(&config, &snapshot),
                             config.notice_scopes(&snapshot),

@@ -2,7 +2,7 @@
 id: docket-krs
 title: "Pull request card: show approvals whose notice gave up as not delivered"
 type: feature
-status: open
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-21
+close_reason: "PR #469 approved and merged at ef51ca54; installed (receipt generation 64 at 87e8c8a9); gate passed"
+stage: "end"
 ---
 
 ## For you

@@ -8,6 +8,7 @@ use crate::theme::Theme;
 use crate::{kit, model::Checkout};
 use std::collections::BTreeMap;
 mod actions;
+mod project_type;
 use gpui::{Div, div, prelude::*, rgb};
 
 const HEADER_HELP: &str = "Approve records your assent in docket; Send back asks the coordinator for a fix. Neither merges or changes the pull request.";
@@ -35,6 +36,7 @@ fn pull_block(
     color: u32,
     source: String,
     screenshots: Option<Div>,
+    kind: Option<&'static str>,
     ticket: Option<&str>,
 ) -> Div {
     let project = source.rsplit(" · ").next().unwrap_or_default();
@@ -47,7 +49,8 @@ fn pull_block(
         .h(gpui::px(20.))
         .child(t.mark(project))
         .map(crate::hit!(source.clone()))
-        .child(div().min_w_0().truncate().child(source));
+        .child(div().min_w_0().truncate().child(source))
+        .children(kind.map(|name| project_type::label(t, name)));
     let header = if screenshots.is_none() && ticket.is_none() {
         label
     } else {
@@ -107,6 +110,24 @@ fn pull_metadata(t: Theme) -> Div {
         .text_size(gpui::px(11.5))
         .text_color(rgb(t.muted))
 }
+fn compact_requirements(t: Theme, p: &Pull) -> Option<Div> {
+    let mut chips = project_type::chips(t, p).peekable();
+    chips.peek()?;
+    Some(
+        pull_metadata(t)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .min_w_0()
+                    .child(Icon::Branch.draw(13., t.muted))
+                    .child(div().min_w_0().truncate().child(p.head_ref_name.clone())),
+            )
+            .children(chips),
+    )
+}
+
 fn pull_summary(title: Div, meta: Div) -> Div {
     div()
         .min_w_0()
@@ -181,12 +202,14 @@ fn pull_section(t: Theme, heading: String, compact: bool) -> Div {
 fn combined_pull_header(
     t: Theme,
     name: &str,
-    number: u64,
+    p: &Pull,
     target: &str,
     state: State,
     status: &str,
     ticket: Option<&str>,
 ) -> Div {
+    let number = p.number;
+    let kind = project_type::name(p);
     let color = pull_color(t, state);
     let icon = match state {
         State::Approved => Some(Icon::Approved),
@@ -220,12 +243,10 @@ fn combined_pull_header(
                 .when(ticket.is_some(), Styled::flex_1)
                 .map(crate::hit!(format!("pull source #{number}")))
                 .child(t.mark(name))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(format!("Local · {name} · GitHub · #{number}{target}")),
-                ),
+                .child(div().min_w_0().truncate().child(kind.map_or_else(
+                    || format!("Local · {name} · GitHub · #{number}{target}"),
+                    |kind| format!("Local · {name} · {kind} · GitHub · #{number}{target}"),
+                ))),
         )
         .children(ticket.map(|id| crate::number::pull_header_copy(id, t)))
         .child(
@@ -431,7 +452,7 @@ impl Shell {
             .child(combined_pull_header(
                 t,
                 &name,
-                p.number,
+                p,
                 &target,
                 state,
                 status,
@@ -448,6 +469,7 @@ impl Shell {
                     .map(crate::hit!(format!("pull title #{}", p.number)))
                     .child(p.title.clone()),
             )
+            .children(compact_requirements(t, p))
             .children(self.evidence_panel(p, t, cx))
             .when_some(
                 match state {
@@ -1137,7 +1159,7 @@ impl Shell {
             .child(Pulls.plain(cx, if p.draft { "Draft" } else { "Open" }))
             .child(Pulls.plain(cx, format!("{} → {}", p.head, p.base)));
         let link = Self::github_link(t, format!("far-host-pull-{}", p.url), p.url.clone(), cx);
-        pull_block(t, color, source.to_owned(), Some(link), None)
+        pull_block(t, color, source.to_owned(), Some(link), None, None)
             .flex_none()
             .child(pull_summary(title, meta))
             .child(Pulls.plain(cx, p.url.clone()))
@@ -1230,6 +1252,7 @@ impl Shell {
                     .gap_1()
                     .items_center()
                     .min_w_0()
+                    .map(crate::hit!(format!("{} branch", p.url)))
                     .child(Icon::Branch.draw(13., t.muted))
                     .child(
                         div()
@@ -1245,7 +1268,11 @@ impl Shell {
                         )
                     }),
             );
-        pull_summary(title, meta.children(repo_chip)).children(merge_blocker_line(p, t, cx))
+        pull_summary(
+            title,
+            meta.children(project_type::chips(t, p)).children(repo_chip),
+        )
+        .children(merge_blocker_line(p, t, cx))
     }
     fn review_question(
         &mut self,
@@ -1465,6 +1492,7 @@ impl Shell {
             stripe,
             format!("Local · {}", crate::model::name(&repo.root)),
             (!expanded && p.screenshots > 0).then(|| self.screenshot_button(repo, p, t, cx)),
+            project_type::name(p),
             ticket.filter(|_| !expanded),
         )
         .map(crate::hit!("measured pull"))

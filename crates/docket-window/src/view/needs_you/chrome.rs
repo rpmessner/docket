@@ -121,35 +121,27 @@ impl Shell {
             )
     }
 
-    pub(in crate::view) fn review_desk_unselected(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let empty = self.desk.needs_you.filter == Filter::Open
-            && self.desk.needs_you.kind.is_none()
-            && super::rows::entries(self).is_empty()
-            && self.ledger_health(t).is_empty();
-        let body = stack()
+    pub(super) fn review_desk_empty(t: Theme, cx: &Context<Self>) -> Div {
+        stack()
             .flex_1()
             .items_center()
             .justify_center()
             .p_4()
-            .text_color(rgb(t.muted));
-        if empty {
-            body.child(super::Icon::Check.draw(24., t.colors[1]))
-                .child(
-                    div()
-                        .text_xl()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(t.foreground))
-                        .child("Nothing is waiting on you."),
-                )
-                .child("Find earlier decisions or set-aside questions in History.")
-                .child(activate(
-                    kit::secondary(t, "empty-history", "Open History".into(), kit::State::Rest),
-                    cx,
-                    |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
-                ))
-        } else {
-            body.child("Select an item from the queue.")
-        }
+            .text_color(rgb(t.muted))
+            .child(super::Icon::Check.draw(24., t.colors[1]))
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(t.foreground))
+                    .child("Nothing is waiting on you."),
+            )
+            .child("Find earlier decisions or set-aside questions in History.")
+            .child(activate(
+                kit::secondary(t, "empty-history", "Open History".into(), kit::State::Rest),
+                cx,
+                |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
+            ))
     }
 
     pub(in crate::view) fn review_desk_header(&self, t: Theme, cx: &Context<Self>) -> Div {
@@ -164,56 +156,34 @@ impl Shell {
             .into_iter()
             .fold(0usize, usize::saturating_add);
         let unread = self.unread_messages();
-        let title = super::super::panes::tab(t, "Review desk", !self.desk.results)
-            .focusable()
-            .tab_stop(true)
-            .focus_visible(|d| kit::ring(d, t))
-            .map(crate::hit!("Needs you"))
-            .map(crate::hit!(format!("tab Needs you {total}")))
-            .children(super::super::count_label(total).map(|text| {
-                t.dot(text)
-                    .map(crate::hit!(format!("Needs you badge {total}")))
-            }))
-            .when(unread != 0, |d| {
-                d.child(Theme::spot(t.needs_you).map(crate::hit!("Needs you unread")))
-            });
-        if panel.state == super::State::Queue && !history && !self.desk.results {
-            let switcher =
-                self.queue_switcher([questions, steps, pulls, go], (total, unread), true, t, cx);
-            return self.inspect_header(title, switcher, t, cx);
-        }
-        let mut controls = row().flex_wrap().justify_end();
-        if let Some(n) = self.results_tab() {
-            controls = controls.child(activate(
-                super::super::panes::decision_tab(t, "Results", self.desk.results, n)
-                    .map(crate::hit!(format!("tab Results {n}"))),
-                cx,
-                |s, _, cx| s.show_results(cx),
-            ));
-        }
-        if history {
-            controls = controls.child(activate(
+        let counts = [questions, steps, pulls, go];
+        let heading = stack()
+            .gap_0()
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .map(crate::hit!("Review desk"))
+                    .child("Review desk"),
+            )
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(rgb(t.muted))
+                    .map(crate::hit!(format!("Review desk unread {unread}")))
+                    .child(format!("{unread} unread")),
+            );
+        let queue = if history {
+            row().child(activate(
                 kit::secondary(t, "desk-open", "Open decisions".into(), kit::State::Rest)
                     .map(crate::hit!("Open")),
                 cx,
                 |s, w, cx| s.open_decision_list(s.desk.needs_you.open_kind, w, cx),
-            ));
-        } else if !self.desk.results {
-            controls = controls.child(self.queue_switcher(
-                [questions, steps, pulls, go],
-                (total, unread),
-                false,
-                t,
-                cx,
-            ));
-        }
-        if !self.desk.results {
-            controls = controls.child(activate(
-                kit::secondary(t, "desk-history", "History".into(), history.into()),
-                cx,
-                |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
-            ));
-        }
+            ))
+        } else {
+            let compact = self.split_visible() && panel.target.is_some();
+            self.queue_switcher(counts, (total, unread), compact, t, cx)
+        };
         stack()
             .gap_0()
             .flex_none()
@@ -225,20 +195,22 @@ impl Shell {
             .on_key_down(kit::tab_key)
             .child(
                 row()
-                    .px_2()
+                    .px_3()
                     .py_2()
-                    .when(self.desk.results, |row| row.py_1().pb_0().justify_start())
+                    .gap_1()
                     .flex_wrap()
-                    .when(!self.desk.results, Styled::justify_between)
-                    .child(activate(title, cx, |s, w, cx| {
-                        s.open_decision_list(s.desk.needs_you.open_kind, w, cx);
-                    }))
-                    .child(controls),
+                    .justify_between()
+                    .child(heading)
+                    .child(row().gap_1().child(queue).child(activate(
+                        kit::secondary(t, "desk-history", "History".into(), history.into()),
+                        cx,
+                        |s, w, cx| s.review_desk_history(Filter::Answered, w, cx),
+                    ))),
             )
             .when(history, |bar| {
                 bar.child(
                     row()
-                        .px_2()
+                        .px_3()
                         .pb_2()
                         .gap_1()
                         .flex_wrap()
@@ -251,44 +223,9 @@ impl Shell {
                         })),
                 )
             })
+            .children(self.desk_item_navigation(counts, (total, unread), t, cx))
             .border_b_1()
             .border_color(rgb(t.border))
-    }
-
-    fn inspect_header(
-        &self,
-        title: gpui::Stateful<Div>,
-        switcher: Div,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        super::super::panes::tab_row(t)
-            .map(crate::hit!("Decision strip"))
-            .tab_group()
-            .tab_index(1)
-            .tab_stop(false)
-            .on_key_down(kit::tab_key)
-            .flex_nowrap()
-            .child(activate(title.px_2(), cx, |s, w, cx| {
-                s.open_decision_list(s.desk.needs_you.open_kind, w, cx);
-            }))
-            .when_some(
-                self.results_tab().filter(|_| self.decision_width() >= 350),
-                |bar, n| {
-                    bar.child(activate(
-                        super::super::panes::decision_tab(t, "Results", false, n)
-                            .px_2()
-                            .map(crate::hit!(format!("tab Results {n}"))),
-                        cx,
-                        |s, _, cx| s.show_results(cx),
-                    ))
-                },
-            )
-            .child(div().flex_1())
-            .child(switcher)
-            .child(activate(control(t, "History", false), cx, |s, w, cx| {
-                s.review_desk_history(Filter::Answered, w, cx);
-            }))
     }
 
     fn desk_pulls_incomplete(&self) -> bool {
@@ -417,7 +354,9 @@ impl Shell {
             Menu::Order => "Queue order",
         };
         let trigger = activate(
-            kit::control(t, id, label, kit::Kind::Menu, t.accent, open.into()).map(crate::hit!(id)),
+            kit::control(t, id, label, kit::Kind::Menu, t.accent, open.into())
+                .aria_expanded(open)
+                .map(crate::hit!(id)),
             cx,
             move |s, w, cx| {
                 s.desk.needs_you.menu.toggle(menu, w.focused(cx));
