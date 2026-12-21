@@ -138,12 +138,13 @@ impl Shell {
             self.builds.as_deref(),
         );
         capacity.waiting_for_limit().then(|| {
-            let message = "Choose Set build limit below to let approved work start.";
+            let label = crate::builds::SET_GLOBAL_LIMIT;
+            let message = format!("Choose {label} below to let approved work start.");
             div()
                 .px_3()
                 .py_1()
                 .text_color(rgb(t.needs_you))
-                .map(crate::hit!(message))
+                .map(crate::hit!(message.clone()))
                 .child(message)
         })
     }
