@@ -974,16 +974,23 @@ mod tests {
             Action::Close,
             Action::Graph(Some("test-1".into())),
             Action::Select("test-1.1".into()),
-            Action::ZoomIn,
         ] {
             assert!(matches!(roundtrip(Request::Send(action)), Reply::State(_)));
         }
+        let Reply::State(before) = roundtrip(Request::State) else {
+            panic!("expected focused Graph state");
+        };
+        let zoomed = before.zoom.expect("opening zoom").saturating_add(10);
+        assert!(matches!(
+            roundtrip(Request::Send(Action::ZoomIn)),
+            Reply::State(_)
+        ));
         assert!(matches!(
             roundtrip(Request::Send(Action::Select("not-a-card".into()))),
             Reply::Error(_)
         ));
         assert!(
-            matches!(roundtrip(Request::State),Reply::State(s) if s.screen=="GraphReading" && s.selection.as_deref()==Some("test-1.1") && s.epic.as_deref()==Some("test-1") && s.zoom==Some(35))
+            matches!(roundtrip(Request::State),Reply::State(s) if s.screen=="GraphReading" && s.selection.as_deref()==Some("test-1.1") && s.epic.as_deref()==Some("test-1") && s.zoom==Some(zoomed))
         );
         assert!(
             matches!(roundtrip(Request::Send(Action::EpicMap(Some("active".into())))), Reply::State(s) if s.screen == "Graph" && s.epic.is_none() && s.graph_mode.as_deref() == Some("map"))

@@ -2,7 +2,7 @@
 id: docket-7kz
 title: "Window control test flaked once: fake server read an empty request"
 type: bug
-status: open
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 486."
+stage: "end"
 ---
 
 ## For you
