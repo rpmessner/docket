@@ -1039,6 +1039,7 @@ fn shared_path(
 fn bad_redemption(
     before: &BTreeMap<String, (State, Option<usize>, bool)>,
     history: &[WaitLine],
+    asked: Option<usize>,
     taken: &Taken,
 ) -> Option<String> {
     let mut redeemed = BTreeSet::new();
@@ -1052,6 +1053,13 @@ fn bad_redemption(
                 if !live || !redeemed.insert(id) {
                     return Some(format!(
                         "{} redeemed grant {id:?} that was not its one live grant",
+                        line.ticket
+                    ));
+                }
+                // The launcher's own grant, not whichever grant is live now.
+                if asked.is_some() && asked != id {
+                    return Some(format!(
+                        "a launcher holding grant {asked:?} for {} redeemed grant {id:?}",
                         line.ticket
                     ));
                 }
@@ -1323,6 +1331,31 @@ fn audit(bounds: &Bounds, merged: &Sys, kept: &Sys) -> Option<String> {
         })
 }
 
+/// The grant ID a redeem step's launcher holds.
+fn asked(sys: &Sys, step: Step) -> Option<usize> {
+    match step {
+        Step::Redeem(index) => sys.world.tickets[index].known,
+        Step::Tick
+        | Step::Read(_)
+        | Step::Prepare
+        | Step::ReadPrepared
+        | Step::Learn(_)
+        | Step::LaunchFailed(_)
+        | Step::Open(_)
+        | Step::Edit(_)
+        | Step::Commit(_)
+        | Step::TurnEnds(_)
+        | Step::Close(_)
+        | Step::Publish(_)
+        | Step::Merge(_)
+        | Step::Land(_)
+        | Step::CloseUnmerged(_)
+        | Step::Retire(_)
+        | Step::Discard(_)
+        | Step::Forge(_) => None,
+    }
+}
+
 /// Breadth first over every order of steps, so each path reported is a
 /// shortest one.
 fn search(bounds: &Bounds) -> Found {
@@ -1336,6 +1369,10 @@ fn search(bounds: &Bounds) -> Found {
     while let Some(index) = queue.pop_front() {
         if kept.len() > bounds.limit {
             found.cut_short = true;
+            break;
+        }
+        // The first violation is the shortest; the rest of the search adds nothing.
+        if found.shared_path.is_some() || found.redemption.is_some() {
             break;
         }
         let sys = kept[index].clone();
@@ -1356,7 +1393,7 @@ fn search(bounds: &Bounds) -> Found {
             let told =
                 |what: String| format!("{what}\n{}", story(bounds, &path(&from, index, step)));
             if found.redemption.is_none()
-                && let Some(bad) = bad_redemption(&before, &lines, &taken)
+                && let Some(bad) = bad_redemption(&before, &lines, asked(&sys, step), &taken)
             {
                 found.redemption = Some(told(bad));
             }
