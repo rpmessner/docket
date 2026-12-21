@@ -181,6 +181,37 @@ fn verified_close_removes_the_row_even_if_an_older_read_finishes_late() {
 }
 
 #[test]
+fn recovered_checkout_keeps_the_successful_pull_poll() {
+    use super::Trigger;
+    let root = std::path::PathBuf::from("/checkout");
+    let now = super::Instant::now();
+    let mut feed = super::Feed::default();
+    let mut cache = super::Cache::new(now);
+    assert!(cache.request(Trigger::Startup, now));
+    assert!(!cache.finish(Ok(vec![]), now));
+    feed.listings.insert(root.clone(), cache);
+    let mut model = crate::model::Model::default();
+    model.repos.push(crate::model::Checkout {
+        root: root.clone(),
+        health: crate::model::Health::Unreadable {
+            reason: "partial write".into(),
+            since: "now".into(),
+        },
+    });
+    feed.configure(&model);
+    assert!(!feed.checked(&root));
+    model.repos[0].health = crate::model::Health::Watched;
+    feed.configure(&model);
+    let cache = feed
+        .listings
+        .entry(root)
+        .or_insert_with(|| super::Cache::new(now));
+    assert!(!cache.request(Trigger::Startup, now));
+    assert!(!cache.request(Trigger::Tick, now));
+    assert!(cache.request(Trigger::Tick, now + Duration::from_secs(60)));
+}
+
+#[test]
 fn checkout_heading_survives_every_read_state() {
     use super::refresh::{Cache, Trigger};
     let now = super::Instant::now();
@@ -489,6 +520,28 @@ fn rollup_and_identity() {
     );
     assert!(parse(b"not json").is_err());
     assert!(parse(SAMPLE.replace("pull/7", "pull/8").as_bytes()).is_err());
+}
+
+#[test]
+fn collision_origin_does_not_change_pull_readiness() {
+    use super::decision::State;
+
+    for (field, expected) in [
+        ("", None),
+        (r#""isCrossRepository":null,"#, None),
+        (r#""isCrossRepository":false,"#, Some(false)),
+        (r#""isCrossRepository":true,"#, Some(true)),
+    ] {
+        let sample = SAMPLE.replacen(
+            r#""isDraft":false"#,
+            &format!(r#"{field}"isDraft":false"#),
+            1,
+        );
+        let rows = parse(sample.as_bytes()).expect("review row");
+        let row = rows.first().expect("row");
+        assert_eq!(row.status(), (State::Mergeable, None));
+        assert_eq!(row.collision_pin().map(|pin| pin.cross_repo), expected);
+    }
 }
 
 pub(super) fn fixture_url(project: &str, number: u64) -> String {

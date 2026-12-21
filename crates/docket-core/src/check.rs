@@ -255,6 +255,23 @@ fn warn_waiting(repo: &Repository, warnings: &mut Vec<String>) {
     }
 }
 
+fn warn_closed_parents(repo: &Repository, warnings: &mut Vec<String>) {
+    for child in repo.list(None, None) {
+        if matches!(
+            child.status(),
+            crate::Status::Open | crate::Status::InProgress
+        ) && let Some(parent) = child.parent.as_deref().and_then(|id| repo.get(id))
+            && parent.status() == crate::Status::Closed
+            && parent.ticket_type != crate::TicketType::Epic
+        {
+            warnings.push(format!(
+                "open ticket {} has closed parent {}",
+                child.id, parent.id
+            ));
+        }
+    }
+}
+
 fn warn_finished(repo: &Repository, warnings: &mut Vec<String>) {
     let mut finished = repo
         .list(None, Some("epic"))
@@ -273,6 +290,11 @@ fn warn_missing_steering(
     repo: &Repository,
     warnings: &mut Vec<String>,
 ) -> Result<(), RepositoryError> {
+    for id in repo.unreadable_hold_ids() {
+        warnings.push(format!(
+            "hold for {id} is unreadable; update docket to read it"
+        ));
+    }
     if (repo.has_missing_steering() || repo.unknown_holds().next().is_some())
         && Repository::is_main_checkout(&repo.root)?
     {
@@ -400,6 +422,7 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
             warn_unpublished(root, &mut warnings);
             warn_finished(&repo, &mut warnings);
             warn_waiting(&repo, &mut warnings);
+            warn_closed_parents(&repo, &mut warnings);
             for (closed, blocker) in repo.review_edges() {
                 warnings.push(format!("closed ticket {closed} has open blocker {blocker}"));
             }

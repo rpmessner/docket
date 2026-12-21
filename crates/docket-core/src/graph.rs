@@ -106,11 +106,19 @@ pub fn stale_claim(ticket: &Ticket, live: Option<&BTreeSet<String>>) -> bool {
 /// The same work state used for graph nodes, Board cells and List filters.
 #[must_use]
 pub fn state(repo: &Repository, ticket: &Ticket, live: Option<&BTreeSet<String>>) -> State {
-    if repo.owner_hold(&ticket.id, live).is_some() {
+    if (ticket.status() != Status::Closed && repo.unreadable_hold(&ticket.id))
+        || repo.owner_hold(&ticket.id, live).is_some()
+    {
         State::Blocked
     } else {
-        eligibility(repo, ticket, live)
+        eligibility_with_parent(repo, ticket, live, ClosedParent::Blocks)
     }
+}
+
+#[derive(Clone, Copy)]
+enum ClosedParent {
+    Blocks,
+    BlocksEpicsOnly,
 }
 
 // The approved queue includes owner waits so pickup can explain them.
@@ -119,14 +127,26 @@ pub(crate) fn eligibility(
     ticket: &Ticket,
     live: Option<&BTreeSet<String>>,
 ) -> State {
+    eligibility_with_parent(repo, ticket, live, ClosedParent::BlocksEpicsOnly)
+}
+
+fn eligibility_with_parent(
+    repo: &Repository,
+    ticket: &Ticket,
+    live: Option<&BTreeSet<String>>,
+    closed_parent: ClosedParent,
+) -> State {
     if ticket.status() == Status::Closed {
         State::Closed
     } else if building(ticket, live) && repo.owner_hold(&ticket.id, live).is_none() {
         State::Building
     } else if !ticket.is_backlogged()
         && ticket.parent.as_deref().is_none_or(|id| {
-            repo.get(id)
-                .is_some_and(|parent| parent.status() != Status::Closed)
+            repo.get(id).is_some_and(|parent| {
+                parent.status() != Status::Closed
+                    || (matches!(closed_parent, ClosedParent::BlocksEpicsOnly)
+                        && parent.ticket_type != TicketType::Epic)
+            })
         })
         && ticket
             .blocked_by

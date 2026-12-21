@@ -2,6 +2,7 @@ use super::{CHILD, LONG, Session, measure};
 use crate::{input_tests::kit, theme::Theme};
 use docket_core::question::{Action, Draft, Kind, Questions, State};
 use docket_platform::Appearance;
+use std::io::Write as _;
 
 fn options() -> Vec<String> {
     ['A', 'B', 'C', 'D']
@@ -52,8 +53,14 @@ fn open_card(mut s: Session, width: u16, share: u8, draft: Draft) -> (Session, Q
 }
 fn harbour_question(width: u16) -> (Session, Questions, String) {
     let title = "Which legend should the harbour map use?";
+    let (shell, dir) = kit::sample_shell(title);
+    let app = gpui::HeadlessAppContext::with_platform(
+        docket_platform::headless_text_system(),
+        std::sync::Arc::new(()),
+        docket_platform::current_headless_renderer,
+    );
     open_card(
-        kit::sample(width, 820., title),
+        Session::with_app(app, shell, dir, f32::from(width), 820.),
         width,
         65,
         Draft {
@@ -77,18 +84,17 @@ fn check_secondary_actions(s: &mut Session, appearance: Appearance, name: &str) 
         shell.model.as_mut().unwrap().theme = Theme::default().resolve(Some(appearance)).pinned();
     });
     s.draw();
-    let png = s
-        .shell
-        .update(&mut s.app, |shell, _| {
-            shell.scale = 1.;
-            shell.shot()
-        })
-        .unwrap();
+    // The snapshot renderer can choose different fonts. Sample the same frame as the bounds.
+    let frame = image::DynamicImage::ImageRgba8(
+        docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap(),
+    );
     if let Some(dir) = std::env::var_os("DOCKET_QUESTION_ACTION_SHOTS") {
         let path = std::path::PathBuf::from(dir).join(format!("{name}.png"));
-        docket_platform::save_capture(&path, &png).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        frame.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        docket_platform::save_capture(&path, png.get_ref()).unwrap();
     }
-    let frame = image::load_from_memory(&png).unwrap().into_rgb8();
+    let frame = frame.into_rgb8();
     let ask = s.bounds("Ask for more evidence");
     let later = s.bounds("Not now");
     let light = appearance == Appearance::Light;
@@ -163,6 +169,86 @@ fn remote_secondary_actions_at_rest() {
 }
 
 #[test]
+fn answer_always_form() {
+    for (width, appearance, name) in [
+        (1198_u16, Appearance::Dark, "1198-dark"),
+        (658, Appearance::Light, "658-light"),
+    ] {
+        let (mut shell, dir) = Session::fixture_shell();
+        let root = dir.path().join("alpha");
+        std::fs::File::create_new(root.join("docket.toml"))
+            .unwrap()
+            .write_all(b"prefix = 'test'\n")
+            .unwrap();
+        let store = Questions::open(&root).unwrap();
+        let question = store
+            .create(Draft {
+                ticket: Some("test-1.1".into()),
+                pull: None,
+                kind: Kind::Text,
+                title: "Exports for the station team".into(),
+                ask: "Which file format should we use for the timetable?".into(),
+                options: vec![],
+                recommendation: None,
+                evidence: vec![],
+                asked_by: None,
+            })
+            .unwrap();
+        let id = question.header.id.clone();
+        let model = shell.model.as_mut().unwrap();
+        model.theme = Theme::default().resolve(Some(appearance));
+        model.questions.insert(root, vec![question]);
+        let mut s = Session::with_shell(shell, dir, f32::from(width), 790.);
+        if width == 658 {
+            s.hit("Decisions");
+        }
+        s.hit("Questions");
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell
+                .inbox
+                .editors
+                .get(&id)
+                .unwrap()
+                .update(cx, |editor, _| {
+                    editor.text =
+                        "Use CSV so the station team can open it in a spreadsheet.".into();
+                });
+        });
+        s.draw();
+        assert!(s.visible("Send answer"));
+        assert!(s.visible("Always give this answer"));
+        if let Some(path) = std::env::var_os("DOCKET_ANSWER_FORM_CAPTURE") {
+            let path = std::path::PathBuf::from(path).join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            s.save_offscreen_fixture(path, "answer-always");
+        }
+        let send = s.bounds("Send answer");
+        let always = s.bounds("Always give this answer");
+        assert_eq!(send.top(), always.top());
+        assert!(send.right() <= always.left());
+        if width == 1198 {
+            let focus = s.shell.read_with(&s.app, |shell, cx| {
+                shell.inbox.editors.get(&id).unwrap().read(cx).focus.clone()
+            });
+            s.app
+                .update_window(s.handle.into(), |_, w, cx| focus.focus(w, cx))
+                .unwrap();
+            for key in ["tab", "tab", "space"] {
+                kit::key(&mut s, key);
+            }
+            assert_eq!(store.show(&id).unwrap().header.status, State::Open);
+            kit::key(&mut s, "shift-tab");
+            kit::key(&mut s, "enter");
+        } else {
+            s.hit("Always give this answer");
+            assert_eq!(store.show(&id).unwrap().header.status, State::Open);
+            s.hit("Send answer");
+        }
+        assert!(store.show(&id).unwrap().has_standing_answer());
+    }
+}
+
+#[test]
 fn regrouped_options() {
     for (width, share) in [(1000, 99), (658, 50), (1198, 65)] {
         for kind in [Kind::Multi, Kind::Choice] {
@@ -192,6 +278,10 @@ fn regrouped_options() {
             let later = s.bounds("Not now");
             assert!(send.right() < ask.left() || send.bottom() <= ask.top());
             assert!(ask.right() < later.left() && later.right() < frame.right());
+            if kind == Kind::Choice {
+                assert!(s.bounds("Always give this answer").bottom() <= s.bounds(first).top());
+                s.hit("Always give this answer");
+            }
             s.hit(last);
             let picks = if kind == Kind::Multi {
                 assert_eq!(store.show(&id).unwrap().header.status, State::Open);
@@ -201,10 +291,9 @@ fn regrouped_options() {
             } else {
                 vec![last.clone()]
             };
-            assert_eq!(
-                store.show(&id).unwrap().header.answer,
-                Some(Action::Pick(picks))
-            );
+            let recorded = store.show(&id).unwrap();
+            assert_eq!(recorded.header.answer, Some(Action::Pick(picks)));
+            assert_eq!(recorded.has_standing_answer(), kind == Kind::Choice);
         }
     }
 }
@@ -248,11 +337,9 @@ fn regrouped_keyboard() {
             kit::key(&mut s, "tab");
         }
         kit::key(&mut s, "enter");
-        assert_eq!(
-            store.show(&id).unwrap().header.status,
-            expected,
-            "tab count {tabs}"
-        );
+        let recorded = store.show(&id).unwrap();
+        assert_eq!(recorded.header.status, expected, "tab count {tabs}");
+        assert!(!recorded.has_standing_answer());
     }
 }
 #[test]
@@ -270,6 +357,10 @@ fn regrouped_fallback_and_actions() {
     ] {
         let (mut s, store, id) = card(658, 50, kind, rec.map(String::from));
         assert_eq!(s.visible("recommendation slot"), rec.is_some());
+        assert_eq!(
+            s.visible("Always give this answer"),
+            matches!(kind, Kind::Text | Kind::Choice)
+        );
         if kind == Kind::Text {
             s.shell.update(&mut s.app, |shell, cx| {
                 shell

@@ -10,19 +10,28 @@ mod tests {
     };
     use std::fmt::Write;
 
-    const STATES: [State; 7] = [
+    const STATES: [State; 8] = [
         NotStartable,
         Waiting,
         Granted,
+        Launching,
         Starting,
         Running,
         Stopped,
         Done,
     ];
-    const EVENTS: [Event; 12] = [
+    const EVENTS: [Event; 20] = [
         BecomesStartable,
         FinishingAsked,
         Ranked,
+        CollisionBlocked,
+        Admitted,
+        Redeemed,
+        SelfRedeemed,
+        Invalidated,
+        LaunchFailed,
+        UnredeemedWorking,
+        UnredeemedIdle,
         Left,
         TurnWorking,
         StartSeenIdle,
@@ -38,16 +47,75 @@ mod tests {
         Step { to, effects }
     }
 
-    /// docs/specs/build-slots.md, "A job's slot lifecycle", in table order.
-    fn spec() -> Vec<(&'static [State], Event, Result<Step, Refused>)> {
-        let wait = &[LogStartable, LogWaiting][..];
+    type Row = (&'static [State], Event, Result<Step, Refused>);
+
+    /// docs/specs/collision.md, "Admission and slot lifecycle".
+    fn admission_rows() -> Vec<Row> {
         vec![
+            (&[Waiting], CollisionBlocked, Ok(to(Waiting, &[]))),
+            (
+                &[Waiting],
+                Admitted,
+                Ok(to(Granted, &[LogGranted, ReserveClaim, Notify])),
+            ),
+            (&[Granted], Redeemed, Ok(to(Launching, &[LogRedeemed]))),
+            (
+                &[Granted],
+                SelfRedeemed,
+                Ok(to(Running, &[LogStarted, KeepClaim])),
+            ),
+            (
+                &[Granted],
+                Invalidated,
+                Ok(to(Waiting, &[LogRevoked, ReleaseReservation, Rerank])),
+            ),
+            (
+                &[Launching],
+                LaunchFailed,
+                Ok(to(Waiting, &[LogLaunchFailed, ReleaseReservation, Rerank])),
+            ),
+            (
+                &[Granted],
+                UnredeemedWorking,
+                Ok(to(Running, &[LogStarted, LogUngranted, Warn, KeepClaim])),
+            ),
+            (
+                &[Granted],
+                UnredeemedIdle,
+                Ok(to(Starting, &[LogIdleStart, LogUngranted, Warn, KeepClaim])),
+            ),
+            (
+                &[Launching],
+                TurnWorking,
+                Ok(to(Running, &[LogStarted, KeepClaim])),
+            ),
+            (
+                &[Launching],
+                StartSeenIdle,
+                Ok(to(Starting, &[LogIdleStart, KeepClaim])),
+            ),
+            (
+                &[Launching],
+                StartSeenStopped,
+                Ok(to(Stopped, &[LogStarted, LogFreed, KeepClaim, Rerank])),
+            ),
+        ]
+    }
+
+    /// docs/specs/build-slots.md, "A job's slot lifecycle".
+    fn spec() -> Vec<Row> {
+        let wait = &[LogStartable, LogWaiting][..];
+        let mut rows: Vec<Row> = vec![
             (&[NotStartable], BecomesStartable, Ok(to(Waiting, wait))),
             (&[NotStartable], FinishingAsked, Ok(to(Waiting, wait))),
             (&[Waiting], Ranked, Ok(to(Granted, &[LogGranted, Notify]))),
             (&[Waiting], Left, Ok(to(NotStartable, &[LogLeft]))),
             (&[Granted], TurnWorking, Ok(to(Running, &[LogStarted]))),
-            (&[Granted], StartSeenIdle, Ok(to(Starting, &[LogIdleStart]))),
+            (
+                &[Granted],
+                StartSeenIdle,
+                Ok(to(Starting, &[LogIdleStart, KeepClaim])),
+            ),
             (
                 &[Starting],
                 LaunchTurnWorking,
@@ -62,14 +130,18 @@ mod tests {
             (
                 &[Granted],
                 StartSeenStopped,
-                Ok(to(Stopped, &[LogStarted, LogFreed, Rerank])),
+                Ok(to(Stopped, &[LogStarted, LogFreed, KeepClaim, Rerank])),
             ),
             (
                 &[Granted],
                 Lapsed,
-                Ok(to(Waiting, &[LogLapsed, PauseProject])),
+                Ok(to(Waiting, &[LogLapsed, PauseProject, ReleaseReservation])),
             ),
-            (&[Granted], Left, Ok(to(NotStartable, &[LogLeft, Rerank]))),
+            (
+                &[Granted],
+                Left,
+                Ok(to(NotStartable, &[LogLeft, ReleaseReservation, Rerank])),
+            ),
             (&[Running], Freed, Ok(to(Stopped, &[LogFreed, Rerank]))),
             (&[Stopped], FinishingAsked, Ok(to(Waiting, wait))),
             (&[Stopped], Finished, Ok(to(Done, &[]))),
@@ -86,7 +158,9 @@ mod tests {
             (&[Granted], Ranked, Err(Refused::OneGrantPerJob)),
             (&[Starting, Running], Ranked, Err(Refused::NoPreemption)),
             (&[Starting, Running], SlotNeeded, Err(Refused::NoPreemption)),
-        ]
+        ];
+        rows.extend(admission_rows());
+        rows
     }
 
     #[test]
@@ -116,7 +190,7 @@ mod tests {
 
     #[test]
     fn running_builds_are_never_stopped_and_done_is_final() {
-        for state in [Starting, Running] {
+        for state in [Launching, Starting, Running] {
             for event in [Ranked, SlotNeeded, Left] {
                 assert_eq!(step(state, event), Err(Refused::NoPreemption));
             }

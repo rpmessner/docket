@@ -39,8 +39,9 @@ class Commands(unittest.TestCase):
             clients.extend(['/opt/homebrew/bin/hc', '/usr/local/bin/hc'])
         for client in clients:
             self.assertFalse(Path(client).exists(), f'fixture PATH exposes {client}')
-        self.enterContext(patch.dict(os.environ, PATH='/usr/bin', HOME=str(self.root), XDG_RUNTIME_DIR=str(self.root),
-                                     XDG_CONFIG_HOME=str(self.root),
+        # Darwin control discovery can create $XDG_RUNTIME_DIR/docket even without a window.
+        self.enterContext(patch.dict(os.environ, PATH='/usr/bin', HOME=str(self.root),
+                                     XDG_RUNTIME_DIR=str(self.root / 'run'), XDG_CONFIG_HOME=str(self.root),
                                      XDG_DATA_HOME=str(self.root / '.local/share')))
         subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
         (self.root / "tickets").mkdir()

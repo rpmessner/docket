@@ -353,10 +353,12 @@ fn supplemental(item: &str) -> bool {
 }
 
 /// Dispatch from a fresh, replayed and chain-validated `Questions::list` snapshot.
-/// Only a ticket's own exact label applies. List order is not proposal order.
+/// Only a ticket's own exact label applies. An owner-specified look needs no
+/// pick unless one is already pending. List order is not proposal order.
 /// # Errors
 /// Propagates fingerprint errors instead of falling back to an older pick.
 pub fn design_wait(ticket: &crate::Ticket, rows: &[Question]) -> io::Result<Option<&'static str>> {
+    use crate::work_approval::{Visual, check};
     if !ticket.labels.iter().any(|label| label == "design") {
         return Ok(None);
     }
@@ -367,15 +369,13 @@ pub fn design_wait(ticket: &crate::Ticket, rows: &[Question]) -> io::Result<Opti
                 .iter()
                 .any(|row| row.header.supersedes.as_ref() == Some(&q.header.id))
     });
-    let Some(q) = current else {
-        return Ok(Some("missing"));
-    };
-    Ok(match q.header.status {
-        State::Absent | State::Withdrawn => Some("missing"),
-        State::NeedsEvidence => Some("incomplete"),
-        State::Open | State::SetAside => Some("pending"),
-        State::Answered if q.verdict(true)?.design_approved => None,
-        State::Answered => Some("not_approved"),
+    Ok(match current.map(|q| (q.header.status, q)) {
+        Some((State::Open | State::SetAside, _)) => Some("pending"),
+        _ if matches!(check(ticket).visual, Some(Visual::Specified(_))) => None,
+        None | Some((State::Absent | State::Withdrawn, _)) => Some("missing"),
+        Some((State::NeedsEvidence, _)) => Some("incomplete"),
+        Some((State::Answered, q)) if q.verdict(true)?.design_approved => None,
+        Some((State::Answered, _)) => Some("not_approved"),
     })
 }
 

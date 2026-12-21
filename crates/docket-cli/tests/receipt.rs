@@ -1017,6 +1017,10 @@ x-house:
 
     #[test]
     fn paired_v2_receipt_keeps_exact_six_key_v1_verdict_and_survives_unpair() {
+        #[derive(serde::Deserialize)]
+        struct UnpairReport {
+            status: docket_core::pull::signed::PairStatus,
+        }
         let dir = setup("repos");
         let root = dir.path();
         let transcript_id = seed_v2_receipt(root);
@@ -1075,6 +1079,14 @@ x-house:
             "--json",
         ]);
         assert!(unpaired.status.success(), "{unpaired:?}");
+        let outcome: UnpairReport = serde_json::from_slice(&unpaired.stdout).unwrap();
+        assert!(matches!(
+            outcome.status,
+            docket_core::pull::signed::PairStatus::Revoked { .. }
+        ));
+        assert!(std::str::from_utf8(&unpaired.stderr).unwrap().contains(
+            "Cannot verify key deletion: no hardware key provider is configured on this host"
+        ));
         let after_unpair = show(root, true);
         assert!(after_unpair.approved);
         assert_eq!(after_unpair.reason, "owner_approved");
@@ -1215,13 +1227,19 @@ x-house:
 
     /// Text output needs a terminal; `script` supplies one.
     fn show_text(root: &Path) -> String {
-        let output = Command::new("script")
-            .args(["-qec"])
-            .arg(format!(
-                "'{}' pull show {URL}",
-                env!("CARGO_BIN_EXE_docket")
-            ))
-            .arg("/dev/null")
+        let bin = env!("CARGO_BIN_EXE_docket");
+        let mut script = Command::new("script");
+        // BSD script takes argv after the log path. util-linux -c takes a shell command.
+        if cfg!(target_os = "macos") {
+            script.args(["-q", "/dev/null", bin, "pull", "show", URL]);
+        } else {
+            script.env("SHELL", "/bin/sh").env("DOCKET_BIN", bin).args([
+                "-qec",
+                &format!("\"$DOCKET_BIN\" pull show {URL}"),
+                "/dev/null",
+            ]);
+        }
+        let output = script
             .current_dir(root)
             .envs(super::support::sandbox(root))
             .env("HOME", root)

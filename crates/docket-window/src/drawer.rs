@@ -1,4 +1,4 @@
-use crate::{Shell, markdown};
+use crate::{Shell, epic_progress::EpicProgress, markdown};
 use docket_core::{
     Repository, Status, Ticket, TicketType,
     graph::{self, State},
@@ -107,7 +107,11 @@ impl Shell {
         let Some(ticket) = self.ticket_id().and_then(|id| repo.get(id)) else {
             return;
         };
-        if let Some(watch) = self.model.as_ref().and_then(|m| m.watch.as_ref()) {
+        if let Some(watch) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.stage_feed.watch.as_ref())
+        {
             let dir = repo.root.join("builds").join(&ticket.id);
             for path in [&dir, &dir.join("evidence")] {
                 if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
@@ -239,10 +243,10 @@ impl Shell {
     }
 
     pub(super) fn go_marker(repo: &Repository, id: &str, t: Theme) -> Option<Div> {
-        Some(Self::approval_marker(
-            crate::go::wording(repo.get(id)?).label?,
-            t,
-        ))
+        let label = crate::go::wording(repo.get(id)?).label?;
+        #[cfg(test)]
+        let target = format!("{id} {label}");
+        Some(Self::approval_marker(label, t).map(crate::hit!(target)))
     }
     pub(super) fn approval_marker(label: String, t: Theme) -> Div {
         div()
@@ -426,7 +430,11 @@ impl Shell {
             )
             .children(
                 ticket
-                    .filter(|ticket| !document && ticket.status() != Status::Closed)
+                    .filter(|ticket| {
+                        !document
+                            && ticket.status() != Status::Closed
+                            && self.unreadable_record(repo, ticket).is_none()
+                    })
                     .map(|ticket| self.reader_approval(repo, ticket, t, cx)),
             )
     }
@@ -467,6 +475,7 @@ impl Shell {
         &self,
         repo: &Repository,
         ticket: &Ticket,
+        unreadable: Option<graph::dashboard::Unreadable>,
         waiting: bool,
         t: Theme,
         cx: &Context<Self>,
@@ -474,7 +483,29 @@ impl Shell {
         let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
         let metadata = format!("· {} · P{}", ticket.ticket_type.as_str(), ticket.priority);
         let row = div().flex().items_center().gap_1();
-        if ticket.ticket_type == TicketType::Epic || ticket.is_backlogged() {
+        if unreadable.is_some() {
+            let status = graph::dashboard::Unreadable::STATUS;
+            return row.child(text(format!("{status} {metadata}")));
+        }
+        if ticket.ticket_type == TicketType::Epic {
+            let mut progress = EpicProgress::default();
+            for child in self.drawer.children.iter().filter_map(|id| repo.get(id)) {
+                progress.add(graph::display_state(repo, child, self.live.as_ref()));
+            }
+            let metadata = if waiting {
+                format!("· Waiting on you {metadata}")
+            } else {
+                metadata
+            };
+            return row
+                .gap_2()
+                .flex_wrap()
+                .map(crate::hit!("Reader epic progress"))
+                .child(text("Children:".into()))
+                .child(progress.render(t, &ticket.id, text))
+                .child(text(metadata));
+        }
+        if ticket.is_backlogged() {
             let status = if waiting {
                 "Waiting on you".into()
             } else {
@@ -506,8 +537,17 @@ impl Shell {
                     .mb_2()
                     .child(text(ticket.title.clone())),
             );
+            let unreadable = self.unreadable_record(repo, ticket);
+            if let Some(record) = unreadable {
+                body = body.child(
+                    kit::unreadable_record(t, record.label())
+                        .mb_2()
+                        .map(crate::hit!("reader unreadable record")),
+                );
+            }
             let trial = self.trial_card(&ticket.id, crate::selection::Pane::Reader, t, cx);
-            body = body.child(self.ticket_metadata(repo, ticket, trial.is_some(), t, cx));
+            body =
+                body.child(self.ticket_metadata(repo, ticket, unreadable, trial.is_some(), t, cx));
             body = body.children(trial);
             if !ticket.labels.is_empty() {
                 body = body.child(text(ticket.labels.join(" · ")));
@@ -582,7 +622,10 @@ impl Shell {
     ) -> Div {
         let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
         let no_blockers = self.drawer.waiting.is_empty() && self.drawer.unblocks.is_empty();
-        if no_blockers && repo.owner_hold(&ticket.id, self.live.as_ref()).is_none() {
+        if no_blockers
+            && self.unreadable_record(repo, ticket).is_none()
+            && repo.owner_hold(&ticket.id, self.live.as_ref()).is_none()
+        {
             body = body.child(
                 div()
                     .pt_1()

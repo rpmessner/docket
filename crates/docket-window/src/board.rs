@@ -5,7 +5,9 @@ use crate::theme::Icon;
 use crate::{Event, Shell, list::mode, overview::Item, theme::Theme};
 use docket_core::graph::{
     EpicGroup, State,
-    dashboard::{Card, Scope, display_board, projects_with_waits},
+    dashboard::{
+        BoardWaits, Card, Header, Lane, Scope, Unreadable, display_board, projects_with_waits,
+    },
 };
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 
@@ -14,8 +16,14 @@ pub(crate) const UNASSIGNED: &str = "@none";
 
 pub(crate) use docket_core::graph::dashboard::{Project, projects};
 
-pub(crate) type Dashboard<'a> = docket_core::graph::dashboard::Dashboard<'a, 5>;
-type Row<'a> = docket_core::graph::dashboard::Row<'a, 5>;
+pub(crate) type Dashboard<'a> = docket_core::graph::dashboard::Dashboard<'a, 6>;
+type Row<'a> = docket_core::graph::dashboard::Row<'a, 6>;
+
+fn visible_lane(header: &Header, mode: mode::State) -> bool {
+    mode.visible(header.lane.state())
+        && (header.count > 0
+            || !matches!(header.lane, Lane::SlotWait | Lane::Tickets(State::Stalled)))
+}
 
 fn count_cell() -> Div {
     div()
@@ -30,14 +38,24 @@ fn count_cell() -> Div {
 pub(super) fn map_heading(name: &str, title: String, t: Theme) -> Div {
     let row = div().text_size(px(13.)).line_height(px(18.));
     if name == "Finished" {
-        return row.text_color(rgb(t.muted)).child(title);
+        return row.text_color(rgb(t.muted)).child(
+            div()
+                .map(crate::hit!("Board heading Finished"))
+                .child(title),
+        );
     }
     let label = title.replacen(" (", " epics (", 1);
     row.flex()
         .items_center()
-        .px_2()
+        .pr_2()
         .gap_1()
-        .child(div().flex_1().min_w_0().child(label))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .map(crate::hit!(format!("Board heading {name}")))
+                .child(label),
+        )
         .children(crate::list::COLUMNS.into_iter().map(|state| {
             count_cell()
                 .gap(px(3.))
@@ -145,12 +163,15 @@ impl Shell {
         scope: Scope<'_>,
     ) -> Dashboard<'a> {
         let active = self.board_claims(repo, false);
-        let mut board = display_board(repo, active.as_ref(), scope, &self.slot_waits(repo));
+        let mut board = display_board(repo, active.as_ref(), scope, &self.board_waits(repo));
         let review: std::collections::BTreeSet<_> = repo.review_edges().map(|(_, id)| id).collect();
         for row in &mut board.rows {
             for (header, cell) in board.headers.iter().zip(&mut row.cells) {
                 for card in &mut cell.cards {
-                    if header.state != State::Closed
+                    if card.unreadable.is_some() {
+                        continue;
+                    }
+                    if header.lane.state() != State::Closed
                         && let Some(build) = self.terminals.get(&card.ticket.id)
                         && build.turn != docket_core::herdr::Turn::Building
                     {
@@ -206,11 +227,36 @@ impl Shell {
         }
         Some(claims)
     }
+    fn board_waits(&self, repo: &docket_core::Repository) -> BoardWaits {
+        BoardWaits {
+            slots: self.slot_waits(repo),
+            unreadable_questions: self
+                .model
+                .iter()
+                .flat_map(|m| m.partial_questions(&repo.root))
+                .filter_map(|row| row.ticket.clone())
+                .collect(),
+        }
+    }
+
+    pub(super) fn unreadable_record(
+        &self,
+        repo: &docket_core::Repository,
+        ticket: &docket_core::Ticket,
+    ) -> Option<Unreadable> {
+        let question = self.model.as_ref().is_some_and(|m| {
+            m.partial_questions(&repo.root)
+                .iter()
+                .any(|row| row.ticket.as_ref() == Some(&ticket.id))
+        });
+        Unreadable::for_ticket(repo, ticket, question)
+    }
+
     fn board_tiles(&self, repo: &docket_core::Repository) -> Vec<Project> {
         projects_with_waits(
             repo,
             self.board_claims(repo, true).as_ref(),
-            &self.slot_waits(repo),
+            &self.board_waits(repo),
         )
     }
     pub(crate) fn board_view(
@@ -283,7 +329,7 @@ impl Shell {
                 );
             } else {
                 let board = self.scoped_dashboard(repo, Scope::All);
-                let [blocked, _, _, _, closed] = &board.headers;
+                let [blocked, _, _, _, _, closed] = &board.headers;
                 done = done.saturating_add(closed.count);
                 let count = board
                     .headers
@@ -408,7 +454,7 @@ impl Theme {
         self,
         cell: &docket_core::graph::dashboard::Cell<'_>,
         epic: Option<&str>,
-        state: State,
+        lane: Lane,
         repo: &docket_core::Repository,
         shell: &Shell,
         cx: &Context<Shell>,
@@ -416,13 +462,14 @@ impl Theme {
         let cards = div().flex().flex_col().gap(px(CARD_GAP)).children(
             cell.cards
                 .iter()
-                .map(|card| self.card(card, state, repo, shell, cx)),
+                .map(|card| self.card(card, lane, repo, shell, cx)),
         );
         let hidden = cell.count.saturating_sub(cell.cards.len());
         if hidden == 0 {
             return cards;
         }
         let epic = epic.map(str::to_owned);
+        let state = lane.state();
         cards.child(
             div()
                 .id(SharedString::from(format!("more-{state:?}-{epic:?}")))
@@ -467,24 +514,20 @@ impl Theme {
                 .bg(rgb(self.wash(color, 10)))
         }
     }
-    fn lane_titles(
-        self,
-        headers: &[docket_core::graph::dashboard::Header],
-        mode: mode::State,
-    ) -> Div {
+    fn lane_titles(self, headers: &[Header], mode: mode::State) -> Div {
         let mut headings = columns();
         let mut legend = columns();
         let single = headers
             .iter()
-            .filter(|h| mode.visible(h.state) && h.count > 0)
+            .filter(|h| visible_lane(h, mode) && h.count > 0)
             .count()
             == 1;
-        for header in headers {
-            if !mode.visible(header.state) || (header.state == State::Stalled && header.count == 0)
-            {
-                continue;
-            }
-            let heading = self.lane_title(header.title, header.count, self.color(header.state));
+        for header in headers.iter().filter(|h| visible_lane(h, mode)) {
+            let color = match header.lane {
+                Lane::Tickets(state) => self.color(state),
+                Lane::SlotWait => self.muted,
+            };
+            let heading = self.lane_title(header.lane.title(), header.count, color);
             if header.count == 0 {
                 legend = legend.child(heading);
             } else {
@@ -509,9 +552,8 @@ impl Theme {
             .child(headings)
     }
     pub(crate) fn empty_board(self, mode: mode::State, cx: &Context<Shell>) -> Div {
-        let headers = crate::list::COLUMNS.map(|state| docket_core::graph::dashboard::Header {
-            state,
-            title: state.label(),
+        let headers = crate::list::COLUMNS.map(|state| Header {
+            lane: Lane::Tickets(state),
             count: 0,
         });
         Self::board_frame()
@@ -563,7 +605,7 @@ impl Theme {
         cx: &Context<Shell>,
     ) -> Div {
         let mode = shell.filters().board;
-        let [blocked, _, _, _, done] = &board.headers;
+        let [blocked, _, _, _, _, done] = &board.headers;
         let scroll = &shell.scroll;
         let headings = self.lane_titles(&board.headers, mode);
         let mut rows = div()
@@ -636,13 +678,13 @@ impl Theme {
         let mode = shell.filters().board;
         let mut lanes = columns();
         for (index, header) in board.headers.iter().enumerate() {
-            if header.count == 0 || !mode.visible(header.state) {
+            if header.count == 0 || !visible_lane(header, mode) {
                 continue;
             }
             let mut lane = column().flex_col().gap(px(CARD_GAP));
             for row in &board.rows {
                 if let Some(cell) = row.cells.get(index).filter(|cell| cell.count > 0) {
-                    lane = lane.child(self.cell(cell, row.epic_id, header.state, repo, shell, cx));
+                    lane = lane.child(self.cell(cell, row.epic_id, header.lane, repo, shell, cx));
                 }
             }
             lanes = lanes.child(lane);
@@ -861,14 +903,17 @@ impl Theme {
     fn card(
         self,
         card: &Card<'_>,
-        state: State,
+        lane: Lane,
         repo: &docket_core::Repository,
         shell: &Shell,
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
+        let state = lane.state();
         let color = self.color(state);
+        let compact = shell.ticket_width() < 800;
         let id = card.ticket.id.clone();
-        let stopped = card.ticket.status() != docket_core::Status::Closed
+        let stopped = card.unreadable.is_none()
+            && card.ticket.status() != docket_core::Status::Closed
             && shell
                 .terminals
                 .get(&id)
@@ -877,7 +922,7 @@ impl Theme {
         let key_root = root.clone();
         let key_id = id.clone();
         let number = self
-            .card_number(card, state, shell.ticket_width() < 800, cx)
+            .card_number(card, state, compact, cx)
             .children(shell.badge(repo, &id, self, cx));
         div()
             .id(SharedString::from(id.clone()))
@@ -930,19 +975,56 @@ impl Theme {
                         .child(Board.plain(cx, reason.clone())),
                 )
             })
-            .when_some(
-                (state != State::Closed)
-                    .then(|| card.detail.split_once(" · "))
+            .children(
+                self.card_status(card, lane, compact, cx)
+                    .into_iter()
                     .flatten(),
-                |d, (_, detail)| {
-                    d.child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(rgb(color))
-                            .map(crate::hit!(format!("board {}", card.detail)))
-                            .child(Board.plain(cx, detail.to_owned())),
-                    )
-                },
             )
+    }
+
+    fn card_status(
+        self,
+        card: &Card<'_>,
+        lane: Lane,
+        compact: bool,
+        cx: &Context<Shell>,
+    ) -> [Option<Div>; 2] {
+        let state = lane.state();
+        let slot = lane == Lane::SlotWait;
+        let color = if slot || card.unreadable.is_some() {
+            self.muted
+        } else {
+            self.color(state)
+        };
+        let detail = card
+            .detail
+            .split_once(" · ")
+            .filter(|_| state != State::Closed)
+            .map(|(_, detail)| {
+                let detail = if slot && compact { "Slot wait" } else { detail };
+                div()
+                    .text_size(px(11.5))
+                    .text_color(rgb(color))
+                    .map(crate::hit!(format!("board {} · {detail}", card.ticket.id)))
+                    .when(slot, |d| {
+                        d.flex()
+                            .items_center()
+                            .gap_1()
+                            .child(Icon::Layers.draw(11., color))
+                    })
+                    .child(Board.plain(cx, detail.to_owned()))
+            });
+        let warning = card.unreadable.map(|unreadable| {
+            div().flex().mt_1().child(
+                self.pill(self.needs_you)
+                    .map(crate::hit!(format!(
+                        "{} {}",
+                        unreadable.label(),
+                        card.ticket.id
+                    )))
+                    .child(unreadable.label()),
+            )
+        });
+        [detail, warning]
     }
 }

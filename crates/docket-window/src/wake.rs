@@ -241,17 +241,6 @@ pub(super) fn queue_sent_back(
     deferred::queue_sent_back(root, pull, head, ticket)
 }
 
-/// Keep a failed approval for retry; a confirmed one leaves no record.
-pub(super) fn record_approval(
-    root: &Path,
-    url: &str,
-    head: &str,
-    watched: bool,
-    result: &Result<(), DeliveryError>,
-) -> std::io::Result<bool> {
-    deferred::record_approval(root, url, head, watched, result)
-}
-
 pub(super) fn left_listing(still_listed: bool) -> bool {
     change(true, still_listed) == Some(Effect::Leave)
 }
@@ -488,8 +477,8 @@ impl Shell {
                     .entry(id.clone())
                     .or_insert_with(|| Entry::new(ticket.status(), batch, startup, catch_up));
                 // Keep startup baselines, but defer a new paste until the first PR read.
-                if model.unreadable_steps.contains(root)
-                    || model.unreadable_questions.contains(root)
+                if model.incomplete_steps(root)
+                    || model.incomplete_questions(root)
                     || (!self.pulls.settled(root) && address.is_some())
                 {
                     // A failed read is not a release. Re-arm refused batches for

@@ -48,6 +48,7 @@ pub fn pickup(
         let id = &ticket.id;
         !live.contains(id)
             && !crate::pickup::map_work(ticket)
+            && !repo.unreadable_hold(id)
             && !holds.contains_key(id)
             && crate::pickup::open_question(questions, id).is_none()
             && matches!(crate::question::design_wait(ticket, questions), Ok(None))

@@ -237,6 +237,19 @@ fn harbor_fixture(width: f32, height: f32, appearance: Appearance) -> (Session, 
     (s, harbor, beacon)
 }
 
+#[test]
+fn all_projects_pr_cards_call_ready_to_merge_mergeable() {
+    let (mut s, harbor, beacon) = harbor_fixture(658., 1400., Appearance::Light);
+    go_action(&mut s, Action::AllProjects);
+    go_action(&mut s, Action::Pulls);
+    reseed_pulls(&mut s, &harbor, &beacon);
+
+    assert!(s.visible("Mergeable"), "expected the PR status Mergeable");
+    assert!(!s.visible("Ready"), "Ready is a ticket status");
+    assert!(s.visible("Sent back in harbor"));
+    assert!(s.visible("Pull harbor #41 Approved"));
+}
+
 fn reseed_pulls(s: &mut Session, harbor: &Path, beacon: &Path) {
     s.shell.update(&mut s.app, |shell, cx| {
         let now = cx.background_executor().now();
@@ -364,6 +377,16 @@ fn atlas_status_fixture(width: f32) -> Session {
 }
 
 fn atlas_status_fixture_with(width: f32, extra: &[TicketSpec<'_>]) -> Session {
+    let (shell, dir) = atlas_shell(extra, Appearance::Dark);
+    let mut s = Session::with_shell(shell, dir, width, 900.);
+    s.app
+        .simulate_window_scale_factor_change(s.handle.into(), 1.);
+    s
+}
+
+mod status_followup;
+
+fn atlas_shell(extra: &[TicketSpec<'_>], appearance: Appearance) -> (Shell, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("atlas");
     fs::create_dir_all(root.join("tickets")).unwrap();
@@ -382,17 +405,14 @@ fn atlas_status_fixture_with(width: f32, extra: &[TicketSpec<'_>]) -> Session {
         .write_all(b"# Brief\n\nRelease the Atlas desk.\n")
         .unwrap();
     let mut model = Model {
-        theme: Theme::default().resolve(Some(Appearance::Dark)).pinned(),
+        theme: Theme::default().resolve(Some(appearance)).pinned(),
         ..Model::default()
     };
     model.add_repo(docket_core::Repository::load(&root).unwrap());
     let mut shell = Shell::empty(None);
     shell.model = Some(model);
     shell.live = Some(BTreeSet::from(["atlas-1.3".to_owned()]));
-    let mut s = Session::with_shell(shell, dir, width, 900.);
-    s.app
-        .simulate_window_scale_factor_change(s.handle.into(), 1.);
-    s
+    (shell, dir)
 }
 
 #[test]
@@ -430,10 +450,12 @@ fn status_vocabulary_graph_paints_two_pause_bars() {
         }
     }
     for (id, word) in ATLAS_STATES {
-        assert!(
-            s.visible(&format!("Graph node {id} {word}")),
-            "{id}: {word}"
-        );
+        let prefix = if word == "Building" {
+            "node"
+        } else {
+            "Graph node"
+        };
+        assert!(s.visible(&format!("{prefix} {id} {word}")), "{id}: {word}");
     }
 }
 
@@ -499,7 +521,13 @@ fn status_vocabulary_list_words_and_filter_order() {
 fn status_vocabulary_timeline_words() {
     let mut s = atlas_status_fixture(1198.);
     go_action(&mut s, Action::Timeline);
-    assert!(s.visible("8 tickets"));
+    for row in [
+        "Timeline atlas-1 Epic",
+        "Timeline atlas-1.6 Done",
+        "Timeline atlas-1.7 Done",
+    ] {
+        assert!(s.visible(row), "{row} is missing");
+    }
     let mut top = gpui::px(0.);
     for (id, word) in ATLAS_STATES {
         let row = s.bounds(&format!("Timeline {id} {word}"));
