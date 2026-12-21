@@ -2,7 +2,7 @@
 id: docket-xg4.29
 title: "Footer numbers name their scope; actions name what they do"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-xg4
 blocked_by: ["docket-xg4.24"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-xg4.21
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-21
+close_reason: "Merged as pull request 496: footer numbers name their scope, Start buttons are named, N stalled opens the List. Captures matched the approved pictures; gate passed at 44e508bc. Reaches the installed window with the install after docket-e7x.3."
+stage: "end"
 ---
 
 ## For you
