@@ -29,6 +29,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "repo add --owner"),
         (Write, "repo request"),
         (Read, "repo status"),
+        (Read, "repo review-routing --json"),
         (Write, "repo withdraw"),
         (Write, "registry adopt"),
         (Write, "init"),
