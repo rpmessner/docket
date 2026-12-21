@@ -10,7 +10,7 @@ use docket_core::{
     },
     herdr,
 };
-use gpui::{Div, prelude::*, rgb};
+use gpui::{Div, prelude::*, px, rgb};
 use std::time::{Duration, Instant};
 
 fn launch(config: &Config, original: &GlobalLink, event: Event) -> Result<(), String> {
@@ -137,7 +137,7 @@ impl Shell {
         }
         let text = match state {
             State::Stopped | State::Resuming | State::ResumeFailed => return None,
-            State::Present => format!("Global coordinator: {}", global.route.address()?),
+            State::Present => "Global coordinator · Live".into(),
             State::Missing => "No global coordinator".into(),
             State::Ended => "Global coordinator ended".into(),
             State::Several => {
@@ -151,8 +151,22 @@ impl Shell {
             State::Starting => "Starting global coordinator…".into(),
             State::Focusing => "Focusing global coordinator…".into(),
         };
-        let mut row = super::coordinator_row(t, self.compact_footer()).child(
-            super::message("global-status", text, t, cx).text_color(rgb(match state {
+        let detail = if state == State::Present {
+            format!("{text} · {}", global.route.address()?)
+        } else {
+            text.clone()
+        };
+        let compact = self.narrow_window();
+        let mut row = super::coordinator_row(t, compact).child(
+            super::message_with_detail(
+                "global-status",
+                text,
+                detail,
+                crate::view::FooterFit::LEGACY,
+                t,
+                cx,
+            )
+            .text_color(rgb(match state {
                 State::Offline | State::Several => t.colors[0],
                 State::Stopped
                 | State::Resuming
@@ -165,7 +179,7 @@ impl Shell {
             })),
         );
         for (id, label, event) in [
-            ("global-start", "Start", Event::Start),
+            ("global-start", "Start global coordinator", Event::Start),
             ("global-focus", "Focus", Event::Focus),
             ("global-resume", "Resume", Event::Resume),
         ] {
@@ -175,6 +189,7 @@ impl Shell {
             let observed = global.clone();
             row = row.child(
                 crate::kit::secondary(t, id, label.into(), crate::kit::State::Rest)
+                    .when(compact, |b| b.px(px(5.)))
                     .map(crate::hit!(id))
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.global_action(&observed, event, cx);
