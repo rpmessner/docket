@@ -183,14 +183,7 @@ pub(crate) fn label_board(questions: &[Question], board: &mut crate::board::Dash
         return;
     }
     for row in &mut board.rows {
-        let [blocked, ready, building, stalled, done] = &mut row.cells;
-        for cell in [
-            &mut *blocked,
-            &mut *ready,
-            &mut *building,
-            &mut *stalled,
-            &mut *done,
-        ] {
+        for cell in &mut row.cells {
             for card in &mut cell.cards {
                 if card.unreadable.is_some() || !review::research(card.ticket) {
                     continue;
@@ -204,7 +197,8 @@ pub(crate) fn label_board(questions: &[Question], board: &mut crate::board::Dash
                 card.compact = Some(label.into());
             }
         }
-        for from in [&mut *ready, &mut *building, &mut *stalled] {
+        let [blocked, ready, slot_wait, building, stalled, _] = &mut row.cells;
+        for from in [ready, slot_wait, building, stalled] {
             while let Some(at) = from.cards.iter().position(|c| {
                 review::research(c.ticket)
                     && review::stage(questions, &c.ticket.id) == review::State::Waiting

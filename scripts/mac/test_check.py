@@ -19,6 +19,11 @@ DEFAULT = [
     'target/debug/docket show docket-lqi',
     'cargo build --locked -p docket-cli --no-default-features --target-dir target/cli',
     'target/cli/debug/docket show docket-lqi',
+    'python3 -B -m unittest discover -s scripts -p test_enrollment.py',
+    'python3 -B scripts/updater_checks.py'
+    ' ScheduleRollout.test_enrolled_launch_agent_checks_in_under_default_path'
+    ' ScheduleRollout.test_scheduled_poll_explains_missing_enrollment_prerequisites'
+    ' ScheduleRollout.test_unverified_sha_not_in_published_integration_history_rejected',
     'cargo test --workspace --locked --no-run',
     'cargo test --locked -p docket-platform --features window',
     'cargo test --locked -p docket-core --test herdr_snapshot',
@@ -37,12 +42,15 @@ class MacCheck(unittest.TestCase):
             script = root / 'scripts/mac/check.sh'
             script.parent.mkdir(parents=True)
             shutil.copy(Path(__file__).with_name('check.sh'), script)
-            for name in ('cargo', 'rustup', 'rustc', 'xcodebuild', 'xcrun',
+            for name in ('cargo', 'rustup', 'rustc', 'xcodebuild', 'xcrun', 'python3',
                          'target/debug/docket', 'target/cli/debug/docket'):
                 tool = root / name
                 tool.parent.mkdir(parents=True, exist_ok=True)
                 tool.write_text('''#!/bin/sh
 [ "$CARGO_BUILD_WARNINGS" = deny ] || exit 2
+if [ "$2" = scripts/updater_checks.py ]; then
+    [ "$DOCKET_TEST_CLI" = "$PWD/target/cli/debug/docket" ] || exit 2
+fi
 cmd="${0#"$ROOT/"} $*"
 echo "$cmd" >> "$ROOT/log"
 [ "$cmd" != "$FAIL" ]

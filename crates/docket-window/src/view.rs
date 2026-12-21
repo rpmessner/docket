@@ -6,7 +6,7 @@ pub(super) use picker::{
     Picker, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button,
     width,
 };
-mod requests;
+pub(crate) mod requests;
 mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};
 use docket_core::Repository;
@@ -121,6 +121,25 @@ impl Theme {
 }
 
 impl Shell {
+    pub(super) fn observe_dock_badge(
+        cx: &mut Context<Self>,
+        mut update: impl FnMut(usize) + 'static,
+    ) {
+        let mut last = None;
+        // Observe model notifications rather than paints, including while inactive.
+        cx.observe_self(move |shell, _| {
+            let count = shell
+                .all_counts()
+                .into_iter()
+                .fold(0, usize::saturating_add);
+            if last != Some(count) {
+                last = Some(count);
+                update(count);
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn section(root: &std::path::Path, count: usize, t: Theme) -> Div {
         let name = model::name(root);
         div()
@@ -621,6 +640,7 @@ impl Render for Shell {
         self.scale = window.scale_factor();
         self.appearance = docket_platform::THEME_SOURCE.appearance(window.appearance());
         self.picker.prepare_tabs(cx);
+        self.prepare_request_menu(window, cx);
         self.sync_update_saving(cx);
         let t = self
             .model
@@ -629,6 +649,7 @@ impl Render for Shell {
             .for_window(window);
         self.fit_top_bar(t, window, cx);
         self.selection.frame(t.border);
+        self.dismiss_stale_picture_browser(cx);
         if let Some(name) = self.machines.selected.clone() {
             self.checkins.close();
             self.prepare_limits(cx);
@@ -881,7 +902,8 @@ impl Shell {
         let root = stack()
             .track_focus(&focus)
             .capture_key_down(Self::window_key)
-            .capture_key_down(cx.listener(Self::pairing_key));
+            .capture_key_down(cx.listener(Self::pairing_key))
+            .capture_key_down(cx.listener(Self::pull_picture_key));
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
         }
@@ -889,7 +911,9 @@ impl Shell {
         if self.popup.open() || self.machine_form_focused(window, cx) {
             return root;
         }
-        let root = root.capture_key_down(cx.listener(Self::limits_key));
+        let root = root
+            .capture_key_down(cx.listener(Self::request_menu_key))
+            .capture_key_down(cx.listener(Self::limits_key));
         let root = root.capture_key_down(cx.listener(Self::revision_key));
         let root = root.capture_key_down(cx.listener(Self::checkins_key));
         let root = root.capture_key_down(cx.listener(Self::text_key));

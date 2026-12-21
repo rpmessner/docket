@@ -31,6 +31,7 @@ impl PullSubject {
 #[derive(Clone, Default)]
 pub(super) struct Receipts {
     saved: Option<store::Book>,
+    capped: Vec<docket_core::owner_ops::notice_book::Subject>,
     replay: round::Replay,
     problem: Option<String>,
     known: std::collections::BTreeSet<String>,
@@ -406,6 +407,18 @@ impl Shell {
     }
 
     pub(super) fn refresh_ready(&mut self, startup: bool, cx: &Context<Self>) {
+        if let Some(model) = &self.model {
+            for root in model.queue.keys() {
+                if self.silent(model, root)
+                    && let Ok(book) = store::load(root)
+                {
+                    self.wakes
+                        .entry(root.clone())
+                        .or_default()
+                        .observe_capped(root, &book);
+                }
+            }
+        }
         self.collect_ready(startup, true, None, cx);
     }
 
@@ -477,7 +490,7 @@ impl Shell {
                     .entry(id.clone())
                     .or_insert_with(|| Entry::new(ticket.status(), batch, startup, catch_up));
                 // Keep startup baselines, but defer a new paste until the first PR read.
-                if model.unreadable_steps.contains(root)
+                if model.incomplete_steps(root)
                     || model.incomplete_questions(root)
                     || (!self.pulls.settled(root) && address.is_some())
                 {

@@ -3,7 +3,9 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -54,6 +56,29 @@ def check(docket, hc):
             assert not (state / 'herdr-core/docket-smoke/start.lock').exists(), 'hc attempted startup'
             assert routes[str(root)]['source'] == 'unreachable', routes
             print('Herdr unreachable; no scratch core or startup lock')
+
+            # A holder-like listener keeps the endpoint connectable. Remove
+            # it inside the client shim, after docket's successful preflight
+            # but before the real hc gets to connect.
+            endpoint = runtime / 'herdr-core/docket-smoke.sock'
+            endpoint.parent.mkdir(exist_ok=True)
+            called = root / 'preflight-passed'
+            shim = root / 'hc'
+            shim.unlink()
+            shim.write_text(f'#!/bin/sh\n'
+                            f': > {shlex.quote(str(called))}\n'
+                            f'/bin/rm -f -- {shlex.quote(str(endpoint))} || exit 1\n'
+                            f'exec {shlex.quote(str(hc))} "$@"\n')
+            shim.chmod(0o700)
+            with socket.socket(socket.AF_UNIX) as held:
+                held.bind(str(endpoint))
+                held.listen()
+                routes = json.loads(run(docket, 'coordinator', '--json'))
+            assert called.exists(), 'the held socket did not pass preflight'
+            assert not scratch_cores(runtime), 'hc started a core after successful preflight'
+            assert not (state / 'herdr-core/docket-smoke/start.lock').exists(), 'hc attempted startup'
+            assert routes[str(root)]['source'] == 'unreachable', routes
+            print('Held socket removed after preflight; Herdr unreachable, no core or startup lock')
         finally:
             pids = scratch_cores(runtime)
             for pid in pids:

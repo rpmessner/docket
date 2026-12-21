@@ -93,15 +93,21 @@ mod tests {
         dir
     }
 
-    fn show_output(root: &Path) -> std::process::Output {
-        Command::new(env!("CARGO_BIN_EXE_docket"))
+    fn docket(root: &Path) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_docket"));
+        command
             .current_dir(root)
             .envs(super::support::sandbox(root))
             .env("HOME", root)
             .env("XDG_DATA_HOME", root)
             .env_remove("DOCKET_CONFIG_DIR")
             .env_remove("FOREMAN_CONFIG_DIR")
-            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()));
+        command
+    }
+
+    fn show_output(root: &Path) -> std::process::Output {
+        docket(root)
             .args(["pull", "show", URL, "--json"])
             .output()
             .expect("show")
@@ -212,6 +218,114 @@ x-house:
             &root.join("builds/demo-1/loop.md"),
             &format!("# Build loop\n\n- Tickets: demo-1\n- Branch: feat/demo-1-work\n{stages}"),
         );
+    }
+
+    fn routing(root: &Path) -> String {
+        let output = docket(root)
+            .args(["repo", "review-routing", "--json"])
+            .output()
+            .expect("review routing");
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        String::from_utf8(output.stdout).expect("routing JSON")
+    }
+
+    #[test]
+    fn review_routing_works_before_a_pull_or_ticket_exists() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        for path in ["docket.toml", "live.json", "production.json", "files.json"] {
+            fs::remove_file(root.join(path)).unwrap();
+        }
+        crate::executable::install(
+            &root.join("gh"),
+            "#!/bin/sh\ntouch gh-called\nexit 1\n",
+            0o755,
+        );
+        for (kind, needs_review) in [
+            ("prototyping", false),
+            ("personal", true),
+            ("production", true),
+        ] {
+            project_type(root, kind);
+            assert_eq!(
+                routing(root),
+                format!("{{\"project_type\":\"{kind}\",\"needs_review\":{needs_review}}}\n")
+            );
+        }
+        assert!(!root.join("gh-called").exists());
+    }
+
+    #[test]
+    fn review_routing_uses_production_for_a_registered_project_without_a_type() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        put(
+            &root.join("docket/projects.toml"),
+            &format!("[[repos]]\nkey = 'app'\npath = {root:?}\n"),
+        );
+        assert_eq!(
+            routing(root),
+            "{\"project_type\":\"production\",\"needs_review\":true}\n"
+        );
+        loop_text(root, &check("gate", HEAD, "pass", "publish"));
+        refused(root, true, "missing");
+    }
+
+    #[test]
+    fn review_routing_does_not_default_unresolved_owner_settings() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        let settings = root.join("docket/projects.toml");
+        let unknown = "{\"project_type\":null,\"needs_review\":null}\n";
+        loop_text(root, &check("gate", HEAD, "pass", "publish"));
+        for text in [
+            format!("[[repos]]\nkey = 'app'\npath = {root:?}\ntype = 'unknown'\n"),
+            format!("[[repos]]\nkey = 'app'\npath = {root:?}\ntype = false\n"),
+            format!(
+                "[[repos]]\nkey = 'app'\npath = {root:?}\ntype = 'prototyping'\n[[repos]]\nkey = 'other'\npath = {root:?}\ntype = 'personal'\n"
+            ),
+            "[[repos]".to_owned(),
+        ] {
+            put(&settings, &text);
+            assert_eq!(routing(root), unknown, "{text}");
+            refused(root, true, "missing");
+        }
+        fs::remove_file(settings).unwrap();
+        assert_eq!(routing(root), unknown);
+        refused(root, true, "missing");
+    }
+
+    #[test]
+    fn review_routing_and_verdict_follow_the_same_cached_factory_rule() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        let skills = root.join("skills");
+        put(
+            &skills.join("factory/factory.yaml"),
+            &FACTORY.replace("review: false", "review: true"),
+        );
+        loop_text(root, &check("gate", HEAD, "pass", "publish"));
+        assert_eq!(
+            routing(root),
+            "{\"project_type\":\"prototyping\",\"needs_review\":false}\n"
+        );
+        assert_eq!(show(root, true).reason, "type_prototyping");
+
+        git(&skills, &["add", "factory/factory.yaml"]);
+        cache_origin(&skills);
+        assert_eq!(
+            routing(root),
+            "{\"project_type\":\"prototyping\",\"needs_review\":true}\n"
+        );
+        refused(root, true, "missing");
+
+        git(&skills, &["update-ref", "-d", "refs/remotes/origin/main"]);
+        assert_eq!(
+            routing(root),
+            "{\"project_type\":\"prototyping\",\"needs_review\":null}\n"
+        );
+        refused(root, true, "missing");
     }
 
     #[test]
@@ -404,6 +518,32 @@ x-house:
             &(check("gate", HEAD, "pass", "publish") + &check("gate", OLD, "fail", "publish")),
         );
         assert_eq!(show(root, true).reason, "type_prototyping");
+    }
+
+    #[test]
+    fn build_to_publish_needs_a_passing_current_gate_and_a_prototyping_rule() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        let publish = stage("build", "publish", HEAD);
+        loop_text(root, &publish);
+        refused(root, true, "missing");
+
+        let passed = publish + &check("gate", HEAD, "pass", "publish");
+        loop_text(root, &passed);
+        let decision = show(root, true);
+        assert_eq!(decision.reason, "type_prototyping");
+        assert!(decision.approved);
+        assert_eq!(decision.head.as_deref(), Some(HEAD));
+
+        loop_text(
+            root,
+            &(passed.clone() + &check("gate", HEAD, "fail", "publish")),
+        );
+        refused(root, true, "missing");
+
+        project_type(root, "personal");
+        loop_text(root, &passed);
+        refused(root, true, "missing");
     }
 
     #[test]
@@ -1227,13 +1367,19 @@ x-house:
 
     /// Text output needs a terminal; `script` supplies one.
     fn show_text(root: &Path) -> String {
-        let output = Command::new("script")
-            .args(["-qec"])
-            .arg(format!(
-                "'{}' pull show {URL}",
-                env!("CARGO_BIN_EXE_docket")
-            ))
-            .arg("/dev/null")
+        let bin = env!("CARGO_BIN_EXE_docket");
+        let mut script = Command::new("script");
+        // BSD script takes argv after the log path. util-linux -c takes a shell command.
+        if cfg!(target_os = "macos") {
+            script.args(["-q", "/dev/null", bin, "pull", "show", URL]);
+        } else {
+            script.env("SHELL", "/bin/sh").env("DOCKET_BIN", bin).args([
+                "-qec",
+                &format!("\"$DOCKET_BIN\" pull show {URL}"),
+                "/dev/null",
+            ]);
+        }
+        let output = script
             .current_dir(root)
             .envs(super::support::sandbox(root))
             .env("HOME", root)

@@ -39,14 +39,23 @@ impl Client {
         })
     }
 
-    /// Build a command after checking that the core is accepting connections.
+    /// Build a passive command after checking that the core accepts connections.
     /// # Errors
     /// On Linux and macOS, returns `NotConnected` if the socket refuses a connection.
     pub fn command(&self) -> io::Result<Command> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        // Even `hc server status` can start the core on Unix (hc 0.1.23).
-        super::probe_socket(&self.socket)
-            .map_err(|error| io::Error::new(io::ErrorKind::NotConnected, error))?;
+        {
+            super::probe_socket(&self.socket)
+                .map_err(|error| io::Error::new(io::ErrorKind::NotConnected, error))?;
+            let mut command = self.startable_command();
+            // hc 0.1.23 has no passive flag. With HC_SOCKET pinned, a live
+            // call needs no local state; autostart must create its state
+            // directory before spawning. An unusable state home blocks that
+            // fallback even if the listener disappears after the probe.
+            command.env("XDG_STATE_HOME", "/dev/null");
+            Ok(command)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         Ok(self.startable_command())
     }
 
@@ -123,4 +132,31 @@ fn endpoint() -> io::Result<PathBuf> {
             .join(session),
     };
     Ok(dir.join(format!("{session}.sock")))
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn passive_commands_refuse_a_missing_or_stale_listener() {
+        let root = tempfile::tempdir().unwrap();
+        let client = Client {
+            program: "/unused/hc".into(),
+            path: OsString::new(),
+            socket: root.path().join("hc.sock"),
+        };
+        assert_eq!(
+            client.command().unwrap_err().kind(),
+            io::ErrorKind::NotConnected
+        );
+        let listener = UnixListener::bind(&client.socket).unwrap();
+        assert!(client.command().is_ok());
+        drop(listener);
+        assert_eq!(
+            client.command().unwrap_err().kind(),
+            io::ErrorKind::NotConnected
+        );
+    }
 }

@@ -12,7 +12,6 @@ mod tests {
     use std::{
         env, fs,
         io::Write,
-        os::unix::net::UnixListener,
         path::{Path, PathBuf},
         process::Command,
         time::{Duration, Instant},
@@ -24,7 +23,6 @@ echo "$*" >> calls
 read -r mode delay < scenario || exit 1
 case "$mode" in
  retry) if test "$1:$2" = ls:--json && test ! -f delayed; then : > delayed; exec /bin/sleep 5; fi ;;
- disconnect) if test "$1:$2" = ls:--json; then /bin/rm "$HC_SOCKET" || exit 1; fi ;;
  incomplete) if test "$2" = t50; then echo '{"state":"live"}'; exit 0; fi ;;
  broken-history) if test "$2" = --all; then exit 1; fi ;;
 esac
@@ -56,11 +54,7 @@ esac
         .unwrap();
     }
 
-    fn drain(listener: &UnixListener) {
-        while listener.accept().is_ok() {}
-    }
-
-    fn busy_snapshots(root: &Path, listener: &UnixListener) {
+    fn busy_snapshots(root: &Path) {
         for count in [25, 50] {
             for (name, read) in ["live", "window", "strict"].into_iter().zip([
                 snapshot,
@@ -81,17 +75,15 @@ esac
                     live.ticket_terminals()
                         .contains_key(&format!("app-{count}"))
                 );
-                drain(listener);
             }
         }
     }
 
-    fn incomplete_snapshots(root: &Path, listener: &UnixListener) {
+    fn incomplete_snapshots(root: &Path) {
         // A coordinator and many labels were already seen when the last get lost its labels.
         scenario(root, "incomplete 0", 50);
         for read in [snapshot, window_snapshot, coordinator_snapshot] {
             assert_eq!(read().unwrap_err().kind(), std::io::ErrorKind::InvalidData);
-            drain(listener);
         }
         scenario(root, "broken-history 0", 12);
         assert!(coordinator_snapshot().is_err());
@@ -110,13 +102,12 @@ esac
         let child = Command::new(env::current_exe().unwrap())
             .args([
                 "--exact",
-                "tests::snapshots_recheck_the_listener_on_refresh",
+                "tests::snapshots_keep_separate_budgets_for_listing_and_history",
             ])
             .env(FIXTURE, root)
             .env("HOME", root)
             .env("PATH", root)
-            .env("HC_SOCKET", root.join("hc.sock"))
-            .env_remove("HC_SESSION")
+            .env("DOCKET_HERDR_FIXTURE_ROOT", root)
             .output()
             .unwrap();
         assert!(
@@ -132,7 +123,7 @@ esac
     }
 
     #[test]
-    fn snapshots_recheck_the_listener_on_refresh() {
+    fn snapshots_keep_separate_budgets_for_listing_and_history() {
         let Some(root) = env::var_os(FIXTURE).map(PathBuf::from) else {
             run_in_sandbox();
             return;
@@ -141,11 +132,8 @@ esac
         let hc = root.join("hc");
         let calls = root.join("calls");
         super::executable::install_hc(&hc, SCRIPT, 0o700);
-        let socket = root.join("hc.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        busy_snapshots(root, &listener);
-        incomplete_snapshots(root, &listener);
+        busy_snapshots(root);
+        incomplete_snapshots(root);
 
         scenario(root, "slow 0.24", 12);
         let live = window_snapshot().unwrap();
@@ -158,20 +146,7 @@ esac
             herdr::query::<Machines>(&["machine", "ls", "--json"], deadline)
         };
         assert_eq!(machines().unwrap().machines.len(), 0);
-        drop(listener);
-        scenario(root, "busy 0", 0);
-        assert_eq!(
-            window_snapshot().unwrap_err().kind(),
-            std::io::ErrorKind::NotConnected
-        );
-        assert_eq!(
-            machines().unwrap_err().kind(),
-            std::io::ErrorKind::NotConnected
-        );
-        assert_eq!(fs::read_to_string(&calls).unwrap(), "");
 
-        fs::remove_file(&socket).unwrap();
-        let _listener = UnixListener::bind(&socket).unwrap();
         scenario(root, "retry 0", 0);
         snapshot().unwrap();
         assert_eq!(
@@ -214,13 +189,6 @@ esac
             ),
             "{log}"
         );
-
-        scenario(root, "disconnect 0", 1);
-        assert_eq!(
-            snapshot().unwrap_err().kind(),
-            std::io::ErrorKind::NotConnected
-        );
-        assert_eq!(fs::read_to_string(&calls).unwrap(), "ls --json\n");
 
         scenario(root, "busy 0", 0);
         herdr::add_machine("studio", "studio.invalid").unwrap();

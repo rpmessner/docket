@@ -3,7 +3,7 @@
 use crate::{Repository, forge, question::design::segment};
 use std::{collections::BTreeSet, fs::File, io, path::Path};
 
-/// Pictures the reader's viewer shows: the first this many of a body's pictures, in body order.
+/// Maximum distinct pictures in a pictured design question (not PR evidence).
 pub const PICTURE_LIMIT: usize = 16;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,7 +66,7 @@ impl Source {
     }
 }
 
-/// Distinct URLs the viewer can show, in body order. Callers take `PICTURE_LIMIT` of them.
+/// Distinct URLs the viewer can show, in body order.
 #[must_use]
 pub fn picture_order<'a>(urls: impl IntoIterator<Item = &'a str>, source: Source) -> Vec<String> {
     let mut seen = BTreeSet::new();

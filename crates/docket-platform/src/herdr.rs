@@ -3,7 +3,8 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     io,
-    path::Path,
+    path::{Path, PathBuf},
+    process::Command,
 };
 
 mod client;
@@ -52,6 +53,26 @@ fn probe_socket(path: &Path) -> io::Result<()> {
         socket
     };
     Ok(rustix::net::connect(&socket, &addr)?)
+}
+
+/// Start a recording client without any inherited Herdr socket or session.
+#[must_use]
+pub fn recording_command(script: &Path, fixture_root: &Path) -> Command {
+    let runtime = env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| {
+            dir.canonicalize()
+                .is_ok_and(|dir| dir.starts_with(fixture_root))
+        });
+    let mut hc = Command::new(script);
+    hc.env(
+        "XDG_RUNTIME_DIR",
+        runtime.as_deref().unwrap_or(fixture_root),
+    )
+    .env_remove("HC_SOCKET")
+    .env_remove("HC_SESSION")
+    .env_remove("HC_TERMINAL_SOCKET");
+    hc
 }
 
 fn search_path(inherited: Option<&OsStr>, home: Option<&Path>) -> io::Result<OsString> {

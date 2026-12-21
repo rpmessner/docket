@@ -18,27 +18,33 @@ pub(crate) fn seed_reviews(feed: &mut super::Feed, root: &Path, ids: &[&str]) {
     feed.listings.insert(root.to_owned(), cache);
 }
 
+pub(crate) fn ledger_listing() -> String {
+    let rows = [
+        (84, "Keep exports in date order", "2026-12-13"),
+        (39, "Respect quiet hours on tablets", "2026-12-15"),
+    ]
+    .map(|(number, title, date)| {
+        SAMPLE
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .replace("\"number\":7", &format!("\"number\":{number}"))
+            .replace("/pull/7", &format!("/pull/{number}"))
+            .replace("2026-12-13", date)
+            .replace("Rebuild index", title)
+    });
+    format!("[{}]", rows.join(","))
+}
+
 pub(crate) fn seed_ledger_pulls(feed: &mut super::Feed, root: &Path) {
     let mut cache = super::Cache::new(super::Instant::now());
-    cache.rows = Some(
-        [
-            (84, "Keep exports in date order", "2026-12-13"),
-            (39, "Respect quiet hours on tablets", "2026-12-15"),
-        ]
-        .into_iter()
-        .flat_map(|(number, title, date)| {
-            parse(
-                SAMPLE
-                    .replace("\"number\":7", &format!("\"number\":{number}"))
-                    .replace("/pull/7", &format!("/pull/{number}"))
-                    .replace("2026-12-13", date)
-                    .replace("Rebuild index", title)
-                    .as_bytes(),
-            )
-            .unwrap()
-        })
-        .collect(),
-    );
+    cache.rows = Some(parse(ledger_listing().as_bytes()).unwrap());
+    feed.listings.insert(root.to_owned(), cache);
+}
+
+pub(crate) fn seed_empty_ledger_pulls(feed: &mut super::Feed, root: &Path) {
+    let mut cache = super::Cache::new(super::Instant::now());
+    cache.rows = Some(vec![]);
     feed.listings.insert(root.to_owned(), cache);
 }
 
@@ -178,6 +184,37 @@ fn verified_close_removes_the_row_even_if_an_older_read_finishes_late() {
         1,
         "a newer listing can reopen the pull"
     );
+}
+
+#[test]
+fn recovered_checkout_keeps_the_successful_pull_poll() {
+    use super::Trigger;
+    let root = std::path::PathBuf::from("/checkout");
+    let now = super::Instant::now();
+    let mut feed = super::Feed::default();
+    let mut cache = super::Cache::new(now);
+    assert!(cache.request(Trigger::Startup, now));
+    assert!(!cache.finish(Ok(vec![]), now));
+    feed.listings.insert(root.clone(), cache);
+    let mut model = crate::model::Model::default();
+    model.repos.push(crate::model::Checkout {
+        root: root.clone(),
+        health: crate::model::Health::Unreadable {
+            reason: "partial write".into(),
+            since: "now".into(),
+        },
+    });
+    feed.configure(&model);
+    assert!(!feed.checked(&root));
+    model.repos[0].health = crate::model::Health::Watched;
+    feed.configure(&model);
+    let cache = feed
+        .listings
+        .entry(root)
+        .or_insert_with(|| super::Cache::new(now));
+    assert!(!cache.request(Trigger::Startup, now));
+    assert!(!cache.request(Trigger::Tick, now));
+    assert!(cache.request(Trigger::Tick, now + Duration::from_secs(60)));
 }
 
 #[test]

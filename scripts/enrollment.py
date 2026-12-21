@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -19,6 +20,8 @@ import schedule_os
 
 
 SOURCE = 'github.com/rpmessner/docket'
+SOURCE_URL = f'https://{SOURCE}.git'
+SOURCE_REFS = '+refs/heads/*:refs/heads/*'
 
 
 def valid_desktop(desktop):
@@ -111,6 +114,46 @@ def valid_alias(alias):
             and not alias.startswith('.'))
 
 
+def build_source(root):
+    return {'path': str(root / 'source.git'), 'remote': 'origin'}
+
+
+def canonical_build_source(path):
+    if path.is_symlink() or not path.is_dir():
+        return False
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    try:
+        for key, expected in (('remote.origin.url', SOURCE_URL), ('remote.origin.fetch', SOURCE_REFS)):
+            config = subprocess.run(['git', '--git-dir', str(path), 'config', '--local', '--get-all', key],
+                                    env=env, text=True, capture_output=True, timeout=5)
+            if config.returncode or config.stdout.splitlines() != [expected]:
+                return False
+        return True
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return False
+
+
+def prepare_build_source(root):
+    path = Path(build_source(root)['path'])
+    if path.is_symlink() or path.exists():
+        if not canonical_build_source(path):
+            raise ValueError('Existing updater source is not a canonical Docket mirror.')
+        return
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    env['GIT_TERMINAL_PROMPT'] = '0'
+    try:
+        with tempfile.TemporaryDirectory(dir=root) as scratch:
+            staged = Path(scratch) / 'source.git'
+            subprocess.run(['git', 'clone', '--quiet', '--bare', '--no-tags',
+                            '--origin', 'origin', '--', SOURCE_URL, str(staged)],
+                           env=env, check=True, timeout=120)
+            subprocess.run(['git', '-C', str(staged), 'config', '--local', 'remote.origin.fetch', SOURCE_REFS],
+                           env=env, check=True, timeout=5)
+            staged.rename(path)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError('Could not clone the canonical Docket source; check Git and network access.') from error
+
+
 def registration(root):
     path = root / 'enrollment.json'
     try:
@@ -131,9 +174,15 @@ def registration(root):
             if alias is not None and not valid_alias(alias):
                 return None
             expected['alias'] = alias
+        if 'build_source' in data:
+            expected['build_source'] = build_source(root)
+        if 'hc' in data:
+            if not isinstance(data['hc'], str) or not Path(data['hc']).is_absolute():
+                return None
+            expected['hc'] = data['hc']
         if (type(data['version']) is int and data == expected
                 and re.fullmatch('[0-9a-f]{32}', token)):
-            return dict(version=1, source=SOURCE, token=token, cli=data['cli'], desktop=desktop, alias=alias)
+            return dict(expected, desktop=desktop, alias=alias)
     except (FileNotFoundError, KeyError, TypeError, json.JSONDecodeError, UnicodeError):
         return None
     return None
@@ -144,11 +193,13 @@ def grant(root):
     return record['token'] if record else None
 
 
-def enroll(root, reviewed=None, desktop=None, alias=None):
+def enroll(root, reviewed=None, desktop=None, alias=None, *, hc=None, provision_source=False):
     if desktop is not None and not valid_desktop(desktop):
         raise ValueError('invalid desktop identity')
     if alias is not None and not valid_alias(alias):
         raise ValueError('invalid machine alias')
+    if hc is not None and not Path(hc).is_absolute():
+        raise ValueError('absolute hc path required')
     with consent_lock(root):
         path = root / 'enrollment.json'
         if not grant(root):
@@ -159,6 +210,11 @@ def enroll(root, reviewed=None, desktop=None, alias=None):
                 record['desktop'] = desktop
             if alias is not None:
                 record['alias'] = alias
+            if hc is not None:
+                record['hc'] = str(hc)
+            if provision_source:
+                prepare_build_source(root)
+                record['build_source'] = build_source(root)
             write(path, record)
 
 

@@ -263,8 +263,7 @@ fn outcome_precedes_settled_ready_notice() {
 }
 
 fn queue_badges(s: &mut Session) {
-    s.hit("Needs you");
-    s.hit("All kinds");
+    s.choose_desk_queue("All decisions");
     for name in [
         "Your steps 6",
         "Questions 1",
@@ -458,17 +457,7 @@ fn decision_strip() {
     assert!(!s.visible("‹") && !s.visible("›"));
     s.hit("Needs you");
     let strip = s.bounds("Decision strip");
-    for label in [
-        "Open",
-        "Done",
-        "Saved",
-        "Dismissed",
-        "By age",
-        "Questions",
-        "Your steps",
-        "Go approvals",
-        "To read",
-    ] {
+    for label in ["Review desk", "Switch queue", "History"] {
         let filter = s.bounds(label);
         assert!(
             filter.left() >= strip.left() && filter.right() <= strip.right(),
@@ -481,7 +470,7 @@ fn decision_strip() {
     s.bounds("Needs you badge 11");
     capture(&mut s, 300., "strip-last");
     s.list_key("alt-left");
-    s.bounds("Done");
+    s.bounds("Switch queue");
     s.list_key("alt-right");
     assert_eq!(s.state().decisions, "Answered");
 }

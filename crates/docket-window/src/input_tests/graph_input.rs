@@ -249,6 +249,7 @@ fn graph_nodes_always_show_ticket_id_when_zoomed_out() {
     ];
     for width in [658., 1198.] {
         let (mut s, _dir) = open_zoomed_graph(width);
+        s.hit("Fit");
         let zoom = s.state().zoom.expect("graph zoom");
         assert!(
             zoom <= 50,
@@ -274,7 +275,7 @@ fn graph_nodes_always_show_ticket_id_when_zoomed_out() {
             }
         }
         s.shell.update(&mut s.app, |shell, cx| {
-            shell.graph.manual = Some(crate::graph::Camera::default());
+            shell.graph.framing = crate::graph::Framing::Manual(crate::graph::Camera::default());
             cx.notify();
         });
         s.draw();
@@ -319,9 +320,10 @@ fn graph_node_id_captures() {
     };
     for width in [658., 1198.] {
         let (mut s, _dir) = open_zoomed_graph(width);
+        s.hit("Fit");
         shot(&mut s, format!("{prefix}-{width:.0}.png"));
         s.shell.update(&mut s.app, |shell, cx| {
-            shell.graph.manual = Some(crate::graph::Camera::default());
+            shell.graph.framing = crate::graph::Framing::Manual(crate::graph::Camera::default());
             cx.notify();
         });
         s.draw();

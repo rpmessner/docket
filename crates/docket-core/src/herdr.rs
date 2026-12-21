@@ -70,6 +70,8 @@ pub(crate) struct Status {
 pub(crate) struct Labels {
     pub(crate) ticket: Option<String>,
     pub(crate) scratch: Option<String>,
+    #[serde(rename = "docket.launch", default, deserialize_with = "present_scope")]
+    pub(crate) slot_launch: Option<String>,
     pub(crate) role: Option<String>,
     #[serde(rename = "herdr.space")]
     pub(crate) space: Option<String>,
@@ -262,6 +264,7 @@ impl BuildTurn {
 pub struct BuildObservation {
     pub(crate) identity: BuildTurn,
     status: ObservedStatus,
+    slot_launch: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -272,6 +275,19 @@ enum ObservedStatus {
 }
 
 impl BuildObservation {
+    pub(crate) fn proves_launch(&self, id: usize, before: Option<&BuildTurn>) -> bool {
+        self.slot_launch == Some(id)
+            && before.is_none_or(|before| {
+                self.identity.address != before.address
+                    || self.identity.advanced_from(before)
+                    || (self.identity == *before && self.status == ObservedStatus::Working)
+            })
+    }
+
+    pub(crate) fn changed_since(&self, before: Option<&BuildTurn>) -> bool {
+        before != Some(&self.identity) || self.status == ObservedStatus::Working
+    }
+
     pub(crate) fn initial_idle_turn(&self) -> Option<&BuildTurn> {
         (self.status == ObservedStatus::Idle && self.identity.turn == 0).then_some(&self.identity)
     }
@@ -306,6 +322,10 @@ impl Snapshot {
                         turn,
                     },
                     status,
+                    slot_launch: terminal
+                        .labels
+                        .as_ref()
+                        .and_then(|labels| labels.slot_launch.as_ref()?.parse().into_iter().next()),
                 });
             for id in ticket_ids(label).collect::<BTreeSet<_>>() {
                 builds
@@ -861,21 +881,25 @@ pub fn missing_client(snapshot: &io::Result<Snapshot>) -> Option<&'static str> {
 
 #[derive(Debug)]
 enum Client {
-    Recording(PathBuf),
+    Fixture { script: PathBuf, root: PathBuf },
     Platform(docket_platform::herdr::Client),
 }
 
 impl Client {
     fn command(&self) -> io::Result<Command> {
         match self {
-            Self::Recording(program) => Ok(Command::new(program)),
+            Self::Fixture { script, root } => {
+                Ok(docket_platform::herdr::recording_command(script, root))
+            }
             Self::Platform(client) => client.command(),
         }
     }
 
     fn startable_command(&self) -> Command {
         match self {
-            Self::Recording(program) => Command::new(program),
+            Self::Fixture { script, root } => {
+                docket_platform::herdr::recording_command(script, root)
+            }
             Self::Platform(client) => client.startable_command(),
         }
     }
@@ -887,17 +911,77 @@ fn client(deadline: Instant) -> io::Result<Command> {
 
 fn resolve_client(deadline: Instant) -> io::Result<Client> {
     remaining(deadline)?;
-    match FIXTURE.get() {
-        Some(Some(path)) if path.is_absolute() => Ok(Client::Recording(path.clone())),
-        None if !cfg!(test) => docket_platform::herdr::Client::resolve().map(Client::Platform),
-        _ => Err(io::ErrorKind::PermissionDenied.into()),
+    if test_client_only() {
+        return recording_client();
     }
+    docket_platform::herdr::Client::resolve().map(Client::Platform)
+}
+
+fn test_client_only() -> bool {
+    cfg!(any(test, feature = "herdr-test")) || FIXTURE.get().is_some()
+}
+
+fn recording_client() -> io::Result<Client> {
+    if let Some(recording) = FIXTURE.get() {
+        let path = recording.as_ref().ok_or(io::ErrorKind::PermissionDenied)?;
+        check_recording_script(path)?;
+        let script = path.canonicalize()?;
+        let root = script
+            .parent()
+            .ok_or(io::ErrorKind::InvalidInput)?
+            .to_owned();
+        return Ok(Client::Fixture { script, root });
+    }
+    // CLI integration tests launch a separate binary. Only admit scripts in
+    // its explicitly selected fixture root, never a live hc from PATH or HOME.
+    let root = std::env::var_os("DOCKET_HERDR_FIXTURE_ROOT")
+        .filter(|root| Path::new(root).is_absolute())
+        .ok_or(io::ErrorKind::PermissionDenied)?;
+    let root = Path::new(&root).canonicalize()?;
+    let search = docket_platform::herdr::client_path()?.unwrap_or_default();
+    for dir in std::env::split_paths(&search) {
+        if let Ok(dir) = dir.canonicalize()
+            && dir.starts_with(&root)
+            && let Ok(script) = dir.join("hc").canonicalize()
+            && script.starts_with(&root)
+            && check_recording_script(&script).is_ok()
+        {
+            return Ok(Client::Fixture { script, root });
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
+
+fn check_recording_script(path: &Path) -> io::Result<()> {
+    if !path.is_absolute() || !path.symlink_metadata()?.is_file() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let mut header = [0; 2];
+    std::fs::File::open(path)?.read_exact(&mut header)?;
+    if &header != b"#!" {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
+// Notice delivery may treat an I/O refusal as best effort. An unconfigured
+// test must fail before that recovery path (including the recipient lookup).
+pub(crate) fn require_notice_fixture() {
+    assert!(
+        !test_client_only() || recording_client().is_ok(),
+        "test notice requires a recording hc"
+    );
 }
 
 /// Run one `hc` command with a caller-supplied deadline.
 /// # Errors
 /// Returns an error on failed execution, timeout, oversized or invalid JSON.
+/// # Panics
+/// In a test, a send without a recording client is a test setup error.
 pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Result<T> {
+    if args.first() == Some(&"send") {
+        require_notice_fixture();
+    }
     run(client(deadline)?.args(args), deadline, None)
 }
 

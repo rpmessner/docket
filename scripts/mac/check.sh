@@ -31,6 +31,14 @@ build_cli() {
         target/cli/debug/docket show docket-lqi
 }
 
+check_updater() {
+    python3 -B -m unittest discover -s scripts -p test_enrollment.py &&
+        DOCKET_TEST_CLI="$PWD/target/cli/debug/docket" python3 -B scripts/updater_checks.py \
+            ScheduleRollout.test_enrolled_launch_agent_checks_in_under_default_path \
+            ScheduleRollout.test_scheduled_poll_explains_missing_enrollment_prerequisites \
+            ScheduleRollout.test_unverified_sha_not_in_published_integration_history_rejected
+}
+
 failed=0
 step() {
     local name=$1
@@ -49,6 +57,7 @@ always=0
 step 'Check Rust, Xcode and Metal' check_tools
 step 'Build the window and read a ticket' build_window
 step 'Build the CLI alone and read the same ticket' build_cli
+step 'Updater enrollment and scheduled check-in (scratch home)' check_updater
 step 'Compile workspace tests without opening a window' cargo test --workspace --locked --no-run
 step 'Platform tests' cargo test --locked -p docket-platform --features window
 step 'Herdr reads require a listening socket' cargo test --locked -p docket-core --test herdr_snapshot
