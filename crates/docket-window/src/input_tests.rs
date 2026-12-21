@@ -29,6 +29,7 @@ mod list;
 mod list_header;
 mod local_evidence;
 mod menu;
+mod mermaid;
 mod messages;
 mod needs_you;
 mod pairing;

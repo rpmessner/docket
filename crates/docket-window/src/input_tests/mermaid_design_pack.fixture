@@ -1,0 +1,75 @@
+```mermaid
+stateDiagram-v2
+  [*] --> Closed
+  Closed --> Code: Open document with Mermaid fence
+  Code --> Closed: Close or leave document
+```
+
+```mermaid
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: added
+    lg1: unchanged
+  }
+  classDef teal fill:#bfe3df,color:#263b3a
+  classDef blue fill:#c3e0ff,color:#253647
+  class lg0 teal
+  class lg1 blue
+  s0: Closed
+  s1: Drawing
+  s2: Too large
+  s3: Parse error
+  s4: Stopped
+  s5: Drawn
+  [*] --> s0
+  s0 --> s1: Open a diagram within the size cap
+  s0 --> s2: Open an oversized diagram
+  s1 --> s2: Structural or output cap reached
+  s1 --> s3: Syntax error
+  s1 --> s4: Drawing cannot finish
+  s1 --> s0: Leave the document
+  s1 --> s5: Drawing is ready
+  s2 --> s0: Leave the document
+  s3 --> s0: Leave the document
+  s4 --> s0: Leave the document
+  s5 --> s0: Leave the document
+  class s0 blue
+  class s1 teal
+  class s2 teal
+  class s3 teal
+  class s4 teal
+  class s5 teal
+```
+
+```mermaid
+sequenceDiagram
+  actor Reader
+  participant UI as Document reader
+  participant Worker as Bounded render worker
+  Reader->>UI: Open a document with a Mermaid fence
+  alt Source exceeds size cap
+    UI-->>Reader: Too large, code is available
+  else Accepted
+    UI->>Worker: Queue source and generation
+    UI-->>Reader: Drawing diagram
+    opt Inspect source while drawing
+      Reader->>UI: Reveal code
+      UI-->>Reader: Show source without interrupting the job
+    end
+    alt Current result is an image
+      Worker-->>UI: Drawing ready
+      UI-->>Reader: Show diagram without closing open code
+    else Syntax failure
+      Worker-->>UI: Parse error and source location
+      UI-->>Reader: Keep diagnostic and source together
+    else Structural or output cap hit
+      Worker-->>UI: Too large
+    else Worker cannot finish
+      Worker-->>UI: Drawing stopped
+    else Reader leaves mid-render
+      Reader->>UI: Close document
+      UI->>Worker: Cancel pending generation
+      Worker-->>UI: Ignore any late result
+    end
+  end
+```
