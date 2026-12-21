@@ -36,6 +36,12 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "new title"),
         (Write, "update ID"),
         (Write, "note ID text"),
+        (Write, "instruction abandon ID --reason changed"),
+        (Read, "instruction list --json"),
+        (
+            Write,
+            "instruction outcome ID --acceptance TOKEN --detail verified",
+        ),
         (Write, "close ID --reason done"),
         (Write, "reopen ID"),
         (Write, "build-limit 2 --owner"),
@@ -133,6 +139,7 @@ fn catalog_routes_keep_their_jobs() {
                 | "repo"
                 | "dep"
                 | "doc"
+                | "instruction"
                 | "step"
                 | "question"
                 | "message"

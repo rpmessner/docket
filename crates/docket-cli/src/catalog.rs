@@ -594,7 +594,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "abandon | list | outcome",
         "An owner can confirm abandonment in Questions. Docket never retires the build.",
         &[],
-        ["instruction list --json"],
+        ["instruction --help", "instruction list --json"],
         "JSON instruction records."
     ),
     command!(
@@ -608,7 +608,10 @@ pub(crate) static COMMANDS: &[Command] = &[
             "TEXT",
             "Required. Why you are asking to abandon the build."
         )],
-        ["instruction abandon app-1 --reason 'Scope changed' --json"],
+        [
+            "instruction abandon app-1 --reason 'Scope changed' --json",
+            "instruction abandon app-2 --reason 'No longer needed'"
+        ],
         "A JSON object with the question id."
     ),
     command!(
@@ -618,7 +621,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "[TICKET] [--json]",
         "Run in the main checkout. Omit TICKET to read all accepted and handled instructions.",
         &[],
-        ["instruction list app-1 --json"],
+        ["instruction list --json", "instruction list app-1 --json"],
         "A JSON array of instruction records."
     ),
     command!(
@@ -636,6 +639,7 @@ pub(crate) static COMMANDS: &[Command] = &[
             ("--detail", "TEXT", "Required. What the runner verified.")
         ],
         [
+            "instruction outcome --help",
             "instruction outcome app-q-0123456789abcdef --acceptance '2026-12-21T12:00:00Z#1' --detail 'Retirement confirmed' --json"
         ],
         "One JSON instruction record with state handled."
