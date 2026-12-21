@@ -805,8 +805,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         [
             "triage --list",
             "triage app-1 park --owner",
-            "triage app-1 bring-back-epic --owner",
-            "triage app-1 still-wanted --owner"
+            "triage app-1 bring-back-epic --owner"
         ],
         "JSON array of age facts or Backlog entries, the edited ticket, or restored IDs and skipped titles for bring-back-epic."
     ),
