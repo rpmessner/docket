@@ -92,10 +92,9 @@ fn require_config() -> io::Result<()> {
 
 /// Warns when the running window is older than this CLI. Commands that already
 /// reach the window skip the probe: a second request is not a free check.
-/// `ui` commands are the window's own controls; every other command checks the
-/// running window's revision after it has done its own work.
+/// The review-routing lookup also skips it so dispatch can run it offline.
 fn warns_about_window(path: &str) -> bool {
-    path != "ui" && !path.starts_with("ui ")
+    !matches!(path, "ui" | "repo review-routing") && !path.starts_with("ui ")
 }
 
 fn run() -> Result<ExitCode, CliError> {
@@ -281,6 +280,7 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Read if args.cmd.path == "check" => {
             return check::run(&checkout()?, &args);
         }
+        Job::Read if args.cmd.path == "repo review-routing" => review_routing(json)?,
         Job::Read if args.cmd.path == "coordinator" => coordinator(json)?,
         // Reads the machine's history only, so it works outside any repository.
         Job::Read if args.cmd.path == "capacity report" => {
@@ -341,6 +341,25 @@ fn queue_scope<'a>(args: &Args<'a>, repo: &Repository) -> io::Result<Option<&'a 
         }
     }
     Ok(scope)
+}
+
+fn review_routing(json: bool) -> Result<(), CliError> {
+    let root = Repository::discover(&env::current_dir()?)?;
+    let routing = docket_core::pull::receipt::review_routing(&root);
+    if json {
+        return output::json(&routing).map_err(CliError::Stdout);
+    }
+    let review = match routing.needs_review {
+        Some(true) => "required",
+        Some(false) => "not required",
+        None => "unknown",
+    };
+    writeln!(
+        io::stdout().lock(),
+        "Project type: {}\nReview: {review}",
+        routing.project_type.as_deref().unwrap_or("unknown")
+    )
+    .map_err(CliError::Stdout)
 }
 
 fn read(args: &Args<'_>) -> Result<(), CliError> {
