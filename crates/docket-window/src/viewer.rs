@@ -39,6 +39,7 @@ enum Gallery {
         images: Vec<Arc<gpui::RenderImage>>,
         local_root: Option<PathBuf>,
     },
+    Stream(Option<PathBuf>),
 }
 #[derive(Clone)]
 pub(super) struct Viewer {
@@ -47,6 +48,7 @@ pub(super) struct Viewer {
     changes: Vec<paired::Change>,
     pub(crate) grid_option: Option<String>,
     index: usize,
+    comparison: Option<(usize, usize)>,
     zoom: u8,
     pan: Point<Pixels>,
     drag: Option<Point<Pixels>>,
@@ -92,13 +94,30 @@ impl Viewer {
         viewer.changes = paired::loaded(&viewer.paths, entries);
         Ok(viewer)
     }
+    pub(crate) fn stream(
+        paths: Vec<String>,
+        entries: Vec<paired::Entry>,
+        local_root: Option<PathBuf>,
+        comparison: Option<(usize, usize)>,
+    ) -> Result<Self, String> {
+        if paths.is_empty() {
+            return Err("Missing picture.".into());
+        }
+        let mut viewer = Self::start(Gallery::Stream(local_root), paths, 0)?;
+        viewer.changes = paired::loaded(&viewer.paths, entries);
+        viewer.comparison = comparison;
+        Ok(viewer)
+    }
+    pub(crate) fn is_stream(&self) -> bool {
+        matches!(self.gallery, Gallery::Stream(_))
+    }
     pub(super) fn is_local(&self) -> bool {
         matches!(
             self.gallery,
             Gallery::Screenshots {
                 local_root: Some(_),
                 ..
-            }
+            } | Gallery::Stream(Some(_))
         )
     }
     fn start(gallery: Gallery, paths: Vec<String>, index: usize) -> Result<Self, String> {
@@ -112,6 +131,7 @@ impl Viewer {
             changes: Vec::new(),
             grid_option: None,
             index,
+            comparison: None,
             zoom: 1,
             pan: Point::default(),
             drag: None,
@@ -139,6 +159,7 @@ impl Viewer {
 impl Shell {
     pub(super) fn decision_image(&self) -> bool {
         self.desk.image_question.is_some()
+            || self.pull_picture_browser_open()
             || self
                 .viewer
                 .as_ref()
@@ -199,13 +220,19 @@ impl Shell {
         }
         Ok(())
     }
-    fn viewer_input(&mut self, event: Event, cx: &mut Context<Self>) {
+    pub(crate) fn viewer_input(&mut self, event: Event, w: &mut Window, cx: &mut Context<Self>) {
+        let streaming = self.viewer.as_ref().is_some_and(Viewer::is_stream);
         drop(self.viewer_event(event, None));
+        if streaming && event == Event::Close {
+            self.return_to_pull_pictures(w, cx);
+        }
         cx.stop_propagation();
         cx.notify();
     }
     fn image_area(
+        &self,
         v: &Viewer,
+        t: Theme,
         index: usize,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -221,6 +248,20 @@ impl Shell {
             Gallery::Screenshots { images, .. } => {
                 let Some(image) = images.get(index) else {
                     return div().id("missing").child("Missing picture.");
+                };
+                (img(Arc::clone(image)), Some(image.size(0)))
+            }
+            Gallery::Stream(_) => {
+                let Some(url) = v.paths.get(index) else {
+                    return div().id("missing");
+                };
+                let Some(image) = self.browser_picture(url) else {
+                    return div()
+                        .id(("stream-status", index))
+                        .flex_1()
+                        .min_h_0()
+                        .bg(rgb(t.well))
+                        .child(self.browser_status(url, t, cx));
                 };
                 (img(Arc::clone(image)), Some(image.size(0)))
             }
@@ -245,7 +286,7 @@ impl Shell {
             .items_center()
             .justify_center()
             .overflow_hidden()
-            .on_scroll(cx.listener(|s, e: &gpui::ScrollEvent, _, cx| {
+            .on_scroll(cx.listener(|s, e: &gpui::ScrollEvent, w, cx| {
                 let dy = e.delta.pixel_delta(px(20.)).y;
                 if dy != px(0.) {
                     s.viewer_input(
@@ -254,13 +295,14 @@ impl Shell {
                         } else {
                             Event::Reduce
                         },
+                        w,
                         cx,
                     );
                 }
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |s, e: &gpui::MouseDownEvent, _, cx| {
+                cx.listener(move |s, e: &gpui::MouseDownEvent, w, cx| {
                     cx.stop_propagation();
                     if let Some(size) = dimensions
                         && let Some(area) = bounds.bounds_for_item(0)
@@ -268,7 +310,7 @@ impl Shell {
                             .get_bounds(area, size)
                             .contains(&e.position)
                     {
-                        s.viewer_input(Event::Close, cx);
+                        s.viewer_input(Event::Close, w, cx);
                         return;
                     }
                     if let Some(v) = &mut s.viewer
@@ -300,11 +342,28 @@ impl Shell {
             .read(cx)
             .clone();
         let comparisons = self.showing_pairs() || v.grid_option.is_some() && !v.changes.is_empty();
+        if v.is_stream() {
+            let indices = if comparisons {
+                v.current()
+                    .map_or([Some(v.index), None], |(_, c)| [Some(c.first), c.after])
+            } else {
+                [Some(v.index), None]
+            };
+            self.request_stream_pictures(
+                indices
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|i| v.paths.get(i))
+                    .cloned(),
+                w,
+                cx,
+            );
+        }
         let bar = self.viewer_dock(v, comparisons, t, cx)?;
         let canvas = if comparisons {
             self.change_canvas(v, t, w, cx)?.into_any_element()
         } else {
-            Self::image_area(v, v.index, w, cx).into_any_element()
+            self.image_area(v, t, v.index, w, cx).into_any_element()
         };
         Some(
             div()
@@ -317,7 +376,7 @@ impl Shell {
                 .bg(rgb(t.background))
                 .track_focus(&focus)
                 .on_key_down(crate::kit::tab_key)
-                .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
+                .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
                     let event = match e.keystroke.key.as_str() {
                         "escape" => Event::Close,
                         "left" if !e.keystroke.modifiers.alt => Event::Previous,
@@ -326,7 +385,7 @@ impl Shell {
                         "-" => Event::Reduce,
                         _ => return,
                     };
-                    s.viewer_input(event, cx);
+                    s.viewer_input(event, w, cx);
                 }))
                 .on_mouse_up(
                     MouseButton::Left,
@@ -348,7 +407,7 @@ impl Shell {
                         .when(!comparisons, Styled::p_6)
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|s, _, _, cx| s.viewer_input(Event::Close, cx)),
+                            cx.listener(|s, _, w, cx| s.viewer_input(Event::Close, w, cx)),
                         )
                         .child(canvas),
                 )
@@ -361,7 +420,9 @@ impl Shell {
                             .px_3()
                             .pb_2()
                             .text_sm()
-                            .child("← →   Previous / next change")
+                            .when(v.comparison.is_none(), |d| {
+                                d.child("← →   Previous / next change")
+                            })
                             .child("Esc   Close"),
                     )
                 }),

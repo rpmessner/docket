@@ -70,17 +70,20 @@ fn first_repo_needs_the_same_request_at_click_time() {
     assert_eq!(review.tickets, 2);
     assert_eq!(review.requester, requester);
     assert_eq!(review.state, "Requested");
-    s.hit("Review alpha");
+    s.hit("1 repo request");
+    s.hit("menu Review alpha");
     submit(&alpha, true).unwrap();
     submit(&beta, false).unwrap();
     s.hit("Add");
     assert!(!config.exists());
     reload_on_change(&mut s, &config);
-    s.hit("Review beta");
+    s.hit("1 repo request");
+    s.hit("menu Review beta");
     s.hit("Add");
     reload_on_change(&mut s, &config);
     assert_eq!(s.state().repo.as_deref(), Some("beta"));
     assert!(s.state().requests.is_empty());
+    assert!(!s.visible("1 repo request"));
     assert_eq!(
         docket_core::coordinator::Config::read().unwrap().repos,
         [beta]
@@ -102,7 +105,8 @@ fn exercise(width: f32) {
     install(&mut s, Model::read(&config));
     submit(&alpha, false).unwrap();
     reload_on_change(&mut s, &config);
-    s.hit("Review alpha");
+    s.hit("1 repo request");
+    s.hit("menu Review alpha");
     s.hit("Decline");
     assert!(!config.exists());
     assert!(submit(&alpha, false).is_err());
@@ -117,7 +121,8 @@ fn exercise(width: f32) {
     submit(&beta, false).unwrap();
     reload_on_change(&mut s, &config);
     shot(&mut s, "pending");
-    s.hit("Review beta");
+    s.hit("1 repo request");
+    s.hit("menu Review beta");
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
     shot(&mut s, "detail");
     s.hit("Add");

@@ -262,7 +262,12 @@ impl Shell {
             .child(message)
     }
 
-    fn grid_retries(mut body: Div, review: &Review, t: Theme, cx: &Context<Self>) -> Div {
+    pub(super) fn grid_retries(
+        mut body: Div,
+        review: &Review,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let q = &review.card;
         for (n, p) in review.pictures.iter().enumerate() {
             if let Some(Err(reason)) = p.result {

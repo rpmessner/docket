@@ -210,9 +210,6 @@ impl Shell {
             && !self.desk.results
             && self.desk.answers != crate::answered::State::Waiting
             && matches!(self.desk.decision, State::Questions | State::Evidence);
-        if self.local_ledger() {
-            return self.ledger_tabs();
-        }
         let [questions, steps, pulls, approvals] = if let Some((_, counts)) = far {
             counts
         } else if self.all_projects() {
@@ -390,11 +387,16 @@ impl Shell {
     }
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
         if self.ledger_listing() {
-            return self.needs_you_body(t, cx);
+            let queue = self.needs_you_body(t, cx);
+            return if self.review_desk_wide() {
+                Self::review_desk_pair(queue, self.review_desk_unselected(t, cx), t)
+            } else {
+                queue
+            };
         }
         let body = self.decision_content(t, cx);
         if self.local_ledger() && self.desk.needs_you.reading() && !self.desk.results {
-            Self::ledger_reader(body, t, cx)
+            self.ledger_reader(body, t, cx)
         } else {
             body
         }
@@ -431,15 +433,7 @@ impl Shell {
             return self.go_panel(repo, t, cx);
         }
         if self.desk.decision == State::PullReading {
-            return body
-                .p_3()
-                .child(self.pull_toolbar(t, cx))
-                .child(Self::scroll_pane(
-                    "pull-card",
-                    &self.scroll.pull_card,
-                    self.pull_description(repo, t, cx),
-                    t,
-                ));
+            return body.child(self.pull_reader(repo, t, cx));
         }
         if self.desk.decision == State::Pulls {
             return body.child(Self::scroll_pane(
@@ -498,6 +492,28 @@ impl Shell {
             )
             .map(crate::hit!("questions viewport")),
         )
+    }
+    fn pull_reader(&self, repo: &crate::model::Checkout, t: Theme, cx: &Context<Self>) -> Div {
+        let rail = self.local_ledger() && self.desk.needs_you.reading();
+        let (description, actions) = self.pull_description(repo, rail, t, cx);
+        stack()
+            .min_h_0()
+            .flex_1()
+            .gap_0()
+            .child(
+                stack()
+                    .min_h_0()
+                    .flex_1()
+                    .p_3()
+                    .child(self.pull_toolbar(t, cx))
+                    .child(Self::scroll_pane(
+                        "pull-card",
+                        &self.scroll.pull_card,
+                        description,
+                        t,
+                    )),
+            )
+            .children(actions.map(|actions| Self::review_action_rail(actions, t)))
     }
     pub(super) fn outage(&self, t: Theme) -> Option<Div> {
         if self.all_projects()
@@ -576,10 +592,12 @@ impl Shell {
         };
         let mut modal = if image_visible {
             self.modal(t, w, cx)
+                .or_else(|| self.pull_change_list(t, w, cx))
         } else {
             None
         };
-        let wide_pair = self.split_visible() && self.showing_pairs();
+        let wide_pair =
+            self.split_visible() && (self.showing_pairs() || self.pull_picture_browser_open());
         let bookends = layout.reading() && self.repo().is_some();
         if self.tickets_visible() {
             let mut left = self

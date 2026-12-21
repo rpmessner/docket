@@ -117,13 +117,14 @@ fn decision_strip_keeps_font_and_height_during_resize() {
     for x in [709., 710., 711., 900.] {
         s.drag_to(x);
         assert_eq!(s.divider_x(), px(x));
-        let font = s.app.update(|cx| cx.global::<Targets>().1["Needs you"]);
-        assert_eq!(font, px(12.5));
-        let size = (
-            s.bounds("Needs you").size,
-            s.bounds("Decision strip").size.height,
-        );
-        assert_eq!(*baseline.get_or_insert(size), size);
+        let font = s.app.update(|cx| cx.global::<Targets>().1["Review desk"]);
+        assert_eq!(*baseline.get_or_insert(font), font);
+        let header = s.bounds("Decision strip");
+        for control in ["Review desk", "Switch queue", "History"] {
+            let b = s.bounds(control);
+            assert!(b.left() >= header.left() && b.right() <= header.right());
+            assert!(b.bottom() <= header.bottom());
+        }
     }
     s.release(900., 350.);
 }
@@ -157,7 +158,7 @@ fn decision_tab_stays_visible_across_scroll_drag_and_resize() {
     s.draw();
     s.release(moved.x.into(), moved.y.into());
     s.bounds("Needs you");
-    s.bounds("Open");
+    s.bounds("Switch queue");
     s.press(650., 350.);
     s.drag_to(700.);
     s.release(700., 350.);

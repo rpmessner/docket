@@ -333,6 +333,59 @@ impl Shell {
             self.go.proposal.as_ref()
         }
     }
+    pub(super) fn desk_go_proposal(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let proposal = docket_core::work_approval::check(ticket);
+        let (actions, note, _) = self.new_actions(super::Source::Local(repo), ticket, false, t, cx);
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child(format!("Go approval · {}", ticket.id)),
+            )
+            .child(
+                Self::go_title(ticket, t, cx)
+                    .text_size(px(23.))
+                    .line_height(px(29.)),
+            )
+            .child(card::answers(proposal, true, t, cx))
+            .children(note)
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.muted))
+                    .child("Approves work to start, not a pull request."),
+            );
+        let content = crate::scroll_cue::wrap(
+            div()
+                .id("review-go-proposal")
+                .track_scroll(&self.go.scroll)
+                .overflow_y_scroll()
+                .min_h_0()
+                .flex_1()
+                .child(content),
+            &self.go.scroll,
+            t.background,
+            t,
+        );
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(content)
+            .child(Self::review_action_rail(actions.justify_end(), t))
+    }
     pub(super) fn new_row(
         &self,
         source: super::Source<'_>,

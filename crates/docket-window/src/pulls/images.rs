@@ -16,7 +16,8 @@ use std::{
 };
 
 const LIMIT: u64 = 8 * 1024 * 1024;
-pub(crate) const COUNT: usize = docket_core::evidence::PICTURE_LIMIT;
+// Existing eager readers retain a bounded preload; this is not a PR evidence limit.
+pub(crate) const PRELOAD: usize = 16;
 
 // Derive the card state from the reader's pictures, never a second load queue.
 docket_fsm::machine! {
@@ -37,7 +38,7 @@ docket_fsm::machine! {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Failure {
     Replace(&'static str, String),
     LocalMissing(String),
@@ -286,6 +287,7 @@ fn prune(dir: &Path, budget: u64) {
     }
 }
 
+pub(in crate::pulls) mod browser;
 mod queue;
 pub(crate) use queue::{Visibility, prioritize};
 
@@ -341,6 +343,9 @@ impl Description {
 
 pub(crate) fn screenshot_urls(blocks: &[Block]) -> Vec<String> {
     screenshot_urls_for(blocks, docket_core::evidence::Source::PrAssets)
+        .into_iter()
+        .take(PRELOAD)
+        .collect()
 }
 
 fn push_links<'a>(spans: impl Iterator<Item = &'a markdown::Span>, links: &mut Vec<&'a str>) {
@@ -364,17 +369,23 @@ pub(crate) fn screenshot_urls_for(
             push_links(rows.iter().flatten().flatten(), &mut links);
         }
     }
-    let mut urls = docket_core::evidence::picture_order(links, source);
-    urls.truncate(COUNT);
-    urls
+    docket_core::evidence::picture_order(links, source)
+}
+
+pub(crate) fn pr_blocks(body: &str) -> Vec<Block> {
+    if body.len() <= docket_core::design_review::PULL_BODY_LIMIT {
+        markdown::parse(body)
+    } else {
+        Vec::new()
+    }
 }
 
 pub(super) fn screenshot_count(source: &str) -> usize {
-    screenshot_urls(&markdown::parse(source)).len()
+    screenshot_count_for(source, docket_core::evidence::Source::PrAssets)
 }
 
 pub(super) fn screenshot_count_for(body: &str, source: docket_core::evidence::Source) -> usize {
-    screenshot_urls_for(&markdown::parse(body), source).len()
+    screenshot_urls_for(&pr_blocks(body), source).len()
 }
 
 impl Description {
@@ -600,7 +611,16 @@ impl Shell {
         self.pull_in(root, url)
     }
 
-    pub(super) fn card_screenshots(&mut self, root: &Path, url: &str, cx: &mut Context<Self>) {
+    pub(super) fn card_screenshots(
+        &mut self,
+        root: &Path,
+        url: &str,
+        w: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.browse_pull_pictures(root, url, w, cx) {
+            return;
+        }
         let Some(p) = self.resting_pull(root, url) else {
             return;
         };
@@ -662,7 +682,7 @@ impl Shell {
     }
 
     fn load_description(&mut self, source: Arc<str>, card: Option<Card>, cx: &Context<Self>) {
-        let blocks: Arc<[Block]> = markdown::parse(&source).into();
+        let blocks: Arc<[Block]> = pr_blocks(&source).into();
         let root = card
             .as_ref()
             .map(|c| &*c.root)
@@ -673,7 +693,8 @@ impl Shell {
         let local_root = root
             .filter(|_| evidence_source.is_local())
             .map(Path::to_owned);
-        let urls = screenshot_urls_for(&blocks, evidence_source);
+        let mut urls = screenshot_urls_for(&blocks, evidence_source);
+        urls.truncate(PRELOAD);
         self.pulls.description = Description {
             source,
             local_root: local_root.clone(),
@@ -884,7 +905,7 @@ mod tests {
         let mut shell = Shell::empty(Some(crate::journal::Journal(dir.to_owned())));
         shell.pulls.path = Some(dir.as_os_str().into());
         let loader = shell.picture_loader_for(None);
-        let urls: Vec<_> = (0..COUNT)
+        let urls: Vec<_> = (0..PRELOAD)
             .map(|i| {
                 format!(
                     "https://github.com/demo/app/blob/{}/ticket/a/{i}.png?raw=true",
