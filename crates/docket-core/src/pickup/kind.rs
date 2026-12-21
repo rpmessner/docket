@@ -11,6 +11,7 @@ docket_fsm::machine! {
         Ticket,
         Pull,
         Condition,
+        ParkedRepo,
         ResetPassed,
         ResetPending,
         Release,
@@ -31,6 +32,7 @@ docket_fsm::machine! {
         Unheld + Ticket => CoordinatorHeld / [CoordinatorWait, PreservesClaim];
         Unheld + Pull => CoordinatorHeld / [CoordinatorWait, PreservesClaim];
         Unheld + Condition => ConditionHeld / [CoordinatorWait, RequireRecheck];
+        Unheld + ParkedRepo => CoordinatorHeld / [CoordinatorWait, PreservesClaim];
 
         ConditionHeld + ResetPassed => ConditionClearable / [CoordinatorWait, ReportClearable];
         ConditionHeld + ResetPending => ConditionHeld / [CoordinatorWait];
@@ -47,6 +49,7 @@ docket_fsm::machine! {
         CoordinatorHeld | ConditionHeld | ConditionClearable | OwnerHeld + Ticket => AlreadyHeld;
         CoordinatorHeld | ConditionHeld | ConditionClearable | OwnerHeld + Pull => AlreadyHeld;
         CoordinatorHeld | ConditionHeld | ConditionClearable | OwnerHeld + Condition => AlreadyHeld;
+        CoordinatorHeld | ConditionHeld | ConditionClearable | OwnerHeld + ParkedRepo => AlreadyHeld;
 
         Unheld | CoordinatorHeld | OwnerHeld + ResetPassed => NotCondition;
         Unheld | CoordinatorHeld | OwnerHeld + ResetPending => NotCondition;
@@ -80,7 +83,11 @@ mod tests {
                     }
                     (
                         State::Unheld,
-                        Event::Rescope | Event::Instruction | Event::Ticket | Event::Pull,
+                        Event::Rescope
+                        | Event::Instruction
+                        | Event::Ticket
+                        | Event::Pull
+                        | Event::ParkedRepo,
                     ) => {
                         let next = row.result.expect("coordinator hold");
                         assert_eq!(next.to, State::CoordinatorHeld);

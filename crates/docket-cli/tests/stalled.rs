@@ -3,7 +3,13 @@ mod support;
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
-    use std::{fs, io::Write, path::Path, process::Command};
+    use std::{
+        collections::BTreeMap,
+        fs,
+        io::Write,
+        path::{Path, PathBuf},
+        process::Command,
+    };
 
     const ROOT: &str = "docket-dnc.37.3";
     const LONE: &str = "docket-dnc.38";
@@ -557,7 +563,7 @@ esac"#,
         #[derive(Debug, Deserialize, PartialEq, Eq)]
         struct ReportFile {
             id: String,
-            report: std::path::PathBuf,
+            report: PathBuf,
         }
 
         let dir = tempfile::tempdir().unwrap();
@@ -1198,7 +1204,7 @@ esac"#,
             running: usize,
             repo_running: usize,
             next: Vec<String>,
-            excluded: std::collections::BTreeMap<String, usize>,
+            excluded: BTreeMap<String, usize>,
         }
         let mut entries = Vec::new();
         let mut replies = Vec::new();
@@ -1280,6 +1286,299 @@ esac"#,
             matches!(pickup, Some("unclaimed" | "granted")) && !started,
             "{states}"
         );
+    }
+
+    fn write_projects(root: &Path, repos: &[&Path]) {
+        writeln!(
+            fs::File::create(root.join("docket/config.toml")).unwrap(),
+            "repos = {repos:?}"
+        )
+        .unwrap();
+    }
+
+    fn parked_hold_fixture(root: &Path) -> PathBuf {
+        fixture(root);
+        let project = root.join("other project");
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .arg(&project)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::create_dir_all(root.join("docket")).unwrap();
+        write_projects(root, &[root, &project]);
+        crate::executable::install(
+            &root.join("hc"),
+            "#!/bin/sh\n[ ! -f offline ] || exit 1\nprintf '%s\\n' '{\"terminals\":[]}'\n",
+            0o700,
+        );
+        project
+    }
+
+    fn parked_hold(root: &Path, project: &Path) -> std::process::Output {
+        cmd(root)
+            .args([
+                "hold",
+                ROOT,
+                "--reason",
+                "Wait for the other project",
+                "--waits-on",
+                &format!("parked-repo:{}", project.display()),
+            ])
+            .output()
+            .unwrap()
+    }
+
+    #[test]
+    fn parked_repo_hold_refuses_an_unregistered_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let project = parked_hold_fixture(&root);
+        write_projects(&root, &[&root]);
+        let output = parked_hold(&root, &project);
+        assert!(!output.status.success(), "{output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            error.contains("use a main checkout path from docket coordinator --json"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn parked_repo_hold_refuses_a_project_that_is_not_parked() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let project = parked_hold_fixture(&root);
+        let output = parked_hold(&root, &project);
+        assert!(!output.status.success(), "{output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            error.contains("project is not parked; use a different wait target"),
+            "{error}"
+        );
+    }
+
+    fn park_project(root: &Path, project: &Path) {
+        let output = cmd(root)
+            .current_dir(project)
+            .args(["park", "--owner"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    fn json<T: serde::de::DeserializeOwned>(root: &Path, args: &[&str]) -> T {
+        serde_json::from_str(&run(root, args)).unwrap()
+    }
+
+    #[derive(Deserialize, Debug, PartialEq, Eq)]
+    struct ParkedWait {
+        waits_on: String,
+        parked_repo: PathBuf,
+        ready_to_resume: Option<bool>,
+    }
+
+    #[derive(Deserialize)]
+    struct ListedHold {
+        #[serde(flatten)]
+        wait: ParkedWait,
+        owner: String,
+        reason: String,
+        other_open_ask: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct Ask {
+        id: String,
+    }
+
+    #[derive(Deserialize)]
+    struct HoldDiagnostic {
+        id: String,
+        other_open_ask: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct ParkedBoard {
+        board: String,
+        tickets: Vec<Row>,
+        stale_holds: Vec<HoldDiagnostic>,
+        #[serde(default)]
+        parked_holds: BTreeMap<String, ParkedWait>,
+    }
+
+    fn listed_holds(root: &Path) -> BTreeMap<String, ListedHold> {
+        json(root, &["hold", "--list", "--json"])
+    }
+
+    fn parked_board(root: &Path) -> ParkedBoard {
+        json(root, &["stalled", "--json"])
+    }
+
+    fn coordinator_source(root: &Path, project: &Path) -> String {
+        #[derive(Deserialize)]
+        struct Route {
+            source: String,
+        }
+        let mut routes: BTreeMap<PathBuf, Route> = json(root, &["coordinator", "--json"]);
+        routes.remove(project).unwrap().source
+    }
+
+    #[test]
+    fn parked_repo_hold_is_persisted_as_a_coordinator_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let project = parked_hold_fixture(&root);
+        park_project(&root, &project);
+        let path = project.to_str().unwrap();
+        assert_eq!(coordinator_source(&root, &project), "parked");
+        let output = parked_hold(&root, &project);
+        assert!(output.status.success(), "{output:?}");
+        let listed = listed_holds(&root);
+        let hold = listed.get(ROOT).unwrap();
+        assert_eq!(hold.wait.waits_on, format!("parked-repo:{path}"));
+        assert_eq!(hold.owner, "coordinator");
+        assert_eq!(hold.reason, "Wait for the other project");
+        assert!(json::<Vec<Ask>>(&root, &["step", "list", "--json"]).is_empty());
+    }
+
+    fn parked_hold_kind(board: &ParkedBoard) -> &str {
+        &board
+            .tickets
+            .iter()
+            .find(|row| row.id == ROOT)
+            .unwrap()
+            .accounted
+            .kind
+    }
+
+    fn hold_on_parked_project(root: &Path) -> PathBuf {
+        let project = parked_hold_fixture(root);
+        park_project(root, &project);
+        let output = parked_hold(root, &project);
+        assert!(output.status.success(), "{output:?}");
+        project
+    }
+
+    fn unpark_project(root: &Path, project: &Path) {
+        let output = cmd(root)
+            .current_dir(project)
+            .args(["unpark", "--owner"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    #[test]
+    fn parked_repo_hold_does_not_age_into_a_stale_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        hold_on_parked_project(&root);
+        let path = root.join(".git/docket/hold").join(ROOT);
+        let mut record: docket_core::pickup::Hold =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        record.at = "2000-01-01T00:00:00Z".into();
+        serde_json::to_writer(fs::File::create(&path).unwrap(), &record).unwrap();
+        let board = parked_board(&root);
+        assert_eq!(parked_hold_kind(&board), "held");
+        assert!(board.stale_holds.is_empty());
+    }
+
+    #[test]
+    fn parked_repo_hold_signals_resume_after_unpark_without_releasing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let project = hold_on_parked_project(&root);
+        let path = project.to_str().unwrap();
+        run(&root, &["close", LONE, "--reason", "Done"]);
+        let record = root.join(".git/docket/hold").join(ROOT);
+        let before = fs::read(&record).unwrap();
+        let mut expected = ParkedWait {
+            waits_on: format!("parked-repo:{path}"),
+            parked_repo: project.clone(),
+            ready_to_resume: None,
+        };
+        let assert_wait = |board: &ParkedBoard, expected: &ParkedWait| {
+            let listed = listed_holds(&root);
+            assert_eq!(&listed.get(ROOT).unwrap().wait, expected);
+            assert_eq!(board.parked_holds.get(ROOT), Some(expected));
+            assert_eq!(parked_hold_kind(board), "held");
+        };
+        let waiting = parked_board(&root);
+        assert_eq!(waiting.board, "empty");
+        assert_wait(&waiting, &expected);
+
+        unpark_project(&root, &project);
+        assert_eq!(coordinator_source(&root, &project), "unreachable");
+        expected.ready_to_resume = Some(true);
+        let returned = parked_board(&root);
+        assert_eq!(returned.board, "work");
+        assert_wait(&returned, &expected);
+        assert_eq!(fs::read(&record).unwrap(), before);
+        run(&root, &["release", ROOT]);
+        assert!(!listed_holds(&root).contains_key(ROOT));
+    }
+
+    #[test]
+    fn parked_repo_hold_does_not_signal_resume_on_an_inconclusive_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let project = hold_on_parked_project(&root);
+        unpark_project(&root, &project);
+        let offline = root.join("offline");
+        fs::File::create_new(&offline).unwrap();
+        let assert_no_resume = || {
+            let listed = listed_holds(&root);
+            let board = parked_board(&root);
+            for row in [
+                &listed.get(ROOT).unwrap().wait,
+                board.parked_holds.get(ROOT).unwrap(),
+            ] {
+                assert_eq!(row.parked_repo, project);
+                assert_eq!(row.ready_to_resume, None);
+            }
+            assert_eq!(parked_hold_kind(&board), "held");
+        };
+        assert_no_resume();
+        fs::remove_file(offline).unwrap();
+        fs::rename(&project, root.join("moved project")).unwrap();
+        assert_no_resume();
+        write_projects(&root, &[&root]);
+        assert_no_resume();
+    }
+
+    #[test]
+    fn parked_repo_hold_keeps_duplicate_ask_diagnostics() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        hold_on_parked_project(&root);
+        let step: Ask = json(
+            &root,
+            &[
+                "step",
+                "create",
+                "Choose target",
+                "--then",
+                "Ship",
+                "--ticket",
+                ROOT,
+            ],
+        );
+        let list = listed_holds(&root);
+        assert_eq!(
+            list.get(ROOT).unwrap().other_open_ask.as_ref(),
+            Some(&step.id)
+        );
+        let board = parked_board(&root);
+        assert!(
+            board
+                .stale_holds
+                .iter()
+                .any(|row| row.id == ROOT && row.other_open_ask.as_ref() == Some(&step.id))
+        );
+        assert_eq!(parked_hold_kind(&board), "asked");
     }
 
     #[test]

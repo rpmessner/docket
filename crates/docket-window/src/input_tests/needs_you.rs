@@ -1,4 +1,6 @@
 mod pictures;
+mod routes;
+mod sidebar_pictures;
 
 use super::Session;
 use docket_core::{Repository, Role, message, question, steps};
@@ -148,32 +150,25 @@ fn shot(s: &mut Session, key: &str, side: &str) {
     }
 }
 
-fn open_ledger(s: &mut Session, key: &str) {
-    if !s.visible("Needs you") {
-        if key == "done-dark" {
-            s.reveal("Answered", "›");
-            s.hit("Answered");
-        } else {
-            s.hit("Inbox");
-        }
-        s.draw();
-        shot(s, key, "before");
-    }
-    assert!(
-        s.visible("Needs you"),
-        "the waiting decisions need one visible tab"
-    );
-    s.hit("Needs you");
-    s.draw();
-}
-
 #[test]
 fn wide_dark_opens_to_one_ordered_ledger() {
     let mut s = desk(1198., 786., Appearance::Dark);
-    open_ledger(&mut s, "wide-dark");
     shot(&mut s, "wide-dark", "after");
-    s.bounds("Needs you badge 7");
-    s.bounds("Needs you unread");
+    s.bounds("Review desk");
+    s.bounds("Review desk unread 1");
+    assert!(!s.visible("desk queue tab") && !s.visible("desk item tab"));
+    s.click_target("Switch queue");
+    for caption in [
+        "All decisions · 7",
+        "Questions · 3",
+        "Pull requests · 2",
+        "Your steps · 1",
+        "Go approvals · 1",
+        "To read · 1 unread",
+    ] {
+        s.bounds(caption);
+    }
+    s.list_key("escape");
     for pair in [
         "Pull requests 2",
         "Questions 3",
@@ -192,7 +187,6 @@ fn wide_dark_opens_to_one_ordered_ledger() {
 #[test]
 fn compact_light_keeps_metadata_below_the_title() {
     let mut s = desk(880., 756., Appearance::Light);
-    open_ledger(&mut s, "compact-light");
     shot(&mut s, "compact-light", "after");
     let title = s.bounds("decision title Keep offline drafts for 30 days?");
     let project = s.bounds("decision project Keep offline drafts for 30 days?");
@@ -203,11 +197,9 @@ fn compact_light_keeps_metadata_below_the_title() {
 #[test]
 fn done_lists_outcomes_without_counting_them_as_waiting() {
     let mut s = desk(1198., 786., Appearance::Dark);
-    open_ledger(&mut s, "done-dark");
     s.hit("Done");
     s.draw();
     shot(&mut s, "done-dark", "after");
-    s.bounds("Needs you badge 7");
     assert!(!s.visible("decision title Use a shorter invite link?"));
     s.bounds("decision title Check the example report");
     s.bounds("Go approvals 3");
@@ -216,13 +208,15 @@ fn done_lists_outcomes_without_counting_them_as_waiting() {
     s.bounds("decision title Revise the export checklist");
     assert!(!s.visible("decision title Check the invite on a phone"));
     assert!(!s.visible("Answered"));
+    s.hit("Open");
+    s.assert_desk_count(7);
 }
 
 #[test]
 fn go_reader_in_all_projects_only_approves_the_selected_checkout() {
     let mut s = Session::sized(1198., 786.);
     s.hit("All projects tab");
-    s.bounds("Needs you badge 2");
+    s.assert_desk_count(2);
     s.hit("decision beta test-1.1");
     assert!(s.state().all_projects);
     s.hit("mark go test-1.1");
@@ -230,29 +224,55 @@ fn go_reader_in_all_projects_only_approves_the_selected_checkout() {
     let load = |project: &str| Repository::load(&s.dir.path().join(project)).unwrap();
     assert!(load("alpha").go_source("test-1.1").is_none());
     assert!(load("beta").go_source("test-1.1").is_some());
-    s.hit("Back to list");
-    s.bounds("Needs you badge 1");
+    s.hit("desk queue tab");
+    s.assert_desk_count(1);
     s.hit("Done");
     s.bounds("decision beta test-1.1");
     assert!(!s.visible("decision alpha test-1.1"));
 }
 
 #[test]
-fn opening_a_question_replaces_the_ledger_until_back() {
-    let mut s = desk(1198., 786., Appearance::Dark);
-    s.hit("Needs you");
-    s.click_target("Switch queue");
-    s.click_target("desk queue Questions");
+fn split_review_desk_has_tabs_only_when_there_is_an_open_item() {
+    let mut s = desk(1198., 854., Appearance::Dark);
+    assert!(!s.visible("tab Needs you 7"));
+    assert!(!s.visible("desk queue tab") && !s.visible("desk item tab"));
     s.hit("decision Keep offline drafts for 30 days?");
+    s.bounds("desk queue tab");
+    s.bounds("desk item tab");
     s.bounds("Accept");
-    assert!(!s.visible("decision Who should get the weekly digest?"));
-    s.hit("Back to list");
-    s.bounds("decision Who should get the weekly digest?");
-    assert!(!s.visible("decision Check the invite on a phone"));
+    assert!(!s.visible("Back to list"));
+    s.hit("desk queue tab");
+    assert!(!s.visible("Accept"));
+    s.list_key("right");
+    s.bounds("Accept");
+    s.list_key("left");
+    assert!(!s.visible("Accept"));
+    s.hit("desk item tab");
+    s.bounds("Accept");
 }
 
 #[test]
-fn wide_desk_keeps_the_queue_beside_the_open_item() {
+fn selecting_another_item_replaces_the_one_available_to_resume() {
+    let mut s = desk(1198., 786., Appearance::Dark);
+    s.choose_desk_queue("Questions");
+    s.hit("decision Keep offline drafts for 30 days?");
+    s.bounds("Accept");
+    let first = s.state().question.unwrap();
+    assert!(!s.visible("decision Who should get the weekly digest?"));
+    s.list_key("shift-tab");
+    s.list_key("enter"); // The queue tab is immediately before the item tab.
+    s.bounds("decision Who should get the weekly digest?");
+    assert!(!s.visible("decision Check the invite on a phone"));
+    s.hit("decision Who should get the weekly digest?");
+    let second = s.state().question.unwrap();
+    assert_ne!(first, second);
+    s.hit("desk queue tab");
+    s.hit("desk item tab");
+    assert_eq!(s.state().question.as_deref(), Some(second.as_str()));
+}
+
+#[test]
+fn wide_desk_also_uses_two_tabs_instead_of_a_split_reader() {
     let mut s = desk(1758., 854., Appearance::Dark);
     s.shell.update(&mut s.app, |shell, cx| {
         shell.set_split(Some(1)).unwrap();
@@ -260,10 +280,11 @@ fn wide_desk_keeps_the_queue_beside_the_open_item() {
     });
     s.draw();
     s.hit("decision Keep offline drafts for 30 days?");
-    let accept = s.bounds("Accept");
+    s.bounds("Accept");
     let next = "decision Who should get the weekly digest?";
-    assert!(s.visible(next), "opening the reader removed the wide queue");
-    assert!(s.bounds(next).right() <= accept.left());
+    assert!(!s.visible(next));
+    s.hit("desk queue tab");
+    s.bounds(next);
 }
 
 #[test]
@@ -354,10 +375,7 @@ fn a_set_aside_question_leaves_the_open_queue_and_count() {
         !s.visible(&format!("decision {title}")),
         "Set aside still appears in Open"
     );
-    assert!(
-        !s.visible("Needs you badge 2"),
-        "Set aside still counts in Open"
-    );
+    s.assert_desk_count(1);
     s.hit("History");
     s.hit("Set aside");
     s.wait(1201);
@@ -428,7 +446,6 @@ fn pull_reader_approves_the_current_head() {
 #[test]
 fn age_order_flattens_the_waiting_decisions() {
     let mut s = desk(1198., 786., Appearance::Dark);
-    s.hit("Needs you");
     assert!(!s.visible("Pull requests badge 2"));
     assert!(s.bounds("Pull requests 2").top() < s.bounds("Go approvals 1").top());
     s.hit("By age");

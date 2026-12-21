@@ -1,6 +1,7 @@
 use super::{Filters, Row, Sort, State, mode};
 use crate::{
     Event, Shell,
+    display_state::Display,
     editor::Editor,
     menu::{Subject, mark},
     theme::{Icon, Theme},
@@ -22,6 +23,8 @@ fn row_status(repo: Option<&docket_core::Repository>, row: &Row, t: Theme) -> (&
         .is_some_and(docket_core::Ticket::is_backlogged)
     {
         ("Backlog", t.muted)
+    } else if let Display::Handoff(handoff) = row.display {
+        (handoff.label(), t.muted)
     } else {
         (row.state.label(), t.color(row.state))
     }
@@ -75,7 +78,12 @@ fn ticket_text(
         .filter(|_| !is_epic);
     let fallback = if is_epic { "Epic" } else { "No epic" };
     let epic = parent.map_or(fallback, |e| e.title.as_str());
-    let full = if waiting && !is_epic {
+    let reason = (!is_epic && matches!(row.display, Display::Stalled(_) | Display::Unreadable(_)))
+        .then(|| row.display.reason())
+        .flatten();
+    let full = if let Some(reason) = reason {
+        format!("{} · {reason}", row.id)
+    } else if waiting && !is_epic {
         format!("{} · Waiting on you · {epic}", row.id)
     } else {
         format!("{} · {epic}", row.id)
@@ -142,20 +150,33 @@ fn ticket_text(
                     .child(cell(1, status_label.to_owned())),
             )
             .children(approval)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .font_family(crate::theme::mono(cx))
-                    .text_color(rgb(t.muted))
-                    .child(meta)
-                    .when_some(parent, |line, parent| {
-                        crate::number::list_overlay(line, &row.id, parent, t)
-                    }),
-            ),
+            .child(ticket_meta(row, meta, reason, parent, t, cx)),
     )
+}
+
+fn ticket_meta(
+    row: &Row,
+    meta: gpui::AnyElement,
+    reason: Option<&str>,
+    parent: Option<&docket_core::Ticket>,
+    t: Theme,
+    cx: &Context<Shell>,
+) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_xs()
+        .font_family(crate::theme::mono(cx))
+        .text_color(rgb(t.muted))
+        .child(meta)
+        .when_some(reason, |line, reason| {
+            let _: &str = reason;
+            line.map(crate::hit!(format!("List {} · {reason}", row.id)))
+        })
+        .when_some(parent.filter(|_| reason.is_none()), |line, parent| {
+            crate::number::list_overlay(line, &row.id, parent, t)
+        })
 }
 
 struct ApprovalTip {
