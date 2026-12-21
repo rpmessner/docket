@@ -290,26 +290,32 @@ mod tests {
         assert_eq!(jev::size(scores(dir.path()).get("test-1")), Size::Medium);
     }
 
+    #[cfg(unix)]
     #[test]
     fn records_outlive_the_go_mark_at_close() {
         let dir = repo(&["test-1"]);
-        go(dir.path(), "test-1");
+        let alias = tempfile::tempdir().expect("alias folder");
+        let root = alias.path().join("checkout");
+        // Git reports the physical path, as with macOS's /var -> /private/var.
+        std::os::unix::fs::symlink(dir.path(), &root).expect("checkout alias");
+        go(&root, "test-1");
         jev::refresh(
-            dir.path(),
+            &root,
             &opted_in(),
             &mut Fake::answering(answer(Size::Large, 0.9)),
         )
         .expect("refresh");
         write(
-            dir.path(),
+            &root,
             "test-1",
             &BASE
                 .replace("status: open", "status: closed")
                 .replace("closed: null", "closed: 2026-12-20")
                 .replace("close_reason: null", "close_reason: done"),
         );
-        Repository::clean_closed(dir.path(), "test-1").expect("clean");
-        assert_eq!(jev::size(scores(dir.path()).get("test-1")), Size::Large);
+        Repository::clean_closed(&root, "test-1").expect("clean");
+        assert!(!root.join(".git/docket/go/test-1").exists());
+        assert_eq!(jev::size(scores(&root).get("test-1")), Size::Large);
     }
 
     #[test]
