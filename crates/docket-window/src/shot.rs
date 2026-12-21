@@ -38,6 +38,7 @@ impl Shell {
             popup: self.popup.snapshot(),
             review: self.review.clone(),
             review_error: self.review_error.clone(),
+            request_menu: self.request_menu.snapshot(),
             views: std::mem::take(&mut self.views),
             filters: self.filters.clone(),
             time_view: self.time_view,
