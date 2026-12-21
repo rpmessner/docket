@@ -45,7 +45,7 @@ fn coverage(route: &Route, state: State, repo: bool) -> Coverage {
             } else {
                 "No coordinator"
             },
-            Some(("Start", Event::Start)),
+            Some(("Start epic coordinator", Event::Start)),
         )
     } else {
         (
@@ -238,13 +238,16 @@ impl Shell {
         let root = root.to_owned();
         let id = id.to_owned();
         let original = link.clone();
+        let compact = self.narrow_window();
         Some(
             div()
                 .flex()
                 .items_center()
                 .min_w_0()
-                .gap_2()
-                .child(Icon::Layers.draw(16., t.identity))
+                .gap(px(if compact { 4. } else { 10. }))
+                .when(!compact, |row| {
+                    row.child(Icon::Layers.draw(16., t.identity))
+                })
                 .child(
                     div()
                         .flex()
@@ -269,6 +272,7 @@ impl Shell {
                             label.into(),
                             crate::kit::State::Rest,
                         )
+                        .when(compact, |button| button.px(px(8.)))
                         .map(crate::hit!("scope action"))
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             if shell.checkout_root() == Some(&root)

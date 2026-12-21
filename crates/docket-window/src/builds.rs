@@ -89,12 +89,24 @@ fn limit_save_error(error: docket_core::RepositoryError) -> std::io::Error {
 const LIMIT_REACHED: &str = " · Approved work waits: limit reached";
 const WAITING_FOR_HERDR: &str = " · Approved work waits for Herdr";
 
-fn label(capacity: &Capacity) -> String {
-    let count = |n: Option<usize>| n.map_or_else(|| "unknown".into(), |v| v.to_string());
-    let mut text = capacity
-        .running
-        .map_or_else(|| "Running: unknown".into(), |n| format!("{n} running"));
-    if let Some(limit) = capacity.repo_limit {
+const ALL_PROJECTS: &str = " in all projects";
+pub(super) const SET_GLOBAL_LIMIT: &str = "Set limit for all projects";
+
+fn running_label(running: Option<usize>, local: bool) -> String {
+    let scope = if local { ALL_PROJECTS } else { "" };
+    running.map_or_else(
+        || format!("Running{scope}: unknown"),
+        |n| format!("{n} running{scope}"),
+    )
+}
+
+fn count(n: Option<usize>) -> String {
+    n.map_or_else(|| "unknown".into(), |v| v.to_string())
+}
+
+fn label(capacity: &Capacity, local: bool) -> String {
+    let mut text = running_label(capacity.running, local);
+    if !local && let Some(limit) = capacity.repo_limit {
         text = format!("{text} · repo {}/{limit}", count(capacity.repo_running));
     }
     if capacity.remaining == Some(0) {
@@ -105,8 +117,8 @@ fn label(capacity: &Capacity) -> String {
     text
 }
 
-fn counts(usage: &Usage) -> String {
-    let mut text = format!("{} running", usage.running);
+fn counts(usage: &Usage, local: bool) -> String {
+    let mut text = running_label(Some(usage.running), local);
     if usage.granted > 0 {
         text = format!("{text} · {} granted", usage.granted);
     }
@@ -183,13 +195,13 @@ struct BuildStatus {
 }
 
 impl BuildStatus {
-    fn read(capacity: &Capacity, allocation: Option<&Allocation>) -> Self {
+    fn read(capacity: &Capacity, allocation: Option<&Allocation>, local: bool) -> Self {
         let usage = allocation
             .filter(|a| capacity.limit == Some(a.total))
             .and_then(|a| Some((a.total, a.usage.as_ref()?)));
         let Some((total, usage)) = usage else {
             return Self {
-                counts: label(capacity),
+                counts: label(capacity, local),
                 note: String::new(),
                 waiting: capacity.running.is_none() || capacity.remaining == Some(0),
             };
@@ -197,7 +209,7 @@ impl BuildStatus {
         let full = total > 0
             && usage.running.saturating_add(usage.granted)
                 >= usize::try_from(total).unwrap_or(usize::MAX);
-        let mut counts = counts(usage);
+        let mut counts = counts(usage, local);
         let mut note = String::new();
         if full {
             counts.push(':');
@@ -225,8 +237,22 @@ impl BuildStatus {
         }
     }
 
-    fn view(self, compact: bool, fit: FooterFit, t: Theme, cx: &Context<Shell>) -> Div {
+    fn view(
+        self,
+        compact: bool,
+        local: bool,
+        fit: FooterFit,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> Div {
         let detail = self.text();
+        let visible = |text: &str| {
+            if compact && local {
+                text.replacen(ALL_PROJECTS, "", 1)
+            } else {
+                text.to_owned()
+            }
+        };
         let short = detail
             .strip_suffix(WAITING_FOR_HERDR)
             .map(|counts| (counts, "Waiting for Herdr", "Running: unknown"))
@@ -238,15 +264,16 @@ impl BuildStatus {
         if matches!(fit.density, FooterDensity::ShortSlots)
             && let Some((counts, reason, _)) = short
         {
-            let text = format!("{counts} · {reason}");
+            let text = format!("{} · {reason}", visible(counts));
             return running_text(text, detail, self.waiting, fit, t, cx);
         }
         if matches!(fit.density, FooterDensity::WholeWords) {
-            let text = short.map_or_else(|| detail.clone(), |(_, _, brief)| brief.to_owned());
+            let text = short.map_or_else(|| visible(&detail), |(_, _, brief)| brief.to_owned());
             return running_text(text, detail, self.waiting, fit, t, cx);
         }
         if compact || self.note.is_empty() {
-            return running_text(detail.clone(), detail, self.waiting, fit, t, cx);
+            return running_text(visible(&detail), detail, self.waiting, fit, t, cx)
+                .when(local, |d| d.text_color(rgb(t.muted)));
         }
         div()
             .flex()
@@ -303,28 +330,37 @@ impl Shell {
                 self.limits,
             )
         };
-        let status = BuildStatus::read(&capacity, self.allocation());
+        let status = BuildStatus::read(&capacity, self.allocation(), !far);
         let waiting = status.waiting;
-        let compact = self.compact_footer();
-        let title = capacity
-            .limit
-            .map_or_else(|| "Set build limit".into(), |n| format!("Builds: {n}"));
-        let detail = format!("{title} · {}", status.text());
+        let tight = self.compact_footer();
+        let compact = tight || (!far && (self.narrow_window() || fit.short_capacity()));
+        let title = match (far, capacity.limit) {
+            (true, Some(n)) => format!("Builds: {n}"),
+            (true, None) => "Set build limit".into(),
+            (false, Some(n)) => format!("Limit for all projects: {n}"),
+            (false, None) => SET_GLOBAL_LIMIT.into(),
+        };
+        let detail = if far || tight {
+            format!("{title} · {}", status.text())
+        } else {
+            title.clone()
+        };
+        let visible_limit = match (tight, compact, capacity.limit) {
+            (true, _, _) => "Limit".into(),
+            (false, true, Some(n)) => format!("Limit: {n}"),
+            _ => title.clone(),
+        };
         let menu = kit::control(
             t,
             "builds",
-            if compact {
-                "Limit".into()
-            } else {
-                title.clone()
-            },
+            visible_limit,
             kit::Kind::Menu,
             t.accent,
             (state == State::Open).into(),
         )
         .map(crate::hit!("build indicator"))
         .aria_label(title)
-        .when(compact, |b| b.px(px(3.)))
+        .when(compact, |b| b.px(px(if tight { 3. } else { 7. })))
         .when(capacity.limit.is_none(), |b| b.text_color(rgb(t.colors[0])))
         .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(detail.clone(), t)).into())
         .on_click(cx.listener(move |shell, _, _, cx| {
@@ -349,19 +385,52 @@ impl Shell {
             Some(handle) => menu.track_focus(handle),
             None => menu,
         };
+        let share = if far {
+            None
+        } else {
+            self.repo().zip(capacity.repo_limit).map(|(repo, limit)| {
+                let name = crate::model::name(&repo.root);
+                format!("{name}: {} of {limit}", count(capacity.repo_running))
+            })
+        };
         Some(
             div()
                 .flex()
                 .items_center()
                 .justify_end()
                 .min_w(px(if compact { 80. } else { 226. }))
-                .when(far && !compact && !waiting, Styled::flex_none)
-                .gap(px(if compact { 3. } else { 10. }))
+                .when(!tight && !waiting, Styled::flex_none)
+                .gap(px(if tight {
+                    3.
+                } else if compact {
+                    4.
+                } else {
+                    10.
+                }))
                 .when(!waiting && !compact, |row| {
                     row.child(Icon::Layers.draw(16., t.muted))
                 })
-                .child(status.view(compact, fit, t, cx))
-                .child(menu),
+                .child(status.view(compact, !far, fit, t, cx))
+                .child(menu)
+                .when_some(share, |row, share| {
+                    row.child(div().flex_none().w(px(1.)).h(px(18.)).bg(rgb(t.border)))
+                        .child(
+                            crate::connection::message_with_detail(
+                                "repo-share",
+                                share.clone(),
+                                share,
+                                fit,
+                                t,
+                                cx,
+                            )
+                            .text_color(rgb(t.muted))
+                            .max_w(px(if compact {
+                                125.
+                            } else {
+                                230.
+                            })),
+                        )
+                }),
         )
     }
 
@@ -690,7 +759,7 @@ mod tests {
     #[test]
     fn unavailable_is_not_idle_and_a_full_repo_explains_the_wait() {
         let mut settings = Limits::default();
-        let unknown = label(&settings.capacity(Some("demo"), None, None));
+        let unknown = label(&settings.capacity(Some("demo"), None, None), false);
         assert!(unknown.contains("unknown"));
         assert_eq!(unknown, "Running: unknown · Approved work waits for Herdr");
         settings.global = Some(3);
@@ -700,7 +769,7 @@ mod tests {
             Some(&["demo-1".into(), "other-2".into()]),
         );
         assert_eq!(
-            label(&full),
+            label(&full, false),
             "2 running · repo 1/1 · Approved work waits: limit reached"
         );
     }
