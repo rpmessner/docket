@@ -104,6 +104,52 @@ fn copy_and_pictures_fit_beside_the_project_label() {
     }
 }
 
+#[test]
+fn copy_switches_to_an_icon_only_when_the_header_runs_out_of_space() {
+    let mut s = fixture(1198, 980.);
+    for (split, icon) in [(65, false), (90, true), (65, false)] {
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.set_split(Some(split)).unwrap();
+        });
+        show(&mut s, &["loading"], true);
+        let button = s.bounds(&format!("Copy number {TICKET}"));
+        let pictures = s.bounds("Loading 2 pictures…");
+        let source = s.bounds("Local · alpha");
+        assert_eq!(
+            button.size.width < px(30.),
+            icon,
+            "split {split}: {button:?}"
+        );
+        assert!(source.size.width > px(24.), "split {split}: {source:?}");
+        assert!(source.right() <= button.left() && button.right() <= pictures.left());
+        assert_eq!(s.bounds("pull row").right() - pictures.right(), px(17.));
+    }
+}
+
+#[test]
+fn compact_copy_reveals_on_focus_and_both_keys_copy_without_opening_the_card() {
+    for activation in ["enter", "space"] {
+        let mut s = fixture(1198, 980.);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.set_split(Some(90)).unwrap();
+        });
+        show(&mut s, &["loading"], true);
+        let label = format!("Copy number {TICKET}");
+        assert!(s.bounds(&label).size.width < px(30.));
+        assert!(!copy_is_painted(&mut s, TICKET));
+        for _ in 0..32 {
+            key(&mut s, "tab");
+            if copy_is_painted(&mut s, TICKET) {
+                break;
+            }
+        }
+        assert!(copy_is_painted(&mut s, TICKET));
+        key(&mut s, activation);
+        assert_eq!(s.clipboard().as_deref(), Some(TICKET));
+        assert_eq!(s.state().decisions, "Pulls");
+    }
+}
+
 fn copy_is_painted(s: &mut Session, ticket: &str) -> bool {
     let button = s.bounds(&format!("Copy number {ticket}"));
     s.app

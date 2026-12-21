@@ -181,6 +181,7 @@ enum Presentation {
         selected: bool,
     },
     PullHeader,
+    PullHeaderIcon,
     ListOverlay {
         compact: bool,
         focus: gpui::FocusHandle,
@@ -241,6 +242,28 @@ pub(crate) fn pull_header_copy(id: &str, theme: Theme) -> Div {
         )
 }
 
+pub(crate) fn pull_header_copy_icon(id: &str, theme: Theme) -> Div {
+    div().flex_none().child(Number {
+        id: id.to_owned(),
+        presentation: Presentation::PullHeaderIcon,
+        theme,
+    })
+}
+
+pub(crate) fn pull_header_copy_probe() -> Div {
+    div()
+        .flex()
+        .text_xs()
+        .gap_2()
+        .whitespace_nowrap()
+        .child(div().w_0())
+        .child(copy_outline(div()).child("Copy number"))
+}
+
+fn copy_outline<D: Styled>(d: D) -> D {
+    d.rounded_md().border_1().px_1()
+}
+
 pub(crate) fn named_line(content: Div, source: &str, id: &str, t: Theme) -> Div {
     let row = div()
         .id(SharedString::from(format!("number-{source}-{id}")))
@@ -252,6 +275,16 @@ pub(crate) fn named_line(content: Div, source: &str, id: &str, t: Theme) -> Div 
 }
 
 impl Presentation {
+    fn uses_icon(&self) -> bool {
+        matches!(
+            self,
+            Self::Board
+                | Self::Tile { .. }
+                | Self::PullHeaderIcon
+                | Self::ListOverlay { compact: true, .. }
+        )
+    }
+
     fn style(&self, d: Stateful<Div>, t: Theme) -> Stateful<Div> {
         match self {
             Self::Board => d
@@ -266,7 +299,7 @@ impl Presentation {
                 d.opacity(0.)
                     .group_hover("ticket-number", |d| d.opacity(1.))
             }),
-            Self::PullHeader => d
+            Self::PullHeader | Self::PullHeaderIcon => d
                 .max_w_full()
                 .focusable()
                 .opacity(0.)
@@ -319,12 +352,8 @@ impl RenderOnce for Number {
             cx.stop_propagation();
         };
         let key = copy.clone();
-        let compact = matches!(
-            self.presentation,
-            Presentation::Board
-                | Presentation::Tile { .. }
-                | Presentation::ListOverlay { compact: true, .. }
-        );
+        let header_icon = matches!(self.presentation, Presentation::PullHeaderIcon);
+        let compact = self.presentation.uses_icon();
         div()
             .id(SharedString::from(format!("copy-number-{id}")))
             .flex()
@@ -341,11 +370,15 @@ impl RenderOnce for Number {
             .tab_stop(true)
             .tab_index(1)
             .focus(|d| d.opacity(1.).text_color(rgb(t.accent)))
+            .when(header_icon, |d| {
+                d.role(gpui::Role::Button).aria_label(label)
+            })
             .when(
-                !matches!(
-                    self.presentation,
-                    Presentation::Board | Presentation::Tile { .. }
-                ),
+                !header_icon
+                    && !matches!(
+                        self.presentation,
+                        Presentation::Board | Presentation::Tile { .. }
+                    ),
                 |row| {
                     let overlay = matches!(self.presentation, Presentation::ListOverlay { .. });
                     row.child(parent_id(id, overlay))
@@ -358,16 +391,15 @@ impl RenderOnce for Number {
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| copy(cx))
                     .flex_none()
-                    .rounded_md()
-                    .border_1()
+                    .map(copy_outline)
                     .border_color(rgb(t.border))
-                    .px_1()
                     .text_color(rgb(t.accent))
                     .when(!compact, |d| d.child(label))
                     .when(compact, |d| {
                         d.px(px(2.))
-                            .role(gpui::Role::Button)
-                            .aria_label(label)
+                            .when(!header_icon, |d| {
+                                d.role(gpui::Role::Button).aria_label(label)
+                            })
                             .tooltip(move |_, cx| {
                                 cx.new(|_| crate::connection::Tip(label.into(), t)).into()
                             })

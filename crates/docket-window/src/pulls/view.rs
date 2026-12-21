@@ -8,6 +8,7 @@ use crate::theme::Theme;
 use crate::{kit, model::Checkout};
 use std::collections::BTreeMap;
 mod actions;
+mod header;
 mod project_type;
 use gpui::{Div, div, prelude::*, rgb};
 
@@ -35,33 +36,10 @@ fn pull_block(
     t: Theme,
     color: u32,
     source: String,
-    screenshots: Option<Div>,
+    action: Option<header::Action>,
     kind: Option<&'static str>,
     ticket: Option<&str>,
 ) -> Div {
-    let project = source.rsplit(" · ").next().unwrap_or_default();
-    let label = div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .text_size(gpui::px(11.5))
-        .text_color(rgb(t.muted))
-        .h(gpui::px(20.))
-        .child(t.mark(project))
-        .map(crate::hit!(source.clone()))
-        .child(div().min_w_0().truncate().child(source))
-        .children(kind.map(|name| project_type::label(t, name)));
-    let header = if screenshots.is_none() && ticket.is_none() {
-        label
-    } else {
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(label.flex_1().min_w_0().truncate())
-            .children(ticket.map(|id| crate::number::pull_header_copy(id, t)))
-            .children(screenshots)
-    };
     div()
         .flex()
         .flex_col()
@@ -71,7 +49,7 @@ fn pull_block(
         .border_l(gpui::px(3.))
         .border_color(rgb(color))
         .p_3()
-        .child(header)
+        .child(header::render(t, source, kind, ticket, action))
 }
 fn pull_title_line(t: Theme, expanded: bool, title: impl IntoElement) -> Div {
     div()
@@ -1159,10 +1137,17 @@ impl Shell {
             .child(Pulls.plain(cx, if p.draft { "Draft" } else { "Open" }))
             .child(Pulls.plain(cx, format!("{} → {}", p.head, p.base)));
         let link = Self::github_link(t, format!("far-host-pull-{}", p.url), p.url.clone(), cx);
-        pull_block(t, color, source.to_owned(), Some(link), None, None)
-            .flex_none()
-            .child(pull_summary(title, meta))
-            .child(Pulls.plain(cx, p.url.clone()))
+        pull_block(
+            t,
+            color,
+            source.to_owned(),
+            Some(header::Action::Link(link)),
+            None,
+            None,
+        )
+        .flex_none()
+        .child(pull_summary(title, meta))
+        .child(Pulls.plain(cx, p.url.clone()))
     }
     fn pull_content(
         cx: &Context<Self>,
@@ -1291,7 +1276,13 @@ impl Shell {
             self.activate(crate::Event::ShowQuestions, Some(id.to_owned()), cx);
         }
     }
-    fn screenshot_button(&self, repo: &Checkout, p: &Pull, t: Theme, cx: &Context<Self>) -> Div {
+    fn screenshot_button(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> header::Action {
         let (label, failed, loading) = super::images::browser::label(p).map_or_else(
             || self.pulls.description.card_label(&repo.root, p),
             |label| (label, 0, false),
@@ -1303,38 +1294,45 @@ impl Shell {
         } else {
             kit::State::Rest
         };
-        #[cfg(test)]
-        let hit = label.clone();
-        let button = kit::secondary(t, ("screenshots", p.number), label, state)
-            .when(loading, |d| d.map(crate::hit!(hit)))
-            .h(gpui::px(28.))
-            .px(gpui::px(10.))
-            .text_size(gpui::px(12.))
-            .flex_row_reverse()
-            .child(Icon::Layers.draw(14., t.foreground))
+        let button = |id| {
+            kit::secondary(t, (id, p.number), label.clone(), state)
+                .h(gpui::px(28.))
+                .px(gpui::px(10.))
+                .text_size(gpui::px(12.))
+                .flex_row_reverse()
+                .child(Icon::Layers.draw(14., t.foreground))
+        };
+        let surround = |button| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .min_w_0()
+                .max_w(gpui::relative(0.78))
+                .mr_1()
+                // Borrow space from the card padding and gap without moving the title.
+                .my(gpui::px(-4.))
+                .child(button)
+                .when(failed > 0, |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.needs_you))
+                            .truncate()
+                            .child(format!("{failed} unavailable")),
+                    )
+                })
+        };
+        let control = button("screenshots")
+            .when(loading, |d| d.map(crate::hit!(label.clone())))
             .on_click(cx.listener(move |shell, _, w, cx| {
                 cx.stop_propagation();
                 shell.card_screenshots(&root, &url, w, cx);
             }));
-        // Borrow space from the card padding and gap without moving the title.
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .min_w_0()
-            .max_w(gpui::relative(0.78))
-            .mr_1()
-            .my(gpui::px(-4.))
-            .child(button)
-            .when(failed > 0, |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(t.needs_you))
-                        .truncate()
-                        .child(format!("{failed} unavailable")),
-                )
-            })
+        header::Action::Pictures {
+            control: surround(control),
+            probe: div().flex().child(surround(button("screenshots-probe"))),
+        }
     }
 
     fn check_info(&self, t: Theme, name: &str, text: &'static str, color: u32) -> Div {
