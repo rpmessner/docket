@@ -1,5 +1,7 @@
 use crate::{Shell, go::receipts, kit, theme::Theme};
-use docket_core::{EpicParkPreview, Repository, Role, Status, TicketType, Triage, TriageReceipt};
+use docket_core::{
+    EpicParkPreview, ParkedEpic, Repository, Role, Status, TicketType, Triage, TriageReceipt,
+};
 use gpui::{Div, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px, rgb};
 use std::{
     collections::BTreeMap,
@@ -8,9 +10,9 @@ use std::{
 };
 
 docket_fsm::machine! {
-    states { Idle, Confirming, Parking, ParkedWithUndo, Undoing, Restored, Refused }
-    events { Review, Cancel, Confirm, Undo, Saved, RestoreSaved, Failed, Leave }
-    effects { FocusConfirmation, FocusTrigger, ParkGroup, RestoreGroup, Clear }
+    states { Idle, Confirming, Parking, ParkedWithUndo, Undoing, BringingBack, Restored, Refused }
+    events { Review, Cancel, Confirm, Undo, BringBack, Saved, RestoreSaved, Failed, Leave }
+    effects { FocusConfirmation, FocusTrigger, ParkGroup, RestoreGroup, BringBackGroup, Clear }
     refusals { Unavailable }
     transitions {
         Idle | Confirming | ParkedWithUndo | Restored | Refused + Review => Confirming / [FocusConfirmation];
@@ -18,19 +20,21 @@ docket_fsm::machine! {
         Confirming + Confirm => Parking / [ParkGroup];
         Parking + Saved => ParkedWithUndo;
         ParkedWithUndo + Undo => Undoing / [RestoreGroup];
-        Undoing + RestoreSaved => Restored;
-        Parking | Undoing + Failed => Refused;
+        Idle | ParkedWithUndo | Restored | Refused + BringBack => BringingBack / [BringBackGroup];
+        Undoing | BringingBack + RestoreSaved => Restored;
+        Parking | Undoing | BringingBack + Failed => Refused;
         Confirming | ParkedWithUndo | Restored | Refused + Leave => Idle / [Clear];
     }
     refuse {
-        Parking | Undoing + Review => Unavailable;
-        Idle | Parking | ParkedWithUndo | Undoing | Restored | Refused + Cancel => Unavailable;
-        Idle | Parking | ParkedWithUndo | Undoing | Restored | Refused + Confirm => Unavailable;
-        Idle | Confirming | Parking | Undoing | Restored | Refused + Undo => Unavailable;
-        Idle | Confirming | ParkedWithUndo | Undoing | Restored | Refused + Saved => Unavailable;
+        Parking | Undoing | BringingBack + Review => Unavailable;
+        Idle | Parking | ParkedWithUndo | Undoing | BringingBack | Restored | Refused + Cancel => Unavailable;
+        Idle | Parking | ParkedWithUndo | Undoing | BringingBack | Restored | Refused + Confirm => Unavailable;
+        Idle | Confirming | Parking | Undoing | BringingBack | Restored | Refused + Undo => Unavailable;
+        Confirming | Parking | Undoing | BringingBack + BringBack => Unavailable;
+        Idle | Confirming | ParkedWithUndo | Undoing | BringingBack | Restored | Refused + Saved => Unavailable;
         Idle | Confirming | Parking | ParkedWithUndo | Restored | Refused + RestoreSaved => Unavailable;
         Idle | Confirming | ParkedWithUndo | Restored | Refused + Failed => Unavailable;
-        Idle | Parking | Undoing + Leave => Unavailable;
+        Idle | Parking | Undoing | BringingBack + Leave => Unavailable;
     }
 }
 
@@ -46,6 +50,8 @@ pub(crate) struct Panel {
     preview: Option<EpicParkPreview>,
     receipt: Option<Box<TriageReceipt>>,
     problem: Option<&'static str>,
+    from_backlog: bool,
+    skipped: Vec<String>,
     confirm_focus: Option<FocusHandle>,
     focus_pending: Option<FocusHandle>,
     triggers: BTreeMap<PathBuf, BTreeMap<String, FocusHandle>>,
@@ -58,6 +64,8 @@ impl Default for Panel {
             preview: None,
             receipt: None,
             problem: None,
+            from_backlog: false,
+            skipped: Vec::new(),
             confirm_focus: None,
             focus_pending: None,
             triggers: BTreeMap::new(),
@@ -204,6 +212,8 @@ impl Shell {
         panel.target = Some(target.clone());
         panel.preview = Some(preview);
         panel.problem = None;
+        panel.from_backlog = false;
+        panel.skipped.clear();
         panel.receipt = None;
         let focus = cx.focus_handle().tab_stop(true);
         panel.confirm_focus = Some(focus.clone());
@@ -328,7 +338,8 @@ impl Shell {
             target,
             Some(Triage::Park),
             move |root| {
-                Repository::park_reviewed_epic(root, &preview, live.as_ref(), Role::Owner).map(Some)
+                Repository::park_reviewed_epic(root, &preview, live.as_ref(), Role::Owner)
+                    .map(|receipt| Saved::Parked(Box::new(receipt)))
             },
             cx,
         );
@@ -352,7 +363,11 @@ impl Shell {
         Self::write_epic_park(
             target,
             None,
-            move |root| receipt.undo(root, Role::Owner).map(|()| None),
+            move |root| {
+                receipt
+                    .undo(root, Role::Owner)
+                    .map(|()| Saved::Restored(Vec::new()))
+            },
             cx,
         );
         cx.notify();
@@ -361,9 +376,7 @@ impl Shell {
     fn write_epic_park(
         target: Target,
         action: Option<Triage>,
-        write: impl FnOnce(&Path) -> Result<Option<TriageReceipt>, docket_core::RepositoryError>
-        + Send
-        + 'static,
+        write: impl FnOnce(&Path) -> Result<Saved, docket_core::RepositoryError> + Send + 'static,
         cx: &Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
@@ -371,8 +384,8 @@ impl Shell {
             let result = cx.background_spawn(async move { write(&root) }).await;
             drop(this.update(cx, |s, cx| {
                 let event = match &result {
-                    Ok(Some(_)) => Event::Saved,
-                    Ok(None) => Event::RestoreSaved,
+                    Ok(Saved::Parked(_)) => Event::Saved,
+                    Ok(Saved::Restored(_)) => Event::RestoreSaved,
                     Err(_) => Event::Failed,
                 };
                 let panel = &mut s.epic_park;
@@ -380,8 +393,19 @@ impl Shell {
                     return;
                 }
                 match result {
-                    Ok(receipt) => {
-                        panel.receipt = receipt.map(Box::new);
+                    Ok(saved) => {
+                        match saved {
+                            Saved::Parked(receipt) => panel.receipt = Some(receipt),
+                            Saved::Restored(skipped) => panel.skipped = skipped,
+                        }
+                        if action == Some(Triage::BringBack)
+                            && s.finder().backlog()
+                            && s.ticket_repos()
+                                .into_iter()
+                                .any(|repo| repo.root == target.root)
+                        {
+                            s.activate(crate::Event::Home, None, cx);
+                        }
                         s.triage.last_write = Some(Instant::now());
                         let address = s.model.as_ref().and_then(|m| m.coordinator(&target.root));
                         Self::wake(
@@ -409,13 +433,15 @@ impl Shell {
     ) -> Option<Div> {
         let panel = &self.epic_park;
         let target = panel.target.as_ref().filter(|target| target.root == root)?;
-        if panel.state == State::Refused {
-            return panel.problem.map(|problem| {
-                copy_line(problem.to_owned())
-                    .mx_4()
-                    .my_2()
-                    .text_color(rgb(t.needs_you))
-            });
+        if panel.state == State::Refused && !panel.from_backlog {
+            return panel
+                .problem
+                .map(|problem| feedback_line(problem.to_owned(), t).mx_4());
+        }
+        if panel.state == State::Restored && !panel.skipped.is_empty() {
+            return Some(
+                feedback_line(format!("Skipped: {}.", panel.skipped.join(", ")), t).mx_4(),
+            );
         }
         if panel.state == State::Undoing {
             return Some(caption("Saving…".into(), t).mx_4().my_2());
@@ -441,10 +467,131 @@ impl Shell {
             .my_2(),
         )
     }
+
+    pub(crate) fn epic_park_backlog_feedback(&self, root: &Path, t: Theme) -> Option<Div> {
+        let panel = &self.epic_park;
+        if panel.from_backlog
+            && panel.state == State::Refused
+            && panel
+                .target
+                .as_ref()
+                .is_some_and(|target| target.root == root)
+        {
+            return panel
+                .problem
+                .map(|problem| feedback_line(problem.to_owned(), t));
+        }
+        None
+    }
+
+    pub(crate) fn parked_epic_card(
+        &self,
+        repo: &Repository,
+        group: &ParkedEpic,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let title = repo.get(&group.id)?.title.clone();
+        let target = Target {
+            root: repo.root.clone(),
+            id: group.id.clone(),
+        };
+        let busy = match self.epic_park.state {
+            State::BringingBack if self.epic_park.target.as_ref() == Some(&target) => {
+                kit::State::Busy("Saving…")
+            }
+            State::Parking | State::Undoing | State::BringingBack => kit::State::Disabled,
+            State::Idle
+            | State::Confirming
+            | State::ParkedWithUndo
+            | State::Restored
+            | State::Refused => kit::State::Rest,
+        };
+        let count = group.members.len();
+        let detail = if group.was_approved {
+            format!(
+                "Restores approval for the epic and its {count} parked {}.",
+                if count == 1 { "ticket" } else { "tickets" }
+            )
+        } else {
+            "Brings the epic back without approving it.".into()
+        };
+        let group = group.clone();
+        let button = kit::primary(
+            t,
+            SharedString::from(format!("bring-back-epic-{}", group.id)),
+            "Bring back epic".into(),
+            busy,
+        )
+        .aria_label(format!("Bring back {title}"))
+        .on_click(cx.listener(move |s, _, _, cx| s.bring_back_epic(&target, &group, cx)));
+        Some(
+            panel_style(t)
+                .my_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(t.pill(t.accent).child("Epic").w(px(34.)))
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                                .child(caption(
+                                    format!("{} parked with this epic", ticket_count(count)),
+                                    t,
+                                )),
+                        )
+                        .child(button),
+                )
+                .child(caption(detail, t)),
+        )
+    }
+
+    fn bring_back_epic(&mut self, target: &Target, group: &ParkedEpic, cx: &mut Context<Self>) {
+        let panel = &mut self.epic_park;
+        if !panel
+            .advance(Event::BringBack)
+            .is_some_and(|fx| fx.contains(&Effect::BringBackGroup))
+        {
+            return;
+        }
+        panel.target = Some(target.clone());
+        panel.preview = None;
+        panel.receipt = None;
+        panel.from_backlog = true;
+        panel.problem = None;
+        panel.skipped.clear();
+        let group = group.clone();
+        Self::write_epic_park(
+            target.clone(),
+            Some(Triage::BringBack),
+            move |root| {
+                Repository::bring_back_epic(root, &group.id, Some(&group), Role::Owner)
+                    .map(|result| Saved::Restored(result.skipped))
+            },
+            cx,
+        );
+        cx.notify();
+    }
+}
+
+enum Saved {
+    Parked(Box<TriageReceipt>),
+    Restored(Vec<String>),
+}
+
+fn feedback_line(text: String, t: Theme) -> Div {
+    copy_line(text).my_2().text_color(rgb(t.needs_you))
 }
 
 fn park_problem(action: Option<Triage>, error: &docket_core::RepositoryError) -> &'static str {
-    if action.is_none() {
+    if action != Some(Triage::Park) {
         "Couldn’t restore the epic. Review the current Backlog."
     } else if matches!(error, docket_core::RepositoryError::Io { source, .. } if source.to_string() == "Ticket changed. Review it before trying again.")
     {
@@ -524,4 +671,26 @@ fn copy_line(text: String) -> Div {
 
 fn caption(text: String, t: Theme) -> Div {
     copy_line(text).text_size(px(12.5)).text_color(rgb(t.muted))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Effect, Event, State, TABLE, step};
+
+    #[test]
+    fn only_a_confirmed_move_parks_and_only_a_live_receipt_undoes() {
+        for row in TABLE {
+            for &state in row.from {
+                let effects = step(state, row.event).map_or(&[][..], |next| next.effects);
+                assert_eq!(
+                    effects.contains(&Effect::ParkGroup),
+                    state == State::Confirming && row.event == Event::Confirm
+                );
+                assert_eq!(
+                    effects.contains(&Effect::RestoreGroup),
+                    state == State::ParkedWithUndo && row.event == Event::Undo
+                );
+            }
+        }
+    }
 }

@@ -855,6 +855,33 @@ mod tests {
     }
 
     #[test]
+    fn old_epic_undo_cannot_restore_a_later_park() {
+        use docket_core::{Role::Owner, Triage};
+        let dir = batch_fixture();
+        let root = dir.path();
+        let (_, old) = Repository::triage(root, "test-6", Triage::Park, Owner).unwrap();
+        old.undo(root, Owner).unwrap();
+        let (_, current) = Repository::triage(root, "test-6", Triage::Park, Owner).unwrap();
+        assert!(old.undo(root, Owner).is_err());
+        assert!(
+            Repository::load(root)
+                .unwrap()
+                .get("test-7")
+                .unwrap()
+                .is_backlogged()
+        );
+        current.undo(root, Owner).unwrap();
+        assert_eq!(
+            Repository::load(root)
+                .unwrap()
+                .go_source("test-7")
+                .unwrap()
+                .id,
+            "test-6"
+        );
+    }
+
+    #[test]
     fn epic_park_review_refuses_an_unseen_child_approval() {
         use docket_core::Role::Owner;
         let dir = batch_fixture();

@@ -2270,6 +2270,37 @@ fn board_epic_park_stale_undo_keeps_the_group_parked() {
 }
 
 #[test]
+fn backlog_epic_card_brings_back_only_unchanged_members() {
+    if !isolated("backlog_epic_card_brings_back_only_unchanged_members") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = harbor_board(width);
+        let root = s.dir.path().join("alpha");
+        s.hit("park epic test-1");
+        s.hit("confirm park epic test-1");
+        reload_override(&mut s);
+        s.hit("Backlog tab");
+        assert!(s.visible("7 tickets parked with this epic"));
+        assert!(!s.visible("backlog row test-1.4"));
+        docket_core::Repository::note(&root, "test-1.4", "owner", "Review later").unwrap();
+        s.hit("Bring back epic");
+        assert_eq!(s.state().tickets, "Dashboard");
+        assert!(s.visible("Skipped: Harbor task 4."));
+        let repo = docket_core::Repository::load(&root).unwrap();
+        assert_eq!(repo.go_source("test-1.7").unwrap().id, "test-1");
+        assert_eq!(repo.go_source("test-1.8").unwrap().id, "test-1.8");
+        assert_eq!(
+            repo.backlog()
+                .iter()
+                .map(|row| row.ticket.id.as_str())
+                .collect::<Vec<_>>(),
+            ["test-1.4"]
+        );
+    }
+}
+
+#[test]
 fn type_hierarchy() {
     use crate::theme::Theme;
     let light = Theme::parse(

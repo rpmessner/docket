@@ -12,6 +12,7 @@ use std::{
 pub struct EpicParkPreview {
     pub id: String,
     pub title: String,
+    root: PathBuf,
     moving: BTreeSet<String>,
     staying: BTreeSet<String>,
     running: BTreeSet<String>,
@@ -29,6 +30,7 @@ impl EpicParkPreview {
 pub struct ParkedEpic {
     pub id: String,
     pub members: BTreeSet<String>,
+    pub was_approved: bool,
     stamp: String,
 }
 
@@ -85,6 +87,7 @@ impl Repository {
         let mut plan = EpicParkPreview {
             id: id.to_owned(),
             title: epic.title.clone(),
+            root: self.root.clone(),
             moving: BTreeSet::new(),
             staying: BTreeSet::new(),
             running: BTreeSet::new(),
@@ -103,7 +106,7 @@ impl Repository {
                     if crate::graph::building(ticket, live) {
                         plan.running.insert(ticket.id.clone());
                     }
-                } else {
+                } else if ticket.own_go().is_some() {
                     plan.staying.insert(ticket.id.clone());
                 }
             }
@@ -176,6 +179,7 @@ impl Repository {
                 Some(ParkedEpic {
                     id: t.id.clone(),
                     members,
+                    was_approved: record.approval.is_some(),
                     stamp: record.stamp,
                 })
             })
@@ -198,6 +202,9 @@ impl Repository {
         reviewed: Option<&ParkedEpic>,
         Role::Owner: Role,
     ) -> Result<EpicRestore, RepositoryError> {
+        if reviewed.is_some_and(|group| group.id != id) {
+            return Err(invalid(root, "Review this epic before bringing it back."));
+        }
         Self::with_store(root, |store| {
             restore(root, store, id, reviewed.map(|g| g.stamp.as_str()), false)
         })
@@ -348,21 +355,41 @@ fn restore(
             "Restoring this epic would change another approval.",
         ));
     }
+    let mut current = BTreeMap::new();
+    Repository::load_snapshot(root, Some(&mut current), Some(store))?;
+    if current != sources {
+        return Err(invalid(
+            root,
+            "Tickets changed during restore. Review the Backlog.",
+        ));
+    }
+    publish_restore(store, id, &path, edits, &sources, own_mark)?;
+    Ok(outcome)
+}
+
+fn publish_restore(
+    store: &Path,
+    id: &str,
+    record: &Path,
+    edits: BTreeMap<PathBuf, String>,
+    sources: &BTreeMap<PathBuf, String>,
+    own_mark: Option<&GoMark>,
+) -> Result<(), RepositoryError> {
     let mark_path = store.join(crate::store_paths::GO).join(id);
     let mark = own_mark
         .map(|mark| store::encode(&mark_path, mark))
         .transpose()?;
-    let saved = Repository::save_edits(edits, &sources)?;
+    let saved = Repository::save_edits(edits, sources)?;
     if let Some(mark) = mark
         && let Err(error) = store::save(&mark_path, &mark)
     {
         return Err(saved.rollback(error));
     }
-    if let Err(error) = store::remove(&path) {
+    if let Err(error) = store::remove(record) {
         if own_mark.is_some() {
             store::remove(&mark_path).map_err(|e| saved.rollback(e))?;
         }
         return Err(saved.rollback(error));
     }
-    Ok(outcome)
+    Ok(())
 }
