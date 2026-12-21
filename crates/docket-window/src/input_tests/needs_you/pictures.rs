@@ -134,7 +134,9 @@ fn native_review_desk_pictures() {
         let repo_root = empty.dir.path().join("alpha");
         let mut repo = Repository::load(&repo_root).unwrap();
         repo.edit_go("test-1.1", true, Some(Role::Owner)).unwrap();
+        crate::pulls::tests::stub(empty.dir.path(), "printf '[]\\n'");
         empty.shell.update(&mut empty.app, |shell, cx| {
+            crate::pulls::tests::seed_empty_ledger_pulls(&mut shell.pulls, &repo_root);
             let model = shell.model.as_mut().unwrap();
             model.theme = crate::theme::Theme::default()
                 .resolve(Some(appearance))

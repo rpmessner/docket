@@ -247,6 +247,14 @@ impl Card {
                 .save_offscreen_fixture(dir, &format!("{}-{name}", self.width));
         }
     }
+    fn choose_at_desk(&mut self, label: &str) {
+        let option = self.s.bounds(label);
+        if option.bottom() > self.s.bounds("review desk actions").top() {
+            self.s.scroll_at(option.center().x.into(), -925.);
+        }
+        self.click(label);
+        self.click("Confirm pick");
+    }
     fn answered(&mut self) {
         self.s.reveal("Answered", "›");
         self.click("Answered");
@@ -528,7 +536,7 @@ fn design_card_at_both_widths() {
         assert!(card.s.visible("Trend/peaks-after.png"));
         card.click("Change answer");
         card.check(None);
-        card.click("Neither");
+        card.choose_at_desk("Neither");
         card.check(None);
         assert_eq!(
             card.reader.show(&card.id).unwrap().header.answer,
@@ -546,7 +554,7 @@ fn design_card_at_both_widths() {
         card.answered();
         card.click("Change answer");
         card.check(None);
-        card.click("Pick Peaks");
+        card.choose_at_desk("Peaks");
         card.check(Some("Peaks"));
         let next = propose(&card.store, Some(card.id.clone()));
         let root = card.s.dir.path().join("alpha");

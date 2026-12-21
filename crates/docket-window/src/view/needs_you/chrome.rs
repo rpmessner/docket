@@ -177,6 +177,11 @@ impl Shell {
             .when(unread != 0, |d| {
                 d.child(Theme::spot(t.needs_you).map(crate::hit!("Needs you unread")))
             });
+        if panel.state == super::State::Queue && !history && !self.desk.results {
+            let switcher =
+                self.queue_switcher([questions, steps, pulls, go], (total, unread), true, t, cx);
+            return self.inspect_header(title, switcher, t, cx);
+        }
         let mut controls = row().flex_wrap().justify_end();
         if let Some(n) = self.results_tab() {
             controls = controls.child(activate(
@@ -196,8 +201,8 @@ impl Shell {
         } else if !self.desk.results {
             controls = controls.child(self.queue_switcher(
                 [questions, steps, pulls, go],
-                total,
-                unread,
+                (total, unread),
+                false,
                 t,
                 cx,
             ));
@@ -250,11 +255,60 @@ impl Shell {
             .border_color(rgb(t.border))
     }
 
+    fn inspect_header(
+        &self,
+        title: gpui::Stateful<Div>,
+        switcher: Div,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        super::super::panes::tab_row(t)
+            .map(crate::hit!("Decision strip"))
+            .tab_group()
+            .tab_index(1)
+            .tab_stop(false)
+            .on_key_down(kit::tab_key)
+            .flex_nowrap()
+            .child(activate(title.px_2(), cx, |s, w, cx| {
+                s.open_decision_list(s.desk.needs_you.open_kind, w, cx);
+            }))
+            .when_some(
+                self.results_tab().filter(|_| self.decision_width() >= 350),
+                |bar, n| {
+                    bar.child(activate(
+                        super::super::panes::decision_tab(t, "Results", false, n)
+                            .px_2()
+                            .map(crate::hit!(format!("tab Results {n}"))),
+                        cx,
+                        |s, _, cx| s.show_results(cx),
+                    ))
+                },
+            )
+            .child(div().flex_1())
+            .child(switcher)
+            .child(activate(control(t, "History", false), cx, |s, w, cx| {
+                s.review_desk_history(Filter::Answered, w, cx);
+            }))
+    }
+
+    fn desk_pulls_incomplete(&self) -> bool {
+        self.model.as_ref().is_some_and(|model| {
+            self.ledger_checkouts().any(|(_, repo)| {
+                model
+                    .remotes
+                    .get(&repo.root)
+                    .is_some_and(|remote| remote.repo().is_some())
+                    && (!self.pulls.settled(&repo.root)
+                        || self.pulls.ledger_pull_error(&repo.root).is_some())
+            })
+        })
+    }
+
     fn queue_switcher(
         &self,
         [questions, steps, pulls, go]: [usize; 4],
-        total: usize,
-        unread: usize,
+        (total, unread): (usize, usize),
+        compact: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
@@ -267,18 +321,29 @@ impl Shell {
             (Some(Kind::Go), go),
             (Some(Kind::Mail), unread),
         ];
+        let pulls_incomplete = self.desk_pulls_incomplete();
         let caption = |kind: Option<Kind>, n| {
             let name = kind.map_or("All decisions", Kind::label);
             if kind == Some(Kind::Mail) {
                 format!("{name} · {n} unread")
+            } else if pulls_incomplete && matches!(kind, None | Some(Kind::Pull)) {
+                if n == 0 {
+                    name.to_owned()
+                } else {
+                    format!("{name} · {n} known")
+                }
             } else {
                 format!("{name} · {n}")
             }
         };
-        let trigger = choices
-            .iter()
-            .find(|(kind, _)| *kind == active)
-            .map_or_else(|| caption(None, total), |&(kind, n)| caption(kind, n));
+        let trigger = if compact {
+            "Queues".into()
+        } else {
+            choices
+                .iter()
+                .find(|(kind, _)| *kind == active)
+                .map_or_else(|| caption(None, total), |&(kind, n)| caption(kind, n))
+        };
         let items = stack()
             .gap_1()
             .p_1()
@@ -439,6 +504,7 @@ impl Shell {
             tools = tools.child(self.review_desk_menu(Menu::Order, label.into(), items, t, cx));
         }
         tools
+            .children(self.ledger_options(t, cx))
             .when(
                 panel.filter == Filter::Open && panel.kind == Some(Kind::Pull),
                 |row| row.child(self.desk_pull_refresh(t, cx)),
@@ -447,6 +513,5 @@ impl Shell {
                 panel.filter == Filter::Open && panel.kind == Some(Kind::Go),
                 |row| row.children(self.desk_ready_go(t, cx)),
             )
-            .children(self.ledger_options(t, cx))
     }
 }

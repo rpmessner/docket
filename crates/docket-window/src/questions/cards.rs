@@ -542,6 +542,7 @@ impl Shell {
         };
         let mut items = meta_items();
         let needs_you = waiting(q)
+            && (!self.desk_question_reader(id) || h.status == Status::Open)
             && exit.is_none()
             && (h.kind != Kind::Design || self.superseded_by(id).is_none());
         if needs_you {
@@ -957,12 +958,11 @@ impl Shell {
             return (card, None);
         }
         let (inputs, actions) = self.responses(q, desk, t, cx);
-        let rendered = card.children(self.delivery_notice(q, t)).child(inputs);
-        let actions = actions.children(confirm);
+        let rendered = card.children(self.delivery_notice(q, t));
         if desk {
-            (rendered, Some(actions))
+            (rendered.child(inputs), Some(actions.children(confirm)))
         } else {
-            (rendered.child(actions), None)
+            (rendered.child(inputs.child(actions)), None)
         }
     }
     fn delivery_notice(&self, q: &Question, t: Theme) -> Option<Div> {
@@ -1144,11 +1144,10 @@ impl Shell {
         let mut body = stack()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(kit::tab_key);
-        let actions = row().flex_wrap();
         let mut actions = if desk {
-            actions.justify_end()
+            row().flex_wrap().justify_end()
         } else {
-            actions.justify_between()
+            row().justify_between()
         };
         let mut accept = None;
         let mut always = inputs.always;

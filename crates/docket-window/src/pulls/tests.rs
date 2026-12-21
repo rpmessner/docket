@@ -42,6 +42,12 @@ pub(crate) fn seed_ledger_pulls(feed: &mut super::Feed, root: &Path) {
     feed.listings.insert(root.to_owned(), cache);
 }
 
+pub(crate) fn seed_empty_ledger_pulls(feed: &mut super::Feed, root: &Path) {
+    let mut cache = super::Cache::new(super::Instant::now());
+    cache.rows = Some(vec![]);
+    feed.listings.insert(root.to_owned(), cache);
+}
+
 pub(crate) fn seed_harbour_pulls(
     feed: &mut super::Feed,
     root: &Path,

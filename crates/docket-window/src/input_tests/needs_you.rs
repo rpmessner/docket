@@ -361,6 +361,21 @@ fn a_set_aside_question_leaves_the_open_queue_and_count() {
     s.hit(&format!("decision {title}"));
     s.bounds("Accept");
     assert!(!s.visible("Not now"));
+    assert!(
+        !s.visible("question needs you"),
+        "a set-aside reader still asks for attention"
+    );
+}
+
+#[test]
+fn checking_pulls_does_not_show_a_zero_count() {
+    let mut s = Session::sized(658., 760.);
+    s.hit("Decisions");
+    s.choose_desk_queue("Pull requests");
+    assert!(
+        !s.visible("Pull requests · 0"),
+        "zero is not known while the feed loads"
+    );
 }
 
 #[test]
