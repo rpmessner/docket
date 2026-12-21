@@ -63,7 +63,7 @@ echo "$cmd" >> "$ROOT/log"
             return (root / 'log').read_text().splitlines(), result.stdout
 
     def test_default_and_full(self):
-        for args, commands, steps in [((), DEFAULT, 6), (('--full',), DEFAULT + EXTRA, 9)]:
+        for args, commands, steps in [((), DEFAULT, 7), (('--full',), DEFAULT + EXTRA, 10)]:
             calls, output = self.check(*args)
             self.assertEqual(calls, commands)
             self.assertEqual(output.count('PASS:'), steps)
@@ -72,17 +72,17 @@ echo "$cmd" >> "$ROOT/log"
         calls, output = self.check('--full', fail=DEFAULT[8], status=1)
         self.assertEqual(calls, DEFAULT[:9] + EXTRA)
         self.assertIn('FAIL: Build the window', output)
-        self.assertEqual(output.count('SKIP:'), 4)
+        self.assertEqual(output.count('SKIP:'), 5)
 
     def test_platform_failure_fails_default_run(self):
         calls, output = self.check(fail=DEFAULT[-2], status=1)
         self.assertEqual(calls, DEFAULT[:-1])
         self.assertIn('FAIL: Platform tests', output)
 
-    def test_herdr_socket_failure_fails_default_run(self):
+    def test_herdr_snapshot_failure_fails_default_run(self):
         calls, output = self.check(fail=DEFAULT[-1], status=1)
         self.assertEqual(calls, DEFAULT)
-        self.assertIn('FAIL: Herdr reads require a listening socket', output)
+        self.assertIn('FAIL: Herdr snapshot timing and history', output)
 
     def test_full_failure_survives_later_success(self):
         calls, output = self.check('--full', fail=EXTRA[0], status=1)
