@@ -19,6 +19,11 @@ DEFAULT = [
     'target/debug/docket show docket-lqi',
     'cargo build --locked -p docket-cli --no-default-features --target-dir target/cli',
     'target/cli/debug/docket show docket-lqi',
+    'python3 -B -m unittest discover -s scripts -p test_enrollment.py',
+    'python3 -B scripts/updater_checks.py'
+    ' ScheduleRollout.test_enrolled_launch_agent_checks_in_under_default_path'
+    ' ScheduleRollout.test_scheduled_poll_explains_missing_enrollment_prerequisites'
+    ' ScheduleRollout.test_unverified_sha_not_in_published_integration_history_rejected',
     'cargo test --workspace --locked --no-run',
     'cargo test --locked -p docket-platform --features window',
 ]
@@ -36,12 +41,15 @@ class MacCheck(unittest.TestCase):
             script = root / 'scripts/mac/check.sh'
             script.parent.mkdir(parents=True)
             shutil.copy(Path(__file__).with_name('check.sh'), script)
-            for name in ('cargo', 'rustup', 'rustc', 'xcodebuild', 'xcrun',
+            for name in ('cargo', 'rustup', 'rustc', 'xcodebuild', 'xcrun', 'python3',
                          'target/debug/docket', 'target/cli/debug/docket'):
                 tool = root / name
                 tool.parent.mkdir(parents=True, exist_ok=True)
                 tool.write_text('''#!/bin/sh
 [ "$CARGO_BUILD_WARNINGS" = deny ] || exit 2
+if [ "$2" = scripts/updater_checks.py ]; then
+    [ "$DOCKET_TEST_CLI" = "$PWD/target/cli/debug/docket" ] || exit 2
+fi
 cmd="${0#"$ROOT/"} $*"
 echo "$cmd" >> "$ROOT/log"
 [ "$cmd" != "$FAIL" ]
@@ -54,7 +62,7 @@ echo "$cmd" >> "$ROOT/log"
             return (root / 'log').read_text().splitlines(), result.stdout
 
     def test_default_and_full(self):
-        for args, commands, steps in [((), DEFAULT, 5), (('--full',), DEFAULT + EXTRA, 8)]:
+        for args, commands, steps in [((), DEFAULT, 6), (('--full',), DEFAULT + EXTRA, 9)]:
             calls, output = self.check(*args)
             self.assertEqual(calls, commands)
             self.assertEqual(output.count('PASS:'), steps)
@@ -63,7 +71,7 @@ echo "$cmd" >> "$ROOT/log"
         calls, output = self.check('--full', fail=DEFAULT[8], status=1)
         self.assertEqual(calls, DEFAULT[:9] + EXTRA)
         self.assertIn('FAIL: Build the window', output)
-        self.assertEqual(output.count('SKIP:'), 3)
+        self.assertEqual(output.count('SKIP:'), 4)
 
     def test_platform_failure_fails_default_run(self):
         calls, output = self.check(fail=DEFAULT[-1], status=1)
