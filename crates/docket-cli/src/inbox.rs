@@ -216,3 +216,49 @@ pub(super) fn run() -> io::Result<()> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Effect, Event, State, step};
+
+    #[test]
+    fn startup_settlement_is_required_before_opening() {
+        assert!(step(State::Loading, Event::Open).is_err());
+        assert_eq!(
+            step(State::Loading, Event::Settled).unwrap().to,
+            State::Queue
+        );
+        let opened = step(State::Queue, Event::Open).unwrap();
+        assert_eq!(opened.to, State::Detail);
+        assert_eq!(opened.effects, &[Effect::Bind]);
+    }
+
+    #[test]
+    fn detail_ends_only_on_back_or_invalidated_input() {
+        let refresh = step(State::Detail, Event::Refresh).unwrap();
+        assert_eq!(refresh.to, State::Detail);
+        assert_eq!(refresh.effects, &[Effect::Read]);
+        assert_eq!(
+            step(State::Detail, Event::Settled).unwrap().to,
+            State::Detail
+        );
+        assert_eq!(
+            step(State::Detail, Event::Invalidated).unwrap().to,
+            State::Queue
+        );
+        assert_eq!(step(State::Detail, Event::Back).unwrap().to, State::Queue);
+        assert!(step(State::Detail, Event::Open).is_err());
+    }
+
+    #[test]
+    fn arrows_select_in_the_queue_and_scroll_in_detail() {
+        assert_eq!(
+            step(State::Queue, Event::Down).unwrap().effects,
+            &[Effect::Next]
+        );
+        assert_eq!(
+            step(State::Detail, Event::Down).unwrap().effects,
+            &[Effect::ScrollDown]
+        );
+    }
+}
