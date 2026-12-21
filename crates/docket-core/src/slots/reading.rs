@@ -7,9 +7,10 @@
 //! through [`lifecycle::step`], and the step's effects become the new lines.
 use super::{
     Job, JobKind, Lending, Occupied, Slot, SlotSettings,
+    admission::AdmissionGrant,
     collision::{
-        self, Claim, CollisionInput, CollisionObservation, Footprint, GitSnapshot, Missing,
-        RosterMark, Target,
+        self, Claim, CollisionInput, CollisionObservation, CollisionVerdict, Footprint,
+        GitSnapshot, Missing, RosterMark, Target,
     },
     history::{Event as Line, WaitLine},
     lifecycle::{self, Effect, Event, State},
@@ -65,6 +66,17 @@ pub struct Live {
     pub slot: Slot,
     pub at: Timestamp,
     pub expires: Timestamp,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub admission: Option<AdmissionGrant>,
+}
+
+/// A consumed grant awaiting matching start evidence or proved no-start.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct Launch {
+    pub ticket: String,
+    pub project: String,
+    pub job: JobKind,
+    pub admission: AdmissionGrant,
 }
 
 /// A job ahead of a waiting one.
@@ -97,6 +109,7 @@ pub struct Reading {
     pub guaranteed_in_line: BTreeSet<String>,
     /// The missed deadline of each currently waiting ticket whose grant lapsed.
     pub lapsed: BTreeMap<String, Timestamp>,
+    pub admission: Option<Box<AdmissionReading>>,
     /// `--self` builds holding a slot with no working terminal: they count as running.
     pub self_builds: Vec<Occupied>,
     /// Running jobs that started without a grant: they count, with a warning.
@@ -105,6 +118,15 @@ pub struct Reading {
     pub lent: usize,
     /// Slots still free after counting running builds, starts and grants.
     pub free: usize,
+}
+
+/// Enforcement results are separate from the legacy slot counts.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AdmissionReading {
+    pub waits: BTreeMap<String, CollisionVerdict>,
+    pub launching: Vec<Launch>,
+    /// An action can fail after revalidation; the resulting journal must still be saved.
+    pub action_refusal: Option<Refusal>,
 }
 
 /// The machine-wide part of a capacity read, for both Builds menus.
@@ -133,14 +155,31 @@ pub const UNGRANTED: &str = "Started without a slot grant";
 pub enum Action<'a> {
     /// Ask for a finishing job (fix round, resume, step-up, after pick) on a
     /// ticket whose build exists. It waits in the finishing tier.
-    Ask { ticket: &'a str, job: JobKind },
+    Ask {
+        ticket: &'a str,
+        job: JobKind,
+    },
     /// A `--self` build takes its ticket's live grant and holds it as running.
-    TakeSelf { ticket: &'a str },
+    TakeSelf {
+        ticket: &'a str,
+    },
+    Redeem {
+        ticket: &'a str,
+        job: JobKind,
+        id: usize,
+        as_self: bool,
+    },
+    LaunchFailed {
+        ticket: &'a str,
+        id: usize,
+    },
     /// A `--self` build gives its slot back.
-    Release { ticket: &'a str },
+    Release {
+        ticket: &'a str,
+    },
 }
 
-/// Why docket refused an [`Action`]. Nothing is logged.
+/// Why docket refused an [`Action`]. A refusal may still log new observations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refusal {
     /// Only fix rounds, resumes, step-ups and the build after a pick are asked for.
@@ -153,6 +192,9 @@ pub enum Refusal {
     NotOpen,
     /// A `--self` build needs a live grant for its ticket.
     NoGrant,
+    NeedsRedemption,
+    NoRedemption,
+    LaunchUnresolved,
     /// The finishing job's existing reports could not be read before starting it.
     ReportsUnavailable,
     /// Only a running `--self` build is released.
@@ -181,6 +223,15 @@ impl Refusal {
             Self::NoGrant => format!(
                 "No slot is granted for {ticket}; start it when docket capacity lists its grant."
             ),
+            Self::NeedsRedemption => format!(
+                "{ticket} needs its enforced grant redeemed. Use slot redeem with the job and grant ID."
+            ),
+            Self::NoRedemption => format!(
+                "{ticket} has no matching unused grant. Check capacity before trying again."
+            ),
+            Self::LaunchUnresolved => format!(
+                "{ticket}: no matching launch can be released safely. Reconcile the existing launch before retrying."
+            ),
             Self::ReportsUnavailable => format!(
                 "Could not read the existing build reports for {ticket}; the slot was not taken."
             ),
@@ -206,6 +257,10 @@ struct Record {
     job: JobKind,
     go_at: Option<Timestamp>,
     granted: Option<(Timestamp, Slot)>,
+    /// Kept until the grant is consumed or invalidated. Launching retains it.
+    reservation: Option<AdmissionGrant>,
+    /// Unpublished claims, independent of the slot and any finishing reservation.
+    started_claims: BTreeMap<Target, Footprint>,
     lapsed: Option<Timestamp>,
     terminal_turn: Option<BuildTurn>,
     /// Running since a start with no grant.
@@ -223,6 +278,8 @@ impl Record {
             job: JobKind::New,
             go_at: None,
             granted: None,
+            reservation: None,
+            started_claims: BTreeMap::new(),
             lapsed: None,
             terminal_turn: None,
             ungranted: false,
@@ -231,8 +288,29 @@ impl Record {
         }
     }
 
+    fn active(&self) -> bool {
+        matches!(
+            self.state,
+            State::Granted | State::Launching | State::Starting | State::Running
+        )
+    }
+
+    fn retained_claims<'a>(
+        &'a self,
+        transferred: Option<&'a Target>,
+    ) -> impl Iterator<Item = (&'a Target, &'a Footprint)> {
+        self.reservation
+            .iter()
+            .map(|pin| (&pin.target, &pin.footprint))
+            .chain(
+                self.started_claims
+                    .iter()
+                    .filter(move |(target, _)| Some(*target) != transferred),
+            )
+    }
+
     fn finishing_grant(&self) -> bool {
-        self.state == State::Granted && self.job.finishing()
+        matches!(self.state, State::Granted | State::Launching) && self.job.finishing()
     }
 
     /// A running `--self` build holds its slot even without a working terminal.
@@ -303,6 +381,13 @@ struct Replayed {
 }
 
 /// Job records, each project's last build start and pauses, from the history.
+fn retain_started(claims: &mut BTreeMap<Target, Footprint>, pin: &AdmissionGrant) {
+    claims
+        .entry(pin.target.clone())
+        .and_modify(|footprint| footprint.add(&pin.footprint))
+        .or_insert_with(|| pin.footprint.clone());
+}
+
 fn replay(history: &[WaitLine]) -> Replayed {
     let mut records: BTreeMap<String, Record> = BTreeMap::new();
     let mut last_start: BTreeMap<String, Timestamp> = BTreeMap::new();
@@ -310,12 +395,25 @@ fn replay(history: &[WaitLine]) -> Replayed {
     let mut built = BTreeSet::new();
     for line in history {
         let state = match line.event {
-            Line::Collision => continue,
-            Line::Startable | Line::Waiting | Line::Lapsed => State::Waiting,
-            Line::Granted => State::Granted,
-            Line::Started if line.job == JobKind::New && line.terminal_turn.is_some() => {
-                State::Starting
+            Line::Collision => {
+                if let Some(record) = records.get_mut(&line.ticket)
+                    && !record.active()
+                    && let Some(observation) = line
+                        .collision
+                        .as_ref()
+                        .filter(|score| score.handed_off_head.is_some())
+                    && let Some(target) = observation.target.as_ref()
+                {
+                    record.started_claims.remove(target);
+                }
+                continue;
             }
+            Line::Startable | Line::Waiting | Line::Lapsed | Line::Revoked | Line::LaunchFailed => {
+                State::Waiting
+            }
+            Line::Granted => State::Granted,
+            Line::Redeemed => State::Launching,
+            Line::Started if line.terminal_turn.is_some() => State::Starting,
             Line::Started => State::Running,
             Line::Freed => State::Stopped,
             Line::Left => State::NotStartable,
@@ -353,6 +451,16 @@ fn replay(history: &[WaitLine]) -> Replayed {
         } else {
             SelfCompletion::TicketDone
         };
+        let mut started_claims = records
+            .get_mut(&line.ticket)
+            .map_or_else(BTreeMap::new, |record| {
+                std::mem::take(&mut record.started_claims)
+            });
+        if line.event == Line::Started
+            && let Some(pin) = &line.admission
+        {
+            retain_started(&mut started_claims, pin);
+        }
         records.insert(
             line.ticket.clone(),
             Record {
@@ -362,6 +470,10 @@ fn replay(history: &[WaitLine]) -> Replayed {
                 go_at: line.go_at,
                 granted: (line.event == Line::Granted)
                     .then(|| (line.at, line.slot.unwrap_or(Slot::Shared))),
+                reservation: matches!(line.event, Line::Granted | Line::Redeemed)
+                    .then(|| line.admission.clone())
+                    .flatten(),
+                started_claims,
                 lapsed,
                 terminal_turn: line.terminal_turn.clone(),
                 ungranted: line.event == Line::Started && line.ungranted,
@@ -445,6 +557,8 @@ struct Now<'a> {
     access: Access,
     /// A `--self` build holds its slot with no working turn.
     held: bool,
+    /// A live enforced grant is not authority to start without redeeming it.
+    must_redeem: bool,
     /// When its grant, if any, lapses.
     expires: Option<Timestamp>,
     /// The time of this read.
@@ -456,11 +570,19 @@ struct Now<'a> {
 fn event(state: State, now: Now<'_>) -> Option<Event> {
     match now.turn {
         TurnEvidence::LaunchContinues => return Some(Event::LaunchTurnWorking),
+        TurnEvidence::InitialIdle(_) if state == State::Granted && now.must_redeem => {
+            return Some(Event::UnredeemedIdle);
+        }
+        TurnEvidence::Working | TurnEvidence::StartedStopped
+            if state == State::Granted && now.must_redeem =>
+        {
+            return Some(Event::UnredeemedWorking);
+        }
         TurnEvidence::Working => return (state != State::Running).then_some(Event::TurnWorking),
-        TurnEvidence::InitialIdle(_) if state == State::Granted => {
+        TurnEvidence::InitialIdle(_) if matches!(state, State::Granted | State::Launching) => {
             return Some(Event::StartSeenIdle);
         }
-        TurnEvidence::StartedStopped if state == State::Granted => {
+        TurnEvidence::StartedStopped if matches!(state, State::Granted | State::Launching) => {
             return Some(Event::StartSeenStopped);
         }
         TurnEvidence::StillIdle => return None,
@@ -470,13 +592,18 @@ fn event(state: State, now: Now<'_>) -> Option<Event> {
         State::Running if now.held => None,
         State::Starting | State::Running => Some(Event::Freed),
         State::Waiting | State::Granted if now.access == Access::Closed => Some(Event::Left),
-        State::Granted if now.expires.is_some_and(|expires| now.at >= expires) => {
+        State::Granted
+            if !now.must_redeem && now.expires.is_some_and(|expires| now.at >= expires) =>
+        {
             Some(Event::Lapsed)
         }
         State::NotStartable if now.access == Access::Joins => Some(Event::BecomesStartable),
-        State::NotStartable | State::Waiting | State::Granted | State::Stopped | State::Done => {
-            None
-        }
+        State::NotStartable
+        | State::Waiting
+        | State::Granted
+        | State::Launching
+        | State::Stopped
+        | State::Done => None,
     }
 }
 
@@ -536,17 +663,24 @@ fn apply(
     pauses: &mut Pauses,
 ) -> Vec<WaitLine> {
     let mut lines = Vec::new();
+    let ungranted = step.effects.contains(&Effect::LogUngranted)
+        || (record.ungranted && step.effects.contains(&Effect::LogContinued));
     for effect in step.effects {
         let Some(mark) = logged(*effect) else {
             continue;
         };
         let mut line = WaitLine::new(now, mark, &record.project, id, record.job);
         line.go_at = record.go_at;
+        if matches!(mark, Line::Redeemed | Line::Revoked | Line::LaunchFailed)
+            || (mark == Line::Started && step.effects.contains(&Effect::KeepClaim))
+        {
+            line.admission.clone_from(&record.reservation);
+        }
         if mark == Line::Started {
             if let SelfCompletion::ReportAfter(round) = record.self_completion {
                 line.report_before_start = Some(round);
             }
-            line.ungranted = step.effects.contains(&Effect::LogUngranted);
+            line.ungranted = ungranted;
             line.continued = *effect == Effect::LogContinued;
             if !line.continued {
                 starts.insert(record.project.clone(), now);
@@ -554,6 +688,8 @@ fn apply(
         }
         if *effect == Effect::LogIdleStart {
             line.terminal_turn = idle_launch.cloned();
+        } else if *effect == Effect::LogRedeemed {
+            line.terminal_turn.clone_from(&record.terminal_turn);
         }
         lines.push(line);
     }
@@ -567,10 +703,20 @@ fn apply(
         .flatten();
     record.state = step.to;
     record.granted = None;
-    record.terminal_turn = idle_launch
-        .filter(|_| step.effects.contains(&Effect::LogIdleStart))
-        .cloned();
-    record.ungranted = step.effects.contains(&Effect::LogUngranted);
+    if step.effects.contains(&Effect::KeepClaim)
+        && let Some(pin) = record.reservation.take()
+    {
+        retain_started(&mut record.started_claims, &pin);
+    }
+    if step.effects.contains(&Effect::ReleaseReservation) {
+        record.reservation = None;
+    }
+    if !step.effects.contains(&Effect::LogRedeemed) {
+        record.terminal_turn = idle_launch
+            .filter(|_| step.effects.contains(&Effect::LogIdleStart))
+            .cloned();
+    }
+    record.ungranted = ungranted;
     lines
 }
 
@@ -619,6 +765,7 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
                 record = Record {
                     project: record.project,
                     go_at: record.go_at,
+                    started_claims: record.started_claims,
                     ..Record::new(id)
                 };
             }
@@ -643,6 +790,7 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
                     },
                     held: record.holds_self()
                         && !record.self_finished(done, seen.reports.get(id).copied()),
+                    must_redeem: record.reservation.is_some(),
                     expires: record.granted.map(|(at, _)| expiry(at)),
                     at: seen.now,
                 },
@@ -678,6 +826,7 @@ fn act(
     seen: &Seen<'_>,
     open: &Open<'_>,
     action: Action<'_>,
+    checked: &BTreeMap<String, AdmissionGrant>,
 ) -> Result<Vec<WaitLine>, Refusal> {
     let Replayed {
         records,
@@ -686,16 +835,23 @@ fn act(
         built,
     } = replayed;
     let (ticket, event) = match action {
-        Action::Ask { ticket, job } => {
-            if !job.finishing() {
-                return Err(Refusal::NotFinishing);
-            }
-            if !built.contains(ticket) && !seen.built.contains(ticket) {
-                return Err(Refusal::NoBuild);
-            }
-            (ticket, Event::FinishingAsked)
+        Action::Ask { job, .. } if !job.finishing() => return Err(Refusal::NotFinishing),
+        Action::Ask { ticket, .. } if !built.contains(ticket) && !seen.built.contains(ticket) => {
+            return Err(Refusal::NoBuild);
         }
+        Action::Ask { ticket, .. } => (ticket, Event::FinishingAsked),
         Action::TakeSelf { ticket } => (ticket, Event::TurnWorking),
+        Action::Redeem {
+            ticket, as_self, ..
+        } => (
+            ticket,
+            if as_self {
+                Event::SelfRedeemed
+            } else {
+                Event::Redeemed
+            },
+        ),
+        Action::LaunchFailed { ticket, .. } => (ticket, Event::LaunchFailed),
         Action::Release { ticket } => (ticket, Event::Freed),
     };
     let mut record = records
@@ -706,8 +862,10 @@ fn act(
     match action {
         Action::Ask { job, .. } => {
             let queued = matches!(record.state, State::Waiting | State::Granted);
-            if matches!(record.state, State::Starting | State::Running)
-                || (queued && record.job.finishing())
+            if matches!(
+                record.state,
+                State::Launching | State::Starting | State::Running
+            ) || (queued && record.job.finishing())
             {
                 return Err(Refusal::Queued(record.state));
             }
@@ -732,15 +890,21 @@ fn act(
             record.go_at = Some(inputs.go_at);
         }
         Action::TakeSelf { .. } if record.state == State::Granted => {
-            if record.finishing_grant() {
-                let baseline = seen
-                    .reports
-                    .get(ticket)
-                    .ok_or(Refusal::ReportsUnavailable)?;
-                record.self_completion = SelfCompletion::ReportAfter(*baseline);
+            if record.reservation.is_some() {
+                return Err(Refusal::NeedsRedemption);
             }
-            record.job = JobKind::SelfBuild;
+            start_self(&mut record, ticket, seen)?;
         }
+        Action::Redeem {
+            job, id, as_self, ..
+        } => {
+            let pin = checked
+                .get(ticket)
+                .filter(|pin| pin.id == id && record.job == job)
+                .ok_or(Refusal::NoRedemption)?;
+            prepare_redemption(&mut record, ticket, pin, as_self, seen)?;
+        }
+        Action::LaunchFailed { id, .. } => verify_failed_launch(&record, ticket, id, seen)?,
         Action::TakeSelf { .. } => return Err(Refusal::NoGrant),
         Action::Release { .. } if record.holds_self() => {}
         Action::Release { .. } => return Err(Refusal::NotSelf),
@@ -748,6 +912,8 @@ fn act(
     let step = lifecycle::step(record.state, event).map_err(|_refused| match action {
         Action::Ask { .. } => Refusal::Queued(record.state),
         Action::TakeSelf { .. } => Refusal::NoGrant,
+        Action::Redeem { .. } => Refusal::NoRedemption,
+        Action::LaunchFailed { .. } => Refusal::LaunchUnresolved,
         Action::Release { .. } => Refusal::NotSelf,
     })?;
     lines.extend(apply(
@@ -763,6 +929,53 @@ fn act(
     Ok(lines)
 }
 
+fn prepare_redemption(
+    record: &mut Record,
+    ticket: &str,
+    pin: &AdmissionGrant,
+    as_self: bool,
+    seen: &Seen<'_>,
+) -> Result<(), Refusal> {
+    let build = observation(seen, ticket);
+    if !as_self && seen.live_builds.contains_key(ticket) && build.is_none() {
+        return Err(Refusal::LaunchUnresolved);
+    }
+    record.reservation = Some(pin.clone());
+    record.terminal_turn = build.map(|build| build.identity.clone());
+    if as_self {
+        start_self(record, ticket, seen)?;
+    }
+    Ok(())
+}
+
+fn verify_failed_launch(
+    record: &Record,
+    ticket: &str,
+    id: usize,
+    seen: &Seen<'_>,
+) -> Result<(), Refusal> {
+    if record.reservation.as_ref().is_none_or(|pin| pin.id != id)
+        || seen.live_builds.contains_key(ticket)
+            && observation(seen, ticket)
+                .is_none_or(|build| build.changed_since(record.terminal_turn.as_ref()))
+    {
+        return Err(Refusal::LaunchUnresolved);
+    }
+    Ok(())
+}
+
+fn start_self(record: &mut Record, ticket: &str, seen: &Seen<'_>) -> Result<(), Refusal> {
+    if record.finishing_grant() {
+        let baseline = seen
+            .reports
+            .get(ticket)
+            .ok_or(Refusal::ReportsUnavailable)?;
+        record.self_completion = SelfCompletion::ReportAfter(*baseline);
+    }
+    record.job = JobKind::SelfBuild;
+    Ok(())
+}
+
 /// The history line an effect writes. The started line carries
 /// `LogUngranted`; the lapsed line records the pause; notices, warnings and
 /// the rerank belong to the rank that follows or to later work.
@@ -775,11 +988,17 @@ const fn logged(effect: Effect) -> Option<Line> {
         Effect::LogFreed => Some(Line::Freed),
         Effect::LogLapsed => Some(Line::Lapsed),
         Effect::LogGranted => Some(Line::Granted),
+        Effect::LogRedeemed => Some(Line::Redeemed),
+        Effect::LogRevoked => Some(Line::Revoked),
+        Effect::LogLaunchFailed => Some(Line::LaunchFailed),
         Effect::LogUngranted
         | Effect::Notify
         | Effect::Warn
         | Effect::PauseProject
-        | Effect::Rerank => None,
+        | Effect::Rerank
+        | Effect::ReserveClaim
+        | Effect::ReleaseReservation
+        | Effect::KeepClaim => None,
     }
 }
 
@@ -795,16 +1014,32 @@ fn turn_evidence<'a>(
 ) -> TurnEvidence<'a> {
     let build = observation(seen, ticket);
     let tracked = build.zip(record.terminal_turn.as_ref());
+    if record.state == State::Launching {
+        let Some(build) = build.filter(|build| {
+            record
+                .reservation
+                .as_ref()
+                .is_some_and(|pin| build.proves_launch(pin.id, record.terminal_turn.as_ref()))
+        }) else {
+            return TurnEvidence::Stopped;
+        };
+        return if working {
+            TurnEvidence::Working
+        } else if let Some(turn) = build.initial_idle_turn() {
+            TurnEvidence::InitialIdle(turn)
+        } else {
+            TurnEvidence::StartedStopped
+        };
+    }
     if working {
         if matches!(record.state, State::Starting | State::Stopped)
-            && record.job == JobKind::New
             && tracked.is_some_and(|(build, before)| build.is_working_turn(before))
         {
             return TurnEvidence::LaunchContinues;
         }
         return TurnEvidence::Working;
     }
-    if record.job == JobKind::New
+    if (record.job == JobKind::New || record.state == State::Starting)
         && let Some(turn) = build.and_then(BuildObservation::initial_idle_turn)
     {
         if record.state == State::Starting && record.terminal_turn.as_ref() == Some(turn) {
@@ -833,6 +1068,7 @@ fn grant(
     grants: &[super::Grant],
     places: &BTreeMap<&str, usize>,
     seen: &Seen<'_>,
+    mut pins: BTreeMap<String, AdmissionGrant>,
 ) -> Vec<WaitLine> {
     let now = seen.now;
     let mut lines = Vec::new();
@@ -840,9 +1076,18 @@ fn grant(
         let Some(record) = records.get_mut(&grant.ticket) else {
             continue;
         };
-        let Ok(step) = lifecycle::step(record.state, Event::Ranked) else {
+        let pin = pins.remove(&grant.ticket);
+        let event = if pin.is_some() {
+            Event::Admitted
+        } else {
+            Event::Ranked
+        };
+        let Ok(step) = lifecycle::step(record.state, event) else {
             continue;
         };
+        if step.effects.contains(&Effect::ReserveClaim) {
+            record.reservation = pin;
+        }
         if step.effects.contains(&Effect::LogGranted) {
             let mut line = WaitLine::new(
                 now,
@@ -856,6 +1101,7 @@ fn grant(
             line.why = Some(grant.why);
             line.go_at = record.go_at;
             line.total = Some(seen.settings.total);
+            line.admission.clone_from(&record.reservation);
             if record.job == JobKind::FixRound {
                 line.terminal_turn =
                     observation(seen, &grant.ticket).map(|build| build.identity.clone());
@@ -908,6 +1154,7 @@ fn live(records: &Records) -> Vec<Live> {
                 slot,
                 at,
                 expires,
+                admission: record.reservation.clone(),
             })
         })
         .collect();
@@ -944,7 +1191,7 @@ pub fn report_tickets<'a>(history: &'a [WaitLine], action: Option<Action<'_>>) -
             (line.event == Line::Started && line.report_before_start.is_some())
                 || (line.event == Line::Granted
                     && line.job.finishing()
-                    && matches!(action, Some(Action::TakeSelf { ticket }) if ticket == line.ticket))
+                    && matches!(action, Some(Action::TakeSelf { ticket } | Action::Redeem { ticket, as_self: true, .. }) if ticket == line.ticket))
         })
         .map(|line| line.ticket.as_str())
         .collect()
@@ -985,11 +1232,13 @@ pub fn act_on(
 pub struct CollisionProject {
     pub git: GitSnapshot,
     pub intents: BTreeMap<String, Footprint>,
+    pub enforce: bool,
 }
 
-/// Rank normally, recording collision evidence in history only.
+/// Rank with the prefetched collision input. Only opted-in targets restrict grants.
 /// # Errors
-/// Refuses the same coordinator actions as [`act_on`].
+/// Refuses legacy actions that have no effect. A refusal after revalidation is
+/// in the reading so the caller saves the new facts before returning it.
 pub fn read_with_collisions(
     history: &[WaitLine],
     seen: &Seen<'_>,
@@ -998,16 +1247,29 @@ pub fn read_with_collisions(
 ) -> Result<Reading, Refusal> {
     let open = Open::new(seen);
     let (mut replayed, mut lines) = observed(history, seen, &open);
+    let read = CollisionRead { projects, history };
+    let checked = revalidate(&read, seen, &mut replayed, &mut lines);
+    let mut refused = None;
     if let Some(action) = action {
-        lines.extend(act(&mut replayed, seen, &open, action)?);
+        match act(&mut replayed, seen, &open, action, &checked) {
+            Ok(events) => lines.extend(events),
+            Err(reason)
+                if matches!(action, Action::Redeem { .. } | Action::LaunchFailed { .. })
+                    || lines.iter().any(|line| line.event == Line::Revoked) =>
+            {
+                refused = Some(reason);
+            }
+            Err(reason) => return Err(reason),
+        }
     }
-    Ok(rank_and_report(
-        replayed,
-        lines,
-        seen,
-        &open,
-        CollisionRead { projects, history },
-    ))
+    let mut reading = rank_and_report(replayed, lines, seen, &open, read);
+    if let Some(reason) = refused {
+        reading
+            .admission
+            .get_or_insert_with(Box::default)
+            .action_refusal = Some(reason);
+    }
+    Ok(reading)
 }
 
 fn score(
@@ -1016,6 +1278,7 @@ fn score(
     ticket: &str,
     job: JobKind,
     past: Option<&CollisionPast<'_>>,
+    record: Option<&Record>,
     rosters: &BTreeMap<Target, &RosterMark>,
 ) -> Option<CollisionObservation> {
     let project = projects.get(prefix(ticket))?;
@@ -1036,8 +1299,16 @@ fn score(
         missing.insert(Missing::TargetTip);
     }
     let mut footprint = project.intents.get(ticket).cloned().unwrap_or_default();
-    if let Some(build) = git.builds.get(ticket) {
+    let build = git.builds.get(ticket);
+    let handoff = handoff_head(git, ticket, past, roster_at.is_some());
+    if let Some(build) = build {
         footprint.add(&build.footprint);
+    }
+    if let Some(prior) = record.and_then(|record| record.started_claims.get(git.target.as_ref()?))
+        && handoff.is_none()
+        && !build.is_some_and(|build| build.abandoned)
+    {
+        footprint.add(prior);
     }
     for pull in claims.iter().filter(|claim| {
         git.target.as_ref() == Some(&claim.target)
@@ -1066,19 +1337,17 @@ fn score(
             .map_or(&empty_baseline, |past| &past.confirmed_overlaps),
     }
     .observe();
-    result.handed_off_head = handoff_head(git, ticket, past, roster_at.is_some());
+    result.handed_off_head = handoff;
     Some(result)
 }
 
-/// Build claims use the newest slot state but only pre-lock Git evidence.
-fn claims(
+type Claims = BTreeMap<(Target, String), Claim>;
+
+fn pull_claims(
     projects: &BTreeMap<String, CollisionProject>,
-    seen: &Seen<'_>,
-    records: &Records,
     rosters: &BTreeMap<Target, &RosterMark>,
-    past: &BTreeMap<&str, CollisionPast<'_>>,
-) -> Vec<Claim> {
-    let mut claims = BTreeMap::new();
+) -> Claims {
+    let mut claims = Claims::new();
     for project in projects.values() {
         let Some(mark) = project.git.roster.as_ref() else {
             continue;
@@ -1106,6 +1375,18 @@ fn claims(
                 .or_insert_with(|| pull.clone());
         }
     }
+    claims
+}
+
+/// Build claims use the newest slot state but only pre-lock Git evidence.
+fn claims(
+    projects: &BTreeMap<String, CollisionProject>,
+    seen: &Seen<'_>,
+    records: &Records,
+    rosters: &BTreeMap<Target, &RosterMark>,
+    past: &BTreeMap<&str, CollisionPast<'_>>,
+) -> Vec<Claim> {
+    let mut claims = pull_claims(projects, rosters);
     for (prefix, project) in projects {
         let git = &project.git;
         let Some(target) = &git.target else {
@@ -1124,21 +1405,16 @@ fn claims(
             .filter(|id| self::prefix(id) == prefix)
             .collect();
         for id in ids {
-            let state = records.get(id).map(|record| record.state);
-            let active = matches!(
-                state,
-                Some(State::Granted | State::Starting | State::Running)
-            );
+            let record = records.get(id);
+            let state = record.map(|record| record.state);
+            let active = record.is_some_and(Record::active);
             let build = git.builds.get(id);
             let history = past.get(id);
-            if !active
-                && (build.is_some_and(|b| b.abandoned)
-                    || handoff_head(git, id, history, rosters.contains_key(target)).is_some())
-            {
-                continue;
-            }
+            let transferred = build.is_some_and(|b| b.abandoned)
+                || handoff_head(git, id, history, rosters.contains_key(target)).is_some();
             let has_build = seen.live_builds.contains_key(id)
                 || state == Some(State::Stopped)
+                || record.is_some_and(|r| !r.started_claims.is_empty())
                 || history.is_some_and(|past| past.started && past.latest.is_some());
             if !active && !has_build && build.is_none_or(|b| b.footprint.paths.is_empty()) {
                 continue;
@@ -1157,20 +1433,67 @@ fn claims(
                         .extend(before.footprint.paths.iter().cloned());
                 }
             }
-            claims.insert(
-                (target.clone(), id.to_owned()),
-                Claim {
-                    source: id.to_owned(),
-                    owners: BTreeSet::from([id.to_owned()]),
-                    target: target.clone(),
-                    active,
-                    footprint,
-                    head: build.and_then(|b| b.head.clone()),
-                },
-            );
+            let claim = |target: &Target, footprint| Claim {
+                source: id.to_owned(),
+                owners: BTreeSet::from([id.to_owned()]),
+                target: target.clone(),
+                active,
+                footprint,
+                head: build.and_then(|b| b.head.clone()),
+            };
+            if let Some(record) = record {
+                // A changed declaration, missing observation, or changed target
+                // cannot silently clear a reserved or unpublished path.
+                for (held_target, held) in record.retained_claims(transferred.then_some(target)) {
+                    if held_target == target {
+                        footprint.add(held);
+                    } else {
+                        claims
+                            .entry((held_target.clone(), id.to_owned()))
+                            .and_modify(|current| current.footprint.add(held))
+                            .or_insert_with(|| claim(held_target, held.clone()));
+                    }
+                }
+            }
+            if active || !transferred {
+                claims.insert((target.clone(), id.to_owned()), claim(target, footprint));
+            }
         }
     }
+    retain_unresolved_targets(projects, records, &mut claims);
     claims.into_values().collect()
+}
+
+fn retain_unresolved_targets(
+    projects: &BTreeMap<String, CollisionProject>,
+    records: &Records,
+    claims: &mut Claims,
+) {
+    for (id, record) in records {
+        if projects
+            .get(&record.project)
+            .is_some_and(|project| project.git.target.is_some())
+        {
+            continue;
+        }
+        for (target, held) in record.retained_claims(None) {
+            let mut footprint = held.clone();
+            if record.started_claims.contains_key(target) {
+                footprint.complete = false;
+            }
+            claims
+                .entry((target.clone(), id.clone()))
+                .and_modify(|claim| claim.footprint.add(&footprint))
+                .or_insert_with(|| Claim {
+                    source: id.clone(),
+                    owners: BTreeSet::from([id.clone()]),
+                    target: target.clone(),
+                    active: record.active(),
+                    footprint,
+                    head: None,
+                });
+        }
+    }
 }
 
 /// The history replayed, the reading coordinator's pause lifted and what is
@@ -1215,18 +1538,12 @@ fn handoff_head(
     .then(|| head.clone())
 }
 
-fn evidence(
-    read: &CollisionRead<'_>,
-    seen: &Seen<'_>,
-    records: &Records,
-    lines: &[WaitLine],
-    rosters: &BTreeMap<Target, &RosterMark>,
-) -> BTreeMap<String, (JobKind, CollisionObservation)> {
-    if read.projects.is_empty() {
-        return BTreeMap::new();
-    }
+fn collision_past<'a>(
+    history: &'a [WaitLine],
+    lines: &'a [WaitLine],
+) -> BTreeMap<&'a str, CollisionPast<'a>> {
     let mut past: BTreeMap<&str, CollisionPast<'_>> = BTreeMap::new();
-    for line in read.history.iter().chain(lines.iter()) {
+    for line in history.iter().chain(lines.iter()) {
         let journal = past.entry(line.ticket.as_str()).or_default();
         if line.event == Line::Startable {
             journal.finishing_job = line.job.finishing().then_some(line.job);
@@ -1241,13 +1558,32 @@ fn evidence(
             journal.handoff = observation.handed_off_head.as_ref().map(|_| observation);
         }
     }
+    past
+}
+
+fn evidence(
+    read: &CollisionRead<'_>,
+    seen: &Seen<'_>,
+    records: &Records,
+    lines: &[WaitLine],
+    rosters: &BTreeMap<Target, &RosterMark>,
+) -> BTreeMap<String, (JobKind, CollisionObservation)> {
+    if read.projects.is_empty() {
+        return BTreeMap::new();
+    }
+    let past = collision_past(read.history, lines);
     let claims = claims(read.projects, seen, records, rosters, &past);
     let candidates: BTreeMap<&str, JobKind> = records
         .iter()
         .filter(|(_, r)| {
             matches!(
                 r.state,
-                State::Waiting | State::Granted | State::Starting | State::Running | State::Stopped
+                State::Waiting
+                    | State::Granted
+                    | State::Launching
+                    | State::Starting
+                    | State::Running
+                    | State::Stopped
             )
         })
         .map(|(id, r)| (id.as_str(), r.job))
@@ -1268,7 +1604,15 @@ fn evidence(
     candidates
         .into_iter()
         .filter_map(|(id, job)| {
-            let observation = score(read.projects, &claims, id, job, past.get(id), rosters)?;
+            let observation = score(
+                read.projects,
+                &claims,
+                id,
+                job,
+                past.get(id),
+                records.get(id),
+                rosters,
+            )?;
             Some((id.to_owned(), (job, observation)))
         })
         .collect()
@@ -1288,7 +1632,8 @@ fn current_rosters<'a>(
         };
         let prior = past.get(&mark.target);
         if now.duration_since(mark.at) > SignedDuration::from_mins(5)
-            || git.previous_roster.as_ref() != prior
+            || (git.previous_roster.as_ref() != prior
+                && !prior.is_some_and(|p| p.pulls == mark.pulls))
         {
             continue;
         }
@@ -1302,30 +1647,96 @@ fn current_rosters<'a>(
     rosters
 }
 
-/// Rank the waiting jobs into free slots and report the read.
-fn rank_and_report(
-    replayed: Replayed,
-    mut lines: Vec<WaitLine>,
+/// Check unused grants before either a launcher or the ranker can use them.
+fn revalidate(
+    read: &CollisionRead<'_>,
     seen: &Seen<'_>,
-    open: &Open<'_>,
-    read: CollisionRead<'_>,
-) -> Reading {
-    let Replayed {
-        mut records,
-        starts,
-        pauses,
-        ..
-    } = replayed;
+    replayed: &mut Replayed,
+    lines: &mut Vec<WaitLine>,
+) -> BTreeMap<String, AdmissionGrant> {
+    if !read.projects.values().any(|project| project.enforce)
+        && !replayed
+            .records
+            .values()
+            .any(|record| record.state == State::Granted && record.reservation.is_some())
+    {
+        return BTreeMap::new();
+    }
+    let prior = collision::rosters(read.history);
+    let rosters = current_rosters(read.projects, &prior, seen.now);
+    let past = collision_past(read.history, lines);
+    let claims = claims(read.projects, seen, &replayed.records, &rosters, &past);
+    let mut checked = BTreeMap::new();
+    let mut releases = Vec::new();
+    for (id, record) in &replayed.records {
+        if record.state != State::Granted {
+            continue;
+        }
+        let project = read
+            .projects
+            .get(&record.project)
+            .filter(|_| enforced(read.projects, &record.project));
+        if record.reservation.is_none() && project.is_none() {
+            continue;
+        }
+        let observation = score(
+            read.projects,
+            &claims,
+            id,
+            record.job,
+            past.get(id.as_str()),
+            Some(record),
+            &rosters,
+        );
+        let valid = project.and_then(|project| {
+            record.reservation.as_ref()?.recheck(
+                observation.as_ref()?,
+                project.intents.get(id).cloned().unwrap_or_default(),
+            )
+        });
+        if let Some(pin) = valid {
+            if record.granted.is_some_and(|(at, _)| seen.now >= expiry(at)) {
+                releases.push((id.clone(), Event::Lapsed, observation));
+            } else {
+                checked.insert(id.clone(), pin);
+            }
+        } else {
+            releases.push((id.clone(), Event::Invalidated, observation));
+        }
+    }
+    for (id, event, observation) in releases {
+        if let Some(record) = replayed.records.get_mut(&id)
+            && let Ok(step) = lifecycle::step(record.state, event)
+        {
+            lines.extend(
+                apply(
+                    record,
+                    &id,
+                    &step,
+                    seen.now,
+                    None,
+                    &mut replayed.starts,
+                    &mut replayed.pauses,
+                )
+                .into_iter()
+                .map(|mut line| {
+                    line.collision.clone_from(&observation);
+                    line
+                }),
+            );
+        }
+    }
+    checked
+}
 
-    let waiting: Vec<Job> = records
-        .iter()
-        .filter(|(_, record)| record.state == State::Waiting)
-        .filter_map(|(id, record)| {
-            let mut job = open.job(id, record.job)?.clone();
-            job.kind = record.job;
-            Some(job)
-        })
-        .collect();
+struct SlotUse {
+    occupied: Vec<Occupied>,
+    self_builds: Vec<Occupied>,
+    ungranted: Vec<Occupied>,
+    launching: Vec<Launch>,
+}
+
+fn slot_use(records: &Records, seen: &Seen<'_>) -> SlotUse {
     let occupant = |(id, record): (&String, &Record)| Occupied {
         ticket: id.clone(),
         project: record.project.clone(),
@@ -1337,10 +1748,33 @@ fn rank_and_report(
         .collect();
     let ungranted: Vec<Occupied> = records
         .iter()
-        .filter(|(_, record)| record.state == State::Running && record.ungranted)
+        .filter(|(id, record)| {
+            (matches!(record.state, State::Starting | State::Running) && record.ungranted)
+                || (record.state == State::Launching && seen.working.contains(*id))
+        })
         .map(occupant)
         .collect();
+    let launching: Vec<Launch> = records
+        .iter()
+        .filter_map(|(id, record)| {
+            if record.state != State::Launching {
+                return None;
+            }
+            Some(Launch {
+                ticket: id.clone(),
+                project: record.project.clone(),
+                job: record.job,
+                admission: record.reservation.clone()?,
+            })
+        })
+        .collect();
     let mut occupied: Vec<Occupied> = seen.running.to_vec();
+    occupied.extend(
+        records
+            .iter()
+            .filter(|(id, record)| record.state == State::Launching && !seen.working.contains(*id))
+            .map(occupant),
+    );
     occupied.extend(self_builds.iter().cloned());
     occupied.extend(
         records
@@ -1348,49 +1782,288 @@ fn rank_and_report(
             .filter(|(_, record)| matches!(record.state, State::Granted | State::Starting))
             .map(occupant),
     );
-    let previous_rosters = collision::rosters(read.history);
-    let rosters = current_rosters(read.projects, &previous_rosters, seen.now);
-    let mut scores = evidence(&read, seen, &records, &lines, &rosters);
-    let places: BTreeMap<&str, usize> = line(&waiting, &occupied, seen.settings, &starts)
+    SlotUse {
+        occupied,
+        self_builds,
+        ungranted,
+        launching,
+    }
+}
+
+type Scores = BTreeMap<String, (JobKind, CollisionObservation)>;
+
+struct Ranked {
+    grants: Vec<super::Grant>,
+    pins: BTreeMap<String, AdmissionGrant>,
+    waits: BTreeMap<String, CollisionVerdict>,
+    scores: Scores,
+}
+
+struct AdmissionRank<'a> {
+    projects: &'a BTreeMap<String, CollisionProject>,
+    rosters: &'a BTreeMap<Target, &'a RosterMark>,
+    past: BTreeMap<&'a str, CollisionPast<'a>>,
+    claims: Vec<Claim>,
+    next_id: usize,
+}
+
+impl AdmissionRank<'_> {
+    fn score(&self, job: &Job, records: &Records) -> Option<CollisionObservation> {
+        score(
+            self.projects,
+            &self.claims,
+            &job.ticket,
+            job.kind,
+            self.past.get(job.ticket.as_str()),
+            records.get(&job.ticket),
+            self.rosters,
+        )
+    }
+
+    fn offer(&mut self, job: &Job, records: &Records, ranked: &mut Ranked) -> bool {
+        let Some(project) = self
+            .projects
+            .get(&job.project)
+            .filter(|_| enforced(self.projects, &job.project))
+        else {
+            return true;
+        };
+        let Some(record) = records.get(&job.ticket) else {
+            return false;
+        };
+        let observation = self.score(job, records);
+        let pin = self.next_id.checked_add(1).and_then(|id| {
+            AdmissionGrant::checked(
+                id,
+                observation.as_ref()?,
+                project
+                    .intents
+                    .get(&job.ticket)
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        });
+        let event = if pin.is_some() {
+            Event::Admitted
+        } else {
+            Event::CollisionBlocked
+        };
+        let Ok(step) = lifecycle::step(record.state, event) else {
+            return false;
+        };
+        if let Some(pin) = pin.filter(|_| step.effects.contains(&Effect::ReserveClaim)) {
+            self.next_id = pin.id;
+            for claim in self
+                .claims
+                .iter_mut()
+                .filter(|claim| claim.source == job.ticket)
+            {
+                claim.active = true;
+            }
+            self.claims.push(Claim {
+                source: job.ticket.clone(),
+                owners: BTreeSet::from([job.ticket.clone()]),
+                target: pin.target.clone(),
+                active: true,
+                footprint: pin.footprint.clone(),
+                head: None,
+            });
+            ranked.pins.insert(job.ticket.clone(), pin);
+            if let Some(observation) = observation {
+                ranked
+                    .scores
+                    .insert(job.ticket.clone(), (job.kind, observation));
+            }
+        }
+        step.to == State::Granted
+    }
+}
+
+fn select(
+    read: &CollisionRead<'_>,
+    seen: &Seen<'_>,
+    replayed: &Replayed,
+    lines: &[WaitLine],
+    rosters: &BTreeMap<Target, &RosterMark>,
+    waiting: &[Job],
+    occupied: &[Occupied],
+) -> Ranked {
+    let mut ranked = Ranked {
+        grants: Vec::new(),
+        pins: BTreeMap::new(),
+        waits: BTreeMap::new(),
+        scores: evidence(read, seen, &replayed.records, lines, rosters),
+    };
+    let paused = paused(&replayed.pauses);
+    let skip: BTreeSet<_> = lines
+        .iter()
+        .filter(|line| matches!(line.event, Line::Revoked | Line::LaunchFailed))
+        .map(|line| line.ticket.as_str())
+        .collect();
+    let candidates: Vec<_> = waiting
+        .iter()
+        .filter(|job| !skip.contains(job.ticket.as_str()))
+        .cloned()
+        .collect();
+    if !read.projects.values().any(|project| project.enforce) {
+        ranked.grants = rank(
+            &candidates,
+            occupied,
+            seen.settings,
+            &paused,
+            &replayed.starts,
+        );
+        return ranked;
+    }
+    let past = collision_past(read.history, lines);
+    let mut admission = AdmissionRank {
+        projects: read.projects,
+        rosters,
+        claims: claims(read.projects, seen, &replayed.records, rosters, &past),
+        past,
+        next_id: read.history.len().saturating_add(lines.len()),
+    };
+    ranked.grants = rank::rank_admitted(
+        &candidates,
+        occupied,
+        seen.settings,
+        &paused,
+        &replayed.starts,
+        |job| admission.offer(job, &replayed.records, &mut ranked),
+    );
+    for job in waiting.iter().filter(|job| {
+        enforced(read.projects, &job.project) && !ranked.pins.contains_key(&job.ticket)
+    }) {
+        if let Some(observation) = admission.score(job, &replayed.records) {
+            if observation.verdict != CollisionVerdict::Clear {
+                ranked
+                    .waits
+                    .insert(job.ticket.clone(), observation.verdict.clone());
+            }
+            ranked
+                .scores
+                .insert(job.ticket.clone(), (job.kind, observation));
+        }
+    }
+    ranked
+}
+
+fn write_rank(
+    lines: &mut Vec<WaitLine>,
+    ranked: &mut Ranked,
+    records: &mut Records,
+    occupied: &mut Vec<Occupied>,
+    waiting: &[Job],
+    seen: &Seen<'_>,
+    starts: &Starts,
+) {
+    let ranked_waiting: Vec<_> = waiting
+        .iter()
+        .filter(|job| !ranked.waits.contains_key(&job.ticket))
+        .cloned()
+        .collect();
+    let places: BTreeMap<_, _> = line(&ranked_waiting, occupied, seen.settings, starts)
         .into_iter()
         .zip(1_usize..)
         .map(|((job, _), place)| (job.ticket.as_str(), place))
         .collect();
-    for line in &mut lines {
-        if line.event == Line::Waiting {
-            line.place = places.get(line.ticket.as_str()).copied();
-        }
-        if line.event == Line::Started {
-            line.collision = scores
-                .remove(line.ticket.as_str())
-                .map(|(_, observation)| observation);
+    let mut attach_score = |line: &mut WaitLine| {
+        line.collision = ranked
+            .scores
+            .remove(line.ticket.as_str())
+            .map(|(_, observation)| observation);
+    };
+    for line in lines.iter_mut() {
+        match line.event {
+            Line::Waiting => line.place = places.get(line.ticket.as_str()).copied(),
+            Line::Started => attach_score(line),
+            Line::Startable
+            | Line::Granted
+            | Line::Freed
+            | Line::Lapsed
+            | Line::Left
+            | Line::Seen
+            | Line::Collision
+            | Line::Redeemed
+            | Line::Revoked
+            | Line::LaunchFailed => {}
         }
     }
+    let mut granted = grant(
+        records,
+        occupied,
+        &ranked.grants,
+        &places,
+        seen,
+        std::mem::take(&mut ranked.pins),
+    );
+    for line in &mut granted {
+        attach_score(line);
+    }
+    lines.extend(granted);
+}
 
-    let grants = rank(
+/// Rank the waiting jobs into free slots and report the read.
+fn rank_and_report(
+    replayed: Replayed,
+    mut lines: Vec<WaitLine>,
+    seen: &Seen<'_>,
+    open: &Open<'_>,
+    read: CollisionRead<'_>,
+) -> Reading {
+    let waiting: Vec<_> = replayed
+        .records
+        .iter()
+        .filter(|(_, record)| record.state == State::Waiting)
+        .filter_map(|(id, record)| {
+            let mut job = open.job(id, record.job)?.clone();
+            job.kind = record.job;
+            Some(job)
+        })
+        .collect();
+    let SlotUse {
+        mut occupied,
+        self_builds,
+        ungranted,
+        launching,
+    } = slot_use(&replayed.records, seen);
+    let previous_rosters = collision::rosters(read.history);
+    let rosters = current_rosters(read.projects, &previous_rosters, seen.now);
+    let mut ranked = select(
+        &read, seen, &replayed, &lines, &rosters, &waiting, &occupied,
+    );
+    let Replayed {
+        mut records,
+        starts,
+        ..
+    } = replayed;
+    write_rank(
+        &mut lines,
+        &mut ranked,
+        &mut records,
+        &mut occupied,
         &waiting,
-        &occupied,
-        seen.settings,
-        &paused(&pauses),
+        seen,
         &starts,
     );
-    lines.extend(
-        grant(&mut records, &mut occupied, &grants, &places, seen)
-            .into_iter()
-            .map(|mut line| {
-                line.collision = scores
-                    .remove(line.ticket.as_str())
-                    .map(|(_, observation)| observation);
-                line
-            }),
-    );
+    let Ranked {
+        grants,
+        waits: collision_waits,
+        scores,
+        ..
+    } = ranked;
     lines.extend(collision_changes(read.history, &records, seen.now, scores));
     lines.extend(roster_changes(&previous_rosters, rosters, seen.now));
     let left: Vec<Job> = waiting
         .into_iter()
         .filter(|job| !grants.iter().any(|grant| grant.ticket == job.ticket))
         .collect();
-    let order = line(&left, &occupied, seen.settings, &starts);
+    let admissible: Vec<_> = left
+        .iter()
+        .filter(|job| !collision_waits.contains_key(&job.ticket))
+        .cloned()
+        .collect();
+    let order = line(&admissible, &occupied, seen.settings, &starts);
     Reading {
         lines,
         granted: live(&records),
@@ -1408,7 +2081,25 @@ fn rank_and_report(
         free: seen.settings.total.saturating_sub(occupied.len()),
         self_builds,
         ungranted,
+        admission: (!collision_waits.is_empty() || !launching.is_empty()).then(|| {
+            Box::new(AdmissionReading {
+                waits: collision_waits,
+                launching,
+                action_refusal: None,
+            })
+        }),
     }
+}
+
+fn enforced(projects: &BTreeMap<String, CollisionProject>, prefix: &str) -> bool {
+    projects.get(prefix).is_some_and(|project| {
+        project.enforce
+            || project.git.target.as_ref().is_some_and(|target| {
+                projects
+                    .values()
+                    .any(|peer| peer.enforce && peer.git.target.as_ref() == Some(target))
+            })
+    })
 }
 
 fn collision_changes(
@@ -1447,7 +2138,7 @@ fn roster_changes(
         .filter_map(|(target, mark)| {
             let previous = prior.get(&target);
             let same = previous.is_some_and(|p| p.pulls == mark.pulls);
-            if same && previous.is_some_and(|p| p.at == mark.at) {
+            if same && previous.is_some_and(|p| p.at >= mark.at) {
                 return None;
             }
             let mut line = WaitLine::new(now, Line::Collision, "", "", JobKind::New);
@@ -1510,6 +2201,7 @@ pub fn standings(history: &[WaitLine], now: Timestamp) -> BTreeMap<String, Stand
                 State::Granted => Standing::Granted(record.job),
                 State::Running if record.job == JobKind::SelfBuild => Standing::SelfBuild,
                 State::NotStartable
+                | State::Launching
                 | State::Starting
                 | State::Running
                 | State::Stopped
