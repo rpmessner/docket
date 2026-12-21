@@ -9,7 +9,7 @@ import statistics
 import subprocess
 import tempfile
 from collections import Counter, defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -193,7 +193,7 @@ def scoring_metrics(project, rows):
         'unknowns': {'observations': unknown, 'missing_roster_or_input_reasons': dict(missing)} if counts else None,
         'hypothetical_waits': waits,
         'idle_slot_time_with_other_eligible_work': None,
-        'idle_slot_time_missing': 'wait history lacks per-read free slots and complete eligible jobs with scores',
+        'idle_slot_time_missing': 'no consecutive capacity snapshots for this project and target',
     }, candidates
 
 
@@ -574,6 +574,156 @@ def read_history(path):
     return rows, malformed
 
 
+# Window polls nominally every 3 s. Do not bridge more than one missed poll.
+CAPACITY_GAP = timedelta(seconds=6)
+READY_BUT_WAITING = {'project_cap', 'no_free_slot', 'lending_off'}
+
+
+@dataclass(frozen=True)
+class CapacityRead:
+    at: datetime
+    targets: dict
+    waiting: Counter
+    free: int
+    alternate_free: int | None
+    displaced: set
+    replacements: set
+
+
+def capacity_run(text, day, version):
+    if version == 1:
+        row = json.loads(text)
+        at, deltas = instant(row['at']), ()
+    else:
+        timestamp, payload, codes = text.rstrip('\n').split('\t')
+        row = json.loads(payload)
+        at = instant(timestamp)
+        if any(code not in '0123456' for code in codes):
+            raise ValueError('invalid capacity read delta')
+        deltas = tuple(map(int, codes))
+    if row['version'] != version:
+        raise ValueError('unsupported capacity snapshot version')
+    if at.date() != day or (at + timedelta(seconds=sum(deltas))).date() != day:
+        raise ValueError('wrong capacity snapshot day')
+    projects = {p['project']: p['target'] for p in row['projects']}
+    waiting = Counter(c['project'] for c in row['candidates'] if c['exclusion'] in READY_BUT_WAITING)
+    alternate = row['counterfactual']
+    actual_ids = {(g['project'], g['ticket']) for g in row['grants']}
+    alternate_ids = actual_ids if alternate is None else {(g['project'], g['ticket']) for g in alternate['grants']}
+    free, alternate_free = row['free_after'], None if alternate is None else alternate['free_after']
+    counts = (free,) if alternate is None else (free, alternate_free)
+    if any(type(n) is not int or n < 0 for n in counts):
+        raise ValueError('invalid free slot count')
+    if not all(isinstance(p, str) and isinstance(t, str) for p, t in actual_ids | alternate_ids):
+        raise ValueError('invalid grant identity')
+    return CapacityRead(at, projects, waiting, free, alternate_free,
+                        actual_ids - alternate_ids, alternate_ids - actual_ids), deltas
+
+
+def capacity_rows(data, start, end, problems):
+    """Stream just the UTC days that can bracket this report window."""
+    start, end = start - CAPACITY_GAP, end + CAPACITY_GAP
+    day = start.date()
+    skipped = 0
+    while day <= end.date():
+        for version, suffix in ((1, 'jsonl'), (2, 'runs')):
+            path = data / 'wait-capacity' / f'{day.isoformat()}.{suffix}'
+            try:
+                with path.open(encoding='utf-8', errors='replace') as file:
+                    for text in file:
+                        try:
+                            row, deltas = capacity_run(text, day, version)
+                            at = row.at
+                            if start <= at <= end:
+                                yield row
+                            for seconds in deltas:
+                                at += timedelta(seconds=seconds)
+                                if at > end:
+                                    break
+                                if at >= start:
+                                    yield replace(row, at=at)
+                        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+                            skipped += 1
+                            yield None  # A damaged/unknown row breaks the interval.
+            except FileNotFoundError:
+                pass  # The cadence bound prevents bridging a missing day.
+            except OSError as error:
+                problems.append(f'capacity snapshots unavailable for {day}: {error}')
+                yield None
+        day += timedelta(days=1)
+    if skipped:
+        problems.append(f'{skipped} malformed or unsupported capacity snapshots skipped')
+
+
+@dataclass
+class CapacityTotals:
+    target: dict
+    start: datetime
+    end: datetime
+    covered: float = 0
+    idle: float = 0
+    more_idle: float = 0
+    reads: int = 0
+    idle_reads: int = 0
+    alternate_reads: int = 0
+    alternate_covered: float = 0
+    displaced: Counter = field(default_factory=Counter)
+    replacements: Counter = field(default_factory=Counter)
+
+
+def add_capacity_metrics(projects, data, problems):
+    totals = {
+        prefix: CapacityTotals({'repo': p['repo'], 'branch': p['target']},
+                               instant(p['window_start']), instant(p['window_end_exclusive']))
+        for prefix, p in projects.items() if p['scoring'] is not None
+    }
+    if not totals:
+        return
+    previous = high_water = None
+    for row in capacity_rows(data, min(t.start for t in totals.values()),
+                             max(t.end for t in totals.values()), problems):
+        if row is None or (high_water is not None and row.at < high_water):
+            previous = None
+            continue
+        high_water = row.at
+        for prefix, t in totals.items():
+            if row.targets.get(prefix) != t.target:
+                continue
+            if t.start <= row.at < t.end:
+                t.reads += 1
+                t.idle_reads += bool(row.free and row.waiting[prefix])
+                if row.alternate_free is not None:
+                    t.alternate_reads += 1
+                    t.displaced.update(ticket for project, ticket in row.displaced if project == prefix)
+                    t.replacements.update(ticket for project, ticket in row.replacements if project == prefix)
+            if (previous is None or previous.targets.get(prefix) != t.target
+                    or not timedelta(0) < row.at - previous.at <= CAPACITY_GAP):
+                continue
+            seconds = max(0, (min(row.at, t.end) - max(previous.at, t.start)).total_seconds())
+            t.covered += seconds
+            t.idle += min(previous.free, previous.waiting[prefix]) * seconds
+            if row.alternate_free is not None and previous.alternate_free is not None:
+                t.alternate_covered += seconds
+                if any(project == prefix for project, _ in previous.displaced):
+                    t.more_idle += max(0, previous.alternate_free - previous.free) * seconds
+        previous = row
+    for prefix, t in totals.items():
+        scoring = projects[prefix]['scoring']
+        if t.reads or t.covered:
+            scoring['idle_slot_time_with_other_eligible_work'] = {
+                'reads': t.reads, 'idle_reads': t.idle_reads,
+                'slot_seconds': t.idle if t.covered else None, 'covered_seconds': t.covered,
+            }
+        if t.covered:
+            scoring['idle_slot_time_missing'] = None
+        scoring['capacity_counterfactual'] = {
+            'reads': t.alternate_reads,
+            'covered_seconds': t.alternate_covered,
+            'displaced_grant_reads': dict(t.displaced),
+            'replacement_grant_reads': dict(t.replacements),
+            'additional_machine_idle_slot_seconds_on_displacement': t.more_idle if t.alternate_covered else None,
+        } if t.alternate_reads or t.alternate_covered else None
+
 def read_pull_observations(project, data):
     folder = data / 'pull-observations' / project.repo
     if not folder.is_dir():
@@ -672,6 +822,7 @@ def main():
             'window_end_exclusive': project_end.isoformat() if start else None,
             'pending': pending, **result,
         }
+    add_capacity_metrics(projects, data, problems)
     print(json.dumps({
         'mode': 'score-only; comparison period for enforcement under the same merge policy',
         'scoring_rule': args.scoring_rule, 'merge_policy': args.merge_policy,
