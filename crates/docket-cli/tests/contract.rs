@@ -16,7 +16,6 @@ mod tests {
         Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
             .envs(support::sandbox(root))
-            .env("XDG_STATE_HOME", root.join("state"))
             .args(args)
             .output()
             .unwrap()

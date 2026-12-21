@@ -1,7 +1,7 @@
 use docket_core::consumer_contract::{Contract, JSON};
 use serde::Deserialize;
 use std::{
-    env, fs,
+    fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
@@ -41,12 +41,14 @@ pub(super) fn warn_once() {
     let Ok(contract) = serde_json::from_str::<Contract>(JSON) else {
         return;
     };
-    let Some(home) = env::home_dir() else { return };
-    let state = env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| home.join(".local/state"))
-        .join("docket/consumer-contract");
+    let home = docket_platform::expand_home(PathBuf::from("~"));
+    if !home.is_absolute() {
+        return;
+    }
+    let Ok(data) = docket_platform::data_dir() else {
+        return;
+    };
+    let state = data.join("consumer-contract-warnings");
     let required = contract.version;
     for consumer in contract.consumers {
         let version = declared(&home.join(&consumer.declaration));
