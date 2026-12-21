@@ -3,6 +3,60 @@ use super::parse;
 const ROUND: &str = include_str!("../fixtures/round.txt");
 const SWARM: &str = include_str!("../fixtures/swarm.txt");
 
+fn home_relative_round() -> String {
+    ROUND
+        .replace("/work/example", "~/x")
+        .replace("/work/builds/ex-42/brief-r2.md", "~")
+        .replace("/work/builds/ex-42/report-r2.md", "~/report.md")
+}
+
+#[test]
+fn reading_a_loop_expands_path_fields_but_leaves_the_record_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let folder = root.join("builds/ex-42");
+    std::fs::create_dir_all(&folder).unwrap();
+    let text = home_relative_round();
+    let file = folder.join("loop.md");
+    std::fs::write(&file, &text).unwrap();
+    let record = super::read_loop_in(&root, "ex-42").unwrap();
+    let json = serde_json::to_value(record).unwrap();
+    let home = docket_platform::expand_home("~".into());
+    assert!(home.is_absolute(), "test requires a home directory");
+    assert_eq!(json["worktree"], home.join("x").to_str().unwrap());
+    assert_eq!(json["brief"], home.to_str().unwrap());
+    assert_eq!(json["report"], home.join("report.md").to_str().unwrap());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+
+    let literals = text
+        .replace("Worktree: ~/x", "Worktree: ~user/x")
+        .replace("Brief: ~\n", "Brief: ./~/brief.md\n")
+        .replace("Report: ~/report.md", "Report: reports/~/report.md");
+    std::fs::write(&file, literals).unwrap();
+    let json = serde_json::to_value(super::read_loop_in(&root, "ex-42").unwrap()).unwrap();
+    assert_eq!(json["worktree"], "~user/x");
+    assert_eq!(json["brief"], "./~/brief.md");
+    assert_eq!(json["report"], "reports/~/report.md");
+}
+
+#[test]
+fn missing_home_leaves_the_loop_paths_unmatched() {
+    let mut record = parse("ex-42", &home_relative_round()).unwrap();
+    record.expand_paths(std::convert::identity);
+    assert_eq!(
+        record.launcher("ex-42", "t3", std::path::Path::new("/home/reader/x")),
+        None
+    );
+    assert_eq!(
+        record.build_checkout().unwrap().0,
+        std::path::Path::new("~/x")
+    );
+    let json = serde_json::to_value(record).unwrap();
+    assert_eq!(json["worktree"], "~/x");
+    assert_eq!(json["brief"], "~");
+    assert_eq!(json["report"], "~/report.md");
+}
+
 #[test]
 fn round_preserves_history_and_unknown_lines() {
     let text = format!("{ROUND}- Design: second\n- Future-key: something: else\n");

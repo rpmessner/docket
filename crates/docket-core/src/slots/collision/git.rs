@@ -456,3 +456,76 @@ fn paths(root: &Path, args: &[&str]) -> Option<Footprint> {
     }
     Some(Footprint { paths, complete })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn git(root: &Path, args: &[&str]) {
+        let output = Repository::checkout_git(root)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.test"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+
+    #[test]
+    fn a_home_relative_loop_claims_the_files_of_a_custom_branch() {
+        let home = docket_platform::expand_home("~".into());
+        let dir = tempfile::tempdir_in(&home).unwrap();
+        let root = dir.path().join("repo");
+        fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        git(&root, &["init", "-qb", "main"]);
+        Repository::init(&root, "ex").unwrap();
+        fs::write(
+            root.join("tickets/ex-42.md"),
+            "---\nid: ex-42\ntitle: Build\ntype: task\nstatus: open\npriority: 2\nparent: null\n\
+             blocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\n\
+             created: 2026-12-20\nclosed: null\nclose_reason: null\n---\n",
+        )
+        .unwrap();
+        git(&root, &["add", "docket.toml", "tickets"]);
+        git(&root, &["commit", "--no-gpg-sign", "-qm", "base"]);
+        git(
+            &root,
+            &["remote", "add", "origin", "https://github.com/example/test"],
+        );
+        git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&root, &["remote", "set-head", "origin", "main"]);
+        let tree = root.with_file_name("build");
+        git(
+            &root,
+            &["worktree", "add", "-qb", "custom-branch", "../build"],
+        );
+        fs::write(tree.join("shared.rs"), "dirty file\n").unwrap();
+        let project = Repository::load(&root).unwrap();
+        let folder = root.join("builds/ex-42");
+        fs::create_dir_all(&folder).unwrap();
+        let loop_path = folder.join("loop.md");
+        let relative = dir.path().strip_prefix(&home).unwrap().join("build");
+        let base = oid(&root, &["rev-parse", "HEAD"]).unwrap();
+        for worktree in [
+            tree.display().to_string(),
+            format!("~/{}", relative.display()),
+        ] {
+            let text = format!(
+                "# Loop: ex-42\n- Build name: build\n- Tickets: ex-42\n- Worktree: {worktree}\n\
+                 - Branch: custom-branch\n- Base SHA: {base}\n- Coordinator: t1\n- Author: coordinator\n"
+            );
+            fs::write(&loop_path, &text).unwrap();
+            let seen = snapshot(&project, None, &BTreeMap::new(), |_| BTreeMap::new());
+            let build = seen
+                .builds
+                .get("ex-42")
+                .unwrap_or_else(|| panic!("no claim for {worktree}"));
+            assert_eq!(
+                build.footprint,
+                Footprint::known(BTreeSet::from(["shared.rs".into()]))
+            );
+            assert_eq!(fs::read_to_string(&loop_path).unwrap(), text);
+        }
+    }
+}

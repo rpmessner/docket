@@ -143,3 +143,71 @@ impl Notices {
             .unwrap_or(&self.repo)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::herdr::Terminal;
+    use std::fs;
+
+    #[test]
+    fn a_home_relative_worktree_routes_notices_to_the_launcher() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        assert!(
+            Repository::checkout_git(&root)
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        Repository::init(&root, "ex").unwrap();
+        fs::write(
+            root.join("tickets/ex-42.md"),
+            "---\nid: ex-42\ntitle: Build\ntype: task\nstatus: open\npriority: 2\nparent: null\n\
+             blocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\n\
+             created: 2026-12-20\nclosed: null\nclose_reason: null\n---\n",
+        )
+        .unwrap();
+        let id = "ex-42";
+        let folder = root.join("builds").join(id);
+        fs::create_dir_all(&folder).unwrap();
+        let home = docket_platform::expand_home("~".into());
+        let worktree = home.join("x");
+        let mut snapshot = Snapshot::default();
+        for (address, labels, cwd) in [
+            (
+                "t1",
+                serde_json::json!({"role": "coordinator", "scope": "ex-99"}),
+                &root,
+            ),
+            ("t2", serde_json::json!({"role": "coordinator"}), &root),
+            ("t3", serde_json::json!({"ticket": id}), &worktree),
+        ] {
+            let terminal: Terminal = serde_json::from_value(serde_json::json!({
+                "state": "live", "cwd": cwd, "labels": labels,
+                "foreground": {"name": "pi"}, "status": {"app": "pi", "state": "idle"}
+            }))
+            .unwrap();
+            snapshot.terminals.insert(address.into(), terminal);
+        }
+        let live = Ok(snapshot);
+        let config = Config {
+            repos: vec![root.clone()],
+            ..Config::default()
+        };
+        for (path, owner) in [
+            (worktree.display().to_string(), "t1"),
+            ("~/x".to_owned(), "t1"),
+            ("~user/x".to_owned(), "t2"),
+        ] {
+            let record = include_str!("../doc/fixtures/round.txt").replace("/work/example", &path);
+            fs::write(folder.join("loop.md"), record).unwrap();
+            assert_eq!(
+                config.notices(&root, &live).ticket(Some(id)).own_address(),
+                Some(owner),
+                "{path}"
+            );
+        }
+    }
+}
