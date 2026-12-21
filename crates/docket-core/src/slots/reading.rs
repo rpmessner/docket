@@ -2283,3 +2283,6 @@ pub fn standings(history: &[WaitLine], now: Timestamp) -> BTreeMap<String, Stand
         })
         .collect()
 }
+
+#[cfg(test)]
+mod collision_model;

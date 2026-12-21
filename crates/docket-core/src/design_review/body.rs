@@ -15,6 +15,7 @@ pub(super) struct Body {
 pub(super) struct Cell {
     text: String,
     pub images: Vec<String>,
+    pub marked_new: bool,
 }
 
 impl Body {
@@ -66,8 +67,9 @@ impl Body {
         let mut events = Parser::new_ext(
             source,
             Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH,
-        );
-        while let Some(event) = events.next() {
+        )
+        .into_offset_iter();
+        while let Some((event, range)) = events.next() {
             if let Event::Start(
                 tag @ (Tag::BlockQuote(_)
                 | Tag::CodeBlock(_)
@@ -82,7 +84,7 @@ impl Body {
                     cell.images.push(dest_url.to_string());
                 }
                 let mut depth = 1usize;
-                for nested in events.by_ref() {
+                for (nested, _) in events.by_ref() {
                     if matches!(nested, Event::Start(_)) {
                         depth = depth.saturating_add(1);
                     }
@@ -127,7 +129,10 @@ impl Body {
                 body.line(&section, &line);
                 line.clear();
             } else if matches!(event, Event::Start(Tag::TableCell)) {
-                cells.push(Cell::default());
+                cells.push(Cell {
+                    marked_new: source.get(range).is_some_and(|raw| raw.trim() == "new"),
+                    ..Cell::default()
+                });
             } else if matches!(event, Event::End(TagEnd::TableHead)) {
                 table = section == "Evidence"
                     && cells
