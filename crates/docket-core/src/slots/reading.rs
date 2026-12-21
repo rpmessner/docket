@@ -2285,4 +2285,6 @@ pub fn standings(history: &[WaitLine], now: Timestamp) -> BTreeMap<String, Stand
 }
 
 #[cfg(test)]
+mod capacity_model;
+#[cfg(test)]
 mod collision_model;
