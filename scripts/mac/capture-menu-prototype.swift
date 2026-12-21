@@ -135,17 +135,26 @@ struct CaptureMenuPrototype {
                 throw Refusal("Could not check which windows overlap the scratch capture.")
             }
             var sawPopup = false
+            var blockers: [String] = []
             for metadata in above {
                 guard let rect = metadata[kCGWindowBounds as String] as? [String: Any],
                       let bounds = CGRect(dictionaryRepresentation: rect as CFDictionary),
                       bounds.intersects(body),
                       (metadata[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { continue }
                 guard (metadata[kCGWindowOwnerPID as String] as? Int32) == pid else {
-                    throw Refusal("Another window overlaps the scratch capture; no PNG saved for \(name).")
+                    let owner = metadata[kCGWindowOwnerName as String] as? String ?? "unknown"
+                    let layer = (metadata[kCGWindowLayer as String] as? Int).map { String($0) } ?? "unknown"
+                    blockers.append("owner=\(String(reflecting: owner)) layer=\(layer) "
+                                    + "bounds=(\(bounds.minX), \(bounds.minY), \(bounds.width), \(bounds.height))")
+                    continue
                 }
                 sawPopup = sawPopup || rowFrames.allSatisfy {
                     bounds.contains(CGPoint(x: $0.midX, y: $0.midY))
                 }
+            }
+            if !blockers.isEmpty {
+                FileHandle.standardError.write(Data((blockers.joined(separator: "\n") + "\n").utf8))
+                throw Refusal("Another window overlaps the scratch capture; no PNG saved for \(name).")
             }
             guard sawPopup else { throw Refusal("\(name) has rows, but its popup is not on screen.") }
         }
