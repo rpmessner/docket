@@ -81,7 +81,8 @@ impl Fixture {
             .type_policy
             .set(ProjectPolicy {
                 kind: ProjectType::from_kind(kind),
-                policy: Policy::load(&root, kind, Vec::new()),
+                policy: FactoryPolicy::load(&root, kind, Vec::new())
+                    .and_then(FactoryPolicy::into_typed),
             })
             .unwrap();
         Self { temp, store }
