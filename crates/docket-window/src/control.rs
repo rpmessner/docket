@@ -15,7 +15,6 @@ pub(super) struct Scroll {
     pub preview: ScrollHandle,
     pub timeline: ScrollHandle,
     pub drawer: ScrollHandle,
-    pub repos: ScrollHandle,
     pub notices: ScrollHandle,
     pub finished: ScrollHandle,
 }
@@ -36,7 +35,6 @@ impl Scroll {
             preview: copy(&self.preview),
             timeline: copy(&self.timeline),
             drawer: copy(&self.drawer),
-            repos: copy(&self.repos),
             notices: copy(&self.notices),
             finished: copy(&self.finished),
         }
@@ -253,7 +251,8 @@ impl Shell {
             timeline: xy(self.scroll.timeline.offset()),
             list: xy(self.list_scroll.0.borrow().base_handle.offset()),
             drawer: xy(self.scroll.drawer.offset()),
-            repos: xy(self.scroll.repos.offset()),
+            // Wire compatibility: the old horizontal request strip is gone.
+            repos: [0., 0.],
             notices: xy(self.scroll.notices.offset()),
             finished: xy(self.scroll.finished.offset()),
         }
