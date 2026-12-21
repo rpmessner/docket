@@ -1,3 +1,5 @@
+mod pictures;
+
 use super::Session;
 use docket_core::{Repository, Role, message, question, steps};
 use docket_platform::Appearance;
@@ -246,6 +248,35 @@ fn opening_a_question_replaces_the_ledger_until_back() {
     s.hit("Back to list");
     s.bounds("decision Who should get the weekly digest?");
     assert!(!s.visible("decision Check the invite on a phone"));
+}
+
+#[test]
+fn a_set_aside_question_leaves_the_open_queue_and_count() {
+    let mut s = Session::sized(658., 760.);
+    let title = "Choose the platform label";
+    let (store, id) = s.ask_named(None, "test-1.1", title, "test-1.1", "Yes");
+    s.hit("Decisions");
+    s.hit(&format!("decision {title}"));
+    s.hit("Not now");
+    assert_eq!(
+        store.show(&id).unwrap().header.status,
+        question::State::SetAside
+    );
+    s.hit("Back to list");
+    assert!(
+        !s.visible(&format!("decision {title}")),
+        "Set aside still appears in Open"
+    );
+    assert!(
+        !s.visible("Needs you badge 2"),
+        "Set aside still counts in Open"
+    );
+    s.hit("Set aside");
+    s.wait(1201);
+    s.wait(201);
+    s.hit(&format!("decision {title}"));
+    s.bounds("Accept");
+    assert!(!s.visible("Not now"));
 }
 
 #[test]

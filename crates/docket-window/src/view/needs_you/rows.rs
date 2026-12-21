@@ -203,7 +203,8 @@ fn go<'a>(shell: &'a Shell, repo: &'a docket_core::Repository, done: bool) -> Ve
 fn decisions<'a>(shell: &'a Shell, entries: &mut Vec<Entry<'a>>, now: &jiff::Zoned) {
     let ledger = &shell.desk.needs_you;
     let done = ledger.filter == Filter::Done;
-    let include = |kind| ledger.kind.is_none_or(|selected| selected == kind);
+    let aside = ledger.filter == Filter::SetAside;
+    let include = |kind| !aside && ledger.kind.is_none_or(|selected| selected == kind);
     for (index, checkout) in shell.ledger_checkouts() {
         let root = checkout.root.as_path();
         if include(Kind::Pull) && !done && checkout.lists_pulls() {
@@ -219,16 +220,19 @@ fn decisions<'a>(shell: &'a Shell, entries: &mut Vec<Entry<'a>>, now: &jiff::Zon
         let Some(repo) = checkout.readable() else {
             continue;
         };
-        if include(Kind::Question) {
+        if aside || include(Kind::Question) {
             entries.extend(
                 shell
                     .repo_questions(index)
                     .iter()
                     .filter(|q| {
-                        if done {
+                        if aside {
+                            q.header.status == question::State::SetAside
+                                && crate::questions::waiting(q)
+                        } else if done {
                             crate::answered::listed(q)
                         } else {
-                            crate::questions::waiting(q)
+                            crate::questions::open_decision(q)
                         }
                     })
                     .map(|q| {
@@ -256,10 +260,17 @@ pub(super) fn entries(shell: &Shell) -> Vec<Entry<'_>> {
     let ledger = &shell.desk.needs_you;
     let now = jiff::Zoned::now();
     let mut entries = Vec::new();
-    if matches!(ledger.filter, Filter::Open | Filter::Done) {
+    if matches!(
+        ledger.filter,
+        Filter::Open | Filter::Done | Filter::SetAside
+    ) {
         decisions(shell, &mut entries, &now);
     }
-    if ledger.filter != Filter::Done && ledger.kind.is_none_or(|kind| kind == Kind::Mail) {
+    if matches!(
+        ledger.filter,
+        Filter::Open | Filter::Saved | Filter::Dismissed
+    ) && ledger.kind.is_none_or(|kind| kind == Kind::Mail)
+    {
         entries.extend(
             shell
                 .letters_in(ledger.filter.folder())

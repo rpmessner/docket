@@ -121,6 +121,10 @@ fn response_error(error: &QuestionError) -> String {
 pub(super) fn waiting(q: &Question) -> bool {
     matches!(q.header.status, Status::Open | Status::SetAside) && q.header.kind != Kind::Review
 }
+
+pub(super) fn open_decision(q: &Question) -> bool {
+    q.header.status == Status::Open && waiting(q)
+}
 impl Shell {
     /// Queue delivery of a published answer to its asker, as Questions does.
     pub(super) fn queue_notice(&mut self, q: &Question, root: &std::path::Path, message: String) {

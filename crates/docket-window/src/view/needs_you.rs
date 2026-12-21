@@ -26,16 +26,24 @@ enum Filter {
     #[default]
     Open,
     Done,
+    SetAside,
     Saved,
     Dismissed,
 }
 impl Filter {
-    const ALL: [Self; 4] = [Self::Open, Self::Done, Self::Saved, Self::Dismissed];
+    const ALL: [Self; 5] = [
+        Self::Open,
+        Self::Done,
+        Self::SetAside,
+        Self::Saved,
+        Self::Dismissed,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Self::Open => "Open",
             Self::Done => "Done",
+            Self::SetAside => "Set aside",
             Self::Saved => "Saved",
             Self::Dismissed => "Dismissed",
         }
@@ -43,7 +51,7 @@ impl Filter {
 
     fn folder(self) -> Folder {
         match self {
-            Self::Open | Self::Done => Folder::Inbox,
+            Self::Open | Self::Done | Self::SetAside => Folder::Inbox,
             Self::Saved => Folder::Saved,
             Self::Dismissed => Folder::Dismissed,
         }
@@ -672,6 +680,7 @@ impl Shell {
                 list.child(match ledger.filter {
                     Filter::Open => "Nothing is waiting on you.",
                     Filter::Done => "No finished decisions here yet.",
+                    Filter::SetAside => "No set-aside questions.",
                     Filter::Saved => "Save a message to find it here.",
                     Filter::Dismissed => "Dismissed messages stay here for 30 days.",
                 })
