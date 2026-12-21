@@ -74,11 +74,21 @@ pub fn shortcut_hint(cx: &App, action: Shortcut) -> Option<String> {
     shortcut_hint_for(KeyMap::current(cx), action)
 }
 
-fn shortcut_hint_for(map: KeyMap, action: Shortcut) -> Option<String> {
-    let &(_, key, _) = BINDINGS
+/// The Command chord to show for this action in the native menu bar.
+#[must_use]
+pub fn mac_menu_binding(action: Shortcut) -> Option<String> {
+    let key = key_for(KeyMap::Command, action)?;
+    Some(format!("cmd-{key}"))
+}
+
+fn key_for(map: KeyMap, action: Shortcut) -> Option<&'static str> {
+    BINDINGS
         .iter()
-        .find(|&&(target, _, bound)| target == map && bound == action)?;
-    let key = match key {
+        .find_map(|&(target, key, bound)| (target == map && bound == action).then_some(key))
+}
+
+fn shortcut_hint_for(map: KeyMap, action: Shortcut) -> Option<String> {
+    let key = match key_for(map, action)? {
         "left" => "Left".to_owned(),
         "right" => "Right".to_owned(),
         other => other.to_ascii_uppercase(),
@@ -159,6 +169,29 @@ mod tests {
             assert_eq!(action("cmd-q"), None);
             assert_eq!(action("cmd-h"), None);
             assert_eq!(action("cmd-m"), None);
+        });
+    }
+
+    #[test]
+    fn mac_menu_chords_resolve_to_the_same_keyboard_actions() {
+        gpui::TestAppContext::single().update(|cx| {
+            for (action, chord) in [
+                (Shortcut::Hide, "cmd-h"),
+                (Shortcut::Quit, "cmd-q"),
+                (Shortcut::Cut, "cmd-x"),
+                (Shortcut::Copy, "cmd-c"),
+                (Shortcut::Paste, "cmd-v"),
+                (Shortcut::SelectAll, "cmd-a"),
+                (Shortcut::Minimize, "cmd-m"),
+                (Shortcut::Close, "cmd-w"),
+            ] {
+                assert_eq!(mac_menu_binding(action).as_deref(), Some(chord));
+                let key = Keystroke::parse(chord).expect("menu chord");
+                cx.set_global(KeyMap::Command);
+                assert_eq!(shortcut(cx, &key), Some(action));
+                cx.set_global(KeyMap::Control);
+                assert_eq!(shortcut(cx, &key), None);
+            }
         });
     }
 

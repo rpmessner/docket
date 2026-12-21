@@ -13,7 +13,9 @@ pub use swipes::swipe_log;
 mod gestures;
 pub use gestures::{keep_horizontal_scroll, trace_gestures, track_history_swipe};
 mod shortcuts;
-pub use shortcuts::{KeyMap, Shortcut, remote_shortcut, shortcut, shortcut_hint};
+pub use shortcuts::{KeyMap, Shortcut, mac_menu_binding, remote_shortcut, shortcut, shortcut_hint};
+
+pub const NATIVE_MENU_BAR: bool = cfg!(target_os = "macos");
 
 fn state_home() -> Option<PathBuf> {
     env::var_os("XDG_STATE_HOME")
