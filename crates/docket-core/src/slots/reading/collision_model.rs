@@ -338,7 +338,7 @@ fn pulls(bounds: &Bounds, prs: &[(Tree, Pr)], landed: u8) -> (Vec<RetainedPull>,
     for (index, (_, pr)) in prs.iter().enumerate() {
         let ticket = &bounds.tickets[index];
         let mut pin = PullPin {
-            url: format!("https://github.com/{REPO}/pull/{}", Ticket::number(index)),
+            url: crate::forge::test_pull_url(REPO, Ticket::number(index)),
             number: Ticket::number(index),
             head_ref_name: ticket.branch(),
             head_ref_oid: head(index),
