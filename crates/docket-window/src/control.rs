@@ -15,7 +15,6 @@ pub(super) struct Scroll {
     pub preview: ScrollHandle,
     pub timeline: ScrollHandle,
     pub drawer: ScrollHandle,
-    pub repos: ScrollHandle,
     pub notices: ScrollHandle,
     pub finished: ScrollHandle,
 }
@@ -36,7 +35,6 @@ impl Scroll {
             preview: copy(&self.preview),
             timeline: copy(&self.timeline),
             drawer: copy(&self.drawer),
-            repos: copy(&self.repos),
             notices: copy(&self.notices),
             finished: copy(&self.finished),
         }
@@ -253,7 +251,8 @@ impl Shell {
             timeline: xy(self.scroll.timeline.offset()),
             list: xy(self.list_scroll.0.borrow().base_handle.offset()),
             drawer: xy(self.scroll.drawer.offset()),
-            repos: xy(self.scroll.repos.offset()),
+            // Wire compatibility: the old horizontal request strip is gone.
+            repos: [0., 0.],
             notices: xy(self.scroll.notices.offset()),
             finished: xy(self.scroll.finished.offset()),
         }
@@ -621,19 +620,22 @@ impl Shell {
                 || !self.repo().is_some_and(|r| {
                     let dashboard = self.dashboard(r);
                     let mode = self.filters().board;
-                    dashboard.rows.iter().any(|row| {
-                        row.cells
-                            .iter()
-                            .zip(&dashboard.headers)
-                            .any(|(cell, header)| {
-                                mode.visible(header.lane.state())
-                                    && if event == Event::ShowGraph {
-                                        cell.count > 0 && row.epic_id == Some(id)
-                                    } else {
-                                        cell.cards.iter().any(|c| c.ticket.id == id)
-                                    }
-                            })
-                    })
+                    (event == Event::Pick
+                        && mode.visible(docket_core::graph::State::Ready)
+                        && dashboard.handoffs.iter().any(|card| card.ticket.id == id))
+                        || dashboard.lanes.rows.iter().any(|row| {
+                            row.cells
+                                .iter()
+                                .zip(&dashboard.lanes.headers)
+                                .any(|(cell, header)| {
+                                    mode.visible(header.lane.state())
+                                        && if event == Event::ShowGraph {
+                                            cell.count > 0 && row.epic_id == Some(id)
+                                        } else {
+                                            cell.cards.iter().any(|c| c.ticket.id == id)
+                                        }
+                                })
+                        })
                 })
             {
                 return Err("not a board target".into());

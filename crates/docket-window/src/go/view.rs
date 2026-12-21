@@ -302,24 +302,14 @@ impl Shell {
                 group("Needs your decision", count, Icon::Pen, t.needs_you, t),
             );
         }
-        let ready = waiting.partition_point(|ticket| {
-            graph::state(repo, ticket, self.live.as_ref()) == graph::State::Ready
-        });
-        let rows: Vec<_> = waiting
-            .into_iter()
-            .map(|ticket| (ticket, check(ticket)))
-            .collect();
-        if only.is_none() && ready > 0 {
-            let ids = rows
-                .iter()
-                .take(ready)
-                .filter(|(_, proposal)| proposal.gaps.is_empty())
-                .map(|(ticket, _)| ticket.id.clone())
-                .collect();
-            sections.push(self.go_bar(t, ids, ready, cx));
+        if only.is_none()
+            && let Some(batch) = self.ready_go_bar(repo, &waiting, t, cx)
+        {
+            sections.push(batch);
         }
         let date = today();
-        for (ticket, proposal) in rows {
+        for ticket in waiting {
+            let proposal = check(ticket);
             let age = match days_ago(&date, &ticket.created) {
                 Some(0) => "today".into(),
                 Some(days) => format!("{days}d"),
@@ -329,6 +319,38 @@ impl Shell {
         }
         sections
     }
+    fn ready_go_bar(
+        &self,
+        repo: &Repository,
+        waiting: &[&Ticket],
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let ready = waiting.iter().take_while(|ticket| {
+            graph::state(repo, ticket, self.live.as_ref()) == graph::State::Ready
+        });
+        let count = ready.clone().count();
+        (count > 0).then(|| {
+            self.go_bar(
+                t,
+                ready
+                    .filter(|ticket| check(ticket).gaps.is_empty())
+                    .map(|ticket| ticket.id.clone())
+                    .collect(),
+                count,
+                cx,
+            )
+        })
+    }
+
+    pub(crate) fn desk_ready_go(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        if self.all_projects() {
+            return None;
+        }
+        let repo = self.repo()?;
+        self.ready_go_bar(repo, &repo.waiting_go(self.live.as_ref()), t, cx)
+    }
+
     pub(crate) fn go_panel(&self, repo: &Repository, t: Theme, cx: &Context<Self>) -> Div {
         self.go_content(repo, None, t, cx)
     }
@@ -339,6 +361,22 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
+        if self.desk_go_reader(id) {
+            if let Some(ticket) = repo
+                .new_tickets()
+                .into_iter()
+                .find(|ticket| ticket.id == id)
+            {
+                return self.desk_go_proposal(repo, ticket, t, cx);
+            }
+            if let Some(ticket) = repo
+                .waiting_go(self.live.as_ref())
+                .into_iter()
+                .find(|ticket| ticket.id == id)
+            {
+                return self.desk_go_ready(repo, ticket, t, cx);
+            }
+        }
         self.go_content(repo, Some(id), t, cx)
     }
     fn go_content(

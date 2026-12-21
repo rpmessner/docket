@@ -8,6 +8,7 @@ allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib", "BSD-2-Clause", "BSD-3-Clau
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
+skip = [{ crate = "phf_codegen@0.13.1", reason = "Build-time only: Merman's HTML-label sanitizer uses htmlize and web_atoms, which generate tables with different phf_codegen versions" }]
 skip-tree = [{ crate = "gpui_platform@0.3.0" }]
 deny = [
   { crate = "anyhow", reason = "typed errors only", wrappers = [

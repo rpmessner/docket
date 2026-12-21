@@ -431,10 +431,10 @@ fn owner_wait_all_projects_requires_choosing_a_project_to_park() {
     s.hit("Project picker");
     s.hit("All projects");
     assert!(s.state().all_projects);
-    s.bounds("Needs you");
-    s.click_target("Questions");
+    s.bounds("Review desk");
+    s.choose_desk_queue("Questions");
     s.bounds("Review questions");
-    s.click_target("Pull requests");
+    s.choose_desk_queue("Pull requests");
     s.bounds("Review pull requests");
     s.hit("Work approvals");
     assert!(s.state().all_projects);

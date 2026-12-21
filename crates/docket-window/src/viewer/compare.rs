@@ -29,6 +29,9 @@ impl Viewer {
                 .is_some_and(|(_, c)| c.after == Some(c.first))
     }
     fn mode(&self, preferred: State) -> State {
+        if self.comparison.is_some() {
+            return State::Paired;
+        }
         if self.after_only() {
             return State::Single;
         }
@@ -80,7 +83,9 @@ impl Shell {
             .is_some_and(|v| v.mode(self.screenshot_mode) == State::Paired)
     }
     pub(super) fn mode_switch(&self, v: &Viewer, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        if !matches!(v.gallery, Gallery::Screenshots { .. }) {
+        if v.comparison.is_some()
+            || !matches!(v.gallery, Gallery::Screenshots { .. } | Gallery::Stream(_))
+        {
             return None;
         }
         let active = v.mode(self.screenshot_mode);
@@ -207,7 +212,7 @@ impl Shell {
                 .min_h_0()
                 .gap_1()
                 .child(title)
-                .child(Self::image_area(v, index, w, cx))
+                .child(self.image_area(v, t, index, w, cx))
         };
         let mut area = div()
             .flex()

@@ -120,11 +120,14 @@ fn named_map_work_has_its_own_approval_group() {
         s.visible("decision metadata docket-map.1 · Map"),
         "named map work is not labeled Map in Done"
     );
+    let queue = s.bounds("review desk queue");
+    if s.bounds("decision Survey canal crossings").bottom() > queue.bottom() {
+        s.scroll_at(queue.center().x.into(), -1200.);
+    }
     s.hit("decision Survey canal crossings");
     s.bounds("Map 1");
     s.bounds("Canal Access Map");
-    s.hit("Back to list");
-    s.click_target("Go approvals");
+    s.click_target("desk queue tab");
     s.click_target("Review work approvals");
 
     s.bounds("Approved 31");

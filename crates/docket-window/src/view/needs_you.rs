@@ -1,41 +1,60 @@
 //! The local decision ledger. Readers delegate writes to the owning queue.
+mod chrome;
+mod navigation;
 mod rows;
 
 use super::{Event as Nav, Shell, State as NavState, Theme, messages::Folder, row, stack};
 use crate::{kit, theme::Icon};
 use gpui::{Div, FocusHandle, ScrollHandle, SharedString, Window, div, prelude::*, px, rgb};
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
+
+use chrome::Popup;
 
 use rows::Entry;
 
 docket_fsm::machine! {
-    states { List, Reader, Queue }
-    events { Show, Open, Inspect }
-    effects { }
-    refusals { }
+    states { List, Reader, Peek, Queue }
+    events { Show, Open, Inspect, SeeQueue, Resume }
+    effects { ForgetItem }
+    refusals { NoItem }
     transitions {
-        List | Reader | Queue + Show => List;
-        List | Reader | Queue + Open => Reader;
-        List | Reader | Queue + Inspect => Queue;
+        List | Reader | Peek | Queue + Show => List / [ForgetItem];
+        List | Reader | Peek | Queue + Open => Reader;
+        List | Reader | Peek | Queue + Inspect => Queue / [ForgetItem];
+        Reader | Peek + SeeQueue => Peek;
+        Reader | Peek + Resume => Reader;
     }
-    refuse { }
+    refuse {
+        List | Queue + SeeQueue => NoItem;
+        List | Queue + Resume => NoItem;
+    }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Filter {
     #[default]
     Open,
+    Answered,
     Done,
+    SetAside,
     Saved,
     Dismissed,
 }
 impl Filter {
-    const ALL: [Self; 4] = [Self::Open, Self::Done, Self::Saved, Self::Dismissed];
+    const HISTORY: [Self; 5] = [
+        Self::Answered,
+        Self::SetAside,
+        Self::Done,
+        Self::Saved,
+        Self::Dismissed,
+    ];
 
     fn label(self) -> &'static str {
         match self {
-            Self::Open => "Open",
-            Self::Done => "Done",
+            Self::Open => "Open decisions",
+            Self::Answered => "Answered questions",
+            Self::Done => "Other decisions",
+            Self::SetAside => "Set aside",
             Self::Saved => "Saved",
             Self::Dismissed => "Dismissed",
         }
@@ -43,14 +62,14 @@ impl Filter {
 
     fn folder(self) -> Folder {
         match self {
-            Self::Open | Self::Done => Folder::Inbox,
+            Self::Open | Self::Answered | Self::Done | Self::SetAside => Folder::Inbox,
             Self::Saved => Folder::Saved,
             Self::Dismissed => Folder::Dismissed,
         }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Kind {
     Pull,
     Question,
@@ -87,11 +106,15 @@ struct Target {
     kind: Kind,
     root: PathBuf,
     id: String,
+    title: String,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Visit {
     state: State,
+    filter: Filter,
+    kind: Option<Kind>,
+    by_age: bool,
     target: Option<Target>,
 }
 impl Visit {
@@ -106,8 +129,14 @@ pub(crate) struct Panel {
     filter: Filter,
     kind: Option<Kind>,
     by_age: bool,
+    open_kind: Option<Kind>,
+    open_by_age: bool,
     scroll: ScrollHandle,
+    positions: BTreeMap<(Filter, Option<Kind>, bool), ScrollHandle>,
+    menu: Popup,
     focus: Option<(Target, FocusHandle)>,
+    item_focus: Option<FocusHandle>,
+    results_focus: Option<FocusHandle>,
     target: Option<Target>,
 }
 impl Default for Panel {
@@ -117,8 +146,14 @@ impl Default for Panel {
             filter: Filter::Open,
             kind: None,
             by_age: false,
+            open_kind: None,
+            open_by_age: false,
             scroll: ScrollHandle::default(),
+            positions: BTreeMap::new(),
+            menu: Popup::default(),
             focus: None,
+            item_focus: None,
+            results_focus: None,
             target: None,
         }
     }
@@ -127,6 +162,9 @@ impl Panel {
     pub(crate) fn visit(&self) -> Visit {
         Visit {
             state: self.state,
+            filter: self.filter,
+            kind: self.kind,
+            by_age: self.by_age,
             target: self.target.clone(),
         }
     }
@@ -134,11 +172,49 @@ impl Panel {
     pub(crate) fn position(&self) -> Self {
         let copy = Self {
             scroll: ScrollHandle::default(),
+            positions: self
+                .positions
+                .iter()
+                .map(|(&key, saved)| {
+                    let scroll = ScrollHandle::default();
+                    scroll.set_offset(saved.offset());
+                    (key, scroll)
+                })
+                .collect(),
+            menu: Popup::default(),
             focus: None,
+            item_focus: None,
+            results_focus: None,
             ..self.clone()
         };
         copy.scroll.set_offset(self.scroll.offset());
         copy
+    }
+
+    fn select(&mut self, filter: Filter, kind: Option<Kind>, by_age: bool) {
+        let old = (self.filter, self.kind, self.by_age);
+        let next = (filter, kind, by_age);
+        drop(self.menu.close());
+        if old != next {
+            self.positions.insert(old, self.scroll.clone());
+            self.scroll = self.positions.remove(&next).unwrap_or_default();
+            (self.filter, self.kind, self.by_age) = next;
+            self.focus = None;
+        }
+        if filter == Filter::Open {
+            self.open_kind = kind;
+            if kind.is_none() {
+                self.open_by_age = by_age;
+            }
+        }
+    }
+
+    fn queue_label(&self) -> &'static str {
+        if self.filter == Filter::Open {
+            self.kind.map_or("All decisions", Kind::label)
+        } else {
+            self.filter.label()
+        }
     }
 
     pub(crate) fn visit_root(visit: &Visit) -> Option<&std::path::Path> {
@@ -170,9 +246,12 @@ impl Panel {
     }
 
     fn change(&mut self, event: Event) {
-        let Ok(next) = step(self.state, event);
+        let Ok(next) = step(self.state, event) else {
+            return;
+        };
         self.state = next.to;
-        if self.state != State::Reader {
+        drop(self.menu.close());
+        if next.effects.contains(&Effect::ForgetItem) {
             self.target = None;
         }
     }
@@ -219,20 +298,13 @@ impl Shell {
         let content = match target.kind {
             Kind::Pull => return None,
             Kind::Question if self.desk.decision == NavState::Evidence => return None,
-            Kind::Question => {
-                let card = self.needs_you_question(&target.id, t, cx)?;
-                Self::scroll_pane("needs-you-question", &self.scroll.questions, card, t)
-            }
+            Kind::Question => self.needs_you_question(&target.id, t, cx)?,
             Kind::Step if self.desk.layout.narrow() && self.desk.step_preview.is_open() => {
                 self.step_document(t, cx)
             }
-            Kind::Step => Self::scroll_pane(
-                "needs-you-step",
-                &self.steps.scroll,
-                self.needs_you_step(self.decision_index()?, &target.id, t, cx)
-                    .unwrap_or_else(missing),
-                t,
-            ),
+            Kind::Step => self
+                .needs_you_step(self.decision_index()?, &target.id, t, cx)
+                .unwrap_or_else(missing),
             Kind::Go => {
                 let repo = self
                     .model
@@ -247,31 +319,6 @@ impl Shell {
         Some(content)
     }
 
-    pub(super) fn ledger_tabs(&self) -> Vec<super::strip::Item> {
-        let count = if self.all_projects() {
-            self.all_counts().into_iter().fold(0, usize::saturating_add)
-        } else {
-            self.needs_you(self.repo)
-        };
-        let mut tabs = vec![super::strip::Item {
-            label: "Needs you",
-            event: Some(Nav::ShowQuestions),
-            active: !self.desk.results,
-            count,
-            unread: self.unread_messages() > 0,
-        }];
-        if let Some(count) = self.results_tab() {
-            tabs.push(super::strip::Item {
-                label: "Results",
-                event: Some(Nav::ShowQuestions),
-                active: self.desk.results && self.desk.decision == NavState::Questions,
-                count,
-                unread: false,
-            });
-        }
-        tabs
-    }
-
     pub(super) fn local_ledger(&self) -> bool {
         self.machines.selected.is_none() && !self.watched()
     }
@@ -283,18 +330,83 @@ impl Shell {
         if self.decision_image() {
             drop(self.viewer_event(crate::viewer::Event::Close, None));
         }
+        let panel = &mut self.desk.needs_you;
+        let focus = if self.desk.results {
+            panel.results_focus.clone()
+        } else {
+            panel.focus.as_ref().map(|(_, focus)| focus.clone())
+        };
         self.set_row(crate::scope::Row::List);
         self.desk.needs_you.change(Event::Show);
         self.desk.mail.active = false;
         self.desk.results = false;
-        if let Some((_, focus)) = &self.desk.needs_you.focus {
+        if let Some(focus) = focus {
             focus.focus(w, cx);
         }
         cx.notify();
     }
 
+    fn desk_reader(&self, kind: Kind, id: &str) -> bool {
+        self.local_ledger()
+            && self
+                .desk
+                .needs_you
+                .target
+                .as_ref()
+                .is_some_and(|target| target.kind == kind && target.id == id)
+    }
+
+    pub(crate) fn desk_question_reader(&self, id: &str) -> bool {
+        self.desk_reader(Kind::Question, id)
+    }
+
+    pub(crate) fn desk_step_reader(&self, id: &str) -> bool {
+        self.desk_reader(Kind::Step, id)
+    }
+
+    pub(crate) fn desk_go_reader(&self, id: &str) -> bool {
+        self.desk_reader(Kind::Go, id)
+    }
+
+    pub(crate) fn show_reopened_at_desk(&mut self, id: &str) {
+        if !self.desk_answer_history() {
+            return;
+        }
+        let Some(root) = self.decision_root().map(std::path::Path::to_owned) else {
+            return;
+        };
+        let title = self
+            .checkout_questions(&root)
+            .iter()
+            .find(|q| q.header.id == id)
+            .map_or_else(|| id.to_owned(), |q| q.header.title.clone());
+        let panel = &mut self.desk.needs_you;
+        panel.select(Filter::Open, Some(Kind::Question), false);
+        panel.change(Event::Open);
+        panel.target = Some(Target {
+            kind: Kind::Question,
+            root,
+            id: id.to_owned(),
+            title,
+        });
+    }
+
+    pub(crate) fn desk_answer_history(&self) -> bool {
+        self.local_ledger() && self.desk.needs_you.filter == Filter::Answered
+    }
+
+    pub(crate) fn desk_open_pulls(&self) -> bool {
+        self.local_ledger()
+            && self.desk.needs_you.filter == Filter::Open
+            && self.desk.needs_you.kind == Some(Kind::Pull)
+    }
+
     pub(crate) fn ledger_listing(&self) -> bool {
         self.local_ledger() && self.desk.needs_you.listing()
+    }
+
+    pub(super) fn review_queue_visible(&self) -> bool {
+        self.ledger_listing() || (self.local_ledger() && self.desk.needs_you.state == State::Peek)
     }
 
     pub(crate) fn ledger_work_root(&self) -> Option<&std::path::Path> {
@@ -335,8 +447,13 @@ impl Shell {
         else {
             return;
         };
+        if self.desk.needs_you.state == State::Peek
+            && self.desk.needs_you.target.as_ref() == Some(target)
+        {
+            self.resume_item(w, cx);
+            return;
+        }
         let id = &target.id;
-        let focus = w.focused(cx);
         let nav = match target.kind {
             Kind::Question | Kind::Mail => Nav::ShowQuestions,
             Kind::Step => Nav::ShowSteps,
@@ -381,7 +498,7 @@ impl Shell {
                 self.scroll.questions = ScrollHandle::default();
             }
             Kind::Step => {
-                self.steps.focus(Some(id.clone()));
+                self.steps.open_in_desk(id);
             }
             Kind::Go => {}
             Kind::Mail => {
@@ -389,85 +506,39 @@ impl Shell {
                 self.open_message(Some(&target.root), id, cx);
             }
         }
-        self.desk.needs_you.focus = focus.map(|focus| (target.clone(), focus));
-        self.desk.needs_you.change(Event::Open);
-        self.desk.needs_you.target = Some(target.clone());
+        let split = self.split_visible();
+        let panel = &mut self.desk.needs_you;
+        let row_focus = cx.focus_handle().tab_stop(true);
+        let item_focus = cx.focus_handle().tab_stop(true);
+        if split { &item_focus } else { &row_focus }.focus(w, cx);
+        panel.focus = Some((target.clone(), row_focus));
+        panel.item_focus = Some(item_focus);
+        panel.change(Event::Open);
+        panel.target = Some(target.clone());
         cx.notify();
     }
 
-    fn ledger_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
-        let ledger = &mut self.desk.needs_you;
-        if ledger.filter != filter {
-            ledger.filter = filter;
-            ledger.kind = None;
-            ledger.scroll = ScrollHandle::default();
-            ledger.focus = None;
+    fn peek_item(&mut self, restore_row: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let panel = &mut self.desk.needs_you;
+        panel.change(Event::SeeQueue);
+        if restore_row && let Some((_, focus)) = &panel.focus {
+            focus.focus(w, cx);
         }
         cx.notify();
     }
 
-    fn ledger_bar(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let ledger = &self.desk.needs_you;
-        let mut filters = row().gap_1();
-        for filter in Filter::ALL {
-            filters = filters.child(
-                control(t, filter.label(), ledger.filter == filter)
-                    .map(crate::hit!(format!("Needs you filter {}", filter.label())))
-                    .on_click(cx.listener(move |s, _, _, cx| s.ledger_filter(filter, cx))),
-            );
-        }
-        let mut kinds = row().gap_1().flex_wrap();
-        if matches!(ledger.filter, Filter::Open | Filter::Done) {
-            for kind in std::iter::once(None).chain(Kind::ALL.into_iter().map(Some)) {
-                kinds = kinds.child(
-                    control(
-                        t,
-                        kind.map_or("All kinds", Kind::label),
-                        ledger.kind == kind,
-                    )
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.desk.needs_you.kind = kind;
-                        s.desk.needs_you.scroll = ScrollHandle::default();
-                        cx.notify();
-                    })),
-                );
-            }
-        }
-        let mut order = row().gap_1();
-        for (by_age, label) in [(false, "By kind"), (true, "By age")] {
-            order = order.child(
-                control(t, label, ledger.by_age == by_age).on_click(cx.listener(
-                    move |s, _, _, cx| {
-                        s.desk.needs_you.by_age = by_age;
-                        s.desk.needs_you.scroll = ScrollHandle::default();
-                        cx.notify();
-                    },
-                )),
-            );
-        }
-        let bar = row()
-            .px_3()
-            .py_2()
-            .gap(px(5.))
-            .flex_wrap()
-            .flex_none()
-            .justify_between()
-            .border_b_1()
-            .border_color(rgb(t.border));
-        if self.decision_width() < 690 {
-            bar.child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .justify_between()
-                    .gap(px(5.))
-                    .child(filters)
-                    .child(order),
-            )
-            .child(kinds)
+    fn resume_item(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let split = self.split_visible();
+        let panel = &mut self.desk.needs_you;
+        panel.change(Event::Resume);
+        if let Some(focus) = if split {
+            panel.item_focus.as_ref()
         } else {
-            bar.child(filters).child(kinds).child(order)
+            panel.focus.as_ref().map(|(_, handle)| handle)
+        } {
+            focus.focus(w, cx);
         }
+        cx.notify();
     }
 
     fn ledger_icon(entry: &Entry<'_>, t: Theme) -> Div {
@@ -529,7 +600,7 @@ impl Shell {
     }
 
     fn ledger_row(&self, entry: &Entry<'_>, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
-        let small = self.decision_width() < 380;
+        let small = self.split_visible() || self.decision_width() < 380;
         let project = crate::model::name(entry.root);
         #[cfg(test)]
         let project_target = format!("decision {project} {}", entry.id);
@@ -537,6 +608,7 @@ impl Shell {
             kind: entry.kind,
             root: entry.root.to_owned(),
             id: entry.id.to_owned(),
+            title: entry.title.to_owned(),
         };
         let accessible = format!("{} · {project} · {}", entry.title, entry.meta);
         let text = Self::ledger_text(entry, project, small, t);
@@ -564,11 +636,30 @@ impl Shell {
             .role(gpui::Role::Button)
             .aria_label(accessible)
             .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(title.clone(), t)).into())
-            .h(px(if small { 38. } else { 34. }))
+            .h(px(if self.review_desk_wide() {
+                51.
+            } else if small {
+                38.
+            } else {
+                34.
+            }))
             .px_2()
             .flex_none()
             .w_full()
             .rounded_sm()
+            .border_1()
+            .when(
+                self.desk.needs_you.target.as_ref() == Some(&target),
+                |row| {
+                    row.bg(rgb(t.wash(t.accent, 14)))
+                        .border_color(rgb(t.accent))
+                        .aria_selected(true)
+                },
+            )
+            .when(
+                self.desk.needs_you.target.as_ref() != Some(&target),
+                |row| row.border_color(gpui::transparent_black()),
+            )
             .text_size(px(13.))
             .cursor_pointer()
             .focusable()
@@ -590,23 +681,29 @@ impl Shell {
 
     fn ledger_options(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
         let ledger = &self.desk.needs_you;
-        let (label, nav) = match (ledger.filter, ledger.kind?) {
-            (Filter::Done, Kind::Question) => ("Browse question history", None),
-            (_, Kind::Pull) => ("Review pull requests", Some(Nav::ShowPulls)),
-            (_, Kind::Question) => ("Review questions", Some(Nav::ShowQuestions)),
-            (_, Kind::Step) => ("Review steps", Some(Nav::ShowSteps)),
-            (_, Kind::Go) => ("Review work approvals", Some(Nav::ShowGo)),
-            (_, Kind::Mail) => return None,
+        let (label, nav) = if ledger.filter == Filter::Done {
+            ("Review work approvals", Nav::ShowGo)
+        } else if ledger.filter == Filter::Open {
+            match ledger.kind? {
+                Kind::Pull => ("Review pull requests", Nav::ShowPulls),
+                Kind::Question => ("Review questions", Nav::ShowQuestions),
+                Kind::Step => ("Review steps", Nav::ShowSteps),
+                Kind::Go => ("Review work approvals", Nav::ShowGo),
+                Kind::Mail => return None,
+            }
+        } else {
+            return None;
         };
-        Some(
-            control(t, label, false).on_click(cx.listener(move |s, _, _, cx| {
-                if let Some(event) = nav {
-                    s.navigate(event, cx);
-                } else {
-                    s.show_answers(cx);
+        Some(chrome::activate(
+            control(t, label, false),
+            cx,
+            move |s, w, cx| {
+                s.navigate(nav, cx);
+                if let Some(focus) = s.desk_focus.as_ref() {
+                    focus.focus(w, cx);
                 }
-            })),
-        )
+            },
+        ))
     }
 
     fn ledger_health(&self, t: Theme) -> Vec<Div> {
@@ -666,12 +763,28 @@ impl Shell {
         entries.sort_by_key(|entry| (entry.at, entry.root, entry.id));
         let notices = self.ledger_health(t);
         let has_notices = !notices.is_empty();
+        if entries.is_empty()
+            && !has_notices
+            && ledger.filter == Filter::Open
+            && ledger.kind.is_none()
+        {
+            return Self::review_desk_empty(t, cx);
+        }
         let mut list = stack().gap_0().p_3().flex_none().children(notices);
         if entries.is_empty() {
             list = list.when(!has_notices, |list| {
                 list.child(match ledger.filter {
-                    Filter::Open => "Nothing is waiting on you.",
+                    Filter::Open => match ledger.kind {
+                        Some(Kind::Mail) => "No messages yet.",
+                        Some(Kind::Question) => "No open questions.",
+                        Some(Kind::Step) => "No open steps.",
+                        Some(Kind::Pull) => "No open pull requests.",
+                        Some(Kind::Go) => "Nothing is waiting for your approval.",
+                        None => "No open decisions.",
+                    },
+                    Filter::Answered => "No answered questions yet.",
                     Filter::Done => "No finished decisions here yet.",
+                    Filter::SetAside => "No set-aside questions.",
                     Filter::Saved => "Save a message to find it here.",
                     Filter::Dismissed => "Dismissed messages stay here for 30 days.",
                 })
@@ -693,20 +806,22 @@ impl Shell {
                 if count != 0 {
                     let name = kind.label();
                     list = list
-                        .child(
-                            row()
-                                .h(px(28.))
-                                .text_size(px(13.))
-                                .map(crate::hit!(format!("{name} {count}")))
-                                .child(name)
-                                .when(kind == Kind::Mail, |d| d.text_color(rgb(t.muted)))
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(rgb(t.muted))
-                                        .child(count.to_string()),
-                                ),
-                        )
+                        .when(ledger.kind.is_none(), |parent| {
+                            parent.child(
+                                row()
+                                    .h(px(28.))
+                                    .text_size(px(13.))
+                                    .map(crate::hit!(format!("{name} {count}")))
+                                    .child(name)
+                                    .when(kind == Kind::Mail, |d| d.text_color(rgb(t.muted)))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(rgb(t.muted))
+                                            .child(count.to_string()),
+                                    ),
+                            )
+                        })
                         .children({
                             let mut group: Vec<_> =
                                 entries.iter().filter(|entry| entry.kind == kind).collect();
@@ -723,32 +838,28 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .on_key_down(kit::tab_key)
-            .child(self.ledger_bar(t, cx))
-            .children(
-                self.ledger_options(t, cx)
-                    .map(|button| row().p_2().justify_end().child(button)),
-            );
-        let body =
-            if ledger.filter != Filter::Done && ledger.kind.is_none_or(|kind| kind == Kind::Mail) {
-                self.mail_feedback(body, t, cx)
-            } else {
-                body
-            };
+            .child(self.review_desk_queue_tools(t, cx));
+        let body = if matches!(
+            ledger.filter,
+            Filter::Open | Filter::Saved | Filter::Dismissed
+        ) && ledger.kind.is_none_or(|kind| kind == Kind::Mail)
+        {
+            self.mail_feedback(body, t, cx)
+        } else {
+            body
+        };
         body.child(Self::scroll_pane("needs-you-list", &ledger.scroll, list, t))
     }
 
-    pub(super) fn ledger_reader(body: Div, t: Theme, cx: &Context<Self>) -> Div {
+    pub(super) fn ledger_reader(&self, body: Div, t: Theme, cx: &Context<Self>) -> Div {
         stack()
             .gap_0()
             .min_h_0()
             .flex_1()
             .on_key_down(kit::tab_key)
-            .child(
-                row().px_3().py_2().flex_none().child(
-                    control(t, "Back to list", false)
-                        .on_click(cx.listener(|s, _, w, cx| s.show_needs_you(w, cx))),
-                ),
-            )
+            .when(self.desk.results, |reader| {
+                reader.child(self.results_back(t, cx))
+            })
             .child(body)
     }
 }

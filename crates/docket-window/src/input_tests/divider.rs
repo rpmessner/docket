@@ -117,22 +117,23 @@ fn decision_strip_keeps_font_and_height_during_resize() {
     for x in [709., 710., 711., 900.] {
         s.drag_to(x);
         assert_eq!(s.divider_x(), px(x));
-        let font = s.app.update(|cx| cx.global::<Targets>().1["Needs you"]);
-        assert_eq!(font, px(12.5));
-        let size = (
-            s.bounds("Needs you").size,
-            s.bounds("Decision strip").size.height,
-        );
-        assert_eq!(*baseline.get_or_insert(size), size);
+        let font = s.app.update(|cx| cx.global::<Targets>().1["Review desk"]);
+        assert_eq!(*baseline.get_or_insert(font), font);
+        let header = s.bounds("Decision strip");
+        for control in ["Review desk", "Switch queue", "History"] {
+            let b = s.bounds(control);
+            assert!(b.left() >= header.left() && b.right() <= header.right());
+            assert!(b.bottom() <= header.bottom());
+        }
     }
     s.release(900., 350.);
 }
 
 #[test]
-fn decision_tab_stays_visible_across_scroll_drag_and_resize() {
+fn desk_heading_stays_visible_across_scroll_drag_and_resize() {
     let mut s = Session::open();
     s.hit("Needs you");
-    let position = s.bounds("Needs you").center();
+    let position = s.bounds("Review desk").center();
     s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
         position,
         ..Default::default()
@@ -143,7 +144,7 @@ fn decision_tab_stays_visible_across_scroll_drag_and_resize() {
         ..Default::default()
     }));
     s.draw();
-    s.bounds("Needs you");
+    s.bounds("Review desk");
     assert!(!s.visible("‹"));
     assert!(!s.visible("›"));
     s.press(position.x.into(), position.y.into());
@@ -156,12 +157,12 @@ fn decision_tab_stays_visible_across_scroll_drag_and_resize() {
     }));
     s.draw();
     s.release(moved.x.into(), moved.y.into());
-    s.bounds("Needs you");
-    s.bounds("Open");
+    s.bounds("Review desk");
+    s.bounds("Switch queue");
     s.press(650., 350.);
     s.drag_to(700.);
     s.release(700., 350.);
-    s.bounds("Needs you");
+    s.bounds("Review desk");
     assert!(!s.visible("‹"));
 }
 

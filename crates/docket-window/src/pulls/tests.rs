@@ -7,6 +7,7 @@ use std::{fs, os::unix::fs::PermissionsExt};
 // gh 2.106 pr list, sanitized and reduced to the fields we consume.
 pub(crate) const HEAD: &str = "abcdef1234567890abcdef1234567890abcdef12";
 pub(crate) mod buttons;
+pub(crate) mod project_type;
 
 pub(crate) fn seed_reviews(feed: &mut super::Feed, root: &Path, ids: &[&str]) {
     let mut cache = super::Cache::new(super::Instant::now());
@@ -18,27 +19,33 @@ pub(crate) fn seed_reviews(feed: &mut super::Feed, root: &Path, ids: &[&str]) {
     feed.listings.insert(root.to_owned(), cache);
 }
 
+pub(crate) fn ledger_listing() -> String {
+    let rows = [
+        (84, "Keep exports in date order", "2026-12-13"),
+        (39, "Respect quiet hours on tablets", "2026-12-15"),
+    ]
+    .map(|(number, title, date)| {
+        SAMPLE
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .replace("\"number\":7", &format!("\"number\":{number}"))
+            .replace("/pull/7", &format!("/pull/{number}"))
+            .replace("2026-12-13", date)
+            .replace("Rebuild index", title)
+    });
+    format!("[{}]", rows.join(","))
+}
+
 pub(crate) fn seed_ledger_pulls(feed: &mut super::Feed, root: &Path) {
     let mut cache = super::Cache::new(super::Instant::now());
-    cache.rows = Some(
-        [
-            (84, "Keep exports in date order", "2026-12-13"),
-            (39, "Respect quiet hours on tablets", "2026-12-15"),
-        ]
-        .into_iter()
-        .flat_map(|(number, title, date)| {
-            parse(
-                SAMPLE
-                    .replace("\"number\":7", &format!("\"number\":{number}"))
-                    .replace("/pull/7", &format!("/pull/{number}"))
-                    .replace("2026-12-13", date)
-                    .replace("Rebuild index", title)
-                    .as_bytes(),
-            )
-            .unwrap()
-        })
-        .collect(),
-    );
+    cache.rows = Some(parse(ledger_listing().as_bytes()).unwrap());
+    feed.listings.insert(root.to_owned(), cache);
+}
+
+pub(crate) fn seed_empty_ledger_pulls(feed: &mut super::Feed, root: &Path) {
+    let mut cache = super::Cache::new(super::Instant::now());
+    cache.rows = Some(vec![]);
     feed.listings.insert(root.to_owned(), cache);
 }
 
@@ -948,14 +955,15 @@ fn visual_system_pull(spec: &VisualPullSpec<'_>) -> super::Pull {
     if spec.screenshots > 0 {
         let r = Arc::make_mut(&mut p.review);
         r.tickets.push(spec.ticket.into());
-        r.changes.push(Change {
-            key: "delta".into(),
-            description: Some("Sync status strip".into()),
-        });
         for i in 0..(spec.screenshots / 2) {
+            let key = format!("{}/change-{i}", spec.ticket);
+            r.changes.push(Change {
+                key: key.clone(),
+                description: Some(format!("Sync status strip {i}")),
+            });
             for side in ["Before", "After"] {
                 r.images.push(Capture {
-                    key: format!("change-{i}"),
+                    key: key.clone(),
                     side,
                     url: format!("https://example.org/{side}-{i}.png"),
                 });

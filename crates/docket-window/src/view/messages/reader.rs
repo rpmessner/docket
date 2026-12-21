@@ -189,8 +189,15 @@ impl Shell {
                         )
                     }),
             );
+        self.mail_reader_frame(content, Self::mail_actions(root, m, t, cx), t)
+    }
+
+    fn mail_reader_frame(&self, content: Div, actions: Div, t: Theme) -> Div {
+        let panel = &self.desk.mail;
+        let desk = self.local_ledger() && self.desk.needs_you.mail_reader();
         stack()
-            .p_4()
+            .when(!desk, Styled::p_4)
+            .when(desk, Styled::flex_1)
             .min_h_0()
             .flex_shrink(1.)
             .child(
@@ -201,13 +208,19 @@ impl Shell {
                         .overflow_y_scroll()
                         .track_scroll(&panel.reader)
                         .map(crate::hit!("message reader"))
+                        .when(desk, |area| area.p_4().flex_1())
                         .child(content),
                     &panel.reader,
                     t.background,
                     t,
                 )
-                .flex_shrink(1.),
+                .flex_shrink(1.)
+                .when(desk, Styled::flex_1),
             )
-            .child(Self::mail_actions(root, m, t, cx))
+            .child(if desk {
+                Self::review_action_rail(actions.justify_end(), t)
+            } else {
+                actions
+            })
     }
 }

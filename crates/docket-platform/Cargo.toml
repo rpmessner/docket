@@ -10,7 +10,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-client = ["dep:tempfile", "dep:rustix", "dep:nix", "dep:serde", "dep:serde_json"]
+client = ["dep:tempfile", "dep:rustix", "dep:nix", "dep:serde", "dep:serde_json", "dep:toml"]
 window = ["client", "dep:docket-fsm", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:gpui_platform_apple", "dep:image", "dep:notify-rust", "dep:notify", "dep:block2", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-user-notifications", "dep:async-channel", "dep:async-lock"]
 
 [dependencies]
@@ -19,12 +19,15 @@ async-io = { version = "2.6", optional = true }
 gpui = { version = "0.3", optional = true }
 gpui_platform = { version = "0.3", features = ["test-support"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
-rustix = { version = "1.1", features = ["event", "fs", "process", "termios"], optional = true }
+rustix = { version = "1.1", features = ["event", "fs", "net", "process", "termios"], optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+serde = { version = "1.0", features = ["derive"], optional = true }
+toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.30", default-features = false, features = ["socket"], optional = true }
-rustix = { version = "1.1", features = ["net"], optional = true }
-serde = { version = "1.0", features = ["derive"], optional = true }
+rustix = { version = "1.1", features = ["net", "termios"], optional = true }
 serde_json = { version = "1.0", optional = true }
 gpui_platform = { version = "0.3", features = ["wayland"], optional = true }
 notify-rust = { version = "4.19", optional = true }
@@ -37,7 +40,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter"], optional = true }
 block2 = { version = "0.6.2", optional = true }
 objc2 = { version = "0.6.5", optional = true }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSResponder", "NSEvent", "block2", "objc2-core-foundation"], optional = true }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSDockTile", "NSResponder", "NSEvent", "block2", "objc2-core-foundation"], optional = true }
 notify = { version = "8.2", default-features = false, features = ["macos_fsevent"], optional = true }
 docket-fsm = { version = "0.1.0", path = "../docket-fsm", optional = true }
 gpui_platform = { version = "0.3", features = ["font-kit"], optional = true }

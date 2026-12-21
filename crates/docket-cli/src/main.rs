@@ -12,6 +12,7 @@ mod inbox;
 mod install_receipt;
 mod message;
 mod output;
+mod parked_hold;
 mod pull;
 mod question;
 mod registry;

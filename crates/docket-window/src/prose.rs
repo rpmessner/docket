@@ -370,43 +370,50 @@ impl<'a> Prose<'a> {
                 row.child(area.child(self.prose(format!("p{index}"), &block.spans, false)))
             }
             Kind::Rule => row.child(area.border_t_1().border_color(rgb(self.theme.border))),
-            Kind::Code | Kind::Diff => {
-                let code = block
-                    .spans
-                    .iter()
-                    .map(|s| s.text.as_str())
-                    .collect::<String>();
-                let text = code.trim_end_matches('\n');
-                let runs = text
-                    .split_inclusive('\n')
-                    .map(|line| {
-                        let mut run = TextStyle::default().to_run(line.len());
-                        run.font.family = self.mono.into();
-                        run.color = rgb(match (&block.kind, line.as_bytes().first()) {
-                            (Kind::Diff, Some(sign @ (b'+' | b'-'))) => {
-                                let [_, added, removed] = self.theme.colors;
-                                let hue = if *sign == b'+' { added } else { removed };
-                                run.background_color = Some(rgb(self.theme.wash(hue, 9)).into());
-                                hue
-                            }
-                            (Kind::Diff, Some(b'@')) => self.theme.accent,
-                            _ => self.theme.foreground,
-                        })
-                        .into();
-                        run
-                    })
-                    .collect();
-                row.child(
-                    area.rounded_md()
-                        .map(crate::hit!("code block"))
-                        .bg(rgb(self.theme.well))
-                        .p_2()
-                        .font_family(self.mono)
-                        .child(self.styled(text.to_owned(), runs, std::convert::identity)),
-                )
-            }
+            Kind::Code | Kind::Diff => row.child(self.code(area, block)),
+            Kind::Mermaid(source) => row.child(area.child(self.shell.mermaid.card(
+                index,
+                self.theme,
+                &self.shell.scroll.drawer,
+                self.cx,
+                || source.view(index, self.mono, self.cx),
+            ))),
             Kind::Table(rows) => row.child(self.table(area, index, rows)),
         }
+    }
+
+    fn code(&self, area: Div, block: &Block) -> Div {
+        let code = block
+            .spans
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<String>();
+        let text = code.trim_end_matches('\n');
+        let runs = text
+            .split_inclusive('\n')
+            .map(|line| {
+                let mut run = TextStyle::default().to_run(line.len());
+                run.font.family = self.mono.into();
+                run.color = rgb(match (&block.kind, line.as_bytes().first()) {
+                    (Kind::Diff, Some(sign @ (b'+' | b'-'))) => {
+                        let [_, added, removed] = self.theme.colors;
+                        let hue = if *sign == b'+' { added } else { removed };
+                        run.background_color = Some(rgb(self.theme.wash(hue, 9)).into());
+                        hue
+                    }
+                    (Kind::Diff, Some(b'@')) => self.theme.accent,
+                    _ => self.theme.foreground,
+                })
+                .into();
+                run
+            })
+            .collect();
+        area.rounded_md()
+            .map(crate::hit!("code block"))
+            .bg(rgb(self.theme.well))
+            .p_2()
+            .font_family(self.mono)
+            .child(self.styled(text.to_owned(), runs, std::convert::identity))
     }
     fn table(&self, area: Div, index: usize, rows: &[Vec<Vec<Span>>]) -> Div {
         let mut table = area

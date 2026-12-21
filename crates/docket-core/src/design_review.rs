@@ -13,11 +13,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// PR bodies are UTF-8; measure bytes, not characters, before parsing Markdown.
+pub const PULL_BODY_LIMIT: usize = 64 * 1024;
+
 #[derive(Debug, PartialEq, Eq)]
 struct Pick {
     identity: String,
     answered: Option<String>,
     changes: Vec<String>,
+    new_changes: BTreeSet<String>,
     proposal_images: Vec<String>,
 }
 
@@ -154,12 +158,21 @@ impl Designs {
                 .verdict(true)
                 .map_err(|e| crate::repository::io(main, e))?;
             if let Some(option) = verdict.approved_option
-                && let Some(changes) = h.design_options.as_ref().and_then(|o| o.changes(&option))
+                && let Some(options) = &h.design_options
+                && let Some(changes) = options.changes(&option)
             {
+                let changes: Vec<_> = changes.map(|(name, _)| name.to_owned()).collect();
+                let named_sides = options.named_sides();
+                let new_changes = changes
+                    .iter()
+                    .filter(|name| named_sides && options.shared_before(name).is_none())
+                    .cloned()
+                    .collect();
                 *slot = Some(Pick {
                     identity: format!("{} {} {option}", h.id, verdict.proposal),
                     answered: h.answered.clone(),
-                    changes: changes.map(|(name, _)| name.to_owned()).collect(),
+                    changes,
+                    new_changes,
                     proposal_images: q.evidence.clone(),
                 });
             }
@@ -170,7 +183,9 @@ impl Designs {
     /// Only the Summary ticket declarations and exact branch IDs identify work.
     #[must_use]
     pub fn check(&self, source: &str, branch: &str, slug: &str, base: &str, head: &str) -> Review {
-        let body = Body::parse(source);
+        let Ok(body) = Body::parse(source) else {
+            return Review::oversized(self.source);
+        };
         let mut result = self.review(&body, branch_ids(branch), slug, base, head);
         if result
             .tickets
@@ -279,7 +294,7 @@ impl Designs {
                 result.gap(id, "Design", "missing");
             }
             for name in &pick.changes {
-                result.change(body, id, name, slug, &pick.proposal_images, &mut seen);
+                result.change(body, id, name, slug, Some(pick), &mut seen);
             }
         }
         if body
@@ -294,6 +309,15 @@ impl Designs {
     }
 }
 impl Review {
+    fn oversized(source: evidence::Source) -> Self {
+        let mut result = Self {
+            source,
+            ..Self::default()
+        };
+        result.gap("", "PR body", "64 KiB size limit exceeded for");
+        result
+    }
+
     fn gap(&mut self, subject: &str, item: &'static str, reason: &str) {
         self.gaps.push(Gap {
             subject: subject.into(),
@@ -310,39 +334,6 @@ impl Review {
             || !matches!(body.captures.as_slice(), [s] if s == &format!("{base} {head}"))
         {
             self.gap("", "Captured", "stale or duplicate");
-        }
-        if self.images.len() > evidence::PICTURE_LIMIT {
-            self.gap(
-                "",
-                "screenshots",
-                &format!("more than {}", evidence::PICTURE_LIMIT),
-            );
-        }
-        // The viewer shows only the body's first pictures; a capture past them cannot be checked.
-        let shown = evidence::picture_order(body.pictures.iter().map(String::as_str), self.source);
-        let late: Vec<_> = self
-            .images
-            .iter()
-            .filter_map(|capture| {
-                let position = shown.iter().position(|url| url == &capture.url)?;
-                (position >= evidence::PICTURE_LIMIT).then(|| {
-                    (
-                        capture.key.clone(),
-                        capture.side,
-                        position.saturating_add(1),
-                    )
-                })
-            })
-            .collect();
-        for (key, side, picture) in late {
-            self.gap(
-                &key,
-                side,
-                &format!(
-                    "beyond the window's first {}, picture {picture}",
-                    evidence::PICTURE_LIMIT
-                ),
-            );
         }
     }
 
@@ -372,7 +363,7 @@ impl Review {
             self.gap(id, "Visual change", "missing");
         }
         for name in names {
-            self.change(body, id, name, slug, &[], seen);
+            self.change(body, id, name, slug, None, seen);
         }
     }
 
@@ -382,7 +373,7 @@ impl Review {
         id: &str,
         name: &str,
         slug: &str,
-        proposal_images: &[String],
+        pick: Option<&Pick>,
         seen: &mut BTreeSet<String>,
     ) {
         let key = format!("{id}/{name}");
@@ -412,11 +403,19 @@ impl Review {
             for (side, cell) in ["Before", "After"].into_iter().zip(row) {
                 let source = self.source;
                 let reason = match cell.images.as_slice() {
+                    [] if side == "Before"
+                        && cell.marked_new
+                        && pick.is_some_and(|pick| pick.new_changes.contains(name)) =>
+                    {
+                        continue;
+                    }
                     [] => "missing",
                     [url] if !source.valid_review_image(url, id, name, slug) => "invalid",
                     [url]
-                        if proposal_images.iter().any(|proposal| {
-                            source.canonical_key(proposal) == source.canonical_key(url)
+                        if pick.is_some_and(|pick| {
+                            pick.proposal_images.iter().any(|proposal| {
+                                source.canonical_key(proposal) == source.canonical_key(url)
+                            })
                         }) =>
                     {
                         "proposal image reused for"

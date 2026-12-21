@@ -5,6 +5,7 @@ pub(crate) mod slot_wait;
 
 use crate::question::{Question, State};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -43,7 +44,7 @@ pub enum HoldOwner {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HoldKind {
+pub enum HoldKind<'a> {
     Owner,
     Instruction,
     Rescope,
@@ -51,11 +52,17 @@ pub enum HoldKind {
     Ask,
     Pull,
     Condition(ConditionKind),
+    ParkedRepo(&'a Path),
 }
 
-impl HoldKind {
+impl<'a> HoldKind<'a> {
     #[must_use]
-    pub fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &'a str) -> Option<Self> {
+        if let Some(path) = text.strip_prefix("parked-repo:") {
+            let checkout = Path::new(path);
+            return (checkout.is_absolute() && !path.contains(char::is_control))
+                .then_some(Self::ParkedRepo(checkout));
+        }
         if let Some(id) = text.strip_prefix("instruction:") {
             return (id.len() == 12 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
                 .then_some(Self::Instruction);
@@ -83,6 +90,7 @@ impl HoldKind {
             Self::Ticket => kind::Event::Ticket,
             Self::Pull => kind::Event::Pull,
             Self::Condition(_) => kind::Event::Condition,
+            Self::ParkedRepo(_) => kind::Event::ParkedRepo,
         }
     }
 
@@ -121,7 +129,8 @@ impl HoldKind {
             | Self::Rescope
             | Self::Ticket
             | Self::Ask
-            | Self::Pull => None,
+            | Self::Pull
+            | Self::ParkedRepo(_) => None,
         }
     }
 
@@ -212,7 +221,7 @@ pub fn ask_id(id: &str) -> bool {
 
 impl Hold {
     #[must_use]
-    pub fn kind(&self) -> Option<HoldKind> {
+    pub fn kind(&self) -> Option<HoldKind<'_>> {
         HoldKind::parse(&self.waits_on)
     }
 

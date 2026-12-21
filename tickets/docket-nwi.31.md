@@ -2,7 +2,7 @@
 id: docket-nwi.31
 title: "A test run sent slot notices to the live global coordinator"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-21
+close_reason: "PR #490 approved and merged at ebe4d3b2; installed (receipt generation 63 at 5577bb76 includes it); gate passed"
+stage: "end"
 ---
 
 ## For you

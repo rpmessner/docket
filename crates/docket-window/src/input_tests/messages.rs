@@ -151,9 +151,8 @@ fn message_actions() {
     shell.desk.layout = crate::desk::State::NarrowDecisions;
     let mut s = Session::with_shell(shell, dir, 658., 960.);
     let stalled = s.state().stalled_by_repo;
-    s.bounds("Needs you unread");
-    s.hit("Needs you");
-    s.click_target("To read");
+    s.bounds("Review desk unread 5");
+    s.choose_desk_queue("To read");
     let count_unread = |s: &Session| {
         s.shell
             .read_with(&s.app, |shell, _| shell.unread_messages())
@@ -189,11 +188,9 @@ fn inbox_folder_reselect() {
         let (mut shell, dir) = fixture();
         shell.desk.layout = layout;
         let mut s = Session::with_shell(shell, dir, width, 960.);
-        let tab = s.bounds("Needs you");
-        let saved = s.bounds("Saved");
-        let open = s.bounds("Open");
-        assert!(tab.bottom() <= open.top());
-        assert_eq!(open.top(), saved.top());
+        let header = s.bounds("Decision strip");
+        assert!(header.contains(&s.bounds("History").center()));
+        assert!(!s.visible("Saved"));
         s.bounds("mail Search now includes archived notes");
 
         s.hit("Saved");
@@ -214,8 +211,7 @@ fn message_keyboard_and_scroll() {
     let (mut shell, dir) = fixture();
     shell.desk.layout = crate::desk::State::NarrowDecisions;
     let mut s = Session::with_shell(shell, dir, 658., 960.);
-    s.hit("Needs you");
-    s.click_target("To read");
+    s.choose_desk_queue("To read");
     s.hit("mail Why two tabs show the same step");
     s.hit("Back to list");
     s.list_key("enter");
@@ -261,8 +257,7 @@ fn message_measurements() {
             m.content.title = "W".repeat(length);
             let subject = m.content.title.clone();
             let mut s = Session::with_shell(shell, dir, width, 960.);
-            s.hit("Needs you");
-            s.click_target("To read");
+            s.choose_desk_queue("To read");
             let row = s.bounds(&format!("mail {subject}"));
             let title = s.bounds(&format!("decision title {subject}"));
             assert!(row.contains(&title.center()) && title.size.width > px(12.));
