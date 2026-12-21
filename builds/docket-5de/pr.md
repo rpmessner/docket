@@ -27,7 +27,7 @@ From the build worktree `~/dev/utils/docket-5de`, `python3 target/reqmenu-captur
 
 ## Evidence
 
-Captured: b6c30477891ab8c4b84c2d69c0cd3ee0dfb21034 6a5454a4484ea0295d9b060f0b67f9011723cb36
+Captured: b6c30477891ab8c4b84c2d69c0cd3ee0dfb21034 6df4e1c005ae4306db47f53be2627d18c4898345
 
 Native window captures with made-up projects and requests, before at the integration tip and after at the merged head. The old build has no menu, so its open-state picture shows the review reached from the old inline button.
 
