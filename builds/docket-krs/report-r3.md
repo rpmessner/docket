@@ -20,16 +20,16 @@ The pull request still shows **Approved on Local** when notification reaches the
 | `crates/docket-window/src/pulls/view.rs` | Kept the capped-notice row after pull metadata. Preserved integration's `State::Release` guard around check lines. |
 | `crates/docket-window/src/pulls/view/actions.rs` | Kept integration's Approved on Local hit marker and carried-approval note. For ordinary approvals, kept suppression of the delivery receipt while the warning is visible and restored the delivered receipt after a confirmed resend. |
 
-`e8c7b1fc1617c5b800e5384021a62f0cef6fe2f3` then merged cached tip `5ee53984cd9ed73f99097125717a324c31678642` without conflicts. The feature's source patch stayed the same. Per the coordinator's instruction, I left `333b2cb8` and `ee9052dd` unmerged. Local merge previews found no conflicts. I did not rebase, push, or change ticket status.
+`e8c7b1fc1617c5b800e5384021a62f0cef6fe2f3` then merged cached tip `5ee53984cd9ed73f99097125717a324c31678642` without conflicts. The feature's source patch stayed the same. Closeout later merged `ee9052dd` at `b428774d` and added the publication documents at `7568f833`. I then merged the latest cached tip, `ebe4d3b2`, at `b080742479ca206c4063617899a592ea945512e9` without conflicts. `git diff --check` and formatting passed. I did not push or change ticket status.
 
 ## Evidence
 
-Captured: ee9052ddaa91e9a4fefb92d3f67f156688522182 e8c7b1fc1617c5b800e5384021a62f0cef6fe2f3
+Captured: ebe4d3b20402744dcef79e12fafaed24ce04b3e9 b080742479ca206c4063617899a592ea945512e9
 
-[Native capture manifest](evidence/manifest.json): 1198×720 dark and 658×720 light in private headless Sway. I rebuilt the before binary from a Git archive of the current integration tip `ee9052dd` and recaptured the after using the unchanged `e8c7b1fc` binary. Both used made-up PR #7 and local GitHub and Herdr fixtures. This refreshed the evidence only; the coordinator requested no merge or new gate.
+[Native capture manifest](evidence/manifest.json): 1198×720 dark and 658×720 light in private headless Sway. The before binary came from a Git archive of `ebe4d3b2`. I rebuilt the after binary at `b0807424` with `cargo build -p docket-cli --locked` in a fresh Cargo target directory. The first capture attempt identified that sharing the output directory had returned the baseline binary for both; those frames were not used as after evidence. Both final captures used made-up PR #7 and local GitHub and Herdr fixtures. The recorded gate below is for the earlier build head; closeout will re-gate the publication head.
 
 - In each layout, I clicked **Resend notice**. The fixture saw one paste. The capped record cleared, and the saved approval receipt stayed byte-for-byte unchanged.
-- The restored card matched the before card pixel-for-pixel in both layouts. Outside the card, the elapsed-read text and, in the wide layout, the Board spinner differed.
+- The restored card matched the before card pixel-for-pixel in both layouts. The entire narrow frame matched. In the wide frame, only the elapsed-read text and Board spinner outside the card differed.
 - On `e8c7b1fc`, the workspace test run in `gate-fail-3.log` passed all three `approval_retry` tests and the carried-approval, open-blocker and release-row tests. It passed 979 window tests in all. The failure was in a later Python step, not in the Rust suite.
 - The ticket checkout's `docket check` returned `valid: true`, no errors, and 15 tracker warnings. No scratch window remains.
 
@@ -58,7 +58,7 @@ gates feat/docket-krs-resend-notice: ok
 
 The first two runs exposed an isolation setup problem. The refusing `hc` stub looked installed to Python's live exec test. Isolating the outer wrapper also hid its Herdr address from the receipt recorder. The passing run isolates only `scripts/gate.sh`, uses a scratch home and socket, and has no `hc` executable on its `PATH`. `LiveHcExecTests.test_local_exec_stdio_contract` takes its built-in skip in that environment, as confirmed by the focused Python check. No source or gate policy changes were needed.
 
-No known build work remains. The worktree is clean. No child test agents were started. Command terminals `t54w`, `t550`, `t554`, `t55n`, `t55v`, `t561`, `t564`, `t56g`, and `t56r` exited.
+No known build work remains. The worktree is clean. No child test agents were started. Command terminals `t54w`, `t550`, `t554`, `t55n`, `t55v`, `t561`, `t564`, `t56g`, `t56r`, `t570`, `t57w`, and `t584` exited.
 
 ## Try it
 
@@ -67,8 +67,8 @@ This is a native app. There is no preview unit, URL, database, browser walkthrou
 ```sh
 cd ~/dev/utils/docket-krs
 OUT=$(mktemp -d)
-python3 .pi/krs/capture.py before .pi/krs/r3/docket-before-ee9052dd "$OUT" --click .pi/krs/click
-python3 .pi/krs/capture.py after .pi/krs/r3/docket-after-e8c7b1fc "$OUT" --click .pi/krs/click
+python3 .pi/krs/capture.py before .pi/krs/r3/docket-before-ebe4d3b2 "$OUT" --click .pi/krs/click
+python3 .pi/krs/capture.py after .pi/krs/r3/docket-after-b0807424 "$OUT" --click .pi/krs/click
 printf '%s\n' "$OUT"
 ```
 
