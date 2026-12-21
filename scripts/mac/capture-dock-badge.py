@@ -15,7 +15,6 @@ import time
 import uuid
 
 SOURCE = Path(__file__).resolve().parents[2]
-BASE = '9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc'
 EVIDENCE = Path('builds/docket-el0/evidence')
 STATES = ((3, 'dock-badge-3'), (120, 'dock-badge-99-plus'), (0, 'dock-badge-cleared'))
 SWITCHER = 'command-tab-3'
@@ -182,12 +181,25 @@ def build(source, target, sha):
     return target / 'debug/docket'
 
 
+def capture_revisions(source, baseline):
+    def revision(ref):
+        return subprocess.check_output(['git', 'rev-parse', '--verify', '--end-of-options',
+                                        f'{ref}^{{commit}}'], cwd=source, text=True).strip()
+
+    base, head = revision(baseline), revision('HEAD')
+    subprocess.run(['git', 'merge-base', '--is-ancestor', base, head], cwd=source, check=True)
+    if base == head:
+        raise RuntimeError('The baseline and capture head must be different commits.')
+    return base, head
+
+
 def interrupted(_number, _frame):
     raise KeyboardInterrupt
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--baseline', required=True, help='pinned integration commit for the before capture')
     parser.add_argument('--command-tab', action='store_true', help='attempt the attended switcher crop')
     parser.add_argument('--output', type=Path, default=SOURCE / EVIDENCE)
     args = parser.parse_args()
@@ -198,6 +210,7 @@ def main():
     for sig in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(sig, interrupted)
     output = args.output.resolve()
+    baseline, head = capture_revisions(SOURCE, args.baseline)
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='dock-badge-') as directory:
         root = Path(directory).resolve()
         helper = root / 'capture-dock'
@@ -207,11 +220,10 @@ def main():
         before_source = root / 'source-before'
         before_source.mkdir()
         archive = root / 'before.tar'
-        subprocess.run(['git', 'archive', '-o', archive, BASE], cwd=SOURCE, check=True)
+        subprocess.run(['git', 'archive', '-o', archive, baseline], cwd=SOURCE, check=True)
         subprocess.run(['/usr/bin/tar', '-xf', archive], cwd=before_source, check=True)
         target = SOURCE / 'target/dock-badge-capture'
-        head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=SOURCE, text=True).strip()
-        before = build(before_source, target / 'before', BASE)
+        before = build(before_source, target / 'before', baseline)
         after = build(SOURCE, target / 'after', head)
         if run_helper(helper, '--preflight') != style:
             raise RuntimeError('macOS appearance changed before capture.')
@@ -231,7 +243,7 @@ def main():
             else:
                 after_note = 'Badge visibility in the switcher is unknown.'
         publish(output, root / 'before', root / 'after', include_switcher)
-        note = f'Appearance: {style}\nBaseline: {BASE}\nHead: {head}\nCommand-Tab: {after_note}\n'
+        note = f'Appearance: {style}\nBaseline: {baseline}\nHead: {head}\nCommand-Tab: {after_note}\n'
         if before_note != 'captured' and args.command_tab:
             note += f'Command-Tab baseline: {before_note}\n'
         (output / 'capture-notes.txt').write_text(note)
