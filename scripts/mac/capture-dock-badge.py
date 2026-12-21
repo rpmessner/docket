@@ -24,6 +24,8 @@ PNG = b'\x89PNG\r\n\x1a\n'
 
 
 def scratch_env(root):
+    root.mkdir(mode=0o700)
+    root.chmod(0o700)
     return dict(HOME=str(root), PATH='/usr/bin:/bin', TMPDIR=str(root),
                 XDG_RUNTIME_DIR=str(root), XDG_CONFIG_HOME=str(root / 'config'),
                 XDG_DATA_HOME=str(root / 'data'), XDG_STATE_HOME=str(root / 'state'),
@@ -113,7 +115,6 @@ def run_helper(helper, *args, env=None, timeout=12):
 
 
 def capture(root, binary, helper, command_tab):
-    root.mkdir()
     env = scratch_env(root)
     name, docket = bundle(root, binary)
     repos = fixture(root, docket, env)

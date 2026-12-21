@@ -1,10 +1,27 @@
 import json
+import os
 from pathlib import Path
 import runpy
+import stat
 import tempfile
 import unittest
 
 CAPTURE = runpy.run_path(str(Path(__file__).with_name('capture-dock-badge.py')))
+
+
+class DockBadgeScratch(unittest.TestCase):
+    def test_both_runtime_dirs_are_private_regardless_of_umask(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for revision, mask in (('before', 0o022), ('after', 0o777)):
+                with self.subTest(revision=revision):
+                    root = Path(directory) / revision
+                    original = os.umask(mask)
+                    try:
+                        env = CAPTURE['scratch_env'](root)
+                    finally:
+                        os.umask(original)
+                    self.assertEqual(Path(env['XDG_RUNTIME_DIR']), root)
+                    self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
 
 
 class DockBadgeEvidence(unittest.TestCase):
