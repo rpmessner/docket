@@ -102,7 +102,7 @@ fn tickets(root: &Path) {
 }
 mod footer;
 
-fn sample_shell(subject: &str) -> (crate::Shell, tempfile::TempDir) {
+pub(super) fn sample_shell(subject: &str) -> (crate::Shell, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("alpha");
     tickets(&root);

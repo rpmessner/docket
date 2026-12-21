@@ -18,7 +18,7 @@ use docket_platform::checkout;
 use std::{ffi::OsStr, io, path::Path, time::Duration};
 
 docket_fsm::machine! {
-    states { Mergeable, Pending, Draft, Failing, Conflicts, MissingEvidence, Checking, SentBack, Approved, OtherTarget, Unrecorded, Stacked }
+    states { Mergeable, Pending, Draft, Failing, Conflicts, MissingEvidence, Checking, SentBack, Approved, OtherTarget, Release, Unrecorded, Stacked }
     events { Approve, SendBack, Retry }
     effects { SaveApproval, RequestFix }
     refusals { Unavailable }
@@ -28,9 +28,9 @@ docket_fsm::machine! {
         SentBack + Retry => SentBack / [RequestFix];
     }
     refuse {
-        Failing | Conflicts | MissingEvidence | Checking | SentBack | Approved | OtherTarget | Unrecorded | Stacked + Approve => Unavailable;
-        Mergeable | Pending | Draft | Checking | SentBack | Approved | OtherTarget | Unrecorded | Stacked + SendBack => Unavailable;
-        Mergeable | Pending | Draft | Failing | Conflicts | MissingEvidence | Checking | Approved | OtherTarget | Unrecorded | Stacked + Retry => Unavailable;
+        Failing | Conflicts | MissingEvidence | Checking | SentBack | Approved | OtherTarget | Release | Unrecorded | Stacked + Approve => Unavailable;
+        Mergeable | Pending | Draft | Checking | SentBack | Approved | OtherTarget | Release | Unrecorded | Stacked + SendBack => Unavailable;
+        Mergeable | Pending | Draft | Failing | Conflicts | MissingEvidence | Checking | Approved | OtherTarget | Release | Unrecorded | Stacked + Retry => Unavailable;
     }
 }
 
@@ -155,6 +155,10 @@ impl<'a> Approval<'a> {
         let mut refresh = false;
         store
             .publish_checked(&self.pull.head_ref_oid, || {
+                if store.rules().is_release_target(&self.pull.base_ref_name) {
+                    refresh = true;
+                    return Err(io::Error::other("Release branch"));
+                }
                 if let Err(reason) =
                     store.allows_pull(&self.pull.head_ref_name, &self.pull.base_ref_name)
                 {

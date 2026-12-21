@@ -83,6 +83,46 @@ fn unreadable_hold_has_one_blocked_card_and_a_reader_notice() {
 }
 
 #[test]
+fn unreadable_step_is_marked_without_actions_beside_a_usable_step() {
+    use docket_core::steps::Steps;
+    for width in [1198., 658.] {
+        let (mut shell, dir) = Session::fixture_shell();
+        let root = dir.path().join("alpha");
+        write(&root.join("docket.toml"), "prefix = 'test'\n");
+        let store = Steps::open(&root).unwrap();
+        let create = |instruction| {
+            store
+                .create(None, instruction, "Publish", None, "t1")
+                .unwrap()
+        };
+        let good = create("Check the captions");
+        let bad = create("Check the maps");
+        let path = root.join(format!(".git/docket/steps/{}.json", bad.id));
+        let text = fs::read_to_string(&path).unwrap();
+        write(
+            &path,
+            &text.replacen("\"id\":", "\"future_field\": true, \"id\":", 1),
+        );
+        let config = dir.path().join("config.toml");
+        write(
+            &config,
+            &format!("repos = [{root:?}]\nnotifications = false\n"),
+        );
+        shell.model = Some(Model::read(&config));
+        let mut s = Session::with_shell(shell, dir, width, 800.);
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.activate(crate::Event::ShowSteps, None, cx);
+        });
+        s.draw();
+        assert!(s.visible(&format!("step unreadable {}", bad.id)));
+        assert!(s.visible(&format!("Done {}", good.id)));
+        assert!(s.visible(&format!("Cannot do {}", good.id)));
+        assert!(!s.visible(&format!("Done {}", bad.id)));
+        assert!(!s.visible(&format!("Cannot do {}", bad.id)));
+    }
+}
+
+#[test]
 fn unreadable_question_keeps_the_readable_question_in_the_queue() {
     for width in [1198., 658.] {
         let mut s = session(width, true);

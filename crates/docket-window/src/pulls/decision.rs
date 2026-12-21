@@ -13,6 +13,7 @@ pub(super) enum Scope {
     Unrecorded,
     Stacked,
     OtherTarget,
+    Release,
 }
 
 impl Pull {
@@ -21,7 +22,11 @@ impl Pull {
             Scope::Unrecorded => return State::Unrecorded,
             Scope::Stacked => return State::Stacked,
             Scope::OtherTarget => return State::OtherTarget,
+            Scope::Release => return State::Release,
             Scope::Allowed => {}
+        }
+        if self.carried_from.is_some() {
+            return State::Approved;
         }
         let mut status = self.status().0;
         if !approved && !matches!(status, State::Failing | State::Conflicts) {

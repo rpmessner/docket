@@ -1,12 +1,12 @@
 //! Merge policy from the owner's project registry and the shared factory's cached default.
 use super::{
-    receipt::{Allowed, Verdict},
+    receipt::{Allowed, ChangeCheck, Requirement, Verdict},
     records::FileList,
     valid_head,
 };
 use crate::Repository;
 use serde::Deserialize;
-use std::{fs, path::Path, time::Duration};
+use std::{fs, io, path::Path, time::Duration};
 use yaml_rust2::YamlLoader;
 
 mod gate_carry;
@@ -84,34 +84,49 @@ impl Policy {
     }
 
     /// Safety requires a readable door and complete files. Check both sides of renames.
-    pub(super) fn allows_changes(&self, body: Option<&str>, files: &FileList) -> bool {
-        let Some(body) = body else { return false };
+    pub(super) fn check_changes(&self, body: Option<&str>, files: &FileList) -> ChangeCheck {
+        if body.is_some_and(|body| body.lines().any(|line| line.trim() == "**Door:** one-way")) {
+            return ChangeCheck::OneWay;
+        }
         let FileList::Complete(files) = files else {
-            return false;
+            return ChangeCheck::Unreadable;
         };
-        !body.lines().any(|line| line.trim() == "**Door:** one-way")
-            && !files.is_empty()
-            && files.iter().all(|file| {
-                self.allows_path(&file.filename)
-                    && file
-                        .previous_filename
-                        .as_deref()
-                        .is_none_or(|path| self.allows_path(path))
-            })
+        if files.is_empty() {
+            return ChangeCheck::Unreadable;
+        }
+        let mut unreadable = body.is_none();
+        for path in files.iter().flat_map(|file| {
+            [
+                Some(file.filename.as_str()),
+                file.previous_filename.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+        }) {
+            if !path_valid(path) {
+                unreadable = true;
+            } else if self.protects_path(path) {
+                return ChangeCheck::ProtectedPath;
+            }
+        }
+        if unreadable {
+            ChangeCheck::Unreadable
+        } else {
+            ChangeCheck::Clear
+        }
     }
 
-    fn allows_path(&self, path: &str) -> bool {
-        path_valid(path)
-            && !self.protected.iter().any(|protected| {
-                let root = protected.strip_suffix('/').unwrap_or(protected);
-                path == root
-                    || path
-                        .strip_prefix(root)
-                        .is_some_and(|suffix| suffix.starts_with('/'))
-                    || root
-                        .strip_prefix(path)
-                        .is_some_and(|suffix| suffix.starts_with('/'))
-            })
+    fn protects_path(&self, path: &str) -> bool {
+        self.protected.iter().any(|protected| {
+            let root = protected.strip_suffix('/').unwrap_or(protected);
+            path == root
+                || path
+                    .strip_prefix(root)
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+                || root
+                    .strip_prefix(path)
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+        })
     }
 }
 
@@ -186,6 +201,7 @@ enum CheckKind {
 enum GateCheck {
     Passed { tested: Option<String> },
     Failed,
+    Unreadable,
 }
 
 #[derive(Debug, Default)]
@@ -193,35 +209,49 @@ pub(super) struct Stages {
     gate: Option<String>,
     review: Option<String>,
     gate_check: Option<GateCheck>,
-    review_check: Option<bool>,
+    review_check: Option<Requirement>,
 }
 
 impl Stages {
-    pub(super) fn gate_head<'a>(
-        &'a self,
-        head: &'a str,
-        verify_carry: impl FnOnce(&str) -> bool,
-    ) -> Option<&'a str> {
+    pub(super) fn gate(
+        &self,
+        head: &str,
+        verify_carry: impl FnOnce(&str) -> Requirement,
+    ) -> Requirement {
         match &self.gate_check {
-            Some(GateCheck::Passed { tested }) => tested
-                .as_deref()
-                .is_none_or(|tested| valid_head(tested) && (tested == head || verify_carry(tested)))
-                .then_some(head),
-            Some(GateCheck::Failed) => None,
-            None => self.gate.as_deref(),
+            Some(GateCheck::Passed { tested }) => match tested.as_deref() {
+                Some(tested) if !valid_head(tested) => Requirement::Unreadable,
+                Some(tested) if tested != head => verify_carry(tested),
+                _ => Requirement::Satisfied,
+            },
+            Some(GateCheck::Unreadable) => Requirement::Unreadable,
+            None if self.gate.as_deref() == Some(head) => Requirement::Satisfied,
+            Some(GateCheck::Failed) | None => Requirement::Unmet,
         }
     }
 
-    pub(super) fn review_clean(&self, legacy_clean: impl FnOnce(&str) -> bool) -> bool {
+    pub(super) fn review(
+        &self,
+        head: &str,
+        verify_carry: impl FnOnce(&str) -> Requirement,
+    ) -> Requirement {
         self.review_check
-            .unwrap_or_else(|| self.review.as_deref().is_some_and(legacy_clean))
+            .unwrap_or_else(|| match self.review.as_deref() {
+                Some(review) if review == head => Requirement::Satisfied,
+                Some(review) => verify_carry(review),
+                None => Requirement::Unmet,
+            })
     }
 
     pub(super) fn load(main: &Path, id: &str, branch: &str, live_head: &str) -> Option<Self> {
         let path = format!("builds/{id}/loop.md");
         let text = match local_record(main, id) {
             Ok(Some(text)) => text,
-            Ok(None) => records_copy(main, id, &path)?,
+            Ok(None) => match records_copy(main, id, &path) {
+                Ok(Some(text)) => text,
+                Ok(None) => return Some(Self::default()),
+                Err(_) => return None,
+            },
             Err(_) => return None,
         };
         let tickets = text
@@ -256,14 +286,18 @@ impl Stages {
                 } if head == live_head => {
                     match check {
                         CheckKind::Gate => {
-                            stages.gate_check = Some(if result == "pass" {
-                                GateCheck::Passed { tested }
-                            } else {
-                                GateCheck::Failed
+                            stages.gate_check = Some(match result.as_str() {
+                                "pass" => GateCheck::Passed { tested },
+                                "fail" => GateCheck::Failed,
+                                _ => GateCheck::Unreadable,
                             });
                         }
                         CheckKind::Review => {
-                            stages.review_check = Some(result == "pass" && tested.is_none());
+                            stages.review_check = Some(match (result.as_str(), tested) {
+                                ("pass", None) => Requirement::Satisfied,
+                                ("findings" | "sent-back", None) => Requirement::Unmet,
+                                _ => Requirement::Unreadable,
+                            });
                         }
                     }
                     continue;
@@ -288,27 +322,27 @@ impl Stages {
 }
 
 /// A local loop overrides its cached copies. A symlink or unreadable file is not an absence.
-fn local_record(main: &Path, id: &str) -> std::io::Result<Option<String>> {
+fn local_record(main: &Path, id: &str) -> io::Result<Option<String>> {
     let mut path = main.join("builds");
     for part in [id, "loop.md"] {
         match path.symlink_metadata() {
             Ok(meta) if meta.is_dir() => path.push(part),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(err),
-            Ok(_) => return Err(std::io::Error::other("expected a real build directory")),
+            Ok(_) => return Err(io::Error::other("expected a real build directory")),
         }
     }
     match path.symlink_metadata() {
         Ok(meta) if meta.is_file() && meta.len() <= LIMIT => fs::read_to_string(path).map(Some),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err),
-        Ok(_) => Err(std::io::Error::other(
+        Ok(_) => Err(io::Error::other(
             "expected a regular loop record within the read limit",
         )),
     }
 }
 
-fn records_copy(main: &Path, id: &str, path: &str) -> Option<String> {
+fn records_copy(main: &Path, id: &str, path: &str) -> io::Result<Option<String>> {
     let stem = format!("refs/remotes/origin/chore/{id}-records");
     let refs = git(
         main,
@@ -319,15 +353,21 @@ fn records_copy(main: &Path, id: &str, path: &str) -> Option<String> {
             &stem,
             &format!("{stem}-*"),
         ],
-    )?;
+    )
+    .ok_or_else(|| io::Error::other("cannot list cached records refs"))?;
     let reference = refs.lines().find(|name| {
         *name == stem
             || name
                 .strip_prefix(&stem)
                 .and_then(|s| s.strip_prefix('-'))
                 .is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 1))
-    })?;
-    blob(main, reference, path)
+    });
+    reference
+        .map(|reference| {
+            blob(main, reference, path)
+                .ok_or_else(|| io::Error::other("cannot read cached stage log"))
+        })
+        .transpose()
 }
 
 /// Pin the file to the listed regular blob (no symlink or second ref lookup).

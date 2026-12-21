@@ -73,7 +73,16 @@ impl Default for Camera {
         }
     }
 }
+#[derive(Clone, Copy, Default)]
+pub(super) enum Framing {
+    #[default]
+    Opening,
+    Fit,
+    Manual(Camera),
+}
+
 impl Camera {
+    const READABLE: i64 = 65;
     const MIN: i64 = 25;
     const MAX: i64 = 300;
 
@@ -93,6 +102,29 @@ impl Camera {
             pinch_remainder: 0,
         }
     }
+    fn opening(frame: Pos, extent: Pos, attention: Option<(Pos, Pos)>) -> Self {
+        let fitted = Self::fit(frame, extent);
+        let Some((min, max)) = attention.filter(|_| fitted.below_readable()) else {
+            return fitted;
+        };
+        let available = frame.map(|v| v.saturating_mul(100));
+        let size = difference(max, min).map(|v| v.saturating_mul(Self::READABLE));
+        let inset = if size.x > available.x || size.y > available.y {
+            Pos::default()
+        } else {
+            difference(available, size).map(|v| v.div_euclid(2))
+        };
+        Self {
+            offset: difference(inset, min.map(|v| v.saturating_mul(Self::READABLE))),
+            percent: Self::READABLE,
+            pinch_remainder: 0,
+        }
+    }
+
+    fn below_readable(self) -> bool {
+        self.percent < Self::READABLE
+    }
+
     fn project(self, p: Pos) -> Pos {
         sum(p.map(|v| v.saturating_mul(self.percent)), self.offset)
             .map(|v| v.saturating_add(50).div_euclid(100))
@@ -177,7 +209,7 @@ pub(super) struct Viewport {
     board_only: bool,
     origin: Pos,
     frame: Pos,
-    pub(super) manual: Option<Camera>,
+    pub(super) framing: Framing,
     gesture: State,
     last: Pos,
     press: (State, Pos),
@@ -202,7 +234,7 @@ impl Default for Viewport {
             board_only: false,
             origin: Pos::default(),
             frame: Pos::default(),
-            manual: None,
+            framing: Framing::Opening,
             gesture: State::Idle,
             last: Pos::default(),
             press: (State::Idle, Pos::default()),
@@ -251,7 +283,7 @@ impl Viewport {
         {
             self.parked_epic = None;
             self.board_only = false;
-            self.manual = None;
+            self.framing = Framing::Opening;
             drop(self.map.navigate(crate::overview::Event::Return, None));
         }
         self.projects = Some(projects);
@@ -284,7 +316,7 @@ impl Viewport {
                 if self.gesture != State::Idle {
                     cancelled = self.pointer(Event::Cancel, Point::default());
                 }
-                self.manual = None;
+                self.framing = Framing::Opening;
             }
             if graph.epics.len() < 3 && requested.as_deref() == Some(crate::board::UNASSIGNED) {
                 drop(self.map.navigate(crate::overview::Event::Return, None));
@@ -335,10 +367,15 @@ impl Viewport {
         Some(index)
     }
     fn camera(&self) -> Camera {
-        self.manual.unwrap_or_else(|| {
-            self.diagram()
-                .map_or_else(Camera::default, |d| Camera::fit(self.frame, d.extent))
-        })
+        match self.framing {
+            Framing::Opening => self.diagram().map_or_else(Camera::default, |d| {
+                Camera::opening(self.frame, d.extent, d.attention)
+            }),
+            Framing::Fit => self
+                .diagram()
+                .map_or_else(Camera::default, |d| Camera::fit(self.frame, d.extent)),
+            Framing::Manual(camera) => camera,
+        }
     }
     pub(super) fn state(&self) -> (Option<&str>, i64, [i64; 2]) {
         let camera = self.camera();
@@ -394,11 +431,14 @@ impl Viewport {
                 self.current = index;
                 self.playback = motion::Playback::default();
                 *epic = self.diagram().map(|d| d.id.clone());
-                self.reset();
+                self.open_epic_camera();
             }
             Nav::Toggle | Nav::Pick => self.selected = target.map(str::to_owned),
             Nav::Close => self.selected = None,
-            Nav::Reset => self.reset(),
+            Nav::Reset => {
+                self.framing = Framing::Fit;
+                self.selected = None;
+            }
             Nav::ZoomIn | Nav::ZoomOut => {
                 let mut camera = self.camera();
                 camera.zoom(
@@ -407,7 +447,7 @@ impl Viewport {
                         .unwrap_or_else(|| self.frame.map(|v| v.div_euclid(2))),
                     event == Nav::ZoomIn,
                 );
-                self.manual = Some(camera);
+                self.framing = Framing::Manual(camera);
             }
             Nav::ShowSteps
             | Nav::Home
@@ -434,8 +474,8 @@ impl Viewport {
             | Nav::Back => (),
         }
     }
-    fn reset(&mut self) {
-        self.manual = None;
+    fn open_epic_camera(&mut self) {
+        self.framing = Framing::Opening;
         self.selected = None;
     }
     fn pointer(&mut self, event: Event, p: Point<Pixels>) -> Option<Gesture> {
@@ -468,7 +508,7 @@ impl Viewport {
                 Effect::Remember => self.last = at,
                 Effect::Pan => {
                     camera.pan(self.last, at);
-                    self.manual = Some(camera);
+                    self.framing = Framing::Manual(camera);
                 }
                 Effect::Pick => {
                     let hit = self.diagram().and_then(|d| {
@@ -652,6 +692,7 @@ impl Viewport {
             let highlighted = self.batch.ready.contains(&card.id);
             let badge = view
                 .repo()
+                .filter(|_| !camera.below_readable())
                 .and_then(|repo| view.badge(repo, &card.id, t, cx));
             let mut node = if preview {
                 camera.card(t, card, highlighted, !highlighted, badge.is_some())
@@ -682,12 +723,12 @@ impl Shell {
             } => {
                 let mut camera = self.graph.camera();
                 camera.pinch(difference(position(p), self.graph.origin), basis_points);
-                self.graph.manual = Some(camera);
+                self.graph.framing = Framing::Manual(camera);
             }
             Input::Pan(delta) => {
                 let mut camera = self.graph.camera();
                 camera.offset = sum(camera.offset, delta);
-                self.graph.manual = Some(camera);
+                self.graph.framing = Framing::Manual(camera);
             }
             Input::Wheel {
                 position: p,
@@ -915,6 +956,9 @@ impl Camera {
                 }),
         )
     }
+
+    const PULSE_PAD: u16 = 3;
+
     fn card_status(self, t: Theme, card: &diagram::Card) -> Option<Div> {
         if card.state == Status::Building {
             return None;
@@ -931,6 +975,36 @@ impl Camera {
             },
         )
     }
+
+    fn card_mark(self, card: &diagram::Card, color: u32) -> Div {
+        let mark_len = if self.below_readable() {
+            9
+        } else {
+            u16::try_from(self.length(12).clamp(10, 16)).unwrap_or(12)
+        };
+        Theme::state_mark_colored(card.state, color, f32::from(mark_len))
+            .relative()
+            .map(crate::hit!(format!("node {} mark", card.id)))
+            .when(!self.below_readable() && card.sample.light > 0, |dot| {
+                let ring_len = mark_len.saturating_add(Self::PULSE_PAD.saturating_mul(2));
+                let pulse_offset =
+                    f32::from(i16::try_from(Self::PULSE_PAD).unwrap_or(3).saturating_neg());
+                let opacity = std::time::Duration::from_millis(card.sample.light)
+                    .div_duration_f32(std::time::Duration::from_millis(100));
+                dot.child(
+                    div()
+                        .absolute()
+                        .top(px(pulse_offset))
+                        .left(px(pulse_offset))
+                        .size(px(f32::from(ring_len)))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(color).opacity(opacity))
+                        .map(crate::hit!(format!("node {} pulse", card.id))),
+                )
+            })
+    }
+
     fn card(self, t: Theme, card: &diagram::Card, chosen: bool, faded: bool, badge: bool) -> Div {
         let color = if card.finished {
             t.closed
@@ -945,33 +1019,47 @@ impl Camera {
         let dimensions = difference(max, min).map(pixels);
         let unit = |n| pixels(self.length(n));
         let compact = dimensions.y < px(27.);
-        let pulse_pad: u16 = 3;
-        let pulse_offset = f32::from(i16::try_from(pulse_pad).unwrap_or(3).saturating_neg());
-        let mark_len = u16::try_from(self.length(12).clamp(10, 16)).unwrap_or(12);
-        let ring_len = mark_len.saturating_add(pulse_pad.saturating_mul(2));
-        let mark = Theme::state_mark_colored(card.state, color, f32::from(mark_len))
-            .relative()
-            .map(crate::hit!(format!("node {} mark", card.id)))
-            .when(card.sample.light > 0, |dot| {
-                let opacity = std::time::Duration::from_millis(card.sample.light)
-                    .div_duration_f32(std::time::Duration::from_millis(100));
-                dot.child(
-                    div()
-                        .absolute()
-                        .top(px(pulse_offset))
-                        .left(px(pulse_offset))
-                        .size(px(f32::from(ring_len)))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(rgb(color).opacity(opacity))
-                        .map(crate::hit!(format!("node {} pulse", card.id))),
-                )
-            });
+        let mark = self.card_mark(card, color);
+        let node = div()
+            .absolute()
+            .left(p.x)
+            .top(p.y)
+            .w(dimensions.x)
+            .h(dimensions.y)
+            .overflow_hidden()
+            .cursor_pointer()
+            .border_color(rgb(if chosen { t.accent } else { color }))
+            .bg(rgb(if chosen { t.border } else { t.surface }))
+            .hover(|s| s.bg(rgb(t.border)))
+            .when(faded, |s| s.opacity(0.35))
+            .map(crate::hit!(card.id.clone()));
+        let id = div()
+            .min_w_0()
+            .truncate()
+            .font_family(crate::theme::mono_cached())
+            .map(crate::hit!(format!("node {} id", card.id)))
+            .child(card.id.clone());
+        if self.below_readable() {
+            let font_size = if self.percent >= 35 { 9. } else { 8. };
+            return node
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(3.))
+                .px(px(2.))
+                .border_b_1()
+                .child(mark.flex_none())
+                .child(
+                    id.text_color(rgb(t.foreground))
+                        .text_size(px(font_size))
+                        .line_height(px(10.)),
+                );
+        }
         let meta = div()
             .when(badge, Styled::pr_3)
             .flex()
             .items_center()
-            .gap(unit(6).max(px(f32::from(pulse_pad.saturating_add(2)))))
+            .gap(unit(6).max(px(f32::from(Self::PULSE_PAD.saturating_add(2)))))
             .text_color(rgb(t.muted))
             .text_size(unit(11).max(if unit(WIDTH) < px(75.) {
                 px(8.)
@@ -981,36 +1069,18 @@ impl Camera {
             .line_height(unit(16).max(px(9.)))
             .child(mark)
             .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_family(crate::theme::mono_cached())
-                    .text_color(rgb(t.accent))
-                    .map(crate::hit!(format!("node {} id", card.id)))
-                    .child(card.id.clone()),
+                id.text_color(rgb(t.accent))
+                    .text_size(unit(11).max(px(10.))),
             )
             .children(self.card_secondary(t, card, closed))
             .children(self.card_status(t, card));
-        div()
-            .absolute()
-            .left(p.x)
-            .top(p.y)
-            .w(dimensions.x)
-            .h(dimensions.y)
-            .overflow_hidden()
-            .rounded(unit(6))
+        node.rounded(unit(6))
             .px(unit(8).max(px(6.)))
             .when(!compact && dimensions.y < px(36.), |s| s.gap(px(2.)))
             .flex()
             .flex_col()
             .justify_center()
-            .cursor_pointer()
             .border_1()
-            .border_color(rgb(if chosen { t.accent } else { color }))
-            .bg(rgb(if chosen { t.border } else { t.surface }))
-            .hover(|s| s.bg(rgb(t.border)))
-            .when(faded, |s| s.opacity(0.35))
-            .map(crate::hit!(card.id.clone()))
             .child(meta)
             .when(!compact, |s| {
                 s.child(
@@ -1019,6 +1089,7 @@ impl Camera {
                         .line_height(unit(18).max(px(10.)))
                         .text_color(rgb(if closed { t.muted } else { t.foreground }))
                         .truncate()
+                        .map(crate::hit!(format!("node {} title", card.id)))
                         .child(card.title.clone()),
                 )
             })

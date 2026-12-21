@@ -708,6 +708,32 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "slot redeem",
+        "Consume one enforced grant before launching.",
+        "<id> <job> <grant-id> [--self]",
+        "Use job and admission.id from capacity --json. Start only after success, on the returned target tip. For a terminal launch, carry admission.id as the Herdr docket.launch label. With --self the slot becomes running immediately.",
+        &[("--self", "", "Take the checked grant as a self build.")],
+        [
+            "slot redeem app-1 new 42 --json",
+            "slot redeem app-1 fix_round 42 --self --json"
+        ],
+        "The launch identity and checked target tip, or the running self build."
+    ),
+    command!(
+        Write,
+        "slot launch-failed",
+        "Return a redeemed slot when no start can still occur.",
+        "<id> <launch-id>",
+        "Use only with positive proof that the launch did not start and cannot still start. A timeout, missing terminal or interrupted launcher is not proof. Never retry an uncertain launch as a new one.",
+        &[],
+        [
+            "slot launch-failed app-1 42",
+            "slot launch-failed app-1 42 --json"
+        ],
+        "The job returned to waiting."
+    ),
+    command!(
+        Write,
         "slot release",
         "Give back a --self build's slot.",
         "<id>",
@@ -1086,7 +1112,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "step list",
         "List open owner steps.",
         "[--all]",
-        "Includes active owner holds.",
+        "Includes active owner holds. Unreadable files are reported on stderr and omitted from the list.",
         &[("--all", "", "Include history.")],
         ["step list --json", "step list --all"],
         "Steps oldest first."

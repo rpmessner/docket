@@ -5,7 +5,7 @@
 mod tests {
     use docket_core::slots::{
         Job, JobKind, Lending, Occupied, ProjectSlots, Size, Slot, SlotSettings, Tier, Why,
-        history::{Event, History, WaitLine},
+        history::{Cursor, Event, History, WaitLine},
         lifecycle, notice,
         reading::{Action, Reading, Refusal, Seen, Standing, UNGRANTED, act_on, read, standings},
     };
@@ -102,6 +102,51 @@ mod tests {
             ],
             "the next append starts its own line"
         );
+    }
+
+    #[test]
+    fn cursor_replaces_a_provisional_tail_when_more_bytes_arrive() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::new(dir.path());
+        let mut cursor = Cursor::default();
+        assert_eq!(cursor.read(&history).unwrap(), []);
+        let first = line("docket-1", Event::Startable);
+        let second = line("docket-2", Event::Waiting);
+        history.append(std::slice::from_ref(&first)).unwrap();
+        let json = serde_json::to_string(&second).unwrap();
+        let (start, tail) = json.split_at(32);
+        let mut writer = fs::OpenOptions::new()
+            .append(true)
+            .open(history.path())
+            .unwrap();
+        writer.write_all(start.as_bytes()).unwrap();
+        assert_eq!(cursor.read(&history).unwrap(), std::slice::from_ref(&first));
+        writer.write_all(tail.as_bytes()).unwrap();
+        assert_eq!(
+            cursor.read(&history).unwrap(),
+            [first.clone(), second.clone()]
+        );
+        let third = line("docket-2", Event::Granted);
+        history.append(std::slice::from_ref(&third)).unwrap();
+        assert_eq!(cursor.read(&history).unwrap(), [first, second, third]);
+    }
+
+    #[test]
+    fn cursor_does_not_retain_lines_from_a_replaced_or_truncated_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::new(dir.path());
+        let mut cursor = Cursor::default();
+        let old = line("docket-1", Event::Granted);
+        history.append(std::slice::from_ref(&old)).unwrap();
+        assert_eq!(cursor.read(&history).unwrap(), [old]);
+        let replacement = line("docket-replaced", Event::Seen);
+        let staged = tempfile::tempdir_in(dir.path()).unwrap();
+        let incoming = History::new(staged.path());
+        incoming.append(std::slice::from_ref(&replacement)).unwrap();
+        fs::rename(incoming.path(), history.path()).unwrap();
+        assert_eq!(cursor.read(&history).unwrap(), [replacement]);
+        fs::File::create(history.path()).unwrap();
+        assert_eq!(cursor.read(&history).unwrap(), []);
     }
 
     #[test]
@@ -207,6 +252,7 @@ mod tests {
             live_builds: &live_builds,
             running: &running,
             startable: &startable,
+            specified: &BTreeSet::new(),
             staying: &staying,
             review: &review,
             done: &done,
