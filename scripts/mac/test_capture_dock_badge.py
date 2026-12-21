@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 import runpy
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -22,6 +24,19 @@ class DockBadgeScratch(unittest.TestCase):
                         os.umask(original)
                     self.assertEqual(Path(env['XDG_RUNTIME_DIR']), root)
                     self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+
+
+@unittest.skipUnless(sys.platform == 'darwin', 'requires the macOS Swift SDK')
+class DockBadgeWindowSelection(unittest.TestCase):
+    def test_full_screen_dock_windows_use_the_dock_layer(self):
+        source = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / 'dock-window-selection'
+            subprocess.run(['/usr/bin/xcrun', 'swiftc', '-swift-version', '5', '-parse-as-library',
+                            '-D', 'DOCK_BADGE_SELECTION_TEST', source / 'capture-dock-badge.swift',
+                            source / 'test_capture_dock_badge.swift', '-o', executable],
+                           check=True, timeout=120)
+            subprocess.run([executable], check=True, timeout=10)
 
 
 class DockBadgeEvidence(unittest.TestCase):

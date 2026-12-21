@@ -48,7 +48,7 @@ private func dockTile(_ list: AXUIElement, _ title: String) throws -> CGRect {
         (attribute($0, kAXSubroleAttribute) as String?) == "AXApplicationDockItem" && names($0, title)
     }
     guard matches.count == 1, let tile = matches.first, let rect = frame(tile) else {
-        throw Refusal("Could not identify the visible scratch Dock tile. No image was saved.")
+        throw Refusal("Could not identify the scratch Dock tile. Make sure the Dock is showing and retry.")
     }
     return rect
 }
@@ -61,20 +61,46 @@ private func switcherTile(_ dock: AXUIElement, excluding list: AXUIElement, titl
     return frame(icon)
 }
 
+struct BadgeCaptureWindow {
+    let id: CGWindowID
+    let owner: pid_t
+    let layer: Int
+    let frame: CGRect
+}
+
+func badgeCaptureWindow(
+    _ windows: [BadgeCaptureWindow], owner: pid_t, tile: CGRect, excluding dockTile: CGRect?
+) -> CGWindowID? {
+    let dockLayer = Int(CGWindowLevelForKey(.dockWindow))
+    let candidates = windows.filter { window in
+        guard window.owner == owner, window.frame.contains(tile) else { return false }
+        if let dockTile {
+            return !window.frame.contains(dockTile)
+        }
+        // The Dock can use a display-sized host window even though its tiles are small.
+        return window.layer == dockLayer
+    }
+    return candidates.count == 1 ? candidates.first?.id : nil
+}
+
 @available(macOS 14.2, *)
 private func captureIcon(_ rect: CGRect, owner: pid_t, excluding excluded: CGRect?, to path: URL) async throws {
-    // Select the Dock-owned window that contains the AX tile. A display crop without this
-    // filter could contain wallpaper, an overlapping app, or adjacent switcher icons.
     let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-    let candidates = content.windows.filter {
-        $0.owningApplication?.processID == owner && $0.frame.contains(rect)
-            && min($0.frame.width, $0.frame.height) <= 320
-            && (excluded.map($0.frame.contains) != true)
-    }
     let displays = content.displays.filter { $0.frame.contains(rect) }
-    guard candidates.count == 1, let window = candidates.first,
-          displays.count == 1, let display = displays.first else {
-        throw Refusal("Could not isolate the icon in one Dock-owned window and one display.")
+    guard displays.count == 1, let display = displays.first else {
+        if excluded == nil && displays.isEmpty {
+            throw Refusal("The scratch Dock tile is off-screen. Make sure the Dock is showing and retry.")
+        }
+        throw Refusal("Could not locate the icon on one display.")
+    }
+    let windows = content.windows.compactMap { window -> BadgeCaptureWindow? in
+        guard let app = window.owningApplication else { return nil }
+        return BadgeCaptureWindow(id: window.windowID, owner: app.processID,
+                                  layer: window.windowLayer, frame: window.frame)
+    }
+    guard let id = badgeCaptureWindow(windows, owner: owner, tile: rect, excluding: excluded),
+          let window = content.windows.first(where: { $0.windowID == id }) else {
+        throw Refusal("Could not isolate the icon in one Dock-owned window.")
     }
     let filter = SCContentFilter(display: display, including: [window])
     let scale = CGFloat(filter.pointPixelScale)
@@ -97,7 +123,9 @@ private func captureIcon(_ rect: CGRect, owner: pid_t, excluding excluded: CGRec
     guard CGImageDestinationFinalize(png) else { throw Refusal("Could not save the icon crop.") }
 }
 
+#if !DOCK_BADGE_SELECTION_TEST
 @main
+#endif
 struct CaptureDockBadge {
     @MainActor
     static func main() async {
