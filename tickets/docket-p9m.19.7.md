@@ -2,7 +2,7 @@
 id: docket-p9m.19.7
 title: "Collisions: join each launch to its pull request's publication and head moves"
 type: task
-status: open
+status: closed
 priority: 3
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 487."
+stage: "end"
 ---
 
 ## For you

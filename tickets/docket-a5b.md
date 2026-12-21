@@ -2,7 +2,7 @@
 id: docket-a5b
 title: "Gate fails under load on the sixteen_pictures timing assert"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 484."
+stage: "end"
 ---
 
 ## For you

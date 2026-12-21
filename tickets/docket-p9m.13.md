@@ -2,7 +2,7 @@
 id: docket-p9m.13
 title: "Pull requests screen shows carried approvals, blockers and release branches"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-p9m
 blocked_by: ["docket-p9m.10","docket-p9m.11","docket-p9m.8"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged as pull request 466."
+stage: "end"
 ---
 
 ## For you
