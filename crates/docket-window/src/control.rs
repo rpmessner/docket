@@ -15,7 +15,6 @@ pub(super) struct Scroll {
     pub preview: ScrollHandle,
     pub timeline: ScrollHandle,
     pub drawer: ScrollHandle,
-    pub repos: ScrollHandle,
     pub notices: ScrollHandle,
     pub finished: ScrollHandle,
 }
@@ -36,7 +35,6 @@ impl Scroll {
             preview: copy(&self.preview),
             timeline: copy(&self.timeline),
             drawer: copy(&self.drawer),
-            repos: copy(&self.repos),
             notices: copy(&self.notices),
             finished: copy(&self.finished),
         }
@@ -89,7 +87,12 @@ impl Shell {
             .readable()
     }
     fn screen_name(&self, state: State) -> String {
-        if state == State::Questions && self.desk.answers != crate::answered::State::Waiting {
+        if state == State::Questions && self.desk.mail.active {
+            "Inbox".into()
+        } else if state == State::Questions && self.desk.results {
+            "Results".into()
+        } else if state == State::Questions && self.desk.answers != crate::answered::State::Waiting
+        {
             "Answered".into()
         } else {
             format!("{state:?}")
@@ -130,6 +133,17 @@ impl Shell {
             self.selected.clone()
         }
     }
+    fn stalled_by_root(
+        &self,
+    ) -> std::collections::BTreeMap<std::path::PathBuf, Vec<docket_wire::StalledTicket>> {
+        self.model
+            .iter()
+            .flat_map(|m| m.repos.iter())
+            .filter_map(|r| r.readable())
+            .map(|repo| (repo.root.clone(), self.stalled(repo)))
+            .collect()
+    }
+
     pub(super) fn state(&self) -> WindowState {
         if let Some(state) = self
             .machines
@@ -143,10 +157,7 @@ impl Shell {
         let (selection, zoom, pan) = self.graph.state();
         let repos = || self.model.iter().flat_map(|m| m.repos.iter().enumerate());
         let backlog = self.backlog_ids();
-        let stalled: std::collections::BTreeMap<_, _> = repos()
-            .filter_map(|(_, r)| r.readable())
-            .map(|repo| (repo.root.clone(), self.stalled(repo)))
-            .collect();
+        let stalled = self.stalled_by_root();
         WindowState {
             machine: "Local".into(),
             stalled_by_repo: stalled.iter().map(|(r, v)| (r.clone(), v.len())).collect(),
@@ -155,6 +166,8 @@ impl Shell {
             backlog_by_repo: backlog.iter().map(|(r, v)| (r.clone(), v.len())).collect(),
             backlog,
             pid: std::process::id(),
+            source_sha: docket_wire::SOURCE_SHA.map(str::to_owned),
+            generation: crate::revision::window_generation(),
             history_length: self.history.len(),
             history_position: self.history.position,
             screen: self.screen_name(self.current()),
@@ -238,7 +251,8 @@ impl Shell {
             timeline: xy(self.scroll.timeline.offset()),
             list: xy(self.list_scroll.0.borrow().base_handle.offset()),
             drawer: xy(self.scroll.drawer.offset()),
-            repos: xy(self.scroll.repos.offset()),
+            // Wire compatibility: the old horizontal request strip is gone.
+            repos: [0., 0.],
             notices: xy(self.scroll.notices.offset()),
             finished: xy(self.scroll.finished.offset()),
         }
@@ -312,19 +326,22 @@ impl Shell {
         result
     }
     pub(super) fn prepare(&mut self) {
+        let Some(model) = &self.model else { return };
         let Some(repo) = self
-            .model
-            .as_ref()
-            .and_then(|m| m.repos.get(self.ticket_index()?)?.readable())
+            .ticket_index()
+            .and_then(|index| model.repos.get(index)?.readable())
         else {
             return;
         };
         if self.finder() == State::Dashboard {
             self.graph.prepare_board(repo, self.live.as_ref());
         } else if self.screen.graph()
-            && let Some(cancelled) =
-                self.graph
-                    .prepare(repo, self.live.as_ref(), &mut self.selected)
+            && let Some(cancelled) = self.graph.prepare(
+                repo,
+                self.live.as_ref(),
+                &mut self.selected,
+                model.stages.get(&repo.root),
+            )
         {
             self.cancelled(cancelled);
         }
@@ -601,13 +618,14 @@ impl Shell {
                 self.finder_visible() && self.finder() == State::Dashboard && !self.graph.on_map();
             if !board
                 || !self.repo().is_some_and(|r| {
-                    self.dashboard(r).rows.iter().any(|row| {
-                        let mode = self.filters().board;
+                    let dashboard = self.dashboard(r);
+                    let mode = self.filters().board;
+                    dashboard.rows.iter().any(|row| {
                         row.cells
                             .iter()
-                            .zip(crate::list::COLUMNS)
-                            .any(|(cell, state)| {
-                                mode.visible(state)
+                            .zip(&dashboard.headers)
+                            .any(|(cell, header)| {
+                                mode.visible(header.lane.state())
                                     && if event == Event::ShowGraph {
                                         cell.count > 0 && row.epic_id == Some(id)
                                     } else {
@@ -781,6 +799,10 @@ impl Shell {
     pub(super) fn request(&mut self, request: Request) -> (Reply, Vec<u8>) {
         let result = match request {
             Request::State => Ok((Reply::State(Box::new(self.state())), Vec::new())),
+            Request::PullFinished(url) => {
+                self.pulls.finished(&url);
+                Ok((Reply::State(Box::new(self.state())), Vec::new()))
+            }
             Request::Send(_) if self.machines.selected.is_some() => {
                 Err("Remote sessions are read only. Switch to Local first.".into())
             }
@@ -940,6 +962,7 @@ mod tests {
         shell.size.width = gpui::px(1600.);
         let mut roundtrip = |req: Request| {
             let (a, b) = UnixStream::pair().expect("socket");
+            let (a, b) = (a.into(), b.into());
             docket_wire::write(&a, &req, &[]).expect("request");
             let (input, _reader) = docket_wire::read(&b).expect("input");
             let (reply, body) = shell.request(input);
@@ -951,16 +974,23 @@ mod tests {
             Action::Close,
             Action::Graph(Some("test-1".into())),
             Action::Select("test-1.1".into()),
-            Action::ZoomIn,
         ] {
             assert!(matches!(roundtrip(Request::Send(action)), Reply::State(_)));
         }
+        let Reply::State(before) = roundtrip(Request::State) else {
+            panic!("expected focused Graph state");
+        };
+        let zoomed = before.zoom.expect("opening zoom").saturating_add(10);
+        assert!(matches!(
+            roundtrip(Request::Send(Action::ZoomIn)),
+            Reply::State(_)
+        ));
         assert!(matches!(
             roundtrip(Request::Send(Action::Select("not-a-card".into()))),
             Reply::Error(_)
         ));
         assert!(
-            matches!(roundtrip(Request::State),Reply::State(s) if s.screen=="GraphReading" && s.selection.as_deref()==Some("test-1.1") && s.epic.as_deref()==Some("test-1") && s.zoom==Some(35))
+            matches!(roundtrip(Request::State),Reply::State(s) if s.screen=="GraphReading" && s.selection.as_deref()==Some("test-1.1") && s.epic.as_deref()==Some("test-1") && s.zoom==Some(zoomed))
         );
         assert!(
             matches!(roundtrip(Request::Send(Action::EpicMap(Some("active".into())))), Reply::State(s) if s.screen == "Graph" && s.epic.is_none() && s.graph_mode.as_deref() == Some("map"))

@@ -3,7 +3,8 @@ use docket_core::{
     Repository, Ticket,
     capacity::SlotWait,
     graph,
-    pickup::{Pickup, classify_turn, open_question},
+    pickup::{Pickup, dispatch, open_question},
+    question::design_wait,
 };
 use std::{
     collections::BTreeMap,
@@ -13,7 +14,6 @@ use std::{
 pub(crate) struct Approved<'a> {
     pub ticket: &'a Ticket,
     pub state: Pickup,
-    pub owner_step: Option<String>,
     pub reason: Option<String>,
     pub warning: Option<String>,
     pulls_checked: bool,
@@ -38,7 +38,52 @@ impl Model {
         building: bool,
         build: Option<&docket_core::herdr::Build>,
     ) -> Approved<'a> {
+        let questions = self.questions.get(root).map_or(&[][..], Vec::as_slice);
+        let design =
+            if self.incomplete_questions(root) && ticket.labels.iter().any(|l| l == "design") {
+                Some("unknown")
+            } else {
+                design_wait(ticket, questions).unwrap_or(Some("unknown"))
+            };
+        self.pickup_with_design(pulls, root, ticket, building, build, design)
+    }
+
+    pub(crate) fn pickup_with_design<'a>(
+        &self,
+        pulls: &Feed,
+        root: &Path,
+        ticket: &'a Ticket,
+        building: bool,
+        build: Option<&docket_core::herdr::Build>,
+        design: Option<&str>,
+    ) -> Approved<'a> {
         let id = &ticket.id;
+        let unreadable_hold = self
+            .repos
+            .iter()
+            .find(|repo| repo.root == root)
+            .and_then(crate::model::Checkout::readable)
+            .is_some_and(|repo| repo.unreadable_hold(id));
+        let unreadable_question = self
+            .partial_questions(root)
+            .iter()
+            .any(|row| row.ticket.as_ref() == Some(id));
+        if unreadable_hold || unreadable_question {
+            return Approved {
+                ticket,
+                state: Pickup::Held,
+                reason: Some(
+                    if unreadable_hold {
+                        docket_core::pickup::HOLD_UNREADABLE
+                    } else {
+                        "Question unreadable"
+                    }
+                    .into(),
+                ),
+                warning: None,
+                pulls_checked: pulls.checked(root),
+            };
+        }
         let hold = self.holds.get(root).and_then(|map| map.get(id));
         let question = self
             .questions
@@ -48,22 +93,29 @@ impl Model {
         let building = docket_core::pickup::building(ticket, hold, building);
         let target = hold.map(|h| h.waits_on.as_str());
         let linked = target.filter(|id| docket_core::pickup::ask_id(id));
-        let step = self.steps.get(root).and_then(|rows| {
-            rows.iter()
-                .filter(|s| {
-                    s.state == docket_core::steps::State::Open
-                        && linked.map_or(s.ticket.as_ref() == Some(id), |ask| s.id == ask)
-                })
-                .max_by_key(|s| hold.is_some_and(|h| h.waits_on == "owner" && h.at == s.created))
-        });
-        let state = classify_turn(
+        let step = self
+            .complete_steps(root)
+            .iter()
+            .filter(|s| {
+                s.state == docket_core::steps::State::Open
+                    && linked.map_or(s.ticket.as_ref() == Some(id), |ask| s.id == ask)
+            })
+            .max_by_key(|s| hold.is_some_and(|h| h.waits_on == "owner" && h.at == s.created));
+        let mut state = dispatch(
             build.map(|b| b.turn),
             building,
             target,
+            design,
             question.is_some() || step.is_some(),
             pull.is_some(),
-        );
-        let reason = if state == Pickup::Building {
+        )
+        .for_ticket(ticket);
+        if state == Pickup::InReview {
+            state = Pickup::WaitingOnYou;
+        }
+        let reason = if state == Pickup::NeedsDesign {
+            design.map(str::to_owned)
+        } else if state == Pickup::Building {
             None
         } else {
             hold.map(|h| h.instruction().to_owned())
@@ -74,9 +126,6 @@ impl Model {
         Approved {
             ticket,
             state,
-            owner_step: step
-                .filter(|_| state == Pickup::WaitingOnYou)
-                .map(|s| s.id.clone()),
             reason,
             warning: None,
             pulls_checked: pulls.checked(root),
@@ -110,15 +159,18 @@ impl Shell {
         waits
     }
 
-    pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {
-        use docket_core::stalled::{Evidence, account};
-        let Some(model) = &self.model else {
-            return Vec::new();
-        };
-        if model.parked.contains(&repo.root) {
-            return Vec::new();
-        }
-        let evidence = Evidence {
+    // The live ID set and per-terminal turns come from the same observation. A
+    // missing turn must not turn an observed running ID into a stalled ticket.
+    pub(crate) fn build_reading(&self, id: &str) -> Option<bool> {
+        self.live.as_ref().map(|ids| ids.contains(id))
+    }
+
+    pub(crate) fn work_evidence(
+        &self,
+        repo: &Repository,
+    ) -> Option<docket_core::stalled::Evidence<'_>> {
+        let model = self.model.as_ref()?;
+        Some(docket_core::stalled::Evidence {
             terminals: self.live.as_ref().map(|_| self.terminals.clone()),
             capacity: Some(model.limits.capacity(
                 repo.prefix(),
@@ -126,14 +178,26 @@ impl Shell {
                 self.builds.as_deref(),
             )),
             questions: model.questions.get(&repo.root).map_or(&[], Vec::as_slice),
-            steps: model.steps.get(&repo.root).map_or(&[], Vec::as_slice),
+            steps: model.complete_steps(&repo.root),
             holds: model.holds.get(&repo.root),
             pulls: self.pulls.ticket_reviews(&repo.root),
+        })
+    }
+    pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|m| m.parked.contains(&repo.root))
+        {
+            return Vec::new();
+        }
+        let Some(evidence) = self.work_evidence(repo) else {
+            return Vec::new();
         };
-        let mut rows: Vec<_> = account(repo, &evidence)
+        let mut rows: Vec<_> = docket_core::stalled::account(repo, &evidence)
             .into_iter()
             .filter_map(|(id, value)| {
-                let (root, why) = value.problem(&id)?;
+                let (root, why) = value.problem_with_live(&id, self.live.as_ref())?;
                 let root = root.to_owned();
                 let title = repo.get(&id)?.title.clone();
                 Some(docket_wire::StalledTicket {
@@ -176,7 +240,11 @@ impl Shell {
         let Some(queue) = model.queue.get(&repo.root) else {
             return Vec::new();
         };
-        let waits = self.slot_waits(repo);
+        let waits = if self.ranked_slots().is_some() {
+            BTreeMap::new()
+        } else {
+            self.slot_waits(repo)
+        };
         // A new blocker removes a ready edge, not a live build terminal.
         let running = self.terminals.keys().filter(|id| !queue.contains(*id));
         queue
@@ -196,10 +264,20 @@ impl Shell {
                                 .holds
                                 .get(&repo.root)
                                 .and_then(|rows| rows.get(id))
-                                .is_some_and(|h| docket_core::pickup::ask_id(&h.waits_on))),
+                                .is_some_and(|h| {
+                                    h.kind().is_some_and(|k| !k.preserves_claim_fallback())
+                                })),
                     self.terminals.get(id),
                 );
-                if let Some(why) = waits.get(id) {
+                if let Some(slot) = self.slot_detail(repo, ticket) {
+                    row.state = slot.state;
+                    row.reason = None;
+                    if matches!(slot.tone, super::slots::Tone::Warning) {
+                        row.warning = Some(slot.text);
+                    } else {
+                        row.reason = Some(slot.text);
+                    }
+                } else if let Some(why) = waits.get(id) {
                     row.state = Pickup::WaitingForSlot;
                     if *why == SlotWait::LimitUnset {
                         row.reason = Some("Set the build limit in Builds.".into());

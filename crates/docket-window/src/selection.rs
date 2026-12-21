@@ -82,6 +82,8 @@ impl Span {
     }
 }
 struct Block {
+    // A wrapped step command keeps its original separators in the text.
+    continuation: bool,
     text: gpui::SharedString,
     layout: TextLayout,
     hit: Option<gpui::HitboxId>,
@@ -115,6 +117,18 @@ impl Default for Selection {
     }
 }
 impl Selection {
+    #[cfg(test)]
+    pub(super) fn list_layouts(&self) -> Vec<TextLayout> {
+        self.pane_layouts(Pane::List)
+    }
+    #[cfg(test)]
+    pub(super) fn pane_layouts(&self, pane: Pane) -> Vec<TextLayout> {
+        self.blocks[&pane]
+            .values()
+            .map(|block| block.layout.clone())
+            .collect()
+    }
+
     pub(super) fn frame(&mut self, color: u32) {
         self.color = color;
         // The uniform list only constructs visible rows. Keep the previously
@@ -217,15 +231,53 @@ impl Pane {
         runs: Option<Vec<TextRun>>,
         wrap: impl FnOnce(StyledText) -> E + 'static,
     ) -> AnyElement {
-        self.at(cx, None, text, runs, wrap)
+        self.at(cx, None, false, text, runs, wrap)
+    }
+    pub(super) fn command_part(
+        cx: &Context<Shell>,
+        text: String,
+        continuation: bool,
+    ) -> AnyElement {
+        Self::Steps.at(
+            cx,
+            None,
+            continuation,
+            text.into(),
+            None,
+            std::convert::identity,
+        )
     }
     pub(super) fn list_cell(self, cx: &Context<Shell>, index: usize, text: String) -> AnyElement {
-        self.at(cx, Some(index), text.into(), None, std::convert::identity)
+        self.at(
+            cx,
+            Some(index),
+            false,
+            text.into(),
+            None,
+            std::convert::identity,
+        )
+    }
+    pub(super) fn list_cell_runs(
+        self,
+        cx: &Context<Shell>,
+        index: usize,
+        text: String,
+        runs: Vec<TextRun>,
+    ) -> AnyElement {
+        self.at(
+            cx,
+            Some(index),
+            false,
+            text.into(),
+            Some(runs),
+            std::convert::identity,
+        )
     }
     fn at<E: Element>(
         self,
         cx: &Context<Shell>,
         order: Option<usize>,
+        continuation: bool,
         text: gpui::SharedString,
         runs: Option<Vec<TextRun>>,
         wrap: impl FnOnce(StyledText) -> E + 'static,
@@ -261,6 +313,7 @@ impl Pane {
                 items.insert(
                     index,
                     Block {
+                        continuation,
                         text,
                         layout: layout.clone(),
                         hit: None,
@@ -280,15 +333,38 @@ impl Pane {
     }
 }
 impl Selection {
-    fn text(&self) -> Option<String> {
+    pub(super) fn menu_anchor(
+        &self,
+        pointer: Option<(Point<Pixels>, &Window)>,
+    ) -> Option<Point<Pixels>> {
         let span = self.span.as_ref()?;
-        let lines = self
-            .blocks
-            .get(&span.pane)?
-            .iter()
-            .filter_map(|(&n, b)| b.text.get(span.range(span.pane, n, &b.text)?))
-            .collect::<Vec<_>>();
-        let text = lines.join("\n");
+        let blocks = self.blocks.get(&span.pane)?;
+        blocks.iter().find_map(|(&n, b)| {
+            let range = span.range(span.pane, n, &b.text)?;
+            if range.is_empty() {
+                return None;
+            }
+            match pointer {
+                Some((p, w)) => (b.hit.is_some_and(|h| h.is_hovered(w))
+                    && range.contains(&b.index(p)))
+                .then_some(p),
+                None => b.hit.map(|_| b.layout.bounds().bottom_left()),
+            }
+        })
+    }
+    pub(super) fn text(&self) -> Option<String> {
+        let span = self.span.as_ref()?;
+        let parts = self.blocks.get(&span.pane)?.iter().filter_map(|(&n, b)| {
+            let part = b.text.get(span.range(span.pane, n, &b.text)?)?;
+            Some((b.continuation, part))
+        });
+        let mut text = String::new();
+        for (index, (continuation, part)) in parts.enumerate() {
+            if index != 0 && !continuation {
+                text.push('\n');
+            }
+            text.push_str(part);
+        }
         (!text.is_empty()).then_some(text)
     }
     fn press(&self, e: &MouseDownEvent, w: &Window) -> Option<Span> {
@@ -458,7 +534,9 @@ impl Shell {
         }
         match e.keystroke.key.as_str() {
             "escape" => self.selection.clear(),
-            "c" if e.keystroke.modifiers.control => {
+            _ if docket_platform::shortcut(cx, &e.keystroke)
+                == Some(docket_platform::Shortcut::Copy) =>
+            {
                 if let Some(text) = self.selection.text() {
                     docket_platform::copy_text(cx, &text);
                 }
@@ -478,7 +556,37 @@ impl Shell {
         else {
             return;
         };
+        if s.pane == Pane::Answers && self.machines.selected.is_none() {
+            let scroll = &self.inbox.answers.scroll;
+            let bounds = scroll.viewport_bounds();
+            let depth = scroll.scroll_px_offset_for_scrollbar().y.abs();
+            let step = if s.pointer.y < bounds.top() && depth > gpui::px(0.) {
+                gpui::px(-12.)
+            } else if s.pointer.y > bounds.bottom() && depth < scroll.max_offset_for_scrollbar().y {
+                gpui::px(12.)
+            } else {
+                return;
+            };
+            w.on_next_frame(move |_, cx| {
+                if let Some(shell) = this.upgrade() {
+                    shell.update(cx, |s, cx| {
+                        if s.selection.state == State::Dragging {
+                            s.inbox.answers.scroll.scroll_by(step);
+                            s.selection.extend();
+                            cx.notify();
+                        }
+                    });
+                }
+            });
+            return;
+        }
         let scroll: &ScrollHandle = match s.pane {
+            pane if self.machines.selected.is_some() => {
+                let Some(handle) = self.machines.selection_scroll(pane) else {
+                    return;
+                };
+                handle
+            }
             Pane::Reader => &self.scroll.drawer,
             Pane::Pulls => &self.scroll.pulls,
             Pane::PullCard => &self.scroll.pull_card,
@@ -487,14 +595,13 @@ impl Shell {
             }
             Pane::Questions => &self.scroll.questions,
             Pane::Steps => &self.steps.scroll,
-            Pane::Answers => &self.inbox.answers.scroll.0.borrow().base_handle,
             Pane::Preview => &self.scroll.preview,
             Pane::Board => &self.scroll.board,
             Pane::Go => &self.go.scroll,
             Pane::Backlog => &self.scroll.backlog,
             Pane::List => &self.list_scroll.0.borrow().base_handle,
             Pane::Notices => &self.scroll.notices,
-            Pane::Title | Pane::Status => return,
+            Pane::Answers | Pane::Title | Pane::Status => return,
         };
         let bounds = scroll.bounds();
         let mut offset = scroll.offset();

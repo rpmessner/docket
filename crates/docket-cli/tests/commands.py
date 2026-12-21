@@ -9,6 +9,11 @@ import tomllib
 import unittest
 
 BINARY = sys.argv.pop(1)
+UNRECORDED = ["work branch team/next has no epic and end condition: "
+              "set work_branch_epic and work_branch_until in docket.toml"]
+BODY = (Path(__file__).resolve().parents[2] / 'docket-core/tests/fixtures/complete.ticket').read_text().split('\n---\n\n', 1)[1]
+# A complete body for a design-labelled ticket: docket refuses one whose Visual change is not Yes.
+DESIGN_BODY = BODY.replace('## Visual change\nNo', '## Visual change\nYes')
 
 
 def ticket(ident, **changes):
@@ -17,7 +22,7 @@ def ticket(ident, **changes):
                  discovered_from=None, labels=[], created="2026-12-12", closed=None,
                  close_reason=None)
     facts.update(changes)
-    return "---\n" + "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in facts.items()) + "\n---\n\nHello.\n"
+    return "---\n" + "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in facts.items()) + "\n---\n\nHello.\n" + BODY
 
 
 class Commands(unittest.TestCase):
@@ -29,11 +34,34 @@ class Commands(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         from unittest.mock import patch
-        self.assertFalse(Path('/usr/bin/hc').exists(), 'fixture PATH exposes a real hc')
-        self.enterContext(patch.dict(os.environ, PATH='/usr/bin', XDG_RUNTIME_DIR=str(self.root),
-                                     XDG_CONFIG_HOME=str(self.root)))
+        clients = ['/usr/bin/hc']
+        if sys.platform in ('darwin', 'linux'):
+            clients.extend(['/opt/homebrew/bin/hc', '/usr/local/bin/hc'])
+        for client in clients:
+            self.assertFalse(Path(client).exists(), f'fixture PATH exposes {client}')
+        # Darwin control discovery can create $XDG_RUNTIME_DIR/docket even without a window.
+        self.enterContext(patch.dict(os.environ, PATH='/usr/bin', HOME=str(self.root),
+                                     XDG_RUNTIME_DIR=str(self.root / 'run'), XDG_CONFIG_HOME=str(self.root),
+                                     XDG_DATA_HOME=str(self.root / '.local/share'),
+                                     DOCKET_HERDR_FIXTURE_ROOT=str(self.root)))
         subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
         (self.root / "tickets").mkdir()
+
+    def install_hc(self, body='''echo "$@" >> calls
+echo '{"terminals":[]}'
+'''):
+        hc = self.root / 'hc'
+        hc.write_text('''#!/bin/sh
+if [ "$*" = 'server status --json' ]; then
+    echo '{"pid":123}'
+    exit 0
+fi
+''' + body)
+        hc.chmod(0o700)
+        # Check the Mac preflight contract even when the CLI runs on Linux.
+        status = subprocess.check_output([hc, 'server', 'status', '--json'], cwd=self.root)
+        self.assertEqual(json.loads(status), {'pid': 123})
+        return hc
 
     def put(self, ident, **changes):
         (self.root / "tickets" / f"{ident}.md").write_text(ticket(ident, **changes))
@@ -46,11 +74,243 @@ class Commands(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def fresh_capacity(self, cwd=None):
+        # Ranking on read keeps grants between reads (docket-nwi.11). These
+        # checks pin what one read grants from an empty wait history.
+        (self.root / '.local/share/docket/wait-history.jsonl').unlink(missing_ok=True)
+        return self.read('capacity', '--json', cwd=cwd)
+
+    def branch_remote(self, config=None, root=None):
+        root = root or self.root
+        def git(*args):
+            subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+
+        git('init', '--bare', '-b', 'trunk', 'remote.git')
+        if config is not None:
+            (root / 'docket.toml').write_text(config)
+            git('add', 'docket.toml')
+        git('config', 'user.name', 'Test')
+        git('config', 'user.email', 'test@example.org')
+        git('commit', '--allow-empty', '--no-gpg-sign', '-m', 'seed')
+        git('remote', 'add', 'origin', 'remote.git')
+        git('push', 'origin', 'HEAD:refs/heads/trunk', 'HEAD:refs/heads/team/next')
+        git('remote', 'set-head', 'origin', 'trunk')
+        return git
+
+    def test_branch_link_uses_committed_ticket_settings_without_writing_code(self):
+        tickets = self.root
+        code = tickets / 'darkroom'
+        code.mkdir()
+        subprocess.run(['git', 'init', '-q', code], check=True)
+        code_git = self.branch_remote('work_branch = "trunk"\n', root=code)
+        code_git('worktree', 'add', '-b', 'camera', 'studio')
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                            *args], cwd=tickets, check=True, capture_output=True)
+        (tickets / '.gitignore').write_text('/darkroom/\n')
+        config = tickets / 'docket.toml'
+        config.write_text('prefix = "test"\ncode_repo = "./darkroom"\nwork_branch = "team/next"\n')
+        git('add', '.gitignore', 'docket.toml')
+        git('commit', '-m', 'link')
+        git('worktree', 'add', '-b', 'reader', 'other')
+        config.write_text('prefix = "test"\ncode_repo = "./wrong"\n')
+        def snapshot():
+            return {p: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                    for p in code.rglob('*')}
+        before = snapshot()
+        for cwd in [tickets, tickets / 'other']:
+            result = self.read('branch', '--json', cwd=cwd)
+            self.assertEqual(result, dict(work_branch='team/next', default_branch='trunk',
+                                          code_repo=str(code.resolve()), warnings=UNRECORDED))
+            trees = subprocess.check_output(['git', 'worktree', 'list', '--porcelain'],
+                                             cwd=result['code_repo'], text=True)
+            self.assertIn('branch refs/heads/camera\n', trees)
+            self.assertNotIn('branch refs/heads/reader\n', trees)
+        config.write_text('prefix = "test"\ncode_repo = "./darkroom"\n')
+        git('commit', '-am', 'remove required work branch')
+        self.assert_branch_refusal('work_branch')
+        self.assertEqual(before, snapshot())
+
+    def test_branch_defaults_to_cached_origin_head(self):
+        self.branch_remote()
+        (self.root / 'docket.toml').write_text('prefix = "test"\nwork_branch = "team/next"\n')
+        self.assertEqual(self.run_cli('branch', '--json', cwd=self.root / 'tickets').stdout,
+                         '{"work_branch":"trunk","default_branch":"trunk","warnings":[]}\n')
+
+    def test_branch_reads_work_branch_without_contacting_origin(self):
+        self.branch_remote('prefix = "test"\nwork_branch = "team/next"\n')
+        (self.root / 'remote.git').rename(self.root / 'offline.git')
+        (self.root / 'docket.toml').unlink()
+        self.assertEqual(self.read('branch', '--json'),
+                         dict(work_branch='team/next', default_branch='trunk', warnings=UNRECORDED))
+
+    def test_branch_ignores_feature_only_setting(self):
+        git = self.branch_remote('prefix = "test"\n')
+        git('switch', '-c', 'feature')
+        (self.root / 'docket.toml').write_text('prefix = "test"\nwork_branch = "team/next"\n')
+        git('commit', '-am', 'feature only', '--no-gpg-sign')
+        self.assertEqual(self.read('branch', '--json'),
+                         dict(work_branch='trunk', default_branch='trunk', warnings=[]))
+
+    def test_branch_agrees_in_linked_and_detached_checkouts(self):
+        git = self.branch_remote('prefix = "test"\nwork_branch = "team/next"\n')
+        git('worktree', 'add', '-b', 'feature', 'linked')
+        git('switch', '--detach')
+        for cwd in [self.root, self.root / 'linked']:
+            with self.subTest(cwd=cwd):
+                (cwd / 'docket.toml').write_text('prefix = "test"\nwork_branch = "trunk"\n')
+                self.assertEqual(self.read('branch', '--json', cwd=cwd),
+                                 dict(work_branch='team/next', default_branch='trunk', warnings=UNRECORDED))
+
+    def test_branch_refuses_malformed_cached_config(self):
+        self.branch_remote('work_branch = [')
+        (self.root / 'docket.toml').write_text('prefix = "test"\n')
+        self.assert_branch_refusal('origin/trunk:docket.toml')
+
+    def test_branch_refuses_unreadable_cached_blob(self):
+        self.branch_remote('prefix = "test"\n')
+        oid = subprocess.check_output(['git', 'rev-parse', 'origin/trunk:docket.toml'],
+                                      cwd=self.root, text=True).strip()
+        (self.root / '.git/objects' / oid[:2] / oid[2:]).unlink()
+        self.assert_branch_refusal('origin/trunk:docket.toml')
+
+    def assert_branch_refusal(self, *details):
+        result = self.run_cli('branch', '--json')
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertTrue(result.stderr.startswith('error: '), result.stderr)
+        self.assertEqual(result.stdout, '')
+        for detail in details:
+            self.assertIn(detail, result.stderr)
+
+    def test_branch_requires_exact_remote_work_branch(self):
+        git = self.branch_remote()
+        git('branch', 'next')
+        for name in ['next', 'HEAD', 'trunk~0']:
+            with self.subTest(name=name):
+                (self.root / 'docket.toml').write_text(f'prefix = "test"\nwork_branch = "{name}"\n')
+                git('add', 'docket.toml')
+                git('commit', '--no-gpg-sign', '-m', name)
+                git('push', 'origin', 'HEAD:refs/heads/trunk')
+                self.assert_branch_refusal('origin/trunk:docket.toml', name)
+
+    def test_registered_work_branch_before_default_branch_names_one(self):
+        # The default branch has no docket.toml; only team/next does.
+        git = self.branch_remote()
+        (self.root / 'docket.toml').write_text('prefix = "test"\n')
+        git('add', 'docket.toml')
+        git('commit', '--no-gpg-sign', '-m', 'staging setup')
+        git('push', 'origin', 'HEAD:refs/heads/team/next')
+        git('worktree', 'add', '-b', 'build', 'build')
+        self.assertEqual(self.read('branch', '--json'), dict(work_branch='trunk', default_branch='trunk', warnings=[]))
+        refused = self.run_cli('work-branch', 'team/next')
+        self.assertEqual(refused.returncode, 2, refused.stdout)
+        self.assertIn('--owner', refused.stderr)
+        self.assertEqual(self.read('work-branch', 'team/next', '--owner', '--json'),
+                         dict(work_branch='team/next'))
+        store = self.root / '.git/docket/work-branch'
+        self.assertEqual(store.read_text(), 'team/next\n')
+        # Other readers of the shared store accept the new file.
+        self.put('test-1')
+        self.assertEqual([t['id'] for t in self.read('ls')], ['test-1'])
+        self.assertTrue(self.read('check')['valid'])
+        for cwd in [self.root, self.root / 'build', self.root / 'tickets']:
+            with self.subTest(cwd=cwd):
+                self.assertEqual(self.read('branch', '--json', cwd=cwd),
+                                 dict(work_branch='team/next', default_branch='trunk', warnings=UNRECORDED))
+        # Fail closed: a registered branch missing from origin never falls back to the default.
+        git('update-ref', '-d', 'refs/remotes/origin/team/next')
+        self.assert_branch_refusal('team/next', 'missing')
+        git('fetch', 'origin')
+        self.assertEqual(self.read('work-branch', '--clear', '--owner', '--json'), dict(work_branch=None))
+        self.assertFalse(store.exists())
+        self.assertEqual(self.read('branch', '--json'), dict(work_branch='trunk', default_branch='trunk', warnings=[]))
+
+    def test_work_branch_registration_refuses_unknown_and_bad_names(self):
+        self.branch_remote()
+        page = self.run_cli('help', 'work-branch').stdout
+        self.assertEqual(page, self.run_cli('work-branch', '--help').stdout)
+        for text in ['Usage: docket work-branch', 'docket work-branch --clear --owner', 'Output', 'Exit']:
+            self.assertIn(text, page)
+        for name in ['missing', 'HEAD', 'trunk~0', 'team/next\n', '-x', '']:
+            with self.subTest(name=name):
+                result = self.run_cli('work-branch', name, '--owner')
+                self.assertEqual(result.returncode, 2, result.stdout)
+                if name != '-x':
+                    self.assertIn('missing from the cached branches of origin', result.stderr)
+                self.assertFalse((self.root / '.git/docket/work-branch').exists())
+        for args in [(), ('team/next', '--clear')]:
+            with self.subTest(args=args):
+                result = self.run_cli('work-branch', *args, '--owner')
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+
+    def test_registered_work_branch_must_agree_with_default_branch_setting(self):
+        git = self.branch_remote()
+        git('push', 'origin', 'HEAD:refs/heads/other')
+        self.read('work-branch', 'team/next', '--owner')
+        for setting, expected in [('team/next', 'team/next'), ('other', None), ('trunk', None)]:
+            with self.subTest(setting=setting):
+                (self.root / 'docket.toml').write_text(f'prefix = "test"\nwork_branch = "{setting}"\n')
+                git('add', 'docket.toml')
+                git('commit', '--no-gpg-sign', '-m', setting)
+                git('push', 'origin', 'HEAD:refs/heads/trunk')
+                if expected:
+                    self.assertEqual(self.read('branch', '--json'),
+                                     dict(work_branch=expected, default_branch='trunk', warnings=UNRECORDED))
+                else:
+                    self.assert_branch_refusal('team/next', setting, 'origin/trunk:docket.toml')
+
+    def test_registered_work_branch_refuses_unreadable_store(self):
+        self.branch_remote()
+        store = self.root / '.git/docket/work-branch'
+        store.parent.mkdir()
+        for text in ['', 'team/next\nother\n', ' team/next\n']:
+            with self.subTest(text=text):
+                store.write_text(text)
+                self.assert_branch_refusal('work-branch')
+        store.unlink()
+        (self.root / 'target').write_text('team/next\n')
+        store.symlink_to(self.root / 'target')
+        self.assert_branch_refusal('work-branch')
+
+    def test_linked_project_ignores_and_refuses_registration(self):
+        tickets = self.root
+        code = tickets / 'darkroom'
+        code.mkdir()
+        subprocess.run(['git', 'init', '-q', code], check=True)
+        self.branch_remote(root=code)
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                            *args], cwd=tickets, check=True, capture_output=True)
+        (tickets / '.gitignore').write_text('/darkroom/\n')
+        (tickets / 'docket.toml').write_text('prefix = "test"\ncode_repo = "./darkroom"\nwork_branch = "trunk"\n')
+        git('add', '.gitignore', 'docket.toml')
+        git('commit', '-m', 'link')
+        refused = self.run_cli('work-branch', 'team/next', '--owner')
+        self.assertEqual(refused.returncode, 2, refused.stdout)
+        self.assertIn('work_branch stays in docket.toml', refused.stderr)
+        for root in [tickets, code]:
+            (root / '.git/docket').mkdir(exist_ok=True)
+            (root / '.git/docket/work-branch').write_text('team/next\n')
+        self.assertEqual(self.read('branch', '--json'), dict(
+            work_branch='trunk', default_branch='trunk', code_repo=str(code.resolve()), warnings=[]))
+
+    def test_branch_requires_origin_even_with_cached_refs(self):
+        git = self.branch_remote()
+        git('config', '--remove-section', 'remote.origin')
+        self.assert_branch_refusal('remote', 'origin')
+
+    def test_branch_requires_resolvable_default_even_with_work_branch(self):
+        git = self.branch_remote('prefix = "test"\nwork_branch = "team/next"\n')
+        git('update-ref', '-d', 'refs/remotes/origin/trunk')
+        self.assert_branch_refusal('default branch', 'origin/HEAD')
+        git('remote', 'set-head', 'origin', '--delete')
+        self.assert_branch_refusal('default branch', 'origin/HEAD')
+
     def test_product_names_roles_not_people(self):
         root = Path(__file__).resolve().parents[3]
         name = 'ry' + 'an'
         allowed = {
-            'crates/docket-cli/src/args.rs': [f'arg == "--{name}"'],
+            'crates/docket-cli/src/args.rs': [f'const OWNER_ALIAS: &str = "--{name}";'],
             'crates/docket-core/src/codec.rs': [f'Some("owner" | "{name}")'],
             'crates/docket-cli/tests/commands.py': [f"old = '--{name}'", f"by='{name}'"],
         }
@@ -72,6 +332,8 @@ class Commands(unittest.TestCase):
         old = '--ryan'
         with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), PATH='/usr/bin'):
             os.environ.pop('HC_TERMINAL_ID', None)
+            facts = self.read('guard', 'paths', '--json')
+            self.assertEqual(facts['owner_flags'], ['--owner', old])
             for verb in ['done', 'cannot-do']:
                 result = self.run_cli('step', verb, 'test-s-0123456789abcdef', old)
                 self.assertNotEqual(result.returncode, 0)
@@ -100,12 +362,7 @@ class Commands(unittest.TestCase):
         self.put('test-2', status='in_progress')
         path = self.root / 'tickets/test-1.md'
         with unittest.mock.patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), HC_TERMINAL_ID='t8'):
-            hc = self.root / 'hc'
-            hc.write_text('''#!/bin/sh
-echo "$@" >> calls
-echo '{"terminals":[]}'
-''')
-            hc.chmod(0o755)
+            self.install_hc()
             os.environ['PATH'] = f'{self.root}:/usr/bin'
             self.read('go', 'test-1', '--owner')
             result = self.run_cli('hold', 'test-1', '--reason', 'Wait', '--waits-on', 'test-2')
@@ -245,7 +502,7 @@ echo '{"terminals":[]}'
             self.assertTrue(any(r.returncode == 0 for r in results))
             for result in results:
                 if result.returncode:
-                    self.assertRegex(result.stderr, 'Ticket changed|foreman-write-lock: File exists')
+                    self.assertRegex(result.stderr, 'Ticket changed|docket-write-lock: write lock')
                 else:
                     self.assertEqual(json.loads(result.stdout)['go'], winner)
             with tempfile.TemporaryDirectory() as clone:
@@ -353,16 +610,38 @@ echo '{"terminals":[]}'
         self.assertNotIn('go:', path.read_text())
 
     def capacity_fixture(self):
-        hc = self.root / 'hc'
-        hc.write_text('''#!/bin/sh
-echo "$@" >> calls
-echo '{"terminals":[]}'
-''')
-        hc.chmod(0o700)
+        self.install_hc()
         os.environ.update(PATH=f'{self.root}:/usr/bin', XDG_CONFIG_HOME=str(self.root),
                           XDG_RUNTIME_DIR=str(self.root / 'run'), HC_TERMINAL_ID='t8')
         (self.root / 'run').mkdir()
         (self.root / 'docket.toml').write_text('prefix = "test"\n')
+
+    def test_linked_pulls_follow_code_and_go_stays_with_tickets(self):
+        self.capacity_fixture()
+        self.put('test-1')
+        self.read('go', 'test-1', '--owner')
+        self.read('build-limit', '1', '--owner')
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                            *args], cwd=self.root, check=True)
+        (self.root / 'docket.toml').write_text('prefix = "test"\ncode_repo = "./darkroom"\nwork_branch = "develop"\n')
+        git('add', 'docket.toml', 'tickets')
+        git('commit', '-qm', 'link')
+        git('init', '-q', 'darkroom')
+        git('-C', 'darkroom', 'remote', 'add', 'origin', 'https://github.com/silverleaf/darkroom.git')
+        gh = self.root / 'gh'
+        gh.write_text('#!/bin/sh\necho "$@" >> "$HOME/requests"\necho "[]"\n')
+        gh.chmod(0o700)
+        row, = self.read('ready', '--go', '--json')
+        self.assertTrue(row['pulls_checked'])
+        self.assertIn('--repo github.com/silverleaf/darkroom', (self.root / 'requests').read_text())
+        self.assertTrue((self.root / '.git/docket/go/test-1').exists())
+        self.assertFalse((self.root / 'darkroom/.git/docket').exists())
+        git('remote', 'add', 'origin', 'https://github.com/demo/private.git')
+        (self.root / 'darkroom').rename(self.root / 'offline')
+        row, = self.read('ready', '--go', '--json')
+        self.assertFalse(row['pulls_checked'])
+        self.assertNotIn('private', (self.root / 'requests').read_text())
 
     def test_check_warns_only_until_global_limit_is_set(self):
         self.capacity_fixture()
@@ -380,14 +659,14 @@ echo '{"terminals":[]}'
         for repo_limit in [None, 2]:
             if repo_limit:
                 self.read('build-limit', str(repo_limit), '--repo', '--owner')
-            result = self.read('capacity', '--json')
+            result = self.fresh_capacity()
             self.assertEqual(result['status'], 'global limit unset')
             self.assertIsNone(result['limit'])
             self.assertIsNone(result['remaining'])
             self.assertEqual(result['next'], [])
         for limit, status, ids in [(1, 'available', ['test-1']), (0, 'limit reached', [])]:
             self.read('build-limit', str(limit), '--owner')
-            result = self.read('capacity', '--json')
+            result = self.fresh_capacity()
             self.assertEqual((result['status'], result['remaining'], result['next']),
                              (status, limit, ids))
 
@@ -397,9 +676,7 @@ echo '{"terminals":[]}'
         for priority, ident in enumerate(ids):
             self.put(ident, priority=priority)
             self.read('go', ident, '--owner')
-        hc = self.root / 'hc'
-        hc.write_text('''#!/bin/sh
-case "$1" in
+        hc = self.install_hc('''case "$1" in
 ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
 get) echo '{"state":"live","labels":{"ticket":"test-9"}}' ;;
 esac
@@ -417,7 +694,7 @@ esac
                 self.read('build-limit', repo, '--repo', '--owner')
                 if slots is None:
                     hc.write_text('#!/bin/sh\nexit 1\n')
-                cap = self.read('capacity', '--json')
+                cap = self.fresh_capacity()
                 ready = self.read('ready', '--go', '--json')
                 stalled = self.read('stalled', '--json')['tickets']
                 accounts = {r['id']: r['accounted'] for r in stalled}
@@ -426,12 +703,15 @@ esac
                 for row in ready:
                     account = accounts[row['id']]
                     if row['id'] in ids[:slots]:
-                        self.assertEqual(row['pickup'], 'unclaimed')
+                        # ready --go reads the grant the capacity read logged (docket-nwi.13).
+                        self.assertEqual(row['pickup'], 'granted' if slots is not None else 'unclaimed')
                         self.assertNotIn('why', row)
                         self.assertEqual(account['kind'], 'stalled')
                     else:
                         self.assertEqual(row['pickup'], 'waiting_for_slot')
                         self.assertEqual(row['why'], why)
+                        # A wait in the history also carries its place in line.
+                        account.pop('place', None)
                         self.assertEqual(account, dict(kind='waiting_for_slot', why=why))
                 if slots is not None:
                     self.assertEqual(cap['excluded']['waiting_for_slot'], len(ids) - slots)
@@ -441,8 +721,7 @@ esac
         for ident, blockers in [('test-1', []), ('test-2', []), ('test-3', ['test-2'])]:
             self.put(ident, blocked_by=blockers)
             self.read('go', ident, '--owner')
-        (self.root / 'hc').write_text('''#!/bin/sh
-case "$1" in
+        self.install_hc('''case "$1" in
 ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
 get) echo '{"state":"live","labels":{"ticket":"test-1"},"status":{"state":"done"}}' ;;
 esac
@@ -451,8 +730,113 @@ esac
                          ['turn_ended', 'waiting_for_slot'])
         self.assertEqual({r['id']: r['accounted']['kind'] for r in self.read('stalled', '--json')['tickets']},
                          {'test-1': 'turn_ended', 'test-2': 'waiting_for_slot', 'test-3': 'blocked_by'})
-        counts = self.read('capacity', '--json')['excluded']
+        counts = self.fresh_capacity()['excluded']
         self.assertEqual((counts['turn_ended'], counts['waiting_for_slot']), (1, 1))
+
+    @unittest.skipUnless(os.name == 'posix', 'PTY requires POSIX')
+    def test_plain_design_omission_and_go_hold_precedence(self):
+        import pty
+        self.capacity_fixture()
+        os.environ['HOME'] = str(self.root)
+        ticket = self.read('new', 'Card', '--labels', 'design', '--body', DESIGN_BODY)['id']
+        self.read('go', ticket, '--owner')
+        master, slave = pty.openpty()
+        try:
+            result = subprocess.run([BINARY, 'ready'], cwd=self.root, stdout=slave, timeout=10)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(os.read(master, 65536).decode().strip(),
+                             f'Not ready: {ticket} needs design approval (missing)')
+        finally:
+            os.close(master)
+            os.close(slave)
+        self.assertEqual(self.read('ready'), [])
+        self.read('hold', ticket, '--reason', 'Rescope')
+        row, = self.read('ready', '--go')
+        self.assertEqual(row['pickup'], 'held')
+        self.assertNotIn('why', row)
+        self.assertEqual(self.fresh_capacity()['excluded']['needs_design'], 0)
+
+    def test_design_dispatch_across_worktrees(self):
+        self.capacity_fixture()
+        os.environ['HOME'] = str(self.root)
+        gh = self.root / 'gh'  # No pull listing: stay offline.
+        gh.write_text('#!/bin/sh\nexit 1\n')
+        gh.chmod(0o700)
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                            *args], cwd=self.root, check=True)
+        git('remote', 'add', 'origin', 'https://github.com/demo/alpha.git')
+        epic = self.read('new', 'Epic', '--type', 'epic', '--labels', 'design',
+                         '--body', DESIGN_BODY)['id']
+        self.read('go', epic, '--owner')
+        marked = self.read('new', 'Card', '--parent', epic, '--priority', '0', '--labels', 'design',
+                           '--body', DESIGN_BODY)['id']
+        plain = self.read('new', 'Sibling', '--parent', epic, '--body', BODY)['id']
+        self.read('build-limit', '1', '--owner')
+        git('add', 'tickets', 'docket.toml')
+        git('commit', '-qm', 'fixture')
+        linked = self.root / 'linked'
+        git('worktree', 'add', '-q', '--detach', str(linked))
+        history = self.root / '.local/share/docket/wait-history.jsonl'
+        def check(reason):
+            # Decision 20: a design round joins the slot line by itself unless
+            # the owner's pick is pending (docket-nwi.13).
+            joins = reason != 'pending'
+            for cwd in (self.root, linked):
+                # The pickups before any capacity read, from an empty wait history.
+                history.unlink(missing_ok=True)
+                ready = self.read('ready', '--json', cwd=cwd)
+                self.assertEqual([r['id'] for r in ready], [plain] if reason else [marked, plain])
+                rows = self.read('ready', '--go', '--json', cwd=cwd)
+                self.assertEqual([(r['id'], r['pickup'], r.get('why'), r['pulls_checked']) for r in rows],
+                                 [(marked, 'needs_design' if reason else 'unclaimed', reason, False),
+                                  (plain, 'unclaimed' if reason else 'waiting_for_slot',
+                                   None if reason else 'limit_reached', False)])
+                self.assertEqual(self.read('ready', '--go', '--unclaimed', cwd=cwd),
+                                 [rows[1 if reason else 0]])
+                cap = self.fresh_capacity(cwd=cwd)
+                self.assertEqual(cap['next'], [marked if joins else plain])
+                self.assertEqual(cap['excluded'], dict(building=0, held=0, in_review=0, waiting_on_you=0,
+                                 needs_design=int(not joins), waiting_for_slot=int(joins)))
+                after = {r['id']: r['pickup'] for r in self.read('ready', '--go', '--json', cwd=cwd)}
+                self.assertEqual(after, {marked: 'granted' if joins else 'needs_design',
+                                         plain: 'waiting_for_slot' if joins else 'granted'})
+        check('missing')
+        def accounts():
+            return {row['id']: row['accounted']['kind'] for row in self.read('stalled', '--json')['tickets']}
+        # The design round holds the one slot; the plain ticket waits in line behind it.
+        self.assertEqual(accounts()[plain], 'waiting_for_slot')
+        self.assertEqual(accounts()[marked], 'stalled')
+        url = f'https://github.com/demo/alpha/blob/{"a"*40}/{marked}/badge/a.png?raw=true'
+        proposal = ['question', 'new', '--ticket', marked, '--kind', 'design', '--title', 'Badge',
+                    '--ask', 'Which badge?', '--option', 'Blue', '--option', 'Neither', '--evidence', url,
+                    '--design-options', json.dumps({'Blue': {'badge': [url]}, 'Neither': {}})]
+        q = self.read(*proposal)['id']
+        check('pending')
+        self.assertEqual(accounts()[marked], 'asked')
+        def answer(*args):
+            self.read('question', 'answer', q, '--owner', *args, cwd=linked)
+        answer('--not-now')
+        check('pending')
+        answer('--needs-evidence')
+        check('incomplete')
+        self.read('question', 'evidence', q, marked)
+        check('pending')
+        for response, reason in [(('--pick', 'Neither'), 'not_approved'), (('yes',), 'not_approved'),
+                                 (('--pick', 'Blue'), None)]:
+            answer(*response)
+            check(reason)
+            self.read('question', 'reopen', q, '--owner')
+            check('pending')
+        answer('--pick', 'Blue')
+        successor = self.read(*proposal, '--supersedes', q)['id']
+        check('pending')
+        self.read('question', 'withdraw', successor)
+        check('missing')
+        record = self.root / '.git' / 'docket' / 'questions' / f'{q}.md'
+        record.write_text(record.read_text().replace('Which badge?', 'Changed badge?'))
+        for args in [('ready',), ('ready', '--go'), ('capacity',)]:
+            self.assertEqual(self.run_cli(*args, '--json').returncode, 2)
 
     def test_capacity_filters_pickup_before_filling_slots(self):
         self.capacity_fixture()
@@ -470,9 +854,9 @@ esac
         self.assertEqual([t['id'] for t in free], ['test-5', 'test-6'])
         for slots, expected in [(1, ['test-5']), (0, [])]:
             self.read('build-limit', str(slots), '--repo', '--owner')
-            result = self.read('capacity', '--json')
+            result = self.fresh_capacity()
             self.assertEqual(result['next'], expected)
-            self.assertEqual(result['excluded'], dict(held=1, waiting_on_you=2, building=1,
+            self.assertEqual(result['excluded'], dict(held=1, in_review=0, waiting_on_you=2, building=1, needs_design=0,
                                                       waiting_for_slot=2 - slots))
 
     def test_capacity_respects_foreign_blocker(self):
@@ -487,9 +871,9 @@ esac
         self.put('test-1', blocked_by=['other-1'])
         self.read('build-limit', '1', '--owner')
         self.read('go', 'test-1', '--owner')
-        self.assertEqual(self.read('capacity')['next'], [])
+        self.assertEqual(self.fresh_capacity()['next'], [])
         self.read('close', 'other-1', '--reason', 'Done', cwd=other)
-        self.assertEqual(self.read('capacity')['next'], ['test-1'])
+        self.assertEqual(self.fresh_capacity()['next'], ['test-1'])
 
     def test_capacity_counts_distinct_builds_and_applies_both_limits(self):
         from unittest.mock import patch
@@ -499,17 +883,14 @@ esac
             self.read('go', ident, '--owner')
         marks = self.root / '.git/docket/go'
         (marks / 'test-4').write_bytes((marks / 'test-1').read_bytes())
-        hc = self.root / 'hc'
-        hc.write_text('''#!/bin/sh
-case "$1:$2" in
+        hc = self.install_hc('''case "$1:$2" in
 ls:*) echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"},{"address":"t3","state":"live"}]}' ;;
 get:t1|get:t2) echo '{"state":"live","labels":{"ticket":"test-1"}}' ;;
 get:t3) echo '{"state":"live","labels":{"ticket":"other-1"}}' ;;
 esac
 ''')
-        hc.chmod(0o700)
         with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root), PATH=f'{self.root}:/usr/bin'):
-            result = self.read('capacity')
+            result = self.fresh_capacity()
             self.assertIsNone(result['limit'])
             self.assertIsNone(result['remaining'])
             self.assertEqual(result['running'], 2)
@@ -525,18 +906,18 @@ esac
             self.assertIn('owner', self.run_cli('build-limit', '4').stderr)
             self.assertEqual(config.read_text(), original)
             self.read('build-limit', '3', '--owner')
-            result = self.read('capacity')
+            result = self.fresh_capacity()
             self.assertEqual((result['limit'], result['remaining'], result['next']), (3, 1, ['test-3']))
             self.read('build-limit', '1', '--repo', '--owner')
             expected = tomllib.loads(original)
             expected['builds'] = {'global': 3}
             self.assertEqual(tomllib.loads(config.read_text()), expected)
-            result = self.read('capacity')
+            result = self.fresh_capacity()
             self.assertEqual((result['repo_limit'], result['repo_running']), (1, 1))
             self.assertEqual((result['remaining'], result['next']), (0, []))
             self.read('build-limit', '--clear', '--repo', '--owner')
             self.read('build-limit', '0', '--owner')
-            self.assertEqual(self.read('capacity')['remaining'], 0)
+            self.assertEqual(self.fresh_capacity()['remaining'], 0)
             self.assertIn(original, config.read_text())
             self.read('build-limit', '--clear', '--owner')
             cleared = tomllib.loads(config.read_text())
@@ -545,7 +926,7 @@ esac
             hc.unlink()
             (self.root / 'git').symlink_to('/usr/bin/git')
             os.environ['PATH'] = str(self.root)
-            result = self.read('capacity')
+            result = self.fresh_capacity()
             self.assertIsNone(result['running'])
             self.assertIsNone(result['excluded'])
             fallback = self.run_cli('ready', '--go')
@@ -670,7 +1051,7 @@ esac
         self.assertEqual(result["related"], ["other-1", "other-9"])
         self.assertEqual(result["supersedes"], [])
         self.assertIsNone(result["parent"])
-        self.assertEqual(result["body"], 'Hello.\n\n---\nBody delimiter stays.\n')
+        self.assertEqual(result["body"], 'Hello.\n' + BODY + '\n---\nBody delimiter stays.\n')
 
     def test_yaml_aliases_resolve_to_typed_lists(self):
         text = ticket("test-1").replace('related: []', 'related: &ids [test-1]').replace('supersedes: []', 'supersedes: *ids')
@@ -684,7 +1065,7 @@ esac
         (self.root / "tickets/test-1.md").write_bytes(text.encode())
         result = self.read("show", "test-1")
         self.assertIsNone(result["kind"])
-        self.assertEqual(result["body"], '\r\nHello.\r\n')
+        self.assertEqual(result["body"], '\r\nHello.\r\n' + BODY.replace('\n', '\r\n'))
 
     def test_one_bad_file_stops_every_read_and_reports_the_file(self):
         self.put("test-good")
@@ -745,16 +1126,25 @@ esac
     @unittest.skipUnless(os.name == "posix", "PTY requires POSIX")
     def test_terminal_text_and_forced_json(self):
         import pty
+        import select
         self.put("test-1")
         for force_json in (False, True):
             master, slave = pty.openpty()
             try:
                 args = [BINARY, "show", "test-1"] + (["--json"] if force_json else [])
                 process = subprocess.Popen(args, cwd=self.root, stdout=slave, stderr=subprocess.PIPE)
-                os.close(slave)
                 process.communicate(timeout=10)
                 self.assertEqual(process.returncode, 0)
-                output = os.read(master, 65536).decode()
+                # Darwin can discard unread output when the last slave closes.
+                # The writer has exited, so drain queued bytes without waiting for EOF.
+                output_bytes = bytearray()
+                self.assertTrue(select.select([master], [], [], 10)[0], "no terminal output")
+                while select.select([master], [], [], 0)[0]:
+                    chunk = os.read(master, 65536)
+                    if not chunk:
+                        break
+                    output_bytes.extend(chunk)
+                output = output_bytes.decode()
                 if force_json:
                     self.assertEqual(json.loads(output)["id"], "test-1")
                 else:
@@ -762,6 +1152,7 @@ esac
                     self.assertIn("Hello.", output)
                     self.assertFalse(output.startswith("{"))
             finally:
+                os.close(slave)
                 os.close(master)
 
 

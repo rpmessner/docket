@@ -3,16 +3,24 @@ mod args;
 mod capacity;
 mod catalog;
 mod check;
+mod checkins;
 mod doc;
 mod graph;
+mod guard;
 mod help;
+mod install_receipt;
+mod message;
 mod output;
 mod pull;
 mod question;
+mod registry;
 mod remote;
+mod slots;
 mod stalled;
 mod steps;
 mod ui;
+mod wait_report;
+mod work_branch;
 mod write;
 
 use args::{Args, Request};
@@ -52,6 +60,25 @@ fn usage(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+fn updater_command(input: &[String]) -> io::Result<bool> {
+    let [group, verb, format] = input else {
+        return Ok(false);
+    };
+    if group != "updater" || format != "--json" {
+        return Ok(false);
+    }
+    match verb.as_str() {
+        "table" => output::updater_table()?,
+        "schedule-table" => output::updater_schedule_table()?,
+        "check-in-table" => output::updater_checkin_table()?,
+        "identity" => output::updater_identity()?,
+        "check-in" => checkins::record()?,
+        "check-ins" => checkins::list()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
 fn require_config() -> io::Result<()> {
     let path = docket_platform::window_config()?;
     if !path.try_exists()? {
@@ -63,21 +90,53 @@ fn require_config() -> io::Result<()> {
     Ok(())
 }
 
+/// Warns when the running window is older than this CLI. Commands that already
+/// reach the window skip the probe: a second request is not a free check.
+/// The review-routing lookup also skips it so dispatch can run it offline.
+fn warns_about_window(path: &str) -> bool {
+    !matches!(path, "ui" | "repo review-routing") && !path.starts_with("ui ")
+}
+
 fn run() -> Result<ExitCode, CliError> {
-    let input = env::args_os()
+    let mut input = env::args_os()
         .skip(1)
         .map(|arg| {
             arg.into_string()
                 .map_err(|_arg| help::error(None, &"arguments must be valid UTF-8"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if input.is_empty() {
+    if docket_platform::launcher::defaults_to_ui(&input) {
+        input.push(String::from("ui"));
+    } else if input.is_empty() {
         require_config()?;
+    }
+    if let [group, args @ ..] = input.as_slice()
+        && group == "install-receipt"
+    {
+        install_receipt::run(args)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if updater_command(&input)? {
+        return Ok(ExitCode::SUCCESS);
+    }
+    if input == ["guard", "paths", "--json"] {
+        guard::paths()?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if let [group, verb, url, format] = input.as_slice()
+        && group == "pull"
+        && verb == "checkout"
+        && format == "--json"
+    {
+        pull::checkout(url).map_err(CliError::Stdout)?;
+        return Ok(ExitCode::SUCCESS);
     }
     if let [_, verb, ..] = input.as_slice()
         && (input == ["remote", "snapshot", "--json"]
-            || input == ["remote", "act", "--owner", "--json"]
-            || input == ["remote", "retire", "--json"])
+            || input == [remote::GROUP, remote::ACT, args::OWNER, "--json"]
+            || input == ["remote", "notify", "--json"]
+            || input == ["remote", "retire", "--json"]
+            || input == ["remote", "pair", "--json"])
     {
         remote::run(verb)?;
         return Ok(ExitCode::SUCCESS);
@@ -96,10 +155,20 @@ fn run() -> Result<ExitCode, CliError> {
                 || matches!(cmd.path, "repo request" | "new")
                 || cmd.path.starts_with("step ")
                 || (cmd.path == "init" && !args.options.contains_key("--adopt"))
-                || (cmd.path == "build-limit"
+                || (matches!(cmd.path, "build-limit" | "capacity set")
                     && args.options.contains_key("--repo")
                     && args.options.contains_key("--owner"));
+            let warn = warns_about_window(cmd.path);
             let result = dispatch(args, &input);
+            if warn {
+                output::revision_warning();
+            }
+            if let Err(CliError::Repository(error)) = &result
+                && let Some(problem) = error.incomplete()
+            {
+                output::repair(cmd.path, problem, &mut io::stderr().lock())?;
+                return Ok(ExitCode::from(2));
+            }
             if result.is_ok()
                 && needs_window
                 && let Ok(root) = Repository::discover(&env::current_dir()?)
@@ -130,7 +199,20 @@ fn run() -> Result<ExitCode, CliError> {
     .map_err(CliError::Stdout)?;
     Ok(ExitCode::SUCCESS)
 }
+/// After a command that can give Go or change ticket text, score what is due
+/// for an opted-in project. Go has already succeeded; scoring never fails it.
 fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
+    let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
+        && !args.options.contains_key("--migrate")
+        && !args.options.contains_key("--clear");
+    let code = command(args, input)?;
+    if scores && let Ok(root) = Repository::discover(&env::current_dir()?) {
+        docket_core::jev::after_write(&root);
+    }
+    Ok(code)
+}
+
+fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     let checkout = || write::checkout(&args, input);
     let json = args.json;
     match args.cmd.job {
@@ -138,9 +220,12 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             let words: Vec<_> = args.words.into_iter().map(str::to_owned).collect();
             return question::run(args.cmd.path, &words, json);
         }
+        Job::Documents if args.cmd.path == "doc show" => doc::show(&args.words)?,
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
         Job::Window => ui::run(&args)?,
+        Job::Write if args.cmd.path.starts_with("message ") => message::run(&args)?,
         Job::Write if args.cmd.path.starts_with("step ") => steps::run(&args)?,
+        Job::Write if args.cmd.path == "registry adopt" => registry::adopt(json)?,
         Job::Write if args.cmd.path == "copy-records" => {
             let copied = Repository::copy_records(&env::current_dir()?)?;
             if json {
@@ -153,10 +238,19 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
                 writeln!(out, "Copied {} records.", copied.len()).map_err(CliError::Stdout)?;
             }
         }
+        Job::Write if args.cmd.path == "pull unpair" => {
+            pull::unpair(&args)?;
+        }
         Job::Write if args.cmd.path == "triage" => {
             ages::triage(&checkout()?, &args)?;
         }
-        Job::Write if args.cmd.path == "build-limit" => capacity::set(&args)?,
+        Job::Write if matches!(args.cmd.path, "build-limit" | "capacity set") => {
+            capacity::set(&args)?;
+        }
+        Job::Write if args.cmd.path == "capacity order" => capacity::order(&args)?,
+        Job::Write if args.cmd.path.starts_with("slot ") => capacity::slot(&args)?,
+        Job::Write if args.cmd.path == "work-branch" => work_branch::set(&args)?,
+        Job::Write if args.cmd.path == "doc takeover" => doc::takeover(&checkout()?, &args.words)?,
         Job::Write if args.cmd.path == "repo add" => return check::run(&checkout()?, &args),
         Job::Write => write::run(&checkout()?, args)?,
         Job::Read if args.cmd.path == "pull sent-back" => {
@@ -165,24 +259,16 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
                 output::json(&records).map_err(CliError::Stdout)?;
             } else {
                 let mut out = io::stdout().lock();
-                for r in records {
-                    writeln!(out, "{} {} at {} · {:?}", r.at, r.pull, r.head, r.delivery)
-                        .map_err(CliError::Stdout)?;
-                    if let Some(base) = r.conflicts_with {
-                        writeln!(out, "  conflicts with {base:?}").map_err(CliError::Stdout)?;
-                    }
-                    for check in r.checks {
-                        writeln!(
-                            out,
-                            "  {:?}: {:?} {:?}",
-                            check.name,
-                            check.conclusion,
-                            check.link.unwrap_or_default()
-                        )
-                        .map_err(CliError::Stdout)?;
-                    }
+                for record in records {
+                    output::sent_back(&mut out, record).map_err(CliError::Stdout)?;
                 }
             }
+        }
+        Job::Read if matches!(args.cmd.path, "pull verify-design" | "pull check-body") => {
+            return pull::verify(&args.words, json);
+        }
+        Job::Read if args.cmd.path == "pull pair" => {
+            return pull::pair(&args);
         }
         Job::Read if args.cmd.path == "pull show" => {
             let url = args
@@ -194,7 +280,12 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Read if args.cmd.path == "check" => {
             return check::run(&checkout()?, &args);
         }
+        Job::Read if args.cmd.path == "repo review-routing" => review_routing(json)?,
         Job::Read if args.cmd.path == "coordinator" => coordinator(json)?,
+        // Reads the machine's history only, so it works outside any repository.
+        Job::Read if args.cmd.path == "capacity report" => {
+            return wait_report::read(args.json).map(|()| ExitCode::SUCCESS);
+        }
         Job::Read => read(&args)?,
     }
     Ok(ExitCode::SUCCESS)
@@ -207,13 +298,26 @@ fn coordinator(json: bool) -> Result<(), CliError> {
     let routes = config.routes(&snapshot);
     if json {
         #[derive(serde::Serialize)]
+        #[serde(untagged)]
+        enum GlobalReport {
+            Observed(docket_core::coordinator::global::Global),
+            Unavailable(docket_core::coordinator::Route),
+        }
+        #[derive(serde::Serialize)]
         struct Report {
-            global: docket_core::coordinator::global::Global,
+            global: GlobalReport,
             #[serde(flatten)]
             repos: std::collections::BTreeMap<std::path::PathBuf, docket_core::coordinator::Route>,
         }
         output::json(&Report {
-            global: config.global(&snapshot),
+            global: match docket_core::herdr::missing_client(&snapshot) {
+                Some(reason) => {
+                    GlobalReport::Unavailable(docket_core::coordinator::Route::Unreachable {
+                        reason,
+                    })
+                }
+                None => GlobalReport::Observed(config.global(&snapshot)),
+            },
             repos: routes,
         })
         .map_err(CliError::Stdout)?;
@@ -226,8 +330,43 @@ fn coordinator(json: bool) -> Result<(), CliError> {
     Ok(())
 }
 
+fn queue_scope<'a>(args: &Args<'a>, repo: &Repository) -> io::Result<Option<&'a str>> {
+    let scope = args.options.get("--scope").copied();
+    if let Some(id) = scope {
+        if args.cmd.path == "ready" && !args.options.contains_key("--go") {
+            return Err(usage("--scope requires --go"));
+        }
+        if id != "repo" && repo.initiative(id) != Some(id) {
+            return Err(usage("--scope requires a top-level epic ID or repo"));
+        }
+    }
+    Ok(scope)
+}
+
+fn review_routing(json: bool) -> Result<(), CliError> {
+    let root = Repository::discover(&env::current_dir()?)?;
+    let routing = docket_core::pull::receipt::review_routing(&root);
+    if json {
+        return output::json(&routing).map_err(CliError::Stdout);
+    }
+    let review = match routing.needs_review {
+        Some(true) => "required",
+        Some(false) => "not required",
+        None => "unknown",
+    };
+    writeln!(
+        io::stdout().lock(),
+        "Project type: {}\nReview: {review}",
+        routing.project_type.as_deref().unwrap_or("unknown")
+    )
+    .map_err(CliError::Stdout)
+}
+
 fn read(args: &Args<'_>) -> Result<(), CliError> {
     let root = Repository::discover(&env::current_dir()?)?;
+    if args.cmd.path == "branch" {
+        return work_branch::show(&root, args.json);
+    }
     if args.cmd.path == "repo status" {
         use docket_core::onboarding::{State, status};
         let state = status(&root)?;
@@ -240,14 +379,40 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
     let id = args.words.first().copied();
     let status = args.options.get("--status").copied();
     let ticket_type = args.options.get("--type").copied();
+    let scope = queue_scope(args, &repository)?;
     match args.cmd.path {
         "capacity" => return capacity::read(&repository, args.json),
-        "stalled" => return stalled::read(&repository, args.json),
+        "stalled" => return stalled::read(&repository, args.json, scope),
         "show" => {
             let ticket = id
                 .and_then(|id| repository.get(id))
                 .ok_or_else(|| usage("ticket not found"))?;
-            output::ticket(ticket, args.json)
+            if args.json {
+                #[derive(serde::Serialize)]
+                struct Shown<'a> {
+                    #[serde(flatten)]
+                    ticket: &'a docket_core::Ticket,
+                    proposal_complete: bool,
+                    visual: Option<&'static str>,
+                    visual_quote: Option<String>,
+                }
+                use docket_core::work_approval::{Visual, check};
+                let proposal = check(ticket);
+                let (visual, visual_quote) = match proposal.visual {
+                    Some(Visual::Yes) => (Some("yes"), None),
+                    Some(Visual::No) => (Some("no"), None),
+                    Some(Visual::Specified(quote)) => (Some("specified"), Some(quote)),
+                    None => (None, None),
+                };
+                output::json(&Shown {
+                    ticket,
+                    proposal_complete: proposal.gaps.is_empty(),
+                    visual,
+                    visual_quote,
+                })
+            } else {
+                output::ticket(ticket, false)
+            }
         }
         "ages" => return ages::run(&repository, args),
         "ls" if args.options.contains_key("--ages") => return ages::run(&repository, args),
@@ -255,6 +420,7 @@ fn read(args: &Args<'_>) -> Result<(), CliError> {
             &repository,
             status,
             ticket_type,
+            scope,
             match args.cmd.path {
                 "ready"
                     if args.options.contains_key("--unclaimed")

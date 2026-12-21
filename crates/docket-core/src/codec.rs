@@ -181,7 +181,8 @@ fn go_mark(value: &Yaml, status: Status) -> Result<crate::ticket::GoMark, ParseE
     at.parse::<jiff::Timestamp>()
         .map_err(|error| ParseError::new("go", &error.to_string()))?;
     Ok(crate::ticket::GoMark {
-        by: crate::Role::Owner,
+        by: crate::ticket::Source::Owner,
+        request: None,
         at: at.into(),
     })
 }

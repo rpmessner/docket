@@ -4,8 +4,9 @@ use super::{
 use crate::{
     TicketType, graph,
     pickup::{
-        Hold, ask_id,
+        Hold, HoldKind, Recheck, ask_id,
         retention::{Effect, Event, State, observe},
+        slot_wait::{REFUSAL, is_slot_wait},
     },
 };
 use std::{
@@ -23,17 +24,34 @@ use asks::Asks;
 
 impl Hold {
     fn valid(&self, id: &str) -> bool {
+        let Some(target) = HoldKind::parse(&self.waits_on) else {
+            return false;
+        };
+        let recheck_ok = if target.requires_recheck() {
+            self.recheck.as_ref().is_some_and(Recheck::valid)
+        } else {
+            self.recheck.is_none()
+        };
         self.ask_text.is_none()
+            && self.owner.is_none()
+            && self.clearable.is_none()
+            && recheck_ok
             && line(&self.reason)
             && line(&self.by)
             && self.waits_on != id
-            && (matches!(self.waits_on.as_str(), "owner" | "rescope")
-                || valid_id(&self.waits_on)
-                || ask_id(&self.waits_on))
             && [&self.at, &self.approved_at]
                 .iter()
                 .all(|s| s.ends_with('Z') && s.parse::<jiff::Timestamp>().is_ok())
     }
+}
+
+fn read_hold(path: &Path, id: &str) -> Result<Hold, RepositoryError> {
+    let hold: Hold =
+        serde_json::from_str(&read(path)?).map_err(|e| invalid(path, e.to_string()))?;
+    if !hold.valid(id) {
+        return Err(invalid(path, "invalid hold"));
+    }
+    Ok(hold)
 }
 
 impl Repository {
@@ -50,14 +68,30 @@ impl Repository {
             if id.starts_with(".tmp") {
                 continue;
             }
-            let hold: Hold =
-                serde_json::from_str(&read(&path)?).map_err(|e| invalid(&path, e.to_string()))?;
-            if !valid_id(id) || !hold.valid(id) {
-                return Err(invalid(&path, "invalid hold"));
+            if !valid_id(id) {
+                return Err(invalid(&path, "invalid hold ticket id"));
             }
-            self.holds.records.insert(id.to_owned(), hold);
+            match read_hold(&path, id) {
+                Ok(hold) => {
+                    self.holds.records.insert(id.to_owned(), hold);
+                }
+                Err(_) => {
+                    self.holds.unreadable.insert(id.to_owned());
+                }
+            }
         }
         Ok(())
+    }
+
+    /// The ticket has a hold record, but its contents cannot be used as evidence.
+    #[must_use]
+    pub fn unreadable_hold(&self, id: &str) -> bool {
+        self.holds.unreadable.contains(id)
+    }
+
+    /// Tickets whose hold records could not be read in this snapshot.
+    pub fn unreadable_hold_ids(&self) -> impl Iterator<Item = &String> {
+        self.holds.unreadable.iter()
     }
 
     pub(crate) fn unknown_holds(&self) -> impl Iterator<Item = &String> {
@@ -79,6 +113,20 @@ impl Repository {
             .then_some(hold)
     }
 
+    /// Holds an open ticket keeps on another ticket, as (holder, target), for
+    /// slot ranking. A hold made against a Go that is no longer present is not kept.
+    pub(crate) fn ticket_holds(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.holds
+            .records
+            .iter()
+            .filter(|(id, hold)| {
+                HoldKind::parse(&hold.waits_on) == Some(HoldKind::Ticket)
+                    && self.get(id).is_some_and(|t| t.status() != Status::Closed)
+                    && self.holds.approvals.contains(&hold.approved_at)
+            })
+            .map(|(id, hold)| (id.as_str(), hold.waits_on.as_str()))
+    }
+
     /// Reflect a published outcome in this snapshot only, never a replacement hold.
     pub fn observe_step_outcome(&mut self, step: &crate::steps::OwnerStep) {
         if step.state != crate::steps::State::Open
@@ -94,6 +142,7 @@ impl Repository {
     fn ready_approval(&self, id: &str) -> Option<&str> {
         let ticket = self.get(id)?;
         if ticket.ticket_type == TicketType::Epic
+            || self.unreadable_hold(id)
             || graph::eligibility(self, ticket, Some(&BTreeSet::new())) != graph::State::Ready
         {
             return None;
@@ -112,11 +161,14 @@ impl Repository {
 
     fn resolve(&self, hold: &mut Hold, roots: &[PathBuf]) -> Option<(PathBuf, Status)> {
         let id = &hold.waits_on;
-        if valid_id(id) {
-            return self.target(id, roots);
-        }
-        if !ask_id(id) {
-            return None;
+        match HoldKind::parse(id)? {
+            HoldKind::Ticket => return self.target(id, roots),
+            HoldKind::Owner
+            | HoldKind::Instruction
+            | HoldKind::Rescope
+            | HoldKind::Pull
+            | HoldKind::Condition(_) => return None,
+            HoldKind::Ask => {}
         }
         let root = Self::configured_ask_root(id, roots)?;
         let Ok(repo) = Self::load(&root) else {
@@ -136,17 +188,27 @@ impl Repository {
         &self,
         holds: &BTreeMap<String, Hold>,
     ) -> Result<BTreeMap<String, String>, RepositoryError> {
+        if holds.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let ids = Asks::open(&self.root)?.open_ids(self)?;
+        Ok(Self::duplicate_asks(
+            holds,
+            ids.iter().map(|(ticket, ask)| (ticket, ask)),
+        ))
+    }
+
+    pub(crate) fn duplicate_asks<'a>(
+        holds: &BTreeMap<String, Hold>,
+        ids: impl Iterator<Item = (&'a String, &'a String)>,
+    ) -> BTreeMap<String, String> {
         let mut others = BTreeMap::new();
-        if !holds.is_empty() {
-            for (ticket, ask) in Asks::open(&self.root)?.open_ids(self)? {
-                if holds.get(&ticket).is_some_and(|h| h.waits_on != ask)
-                    && !ask.contains("-s-hold-")
-                {
-                    others.entry(ticket).or_insert(ask);
-                }
+        for (ticket, ask) in ids {
+            if holds.get(ticket).is_some_and(|h| &h.waits_on != ask) && !ask.contains("-s-hold-") {
+                others.entry(ticket.clone()).or_insert_with(|| ask.clone());
             }
         }
-        Ok(others)
+        others
     }
 
     /// # Errors
@@ -159,7 +221,49 @@ impl Repository {
         by: &str,
         roots: &[PathBuf],
     ) -> Result<Hold, RepositoryError> {
-        if valid_id(waits_on)
+        self.hold_with_recheck(id, reason, waits_on, by, None, roots)
+    }
+
+    fn validate_recheck(
+        &self,
+        target: HoldKind,
+        recheck: Option<&Recheck>,
+    ) -> Result<(), RepositoryError> {
+        if target.requires_recheck() {
+            if !recheck.is_some_and(Recheck::valid) {
+                return Err(invalid(
+                    &self.root,
+                    "condition hold requires --recheck or --reset-at (UTC timestamp ending in Z)",
+                ));
+            }
+        } else if recheck.is_some() {
+            return Err(invalid(
+                &self.root,
+                "--recheck and --reset-at require --waits-on condition:<auth|quota|harness>",
+            ));
+        }
+        Ok(())
+    }
+
+    /// # Errors
+    /// Requires ready approval, an identified session, an open wait target, and valid recheck rules.
+    /// Refuses a reason that is a slot wait (docs/specs/build-slots.md, decision 26), for every wait target.
+    pub fn hold_with_recheck(
+        &self,
+        id: &str,
+        reason: &str,
+        waits_on: &str,
+        by: &str,
+        recheck: Option<Recheck>,
+        roots: &[PathBuf],
+    ) -> Result<Hold, RepositoryError> {
+        if is_slot_wait(reason) {
+            return Err(invalid(&self.root, REFUSAL));
+        }
+        let target = HoldKind::parse(waits_on)
+            .ok_or_else(|| invalid(&self.root, "expected a valid wait target"))?;
+        self.validate_recheck(target, recheck.as_ref())?;
+        if target == HoldKind::Ticket
             && !matches!(self.target(waits_on,roots),Some((_, status)) if status != Status::Closed)
         {
             return Err(invalid(
@@ -174,19 +278,23 @@ impl Repository {
             )
         };
         let mut external = None;
-        let asks = if waits_on == "owner" {
-            Some(Asks::open(&self.root)?)
-        } else if ask_id(waits_on) {
-            let root = Self::configured_ask_root(waits_on, roots).ok_or_else(ask_error)?;
-            let store = Asks::open(&root)?;
-            if root == Self::main_checkout(&self.root)? {
-                Some(store)
-            } else {
-                external = store.lookup(&Self::load(&root)?, waits_on);
-                None
+        let asks = match target {
+            HoldKind::Owner => Some(Asks::open(&self.root)?),
+            HoldKind::Ticket
+            | HoldKind::Instruction
+            | HoldKind::Rescope
+            | HoldKind::Pull
+            | HoldKind::Condition(_) => None,
+            HoldKind::Ask => {
+                let root = Self::configured_ask_root(waits_on, roots).ok_or_else(ask_error)?;
+                let store = Asks::open(&root)?;
+                if root == Self::main_checkout(&self.root)? {
+                    Some(store)
+                } else {
+                    external = store.lookup(&Self::load(&root)?, waits_on);
+                    None
+                }
             }
-        } else {
-            None
         };
         Self::with_store(&self.root, |dir| {
             let current = Self::load_snapshot(&self.root, None, Some(dir))?;
@@ -194,13 +302,13 @@ impl Repository {
                 .ready_approval(id)
                 .ok_or_else(|| invalid(dir, "hold requires a ready approved ticket"))?;
             let mut ask_text = None;
-            if waits_on == "owner" {
+            if target == HoldKind::Owner {
                 if let Some(store) = asks {
                     store.check_owner(&current, id, reason)?;
                 }
-            } else if ask_id(waits_on) {
+            } else if target == HoldKind::Ask {
                 let Some((Status::Open, text)) = asks
-                    .and_then(|store| store.lookup(&current, waits_on))
+                    .and_then(|store| store.lookup_locked(&current, waits_on))
                     .or(external)
                 else {
                     return Err(ask_error());
@@ -214,13 +322,17 @@ impl Repository {
                 }
                 ask_text = Some(text);
             }
+            let now = jiff::Timestamp::now();
             let mut hold = Hold {
                 reason: reason.trim().into(),
                 waits_on: waits_on.into(),
                 by: by.into(),
-                at: jiff::Timestamp::now().to_string(),
+                at: now.to_string(),
                 approved_at: approved_at.into(),
+                recheck,
                 ask_text: None,
+                owner: None,
+                clearable: None,
             };
             if !hold.valid(id) {
                 return Err(invalid(
@@ -228,12 +340,13 @@ impl Repository {
                     "give a one-line reason, session address and valid wait target",
                 ));
             }
-            let path = dir.join("hold").join(id);
+            let path = dir.join(crate::store_paths::HOLD).join(id);
             save(
                 &path,
                 &serde_json::to_string(&hold).map_err(|e| invalid(&path, e.to_string()))?,
             )?;
             hold.ask_text = ask_text;
+            hold.populate_derived(now);
             Ok(hold)
         })
     }
@@ -250,13 +363,21 @@ impl Repository {
     // The caller holds the shared store's writer lock, including when a step
     // outcome has just been published. Do not acquire it again via release().
     pub(super) fn retire_hold(dir: &Path, id: &str, event: Event) -> Result<(), RepositoryError> {
-        let holds = dir.join("hold");
+        let holds = dir.join(crate::store_paths::HOLD);
         directory(&holds)?;
         if observe(State::First, event)
             .effects
             .contains(&Effect::Remove)
         {
-            remove(&holds.join(id))?;
+            let path = holds.join(id);
+            match fs::symlink_metadata(&path) {
+                Ok(_) => {
+                    read_hold(&path, id)?;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(io(&path, e)),
+            }
+            remove(&path)?;
         }
         Ok(())
     }
@@ -284,6 +405,7 @@ impl Repository {
     /// Observe current holds without retiring expired records in the store.
     #[must_use]
     pub fn observed_holds(&self, roots: &[PathBuf]) -> BTreeMap<String, Hold> {
+        let now = jiff::Timestamp::now();
         self.holds
             .records
             .iter()
@@ -291,6 +413,7 @@ impl Repository {
                 self.go_source(id)?;
                 let mut row = hold.clone();
                 let target = self.resolve(&mut row, roots);
+                row.populate_derived(now);
                 (self.evidence(id, hold, target.map(|(_, status)| status)) == Event::Keep)
                     .then(|| (id.clone(), row))
             })
@@ -305,11 +428,48 @@ impl Repository {
         &self,
         roots: &[PathBuf],
     ) -> Result<BTreeMap<String, Hold>, RepositoryError> {
+        self.refresh_holds(roots, None)
+    }
+
+    /// Use only a verified terminal response from the existing pull lookup.
+    /// Never apply a response to a hold written while the lookup was in flight.
+    /// # Errors
+    /// Returns checkout or store failures. Pull verdicts do not depend on cleanup.
+    pub fn retire_pull_holds(
+        root: &Path,
+        url: &str,
+        started: std::time::SystemTime,
+    ) -> Result<(), RepositoryError> {
+        if crate::forge::pull_identity(url).is_some() && Self::is_main_checkout(root)? {
+            Self::load(root)?.refresh_holds(&[], Some((url, started)))?;
+        }
+        Ok(())
+    }
+
+    fn refresh_holds(
+        &self,
+        roots: &[PathBuf],
+        closed: Option<(&str, std::time::SystemTime)>,
+    ) -> Result<BTreeMap<String, Hold>, RepositoryError> {
+        let now = jiff::Timestamp::now();
         let mut active = BTreeMap::new();
         let mut pending = Vec::new();
         for (id, hold) in &self.holds.records {
             let mut row = hold.clone();
-            let target = self.resolve(&mut row, roots);
+            let target = if let Some((url, started)) = closed {
+                if !hold.waits_on.eq_ignore_ascii_case(url)
+                    || !hold
+                        .at
+                        .parse::<jiff::Timestamp>()
+                        .is_ok_and(|at| std::time::SystemTime::from(at) < started)
+                {
+                    continue;
+                }
+                Some((self.root.clone(), Status::Closed))
+            } else {
+                self.resolve(&mut row, roots)
+            };
+            row.populate_derived(now);
             if self.go_source(id).is_some() {
                 active.insert(id.clone(), row);
             }
@@ -355,9 +515,11 @@ impl Repository {
                     if current.holds.records.get(id) != Some(hold) {
                         continue;
                     }
-                    let local = if let Some(store) = asks {
+                    let local = if closed.is_some() {
+                        Some(Status::Closed)
+                    } else if let Some(store) = asks {
                         store
-                            .lookup(&current, &hold.waits_on)
+                            .lookup_locked(&current, &hold.waits_on)
                             .map(|(status, _)| status)
                     } else {
                         current.get(&hold.waits_on).map(crate::Ticket::status)
@@ -368,7 +530,7 @@ impl Repository {
                     let target = local.or(external);
                     let second = observe(first, current.evidence(id, hold, target));
                     if second.effects.contains(&Effect::Remove) {
-                        remove(&dir.join("hold").join(id))?;
+                        remove(&dir.join(crate::store_paths::HOLD).join(id))?;
                         active.remove(id);
                     }
                 }

@@ -40,13 +40,32 @@ docket_fsm::machine! {
     refuse {}
 }
 
-type Backend = dyn Fn(&Notification) -> io::Result<()> + Send + Sync;
+// Independent of startup: denial must not stop badge tracking or coordinator wakes.
+mod permission {
+    docket_fsm::machine! {
+        states { Enabled, Denied }
+        events { Dispatch, Denial }
+        effects { Deliver, Warn }
+        refusals {}
+        transitions {
+            Enabled + Dispatch => Enabled / [Deliver];
+            Enabled + Denial => Denied / [Warn];
+            Denied + Dispatch => Denied;
+            Denied + Denial => Denied;
+        }
+        refuse {}
+    }
+}
+
+type Delivery = std::pin::Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
+type Backend = dyn Fn(Notification) -> Delivery + Send + Sync;
 
 pub(super) struct Alerts {
     phase: State,
     seen: BTreeSet<String>,
     startup: BTreeSet<String>,
     send: Arc<Backend>,
+    permission: permission::State,
 }
 
 // Evidence and reopening create a new open revision of the same question.
@@ -58,7 +77,21 @@ impl Alerts {
     pub(super) fn new(
         send: impl Fn(&Notification) -> io::Result<()> + Send + Sync + 'static,
     ) -> Self {
+        Self::with_backend(move |notice| Box::pin(std::future::ready(send(&notice))))
+    }
+
+    pub(super) fn desktop() -> Self {
+        Self::with_backend(|mut notice| {
+            Box::pin(async move {
+                notice.title = format!("Local · {}", notice.title);
+                notice.deliver().await
+            })
+        })
+    }
+
+    fn with_backend(send: impl Fn(Notification) -> Delivery + Send + Sync + 'static) -> Self {
         Self {
+            permission: permission::State::Enabled,
             phase: State::First,
             seen: BTreeSet::new(),
             startup: BTreeSet::new(),
@@ -104,6 +137,43 @@ impl Alerts {
         }
     }
 
+    pub(super) fn far_ready(
+        &self,
+        machine: &str,
+        req: &docket_core::remote::Request,
+        cx: &Context<Shell>,
+    ) {
+        if let docket_core::remote::Args::Ready { ids } = &req.args {
+            self.dispatch(
+                Notification {
+                    key: format!("far-ready:{}:{}", req.store, req.id),
+                    title: format!("docket · {machine}"),
+                    body: format!("Ready: {}", ids.join(" ")),
+                },
+                cx,
+            );
+        }
+    }
+    pub(super) fn far_outcome(
+        &self,
+        machine: &str,
+        row: &docket_core::remote::PullOutcome,
+        cx: &Context<Shell>,
+    ) {
+        let body = match row.op.as_str() {
+            "merged" => format!("Merged: {}", row.url),
+            "closed" => format!("Closed: {}", row.url),
+            _ => return,
+        };
+        self.dispatch(
+            Notification {
+                key: format!("far-pull:{machine}:{}:{}", row.url, row.closed_at),
+                title: format!("docket · {machine}"),
+                body,
+            },
+            cx,
+        );
+    }
     pub(super) fn far_ended(
         &mut self,
         machine: &str,
@@ -133,9 +203,29 @@ impl Alerts {
     }
 
     fn dispatch(&self, notice: Notification, cx: &Context<Shell>) {
+        let Ok(next) = permission::step(self.permission, permission::Event::Dispatch);
+        if !next.effects.contains(&permission::Effect::Deliver) {
+            return;
+        }
         let send = Arc::clone(&self.send);
-        cx.background_spawn(async move {
-            if let Err(error) = send(&notice) {
+        let delivery = cx.background_spawn(async move { send(notice).await });
+        cx.spawn(async move |this, cx| {
+            let Err(error) = delivery.await else { return };
+            if error.kind() == io::ErrorKind::PermissionDenied {
+                drop(this.update(cx, |shell, cx| {
+                    let Ok(next) =
+                        permission::step(shell.alerts.permission, permission::Event::Denial);
+                    shell.alerts.permission = next.to;
+                    if next.effects.contains(&permission::Effect::Warn)
+                        && let Some(model) = &mut shell.model
+                    {
+                        model
+                            .notices
+                            .push("Desktop notification permission denied.".into());
+                        cx.notify();
+                    }
+                }));
+            } else {
                 drop(writeln!(
                     io::stderr(),
                     "docket desktop notification failed: {error}"
@@ -333,6 +423,19 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn denial_silences_later_dispatches_and_in_flight_denials() {
+        for row in permission::TABLE {
+            for &state in row.from {
+                let Ok(next) = permission::step(state, row.event);
+                if state == permission::State::Denied {
+                    assert_eq!(next.to, state);
+                    assert_eq!(next.effects, []);
+                }
+            }
+        }
+    }
+
     #[test]
     fn only_initial_settlement_can_summarize() {
         for row in TABLE {

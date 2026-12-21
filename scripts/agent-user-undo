@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Undo desktop agent-user setup using its recorded manifest (dry-run by default)."""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agent_user
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--manifest', type=Path, default=agent_user.DEFAULT_MANIFEST,
+                        help=f'Setup manifest path (default: {agent_user.DEFAULT_MANIFEST})')
+    parser.add_argument('--apply', action='store_true',
+                        help='Execute undo actions (requires root via sudo)')
+    args = parser.parse_args(argv)
+
+    system = agent_user.LiveSystem()
+    if system.platform != 'linux':
+        print(f'error: desktop Linux only; unsupported platform {system.platform}', file=sys.stderr)
+        return 2
+    if args.apply and system.geteuid() != 0:
+        print('error: undo --apply requires root (run with sudo)', file=sys.stderr)
+        return 2
+
+    try:
+        lines = agent_user.run_undo(args.manifest, apply=args.apply, system=system)
+    except (agent_user.PlatformError, PermissionError, ValueError, OSError) as error:
+        print(f'error: {error}', file=sys.stderr)
+        return 2
+
+    for line in lines:
+        print(line)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

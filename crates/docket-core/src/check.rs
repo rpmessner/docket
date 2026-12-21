@@ -148,10 +148,10 @@ fn documents(
 ) -> Option<NonZeroUsize> {
     let allow = match layout::allowances(&config.docs.allow) {
         Ok(set) => set,
-        Err(e) => {
+        Err(reason) => {
             errors.push(Finding {
                 file: "docs.allow".into(),
-                reason: e.to_string(),
+                reason,
                 command: None,
             });
             return None;
@@ -239,6 +239,39 @@ pub fn finished_notice(id: &str, count: usize) -> String {
     format!("epic {id}: {work} closed; close it or add work")
 }
 
+fn warn_waiting(repo: &Repository, warnings: &mut Vec<String>) {
+    for ticket in repo.list(None, None) {
+        if repo.waiting_for_approval(ticket)
+            && let Some(problem) = crate::work_approval::incomplete(ticket)
+        {
+            warnings.push(problem.to_string());
+        }
+        if ticket.unmarked() {
+            warnings.push(format!(
+                "ticket {} has no Go; run docket park-unmarked",
+                ticket.id
+            ));
+        }
+    }
+}
+
+fn warn_closed_parents(repo: &Repository, warnings: &mut Vec<String>) {
+    for child in repo.list(None, None) {
+        if matches!(
+            child.status(),
+            crate::Status::Open | crate::Status::InProgress
+        ) && let Some(parent) = child.parent.as_deref().and_then(|id| repo.get(id))
+            && parent.status() == crate::Status::Closed
+            && parent.ticket_type != crate::TicketType::Epic
+        {
+            warnings.push(format!(
+                "open ticket {} has closed parent {}",
+                child.id, parent.id
+            ));
+        }
+    }
+}
+
 fn warn_finished(repo: &Repository, warnings: &mut Vec<String>) {
     let mut finished = repo
         .list(None, Some("epic"))
@@ -257,6 +290,11 @@ fn warn_missing_steering(
     repo: &Repository,
     warnings: &mut Vec<String>,
 ) -> Result<(), RepositoryError> {
+    for id in repo.unreadable_hold_ids() {
+        warnings.push(format!(
+            "hold for {id} is unreadable; update docket to read it"
+        ));
+    }
     if (repo.has_missing_steering() || repo.unknown_holds().next().is_some())
         && Repository::is_main_checkout(&repo.root)?
     {
@@ -321,12 +359,50 @@ fn warn_unpublished(root: &Path, warnings: &mut Vec<String>) {
     }
 }
 
+fn check_branches(repo: &Repository, errors: &mut Vec<Finding>, warnings: &mut Vec<String>) {
+    let root = &repo.root;
+    let branches = Repository::branches(root);
+    let policy = &repo.config.branch_policy;
+    // Check the candidate config, not an older cached config that this edit may fix.
+    let registered = if repo.config.work_branch.is_none()
+        && !policy.release_branches.is_empty()
+        && branches
+            .as_ref()
+            .map_or(true, |branches| branches.code_repo.is_none())
+        && let Ok(Some((_, name))) = crate::repository::work_branch::registered(root)
+    {
+        Some(name)
+    } else {
+        None
+    };
+    let work = repo
+        .config
+        .work_branch
+        .as_deref()
+        .or(registered.as_deref())
+        .or(match &branches {
+            Ok(branches) => Some(branches.default_branch.as_str()),
+            Err(_unresolved) => None,
+        });
+    if let Some(reason) = policy.problem(work) {
+        errors.push(Finding {
+            file: "docket.toml".into(),
+            reason: reason.into(),
+            command: None,
+        });
+    }
+    if let Ok(branches) = branches {
+        warnings.extend(branches.warnings_at(root, jiff::Timestamp::now()));
+    }
+}
+
 fn validate(root: &Path, all: bool, claims: bool) -> Report {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let mut foreign_blockers = BTreeMap::new();
     let repo = match Repository::load(root) {
         Ok(repo) => {
+            check_branches(&repo, &mut errors, &mut warnings);
             for ticket in repo.list(None, None) {
                 foreign_blockers.extend(ticket.foreign_blockers.clone());
             }
@@ -345,14 +421,8 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
             }
             warn_unpublished(root, &mut warnings);
             warn_finished(&repo, &mut warnings);
-            for ticket in repo.list(None, None) {
-                if ticket.unmarked() {
-                    warnings.push(format!(
-                        "ticket {} has no Go; run docket park-unmarked",
-                        ticket.id
-                    ));
-                }
-            }
+            warn_waiting(&repo, &mut warnings);
+            warn_closed_parents(&repo, &mut warnings);
             for (closed, blocker) in repo.review_edges() {
                 warnings.push(format!("closed ticket {closed} has open blocker {blocker}"));
             }
@@ -372,9 +442,7 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
     if claims && let Some(repo) = &repo {
         let claimed = repo.list(Some("in_progress"), None);
         let snapshot = crate::herdr::snapshot();
-        let ids = snapshot
-            .as_ref()
-            .map(|s| crate::herdr::building_ids(&s.builds));
+        let ids = snapshot.as_ref().map(|s| s.building_ids_for(repo));
         let marks = match &ids {
             Ok(live) => repo.ready_go_with_live(None, None, Some(live)).len(),
             Err(_) => repo.ready_go(None, None).len(),

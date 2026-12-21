@@ -62,6 +62,8 @@ pub struct Link {
     pub ended: Option<Ended>,
     pub main: PathBuf,
     pub route: Route,
+    /// Navigation only; never a notice destination or coordinator candidate.
+    pub chat: Option<String>,
     pub sessions: Vec<Session>,
     pub name: Option<String>,
     pub stale: Vec<String>,
@@ -117,6 +119,26 @@ pub(super) fn belongs(t: &Terminal, main: &Path) -> bool {
         || (super::role(t) != super::Role::Neither && t.cwd.as_ref().is_some_and(matches))
 }
 
+pub(super) fn owner_chat(t: &Terminal) -> bool {
+    t.labels.as_ref().and_then(|l| l.role.as_deref()) == Some("owner-chat")
+}
+
+fn chat_address(snapshot: &Snapshot, main: &Path) -> Option<String> {
+    let mut chats = snapshot.terminals.iter().filter(|(_, t)| {
+        owner_chat(t)
+            && t.scope().is_none()
+            && t.live()
+            && t.labels
+                .as_ref()
+                .is_some_and(|l| l.ticket.is_none() && l.scratch.is_none())
+            && t.cwd.as_ref().is_some_and(|p| {
+                p.is_absolute() && (p == main || p.canonicalize().is_ok_and(|dir| dir == main))
+            })
+    });
+    let (address, _) = chats.next()?;
+    chats.next().is_none().then(|| address.clone())
+}
+
 fn session(address: &str, t: &Terminal) -> Option<Session> {
     let program = t.foreground.as_ref().map_or("unknown", |p| p.name.as_str());
     if !labelled(t)
@@ -137,6 +159,17 @@ fn session(address: &str, t: &Terminal) -> Option<Session> {
     })
 }
 
+fn initiative_route(routes: Option<&BTreeMap<String, Route>>, id: &str) -> Route {
+    match routes {
+        Some(routes) => routes.get(id).cloned().unwrap_or(Route::Unreachable {
+            reason: "No coordinator is running",
+        }),
+        None => Route::Unreachable {
+            reason: "Cannot verify Herdr sessions",
+        },
+    }
+}
+
 impl Config {
     #[must_use]
     pub fn links(&self, snapshot: &io::Result<Snapshot>) -> BTreeMap<PathBuf, Link> {
@@ -150,15 +183,96 @@ impl Config {
 
     #[must_use]
     pub fn link(&self, root: &Path, snapshot: &io::Result<Snapshot>) -> Option<Link> {
+        self.link_for(root, None, snapshot)
+    }
+
+    /// Observe the window's initiatives without running Git once per epic.
+    #[must_use]
+    pub fn initiative_links(
+        &self,
+        root: &Path,
+        ids: Vec<String>,
+        snapshot: &io::Result<Snapshot>,
+    ) -> BTreeMap<String, Link> {
+        let Some(scope) = self.scope(root) else {
+            return BTreeMap::new();
+        };
+        if scope
+            .main
+            .as_ref()
+            .is_some_and(|main| self.parked.contains(main))
+        {
+            return BTreeMap::new();
+        }
+        let routes = self.scope_routes(&scope, snapshot);
+        ids.into_iter()
+            .filter(|id| crate::valid_id(id))
+            .map(|id| {
+                let route = initiative_route(routes.as_ref(), &id);
+                let link = self.observe_link(root, &scope, Some(&id), snapshot, route);
+                (id, link)
+            })
+            .collect()
+    }
+
+    fn scope_routes(
+        &self,
+        scope: &super::Scope<'_>,
+        snapshot: &io::Result<Snapshot>,
+    ) -> Option<BTreeMap<String, Route>> {
+        let Ok(live) = snapshot else { return None };
+        Some(self.initiatives(scope.main.as_deref()?, live))
+    }
+
+    /// Focus and recovery must match the same identity as live lookup.
+    #[must_use]
+    pub fn link_for(
+        &self,
+        root: &Path,
+        initiative: Option<&str>,
+        snapshot: &io::Result<Snapshot>,
+    ) -> Option<Link> {
         let scope = self.scope(root)?;
-        let route = self.resolve_at(&scope, snapshot);
-        if route == Route::Parked {
+        let route = self.route_for(&scope, initiative, snapshot)?;
+        Some(self.observe_link(root, &scope, initiative, snapshot, route))
+    }
+
+    fn route_for(
+        &self,
+        scope: &super::Scope<'_>,
+        initiative: Option<&str>,
+        snapshot: &io::Result<Snapshot>,
+    ) -> Option<Route> {
+        if scope
+            .main
+            .as_ref()
+            .is_some_and(|main| self.parked.contains(main))
+        {
             return None;
         }
-        let main = scope.main;
+        Some(if let Some(id) = initiative {
+            if !crate::valid_id(id) {
+                return None;
+            }
+            initiative_route(self.scope_routes(scope, snapshot).as_ref(), id)
+        } else {
+            self.resolve_at(scope, snapshot)
+        })
+    }
+
+    fn observe_link(
+        &self,
+        root: &Path,
+        scope: &super::Scope<'_>,
+        initiative: Option<&str>,
+        snapshot: &io::Result<Snapshot>,
+        route: Route,
+    ) -> Link {
+        let main = &scope.main;
         let mut link = Link {
             main: main.as_deref().unwrap_or(root).to_owned(),
             route,
+            chat: None,
             sessions: Vec::new(),
             name: None,
             stale: Vec::new(),
@@ -166,16 +280,23 @@ impl Config {
             ended: None,
         };
         let Ok(snapshot) = snapshot else {
-            return Some(link);
+            return link;
         };
         let terminals = &snapshot.terminals;
+        if initiative.is_none() {
+            link.chat = main.as_deref().and_then(|m| chat_address(snapshot, m));
+        }
         for (address, t) in terminals {
-            if main.as_ref().is_some_and(|m| {
-                belongs(t, m)
-                    || t.cwd
-                        .as_ref()
-                        .is_some_and(|p| p.canonicalize().is_ok_and(|dir| dir == *m))
-            }) && !matches!(super::role(t), super::Role::Global | super::Role::Conflict)
+            if t.scope() == initiative
+                && !owner_chat(t)
+                && !t.issue_chat()
+                && main.as_ref().is_some_and(|m| {
+                    belongs(t, m)
+                        || t.cwd
+                            .as_ref()
+                            .is_some_and(|p| p.canonicalize().is_ok_and(|dir| dir == *m))
+                })
+                && !matches!(super::role(t), super::Role::Global | super::Role::Conflict)
                 && self.coordinator.as_ref() != Some(address)
                 && let Some(s) = session(address, t)
             {
@@ -184,6 +305,7 @@ impl Config {
         }
         for hint in [scope.hint, self.coordinator.as_ref()]
             .into_iter()
+            .filter(|_| initiative.is_none())
             .flatten()
         {
             if terminals.get(hint).is_none_or(|t| t.agent().is_err()) && !link.stale.contains(hint)
@@ -193,7 +315,8 @@ impl Config {
         }
         let verified = main.is_some()
             && !terminals.iter().any(|(address, t)| {
-                super::role(t) == super::Role::Repo
+                t.scope() == initiative
+                    && labelled(t)
                     && self.coordinator.as_ref() != Some(address)
                     && !t
                         .cwd
@@ -228,7 +351,7 @@ impl Config {
             && let Some((address, terminal)) = snapshot
                 .finished
                 .iter()
-                .filter(|(_, t)| labelled(t) && belongs(t, &link.main))
+                .filter(|(_, t)| t.scope() == initiative && labelled(t) && belongs(t, &link.main))
                 .max_by_key(|(_, t)| t.finished_ms)
             && let (Some(exit @ (129 | 143)), Some(when)) =
                 (terminal.exit_code, terminal.finished_ms)
@@ -240,7 +363,7 @@ impl Config {
             });
             link.observation = Event::Hangup;
         }
-        Some(link)
+        link
     }
 
     /// # Errors
@@ -262,6 +385,7 @@ impl Config {
             let updated: Terminal = herdr::query(&["label", &s.address, role, "--json"], deadline)?;
             if updated.address.as_deref() != Some(&s.address)
                 || !updated.live()
+                || updated.scope().is_some()
                 || labelled(&updated) != (role == "role=coordinator")
             {
                 return Err(io::ErrorKind::InvalidData.into());

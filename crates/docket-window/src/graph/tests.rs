@@ -34,6 +34,19 @@ fn pan_is_in_screen_pixels_and_zoom_keeps_the_cursor_fixed() {
 }
 
 #[test]
+fn graph_pinch_keeps_the_same_card_under_the_pointer_even_when_clamped() {
+    let mut camera = Camera::default();
+    let card = point(300, 180);
+    let cursor = point(224, 247);
+    camera.pan(card, cursor);
+    for (delta, percent) in [(2000, 120), (-2500, 90), (30_000, 300), (-9500, 25)] {
+        camera.pinch(cursor, delta);
+        assert_eq!(camera.percent, percent);
+        assert_eq!(camera.project(card), cursor);
+    }
+}
+
+#[test]
 fn fit_obeys_both_axes_and_zoom_limits() {
     let frame = point(800, 360);
     for (extent, percent) in [
@@ -44,6 +57,18 @@ fn fit_obeys_both_axes_and_zoom_limits() {
     ] {
         assert_eq!(Camera::fit(frame, extent).percent, percent);
     }
+}
+
+#[test]
+fn opening_keeps_the_top_left_of_oversized_attention() {
+    let top_left = point(350, 120);
+    let camera = Camera::opening(
+        point(800, 360),
+        point(1200, 1000),
+        Some((top_left, point(560, 800))),
+    );
+    assert_eq!(camera.percent, 65);
+    assert_eq!(camera.project(top_left), point(0, 0));
 }
 
 #[test]
@@ -93,7 +118,7 @@ fn largest_epic_routes_miss_every_card() -> std::io::Result<()> {
         .epics
         .first()
         .ok_or_else(|| std::io::Error::other("missing epic"))?;
-    check_clearance(&Diagram::new(epic, &repo, &BTreeSet::new()));
+    check_clearance(&Diagram::new(epic, &repo, &BTreeSet::new(), None, None));
     Ok(())
 }
 fn check_clearance(diagram: &Diagram) {
@@ -132,6 +157,62 @@ fn check_scale(diagram: &Diagram, camera: Camera) {
 }
 
 #[test]
+fn arrows_walk_each_map_group_in_both_directions_without_wrapping() {
+    use graph::EpicGroup::{Active, CrossBlocked, Finished, Idle};
+    let diagrams = [
+        Active,
+        Idle,
+        CrossBlocked,
+        Active,
+        CrossBlocked,
+        Idle,
+        Finished,
+        Finished,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, group)| Diagram {
+        id: i.to_string(),
+        summary: graph::Summary {
+            group,
+            blockers: vec![],
+            closed: 0,
+            total: 0,
+            ready: 0,
+            go: 0,
+        },
+        title: String::new(),
+        light: 0,
+        cards: vec![],
+        lines: vec![],
+        extent: Pos::default(),
+        attention: None,
+    })
+    .collect();
+    let mut view = Viewport {
+        diagrams: Some(Ok(diagrams)),
+        ..Viewport::default()
+    };
+    view.map.load_graph(8);
+    // A blocker link can focus an epic outside the current map filter.
+    view.map.filter = Some(Finished);
+    assert!(!view.available(Nav::Next, None));
+    view.map.filter = None;
+    for (first, last) in [(0, 3), (1, 5), (2, 4), (6, 7)] {
+        view.current = first;
+        let mut epic = view.current_epic();
+        for (event, destination) in [(Nav::Next, last), (Nav::Previous, first)] {
+            assert!(view.available(event, None));
+            view.apply(event, None, &mut epic);
+            assert_eq!(epic, Some(destination.to_string()));
+            assert!(!view.available(event, None));
+            view.apply(event, None, &mut epic);
+            assert_eq!(view.current, destination);
+        }
+    }
+}
+
+#[test]
 fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     let root = tempfile::tempdir().expect("fixture root");
     let dir = root.path().join("tickets");
@@ -139,7 +220,7 @@ fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     let mut view = Viewport::default();
     let mut requested = None;
     let empty = Repository::load(root.path()).expect("empty repo");
-    assert!(view.prepare(&empty, None, &mut requested).is_none());
+    assert!(view.prepare(&empty, None, &mut requested, None).is_none());
     assert!(matches!(&view.diagrams, Some(Ok(d)) if d.is_empty()));
     for id in ["test-1", "test-2"] {
         let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
@@ -164,13 +245,13 @@ fn picker_prefers_open_work_and_refits_after_an_epic_disappears() {
     }
     let repo = Repository::load(root.path()).expect("repo");
     view.invalidate();
-    assert!(view.prepare(&repo, None, &mut requested).is_none());
+    assert!(view.prepare(&repo, None, &mut requested, None).is_none());
     assert_eq!(requested.as_deref(), Some("test-2"));
-    view.manual = Some(Camera::default());
+    view.framing = Framing::Manual(Camera::default());
     assert!(view.pointer(Event::Press, Point::default()).is_some());
     view.invalidate();
-    assert!(view.prepare(&empty, None, &mut requested).is_some());
-    assert!(view.manual.is_none());
+    assert!(view.prepare(&empty, None, &mut requested, None).is_some());
+    assert!(matches!(view.framing, Framing::Opening));
     assert_eq!(view.gesture, State::Idle);
 }
 
@@ -201,7 +282,7 @@ fn go_lights_follow_direct_and_inherited_approval() {
         }
         let repo = Repository::load(dir.path()).expect("repo");
         let mut viewport = Viewport::default();
-        viewport.prepare(&repo, None, &mut None);
+        viewport.prepare(&repo, None, &mut None, None);
         let summary = &viewport.diagram().expect("epic").summary;
         assert_eq!((summary.go, summary.ready, summary.total), (1, 1, 1));
         let card = viewport

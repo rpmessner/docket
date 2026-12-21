@@ -1,3 +1,4 @@
+mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
@@ -18,8 +19,8 @@ mod tests {
         let run = |args: &[&str]| {
             let result = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(&root)
-                .env("XDG_DATA_HOME", dir.path().join("data"))
                 .envs(super::support::sandbox(&dir.path().join("config")))
+                .env("XDG_DATA_HOME", dir.path().join("data"))
                 .env("XDG_RUNTIME_DIR", dir.path().join("run"))
                 .env("HC_TERMINAL_ID", "t99")
                 .args(args)
@@ -40,7 +41,7 @@ mod tests {
         let request = run(&["repo", "request"]);
         assert_eq!(
             request,
-            r#"{"status":"Requested","next":"The owner sees 'Review demo' in the docket window's repo row. Check with docket repo status."}"#
+            r#"{"status":"Requested","next":"The owner sees 'Review demo' in the docket window, right of the machine tabs on the Local tab. Check with docket repo status."}"#
         );
         assert_eq!(status(), r#"{"status":"Requested"}"#);
         run(&["repo", "withdraw"]);
@@ -84,8 +85,8 @@ mod tests {
         let run = |args: &[&str]| {
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(root)
-                .env("XDG_DATA_HOME", root)
                 .envs(super::support::sandbox(root))
+                .env("XDG_DATA_HOME", root)
                 .env("HC_TERMINAL_ID", "t99")
                 .args(args)
                 .output()
@@ -100,13 +101,14 @@ mod tests {
             .unwrap()
             .write_all(b"prefix='old'")
             .unwrap();
-        assert!(run(&["new", "task"]).status.success());
+        let task = ["new", "task", "--body", super::fixtures::proposal()];
+        assert!(run(&task).status.success());
         fs::remove_file(&config).unwrap();
         fs::File::create_new(&config)
             .unwrap()
             .write_all(b"prefix='other'")
             .unwrap();
-        assert!(run(&["new", "task"]).status.success());
+        assert!(run(&task).status.success());
         fs::remove_file(&config).unwrap();
         assert!(!run(&["init", "--adopt"]).status.success());
         assert!(!config.exists());

@@ -1,3 +1,4 @@
+mod rich;
 use super::{Session, isolated, messages, step_fixture};
 use docket_core::steps::{State, Steps};
 use gpui::EntityInputHandler;
@@ -33,6 +34,26 @@ fn type_reason(s: &mut Session, text: &str) {
     s.draw();
 }
 #[test]
+fn menu_copy_without_completion() {
+    if !isolated("steps::menu_copy_without_completion") {
+        return;
+    }
+    let (mut s, store) = open(1198.);
+    let rows = store.list().unwrap();
+    let first = rows.first().unwrap();
+    s.right(&format!("Copy {}", first.id));
+    s.assert_menu_stays_open("menu Copy command");
+    assert!(!s.visible("menu Done"));
+    s.hit("menu Copy command");
+    assert_eq!(
+        s.app
+            .update(|cx| docket_platform::paste_item(cx).and_then(|i| i.text())),
+        first.copy
+    );
+    assert_eq!(store.list().unwrap().first().unwrap().state, State::Open);
+}
+
+#[test]
 fn linked_trial() {
     if !isolated("steps::linked_trial") {
         return;
@@ -54,6 +75,7 @@ fn linked_trial() {
             .collect::<Vec<_>>();
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
+        s.scroll_at(width - 100., -2000.);
         s.bounds("waiting on you test-6");
         capture(&mut s, width, "linked-go");
         let root = s.dir.path().join("alpha");
@@ -95,6 +117,7 @@ fn owner_trial() {
             .unwrap();
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
+        s.scroll_at(width - 100., -2000.);
         s.bounds("waiting on you test-6");
         capture(&mut s, width, "trial-go");
         s.text_at(&trial.instruction, 0);
@@ -159,6 +182,12 @@ fn links_and_results() {
         capture(&mut s, width, "links");
         for target in ["backup.md", "summary.md", "test-2"] {
             s.hit(&format!("{} link {target}", step.id));
+            if target == "test-2" {
+                s.bounds("Approval");
+                assert_eq!(s.state().selection.as_deref(), Some(target));
+                s.hit("Close");
+                continue;
+            }
             s.bounds("preview text");
             s.bounds(&format!("Step document {target}"));
             if target == "backup.md" {
@@ -186,8 +215,9 @@ fn links_and_results() {
                 && ticket == "test-6"
             {
                 s.hit(&format!("{} link test-6", row.id));
-                s.bounds("Step document test-6");
-                s.hit("Back to steps");
+                s.bounds("Approval");
+                assert_eq!(s.state().selection.as_deref(), Some("test-6"));
+                s.hit("Close");
             }
             s.hit(&format!("Done {}", row.id));
             s.draw();
@@ -195,6 +225,7 @@ fn links_and_results() {
         s.hit("Show done (7)");
         s.bounds(&format!("Result {}", step.id));
         capture(&mut s, width, "history");
+        s.copy_number("test-2");
     }
 }
 #[test]
@@ -231,6 +262,24 @@ fn outcome_precedes_settled_ready_notice() {
     );
 }
 
+fn queue_badges(s: &mut Session) {
+    s.hit("Needs you");
+    s.hit("All kinds");
+    for name in [
+        "Your steps 6",
+        "Questions 1",
+        "Pull requests 1",
+        "Go approvals 3",
+        "Needs you badge 11",
+        "repo 0 needs you 11",
+        "needs you beta",
+    ] {
+        s.bounds(name);
+    }
+    s.assert_ink("repo frame beta", |t| t.chrome);
+    s.hit("Your steps");
+}
+
 #[test]
 fn clicks() {
     if !isolated("steps::clicks") {
@@ -242,11 +291,7 @@ fn clicks() {
         let first = &rows[0].id;
         let second = &rows[1].id;
         assert_eq!(rows.len(), 6);
-        s.bounds("tab Your steps 6");
-        s.bounds("repo 0 needs you 11");
-        s.bounds("needs you beta");
-        s.bounds("tab Questions 1");
-        s.bounds("tab Pull requests 1");
+        queue_badges(&mut s);
         capture(&mut s, width, "list");
         s.app.update(|cx| {
             let text = &cx.global::<crate::input_tests::TextTargets>().0;
@@ -257,13 +302,9 @@ fn clicks() {
                     .any(|line| line.starts_with("Agent's next step: Resume test-"))
             );
         });
-        let top = s.bounds("Questions").origin.y;
-        for label in ["Your steps", "Pull requests", "Work approvals", "Answered"] {
-            s.reveal(label, "›");
-            let bounds = s.bounds(label);
-            assert_eq!(bounds.origin.y, top, "{width}: {label}");
-            assert!(bounds.right() <= gpui::px(width));
-        }
+        let tab = s.bounds("Needs you");
+        assert!(tab.right() <= gpui::px(width));
+        assert!(!s.visible("›"));
         s.hit("Answered");
         assert_eq!(s.state().decisions, "Answered");
         s.reveal("Your steps", "‹");
@@ -295,7 +336,7 @@ fn clicks() {
             saved[1].reason.as_deref(),
             Some("The display is in storage.")
         );
-        s.bounds("tab Your steps 5");
+        s.bounds("Needs you badge 10");
         s.bounds("repo 0 needs you 10");
         s.hit(&format!("Done {first}"));
         s.draw();
@@ -303,6 +344,7 @@ fn clicks() {
         assert_eq!(store.list().unwrap()[0].state, State::Done);
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
+        s.scroll_at(width - 100., -2000.);
         s.bounds("waiting on you test-6");
         s.hit("View step test-6");
         let hold = &rows[5].id;
@@ -314,7 +356,7 @@ fn clicks() {
             s.hit(&format!("Done {}", rows[i].id));
             s.draw();
         }
-        s.bounds("tab Your steps 0");
+        s.bounds("Needs you badge 5");
         s.bounds("Nothing needs you here.");
         s.reveal("Questions", "‹");
         s.hit("Questions");
@@ -412,26 +454,36 @@ fn decision_strip() {
     s.release(1580., 350.);
     assert_eq!(s.bounds("Divider").center().x, gpui::px(1580.));
     capture(&mut s, 300., "strip");
-    s.bounds("› pending 4");
-    assert!(!s.visible("Answered"));
-    s.hit("›");
-    assert_eq!(s.state().decisions, "Questions");
-    assert!(!s.visible("Questions"));
-    s.bounds("Your steps");
-    s.bounds("‹ active true");
-    s.bounds("‹ pending 1");
+    s.bounds("Needs you badge 11");
+    assert!(!s.visible("‹") && !s.visible("›"));
+    s.hit("Needs you");
+    let strip = s.bounds("Decision strip");
+    for label in [
+        "Open",
+        "Done",
+        "Saved",
+        "Dismissed",
+        "By age",
+        "Questions",
+        "Your steps",
+        "Go approvals",
+        "To read",
+    ] {
+        let filter = s.bounds(label);
+        assert!(
+            filter.left() >= strip.left() && filter.right() <= strip.right(),
+            "{label}"
+        );
+    }
     capture(&mut s, 300., "strip-scrolled");
-    s.reveal("Answered", "›");
     s.hit("Answered");
     assert_eq!(s.state().decisions, "Answered");
-    s.bounds("‹ pending 8");
+    s.bounds("Needs you badge 11");
     capture(&mut s, 300., "strip-last");
     s.list_key("alt-left");
-    assert_eq!(s.state().decisions, "Questions");
-    s.bounds("Questions");
-    assert!(!s.visible("Answered"));
+    s.bounds("Done");
     s.list_key("alt-right");
-    s.bounds("Answered");
+    assert_eq!(s.state().decisions, "Answered");
 }
 #[test]
 fn offline_receipt_leaves_connection_detail_to_footer() {
@@ -443,7 +495,7 @@ fn offline_receipt_leaves_connection_detail_to_footer() {
     let first = &store.list().unwrap()[0];
     s.hit(&format!("Done {}", first.id));
     s.draw();
-    s.bounds("receipt test-2 · Done · Failed");
+    s.assert_ink("1 result not delivered", |t| t.colors[2]);
     s.shell.update(&mut s.app, |shell, _| {
         let root = shell.checkout_root().unwrap();
         assert!(shell.connection_text(root, false).is_some());
@@ -463,6 +515,8 @@ fn receipts() {
     s.hit(&format!("Done {}", rows[0].id));
     s.draw();
     s.bounds("Retrying");
+    assert!(!s.visible("Resend"));
+    assert!(!s.visible("Clear"));
     fs::remove_file(&busy).unwrap();
     s.wait(1100);
     s.draw();
@@ -475,13 +529,20 @@ fn receipts() {
         s.wait(delay);
         s.draw();
     }
-    s.bounds("Failed");
+    s.bounds("1 result not delivered");
+    s.hit(&format!("Expand result {}", rows[1].id));
+    s.bounds("Resend");
+    s.hit("Clear");
+    s.draw();
+    assert!(!s.visible("1 result not delivered"));
     assert_eq!(store.list().unwrap()[1].state, State::Done);
     fs::remove_file(busy).unwrap();
     fs::File::create_new(env::temp_dir().join("fail")).unwrap();
     s.hit(&format!("Done {}", rows[2].id));
     s.draw();
     s.bounds("Delivery uncertain");
+    assert!(!s.visible("Resend"));
+    assert!(!s.visible("Clear"));
     s.wait(10000);
     assert_eq!(
         messages()

@@ -1,6 +1,8 @@
 use super::*;
 
-mod screenshots;
+mod advisory;
+pub(super) mod screenshots;
+pub(super) mod timeline;
 use crate::pulls::tests::{SAMPLE, stub};
 
 fn capture(s: &mut Session, width: u32, view: &str) {
@@ -42,7 +44,7 @@ fn decision_places_survive_reload_and_hidden_panes() {
                 "Check the index after a restart.\\n\\n".repeat(24)
             ),
         );
-        stub(s.dir.path(), &format!("echo '{sample}'"));
+        stub(s.dir.path(), &format!("printf '%s' '{sample}'"));
         s.hit("question badge");
         s.shell.update(&mut s.app, |shell, _| {
             shell.scroll.questions.set_offset(point(px(0.), px(-30.)));
@@ -54,7 +56,7 @@ fn decision_places_survive_reload_and_hidden_panes() {
         s.hit("Pull requests");
         s.draw();
         capture(&mut s, width.into(), "list");
-        s.hit("pull row");
+        s.hit("pull title slot");
         assert_eq!(s.state().decisions, "PullReading");
         capture(&mut s, width.into(), "card");
         s.shell.update(&mut s.app, |shell, _| {
@@ -68,7 +70,7 @@ fn decision_places_survive_reload_and_hidden_panes() {
         s.hit(if width < 860 {
             "Tickets"
         } else {
-            "Focus tickets"
+            "Hide decisions"
         });
         s.hit("List");
         s.shell.update(&mut s.app, |shell, cx| {
@@ -90,6 +92,10 @@ fn decision_places_survive_reload_and_hidden_panes() {
             assert_eq!(shell.scroll.pull_card.offset().y, px(-60.));
         });
         s.hit("Close");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.scroll.pulls.scroll_to_bottom();
+        });
+        s.draw();
         s.hit("Approve");
         s.draw();
         assert_approved(&store, ALPHA_PULL, HEAD);
@@ -184,8 +190,8 @@ fn timeline_one_day_at_midpoint() {
         s.draw();
     }
     capture(&mut s, 830, "two-days");
-    assert!(!s.visible("◆ Last note"));
-    s.bounds("━ Idle");
+    assert!(!s.visible("test-3 created"));
+    s.bounds("Idle");
     let marker = s.bounds("test-1.1 created").center();
     assert_eq!(marker.x, position.x);
     assert!(s.bounds("test-1.1 track").contains(&marker));
@@ -193,40 +199,38 @@ fn timeline_one_day_at_midpoint() {
 
 #[test]
 fn timeline_rows() {
-    // The wide window's default split gives Tickets 1198 logical pixels.
-    for (width, window) in [(658, 658.), (830, 830.), (1198, 1843.)] {
+    // Single panels lose 14px; at the 1198px split the frame uses 12px.
+    for (width, window, inner) in [(658, 658., 644), (830, 830., 816), (1198, 1843., 1186)] {
         let mut s = mixed_timeline(window);
-        assert_eq!(s.app.update(|cx| s.shell.read(cx).ticket_width()), width);
+        assert_eq!(s.app.update(|cx| s.shell.read(cx).ticket_width()), inner);
         capture(&mut s, width, "timeline");
-        for key in ["○ Created", "◆ Last note", "━ Idle"] {
+        for key in ["Commit", "Idle", "No activity", "• Event"] {
             s.bounds(key);
         }
-        assert!(!s.visible("● Last commit"));
-        assert!(!s.visible("▪ Status since"));
         let row = s.bounds("test-1");
+        // Row actions reserve their width at rest, so the title ends before them.
+        assert!(s.bounds("test-1 title").right() <= s.bounds("test-1 Still wanted").left());
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: row.center(),
+            ..Default::default()
+        }));
+        s.draw();
         let buttons = s.bounds("test-1 Close as stale");
         let scale = s.bounds("timeline scale");
-        assert!(buttons.right() < scale.right());
-        assert!(buttons.top() > s.bounds("test-1 track").bottom());
-        assert!(s.bounds("test-1 title").size.width >= row.size.width - px(60.));
-        let mut rails = Vec::new();
+        assert!(buttons.right() <= scale.right());
+        assert!(s.bounds("test-1 title").right() < s.bounds("test-1 Still wanted").left());
+        assert!(buttons.bottom() < s.bounds("test-1 track").top());
+        assert_eq!(s.bounds("test-1"), row);
         for id in ["test-1", "test-1.1", "test-2", "test-3"] {
             let track = s.bounds(&format!("{id} track"));
-            let rail = s.bounds(&format!("{id} rail"));
             let marker = s.bounds(&format!("{id} created")).center();
-            assert_eq!(rail.center().x, scale.right());
             assert_eq!(track.left(), scale.left());
             assert_eq!(track.right(), scale.right());
             assert_eq!(marker.y, track.center().y);
             assert!((track.left()..=track.right()).contains(&marker.x));
-            rails.push(rail);
         }
-        assert_eq!(s.bounds("test-1 created").center().x, scale.right());
-        assert_eq!(s.bounds("test-3 created").center().x, scale.left());
-        rails.sort_by_key(gpui::Bounds::top);
-        for [upper, lower] in rails.array_windows() {
-            assert_eq!(upper.bottom(), lower.top());
-        }
+        assert_eq!(s.bounds("test-1 created").right(), scale.right());
+        assert_eq!(s.bounds("test-3 created").left(), scale.left());
     }
 }
 
@@ -283,10 +287,11 @@ fn selected_epic_survives_reload_while_another_tab_is_visible() {
     };
     reload(&mut s);
     s.graph();
-    let first = s.state().epic;
-    s.hit("→");
+    assert_eq!(s.state().epic.as_deref(), Some("test-1"));
+    s.hit("Epic map");
+    s.hit("tile-test-2");
     let selected = s.state().epic;
-    assert_ne!(selected, first);
+    assert_eq!(selected.as_deref(), Some("test-2"));
     s.hit("List");
     reload(&mut s);
     s.graph();
@@ -298,6 +303,9 @@ fn graph_camera_returns_after_changing_ticket_tabs() {
     let mut s = Session::sized(1198., 520.);
     s.graph();
     let initial = s.state().zoom;
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.graph.controls = docket_platform::graph_input::Controls::Trackpad;
+    });
     s.wheel(210.);
     s.draw();
     let before = s.state();

@@ -25,14 +25,17 @@ fn failure(error: &io::Error) -> String {
 }
 
 fn get(address: &str) -> Result<Terminal, String> {
+    crate::herdr::require_notice_fixture();
+    // macOS runs both the passive server status probe and get under this deadline.
+    get_within(address, Duration::from_secs(5))
+}
+
+fn get_within(address: &str, budget: Duration) -> Result<Terminal, String> {
     if address.is_empty() || address.starts_with('-') {
         return Err("invalid terminal address".into());
     }
-    let terminal: Terminal = query(
-        &["get", address, "--json"],
-        deadline(Duration::from_millis(500))?,
-    )
-    .map_err(|e| failure(&e))?;
+    let terminal: Terminal =
+        query(&["get", address, "--json"], deadline(budget)?).map_err(|e| failure(&e))?;
     if terminal.address.as_deref() != Some(address) || !terminal.live() {
         return Err("asking terminal no longer live".into());
     }
@@ -44,7 +47,7 @@ pub fn asker() -> Option<Asker> {
     let Ok(address) = env::var("HC_TERMINAL_ID") else {
         return None;
     };
-    let name = get(&address).map_or(None, |t| t.name);
+    let name = get_within(&address, Duration::from_millis(500)).map_or(None, |t| t.name);
     Some(Asker { name, address })
 }
 
@@ -57,23 +60,49 @@ pub fn coordinator(address: &crate::coordinator::Route, id: &str) -> Result<(), 
 
 /// Notify the coordinator without including any pull title or body.
 /// # Errors
-/// Refuses malformed URLs and reports failed delivery.
-pub fn watched_pull(address: &crate::coordinator::Route, url: &str) -> Result<(), String> {
+/// Refuses malformed URLs and reports failed delivery with its kind, so a
+/// refusal before any paste stays safe to retry.
+pub fn watched_pull(address: &crate::coordinator::Route, url: &str) -> Result<(), DeliveryError> {
+    if crate::forge::pull_identity(url).is_none() || url.len() > 4000 {
+        return Err(DeliveryError::Invalid("Invalid pull URL".into()));
+    }
+    pull_notice_result(address, &approved_line(url))
+}
+
+fn approved_line(url: &str) -> String {
+    format!("[docket pull] Approved. Verify: docket pull show {url} --json")
+}
+
+/// Inform the build owner without delegating a merge.
+/// # Errors
+/// Reject malformed URLs and report guarded delivery failures.
+pub fn approval_copy(route: &crate::coordinator::Route, url: &str) -> Result<(), String> {
     if crate::forge::pull_identity(url).is_none() || url.len() > 4000 {
         return Err("Invalid pull URL".into());
     }
-    let line = format!("[docket pull] Approved. Verify: docket pull show {url} --json");
-    pull_notice(address, &line)
+    pull_notice(
+        route,
+        &format!(
+            "[docket pull] For information only: {url} approved. The repo coordinator handles the merge."
+        ),
+    )
 }
 
 fn pull_notice(route: &crate::coordinator::Route, line: &str) -> Result<(), String> {
-    let address = route.address().ok_or_else(|| route.to_string())?.to_owned();
+    pull_notice_result(route, line).map_err(DeliveryError::reason)
+}
+
+fn pull_notice_result(route: &crate::coordinator::Route, line: &str) -> Result<(), DeliveryError> {
+    let address = route
+        .address()
+        .ok_or_else(|| DeliveryError::Refused(route.to_string()))?
+        .to_owned();
     let line = format!("{line}{}", route.notice_suffix());
     if line.len() > 4096 {
-        return Err("Notice too long".into());
+        return Err(DeliveryError::Invalid("Notice too long".into()));
     }
-    let name = get(&address)?.name;
-    guarded(&Asker { name, address }, &line, &line).map_err(DeliveryError::reason)
+    let name = get(&address).map_err(DeliveryError::Refused)?.name;
+    guarded(&Asker { name, address }, &line, &line)
 }
 
 // Even a done agent can fall back to a shell. Limit forge identifiers to
@@ -91,20 +120,16 @@ fn identifier(text: &str) -> String {
         .collect()
 }
 
-/// Notify the coordinator about a published request for a fix.
-/// # Errors
-/// Reject malformed identities and report guarded delivery failures.
-pub fn sent_back(
-    address: &crate::coordinator::Route,
-    record: &crate::pull::sent_back::Record,
-) -> Result<(), String> {
+fn sent_back_line(record: &crate::pull::sent_back::Record) -> Result<String, &'static str> {
     let url = &record.pull;
     let (slug, number) = crate::forge::pull_identity(url).ok_or("Invalid pull URL")?;
     let (_, repo) = slug.split_once('/').ok_or("Invalid repository")?;
     let sha = record
         .head
         .get(..7)
-        .filter(|s| s.bytes().all(|c| c.is_ascii_hexdigit()))
+        .filter(|s| {
+            crate::pull::valid_head(&record.head) && s.bytes().all(|c| c.is_ascii_hexdigit())
+        })
         .ok_or("Invalid commit")?;
     let mut reasons = Vec::new();
     if let Some(base) = &record.conflicts_with {
@@ -122,14 +147,58 @@ pub fn sent_back(
         }
         reasons.push(format!("checks failed: {}", names.join(", ")));
     }
+    if !record.design_gaps.is_empty() {
+        let gaps = record
+            .design_gaps
+            .iter()
+            .map(|gap| {
+                gap.split(": ")
+                    .map(identifier)
+                    .collect::<Vec<_>>()
+                    .join(": ")
+            })
+            .collect::<Vec<_>>();
+        reasons.push(format!("design evidence: {}", gaps.join(", ")));
+    }
+    if reasons.is_empty() {
+        return Err("Invalid send-back record");
+    }
     let reason = reasons.join(", ");
-    let line = format!(
+    let mut line = format!(
         "[docket] {repo} #{number} sent back: {reason} at {sha}. Run: docket pull sent-back {url}"
     );
-    if line.len() > 4096 {
-        return Err("Send-back notice too long".into());
+    if line.len() > 4096 && !record.design_gaps.is_empty() {
+        line = format!(
+            "[docket] {repo} #{number} sent back at {sha}. See all {} design gaps: docket pull sent-back {url}",
+            record.design_gaps.len()
+        );
     }
-    pull_notice(address, &line)
+    if line.len() > 4096 {
+        return Err("Send-back notice too long");
+    }
+    Ok(line)
+}
+
+/// Notify the coordinator about a published request for a fix.
+/// # Errors
+/// Reject malformed identities and report guarded delivery failures.
+pub fn sent_back(
+    address: &crate::coordinator::Route,
+    record: &crate::pull::sent_back::Record,
+) -> Result<(), String> {
+    sent_back_result(address, record).map_err(DeliveryError::reason)
+}
+
+/// Notify the coordinator about a published request for a fix, preserving whether
+/// failure happened before any paste (`Refused`) or ambiguously (`Uncertain`).
+/// # Errors
+/// Reject malformed identities and report guarded delivery failures.
+pub fn sent_back_result(
+    address: &crate::coordinator::Route,
+    record: &crate::pull::sent_back::Record,
+) -> Result<(), DeliveryError> {
+    let line = sent_back_line(record).map_err(|reason| DeliveryError::Invalid(reason.into()))?;
+    pull_notice_result(address, &line)
 }
 
 /// Choose the recipient after publication. Fall back only before attempting a send:
@@ -241,10 +310,31 @@ fn send_result(asker: &Asker, id: &str, state: State, message: &str) -> Result<(
 #[derive(Debug)]
 pub enum Wake {
     Triage(String, Option<crate::Triage>),
+    RemovedGo(String),
+    Proposal(std::sync::Arc<crate::work_approval::Incomplete>),
     Ready(Vec<String>),
+    Granted {
+        ticket: String,
+        job: crate::slots::JobKind,
+        start_by: String,
+    },
     NewTickets(Vec<String>),
     Merged(String, u64),
     Closed(String, u64),
+    SentBack(Box<crate::pull::sent_back::Record>),
+    Unparked(String),
+    Advisory {
+        pull: String,
+        head: String,
+        check: String,
+    },
+    Approved(String),
+    /// The owner accepted a research ticket's results (docket-u0h).
+    ResultsAccepted {
+        ticket: String,
+        question: String,
+        next: Option<super::review::Next>,
+    },
 }
 
 #[derive(Debug)]
@@ -261,6 +351,51 @@ impl DeliveryError {
             Self::Refused(reason) | Self::Uncertain(reason) | Self::Invalid(reason) => reason,
         }
     }
+}
+
+pub(crate) fn pull_outcome(
+    route: &crate::coordinator::Route,
+    op: &str,
+    url: &str,
+) -> Result<(), DeliveryError> {
+    if !matches!(op, "merged" | "closed") || crate::forge::pull_identity(url).is_none() {
+        return Err(DeliveryError::Invalid("Invalid pull outcome".into()));
+    }
+    let address = route
+        .address()
+        .ok_or_else(|| DeliveryError::Invalid(route.to_string()))?;
+    let line = format!("[docket] {op}: {url}{}", route.notice_suffix());
+    let name = get(address).map_err(DeliveryError::Refused)?.name;
+    guarded(
+        &Asker {
+            name,
+            address: address.to_owned(),
+        },
+        &line,
+        &line,
+    )
+}
+
+/// The grant notice's route line. Its fields are checked before any Herdr contact.
+fn grant_line(
+    ticket: &str,
+    job: crate::slots::JobKind,
+    start_by: &str,
+) -> Result<String, DeliveryError> {
+    if !crate::valid_id(ticket) || !crate::slots::notice::valid_start_by(start_by) {
+        return Err(DeliveryError::Invalid("invalid wake identifier".into()));
+    }
+    Ok(format!(
+        "[docket] {}",
+        crate::slots::notice::text(ticket, job, start_by)
+    ))
+}
+
+fn valid_repo(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
 }
 
 impl Wake {
@@ -280,7 +415,19 @@ impl Wake {
     }
 
     fn send_line(&self, address: String, suffix: &'static str) -> Result<(), DeliveryError> {
-        let mut line = match self {
+        let line = match self {
+            Self::RemovedGo(id) if crate::valid_id(id) => {
+                format!(
+                    "[docket] triage: {id} removed direct Go. Recheck capacity before dispatch."
+                )
+            }
+            Self::Proposal(problem) if crate::valid_id(&problem.id) => {
+                format!(
+                    "[docket] Backlog: owner tried to approve {}. Complete its proposal. {}",
+                    problem.id,
+                    problem.diagnostics()
+                )
+            }
             Self::Triage(id, action) if crate::valid_id(id) => {
                 format!(
                     "[docket] triage: {id} {}",
@@ -303,12 +450,31 @@ impl Wake {
             Self::Ready(ids) if !ids.is_empty() && ids.iter().all(|id| crate::valid_id(id)) => {
                 format!("[docket] ready: {}", ids.join(" "))
             }
+            Self::Granted {
+                ticket,
+                job,
+                start_by,
+            } => grant_line(ticket, *job, start_by)?,
+            Self::Advisory { pull, head, check }
+                if crate::forge::pull_identity(pull).is_some()
+                    && crate::pull::valid_head(head)
+                    && !check.is_empty()
+                    && !check.contains(char::is_control) =>
+            {
+                format!(
+                    "[docket] {pull} at {head}: advisory check {check} failed. File a ticket for this failure."
+                )
+            }
+            Self::SentBack(record) => {
+                sent_back_line(record).map_err(|reason| DeliveryError::Invalid(reason.into()))?
+            }
+            Self::Approved(url)
+                if crate::forge::pull_identity(url).is_some() && url.len() <= 4000 =>
+            {
+                approved_line(url)
+            }
             Self::Merged(repo, number) | Self::Closed(repo, number)
-                if *number > 0
-                    && !matches!(repo.as_str(), "" | "." | "..")
-                    && repo
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_')) =>
+                if *number > 0 && valid_repo(repo) =>
             {
                 let verb = if matches!(self, Self::Merged(..)) {
                     "is merged."
@@ -317,22 +483,46 @@ impl Wake {
                 };
                 format!("[docket] {repo} #{number} {verb}")
             }
+            Self::Unparked(project) if valid_repo(project) => {
+                format!("[docket] unparked: {project}")
+            }
+            Self::ResultsAccepted {
+                ticket,
+                question,
+                next,
+            } if crate::valid_id(ticket) && valid_question_id(question) => {
+                let next = next.map_or(String::new(), |n| format!(" \u{b7} {}", n.name()));
+                format!(
+                    "[docket] {ticket}: the owner accepted the results{next}. Follow-up work may start; proposals cite note sections. Run: docket question show {question}"
+                )
+            }
             Self::Triage(..)
+            | Self::RemovedGo(_)
+            | Self::Proposal(_)
             | Self::Ready(_)
             | Self::NewTickets(_)
             | Self::Merged(..)
-            | Self::Closed(..) => {
+            | Self::Advisory { .. }
+            | Self::Approved(_)
+            | Self::Closed(..)
+            | Self::Unparked(_)
+            | Self::ResultsAccepted { .. } => {
                 return Err(DeliveryError::Invalid("invalid wake identifier".into()));
             }
         };
-        line.push_str(suffix);
-        // Never truncate an ID into a different valid ticket. The full queue remains on disk.
-        if line.len() > 4096 {
-            return Err(DeliveryError::Invalid("wake exceeds 4096 bytes".into()));
-        }
-        let name = get(&address).map_err(DeliveryError::Refused)?.name;
-        guarded(&Asker { name, address }, &line, &line)
+        deliver(address, line, suffix)
     }
+}
+
+/// Append the route's suffix, refuse an oversized line, and paste it through the guard.
+fn deliver(address: String, mut line: String, suffix: &str) -> Result<(), DeliveryError> {
+    line.push_str(suffix);
+    // Never truncate an ID into a different valid ticket. The full queue remains on disk.
+    if line.len() > 4096 {
+        return Err(DeliveryError::Invalid("wake exceeds 4096 bytes".into()));
+    }
+    let name = get(&address).map_err(DeliveryError::Refused)?.name;
+    guarded(&Asker { name, address }, &line, &line)
 }
 
 pub(crate) fn owner_step(
@@ -400,6 +590,37 @@ mod tests {
         for notice in [
             Wake::Ready(vec!["test-1\nnext".into()]),
             Wake::Closed("alpha; next".into(), 1),
+            Wake::Approved("https://github.com/o/r/pull/7; next".into()),
+            Wake::Unparked(String::new()),
+            Wake::Unparked(".".into()),
+            Wake::Unparked("..".into()),
+            Wake::Unparked("alpha; next".into()),
+            Wake::Unparked("alpha\nnext".into()),
+            Wake::Granted {
+                ticket: "alpha; next".into(),
+                job: crate::slots::JobKind::New,
+                start_by: "14:32".into(),
+            },
+            Wake::Granted {
+                ticket: "alpha-1".into(),
+                job: crate::slots::JobKind::New,
+                start_by: "14:32\nnext".into(),
+            },
+            Wake::ResultsAccepted {
+                ticket: "test-1; next".into(),
+                question: "test-q-0123456789abcdef".into(),
+                next: None,
+            },
+            Wake::ResultsAccepted {
+                ticket: "test-1".into(),
+                question: "test-q-01234567\nnext".into(),
+                next: None,
+            },
+            Wake::Advisory {
+                pull: "https://github.com/demo/alpha/pull/7".into(),
+                head: "a".repeat(40),
+                check: "mac\nnext".into(),
+            },
         ] {
             assert_eq!(
                 notice.send(String::new()),
@@ -408,6 +629,23 @@ mod tests {
         }
         assert_eq!(
             Wake::Ready(vec!["test-1".into(); 600]).send(String::new()),
+            Err("wake exceeds 4096 bytes".into())
+        );
+        let invalid_send_back = crate::pull::sent_back::Record {
+            pull: "https://github.com/demo/alpha/pull/7".into(),
+            head: "a".repeat(40),
+            at: "2026-12-18T00:00:00Z".into(),
+            conflicts_with: None,
+            checks: Vec::new(),
+            design_gaps: Vec::new(),
+            delivery: crate::pull::sent_back::Delivery::Unknown,
+        };
+        assert_eq!(
+            Wake::SentBack(Box::new(invalid_send_back)).send(String::new()),
+            Err("Invalid send-back record".into())
+        );
+        assert_eq!(
+            Wake::Unparked("a".repeat(4100)).send(String::new()),
             Err("wake exceeds 4096 bytes".into())
         );
     }

@@ -1,8 +1,11 @@
+mod branch_warnings;
+pub(crate) mod link;
 use crate::{
     Repository, RepositoryError,
     repository::{invalid, io},
     valid_id,
 };
+use docket_platform::REGISTRY_FILES;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     fs,
@@ -20,8 +23,58 @@ pub(crate) struct Docs {
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct Config {
     pub prefix: Option<String>,
+    pub work_branch: Option<String>,
+    #[serde(default)]
+    pub advisory_checks: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub docs: Docs,
+    #[serde(flatten)]
+    pub branch_policy: BranchPolicy,
+}
+#[derive(Default, Deserialize)]
+struct BranchConfig {
+    work_branch: Option<String>,
+    #[serde(flatten)]
+    policy: BranchPolicy,
+    #[serde(default)]
+    records_merge: bool,
+    // Read only when `records_merge` is on, so it cannot break the work branch otherwise.
+    advisory_checks: Option<toml::Value>,
+}
+
+/// Settings for epic and release branches in `docket.toml`.
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct BranchPolicy {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_branch_epic: Option<String>,
+    #[serde(deserialize_with = "read_end", skip_serializing_if = "Option::is_none")]
+    pub work_branch_until: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub release_branches: Vec<String>,
+}
+
+fn read_end<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    use serde::de::Error as _;
+    match toml::Value::deserialize(input)? {
+        toml::Value::String(end) => Ok(Some(end)),
+        toml::Value::Datetime(date) if date.time.is_none() => Ok(Some(date.to_string())),
+        toml::Value::Datetime(_)
+        | toml::Value::Integer(_)
+        | toml::Value::Float(_)
+        | toml::Value::Boolean(_)
+        | toml::Value::Array(_)
+        | toml::Value::Table(_) => Err(D::Error::custom(branch_warnings::END_HELP)),
+    }
+}
+
+/// docket-0my: a pull request changing only `tickets/` and `builds/` may merge into the work branch
+/// without the owner's Approve. Read only from the cached default branch's committed
+/// `docket.toml`, so a checkout edit or the pull request itself cannot turn it on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordsMerge {
+    /// Check names (or status contexts) that never block, as in decision 38.
+    pub advisory_checks: std::collections::BTreeSet<String>,
 }
 #[derive(Deserialize)]
 struct Registration {
@@ -30,6 +83,9 @@ struct Registration {
     code_path: Option<PathBuf>,
     prefix: Option<String>,
     docs: Option<Docs>,
+    #[serde(rename = "type")]
+    project_type: Option<toml::Value>,
+    protected_paths: Option<toml::Value>,
 }
 #[derive(Default, Deserialize)]
 struct Registry {
@@ -46,22 +102,40 @@ fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, RepositoryError> 
         Err(e) => Err(io(path, e)),
     }
 }
-fn registry() -> Result<Vec<Registration>, RepositoryError> {
-    let Some(dir) = docket_platform::registry_dir() else {
-        return Ok(Vec::new());
+
+fn registry(dir: Option<&Path>) -> Result<Option<Vec<Registration>>, RepositoryError> {
+    let Some(dir) = dir else {
+        return Ok(None);
     };
-    let mut repos = read::<Registry>(&dir.join("foreman.toml"))?
-        .unwrap_or_default()
-        .repos;
-    for local in read::<Registry>(&dir.join("foreman.local.toml"))?
-        .unwrap_or_default()
-        .repos
-    {
+    let read = |path: &Path| match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
+        Err(e) => Err(io(path, e)),
+    };
+    let [shared_path, local_path] = REGISTRY_FILES.map(|name| dir.join(name));
+    let (shared, local) = (read(&shared_path)?, read(&local_path)?);
+    if shared.is_none() && local.is_none() {
+        return Ok(None);
+    }
+    let repos_in = |path: &Path, text: Option<String>| {
+        text.map_or_else(
+            || Ok(Vec::new()),
+            |text| {
+                toml::from_str::<Registry>(&text)
+                    .map(|registry| registry.repos)
+                    .map_err(|e| invalid(path, e.to_string()))
+            },
+        )
+    };
+    let mut repos = repos_in(&shared_path, shared)?;
+    for local in repos_in(&local_path, local)? {
         if let Some(base) = repos.iter_mut().find(|r| r.key == local.key) {
             base.path = local.path.or(base.path.take());
             base.code_path = local.code_path.or(base.code_path.take());
             base.prefix = local.prefix.or(base.prefix.take());
             base.docs = local.docs.or(base.docs.take());
+            base.project_type = local.project_type.or(base.project_type.take());
+            base.protected_paths = local.protected_paths.or(base.protected_paths.take());
         } else {
             repos.push(local);
         }
@@ -70,8 +144,85 @@ fn registry() -> Result<Vec<Registration>, RepositoryError> {
         repo.path = repo.path.take().map(docket_platform::expand_home);
         repo.code_path = repo.code_path.take().map(docket_platform::expand_home);
     }
-    Ok(repos)
+    Ok(Some(repos))
 }
+
+pub(crate) struct ProjectMergeSettings {
+    pub kind: String,
+    pub protected: Option<Vec<String>>,
+}
+
+/// Only an unambiguous project registry entry may opt a checkout into type rules.
+pub(crate) fn project_merge_settings(main: &Path) -> Option<ProjectMergeSettings> {
+    read_project_merge_settings(main, docket_platform::registry_dir().as_deref())
+}
+
+fn read_project_merge_settings(main: &Path, dir: Option<&Path>) -> Option<ProjectMergeSettings> {
+    let Ok(Some(repos)) = registry(dir) else {
+        return None;
+    };
+    let mut matches = repos.into_iter().filter(|repo| {
+        repo.path.as_ref().is_some_and(|path| {
+            path.is_absolute() && path.canonicalize().is_ok_and(|path| path == main)
+        })
+    });
+    let repo = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let kind = match repo.project_type {
+        None => "production".to_owned(),
+        Some(toml::Value::String(kind)) => kind,
+        Some(_) => return None,
+    };
+    let protected = match repo.protected_paths {
+        None => Some(Vec::new()),
+        Some(paths) => {
+            let Ok(paths) = paths.try_into() else {
+                return Some(ProjectMergeSettings {
+                    kind,
+                    protected: None,
+                });
+            };
+            Some(paths)
+        }
+    };
+    Some(ProjectMergeSettings { kind, protected })
+}
+
+#[cfg(test)]
+mod merge_settings_tests {
+    use super::*;
+    use std::io::Write as _;
+
+    #[test]
+    fn readable_type_is_independent_of_the_protected_paths_setting() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let registry = root.join("projects.toml");
+        let entry = format!("[[repos]]\nkey = 'demo'\npath = {root:?}\n");
+        let read = || read_project_merge_settings(&root, Some(&root));
+        let write = |text: &str| {
+            fs::File::create(&registry)
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        };
+
+        assert!(read().is_none());
+        write(&entry);
+        assert_eq!(read().unwrap().kind, "production");
+        write(&format!("{entry}type = 'personal'\nprotected_paths = 1\n"));
+        let settings = read().unwrap();
+        assert_eq!(settings.kind, "personal");
+        assert!(settings.protected.is_none());
+        write(&format!("{entry}type = 1\n"));
+        assert!(read().is_none());
+        write("not valid TOML");
+        assert!(read().is_none());
+    }
+}
+
 impl Repository {
     /// Set up a new ticket repository without replacing existing data.
     /// # Errors
@@ -104,7 +255,9 @@ impl Repository {
                 git.env_remove(key);
             }
         }
-        git.current_dir(root);
+        git.current_dir(root)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_NO_LAZY_FETCH", "1");
         git
     }
 
@@ -156,6 +309,163 @@ impl Repository {
             .ok_or_else(|| invalid(common, "missing main checkout"))
     }
 }
+/// Short branch names for the current checkout's pull requests.
+#[derive(Debug, serde::Serialize)]
+pub struct Branches {
+    pub work_branch: String,
+    pub default_branch: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code_repo: Option<PathBuf>,
+    #[serde(flatten)]
+    pub policy: BranchPolicy,
+    /// `records_merge = true` in the cached default branch's `docket.toml`. Never set
+    /// for linked projects: their pull requests live in the code repo.
+    #[serde(skip)]
+    pub records_merge: Option<RecordsMerge>,
+}
+
+impl Repository {
+    /// Resolve the pull request base without contacting origin.
+    /// # Errors
+    /// Fails on invalid settings, missing origin or unresolved cached branches.
+    pub fn branches(root: &Path) -> Result<Branches, RepositoryError> {
+        let link = Self::code_link(root);
+        let root = match &link {
+            Some(link) => link.root()?,
+            None => root,
+        };
+        let origin = Self::checkout_git(root)
+            .args(["remote", "get-url", "origin"])
+            .output()
+            .map_err(|e| io(root, e))?;
+        if !origin.status.success() {
+            return Err(invalid(root, "No remote named origin is configured."));
+        }
+        let head = Self::checkout_git(root)
+            .args(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+            .output()
+            .map_err(|e| io(root, e))?;
+        let unresolved = || {
+            invalid(
+                root,
+                "Cannot resolve the default branch from cached origin/HEAD. Run git remote set-head origin -a.",
+            )
+        };
+        if !head.status.success() {
+            return Err(unresolved());
+        }
+        let default_branch = std::str::from_utf8(&head.stdout)
+            .map_err(|_encoding| unresolved())?
+            .trim_end_matches('\n')
+            .strip_prefix("refs/remotes/origin/")
+            .ok_or_else(unresolved)?
+            .to_owned();
+        if !cached_branch(root, &default_branch)? {
+            return Err(unresolved());
+        }
+        let mut records_merge = None;
+        let policy;
+        let (path, work_branch) = if let Some(link) = &link {
+            let path = PathBuf::from("HEAD:docket.toml");
+            policy = link.branch_policy.clone().map_err(|e| invalid(&path, e))?;
+            (path, link.branch.clone())
+        } else {
+            let path = PathBuf::from(format!("origin/{default_branch}:docket.toml"));
+            let config = cached_config(root, &default_branch, &path)?.unwrap_or_default();
+            let committed = config.work_branch;
+            policy = config.policy;
+            if config.records_merge {
+                let advisory_checks = match config.advisory_checks {
+                    None => std::collections::BTreeSet::new(),
+                    Some(value) => value
+                        .try_into()
+                        .map_err(|e: toml::de::Error| invalid(&path, e.to_string()))?,
+                };
+                records_merge = Some(RecordsMerge { advisory_checks });
+            }
+            match (committed, crate::repository::work_branch::registered(root)?) {
+                (committed, None) => (path, committed.unwrap_or_else(|| default_branch.clone())),
+                (None, Some(registered)) => registered,
+                (Some(committed), Some((_, registered))) if committed == registered => {
+                    (path, committed)
+                }
+                // Neither answer wins: either could be the default branch the owner ruled out.
+                (Some(committed), Some((registered_path, registered))) => {
+                    return Err(invalid(
+                        &registered_path,
+                        format!(
+                            "The registered work branch {registered:?} differs from work_branch {committed:?} in {}.",
+                            path.display()
+                        ),
+                    ));
+                }
+            }
+        };
+        if work_branch != default_branch && !cached_branch(root, &work_branch)? {
+            return Err(invalid(
+                &path,
+                format!(
+                    "The work branch {work_branch:?} is missing from the cached branches of origin."
+                ),
+            ));
+        }
+        Ok(Branches {
+            work_branch,
+            default_branch,
+            code_repo: link.as_ref().map(|_| root.to_owned()),
+            policy,
+            records_merge,
+        })
+    }
+}
+
+fn cached_config(
+    root: &Path,
+    default_branch: &str,
+    path: &Path,
+) -> Result<Option<BranchConfig>, RepositoryError> {
+    let git = |args: &[&str]| {
+        let out = Repository::checkout_git(root)
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .args(args)
+            .output()
+            .map_err(|e| io(path, e))?;
+        if !out.status.success() {
+            return Err(invalid(path, "Cannot read the cached configuration."));
+        }
+        String::from_utf8(out.stdout).map_err(|e| invalid(path, e.to_string()))
+    };
+    // Only an empty listing means absent. Read the listed object even if a fetch moves the ref.
+    let reference = format!("refs/remotes/origin/{default_branch}");
+    let entry = git(&["ls-tree", "--full-tree", &reference, "--", "docket.toml"])?;
+    if entry.is_empty() {
+        return Ok(None);
+    }
+    let mut fields = entry.split_whitespace();
+    let (Some("100644" | "100755"), Some("blob"), Some(id)) =
+        (fields.next(), fields.next(), fields.next())
+    else {
+        return Err(invalid(path, "Expected a regular file."));
+    };
+    let text = git(&["cat-file", "blob", id])?;
+    toml::from_str::<BranchConfig>(&text)
+        .map(Some)
+        .map_err(|e| invalid(path, e.to_string()))
+}
+
+pub(crate) fn cached_branch(root: &Path, name: &str) -> Result<bool, RepositoryError> {
+    if name == "HEAD" || name.contains('\0') {
+        return Ok(false);
+    }
+    Repository::checkout_git(root)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args(["show-ref", "--verify", "--quiet"])
+        .arg(format!("refs/remotes/origin/{name}"))
+        .output()
+        .map(|out| out.status.success())
+        .map_err(|e| io(root, e))
+}
+
 impl Config {
     fn local(root: &Path) -> Result<Option<Self>, RepositoryError> {
         let path = root.join("docket.toml");
@@ -189,12 +499,12 @@ impl Config {
         if let Some(local) = Self::checkout(root, &main)? {
             return Ok(local);
         }
-        let registered = registry()?
-            .into_iter()
-            .find(|r| r.path.as_ref() == Some(&main));
+        let registered = registry(docket_platform::registry_dir().as_deref())?
+            .and_then(|repos| repos.into_iter().find(|r| r.path.as_ref() == Some(&main)));
         Ok(registered.map_or_else(Self::default, |r| Self {
             prefix: r.prefix,
             docs: r.docs.unwrap_or_default(),
+            ..Self::default()
         }))
     }
 }
@@ -217,9 +527,13 @@ pub(crate) fn document_root(cwd: &Path, prefix: Option<&str>) -> Result<PathBuf,
             "unknown ticket prefix; use an ID from docket ls matching docket.toml (e.g. prefix = \"app\" for app-1)",
         ));
     }
-    let repos = registry()?;
+    let registry_dir = docket_platform::registry_dir();
+    let repos = registry(registry_dir.as_deref())?;
     if let Some(prefix) = prefix {
-        let mut matches = repos.iter().filter(|r| r.prefix.as_deref() == Some(prefix));
+        let mut matches = repos
+            .iter()
+            .flatten()
+            .filter(|r| r.prefix.as_deref() == Some(prefix));
         if let Some(repo) = matches.next() {
             if matches.next().is_some() {
                 return Err(invalid(
@@ -238,6 +552,18 @@ pub(crate) fn document_root(cwd: &Path, prefix: Option<&str>) -> Result<PathBuf,
         {
             return Ok(main.clone());
         }
+        if repos.is_none() {
+            let Some(dir) = registry_dir else {
+                return Err(invalid(
+                    cwd,
+                    "missing project registry; set DOCKET_CONFIG_DIR and create projects.toml there with a [[repos]] entry containing key, path and prefix",
+                ));
+            };
+            return Err(invalid(
+                &dir.join(REGISTRY_FILES[0]),
+                "missing project registry; create this file with a [[repos]] entry containing key, path and prefix",
+            ));
+        }
         return Err(invalid(
             cwd,
             "unknown ticket prefix; set the matching prefix in docket.toml, e.g. prefix = \"app\" for app-1",
@@ -246,6 +572,7 @@ pub(crate) fn document_root(cwd: &Path, prefix: Option<&str>) -> Result<PathBuf,
     let main = main.ok_or_else(|| invalid(cwd, "no main checkout"))?;
     Ok(repos
         .into_iter()
+        .flatten()
         .find(|r| r.code_path.as_ref() == Some(&main))
         .and_then(|r| r.path)
         .unwrap_or(main))

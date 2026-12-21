@@ -1,3 +1,4 @@
+mod executable;
 mod support;
 #[cfg(test)]
 mod tests {
@@ -9,8 +10,8 @@ mod tests {
         let run = |args: &[&str]| {
             let result = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(data.path())
-                .env("XDG_DATA_HOME", data.path())
                 .envs(super::support::sandbox(data.path()))
+                .env("XDG_DATA_HOME", data.path())
                 .args(args)
                 .arg("--json")
                 .output()
@@ -52,7 +53,6 @@ mod tests {
 
     #[test]
     fn merged_pull_with_question_approval_but_no_watch_receipt() {
-        use std::os::unix::fs::PermissionsExt as _;
         let data = tempfile::tempdir().expect("checkout");
         let root = data.path();
         assert!(
@@ -71,9 +71,13 @@ mod tests {
             .approve_pull(url.into(), &head)
             .expect("approve merged head");
         let gh = root.join("gh");
-        writeln!(fs::File::create(&gh).expect("gh"),
-            "#!/bin/sh\ntouch queried\necho '{{\"url\":\"{url}\",\"state\":\"MERGED\",\"headRefOid\":\"{head}\"}}'").expect("script");
-        fs::set_permissions(gh, fs::Permissions::from_mode(0o755)).expect("executable");
+        crate::executable::install(
+            &gh,
+            &format!(
+                "#!/bin/sh\ntouch queried\necho '{{\"url\":\"{url}\",\"state\":\"MERGED\",\"headRefOid\":\"{head}\",\"headRefName\":\"feat/test-1\",\"baseRefName\":\"main\"}}'\n"
+            ),
+            0o755,
+        );
         let out = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
             .envs(super::support::sandbox(root))
@@ -96,8 +100,8 @@ mod tests {
         let show = |url: &str| {
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(data.path())
-                .env("XDG_DATA_HOME", data.path())
                 .envs(super::support::sandbox(data.path()))
+                .env("XDG_DATA_HOME", data.path())
                 .args(["pull", "show", url, "--json"])
                 .output()
                 .expect("show")

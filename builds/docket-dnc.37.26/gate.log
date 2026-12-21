@@ -1,0 +1,738 @@
+    Checking toml v1.2.3+spec-1.1.0
+    Checking docket-platform v0.1.0 (~/dev/utils/docket-allprojects/crates/docket-platform)
+    Checking docket-wire v0.1.0 (~/dev/utils/docket-allprojects/crates/docket-wire)
+    Checking docket-fsm v0.1.0 (~/dev/utils/docket-allprojects/crates/docket-fsm)
+    Checking docket-core v0.1.0 (~/dev/utils/docket-allprojects/crates/docket-core)
+    Checking docket-window v0.1.0 (~/dev/utils/docket-allprojects/crates/docket-window)
+    Checking docket-cli v0.1.0 (~/dev/utils/docket-allprojects/crates/docket-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.59s
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling docket-fsm v0.1.0 (~/dev/utils/docket-allprojects/crates/docket-fsm)
+   Compiling embed-resource v3.0.12
+   Compiling gpui v0.3.0
+   Compiling gpui_renderer_wgpu v0.3.0
+   Compiling gpui_platform_linux v0.3.0
+   Compiling gpui_platform v0.3.0
+   Compiling docket-platform v0.1.0 (~/dev/utils/docket-allprojects/crates/docket-platform)
+   Compiling docket-core v0.1.0 (~/dev/utils/docket-allprojects/crates/docket-core)
+   Compiling docket-wire v0.1.0 (~/dev/utils/docket-allprojects/crates/docket-wire)
+   Compiling docket-window v0.1.0 (~/dev/utils/docket-allprojects/crates/docket-window)
+   Compiling docket-cli v0.1.0 (~/dev/utils/docket-allprojects/crates/docket-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 22.08s
+     Running unittests src/main.rs (target/debug/build/docket-cli/f12dcd198d92cf87/out/docket-f12dcd198d92cf87)
+
+running 2 tests
+test ui::tests::only_start_when_no_window_answers ... ok
+test help::tests::every_parser_entry_has_help_examples_and_all_its_flags ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/check_parity.rs (target/debug/build/docket-cli/3c4f231aac16a4c9/out/check_parity-3c4f231aac16a4c9)
+
+running 2 tests
+test tests::registered_checks ... ok
+test tests::all_document_kinds ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/coordinator.rs (target/debug/build/docket-cli/dc4f358f83e72d7a/out/coordinator-dc4f358f83e72d7a)
+
+running 2 tests
+test routing::check_names_both_replacements ... ok
+test routing::labels_precede_config_and_coverage_never_exposes_a_focus_target ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/discovery.rs (target/debug/build/docket-cli/428d6a2be390a060/out/discovery-428d6a2be390a060)
+
+running 4 tests
+test tests::existing_option_positions_and_literal_values_survive_help_parsing ... ok
+test tests::closed_stdout_does_not_turn_a_saved_edit_into_a_failure ... ok
+test tests::empty_lists_explain_themselves_only_on_a_terminal ... ok
+test tests::skill_workflow_in_a_fresh_checkout ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.05s
+
+     Running tests/documents.rs (target/debug/build/docket-cli/26410131da3f3124/out/documents-26410131da3f3124)
+
+running 18 tests
+test tests::all_reports_non_utf8_paths_instead_of_treating_them_as_deleted ... ok
+test tests::check_distinguishes_notes_builds_and_single_directory_globs ... ok
+test tests::all_checks_current_paths_even_before_staging ... ok
+test tests::configured_prefix_overrides_inferred_prefix ... ok
+test tests::inferred_build_prefix_must_match_and_unreadable_config_is_not_absent ... ok
+test tests::check_warns_only_for_old_unpublished_tickets_in_the_main_checkout ... ok
+test tests::foreman_fallback_is_read_only_and_local_config_wins ... ok
+test tests::checks_only_added_documents ... ok
+test tests::piped_doc_path_is_a_bare_path_for_command_substitution ... ok
+test tests::questions_no_longer_trigger_foreman_warnings ... ok
+test tests::init_creates_a_usable_checkout_without_overwriting_either_path ... ok
+test tests::legacy_documents_are_counted_without_hiding_layout_errors ... ok
+test tests::registry_merges_local_paths_by_key_and_resolves_from_outside_git ... ok
+test tests::round_scans_are_opt_in_and_propagate_read_errors ... ok
+test tests::repository_hook_rejects_a_broken_ticket_header ... ok
+test tests::validates_tickets_and_warns_only_before_hook_cutover ... ok
+test tests::setup_errors_show_the_missing_step ... ok
+test tests::paths_use_main_even_from_a_nested_worktree_directory ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests/foreign.rs (target/debug/build/docket-cli/5e10d4de7e95929c/out/foreign-5e10d4de7e95929c)
+
+running 1 test
+test tests::foreign_blocker_lifecycle ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/graph.rs (target/debug/build/docket-cli/9dfaa64dcdff9b16/out/graph-9dfaa64dcdff9b16)
+
+running 5 tests
+test tests::labels_override_status_only_for_live_terminals ... ok
+test tests::graph_without_hc ... ok
+test tests::stale_claim_go ... ok
+test tests::one_terminal_can_build_multiple_tickets ... ok
+test tests::unavailable_herdr_falls_back_within_one_budget ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+     Running tests/help.rs (target/debug/build/docket-cli/b878228820608bdd/out/help-b878228820608bdd)
+
+running 9 tests
+test tests::closed_stdout_is_success_for_text_but_not_invalid_arguments ... ok
+test tests::errors_point_to_the_relevant_page ... ok
+test tests::help_is_quiet_when_the_reader_stops_after_one_line ... ok
+test tests::first_steps_are_safe_to_follow ... ok
+test tests::summary_prints_actions_once_and_reads_older_log_records ... ok
+test tests::window_dispatch_rejects_explicit_json ... ok
+test tests::window_commands_need_a_live_window ... ok
+test tests::cli_only_build_excludes_window_and_gpui ... ok
+test tests::every_command_has_both_help_routes ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/onboarding.rs (target/debug/build/docket-cli/973488149b0c0399/out/onboarding-973488149b0c0399)
+
+running 2 tests
+test tests::status_reads_only_this_checkout_and_config_wins ... ok
+test tests::legacy_checkout_can_request_but_not_add_itself ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/pickup.rs (target/debug/build/docket-cli/8a08ce04a34d9bba/out/pickup-8a08ce04a34d9bba)
+
+running 1 test
+test tests::cross_repo_hold_expires_without_revoking_go ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/pull.rs (target/debug/build/docket-cli/97056e8efeb809b6/out/pull-97056e8efeb809b6)
+
+running 2 tests
+test tests::sent_back_history_is_not_approval ... ok
+test tests::verify_exact_window_approval_without_a_checkout ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/questions.rs (target/debug/build/docket-cli/65f33b79a11ce554/out/questions-65f33b79a11ce554)
+
+running 20 tests
+test tests::competing_answers_publish_once ... ok
+test tests::copied_question_survives_checkout_changes_and_check_reports_missing_ticket ... ok
+test tests::answer_prefers_same_asker_then_falls_back_without_private_text ... ok
+test tests::acceptance_is_explicit_and_bound_to_pr_until_reopened ... ok
+test tests::answer_delivery_requires_a_configured_common_directory ... ok
+test tests::inconsistent_approval_fails_closed ... ok
+test tests::local_reopen_shadows_legacy_approval_and_copy_never_restores_it ... ok
+test tests::only_owner_answers ... ok
+test tests::merge_hook_input_matches_only_the_accepted_url ... ok
+test tests::pull_approval_requests_belong_on_the_pull_requests_tab ... ok
+test tests::pull_json_and_check_need_no_ticket ... ok
+test tests::refuse_missing_conflicting_or_invalid_subjects ... ok
+test tests::ticket_questions_can_cite_pulls_or_discuss_branch_merges ... ok
+test tests::reopening_preserves_every_answer ... ok
+timed out waiting for test-q-34553d7a15547828
+timed out waiting for test-q-34553d7a15547828
+test tests::sends_only_after_publication_and_notifies_on_reopen ... ok
+test tests::withdrawn_is_final_and_wait_returns ... ok
+test tests::validates_picks_and_preserves_markdown ... ok
+test tests::worktree_uses_main_and_warns_on_missing_context ... ok
+test tests::unavailable_herdr_does_not_hold_creation ... ok
+test tests::waits_through_open_and_set_aside_then_prints_other_process_answer ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.15s
+
+     Running tests/read.rs (target/debug/build/docket-cli/0262de7d904a9e2c/out/read-0262de7d904a9e2c)
+
+running 2 tests
+test tests::show_reads_a_ticket_from_the_current_checkout_without_config ... ok
+test tests::command_line_contracts ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+
+     Running tests/stalled.rs (target/debug/build/docket-cli/96880953007eb2dc/out/stalled-96880953007eb2dc)
+
+running 3 tests
+test tests::fixture_pull_accounts_for_entire_chain_not_id_prefixes ... ok
+test tests::step_precedes_hold_and_review_and_expired_holds_are_not_deleted ... ok
+test tests::december_chain_and_lone_ticket ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests/steps.rs (target/debug/build/docket-cli/b6d667cf2f2bdf10/out/steps-b6d667cf2f2bdf10)
+
+running 5 tests
+test tests::blocked_ticket_and_owner_flag_boundaries ... ok
+test tests::legacy_steps_copy_once_and_local_outcomes_win ... ok
+test tests::unconfigured_repo_keeps_outcome_without_pasting ... ok
+test tests::evidence_and_result_round_trip ... ok
+test tests::owner_steps ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests/version.rs (target/debug/build/docket-cli/e5fb902c5413e32c/out/version-e5fb902c5413e32c)
+
+running 1 test
+test tests::version_prints_package_version_and_succeeds ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/write.rs (target/debug/build/docket-cli/66f15011f7ebf0ca/out/write-66f15011f7ebf0ca)
+
+running 18 tests
+test tests::changed_snapshot_prevents_publish_and_cleans_temp_file ... ok
+test tests::bare_references_cannot_silently_turn_into_yaml_nulls ... ok
+test tests::child_ids_fill_gaps_and_allow_nesting ... ok
+test tests::busy_lock_and_invalid_options_do_not_change_files ... ok
+test tests::close_replaces_reason_and_reopen_clears_both_fields ... ok
+test tests::dep_add_rm_and_cycle_rejection ... ok
+test tests::literal_values_survive_option_parsing ... ok
+test tests::no_op_preserves_hand_written_header ... ok
+test tests::cli_shows_one_decision_and_never_parks_over_an_owner_mark ... ok
+test tests::top_level_id_is_three_base36_digits ... ok
+test tests::note_appends_inside_first_notes_section ... ok
+test tests::stage_is_optional_free_text ... ok
+test tests::triage_undo_preserves_noncanonical_bytes_and_refuses_later_edits ... ok
+test tests::go_requires_owner_and_close_revokes_it ... ok
+test tests::unwritable_directory_leaves_no_partial_file ... ok
+test tests::update_replaces_fields_and_normalizes_lists ... ok
+test tests::triage_list_keeps_deferred_last_even_after_an_owner_note ... ok
+test tests::triage_is_owner_only_and_updates_the_idle_list ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (target/debug/build/docket-core/a372b74419cc0a1e/out/docket_core-a372b74419cc0a1e)
+
+running 43 tests
+test ages::tests::only_a_single_commit_defers_to_note_or_creation ... ok
+test coordinator::global::tests::actions_are_role_local ... ok
+test coordinator::link::tests::only_verified_absence_allows_start ... ok
+test ages::tests::notes_use_file_order_and_stop_at_next_section ... ok
+test ages::tests::full_context_keeps_only_new_bytes_and_respects_missing_newline ... ok
+test forge::tests::checkout_links ... ok
+test graph::dashboard::tests::building_cards_show_impact_not_open_blockers ... ok
+test graph::dashboard::tests::completed_projects_share_one_summary_and_one_empty_message ... ok
+test graph::dashboard::tests::drawer_ignores_non_directory_builds_but_reports_invalid_roots ... ok
+test graph::dashboard::tests::graph_places_isolates_last_and_routes_downward_bundles_first ... ok
+test graph::dashboard::tests::open_projects_come_first_and_three_completions_fit_without_overflow ... ok
+test coordinator::tests::unconfigured_repo_has_no_link_even_with_a_launcher ... ok
+test coordinator::tests::coverage_never_grants_repo_focus ... ok
+test graph::dashboard::tests::parentless_blocker_leads_ready_until_claimed ... ok
+test graph::dashboard::tests::project_shows_open_dependencies_and_recent_completions ... ok
+test graph::dashboard::tests::projects_precede_unassigned_work_and_share_counts ... ok
+test graph::layout::tests::sweep_uncrosses_independent_paths ... ok
+test graph::summary::tests::epic_group_precedence ... ok
+test graph::dashboard::tests::tile_lanes_match_the_focused_board_and_keep_finished_work ... ok
+test onboarding::tests::only_requested_add_can_append ... ok
+test onboarding::tests::reject_malformed_files_and_never_replay_an_added_record ... ok
+test pickup::retention::tests::only_explicit_actions_or_repeated_end_evidence_remove_a_hold ... ok
+test question::delivery::tests::invalid_id_refused_before_contacting_herdr ... ok
+test question::delivery::tests::wake_rejects_text_and_oversized_lines_before_contacting_herdr ... ok
+test question::tests::agent_cannot_answer ... ok
+test question::tests::all_pairs_and_exactly_the_spec_edges ... ok
+test graph::summary::tests::outside_tickets_in_first_seen_order ... ok
+test question::tests::approval::merge_approval_predicate ... ok
+test question::tests::approval_needs_current_explicit_confirm_acceptance ... ok
+test question::tests::change_requires_reopen_and_notification ... ok
+test question::tests::existing_files_round_trip_byte_for_byte ... ok
+test question::tests::no_deletion_and_every_answer_appends ... ok
+test question::tests::publication_precedes_notification ... ok
+test question::tests::pull_instead_of_ticket_requires_confirm_and_matching_evidence ... ok
+test question::tests::withdrawn_is_final ... ok
+test repository::store::steps::tests::only_owner_outcomes_notify_once ... ok
+test repository::store::steps::tests::refuses_symlinks_and_stale_or_unauthorized_changes ... ok
+test repository::write::tests::big_endian_modulo_and_padding ... ok
+test status::tests::every_status_can_be_set_from_every_state ... ok
+test status::tests::local_day_can_lag_utc_after_midnight ... ok
+test coordinator::tests::scope_precedes_live_candidates_and_both_fallbacks ... ok
+test question::tests::approval::merge_approval_closure ... ok
+test graph::layout::tests::routed_dags ... ok
+
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/codec.rs (target/debug/build/docket-core/6bc3b923482b5a76/out/codec-6bc3b923482b5a76)
+
+running 9 tests
+test tests::corpus_round_trips_when_explicitly_requested ... ok
+test tests::ids_accept_legacy_codes_but_not_invalid_children ... ok
+test tests::natural_order_compares_digits_with_letters_as_characters ... ok
+test tests::canonical_file_is_byte_identical ... ok
+test tests::decision_and_chore_keep_their_distinct_types ... ok
+test tests::created_requires_a_whole_zero_padded_calendar_date ... ok
+test tests::prefix_is_inferred_without_configuration ... ok
+test tests::natural_order_is_antisymmetric ... ok
+test tests::parse_write_parse_is_stable ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/foreign.rs (target/debug/build/docket-core/931db28488ac7403/out/foreign-931db28488ac7403)
+
+running 1 test
+test tests::unresolved_foreign_edge_is_not_a_parse_failure_or_ready ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/forge_boundary.rs (target/debug/build/docket-core/bf71d5859d78fd8b/out/forge_boundary-bf71d5859d78fd8b)
+
+running 1 test
+test tests::host_protocol_stays_in_forge ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/go.rs (target/debug/build/docket-core/8528a2cf25448fcd/out/go-8528a2cf25448fcd)
+
+running 16 tests
+test tests::backlog_orders_by_last_parking_note_and_ignores_other_sections ... ok
+test tests::blocked_siblings_and_conflicting_backlog ... ok
+test tests::check_names_a_working_repair_for_conflicting_store_marks ... ok
+test tests::hold_cleanup_needs_the_same_end_on_both_reads ... ok
+test tests::backlog_approval_undo_restores_the_record_and_only_its_mark ... ok
+test tests::batch_go ... ok
+test tests::hold_survives_sync ... ok
+test tests::parked_work_is_not_on_the_board ... ok
+test tests::hold_tracks_the_original_go_even_when_shadowed ... ok
+test tests::queue_inherits_only_from_epics_and_sorts_by_priority_then_id ... ok
+test tests::strict_mark ... ok
+test tests::repository_tickets_round_trip ... ok
+test tests::undo_cannot_park_over_a_later_approval ... ok
+test tests::park_revokes_direct_go_and_bring_back_does_not_restore_it ... ok
+test tests::waiting_go ... ok
+test tests::open_leaves_have_one_place ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+     Running tests/pickup.rs (target/debug/build/docket-core/c8ee668124be8aef/out/pickup-c8ee668124be8aef)
+
+running 1 test
+test tests::pickup_precedence ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/questions.rs (target/debug/build/docket-core/4a773c064e81d7dd/out/questions-4a773c064e81d7dd)
+
+running 7 tests
+test tests::a_repo_named_pull_is_valid_but_one_confirmation_cannot_approve_two_urls ... ok
+test tests::evidence_request_stays_pending_until_valid_evidence_arrives ... ok
+test tests::closing_a_ticket_does_not_block_its_legacy_confirmation ... ok
+test tests::active_questions_precede_answers_and_duplicate_picks_are_refused ... ok
+test tests::pull_approval_is_published_once_and_reopening_revokes_it ... ok
+test tests::reads_require_valid_ids_and_consistent_record_fields ... ok
+test tests::invalid_drafts_leave_no_question ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/stalled.rs (target/debug/build/docket-core/e2079e4ae2133434/out/stalled-e2079e4ae2133434)
+
+running 2 tests
+test tests::foreign_backlog_counts_but_a_missing_checkout_does_not ... ok
+test tests::inherited_go_waits_only_for_accounted_blockers ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/docket-fsm/36d9bd7bbf091a06/out/docket_fsm-36d9bd7bbf091a06)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/machine.rs (target/debug/build/docket-fsm/f62dcea1d62343c0/out/machine-f62dcea1d62343c0)
+
+running 1 test
+test tests::table_and_execution_agree_including_refusals ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/docket-platform/fb3c8b5f49dd3b9f/out/docket_platform-fb3c8b5f49dd3b9f)
+
+running 2 tests
+test launcher::tests::menu_opens_the_installed_binary_from_home ... ok
+test watch::tests::edits_and_atomic_replacement_wake_an_idle_reader ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/boundary.rs (target/debug/build/docket-platform/f54fb6ce274ac984/out/boundary-f54fb6ce274ac984)
+
+running 1 test
+test tests::platform_names_stay_in_platform ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src/lib.rs (target/debug/build/docket-window/38cbc2274f5ade5a/out/docket_window-38cbc2274f5ade5a)
+
+running 290 tests
+test alerts::tests::only_initial_settlement_can_summarize ... ok
+test answered::tests::only_opening_a_row_resets_detail_scroll ... ok
+test backlog::tests::park_and_close_require_their_own_inline_confirmation ... ok
+test builds::tests::only_visible_controls_save_limits ... ok
+test connection::start::tests::focus_accepts_only_one_confirmation_for_the_requested_terminal ... ok
+test builds::tests::unavailable_is_not_idle_and_a_full_repo_explains_the_wait ... ok
+test connection::start::tests::start_accepts_only_matching_resume_lines_or_a_single_confirmation ... ok
+test answered::tests::dates_use_the_local_day_and_year ... ok
+test control::tests::scripted_wire_session_can_only_select_rendered_tickets ... ok
+test control::tests::session_without_display ... ok
+test desk::tests::resize_round_trip_preserves_focus_and_active_side ... ok
+test divider::tests::only_release_and_reset_commit_the_split ... ok
+test drawer::tests::sections_sort_open_first_and_restrict_document_paths ... ok
+test connection::start::tests::slow_launcher_releases_the_request_for_another_click ... ok
+test evidence::tests::folder_lists_direct_files_index_first_and_does_not_follow_escapes ... ok
+test evidence::tests::routes_only_readable_repo_files_and_web_links ... ok
+test evidence::tests::svg_cannot_ask_the_decoder_to_load_another_file ... ok
+test go::tests::only_a_completed_write_offers_undo ... ok
+test go::view::tests::why_stops_at_the_first_sentence_or_section ... ok
+test graph::batch::tests::journal_reason_excludes_arbitrary_repository_text ... ok
+test graph::batch::tests::only_an_offered_receipt_allows_clearing ... ok
+test graph::motion::tests::closure_requires_a_visible_predecessor_and_does_not_restart ... ok
+test graph::motion::tests::only_work_and_new_closures_request_frames ... ok
+test graph::motion::tests::running_offsets_repeat_and_flow_advances ... ok
+test graph::motion::tests::settle_eases_out_and_stops ... ok
+test graph::paint::tests::flow_tracks_distance_across_bends ... ok
+test graph::tests::fit_obeys_both_axes_and_zoom_limits ... ok
+test graph::tests::go_lights_follow_direct_and_inherited_approval ... ok
+test graph::tests::largest_epic_routes_miss_every_card ... ok
+test graph::tests::only_a_click_selects ... ok
+test graph::tests::pan_is_in_screen_pixels_and_zoom_keeps_the_cursor_fixed ... ok
+test graph::tests::picker_prefers_open_work_and_refits_after_an_epic_disappears ... ok
+test history::tests::only_a_new_visit_off_the_tip_discards_forward_places ... ok
+test history::tests::reselecting_after_back_preserves_the_forward_branch ... ok
+test editor::tests::native_input_replaces_unicode_and_wraps_lines ... ok
+test control::tests::gpui_distinguishes_empty_space_from_a_tab_click ... ok
+test input_tests::a_stale_card_cannot_replace_a_newer_decision ... ok
+test input_tests::answered::answered_views_at_both_widths ... ok
+test input_tests::ambiguous_tickets_do_not_block_approval ... ok
+test input_tests::answered::answer_detail_is_a_visit_and_change_answer_returns_to_questions ... ok
+test input_tests::answered::filters_and_search_are_not_history_visits ... ok
+test input_tests::answers_are_published_before_delivery_and_never_logged ... ok
+test input_tests::answered::five_hundred_answers_keep_the_visible_range_through_reload_and_travel ... ok
+test input_tests::ask_path_and_relative_markdown_link_open_html ... ok
+test input_tests::approval_failure_names_the_checkout_problem_and_can_retry ... ok
+test input_tests::approve_pull_reuses_open_confirm ... ok
+test input_tests::builds_button_opens_limit_controls ... ok
+test input_tests::clicks_name_the_board_ticket_repo_and_controls ... ok
+test input_tests::badges_focus_the_question_instead_of_the_ticket ... ok
+docket desktop notification failed: offline
+test input_tests::confirm_card_publishes_from_a_real_pointer_click ... ok
+docket desktop notification failed: offline
+test input_tests::desktop_alerts_follow_badges_once_even_when_delivery_fails ... ok
+test input_tests::desktop_alerts_ignore_pull_made_waiting_by_local_reopen ... ok
+test input_tests::desktop_alerts_summarize_once_and_ignore_local_reopen ... ok
+test input_tests::desktop_alerts_suppress_only_while_viewing_that_repo_or_disabled ... ok
+test input_tests::divider::decision_strip_keeps_font_and_height_during_resize ... ok
+test input_tests::divider::decision_strip_scrolls_without_selecting_and_resize_reveals_selection ... ok
+test input_tests::divider::divider_and_graph_never_share_a_drag ... ok
+test input_tests::divider::divider_drag_clamps_live_and_cancel_restores_start ... ok
+test input_tests::divider::divider_keyboard_and_lost_pointer ... ok
+test input_tests::divider::divider_refits_an_untouched_graph ... ok
+test input_tests::divider::dragging_keeps_question_scroll_and_both_selections ... ok
+test control::tests::every_navigation_pair_records_the_real_outcome ... ok
+test input_tests::divider::divider_remembers_share_and_double_click_resets_it ... ok
+test input_tests::divider::split_commands_preserve_the_preference_when_clamped ... ok
+test input_tests::divider::reading_from_focus_uses_and_restores_the_split ... ok
+test input_tests::divider::reader_escape_cancels_the_drag_before_closing_the_ticket ... ok
+test input_tests::drawer_go_click_updates_queue_and_logs_both_directions ... ok
+test input_tests::drawer_document_and_back_from_both_screens ... ok
+test input_tests::evidence_opens_in_place_without_replacing_the_question ... ok
+test input_tests::go_failure_explains_a_busy_checkout_and_can_retry ... ok
+test input_tests::foreign_blocker_opens_from_go_and_ticket_reader ... ok
+test input_tests::focus_and_narrow_toggle_keep_each_selection_and_scroll ... ok
+test input_tests::graph_frames_stop_for_idle_reduced_and_hidden_views ... ok
+test input_tests::graph_wheel_logs_one_zoom_per_burst_and_no_tick_navigation ... ok
+test input_tests::hidden_document_command_cannot_open_an_external_file ... ok
+test input_tests::go_reader_preserves_each_finder_and_question_count_opens_questions ... ok
+test input_tests::history::alt_arrows_do_not_resize_the_focused_divider ... ok
+test input_tests::history::alt_arrows_branch_and_defer_to_the_editor ... ok
+test input_tests::history::answer_editor_keeps_arrows_and_draft_across_history ... ok
+test input_tests::history::back_and_forward_across_backlog ... ok
+test input_tests::history::bounded_history_evicts_the_oldest_place ... ok
+test input_tests::history::go_is_not_a_visit_and_history_does_not_replay_it ... ok
+test input_tests::history::combined_question_history_keeps_the_ticket_project ... ok
+test input_tests::history::graph_reader_and_go_return_across_repos ... ok
+test input_tests::history::narrow_history_restores_the_active_side_without_changing_width ... ok
+test input_tests::history::projects_and_combined_scope_branch_at_the_current_visit ... ok
+test input_tests::history::map_graph_and_reader_are_distinct_visits ... ok
+test input_tests::go_tab_reads_and_marks_in_the_selected_checkout ... ok
+test input_tests::history::pull_ticket_document_and_close_keep_their_return_destinations ... ok
+test input_tests::history::selected_question_scroll_and_removed_target ... ok
+test input_tests::history::search_is_frozen_per_visit_and_picker_does_not_block_back ... ok
+test input_tests::history::side_buttons_retrace_reader_close_and_repo_switch ... ok
+test input_tests::inactive_repo_badge_tracks_asks_and_answers_without_switching ... ok
+test input_tests::host_link_opens_the_selected_checkout_even_without_rows ... ok
+test input_tests::list::list_search_is_private_and_keyboard_opens_a_result ... ok
+test input_tests::ordinary_window_tests_cannot_contact_herdr ... ok
+test input_tests::narrow_remembers_ticket ... ok
+test input_tests::list::board_filters_survive_install_and_more_opens_all_closed_children ... ok
+test input_tests::narrow_toggle_remembers_pulls ... ok
+test input_tests::pan_is_one_press_and_one_end_with_the_final_pan ... ok
+test input_tests::pane_pulls::graph_camera_returns_after_changing_ticket_tabs ... ok
+test input_tests::pane_pulls::timeline_one_day_at_midpoint ... ok
+test input_tests::pane_pulls::selected_epic_survives_reload_while_another_tab_is_visible ... ok
+test input_tests::pending_reopen_notice_does_not_block_a_new_answer ... ok
+test input_tests::pane_pulls::timeline_scroll_returns_after_changing_ticket_tabs ... ok
+test input_tests::pane_pulls::timeline_rows ... ok
+test input_tests::projects::control_keeps_the_ticket_project_until_repo_selection ... ok
+test input_tests::projects::grouped_backlog_writes_to_the_row_checkout ... ok
+test input_tests::projects::all_projects_keeps_ticket_project_and_routes_decisions ... ok
+test input_tests::pane_pulls::decision_places_survive_reload_and_hidden_panes ... ok
+test input_tests::projects::all_projects_restores_the_project_card_and_draft ... ok
+test input_tests::projects::grouped_board_mixes_lanes_and_epic_tiles ... ok
+test input_tests::projects::grouped_board_reader_keeps_its_checkout_through_history ... ok
+test input_tests::projects::narrow_project_badges ... ok
+test input_tests::projects::quiet_pin_precedes_waiting_projects ... ok
+test input_tests::projects::wide_project_badges ... ok
+test input_tests::pull_added_child_does_not_use_ancestor ... ok
+test input_tests::projects::grouped_finders ... ok
+test input_tests::pull_added_top_level_ticket_approves_once_without_creating_a_ticket ... ok
+test input_tests::pull_branch_match_notifies_resting_coordinator_after_publication ... ok
+test input_tests::pull_card_opens_empty_description_approves_and_closes ... ok
+test input_tests::pull_card_renders_screenshot_pair_and_opens_viewer ... ok
+test input_tests::pull_description_approves_in_one_click ... ok
+test input_tests::projects::twenty_projects ... ok
+test input_tests::pull_card_survives_ticket_and_question_navigation ... ok
+test input_tests::pull_failed_image_keeps_link_and_one_click_approval ... ok
+test input_tests::pull_reuses_confirmation_even_on_closed_ticket ... ok
+test input_tests::pull_retry_does_not_write_a_ticket ... ok
+test input_tests::pull_list_and_card_scroll_survive_switching_decision_tabs ... ok
+test input_tests::pull_subject_opens_its_url_and_approve_reuses_it_with_files_evidence ... ok
+test input_tests::pulls_badges_refresh_on_dashboard_at_start_focus_and_one_minute ... ok
+test input_tests::pull_without_ticket_records_approval_once ... ok
+test input_tests::pulls_switch_refreshes_only_destination_and_refresh_keeps_last_good ... ok
+test input_tests::reduced_motion_keeps_the_receipt_but_skips_leaving ... ok
+test input_tests::receipt_ignores_image_clicks_and_refuses_evidence_send ... ok
+test input_tests::reopen_during_receipt_restarts_the_timer_and_allows_the_same_answer_again ... ok
+test input_tests::repo_change_restores_evidence_and_blocks_stale_answers ... ok
+test input_tests::pulls_approve_across_painted_button_logs_once_and_refetches ... ok
+test input_tests::repo_switch_approves_only_destination_and_restores_scrolled_pull ... ok
+test input_tests::repo_switch_restores_question_draft_and_finder ... ok
+test input_tests::repo_pull_count_reaches_approval_in_two_clicks_even_from_hidden_decisions ... ok
+test input_tests::right_reader_child_link_replaces_parent_without_a_back_stack ... ok
+test input_tests::right_reader_replaces_then_returns_to_open_pull ... ok
+test input_tests::right_reader_focus_narrow_and_repo_change ... ok
+test input_tests::scroll_burst_sums_deltas_and_keeps_last_position ... ok
+test input_tests::right_reader_returns_to_scrolled_list_in_both_layouts ... ok
+test input_tests::selection::board_drag_does_not_open_but_small_motion_does ... ok
+test input_tests::selection::answered_row_drag_copies_without_opening_and_click_opens_selectable_card ... ok
+test input_tests::selection::board_id_and_go_selection_yield_to_the_divider ... ok
+test input_tests::selection::card_padding_drag_selects_and_a_document_link_drag_does_not_follow_it ... ok
+test input_tests::right_reader_keeps_each_finder_in_place_and_restores_questions ... ok
+test input_tests::selection::copy_across_document_paragraphs ... ok
+test input_tests::selection::dragging_outside_scrolls_only_the_originating_document ... ok
+test input_tests::selection::releasing_over_the_divider_finishes_the_drag ... ok
+test input_tests::selection::copy_question_and_pull_without_visiting ... ok
+test input_tests::selection::list_id_selects_without_opening ... ok
+test input_tests::small_pointer_motion_still_selects_a_graph_card ... ok
+test input_tests::selection::select_word_extend_paragraph_and_escape ... ok
+test input_tests::timeline_row_opens_ticket_and_close_keeps_timeline ... ok
+test input_tests::unreadable_pulls_only_link_a_resolved_remote ... ok
+test input_tests::unreadable_repo_alerts_once_and_recovers_on_reload ... ok
+test input_tests::wake::ambiguous_until_claimed ... ok
+test input_tests::wake::approved_merge ... ok
+test input_tests::split_preserves_ticket_while_answering ... ok
+test input_tests::wake::backlog_approval_refuses_an_unseen_edit ... ok
+test input_tests::wake::backlog_history_never_parks_or_brings_back ... ok
+test input_tests::wake::board_finished_and_unassigned ... ok
+test input_tests::wake::building_during_retry ... ok
+test input_tests::wake::board_after_graph_link ... ok
+test input_tests::wake::busy_then_free ... ok
+test input_tests::wake::catch_up_once ... ok
+test input_tests::wake::choose_live_session ... ok
+test input_tests::wake::claimed_before_settling ... ok
+test input_tests::wake::backlog_round_trip ... ok
+test input_tests::wake::coordinator_failures ... ok
+test input_tests::wake::coordinator_controls ... ok
+test input_tests::wake::dependency_closes ... ok
+test input_tests::wake::epic ... ok
+test input_tests::wake::ended_coordinator ... ok
+test input_tests::wake::exhausted_then_success ... ok
+test input_tests::wake::failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery ... ok
+test input_tests::wake::epic_links ... ok
+test input_tests::wake::global_unsupported ... ok
+test input_tests::wake::global_controls ... ok
+test input_tests::wake::go_tab_batch_only_marks_the_reviewed_waiting_set ... ok
+test input_tests::wake::board_map ... ok
+test input_tests::wake::go_tab_wakes_once ... ok
+test input_tests::wake::go_tab_retries_single_and_batch_while_another_checkout_is_open ... ok
+test input_tests::wake::graph_batch ... ok
+test input_tests::wake::graph_first_history ... ok
+test input_tests::wake::go_wording_on_graph_and_reader ... ok
+test input_tests::wake::graph_first ... ok
+test input_tests::wake::narrow_triage ... ok
+test input_tests::wake::lone_mark_refreshes_without_more_file_changes ... ok
+test input_tests::wake::history_restores_map_scroll_and_graph_camera ... ok
+test input_tests::wake::onboarding::first_repo_needs_the_same_request_at_click_time ... ok
+test input_tests::wake::onboarding::narrow ... ok
+test input_tests::wake::onboarding::wide ... ok
+test input_tests::wake::pickup_pull ... ok
+test input_tests::wake::pickup_edges ... ok
+test input_tests::wake::pending_go_clicks ... ok
+test input_tests::wake::pulls ... ok
+test input_tests::wake::pickup_rows ... ok
+test input_tests::wake::replaced_coordinator ... ok
+test input_tests::wake::epic_map ... ok
+test input_tests::wake::queue ... ok
+test input_tests::wake::replaced_during_retry ... ok
+test input_tests::wake::resend_uses_new_coordinator ... ok
+test input_tests::wake::send_back::combined_send_back ... ok
+test input_tests::wake::send_back::approved_then_failing ... ok
+test input_tests::wake::send_back::conflict_and_failed_delivery ... ok
+test input_tests::wake::scrolled_epic_links ... ok
+test input_tests::wake::send_back::no_coordinator ... ok
+test input_tests::wake::send_back::watched ... ok
+test input_tests::wake::session_before_start ... ok
+test input_tests::wake::send_back::failing ... ok
+test input_tests::wake::session_between_render_and_click ... ok
+test input_tests::wake::stale_claim_go ... ok
+test input_tests::wake::start_live_session ... ok
+test input_tests::wake::stalled_go_group_and_status_follow_the_same_observation ... ok
+test input_tests::wake::steps::decision_strip ... ok
+test input_tests::wake::steps::offline_receipt_leaves_connection_detail_to_footer ... ok
+test input_tests::wake::steps::receipts ... ok
+test input_tests::wake::steps::outcome_precedes_settled_ready_notice ... ok
+test input_tests::wake::sync_closed ... ok
+test input_tests::wake::steps::selection ... ok
+test input_tests::wake::steps::clicks ... ok
+test input_tests::wake::triage_stale_claim ... ok
+test input_tests::wake::triage ... ok
+test input_tests::wake::triage_build_refusal ... ok
+test input_tests::wake::steps::links_and_results ... ok
+test input_tests::wake::two_tickets_one_build ... ok
+test input_tests::wake::unlisted_repo_has_no_wake_target ... ok
+test input_tests::wake::unlabelled_requires_click ... ok
+test input_tests::wake::watch_only_startup ... ok
+test input_tests::wake::watched_close_rechecks_pull_scope ... ok
+test input_tests::wake::watched_connections_never_offer_start_or_choice ... ok
+test input_tests::wake::watched_merge_stays_with_the_approval_recipient ... ok
+test input_tests::wake::triage_stays_in_its_checkout_and_leaves_the_reader_alone ... ok
+test input_tests::wake::watched_repo_with_an_open_step_shows_only_pulls ... ok
+test journal::tests::empty_click_is_timestamped_and_escaped ... ok
+test journal::tests::rotation_and_follow_do_not_repeat_a_line ... ok
+test list::tests::board_columns_and_restoration ... ok
+test list::tests::no_project_preset_excludes_epics_and_reaches_the_end_of_a_large_list ... ok
+test list::tests::words_and_presets_include_closed_and_clear_independently ... ok
+test markdown::tests::nested_lists_and_tasks ... ok
+test markdown::tests::prose ... ok
+test markdown::tests::pull_images_and_fences ... ok
+test markdown::tests::quote_code_table_and_fallback ... ok
+test model::tests::absent_config_identifies_where_to_add_repos ... ok
+test model::tests::configured_addresses_are_not_live_until_observed ... ok
+test model::tests::failed_repo_keeps_healthy_neighbor_and_empty_copy ... ok
+test model::tests::owner_label_is_optional_and_ignores_blank_names ... ok
+test model::tests::slow_read_only ... ok
+test navigation::tests::document_back_preserves_origin ... ok
+test navigation::tests::drawer_guards_and_effects ... ok
+test overview::tests::graph_first_from_board_and_reselection ... ok
+test overview::tests::graph_first_uses_map_order_not_arrow_order ... ok
+test overview::tests::map_transitions ... ok
+test pulls::decision::tests::only_blockers_can_request_a_fix ... ok
+test pulls::images::tests::cache_uses_the_complete_url_and_does_not_store_errors ... ok
+test pulls::images::tests::only_github_images ... ok
+test pulls::tests::changing_remote_drops_rows_but_keeps_one_reader ... ok
+test pulls::tests::checkout_heading_survives_every_read_state ... ok
+test pulls::tests::first_source_with_open_local_tickets_wins ... ok
+test input_tests::wake::withdrawn_during_retry ... ok
+test pulls::tests::only_added_local_paths_can_supply_an_unmerged_ticket ... ok
+test pulls::tests::refresh_backs_off_per_checkout_caps_and_resets_on_success ... ok
+test pulls::tests::refresh_only_starts_from_idle_or_after_a_queued_approval ... ok
+test pulls::tests::rollup_and_identity ... ok
+test pulls::tests::tracked_remote_then_origin_or_missing ... ok
+test questions::feedback::tests::only_recorded_answers_leave_and_reduced_motion_skips_collapse ... ok
+test scope::park_and_restore_only_when_crossing_scopes ... ok
+test selection::tests::only_release_after_selection_publishes_primary ... ok
+test theme::tests::reads_omarchy_colors_and_falls_back_on_invalid_hex ... ok
+test timeline::tests::one_day_range_orders_idle_before_recent_before_unknown ... ok
+test timeline::tests::zoom_and_drag_stay_in_history_and_ignore_four_pixels ... ok
+test timeline::triage::tests::only_confirmed_close_can_finish ... ok
+test timeline::view::tests::elapsed_omits_unknown_idle ... ok
+test view::strip::tests::hidden_counts_cap_only_above_ninety_nine ... ok
+test view::strip::tests::swiping_requires_a_press ... ok
+test view::tests::count_label_hides_zero_and_caps_only_above_nine ... ok
+test viewer::tests::changing_images_resets_zoom_and_close_disables_controls ... ok
+test wake::pending::tests::only_confirmed_work_is_offered ... ok
+test wake::receipt::tests::only_new_or_due_ids_start_a_paste ... ok
+test wake::tests::flag_only_after_the_threshold ... ok
+test wake::tests::only_edges_emit_effects ... ok
+test input_tests::wake::watched_approval ... ok
+test input_tests::watcher_refresh_does_not_reorder_or_duplicate_overlapping_receipts ... ok
+test pulls::tests::gh_failures_are_bounded_and_redacted ... ok
+
+test result: ok. 290 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.55s
+
+     Running unittests src/lib.rs (target/debug/build/docket-wire/2273eb6b174496b3/out/docket_wire-2273eb6b174496b3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests docket_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests docket_fsm
+
+running 2 tests
+test crates/docket-fsm/src/lib.rs - machine (line 11) - compile fail ... ok
+test crates/docket-fsm/src/lib.rs - machine (line 5) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests docket_platform
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests docket_window
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests docket_wire
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+advisories ok, bans ok, licenses ok, sources ok
+lint floor ok (68 entries, 6 crates)
+crates/docket-platform/tests/boundary.rs: OK
+   Compiling libc v0.2.191
+   Compiling getrandom v0.4.4
+   Compiling rustix v1.1.6
+   Compiling linux-raw-sys v0.12.1
+   Compiling once_cell v1.21.4
+   Compiling docket-platform v0.1.0 (~/dev/utils/docket-allprojects/crates/docket-platform)
+   Compiling tempfile v3.27.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.36s
+     Running tests/boundary.rs (target/debug/build/docket-platform/72a00153ce8ae8e0/out/boundary-72a00153ce8ae8e0)
+
+running 1 test
+test tests::platform_names_stay_in_platform ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+text guard ok (476 tests, 0 expectations)
+..........
+----------------------------------------------------------------------
+Ran 10 tests in 0.263s
+
+OK

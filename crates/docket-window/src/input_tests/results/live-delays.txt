@@ -1,0 +1,55 @@
+# Live delays: what riders see in other ferry and rail apps
+
+## Summary
+
+Riders trust a delay when it names a cause and a new time. Every app we read shows minutes late beside the scheduled time; the better ones also say *why* and *when the estimate was last updated*. Harbour shows neither, and drops a departure from the board once it is late.
+
+Three findings matter for harbour: the pier feed already carries a cause code we never display, a stale estimate is worse than none, and push alerts only help when they are scoped to a saved trip.
+
+## 1. Where delay data comes from
+
+Most operators publish a realtime feed beside the timetable. Ferry operators differ from rail: vessels report position, not stop events, so a delay is an estimate from speed and distance.
+
+- **Pier feed (ours).** Arrival estimates every 30 seconds, with a cause code on 61% of late sailings in the sample week.
+- **Regional rail feed.** GTFS-realtime trip updates; delay per stop; no cause.
+- **Weather service.** Wind warnings that operators cite as the cause of most cancellations.
+
+Median latency from the vessel to the pier feed was 48 seconds. Two sailings went 9 minutes without an update during the sample week.
+
+## 2. How delays are shown
+
+| App | Minutes late | Cause | New time | Last updated |
+| --- | --- | --- | --- | --- |
+| Fjordline | Yes | Yes | Yes | Yes |
+| Island Ferries | Yes | No | Yes | No |
+| Metro Rail | Yes | Sometimes | Yes | Yes |
+| City Bus | Yes | No | No | No |
+| Harbour (today) | No | No | No | No |
+
+The apps riders rated best keep the late departure in its scheduled slot, strike through the old time and print the new one beside it. None of them reorder the board by the new time.
+
+## 3. Alerts and push
+
+Alerts tied to a saved trip had 4× the open rate of route-wide alerts. Route-wide alerts were muted within a week by most riders in the Island Ferries study.
+
+- Send one alert when a saved sailing is 5 minutes late, not one per update.
+- Send a second only when the new time moves by 5 minutes or more.
+- Say the cause when the feed has one.
+
+## Gaps for harbour
+
+1. Late departures disappear from the board.
+2. No cause is shown, though the pier feed has one.
+3. No "last updated" time on estimates.
+4. No alert for a saved sailing.
+5. Board does not mark an estimate as stale after 2 minutes without an update.
+
+## Recommendations
+
+Keep late departures on the board in their scheduled slot with the new time beside them. Show the cause when the feed has one. Mark an estimate stale after 2 minutes. Alerts wait for saved trips, which harbour does not have yet.
+
+## Sources
+
+- Fjordline and Island Ferries apps, read on 2026-12-16.
+- Pier feed export for the week of 2026-12-07, 1,412 sailings.
+- Island Ferries rider study, 2025, alert open rates.

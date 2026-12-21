@@ -1,12 +1,13 @@
-use super::{Pull, Receipt, Shell, decision, delivery};
-use docket_core::pull::sent_back::{Attempt, Delivery, Record};
+use super::{Pull, Receipt, Shell, decision};
+use docket_core::owner_ops::pull_notice::ApprovalNotice;
+use docket_core::pull::sent_back::{Attempt, Record};
 use gpui::{AppContext, Context};
 use std::path::Path;
 
 pub(super) enum Notice {
-    Approval(bool),
+    Approval(ApprovalNotice),
     Fix {
-        record: Record,
+        record: Box<Record>,
         attempt: Attempt,
         watched: bool,
     },
@@ -14,44 +15,19 @@ pub(super) enum Notice {
 impl Notice {
     pub(super) fn watched(&self) -> bool {
         match self {
-            Self::Approval(watched) | Self::Fix { watched, .. } => *watched,
+            Self::Approval(approval) => approval.watched(),
+            Self::Fix { watched, .. } => *watched,
         }
-    }
-    pub(super) fn send(
-        &self,
-        address: &docket_core::coordinator::Route,
-        url: &str,
-    ) -> Result<(), String> {
-        match self {
-            Self::Approval(_) => delivery::watched_pull(address, url),
-            Self::Fix { record, .. } => delivery::sent_back(address, record),
-        }
-    }
-    pub(super) fn finish(self, receipt: &Receipt) -> Option<(Record, bool)> {
-        let Self::Fix {
-            mut record,
-            attempt,
-            ..
-        } = self
-        else {
-            return None;
-        };
-        record.delivery = match receipt {
-            Receipt::Sent(target) => Delivery::Sent(target.clone()),
-            Receipt::Failed(target) => Delivery::Failed(target.clone()),
-            Receipt::Local => Delivery::Local,
-            Receipt::Saving | Receipt::Unsaved(_) | Receipt::Telling(_) => Delivery::Unknown,
-        };
-        let saved = attempt.save(&record).is_ok();
-        Some((record, saved))
     }
 }
 
 pub(super) fn restore(mut rows: Vec<Pull>) -> super::forge::Listing {
     for row in &mut rows {
         if matches!(
-            row.status().0,
-            decision::State::Failing | decision::State::Conflicts
+            row.decision(false, decision::Scope::Allowed),
+            decision::State::Failing
+                | decision::State::Conflicts
+                | decision::State::MissingEvidence
         ) {
             row.sent_back = docket_core::pull::sent_back::read(&row.url, &row.head_ref_oid)
                 .map_err(|_error| "Cannot read saved send-back")?;
@@ -89,7 +65,7 @@ impl Pull {
 }
 
 impl super::Feed {
-    pub(super) fn finish_fix(&mut self, record: Record, saved: bool) {
+    pub(crate) fn finish_fix(&mut self, record: Record, saved: bool) {
         let key = (record.pull.clone(), record.head.clone());
         self.sending.remove(&key);
         if !saved {
@@ -119,28 +95,28 @@ impl Shell {
         event: decision::Event,
         cx: &mut Context<Self>,
     ) {
+        let Some(repo) = self.pull_action_checkout(root, &p.url) else {
+            return;
+        };
+        let watched = repo.watched();
         let key = p.key();
         if !self.decisions_visible()
             || !self.desk.decision.pulls()
-            || !self.pull_target(root, &p.url)
             || self.pulls.sending.contains_key(&key)
         {
             return;
         }
-        let Some(current) = self
-            .pulls
-            .listings
-            .get(root)
-            .and_then(|c| c.rows.as_ref())
-            .and_then(|rows| {
-                rows.iter()
-                    .find(|row| row.url == p.url && row.head_ref_oid == p.head_ref_oid)
-            })
-        else {
+        let Some((cache, current)) = self.pulls.listings.get(root).and_then(|c| {
+            c.rows
+                .as_ref()?
+                .iter()
+                .find(|row| row.same_inputs(p))
+                .map(|row| (c, row))
+        }) else {
             return;
         };
         let previous = current.sent_back.as_ref();
-        let state = current.decision(false);
+        let state = cache.decision(current);
         if decision::action(state, previous) != Some(event)
             || !decision::step(state, event)
                 .is_ok_and(|next| next.effects.contains(&decision::Effect::RequestFix))
@@ -151,9 +127,6 @@ impl Shell {
         let record = current.request_fix();
         let root = root.to_owned();
         let number = current.number;
-        let watched = self
-            .decision_checkout()
-            .is_some_and(crate::model::Checkout::watched);
         self.pulls.sending.insert(key.clone(), Receipt::Saving);
         self.pulls.fix_errors.remove(&key);
         cx.notify();
@@ -161,10 +134,19 @@ impl Shell {
             let dir = root.clone();
             let saved = cx
                 .background_spawn(async move {
-                    Attempt::publish(&dir, &record, previous.as_ref()).map(|attempt| Notice::Fix {
-                        record,
-                        attempt,
-                        watched,
+                    Attempt::publish(&dir, &record, previous.as_ref()).map(|attempt| {
+                        if !watched {
+                            let _cleanup = docket_core::Repository::retire_pull_holds(
+                                &dir,
+                                &record.pull,
+                                std::time::SystemTime::now(),
+                            );
+                        }
+                        Notice::Fix {
+                            record: Box::new(record),
+                            attempt,
+                            watched,
+                        }
                     })
                 })
                 .await;
@@ -179,7 +161,7 @@ impl Shell {
                                 docket_wire::Detail::SentBack { number },
                             );
                         }
-                        shell.tell_pull(&root, key.0, number, notice, cx);
+                        shell.tell_pull(&root, key.0, notice, cx);
                     }
                     Err(error) => {
                         shell.pulls.sending.remove(&key);

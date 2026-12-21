@@ -25,19 +25,27 @@ docket_fsm::machine! {
  Fit + Reduce => Unavailable;
  }
 }
-use crate::{Shell, theme::Theme};
+mod compare;
+mod dock;
+use crate::{Shell, paired, theme::Theme};
+pub(crate) use dock::segment;
 use gpui::{Div, MouseButton, Pixels, Point, Window, div, img, point, prelude::*, px, rgb};
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone)]
 enum Gallery {
     Files(PathBuf, Arc<gpui::Image>),
-    Screenshots(Vec<Arc<gpui::RenderImage>>),
+    Screenshots {
+        images: Vec<Arc<gpui::RenderImage>>,
+        local_root: Option<PathBuf>,
+    },
 }
 #[derive(Clone)]
 pub(super) struct Viewer {
     gallery: Gallery,
     paths: Vec<String>,
+    changes: Vec<paired::Change>,
+    pub(crate) grid_option: Option<String>,
     index: usize,
     zoom: u8,
     pan: Point<Pixels>,
@@ -58,13 +66,40 @@ impl Viewer {
     pub(super) fn screenshots(
         images: Vec<(String, Arc<gpui::RenderImage>)>,
         url: &str,
+        entries: Vec<paired::Entry>,
+    ) -> Result<Self, String> {
+        Self::screenshots_with_root(images, url, entries, None)
+    }
+    pub(super) fn screenshots_with_root(
+        images: Vec<(String, Arc<gpui::RenderImage>)>,
+        url: &str,
+        entries: Vec<paired::Entry>,
+        local_root: Option<PathBuf>,
     ) -> Result<Self, String> {
         let index = images
             .iter()
             .position(|(name, _)| name == url)
-            .ok_or("Missing screenshot.")?;
+            .ok_or("Missing picture.")?;
         let (paths, pictures) = images.into_iter().unzip();
-        Self::start(Gallery::Screenshots(pictures), paths, index)
+        let mut viewer = Self::start(
+            Gallery::Screenshots {
+                images: pictures,
+                local_root,
+            },
+            paths,
+            index,
+        )?;
+        viewer.changes = paired::loaded(&viewer.paths, entries);
+        Ok(viewer)
+    }
+    pub(super) fn is_local(&self) -> bool {
+        matches!(
+            self.gallery,
+            Gallery::Screenshots {
+                local_root: Some(_),
+                ..
+            }
+        )
     }
     fn start(gallery: Gallery, paths: Vec<String>, index: usize) -> Result<Self, String> {
         let next = step(State::Closed, Event::Open).map_err(|e| format!("{e:?}"))?;
@@ -74,6 +109,8 @@ impl Viewer {
         Ok(Self {
             gallery,
             paths,
+            changes: Vec::new(),
+            grid_option: None,
             index,
             zoom: 1,
             pan: Point::default(),
@@ -105,7 +142,7 @@ impl Shell {
             || self
                 .viewer
                 .as_ref()
-                .is_some_and(|v| matches!(v.gallery, Gallery::Screenshots(_)))
+                .is_some_and(|v| matches!(v.gallery, Gallery::Screenshots { .. }))
     }
     pub(super) fn viewer_event(
         &mut self,
@@ -130,16 +167,7 @@ impl Shell {
         for effect in next.effects {
             match effect {
                 Effect::Forward | Effect::Backward => {
-                    let index = if *effect == Effect::Forward {
-                        v.index
-                            .saturating_add(1)
-                            .checked_rem(v.paths.len())
-                            .unwrap_or_default()
-                    } else {
-                        v.index
-                            .checked_sub(1)
-                            .unwrap_or_else(|| v.paths.len().saturating_sub(1))
-                    };
+                    let index = v.destination(self.screenshot_mode, *effect == Effect::Forward);
                     if let Err(e) = v.change(index) {
                         v.error = Some(e.clone());
                         return Err(e);
@@ -176,81 +204,12 @@ impl Shell {
         cx.stop_propagation();
         cx.notify();
     }
-    fn viewer_toolbar(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        let v = self.viewer.as_ref()?;
-        let button = |id: &'static str, label: &str, event| {
-            t.button(id, label.into(), false)
-                .on_click(cx.listener(move |s, _, _, cx| s.viewer_input(event, cx)))
-        };
-        let caption = format!(
-            "{} of {}   ·   {}",
-            v.index.saturating_add(1),
-            v.paths.len(),
-            v.path()?
-        );
-        let narrow = self.size.width < px(860.) || self.split_visible();
-        let bar = div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap_2()
-            .p_2()
-            .bg(rgb(t.surface))
-            .when(narrow, |bar| {
-                bar.gap_1()
-                    .child(div().w_full().px_2().py_1().child(caption.clone()))
-            })
-            .child(button(
-                "prev-image",
-                if narrow { "←" } else { "Previous" },
-                Event::Previous,
-            ))
-            .child(button(
-                "next-image",
-                if narrow { "→" } else { "Next" },
-                Event::Next,
-            ))
-            .when(!narrow, |bar| {
-                bar.child(div().flex_1().min_w_0().truncate().child(caption))
-            })
-            .child(button("smaller", "−", Event::Reduce))
-            .child(button("fit", "Fit", Event::Reset))
-            .child(button("larger", "+", Event::Enlarge))
-            .child(
-                t.button(
-                    "external",
-                    match v.gallery {
-                        Gallery::Files(..) => "Open in image viewer",
-                        Gallery::Screenshots(_) => "Open in browser",
-                    }
-                    .into(),
-                    false,
-                )
-                .on_click(cx.listener(|s, _, _, cx| {
-                    if let Some(viewer) = &s.viewer
-                        && let Some(path) = viewer.path()
-                    {
-                        let target = match &viewer.gallery {
-                            Gallery::Files(root, _) => crate::evidence::desktop_image(root, path),
-                            Gallery::Screenshots(_) => Ok(PathBuf::from(path)),
-                        };
-                        match target {
-                            Ok(path) => s.evidence.external(path),
-                            Err(e) => {
-                                if let Some(v) = &mut s.viewer {
-                                    v.error = Some(e);
-                                }
-                            }
-                        }
-                    }
-                    s.evidence.launch(cx);
-                    cx.notify();
-                })),
-            )
-            .child(button("dismiss", "Close", Event::Close));
-        Some(bar)
-    }
-    fn image_area(v: &Viewer, w: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn image_area(
+        v: &Viewer,
+        index: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let bounds = gpui::ScrollHandle::default();
         let (picture, dimensions) = match &v.gallery {
             Gallery::Files(_, image) => (
@@ -259,9 +218,9 @@ impl Shell {
                     .use_render_image(w, cx)
                     .map(|image| image.size(0)),
             ),
-            Gallery::Screenshots(images) => {
-                let Some(image) = images.get(v.index) else {
-                    return div().id("missing").child("Missing screenshot.");
+            Gallery::Screenshots { images, .. } => {
+                let Some(image) = images.get(index) else {
+                    return div().id("missing").child("Missing picture.");
                 };
                 (img(Arc::clone(image)), Some(image.size(0)))
             }
@@ -276,7 +235,8 @@ impl Shell {
             .top(v.pan.y)
             .with_fallback(|| div().child("Cannot display this image.").into_any_element());
         div()
-            .id("viewer-image")
+            .id(("viewer-image", index))
+            .map(crate::hit!(format!("viewer zoom {}", v.zoom)))
             .track_scroll(&bounds)
             .flex_1()
             .min_h_0()
@@ -339,17 +299,24 @@ impl Shell {
             })
             .read(cx)
             .clone();
-        let bar = self.viewer_toolbar(t, cx)?;
-        let canvas = Self::image_area(v, w, cx);
+        let comparisons = self.showing_pairs() || v.grid_option.is_some() && !v.changes.is_empty();
+        let bar = self.viewer_dock(v, comparisons, t, cx)?;
+        let canvas = if comparisons {
+            self.change_canvas(v, t, w, cx)?.into_any_element()
+        } else {
+            Self::image_area(v, v.index, w, cx).into_any_element()
+        };
         Some(
             div()
                 .absolute()
                 .inset_0()
+                .map(crate::hit!("Image viewer"))
                 .occlude()
                 .flex()
                 .flex_col()
                 .bg(rgb(t.background))
                 .track_focus(&focus)
+                .on_key_down(crate::kit::tab_key)
                 .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, _, cx| {
                     let event = match e.keystroke.key.as_str() {
                         "escape" => Event::Close,
@@ -369,20 +336,35 @@ impl Shell {
                         }
                     }),
                 )
-                .child(bar)
-                .children(v.error.clone())
+                .when_some(v.error.clone(), |d, error| {
+                    d.child(div().px_2().text_color(rgb(t.colors[2])).child(error))
+                })
                 .child(
                     div()
                         .flex()
                         .flex_1()
                         .min_h_0()
-                        .p_6()
+                        .when(comparisons, Styled::p_3)
+                        .when(!comparisons, Styled::p_6)
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|s, _, _, cx| s.viewer_input(Event::Close, cx)),
                         )
                         .child(canvas),
-                ),
+                )
+                .child(bar)
+                .when(comparisons, |modal| {
+                    modal.child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .px_3()
+                            .pb_2()
+                            .text_sm()
+                            .child("← →   Previous / next change")
+                            .child("Esc   Close"),
+                    )
+                }),
         )
     }
 }

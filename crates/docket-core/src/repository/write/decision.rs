@@ -48,6 +48,10 @@ impl Repository {
         self.kept.get(id)?.at.split_once('T').map(|(date, _)| date)
     }
 
+    pub(crate) fn waiting_for_approval(&self, ticket: &Ticket) -> bool {
+        ticket.unmarked() || (ticket.is_backlogged() && self.needs_decision(ticket))
+    }
+
     pub(crate) fn needs_decision(&self, ticket: &Ticket) -> bool {
         let from = match ticket.decision() {
             Decision::Backlog { .. } => State::Backlog,
@@ -144,13 +148,24 @@ impl Repository {
         ids: &[String],
         sources: &BTreeMap<PathBuf, String>,
     ) -> Result<Parking, RepositoryError> {
-        let mut staged = Vec::new();
+        let mut edits = BTreeMap::new();
         for id in ids {
             let path = self.root.join("tickets").join(format!("{id}.md"));
             let ticket = self
                 .get(id)
                 .ok_or_else(|| invalid(&path, "missing ticket"))?;
             let text = Self::checked_text(&path, ticket)?;
+            edits.insert(path, text);
+        }
+        Self::save_edits(edits, sources)
+    }
+
+    pub(super) fn save_edits(
+        edits: BTreeMap<PathBuf, String>,
+        sources: &BTreeMap<PathBuf, String>,
+    ) -> Result<Parking, RepositoryError> {
+        let mut staged = Vec::new();
+        for (path, text) in edits {
             let temp = Self::stage(&path, &text, true, "read-only ticket")?;
             staged.push((path, temp, text));
         }
@@ -168,17 +183,27 @@ impl Repository {
         Ok(saved)
     }
 
-    /// Park all legacy open tickets without direct or inherited approval.
+    /// Park unmarked work except epics with active children at sweep start.
     /// # Errors
     /// Returns an error if the snapshot cannot be read or published.
     pub fn park_unmarked(root: &std::path::Path) -> Result<Vec<String>, RepositoryError> {
         Self::with_store(root, |store| {
             let mut sources = BTreeMap::new();
             let mut repo = Self::load_snapshot(root, Some(&mut sources), Some(store))?;
+            let active_parents: std::collections::BTreeSet<_> = repo
+                .tickets
+                .values()
+                .filter(|child| matches!(child.status(), Status::Open | Status::InProgress))
+                .filter_map(|child| child.parent.as_deref())
+                .collect();
             let rows = repo
                 .tickets
                 .values()
                 .filter(|t| t.unmarked())
+                .filter(|t| {
+                    t.ticket_type != crate::TicketType::Epic
+                        || !active_parents.contains(t.id.as_str())
+                })
                 .map(|t| (t.id.clone(), State::Unmarked))
                 .collect();
             let parked = repo.reconcile(rows, "No Go mark or approved epic (park-unmarked)");

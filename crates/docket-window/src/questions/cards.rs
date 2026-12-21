@@ -1,14 +1,16 @@
 use super::feedback::{COLLAPSE, State};
 use super::{Action, Command, Kind, Question, Response, Shell, Status, Theme, waiting};
+use crate::kit::{self, State as Rail};
 use crate::selection::Pane::Questions;
+use crate::theme::Icon;
 use gpui::{
     Animation, AnimationExt, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px, rgb,
 };
 
-#[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
     pub editor: Option<&'a gpui::Entity<crate::editor::Editor>>,
     pub marked: Option<&'a std::collections::BTreeSet<usize>>,
+    pub always: Option<gpui::Stateful<Div>>,
     pub resend: bool,
     pub online: bool,
 }
@@ -16,16 +18,17 @@ pub(crate) struct Inputs<'a> {
 struct PullTitle(SharedString, Theme);
 
 impl Render for PullTitle {
-    fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+        let t = self.1.for_window(window);
         div()
             .map(crate::hit!("full pull title"))
             .max_w(px(360.))
             .p_2()
             .rounded_md()
             .border_1()
-            .border_color(rgb(self.1.border))
-            .bg(rgb(self.1.background))
-            .text_color(rgb(self.1.foreground))
+            .border_color(rgb(t.border))
+            .bg(rgb(t.background))
+            .text_color(rgb(t.foreground))
             .text_sm()
             .child(self.0.clone())
     }
@@ -37,7 +40,7 @@ impl Theme {
             .truncate()
             .text_size(px(16.))
             .font_weight(FontWeight::BOLD)
-            .text_color(rgb(if warning { self.foreground } else { self.muted }))
+            .text_color(rgb(if warning { self.needs_you } else { self.closed }))
             .child(message)
     }
 }
@@ -48,25 +51,105 @@ fn stack() -> Div {
 fn row() -> Div {
     div().flex().flex_wrap().items_center().gap_2()
 }
+fn secondary_actions(
+    t: Theme,
+    ask: gpui::Stateful<Div>,
+    later: Option<gpui::Stateful<Div>>,
+) -> Div {
+    match (t.is_light(), later) {
+        (true, Some(later)) => {
+            let fill = rgb(t.wash(t.foreground, 10));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(ask.bg(fill))
+                .child(later.bg(fill))
+        }
+        (_, later) => kit::group(t)
+            .child(ask.border_0())
+            .children(later.map(Styled::border_0)),
+    }
+}
 fn label(text: &'static str, t: Theme) -> Div {
     div().text_xs().text_color(rgb(t.muted)).child(text)
 }
+fn check_mark(t: Theme, checked: bool) -> Div {
+    div()
+        .size(px(18.))
+        .flex_none()
+        .rounded(px(5.))
+        .border_2()
+        .border_color(rgb(t.needs_you))
+        .bg(rgb(t.well))
+        .when(checked, |b| b.child(Icon::Check.draw(14., t.accent)))
+}
+fn toggled(checked: bool) -> gpui::Toggled {
+    if checked {
+        gpui::Toggled::True
+    } else {
+        gpui::Toggled::False
+    }
+}
 fn question_frame(t: Theme) -> Div {
     stack()
-        .p_4()
-        .rounded_md()
+        .map(crate::hit!("measured question"))
+        .p(px(18.))
+        .gap(px(12.))
+        .rounded(px(11.))
         .bg(rgb(t.surface))
         .border_1()
         .border_color(rgb(t.border))
 }
-fn title_line(title: impl IntoElement) -> Div {
+fn card_text(text: impl IntoElement, compact: bool) -> Div {
     div()
-        .text_size(px(17.))
-        .font_weight(FontWeight::BOLD)
+        .flex_1()
+        .min_w_0()
+        .whitespace_normal()
+        .when(compact, |d| d.line_clamp(2).text_ellipsis())
+        .child(text)
+}
+fn title_line(t: Theme, kind: Kind, title: impl IntoElement, first_line: bool) -> Div {
+    let icon = match kind {
+        Kind::Confirm => Icon::Approved,
+        Kind::Design | Kind::Choice | Kind::Multi | Kind::Review => Icon::Layers,
+        Kind::Text => Icon::Pen,
+    };
+    div()
+        .flex()
+        .items_center()
+        .when(first_line, Styled::items_start)
+        .gap_2()
+        .text_color(rgb(t.foreground))
+        .child(icon.draw(14., t.muted).when(first_line, |i| i.mt(px(5.))))
+        .text_size(px(15.))
+        .font_weight(FontWeight::SEMIBOLD)
         .child(title)
 }
+fn inline_recommendation(q: &Question) -> bool {
+    waiting(q)
+        && matches!(q.header.kind, Kind::Choice | Kind::Multi)
+        && q.header
+            .recommendation
+            .as_ref()
+            .is_some_and(|rec| q.header.options.contains(rec))
+}
 fn recommendation(t: Theme, text: impl IntoElement) -> Div {
-    div().text_color(rgb(t.foreground)).child(text)
+    kit::group(t)
+        .p_1()
+        .px_2()
+        .text_color(rgb(t.foreground))
+        .items_center()
+        .gap_2()
+        .child(
+            t.pill(t.accent)
+                .map(crate::hit!("recommendation"))
+                .rounded(px(6.))
+                .h(px(20.))
+                .px(px(7.))
+                .child("Recommended"),
+        )
+        .child(text)
 }
 fn evidence_group(t: Theme) -> Div {
     stack().gap_1().child(label("Evidence", t))
@@ -89,6 +172,7 @@ fn answer(a: &Action) -> String {
         Action::RequestEvidence => "Asked for more evidence".into(),
         Action::Reopen => "Reopened".into(),
         Action::Withdraw => "Withdrawn".into(),
+        Action::Review(verdict) => crate::results::verdict_label(verdict),
     }
 }
 pub(super) fn receipt(action: &Action) -> String {
@@ -105,8 +189,16 @@ pub(super) fn receipt(action: &Action) -> String {
         | Action::RequestEvidence
         | Action::AddEvidence(_)
         | Action::Reopen
-        | Action::Withdraw => answer(action),
+        | Action::Withdraw
+        | Action::Review(_) => answer(action),
     }
+}
+
+fn question_warning(t: Theme, record: &docket_core::question::UnreadableQuestion) -> Div {
+    let subject = record.ticket.as_ref().unwrap_or(&record.id);
+    kit::unreadable_record(t, format!("{subject} · Question unreadable"))
+        .mt_3()
+        .map(crate::hit!(format!("question unreadable {subject}")))
 }
 
 impl Shell {
@@ -145,15 +237,12 @@ impl Shell {
             div()
                 .id(SharedString::from(format!("badge-{ticket}")))
                 .map(crate::hit!("question badge"))
-                .rounded_md()
-                .px_1()
-                .bg(rgb(t.accent))
-                .text_color(rgb(t.background))
-                .text_size(px(12.))
-                .line_height(px(16.))
-                .font_weight(FontWeight::BOLD)
+                .size(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
                 .cursor_pointer()
-                .child("?")
+                .child(Icon::Question.draw(14., t.needs_you))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |s, _, _, cx| {
@@ -187,42 +276,53 @@ impl Shell {
             return self.combined_questions(t, cx);
         }
         let (open, count) = self.waiting_cards();
+        let unreadable = self
+            .checkout_root()
+            .zip(self.model.as_ref())
+            .map_or(&[][..], |(root, model)| model.partial_questions(root));
         let title = if count == 0 && self.inbox.highlight.is_none() {
-            "Nothing is waiting on you. See Answered for past decisions.".to_owned()
+            if unreadable.is_empty() {
+                "Nothing is waiting on you. See Answered for past decisions.".to_owned()
+            } else {
+                "Questions".to_owned()
+            }
         } else {
             format!("Waiting on you · {count}")
         };
         let mut list = stack().p_4().gap_0().child(
             div()
-                .when(count != 0 || self.inbox.highlight.is_some(), |d| {
-                    d.text_size(px(18.))
-                })
+                .when(
+                    count != 0 || !unreadable.is_empty() || self.inbox.highlight.is_some(),
+                    |d| d.text_size(px(18.)),
+                )
                 .when(self.inbox.highlight.is_some(), |d| {
-                    d.text_color(rgb(t.foreground))
+                    d.text_color(rgb(t.closed))
                 })
                 .child(title),
         );
+        list = list.children(unreadable.iter().map(|record| question_warning(t, record)));
         for q in open {
             list = list.child(self.waiting_card(q, t, cx));
         }
-        for (status, title) in [
-            (Status::NeedsEvidence, "Waiting for evidence"),
-            (Status::Withdrawn, "Withdrawn"),
-        ] {
-            let mut items = self
-                .questions()
-                .iter()
-                .rev()
-                .filter(|q| {
-                    q.header.status == status && !self.inbox.exits.contains_key(&q.header.id)
-                })
-                .peekable();
-            if items.peek().is_some() {
-                list = list.child(div().pt_3().text_size(px(16.)).child(title));
-            }
-            for q in items {
-                list = list.child(div().pt_3().child(self.question_card(q, t, cx)));
-            }
+        let mut items = self
+            .questions()
+            .iter()
+            .rev()
+            .filter(|q| {
+                q.header.status == Status::NeedsEvidence
+                    && !self.inbox.exits.contains_key(&q.header.id)
+            })
+            .peekable();
+        if items.peek().is_some() {
+            list = list.child(
+                div()
+                    .pt_3()
+                    .text_size(px(16.))
+                    .child("Waiting for evidence"),
+            );
+        }
+        for q in items {
+            list = list.child(div().pt_3().child(self.question_card(q, t, cx)));
         }
         list
     }
@@ -270,6 +370,14 @@ impl Shell {
             "{} waiting · Oldest first",
             self.queue_count(false)
         ));
+        if let Some(model) = &self.model {
+            list = list.children(model.active_projects().flat_map(|(_, repo)| {
+                model
+                    .partial_questions(&repo.root)
+                    .iter()
+                    .map(|record| question_warning(t, record))
+            }));
+        }
         for (i, (root, q)) in items.into_iter().enumerate() {
             let name = crate::model::name(root);
             let target = crate::scope::Row::Question(root.clone(), q.header.id.clone());
@@ -285,10 +393,13 @@ impl Shell {
                     .map(crate::hit!(format!("Question {name}")))
                     .child(
                         div()
-                            .text_color(rgb(t.muted))
+                            .text_color(rgb(t.accent))
                             .child(format!("{name} · {}", q.header.status.as_str())),
                     )
                     .child(q.header.title.clone())
+                    .when_some(q.header.ticket.as_deref(), |row, id| {
+                        crate::number::reveal(row, id, false, t)
+                    })
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.all_projects() {
                             s.set_row(target.clone());
@@ -300,6 +411,16 @@ impl Shell {
         }
         list
     }
+    pub(crate) fn needs_you_question(&self, id: &str, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        let card = self
+            .inbox
+            .exits
+            .get(id)
+            .map(|exit| &exit.original)
+            .or_else(|| self.question(id))?;
+        Some(stack().p_3().child(self.waiting_card(card, t, cx)))
+    }
+
     fn waiting_card(&self, q: &Question, t: Theme, cx: &Context<Self>) -> gpui::AnyElement {
         let id = &q.header.id;
         let content = div().pt_3().child(self.question_card(q, t, cx));
@@ -358,6 +479,37 @@ impl Shell {
             )
             .into_any_element()
     }
+    fn question_ticket(
+        &self,
+        q: &Question,
+        ticket: &str,
+        label: Div,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        if !self.all_projects()
+            || self.inbox.exits.contains_key(&q.header.id)
+            || self
+                .decision_checkout()
+                .and_then(crate::model::Checkout::readable)
+                .is_none_or(|r| r.get(ticket).is_none())
+        {
+            return label;
+        }
+        let id = q.header.id.clone();
+        let target = ticket.to_owned();
+        div().child(
+            crate::evidence::link("question-ticket", label, t, cx, true, move |s, cx| {
+                s.inbox.error = s
+                    .open_target(&target, Some(&id), &[])
+                    .err()
+                    .map(|error| (id.clone(), error));
+                cx.notify();
+            })
+            .map(crate::hit!(format!("question ticket {ticket}"))),
+        )
+    }
+
     fn question_meta(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
         let h = &q.header;
         let id = &h.id;
@@ -370,7 +522,10 @@ impl Shell {
                 .child(Questions.plain(cx, text))
         };
         let mut items = meta_items();
-        if waiting(q) && exit.is_none() {
+        let needs_you = waiting(q)
+            && exit.is_none()
+            && (h.kind != Kind::Design || self.superseded_by(id).is_none());
+        if needs_you {
             items = items.child(item(format!(
                 "For {}",
                 self.owner_name().unwrap_or("the owner")
@@ -393,11 +548,7 @@ impl Shell {
                     .map(crate::hit!("pull subject"))
                     .w_full()
                     .truncate()
-                    .text_color(rgb(if exit.is_none() {
-                        t.accent
-                    } else {
-                        t.foreground
-                    }))
+                    .text_color(rgb(t.accent))
                     .child(Questions.plain(cx, subject.clone()))
                     .tooltip(move |_, cx| cx.new(|_| PullTitle(subject.clone(), t)).into())
                     .when(exit.is_none(), |link| {
@@ -409,19 +560,42 @@ impl Shell {
                     }),
             );
         } else if let Some(ticket) = &h.ticket {
-            items = items.child(item(ticket.clone()));
+            let subject = if h.kind == Kind::Design {
+                t.pill(t.accent)
+                    .max_w_full()
+                    .child(item(format!("Design for {ticket}")))
+            } else {
+                item(ticket.clone()).map(crate::hit!("question number"))
+            };
+            items = items.child(self.question_ticket(q, ticket, subject, t, cx));
         }
         let status = if exit.is_some() {
             "recorded"
         } else {
             h.status.as_str()
         };
-        meta.child(
+        if h.kind == Kind::Design && self.split_visible() && self.decision_width() < 560 {
+            meta = meta.child(items);
+            items = meta_items();
+        }
+        let meta = meta.child(
             items
                 .child(item(asker.to_owned()))
                 .child(item(status.to_owned()))
                 .child(item(id.clone())),
-        )
+        );
+        div()
+            .flex()
+            .gap_2()
+            .items_center()
+            .child(div().flex_1().min_w_0().text_size(px(11.5)).child(meta))
+            .when(needs_you, |d| {
+                d.child(
+                    t.pill(t.needs_you)
+                        .map(crate::hit!("question needs you"))
+                        .child("Needs you"),
+                )
+            })
     }
     pub(crate) fn engage_question(&mut self, id: String, cx: &mut Context<Self>) {
         self.begin_visit();
@@ -430,7 +604,13 @@ impl Shell {
         cx.notify();
     }
     // Plain references only: the interactive ask renderer resolves links in the active checkout.
-    pub(crate) fn far_question(q: &Question, source: &str, t: Theme) -> Div {
+    pub(crate) fn far_question(
+        q: &Question,
+        source: &str,
+        t: Theme,
+        interactive: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let h = &q.header;
         let meta = meta_items()
             .text_xs()
@@ -438,44 +618,90 @@ impl Shell {
             .child(
                 div()
                     .map(crate::hit!(source.to_owned()))
-                    .child(source.to_owned()),
+                    .child(Questions.plain(cx, source.to_owned())),
             )
-            .child("For the owner")
-            .children(h.ticket.clone())
-            .children(h.pull.clone())
-            .child(asker(q).to_owned())
-            .child(h.status.as_str())
-            .child(h.id.clone());
+            .child(Questions.plain(cx, "For the owner"))
+            .children(h.ticket.clone().map(|id| Questions.plain(cx, id)))
+            .children(h.pull.clone().map(|url| Questions.plain(cx, url)))
+            .child(Questions.plain(cx, asker(q).to_owned()))
+            .child(Questions.plain(cx, h.status.as_str()))
+            .child(Questions.plain(cx, h.id.clone()));
         let mut card = question_frame(t)
+            // Review can nest a second, previously viewed question in the same card.
+            .gap_1()
+            .p_3()
             .flex_none()
             .child(meta)
-            .child(title_line(h.title.clone()).map(crate::hit!(h.title.clone())))
-            .child(q.ask.clone());
-        for option in &h.options {
-            card = card.child(format!("• {option}"));
+            .child(
+                title_line(t, h.kind, Questions.plain(cx, h.title.clone()), false)
+                    .map(crate::hit!(h.title.clone())),
+            )
+            .child(Questions.plain(cx, q.ask.clone()));
+        if !(interactive && waiting(q) && matches!(h.kind, Kind::Choice | Kind::Multi)) {
+            for option in &h.options {
+                card = card.child(Questions.plain(cx, format!("• {option}")));
+            }
         }
-        if let Some(rec) = &h.recommendation {
+        if let Some(rec) = &h.recommendation
+            && !(interactive && inline_recommendation(q))
+        {
+            #[cfg(test)]
             let text = format!("Recommendation: {rec}");
             card = card.child(recommendation(
                 t,
-                div().map(crate::hit!(text.clone())).child(text),
+                div()
+                    .map(crate::hit!(text.clone()))
+                    .child(Questions.plain(cx, rec.clone())),
             ));
         }
         if !q.evidence.is_empty() {
             let mut evidence = evidence_group(t).map(crate::hit!("Evidence"));
             for (i, name) in q.evidence.iter().enumerate() {
+                // A previous review cannot fetch against a newer record version.
+                let name = if docket_core::forge::image_repo(name).is_some() {
+                    name.split_once("/blob/")
+                        .map_or(name.as_str(), |(_, path)| {
+                            path.trim_end_matches("?raw=true")
+                        })
+                } else {
+                    name.as_str()
+                };
                 evidence = evidence.child(
                     div()
-                        .text_color(rgb(t.foreground))
-                        .child(format!("{}. {name}", i.saturating_add(1))),
+                        .text_color(rgb(t.accent))
+                        .child(Questions.plain(cx, format!("{}. {name}", i.saturating_add(1)))),
                 );
             }
             card = card.child(evidence);
         }
         if let Some(a) = &h.answer {
-            card = card.child(format!("Your answer: {}", answer(a)));
+            card = card.child(Questions.plain(cx, format!("Your answer: {}", answer(a))));
         }
         card
+    }
+    fn compact_question(&self, q: &Question) -> bool {
+        let h = &q.header;
+        h.kind != Kind::Design
+            && h.status == Status::Open
+            && self.desk.engaged.as_ref() != Some(&h.id)
+    }
+    fn question_title(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
+        let h = &q.header;
+        let title = card_text(
+            Questions.plain(cx, h.title.clone()),
+            self.compact_question(q),
+        )
+        .map(crate::hit!("title slot"));
+        title_line(t, h.kind, title, h.kind != Kind::Design)
+    }
+    fn question_recommendation(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        if inline_recommendation(q) && !self.inbox.exiting(&q.header.id) {
+            return None;
+        }
+        let rec = q.header.recommendation.as_ref()?;
+        let text = card_text(Questions.plain(cx, rec.clone()), false)
+            .map(crate::hit!("recommendation slot"));
+        Some(recommendation(t, text))
     }
     pub(crate) fn question_card(
         &self,
@@ -488,7 +714,17 @@ impl Shell {
         let exit = self.inbox.exits.get(id);
         let key = id.clone();
         let mut card = question_frame(t)
+            .on_key_down(kit::tab_key)
+            .when(h.kind == Kind::Design, |frame| frame.gap_1().p_3())
             .id(SharedString::from(id.clone()))
+            .when(exit.is_none() && !q.evidence.is_empty(), |d| {
+                d.when_some(self.inbox_root(), |d, root| {
+                    d.child(crate::menu::mark(
+                        cx,
+                        crate::menu::Subject::Question(root.to_owned(), id.clone()),
+                    ))
+                })
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {
@@ -505,8 +741,10 @@ impl Shell {
             } else {
                 t.border
             }))
+            .text_size(px(13.))
+            .text_color(rgb(t.muted))
             .child(self.question_meta(q, t, cx))
-            .child(title_line(Questions.plain(cx, h.title.clone())))
+            .child(self.question_title(q, t, cx))
             .child(if exit.is_some() {
                 Questions.plain(cx, q.ask.clone())
             } else {
@@ -514,47 +752,102 @@ impl Shell {
                     .map(crate::hit!("ask text"))
                     .child(crate::prose::Prose::new(t, self, cx).ask(q))
                     .into_any_element()
-            });
-        if let Some(rec) = &h.recommendation {
-            card = card.child(recommendation(
-                t,
-                Questions.plain(cx, format!("Recommendation: {rec}")),
-            ));
+            })
+            .children(self.question_recommendation(q, t, cx));
+        let mut skip = 0;
+        if let Some(exit) = exit
+            && h.kind == Kind::Design
+        {
+            return card.child(t.recorded(format!("✓  {}", exit.label), false));
         }
-        if !q.evidence.is_empty() {
-            let mut evidence = evidence_group(t);
-            for (n, name) in q.evidence.iter().enumerate() {
-                let key = id.clone();
-                evidence = evidence.child(
-                    crate::evidence::link(
-                        ("evidence", n),
-                        Questions.plain(cx, format!("{}. {name}", n.saturating_add(1))),
-                        t,
-                        cx,
-                        exit.is_none(),
-                        move |s, cx| {
-                            s.click_question(&key, Command::Inspect(n), cx);
-                        },
-                    )
-                    .map(crate::hit!("evidence")),
-                );
+        if h.kind == Kind::Design {
+            let (proposal, count, expanded) = self.design_card(q, t, cx);
+            card = card.child(proposal);
+            if !expanded {
+                return card;
             }
-            card = card.child(evidence);
+            skip = count;
+        }
+        if q.evidence.len() > skip {
+            card = card.child(self.question_evidence(q, skip, t, cx));
         }
         if let Some(exit) = exit {
             return card.child(t.recorded(format!("✓  {}", exit.label), false));
         }
+        self.question_reply(card, q, t, cx)
+    }
+    fn question_evidence(&self, q: &Question, skip: usize, t: Theme, cx: &Context<Self>) -> Div {
+        let id = &q.header.id;
+        let exit = self.inbox.exits.get(id);
+        let mut evidence = evidence_group(t);
+        for (n, name) in q.evidence.iter().enumerate().skip(skip) {
+            let key = id.clone();
+            evidence = evidence.child(
+                crate::evidence::link(
+                    ("evidence", n),
+                    Questions.plain(cx, format!("{}. {name}", n.saturating_add(1))),
+                    t,
+                    cx,
+                    exit.is_none(),
+                    move |s, cx| {
+                        s.click_question(&key, Command::Inspect(n), cx);
+                    },
+                )
+                .map(crate::hit!("evidence"))
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded_md()
+                .px_2()
+                // Keep a list of files compact enough for the card's evidence menu.
+                .when(q.evidence.len().saturating_sub(skip) == 1, Styled::py_2)
+                .bg(rgb(t.chrome))
+                .underline()
+                .when(exit.is_none(), |link| {
+                    link.role(gpui::Role::Link)
+                        .aria_label(name.clone())
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(|d| kit::ring(d, t))
+                })
+                .child(Icon::Document.draw(14., t.accent)),
+            );
+        }
+        evidence
+    }
+    fn question_reply(
+        &self,
+        mut card: gpui::Stateful<Div>,
+        q: &Question,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let h = &q.header;
+        let id = &h.id;
         if let Some(error) = self.inbox.card_error(id) {
             card = card.child(
                 div()
-                    .text_color(rgb(t.foreground))
+                    .text_color(rgb(t.colors[2]))
                     .child(Questions.plain(cx, error.to_owned())),
             );
         }
         if let Some(a) = &h.answer {
-            card = card
-                .child(label("Your answer", t))
-                .child(Questions.plain(cx, answer(a)));
+            card = card.child(
+                stack()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .bg(rgb(t.well))
+                    .child(
+                        row()
+                            .child(Icon::Approved.draw(14., t.muted))
+                            .child(label("Your answer", t)),
+                    )
+                    .child(Questions.plain(cx, answer(a))),
+            );
+        }
+        if h.kind == Kind::Design && self.superseded_by(id).is_some() {
+            return card;
         }
         card.children(self.delivery_notice(q, t))
             .child(self.responses(q, t, cx))
@@ -584,16 +877,16 @@ impl Shell {
         Some(
             div()
                 .text_color(rgb(if matches!(notice.result, Some(Err(_))) {
-                    t.foreground
+                    t.needs_you
                 } else {
-                    t.muted
+                    t.closed
                 }))
                 .child(message),
         )
     }
     // A delayed click belongs to the painted checkout, even when the next
     // checkout has a question with the same id.
-    fn reply_to(
+    pub(super) fn reply_to(
         &self,
         id: &str,
     ) -> impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + use<> {
@@ -605,47 +898,147 @@ impl Shell {
             }
         }
     }
+    fn always_checkbox(
+        &self,
+        q: &Question,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        if !waiting(q) || !q.header.kind.allows_standing_answer() {
+            return None;
+        }
+        let root = self.inbox_root()?.to_owned();
+        let id = q.header.id.clone();
+        let revision = q.history.len();
+        let checked = self.inbox.always.get(&id) == Some(&revision);
+        let text = "Always give this answer";
+        Some(
+            kit::control(
+                t,
+                "always",
+                text.into(),
+                kit::Kind::Check,
+                t.accent,
+                Rail::Rest,
+            )
+            .bg(gpui::transparent_black())
+            .border_color(gpui::transparent_black())
+            .px_1()
+            .gap_2()
+            .when(q.header.kind == Kind::Choice, |d| d.h(px(26.)))
+            .aria_toggled(toggled(checked))
+            .child(check_mark(t, checked))
+            .child(text)
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.inbox_root() == Some(root.as_path())
+                    && s.question(&id).is_some_and(|q| {
+                        waiting(q)
+                            && q.header.kind.allows_standing_answer()
+                            && q.history.len() == revision
+                    })
+                {
+                    if s.inbox.always.get(&id) == Some(&revision) {
+                        s.inbox.always.remove(&id);
+                    } else {
+                        s.inbox.always.insert(id.clone(), revision);
+                    }
+                    cx.notify();
+                }
+            })),
+        )
+    }
     fn responses(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Div {
         let id = &q.header.id;
         let inputs =
             Inputs {
                 editor: self.inbox.editors.get(id),
                 marked: self.inbox.marked.get(id),
+                always: self.always_checkbox(q, t, cx),
                 online: true,
                 resend: self.inbox.notices.get(id).is_some_and(|n| {
                     n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
                 }),
             };
-        Self::answer_controls(q, t, cx, inputs, self.reply_to(id))
+        let chat = q
+            .header
+            .ticket
+            .as_deref()
+            .and_then(|ticket| self.local_chat(ticket, t, cx));
+        Self::answer_controls(q, t, cx, inputs, chat, self.reply_to(id))
+    }
+    fn write_answer_button(
+        kind: Kind,
+        input: gpui::Entity<crate::editor::Editor>,
+        t: Theme,
+        cx: &Context<Self>,
+        reply: impl Fn(&mut Self, Response, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<Div> {
+        let style = if kind == Kind::Text {
+            kit::Kind::Primary
+        } else {
+            kit::Kind::Secondary
+        };
+        kit::control(
+            t,
+            "write",
+            "Send answer".into(),
+            style,
+            t.accent,
+            Rail::Rest,
+        )
+        .px_2()
+        .on_click(cx.listener(move |s, _, _, cx| {
+            let text = input.read(cx).text.clone();
+            reply(s, Response::Write(text), cx);
+        }))
     }
     pub(crate) fn answer_controls(
         q: &Question,
         t: Theme,
         cx: &Context<Self>,
         inputs: Inputs<'_>,
+        mut chat: Option<Div>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
         let h = &q.header;
         let button = |name: &'static str, text: &'static str, primary: bool, response: Response| {
             let send = reply.clone();
-            t.button(name, text.into(), primary)
-                .when(!primary, |b| b.px_2().bg(rgb(t.background)))
+            let kind = if primary {
+                kit::Kind::Primary
+            } else {
+                kit::Kind::Secondary
+            };
+            kit::control(t, name, text.into(), kind, t.accent, Rail::Rest)
+                .px_2()
                 .on_click(cx.listener(move |s, _, _, cx| {
                     send(s, response.clone(), cx);
                 }))
         };
-        let mut body = stack();
-        let mut actions = row();
+        // Expanding a compact title on press moves the button before release.
+        let mut body = stack()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_key_down(kit::tab_key);
+        let mut actions = row().justify_between();
+        let mut always = inputs.always;
         if waiting(q) {
             if inputs.online && h.kind == Kind::Confirm {
-                body = body.child(row().child(button("accept", "Accept", true, Response::Accept)));
+                body = body.child(
+                    row()
+                        .child(button("accept", "Accept", true, Response::Accept))
+                        .children(chat.take()),
+                );
             }
             if inputs.online && matches!(h.kind, Kind::Choice | Kind::Multi) {
-                body = body.child(Self::options(q, t, cx, inputs.marked, reply.clone()));
+                body = body.child(Self::options(
+                    q,
+                    t,
+                    cx,
+                    inputs.marked,
+                    always.take(),
+                    reply.clone(),
+                ));
             }
             if let Some(input) = inputs.editor {
-                let send = reply.clone();
-                let input = input.clone();
                 body = body
                     .child(label(
                         if h.kind == Kind::Text {
@@ -659,53 +1052,60 @@ impl Shell {
                 if !inputs.online {
                     return body;
                 }
-                actions = actions.child(
-                    t.button("write", "Send answer".into(), h.kind == Kind::Text)
-                        .px_2()
-                        .border_1()
-                        .border_color(rgb(t.accent))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            let text = input.read(cx).text.clone();
-                            send(s, Response::Write(text), cx);
-                        })),
-                );
+                let submit = Self::write_answer_button(h.kind, input.clone(), t, cx, reply.clone());
+                actions = if let Some(always) = always {
+                    actions.child(row().child(submit).child(always))
+                } else {
+                    actions.child(submit)
+                };
             }
             if !inputs.online {
                 return body;
             }
-            actions = actions.child(button(
-                "ask",
-                "Ask for more evidence",
-                false,
-                Response::RequestEvidence,
-            ));
-            if h.status == Status::Open {
-                actions = actions.child(button("later", "Not now", false, Response::SetAside));
-            }
+            actions = actions.child(
+                secondary_actions(
+                    t,
+                    button(
+                        "ask",
+                        "Ask for more evidence",
+                        false,
+                        Response::RequestEvidence,
+                    ),
+                    (h.status == Status::Open)
+                        .then(|| button("later", "Not now", false, Response::SetAside)),
+                )
+                .ml_auto(),
+            );
         } else if inputs.online && h.status == Status::Answered {
             actions = actions.child(button("reopen", "Change answer", false, Response::Reopen));
         }
         if inputs.online && inputs.resend {
             actions = actions.child(button("retry", "Resend", false, Response::Resend));
         }
-        body.child(actions)
+        body.child(actions.children(chat))
     }
     fn options(
         q: &Question,
         t: Theme,
         cx: &Context<Self>,
         checked: Option<&std::collections::BTreeSet<usize>>,
+        always: Option<gpui::Stateful<Div>>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
         let multi = q.header.kind == Kind::Multi;
-        let mut options = stack().gap_1().child(label(
+        let heading = label(
             if multi {
                 "Choose one or more"
             } else {
                 "Choose one to answer"
             },
             t,
-        ));
+        );
+        let heading = match always {
+            Some(always) => row().justify_between().child(heading).child(always),
+            None => heading,
+        };
+        let mut options = stack().gap_1().child(heading);
         let mut selected = Vec::new();
         for (n, opt) in q.header.options.iter().enumerate() {
             let marked = checked.is_some_and(|set| set.contains(&n));
@@ -718,23 +1118,45 @@ impl Shell {
             } else {
                 Response::Pick(vec![opt.clone()])
             };
-            let mark = if !multi {
-                "→"
-            } else if marked {
-                "☑"
+            let recommended = q.header.recommendation.as_ref() == Some(opt);
+            let kind = if multi {
+                kit::Kind::Check
             } else {
-                "☐"
+                kit::Kind::Status
             };
+            let text = stack()
+                .flex_1()
+                .gap_1()
+                .when(recommended, |d| {
+                    d.child(
+                        div()
+                            .map(crate::hit!("Recommended"))
+                            .text_xs()
+                            .text_color(rgb(t.accent))
+                            .child("Recommended"),
+                    )
+                })
+                .child(Questions.plain(cx, opt.clone()));
             options = options.child(
-                div()
-                    .id(("option", n))
-                    .rounded_md()
-                    .p_2()
-                    .cursor_pointer()
-                    .bg(rgb(t.background))
-                    .text_color(rgb(if marked { t.foreground } else { t.accent }))
-                    .hover(|d| d.bg(rgb(t.border)))
-                    .child(format!("{mark}  {opt}"))
+                kit::control(t, ("option", n), opt.clone(), kind, t.accent, Rail::Rest)
+                    .when(recommended, |d| d.aria_label(format!("Recommended: {opt}")))
+                    .h_auto()
+                    .min_h(px(32.))
+                    .px_2()
+                    .py_1()
+                    .whitespace_normal()
+                    .text_size(px(13.))
+                    .bg(rgb(if recommended || marked {
+                        t.wash(t.accent, 15)
+                    } else {
+                        t.background
+                    }))
+                    .border_color(rgb(if recommended { t.accent } else { t.background }))
+                    .when(multi, |d| {
+                        d.aria_toggled(toggled(marked)).child(check_mark(t, marked))
+                    })
+                    .child(text)
+                    .when(!multi, |d| d.child(Icon::Right.draw(14., t.accent)))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         send(s, response.clone(), cx);
                     })),
@@ -742,14 +1164,13 @@ impl Shell {
         }
         if !selected.is_empty() {
             let send = reply;
-            options = options.child(
-                row().child(
-                    t.button("submit-picks", "Send choices".into(), true)
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            send(s, Response::Pick(selected.clone()), cx);
-                        })),
+            options = options.child(row().child(
+                kit::primary(t, "submit-picks", "Send choices".into(), Rail::Rest).on_click(
+                    cx.listener(move |s, _, _, cx| {
+                        send(s, Response::Pick(selected.clone()), cx);
+                    }),
                 ),
-            );
+            ));
         }
         options
     }

@@ -1,10 +1,12 @@
 mod blockers;
 pub use blockers::ForeignBlocker;
 mod store;
-pub use store::steps;
+pub(crate) use store::work_branch;
+pub use store::{message, steps};
 pub(crate) use store::{read as read_record, records::Records};
 mod write;
-pub use write::{GoReceipt, Triage, TriageReceipt};
+pub use write::{GoReceipt, Triage, TriageReceipt, Withdrawal};
+pub(crate) use write::{WorkUndo, global_limit};
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -59,6 +61,7 @@ pub(crate) fn io(path: &Path, source: std::io::Error) -> RepositoryError {
 #[derive(Debug, Default)]
 struct HoldSnapshot {
     records: BTreeMap<String, crate::pickup::Hold>,
+    unreadable: BTreeSet<String>,
     approvals: BTreeSet<String>,
 }
 
@@ -153,7 +156,7 @@ impl Repository {
             let common = Self::common_dir(root)?;
             let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
             lock.lock_shared().map_err(|e| io(&common, e))?;
-            Self::local_snapshot(root, None, Some(&common.join("docket")))?
+            Self::local_snapshot(root, None, Some(&common.join(crate::store_paths::ROOT)))?
         } else {
             Self::local_snapshot(root, None, None)?
         };
@@ -301,7 +304,7 @@ impl Repository {
         Ok(repository)
     }
 
-    /// Prefer docket.toml, then the Foreman registration, then unambiguous ticket ids.
+    /// Prefer docket.toml, then the Docket registry, then unambiguous ticket IDs.
     #[must_use]
     pub fn prefix(&self) -> Option<&str> {
         if let Some(prefix) = self.config.prefix.as_deref() {
@@ -317,6 +320,16 @@ impl Repository {
         } else {
             None
         }
+    }
+
+    #[must_use]
+    pub fn initiative(&self, id: &str) -> Option<&str> {
+        // Validation guarantees a complete, acyclic parent chain.
+        let mut root = self.get(id)?;
+        while let Some(parent) = &root.parent {
+            root = self.get(parent)?;
+        }
+        (root.ticket_type == TicketType::Epic).then_some(root.id.as_str())
     }
 
     #[must_use]
@@ -456,12 +469,8 @@ impl Repository {
             .values()
             .filter(|t| t.status() != Status::Closed && !t.is_backlogged() && t.own_go().is_none())
             .filter_map(|t| {
-                let mut ancestor = t.parent.as_deref();
-                while let Some(parent) = ancestor.and_then(|id| self.get(id)) {
-                    if parent.ticket_type == TicketType::Epic && parent.own_go().is_some() {
-                        return Some((t.id.clone(), Some(parent.id.clone())));
-                    }
-                    ancestor = parent.parent.as_deref();
+                if let Some(parent) = self.approved_ancestor(t) {
+                    return Some((t.id.clone(), Some(parent.id.clone())));
                 }
                 matches!(t.decision(), Decision::Go(Approval::Inherited { .. }))
                     .then(|| (t.id.clone(), None))

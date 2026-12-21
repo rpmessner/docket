@@ -27,6 +27,8 @@ pub struct Draft {
 pub struct Entry {
     pub at: String,
     pub action: Action,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,21 +108,30 @@ fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 }
 
 impl Action {
-    fn event(&self, role: Option<crate::Role>) -> Event {
+    // A review is the owner's to finish or dismiss: an agent may add notes, nothing else.
+    fn event(&self, role: Option<crate::Role>, kind: Kind) -> Event {
+        let owner = role == Some(crate::Role::Owner);
         match self {
             Self::AddEvidence(_) => Event::AddEvidence,
+            Self::Withdraw if owner || kind != Kind::Review => Event::Withdraw,
+            _ if !owner => Event::AgentAnswer,
             Self::Withdraw => Event::Withdraw,
-            _ if role != Some(crate::Role::Owner) => Event::AgentAnswer,
-            Self::Accept | Self::Write(_) | Self::Pick(_) => Event::Answer,
+            Self::Accept | Self::Write(_) | Self::Pick(_) | Self::Review(_) => Event::Answer,
             Self::SetAside => Event::SetAside,
             Self::RequestEvidence => Event::RequestEvidence,
             Self::Reopen => Event::Reopen,
         }
     }
-    fn validate(&self, h: &Header) -> io::Result<()> {
+    fn validate(&self, h: &Header, notes: &[String], always: bool) -> io::Result<()> {
+        if always
+            && !(h.kind.allows_standing_answer() && matches!(self, Self::Write(_) | Self::Pick(_)))
+        {
+            return Err(Error::other("Always requires a text or choice answer"));
+        }
         let valid = match self {
             Self::Accept => h.kind == Kind::Confirm,
-            Self::Write(text) => !text.trim().is_empty(),
+            Self::Write(text) => h.kind != Kind::Review && !text.trim().is_empty(),
+            Self::Review(verdict) => h.kind == Kind::Review && verdict.valid(notes),
             Self::Pick(items) => {
                 (h.kind == Kind::Multi
                     || (matches!(h.kind, Kind::Choice | Kind::Design) && items.len() == 1))
@@ -216,6 +227,12 @@ impl Question {
                     })
             })
     }
+    /// Whether the current answer is marked Always. Reopen clears the current answer.
+    #[must_use]
+    pub fn has_standing_answer(&self) -> bool {
+        self.header.status == State::Answered
+            && self.history.last().is_some_and(|entry| entry.always)
+    }
     /// Historical acceptance for activity displays, not permission to merge.
     #[must_use]
     pub fn accepted_pull(&self, pull_request: &str) -> bool {
@@ -245,8 +262,20 @@ impl Question {
             }
     }
     pub(super) fn apply(&mut self, action: Action, role: Option<crate::Role>) -> io::Result<Step> {
-        let next = transition(self.header.status, action.event(role))?;
-        action.validate(&self.header)?;
+        self.apply_with_scope(action, role, false)
+    }
+    pub(super) fn apply_with_scope(
+        &mut self,
+        action: Action,
+        role: Option<crate::Role>,
+        always: bool,
+    ) -> io::Result<Step> {
+        let next = transition(self.header.status, action.event(role, self.header.kind))?;
+        let mut notes = self.evidence.clone();
+        if let Action::AddEvidence(items) = &action {
+            notes.extend_from_slice(items);
+        }
+        action.validate(&self.header, &notes, always)?;
         let at = jiff::Timestamp::now().to_string();
         for effect in next.effects {
             match effect {
@@ -265,6 +294,7 @@ impl Question {
             self.evidence.extend_from_slice(items);
         }
         let design = self.header.kind == Kind::Design;
+        let signed = design || self.header.kind == Kind::Review;
         let proposal = if design && next.effects.contains(&Effect::RecordAnswer) {
             Some(self.fingerprint(self.evidence.len())?)
         } else {
@@ -272,9 +302,10 @@ impl Question {
         };
         self.history.push(Entry {
             at,
-            by: if design { role } else { None },
+            by: if signed { role } else { None },
             proposal,
             action,
+            always,
             remote_id: None,
             head: None,
         });
@@ -332,7 +363,7 @@ impl Question {
         let mut added = Vec::new();
         for entry in &self.history {
             entry.at.parse::<jiff::Timestamp>().map_err(Error::other)?;
-            entry.action.validate(h)?;
+            entry.action.validate(h, &self.evidence, entry.always)?;
             if let Some(head) = &entry.head
                 && (entry.action != Action::Accept || !crate::pull::valid_head(head))
             {
@@ -341,12 +372,12 @@ impl Question {
             if let Action::AddEvidence(items) = &entry.action {
                 added.extend_from_slice(items);
             }
-            let role = if h.kind == Kind::Design {
+            let role = if matches!(h.kind, Kind::Design | Kind::Review) {
                 entry.by
             } else {
                 Some(crate::Role::Owner)
             };
-            state = transition(state, entry.action.event(role))?.to;
+            state = transition(state, entry.action.event(role, h.kind))?.to;
         }
         let answer = self.history.last().filter(|_| state == State::Answered);
         // Evidence can grow after a reopen. Only the live acceptance binds today's evidence.

@@ -1,9 +1,43 @@
+mod chart;
 use super::{Axis, Row, Timeline};
 use crate::{Event, Shell, theme::Theme};
+use chart::Chart;
+use docket_core::graph::{self, State};
 use gpui::{
     Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
     SharedString, div, prelude::*, px, rgb,
 };
+
+impl Timeline {
+    #[cfg(test)]
+    pub(crate) fn fixture(today: &str, ages: Vec<docket_core::ages::Age<'_>>) -> Self {
+        Self::layout(today, ages)
+    }
+
+    fn from_remote(item: &docket_core::remote::TicketRow) -> Row {
+        let age = |day: &str| docket_core::ages::days_ago(&item.today, day);
+        Row {
+            id: item.id.clone(),
+            title: item.title.clone(),
+            age: item.age_days,
+            idle: item.effective_idle_days,
+            commit: item.last_commit.as_deref().and_then(age),
+            note: item.last_note.as_deref().and_then(age),
+            since: item.status_since.as_deref().and_then(age),
+            single: false,
+        }
+    }
+    pub(crate) fn far_track(item: &docket_core::remote::TicketRow, span: i32, t: Theme) -> Div {
+        let row = Self::from_remote(item);
+        let axis = Axis {
+            days: span,
+            total: span,
+            width: 290,
+            near: 0,
+        };
+        div().relative().h(px(64.)).child(row.track(axis, t))
+    }
+}
 
 fn pixels(n: i32) -> Pixels {
     Pixels::from(f64::from(n))
@@ -11,10 +45,14 @@ fn pixels(n: i32) -> Pixels {
 fn strip() -> Div {
     div().flex().items_center().flex_none()
 }
+fn count_label(count: usize, open_only: bool) -> String {
+    let kind = if open_only { "open ticket" } else { "ticket" };
+    format!("{count} {kind}{}", if count == 1 { "" } else { "s" })
+}
 
-// Leave room for centered date labels. Absolute row offsets start inside
-// the list gutter and status border, before the text padding.
+// The remote summary retains its compact continuous track.
 const GUTTER: i32 = 16;
+const LOCAL_METADATA: i32 = 312;
 const BORDER: i32 = 3;
 const INSET: i32 = 40;
 const LINE: i32 = 41;
@@ -23,13 +61,65 @@ impl Shell {
     pub(crate) fn timeline(&self) -> Option<&Timeline> {
         self.model.as_ref()?.timelines.get(&self.repo()?.root)
     }
+    pub(crate) fn far_timeline(
+        &self,
+        rows: &[docket_core::remote::TicketRow],
+        scroll: &gpui::ScrollHandle,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let mut open: Vec<_> = rows
+            .iter()
+            .filter(|r| matches!(r.status.as_str(), "open" | "in_progress"))
+            .collect();
+        open.sort_by_key(|r| std::cmp::Reverse(r.age_days));
+        if open.is_empty() {
+            return div().p_4().child("No open tickets.");
+        }
+        let chart = Timeline {
+            days: open.first().map_or(1, |r| r.age_days.max(1)),
+            ..Timeline::default()
+        };
+        let calendar = Chart::remote(
+            &chart,
+            i32::try_from(self.single_width()).unwrap_or(i32::MAX),
+            super::Viewport::default(),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(calendar.header(
+                "Longest idle first",
+                count_label(open.len(), true),
+                false,
+                t,
+                cx,
+            ))
+            .child(crate::scroll_cue::wrap(
+                div()
+                    .id("far-timeline")
+                    .track_scroll(scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(pixels(GUTTER))
+                    .children(open.into_iter().map(|item| {
+                        Timeline::from_remote(item).view(&calendar, t, self, Lane::Far(item), cx)
+                    })),
+                scroll,
+                t.background,
+                t,
+            ))
+    }
     pub(crate) fn timeline_view(&self, t: Theme, cx: &Context<Self>) -> Div {
         let groups: Vec<_> = self
             .ticket_repos()
             .into_iter()
             .filter_map(|repo| {
                 let chart = self.model.as_ref()?.timelines.get(&repo.root)?;
-                Some((repo, chart, self.displayed_rows(&repo.root, chart)))
+                Some((repo, chart, self.displayed_rows(repo, chart)))
             })
             .collect();
         let Some((_, chart, _)) = groups.iter().max_by_key(|(_, chart, _)| chart.days) else {
@@ -39,31 +129,11 @@ impl Shell {
             return div().p_4().child("No open tickets.");
         }
         let width = i32::try_from(self.ticket_width()).unwrap_or(i32::MAX);
-        let axis = chart.axis(width.saturating_sub(2 * INSET).max(1), self.time_view);
-        let rows = || groups.iter().flat_map(|(_, _, rows)| rows.iter().copied());
-        let mut hints = strip()
-            .px_4()
-            .text_color(rgb(t.muted))
-            .text_xs()
-            .child("Longest idle first")
-            .child(div().flex_1());
-        if axis.total > 1 {
-            hints = hints.child("Wheel on dates to zoom · Drag to pan");
-        }
-        let header = div()
-            .flex_none()
-            .text_xs()
-            .text_color(rgb(t.muted))
-            .children(axis.legend(rows(), t))
-            .when(rows().any(|row| row.single), |s| {
-                s.child(
-                    div()
-                        .px_4()
-                        .child("¹ One commit: idle since last note or creation"),
-                )
-            })
-            .child(hints)
-            .child(div().pl(pixels(INSET)).child(axis.header(cx)));
+        let calendar = Chart::local(chart, width, self.time_view);
+        let single = groups
+            .iter()
+            .any(|(_, _, rows)| rows.iter().any(|r| r.single));
+        let header = calendar.local_header(single, t, cx);
         let mut list = div()
             .id(("timeline", self.repo))
             .track_scroll(&self.scroll.timeline)
@@ -83,7 +153,7 @@ impl Shell {
                     })
                     .children(
                         rows.into_iter()
-                            .map(|row| row.view(axis, t, self, repo, cx)),
+                            .map(|row| row.view(&calendar, t, self, Lane::Local(repo), cx)),
                     ),
             );
         }
@@ -96,55 +166,17 @@ impl Shell {
             .when_some(self.triage.focus.as_ref(), InteractiveElement::track_focus)
             .on_key_down(cx.listener(super::triage::tab))
             .child(header)
-            .child(list)
+            .child(
+                crate::scroll_cue::wrap(list, &self.scroll.timeline, t.background, t)
+                    .map(crate::hit!("timeline viewport")),
+            )
     }
 }
 impl Axis {
-    fn legend<'a>(self, rows: impl Iterator<Item = &'a Row>, t: Theme) -> Option<Div> {
-        let visible = |days| self.visible(days);
-        let mut created = false;
-        let mut note = false;
-        let mut commit = false;
-        let mut since = false;
-        let mut idle = false;
-        for row in rows {
-            created |= visible(row.age);
-            note |= row.note.is_some_and(visible);
-            commit |= row.commit.is_some_and(visible);
-            since |= row.since.is_some_and(visible);
-            // A clipped idle bar can span the view even when its start is offscreen.
-            idle |= row.idle.is_some_and(|days| self.x(days) < self.width);
-        }
-        let keys = [
-            ("○ Created", t.foreground, created),
-            ("◆ Last note", t.foreground, note),
-            ("● Last commit", t.foreground, commit),
-            ("▪ Status since", t.muted, since),
-            ("━ Idle", t.muted, idle),
-        ];
-        let mut legend = strip()
-            .h(px(34.))
-            .px_4()
-            .gap_2()
-            .text_xs()
-            .overflow_hidden()
-            .whitespace_nowrap();
-        for (name, color, shown) in keys {
-            if shown {
-                legend = legend.child(
-                    div()
-                        .map(crate::hit!(name))
-                        .text_color(rgb(color))
-                        .child(name),
-                );
-            }
-        }
-        keys.iter().any(|key| key.2).then_some(legend)
-    }
-    fn header(self, cx: &Context<Shell>) -> Div {
+    fn gestures(self, cx: &Context<Shell>) -> Div {
         use crate::graph::Event as Pointer;
         let x = |v: Pixels| i32::try_from(u32::from(v)).unwrap_or(i32::MAX);
-        let mut track = div()
+        div()
             .map(crate::hit!("timeline scale"))
             .cursor(gpui::CursorStyle::OpenHand)
             .on_scroll(cx.listener(move |shell, e: &ScrollEvent, _, cx| {
@@ -190,104 +222,67 @@ impl Axis {
             .w(pixels(self.width))
             .h(px(28.))
             .line_height(px(28.))
-            .flex_none();
-        // Space ticks by whole days so rounding cannot crowd adjacent labels.
-        let slots = self.width.div_euclid(84).max(1);
-        let step = self
-            .days
-            .saturating_add(slots.saturating_sub(1))
-            .div_euclid(slots);
-        let count = self.days.div_euclid(step.max(1)).max(1);
-        for i in 0..=count {
-            let days = self
-                .days
-                .saturating_mul(i)
-                .checked_div(count)
-                .unwrap_or_default()
-                .saturating_add(self.near);
-            let label = if days == 0 {
-                "Today".to_owned()
-            } else {
-                format!("{days}d ago")
-            };
-            track = track.child(
-                div()
-                    .absolute()
-                    .left(pixels(self.x(days).saturating_sub(36)))
-                    .w(px(72.))
-                    .text_center()
-                    .child(label),
-            );
-        }
-        track
+            .flex_none()
     }
 }
 fn elapsed(idle: Option<i32>, age: i32) -> String {
-    let days = |n| {
-        if n == 1 {
-            "1 day".to_owned()
-        } else {
-            format!("{n} days")
-        }
-    };
-    let age = match age {
-        0 => "created today".to_owned(),
-        _ => format!("{} old", days(age)),
-    };
     match idle {
-        Some(n) => format!("idle {}, {age}", days(n)),
-        None => age,
+        Some(n) => format!("{n}d idle"),
+        None if age == 0 => "created today".into(),
+        None => format!("{age}d old"),
     }
 }
 
+#[derive(Clone, Copy)]
+enum Lane<'a> {
+    Local(&'a docket_core::Repository),
+    Far(&'a docket_core::remote::TicketRow),
+}
 impl Row {
     fn status(
         &self,
         shell: &Shell,
         repo: &docket_core::Repository,
         t: Theme,
-    ) -> (&'static str, u32) {
-        use docket_core::{
-            TicketType,
-            graph::{self, State},
-        };
-        let [building, ready, blocked] = t.colors;
+    ) -> (&'static str, u32, Option<State>) {
         let Some(ticket) = repo.get(&self.id) else {
-            return ("Unavailable", t.muted);
+            return ("Unavailable", t.muted, None);
         };
         let live = shell.live.as_ref();
-        match graph::state(repo, ticket, live) {
-            State::Closed => ("Closed", t.closed),
-            _ if ticket.is_backlogged() => ("Backlog", t.muted),
-            _ if repo.owner_hold(&self.id, live).is_some() => ("Waiting on you", t.foreground),
-            _ if graph::stale_claim(ticket, live) => ("claimed, nothing running", t.foreground),
-            _ if ticket.ticket_type == TicketType::Epic => ("Epic", t.foreground),
-            State::Building => ("Building", building),
-            State::Ready => ("Ready", ready),
-            State::Blocked => ("Blocked", blocked),
+        if ticket.is_backlogged() && ticket.status() != docket_core::Status::Closed {
+            return ("Backlog", t.muted, None);
         }
+        if ticket.ticket_type == docket_core::TicketType::Epic {
+            if ticket.status() == docket_core::Status::Closed {
+                return ("Closed", t.closed, None);
+            }
+            if repo.owner_hold(&self.id, live).is_some() {
+                return ("Waiting on you", t.needs_you, None);
+            }
+            return ("Epic", t.foreground, None);
+        }
+        let state = graph::display_state(repo, ticket, live);
+        (state.label(), t.color(state), Some(state))
     }
-    fn view(
+    fn row_title(
         &self,
-        axis: Axis,
-        t: Theme,
+        repo: Option<&docket_core::Repository>,
         shell: &Shell,
-        repo: &docket_core::Repository,
-        cx: &Context<Shell>,
-    ) -> impl IntoElement + use<> {
-        let (label, color) = self.status(shell, repo, t);
-        let root = repo.root.clone();
-        let picked = shell.selected.as_deref() == Some(&self.id)
-            && shell.repo().is_some_and(|r| r.root == root);
-        let id = self.id.clone();
-        let marker = if self.single { "¹" } else { "" };
-        let meta = format!("{}{marker}", self.id);
-        let title = strip()
+        actions: Option<Div>,
+        t: Theme,
+    ) -> Div {
+        let idle = elapsed(self.idle, self.age);
+        strip()
             .w_full()
-            .h(px(24.))
+            .gap_3()
+            .h(px(26.))
             .when(
-                repo.owner_hold(&self.id, shell.live.as_ref()).is_none(),
-                |d| d.children(Shell::go_marker(repo, &self.id, t)),
+                repo.is_none()
+                    && shell
+                        .machines
+                        .far_row(&self.id)
+                        .is_some_and(|r| r.approved_by.is_some() && r.hold.is_none()),
+                |d| d.child(Shell::approval_marker("Approved".into(), t)),
             )
             .child(
                 div()
@@ -295,49 +290,254 @@ impl Row {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .text_base()
                     .child(self.title.clone()),
-            );
-        let facts = div()
-            .flex_1()
-            .min_w_0()
-            .text_xs()
-            .text_color(rgb(t.muted))
-            .child(div().truncate().child(format!("{meta} · {label}")))
-            .child(div().truncate().child(elapsed(self.idle, self.age)));
-        let actions = strip().w_full().h(px(38.)).child(facts).child(
-            strip()
-                .w(px(300.))
-                .justify_end()
-                .child(self.controls(shell, repo, t, picked, cx)),
-        );
+            )
+            .when(
+                repo.is_some_and(|repo| {
+                    repo.get(&self.id)
+                        .is_some_and(|t| t.ticket_type != docket_core::TicketType::Epic)
+                        && repo.owner_hold(&self.id, shell.live.as_ref()).is_some()
+                }),
+                |row| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(rgb(t.needs_you))
+                            .child("Waiting on you"),
+                    )
+                },
+            )
+            .children(actions)
+            .child(
+                div()
+                    .map(crate::hit!(format!("{} {idle}", self.id)))
+                    .flex_none()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(if self.idle.is_some() {
+                        t.needs_you
+                    } else {
+                        t.muted
+                    }))
+                    .child(idle),
+            )
+    }
+    fn view(
+        &self,
+        chart: &Chart,
+        t: Theme,
+        shell: &Shell,
+        lane: Lane<'_>,
+        cx: &Context<Shell>,
+    ) -> impl IntoElement + use<> {
+        let id = self.id.clone();
+        let (repo, status) = match lane {
+            Lane::Local(r) => (Some(r), self.status(shell, r, t)),
+            Lane::Far(item) => (
+                None,
+                match item.state.as_str() {
+                    _ if item.stale_claim => ("claimed, nothing running", t.needs_you, None),
+                    _ if item.ticket_type == "epic" => ("Epic", t.foreground, None),
+                    "ready" => ("Ready", t.colors[1], None),
+                    "building" => ("Building", t.colors[0], None),
+                    _ => ("Blocked", t.colors[2], None),
+                },
+            ),
+        };
+        let root = repo.map(|r| r.root.clone());
+        let picked = shell.selected.as_deref() == Some(&id)
+            && root
+                .as_ref()
+                .is_some_and(|path| shell.repo().is_some_and(|r| &r.root == path));
+        let key = root.clone().map(|root| (root, id.clone()));
+        let (shown, focus, feedback) = if let (Some(repo), Some(key)) = (repo, &key) {
+            (
+                shell.triage.hovered.as_ref() == Some(key)
+                    || shell.triage.focused.as_ref() == Some(key),
+                shell.triage.groups.get(key),
+                self.feedback(shell, repo, t, cx),
+            )
+        } else {
+            (
+                shell.machines.show_tools(&id),
+                shell.machines.tool_focus(&id),
+                shell.machines.timeline_prompt(&id, t, cx),
+            )
+        };
+        let hover_id = id.clone();
+        let (label, _, state) = status;
+        let done = state == Some(State::Closed) || label == "Closed";
+        let actions = (feedback.is_none() && !done).then(|| {
+            self.actions(
+                repo,
+                shell.machines.timeline_control(&id).as_ref(),
+                t,
+                shown,
+                cx,
+            )
+        });
+        let title = self.row_title(repo, shell, actions, t);
+        let facts = match repo {
+            Some(repo) => self.local_facts(chart, shown, t, status, (repo, shell)),
+            None => self.facts(chart, shown, t, status),
+        };
+        let wash = t.wash(t.accent, 18);
         strip()
             .id(SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
             .flex_col()
             .items_start()
-            .group("timeline-row")
-            .when(matches!(label, "Backlog" | "Closed"), |s| {
-                s.text_color(rgb(t.muted))
-            })
+            .when_some(focus, InteractiveElement::track_focus)
+            .on_hover(cx.listener(move |s, over: &bool, _, cx| {
+                if key.is_none() {
+                    s.machines.hover_tool(&hover_id, *over);
+                } else if *over {
+                    s.triage.hovered.clone_from(&key);
+                } else if s.triage.hovered == key {
+                    s.triage.hovered = None;
+                }
+                cx.notify();
+            }))
+            .when(done || label == "Backlog", |s| s.text_color(rgb(t.muted)))
             .rounded_md()
-            .h(pixels(LINE + 56))
-            .justify_between()
-            .pb(px(3.))
-            .pl(px(7.))
-            .pr(px(36.))
-            .border_l(pixels(BORDER))
-            .border_color(rgb(color))
+            .relative()
+            .mb_1()
+            .px_3()
+            .py_2()
             .bg(rgb(if picked { t.border } else { t.surface }))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(t.border)))
+            .when(shown, |s| s.bg(rgb(wash)))
             .on_click(cx.listener(move |s, _, _, cx| {
-                if s.target_project(&root) {
-                    s.activate(Event::Pick, Some(id.clone()), cx);
+                if let Some(root) = &root {
+                    if s.target_project(root) {
+                        s.activate(Event::Pick, Some(id.clone()), cx);
+                    }
+                } else {
+                    s.open_far_work(&id, cx);
                 }
             }))
             .child(title)
-            .child(actions)
-            .child(self.track(axis, t))
+            .child(facts)
+            .when_some(feedback, |s, field| {
+                s.child(
+                    div()
+                        .id("feedback")
+                        .w_full()
+                        .mt_1()
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(field),
+                )
+            })
+    }
+    fn local_facts(
+        &self,
+        chart: &Chart,
+        shown: bool,
+        t: Theme,
+        (label, color, state): (&'static str, u32, Option<State>),
+        (repo, shell): (&docket_core::Repository, &Shell),
+    ) -> Div {
+        let approval = if repo.owner_hold(&self.id, shell.live.as_ref()).is_none() {
+            Shell::go_marker(repo, &self.id, t)
+        } else {
+            None
+        };
+        let number = strip()
+            .w(px(116.))
+            .gap_1()
+            .child(
+                strip()
+                    .min_w_0()
+                    .flex_1()
+                    .text_color(rgb(t.accent))
+                    .child(
+                        div()
+                            .map(crate::hit!(format!("{} number", self.id)))
+                            .min_w_0()
+                            .truncate()
+                            .child(self.id.clone()),
+                    )
+                    .when(self.single, |d| d.child(chart::one_commit(t).flex_none())),
+            )
+            .child(crate::number::timeline_copy(&self.id, shown, t));
+        strip()
+            .w_full()
+            .gap_3()
+            .h(px(30.))
+            .child(
+                strip()
+                    .w(pixels(LOCAL_METADATA))
+                    .gap_1()
+                    .text_xs()
+                    .child(number)
+                    .child(
+                        div()
+                            .map(crate::hit!(format!("{} state", self.id)))
+                            .map(crate::hit!(format!("Timeline {} {label}", self.id)))
+                            .min_w(px(48.))
+                            .max_w(px(112.))
+                            .flex_none()
+                            .truncate()
+                            .text_color(rgb(color))
+                            .when_some(state, |cell, state| {
+                                cell.flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(t.state_mark_sized(state, 11.).flex_none())
+                            })
+                            .child(div().min_w_0().truncate().child(label)),
+                    )
+                    .children(approval.map(Styled::px_0)),
+            )
+            .child(chart.local_track(self, t))
+    }
+    fn facts(
+        &self,
+        chart: &Chart,
+        shown: bool,
+        t: Theme,
+        (label, color, state): (&'static str, u32, Option<State>),
+    ) -> Div {
+        strip()
+            .w_full()
+            .gap_3()
+            .h(px(30.))
+            .text_sm()
+            .child(self.number(shown, t))
+            .child(
+                div()
+                    .map(crate::hit!(format!("{} state", self.id)))
+                    .map(crate::hit!(format!("Timeline {} {label}", self.id)))
+                    .w(px(72.))
+                    .flex_none()
+                    .truncate()
+                    .text_color(rgb(color))
+                    .when_some(state, |cell, state| {
+                        cell.flex()
+                            .items_center()
+                            .gap_1()
+                            .child(t.state_mark_sized(state, 11.))
+                    })
+                    .child(label),
+            )
+            .child(chart.track(self, t))
+    }
+    fn number(&self, shown: bool, t: Theme) -> Div {
+        let marker = if self.single { "¹" } else { "" };
+        strip()
+            .w(px(152.))
+            .gap_1()
+            .child(
+                div()
+                    .map(crate::hit!(format!("{} number", self.id)))
+                    .pr_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(t.accent))
+                    .child(format!("{}{marker}", self.id)),
+            )
+            .child(crate::number::timeline_copy(&self.id, shown, t))
     }
     fn track(&self, axis: Axis, t: Theme) -> Div {
         let mut track = div()
@@ -386,7 +586,7 @@ impl Row {
                         .top(pixels(LINE - 2))
                         .w(pixels(axis.width.saturating_sub(x)))
                         .h(px(4.))
-                        .bg(rgb(t.muted)),
+                        .bg(rgb(t.needs_you)),
                 );
         }
         if axis.visible(self.age) {
@@ -411,12 +611,13 @@ impl Row {
                     .top(pixels(LINE - 4))
                     .size(px(8.))
                     .rounded_full()
-                    .bg(rgb(t.foreground)),
+                    .bg(rgb(t.accent)),
             );
         }
         self.annotations(track, axis, t)
     }
     fn annotations(&self, mut track: Div, axis: Axis, t: Theme) -> Div {
+        let [_, ready, _] = t.colors;
         // Separate coincident events without losing their date on the track.
         let stem = |days, y, color| {
             div()
@@ -442,13 +643,13 @@ impl Row {
             );
         }
         if let Some(days) = self.since.filter(|d| axis.visible(*d)) {
-            track = track.child(stem(days, LINE, t.muted)).child(
+            track = track.child(stem(days, LINE, ready)).child(
                 div()
                     .absolute()
                     .left(pixels(axis.x(days).saturating_sub(3)))
                     .top(pixels(LINE + 8))
                     .size(px(6.))
-                    .bg(rgb(t.muted)),
+                    .bg(rgb(ready)),
             );
         }
         track
@@ -462,8 +663,8 @@ mod tests {
     #[test]
     fn elapsed_omits_unknown_idle() {
         assert_eq!(elapsed(None, 0), "created today");
-        assert_eq!(elapsed(None, 1), "1 day old");
-        assert_eq!(elapsed(Some(1), 12), "idle 1 day, 12 days old");
-        assert_eq!(elapsed(Some(3), 40), "idle 3 days, 40 days old");
+        assert_eq!(elapsed(None, 1), "1d old");
+        assert_eq!(elapsed(Some(1), 12), "1d idle");
+        assert_eq!(elapsed(Some(3), 40), "3d idle");
     }
 }

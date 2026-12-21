@@ -1,53 +1,83 @@
 //! Decisions scrolls in whole tabs. Pixel scrolling would clip labels and counts.
 use super::{
     Event as Nav, Shell, Theme,
-    panes::{group, tab},
+    panes::{tab, tab_row},
 };
+use crate::menu::{Subject, mark};
 use gpui::{AvailableSpace, Div, MouseButton, Pixels, Window, prelude::*, px, size};
 use std::ops::Range;
 
-// Each hidden side reserves the same space regardless of the count.
+// Answered never contributes a pending count, so its chevron needs no badge slot.
 const EDGE: u32 = 40;
-const GAP: u32 = 4;
+fn edge_width(hidden: &[Item]) -> u32 {
+    match hidden {
+        [] => 0,
+        [item] if item.event.is_none() => 24,
+        _ => EDGE,
+    }
+}
 
 pub(super) struct Item {
     pub label: &'static str,
     pub event: Option<Nav>,
     pub active: bool,
     pub count: usize,
+    pub unread: bool,
 }
 impl Item {
     fn button(&self, t: Theme, selected: bool) -> gpui::Stateful<Div> {
         if self.event.is_some() {
             super::panes::decision_tab(t, self.label, selected, self.count)
+                .when(self.unread, |tab| {
+                    tab.child(Theme::spot(t.identity).map(crate::hit!("Needs you unread")))
+                })
         } else {
             tab(t, self.label, selected)
                 .flex_none()
-                .when(self.count > 0, |d| d.child(format!("({})", self.count)))
+                // History shows the exact total as plain muted text, not an attention badge.
+                .when(self.count > 0, |d| {
+                    d.child(
+                        gpui::div()
+                            .map(crate::hit!(format!("{} count {}", self.label, self.count)))
+                            .font_weight(gpui::FontWeight::NORMAL)
+                            .text_color(gpui::rgb(t.muted))
+                            .child(format!("({})", self.count)),
+                    )
+                })
         }
     }
 }
 
+// Keep the leading tab stable while dragging. Trade trailing padding
+// for another whole tab only if that actually saves a scroll.
+fn fit_tabs(widths: &mut Vec<(u32, u32)>, width: u32) -> bool {
+    let saving = (Theme::TAB_PAD - Theme::SNUG_TAB_PAD) * 2;
+    let mut compact = widths.clone();
+    for (tab, _) in compact.iter_mut().skip(1) {
+        *tab = tab.saturating_sub(saving);
+    }
+    let snug =
+        (0..widths.len()).any(|start| end(&compact, start, width) > end(widths, start, width));
+    if snug {
+        *widths = compact;
+    }
+    snug
+}
+
 // Keep checking through the last tab: fitting it frees the right chevron.
-// group() has two 12 px gutters and a 4 px gap between children.
-fn end(widths: &[u32], start: usize, width: u32) -> usize {
-    let mut used = 24_u32;
+// group() has two 4 px gutters. The tabs carry their own padding.
+fn end(widths: &[(u32, u32)], start: usize, width: u32) -> usize {
+    let mut used = 8_u32;
     if start > 0 {
-        used = used.saturating_add(EDGE).saturating_add(GAP);
+        used = used.saturating_add(EDGE);
     }
     let mut end = start.saturating_add(1);
-    for (i, w) in widths.iter().enumerate().skip(start) {
-        used = used.saturating_add(*w);
+    for (i, &(w, reserve)) in widths.iter().enumerate().skip(start) {
+        used = used.saturating_add(w);
         let next = i.saturating_add(1);
-        let reserve = if next == widths.len() {
-            0
-        } else {
-            EDGE.saturating_add(GAP)
-        };
         if used.saturating_add(reserve) <= width {
             end = next;
         }
-        used = used.saturating_add(GAP);
     }
     end
 }
@@ -85,7 +115,13 @@ impl Default for Strip {
     }
 }
 impl Strip {
-    fn visible(&mut self, widths: &[u32], repo: usize, active: usize, width: u32) -> Range<usize> {
+    fn visible(
+        &mut self,
+        widths: &[(u32, u32)],
+        repo: usize,
+        active: usize,
+        width: u32,
+    ) -> Range<usize> {
         let context = (repo, active, width);
         let reveal = self.context.replace(context) != Some(context);
         let last = (0..widths.len())
@@ -138,7 +174,7 @@ fn edge(t: Theme, hidden: &[Item], right: bool, cx: &Context<Shell>) -> gpui::St
         .filter(|item| item.event.is_some())
         .fold(0usize, |sum, item| sum.saturating_add(item.count));
     tab(t, label, active)
-        .w(Pixels::from(f64::from(EDGE)))
+        .w(Pixels::from(f64::from(edge_width(hidden))))
         .when(right, Styled::ml_auto)
         .text_size(px(18.))
         .line_height(px(20.))
@@ -163,33 +199,78 @@ fn edge(t: Theme, hidden: &[Item], right: bool, cx: &Context<Shell>) -> gpui::St
 }
 
 impl Shell {
-    pub(super) fn decision_tabs(
+    fn tab_range(
         &mut self,
+        items: &[Item],
         t: Theme,
         w: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let width = u32::from(self.size.width);
-        let width = if self.split_visible() {
-            width.saturating_sub(self.ticket_width()).saturating_sub(1)
-        } else {
-            width
-        };
-        let items = self.decision_items();
+    ) -> (usize, bool, Range<usize>) {
+        let width = self.decision_width();
         let active = items
             .iter()
             .position(|item| item.active)
             .unwrap_or_default();
         let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-        let widths: Vec<_> = items
+        let mut widths: Vec<_> = items
             .iter()
-            .map(|item| {
-                let mut button = item.button(t, false).text_size(px(13.)).into_any_element();
-                u32::from(button.layout_as_root(space, w, cx).width.ceil())
+            .enumerate()
+            .map(|(i, item)| {
+                let mut button = item
+                    .button(t, true)
+                    .font_family(crate::theme::font(cx))
+                    .into_any_element();
+                let tab = u32::from(button.layout_as_root(space, w, cx).width.ceil());
+                let hidden = items.get(i.saturating_add(1)..).unwrap_or_default();
+                (tab, edge_width(hidden))
             })
             .collect();
+        let snug = fit_tabs(&mut widths, width);
         let visible = self.strip.visible(&widths, self.repo, active, width);
-        let mut tabs = group(t).flex_nowrap().map(crate::hit!("Decision strip"));
+        (active, snug, visible)
+    }
+    fn pick_decision_tab(
+        &mut self,
+        label: &str,
+        event: Option<Nav>,
+        far: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.strip.state == State::Dragging {
+            return;
+        }
+        if far {
+            if let Some(event) = event {
+                self.far_decision(event, cx);
+            }
+        } else if label == "Needs you" {
+            self.show_needs_you(w, cx);
+        } else if label == "Inbox" {
+            self.show_messages(cx);
+        } else if label == "Results" {
+            self.show_results(cx);
+        } else if let Some(event) = event {
+            self.navigate(event, cx);
+        } else {
+            self.show_answers(cx);
+        }
+    }
+    pub(crate) fn decision_tabs(
+        &mut self,
+        t: Theme,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let far = self.machines.selected.is_some();
+        let reading = if far {
+            self.machines.reading()
+        } else {
+            self.desk.layout.reading()
+        };
+        let items = self.decision_items();
+        let (active, snug, visible) = self.tab_range(&items, t, w, cx);
+        let mut tabs = tab_row(t).flex_nowrap().map(crate::hit!("Decision strip"));
         if let Some(hidden) = items.get(..visible.start).filter(|h| !h.is_empty()) {
             tabs = tabs.child(edge(t, hidden, false, cx));
         }
@@ -199,19 +280,28 @@ impl Shell {
             .filter(|(i, _)| visible.contains(i))
         {
             let event = item.event;
+            let label = item.label;
+            let disabled = far && (matches!(label, "Inbox" | "Results") || event.is_none());
             let button = item
-                .button(t, i == active && !self.desk.layout.reading())
-                .map(crate::hit!(format!("tab {} {}", item.label, item.count)))
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    if s.strip.state == State::Dragging {
-                        return;
-                    }
-                    if let Some(event) = event {
-                        s.navigate(event, cx);
-                    } else {
-                        s.show_answers(cx);
-                    }
+                .button(t, i == active && !reading)
+                .when(snug && i != 0, |d| {
+                    d.px(Pixels::from(f64::from(Theme::SNUG_TAB_PAD)))
+                })
+                .when(
+                    !far && label != "Needs you" && (i != active || reading),
+                    |d| d.child(mark(cx, Subject::Tab(item.label, event))),
+                )
+                .map(crate::hit!(format!("tab {} {}", item.label, item.count)));
+            if disabled {
+                let reason = format!("{} is not available from another machine yet.", item.label);
+                tabs = tabs.child(button.cursor_default().opacity(0.5).tooltip(move |_, cx| {
+                    cx.new(|_| crate::connection::Tip(reason.clone(), t)).into()
                 }));
+                continue;
+            }
+            let button = button.on_click(cx.listener(move |s, _, w, cx| {
+                s.pick_decision_tab(label, event, far, w, cx);
+            }));
             tabs = tabs.child(button);
         }
         if let Some(hidden) = items.get(visible.end..).filter(|h| !h.is_empty()) {

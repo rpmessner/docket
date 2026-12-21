@@ -7,11 +7,15 @@ use std::{
     io::{self, IsTerminal, Write},
 };
 
+pub(super) const OWNER: &str = "--owner";
+pub(super) const OWNER_ALIAS: &str = "--ryan";
+
 pub(super) struct Args<'a> {
     pub cmd: &'static Command,
     pub json: bool,
     pub words: Vec<&'a str>,
     pub step_evidence: Vec<String>,
+    pub step_fields: Vec<(&'a str, &'a str)>,
     pub options: BTreeMap<&'a str, &'a str>,
 }
 
@@ -23,6 +27,13 @@ pub(super) enum Request<'a> {
     Run(Args<'a>),
 }
 
+fn option_value<'a>(key: &str, value: &'a str) -> &'a str {
+    if key == "--status" && value.eq_ignore_ascii_case("backlog") {
+        "deferred"
+    } else {
+        value
+    }
+}
 fn filter(arg: &str) -> bool {
     let key = arg.split_once('=').map_or(arg, |(key, _)| key);
     crate::catalog::FILTERS
@@ -52,6 +63,13 @@ pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
             "--" if current.is_some_and(|cmd| cmd.job == Job::Write) => prefix.push(word),
             _ if current.is_some_and(|cmd| cmd.flags.iter().any(|(key, _, _)| *key == word)) => {
                 prefix.push(word);
+                // The machine name belongs to ui, not its subcommand lookup.
+                if word == "--machine"
+                    && current.is_some_and(|cmd| cmd.path == "ui")
+                    && args.peek().is_some_and(|name| !name.starts_with("--"))
+                {
+                    break;
+                }
             }
             "--version"
                 if current.is_none()
@@ -91,7 +109,8 @@ pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
     if asking {
         return Err(help::error(current, &"unexpected help argument"));
     }
-    if cmd.path != "ui" && help::children(cmd.path).next().is_some() {
+    // `ui` and `capacity` run bare; their subcommands are optional.
+    if !matches!(cmd.path, "ui" | "capacity") && help::children(cmd.path).next().is_some() {
         return Err(help::error(current, &"missing subcommand"));
     }
     if prefix.first().is_some_and(|word| filter(word)) && !matches!(cmd.path, "ls" | "ready") {
@@ -111,6 +130,12 @@ pub(super) fn parse(input: &[String]) -> io::Result<Request<'_>> {
     options(cmd, json, prefix.into_iter().chain(args))
 }
 
+fn grouped_step_field(key: &str) -> bool {
+    matches!(
+        key,
+        "--action" | "--run" | "--expect" | "--note" | "--warning" | "--image"
+    )
+}
 fn options<'a>(
     cmd: &'static Command,
     json: bool,
@@ -124,6 +149,7 @@ fn options<'a>(
         words: Vec::new(),
         options: BTreeMap::new(),
         step_evidence: vec![],
+        step_fields: vec![],
     };
     let mut tail = args.peekable();
     let mut warned = false;
@@ -142,9 +168,9 @@ fn options<'a>(
                 if cmd.path == "question new" && key == "--pull" {
                     return Err(help::error(current, &crate::question::PULL_REFUSAL));
                 }
-                let key = if arg == "--ryan"
+                let key = if arg == OWNER_ALIAS
                     && !cmd.path.starts_with("step ")
-                    && cmd.flags.iter().any(|f| f.0 == "--owner")
+                    && cmd.flags.iter().any(|f| f.0 == OWNER)
                 {
                     if !warned {
                         writeln!(
@@ -153,7 +179,7 @@ fn options<'a>(
                         )?;
                         warned = true;
                     }
-                    "--owner"
+                    OWNER
                 } else {
                     key
                 };
@@ -188,18 +214,13 @@ fn options<'a>(
                         result.words.extend(tail);
                         break;
                     }
+                } else if cmd.path == "step create" && grouped_step_field(key) {
+                    result.step_fields.push((key, value));
                 } else if key == "--evidence" {
                     result.step_evidence.push(value.to_owned());
                 } else if result
                     .options
-                    .insert(
-                        key,
-                        if key == "--status" && value.eq_ignore_ascii_case("backlog") {
-                            "deferred"
-                        } else {
-                            value
-                        },
-                    )
+                    .insert(key, option_value(key, value))
                     .is_some()
                     && cmd.job == Job::Write
                 {
@@ -224,6 +245,7 @@ impl Args<'_> {
             | "repo status"
             | "repo withdraw"
             | "init"
+            | "branch"
             | "capacity"
             | "stalled"
             | "ls"
@@ -231,19 +253,23 @@ impl Args<'_> {
             | "unpark"
             | "park-unmarked"
             | "copy-records"
+            | "registry adopt"
             | "ages"
             | "ready"
             | "check"
+            | "pull pair"
             | "ui"
             | "ui install-launcher"
             | "ui state"
             | "ui events" => self.words.is_empty(),
             "ui send" => !self.words.is_empty(),
+            "pull check-body" => self.words.len() >= 4,
             "tree" | "graph" | "pull sent-back" => self.words.len() <= 1,
             "go" if self.options.contains_key("--migrate") => {
                 self.words.is_empty() && !self.options.contains_key("--clear")
             }
-            "pull show" | "ui shot" | "show" | "update" | "reopen" | "go" | "close" => {
+            "pull verify-design" | "pull show" | "pull unpair" | "ui shot" | "show" | "update"
+            | "reopen" | "go" | "close" | "score" | "slot self" | "slot release" => {
                 self.words.len() == 1
             }
             "stage" => {
@@ -254,7 +280,10 @@ impl Args<'_> {
                 self.words.len() == 1
                     || (self.words.is_empty() && self.options.contains_key("--title"))
             }
-            "note" | "dep add" | "dep rm" => self.words.len() == 2,
+            "note" | "dep add" | "dep rm" | "slot ask" | "slot launch-failed" => {
+                self.words.len() == 2
+            }
+            "slot redeem" => self.words.len() == 3,
             _ => true,
         };
         if !valid {

@@ -5,6 +5,7 @@ mod ls;
 mod new;
 pub(super) const PULL_REFUSAL: &str = "Pull requests are approved on the Pull requests tab. If the repo isn't listed, name the pull request to the owner in chat or ask for the repo to be added; do not file a question.";
 mod reopen;
+mod report;
 mod show;
 mod wait;
 mod withdraw;
@@ -28,6 +29,7 @@ pub(super) fn run(path: &str, tail: &[String], json: bool) -> Result<ExitCode, C
         "reopen" => reopen::run(&store, tail, json)?,
         "withdraw" => withdraw::run(&store, tail, json)?,
         "wait" => return wait::run(&store, tail, json),
+        "review report" => report::run(&store, tail, json)?,
         _ => return Err(usage("unknown question command").into()),
     }
     Ok(ExitCode::SUCCESS)
@@ -39,7 +41,14 @@ fn change(
     role: Option<docket_core::Role>,
     json: bool,
 ) -> Result<(), CliError> {
-    let result = store.change(id, action, role)?;
+    report_change(store, store.change(id, action, role)?, json)
+}
+fn report_change(
+    store: &Questions,
+    result: docket_core::question::Change,
+    json: bool,
+) -> Result<(), CliError> {
+    let id = &result.question.header.id;
     if let Some(message) = result.notification {
         let route = docket_core::coordinator::Config::read()
             .map(|config| config.resolve(store.root(), &docket_core::herdr::snapshot()));
@@ -107,7 +116,26 @@ fn response(action: &Action) -> String {
         Action::AddEvidence(items) => format!("added evidence: {}", items.join(", ")),
         Action::Reopen => "reopened".into(),
         Action::Withdraw => "withdrawn".into(),
+        Action::Review(verdict) => verdict_text(verdict),
     }
+}
+// The build reads a send-back here: each comment names its note and section.
+fn verdict_text(v: &docket_core::question::review::Verdict) -> String {
+    use docket_core::question::review::Decision;
+    let head = match (v.decision, v.next) {
+        (Decision::SendBack, _) => format!("sent back with {} comment(s)", v.comments.len()),
+        (Decision::Accept, Some(next)) => format!("accepted · {}", next.name()),
+        (Decision::Accept, None) => "accepted".into(),
+    };
+    let lines = v.comments.iter().map(|c| {
+        let at = if c.section.is_empty() {
+            c.note.clone()
+        } else {
+            format!("{} § {}", c.note, c.section)
+        };
+        format!("\n    - {at}: {}", c.text.replace('\n', "\n      "))
+    });
+    std::iter::once(head).chain(lines).collect()
 }
 fn display(q: &Question, json: bool) -> Result<(), CliError> {
     render(q, json).map_err(CliError::Stdout)
@@ -171,7 +199,8 @@ fn render(q: &Question, json: bool) -> io::Result<()> {
             | Action::RequestEvidence
             | Action::AddEvidence(_)
             | Action::Reopen
-            | Action::Withdraw => "",
+            | Action::Withdraw
+            | Action::Review(_) => "",
         };
         writeln!(out, "{}  {label}{}", entry.at, response(&entry.action))?;
     }

@@ -1,7 +1,7 @@
 //! One return position, filter and keyboard grid for both ticket maps.
 use crate::{Shell, theme::Theme};
 use docket_core::graph::EpicGroup;
-use gpui::{Div, FocusHandle, ScrollHandle, div, prelude::*, rgb};
+use gpui::{Div, FocusHandle, ScrollHandle, div, prelude::*, px, rgb};
 use std::collections::BTreeMap;
 
 docket_fsm::machine! {
@@ -38,10 +38,10 @@ pub(crate) struct Origin {
     pub id: String,
     pub offset: gpui::Point<gpui::Pixels>,
     pub expanded: Option<String>,
-    pub camera: Option<crate::graph::Camera>,
+    pub camera: crate::graph::Framing,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Overview {
     mode: Option<State>,
     board_mode: Option<State>,
@@ -49,15 +49,24 @@ pub(crate) struct Overview {
     pub scroll: ScrollHandle,
     pub expanded: Option<String>,
     pub highlight: Option<String>,
+    hovered: Option<String>,
+    focused: Option<String>,
     pub history: Vec<Origin>,
     requested: gpui::Pixels,
     tiles: BTreeMap<String, FocusHandle>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum TileSource<'a> {
+    Local(Option<&'a std::path::Path>),
+    Far(&'a str),
+}
+
 pub(crate) trait Item {
+    const BOARD: bool = false;
     fn id(&self) -> &str;
     fn group(&self) -> EpicGroup;
-    fn content(&self, t: Theme) -> Div;
+    fn content(&self, t: Theme, badge: Option<Div>, selected: bool) -> Div;
 }
 
 // Pick in map order without changing the order of the arrow buttons.
@@ -78,15 +87,18 @@ fn group_title(name: &str, items: &[&impl Item]) -> String {
     {
         name.to_owned()
     } else {
-        format!("{name} · {}", items.len())
+        format!("{name} {}", Theme::count_bracket(items.len()))
     }
 }
 
-fn columns(width: u32) -> usize {
+fn columns(width: u32, board: bool) -> usize {
+    if board {
+        return 1;
+    }
     match width {
-        0..=499 => 1,
-        500..=749 => 2,
-        750..=999 => 3,
+        0..=599 => 1,
+        600..=899 => 2,
+        900..=1199 => 3,
         _ => 4,
     }
 }
@@ -104,6 +116,8 @@ impl Overview {
             requested: self.requested,
             expanded: self.expanded.clone(),
             highlight: self.highlight.clone(),
+            hovered: self.hovered.clone(),
+            focused: self.focused.clone(),
             history: self.history.clone(),
             tiles: BTreeMap::new(),
         }
@@ -206,15 +220,24 @@ impl Overview {
         }
         Ok((mode, next))
     }
+    pub(crate) fn group_items<'a, I: Item>(
+        &self,
+        items: &'a [I],
+        group: EpicGroup,
+    ) -> impl DoubleEndedIterator<Item = (usize, &'a I)> {
+        let included = self.includes(group);
+        items.iter().enumerate().filter(move |(_, item)| {
+            included && item.id() != crate::board::UNASSIGNED && item.group() == group
+        })
+    }
     fn groups<'a, I: Item>(
         &self,
         items: &'a [I],
     ) -> impl Iterator<Item = (&'static str, Vec<&'a I>)> {
         let epics = FILTERS.into_iter().filter_map(|(name, group)| {
-            let group = group.filter(|g| self.includes(*g))?;
-            let items: Vec<_> = items
-                .iter()
-                .filter(|d| d.id() != crate::board::UNASSIGNED && d.group() == group)
+            let items: Vec<_> = self
+                .group_items(items, group?)
+                .map(|(_, item)| item)
                 .collect();
             (!items.is_empty()).then_some((name, items))
         });
@@ -225,16 +248,17 @@ impl Overview {
             .map(|d| ("Outside epics", vec![d]));
         epics.chain(outside)
     }
+    pub(crate) fn tile_focused(&self, id: &str, window: &gpui::Window) -> bool {
+        self.tiles.get(id).is_some_and(|h| h.is_focused(window))
+    }
     pub(crate) fn reveal_tile(&self, items: &[impl Item], window: &gpui::Window, width: u32) {
-        self.scroll_to(items, width, |d| {
-            self.tiles.get(d.id()).is_some_and(|h| h.is_focused(window))
-        });
+        self.scroll_to(items, width, |d| self.tile_focused(d.id(), window));
     }
     pub(crate) fn scroll_to<I: Item>(&self, items: &[I], width: u32, matches: impl Fn(&I) -> bool) {
         let mut row = 0_usize;
         for (_, items) in self.groups(items) {
             row = row.saturating_add(1);
-            for chunk in items.chunks(columns(width)) {
+            for chunk in items.chunks(columns(width, I::BOARD)) {
                 if chunk.iter().any(|d| matches(d)) {
                     self.scroll.scroll_to_item(row);
                     return;
@@ -250,6 +274,11 @@ impl Overview {
         window: &mut gpui::Window,
         cx: &mut Context<Shell>,
     ) {
+        self.focused = self
+            .tiles
+            .iter()
+            .find(|(_, h)| h.is_focused(window))
+            .map(|(id, _)| id.clone());
         if self.on_map() {
             for d in items {
                 self.tiles
@@ -274,7 +303,11 @@ impl Overview {
         for (label, group) in FILTERS {
             row = row.child(t.filter(label, self.filter == group).on_click(cx.listener(
                 move |s, _, _, cx| {
-                    drop(s.epic_map(Some(label), None));
+                    if s.machines.selected.is_some() {
+                        s.machines.far_map(Some(label));
+                    } else {
+                        drop(s.epic_map(Some(label), None));
+                    }
                     cx.notify();
                 },
             )));
@@ -284,35 +317,29 @@ impl Overview {
     pub(crate) fn tiles<I: Item>(
         &self,
         items: &[I],
+        source: TileSource<'_>,
         width: u32,
         t: Theme,
         cx: &Context<Shell>,
-        links: impl Fn(&I) -> Option<Div>,
+        extras: impl Fn(&I) -> (Option<Div>, Option<Div>, Option<Div>),
     ) -> Div {
-        let columns = columns(width);
-        let mut list = div()
-            .id("epic-map")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap_2()
-            .px_4()
-            .pb_4()
-            .track_scroll(&self.scroll)
-            .overflow_y_scroll();
+        let columns = columns(width, I::BOARD);
+        let mut list = self.map_list().gap_2();
         let mut groups = self.groups(items).peekable();
         if groups.peek().is_none() {
             list = list.child("No matching epics. Choose All to see every epic.");
         }
         for (name, items) in groups {
+            let title = group_title(name, &items);
+            let heading = if I::BOARD {
+                crate::board::map_heading(name, title, t)
+            } else {
+                div().text_sm().text_color(rgb(t.muted)).child(title)
+            };
             list = list.child(
-                div()
+                heading
                     .flex_none()
-                    .text_sm()
-                    .text_color(rgb(t.muted))
-                    .map(crate::hit!(format!("map group {name}")))
-                    .child(group_title(name, &items)),
+                    .map(crate::hit!(format!("map group {name}"))),
             );
             for chunk in items.chunks(columns) {
                 let mut line = div()
@@ -321,34 +348,78 @@ impl Overview {
                     .gap_2()
                     .flex_none();
                 for d in chunk {
-                    line = line.child(
-                        self.tile(*d, None, d.content(t), t, cx)
-                            .when_some(links(d), |tile, needs| tile.gap_1().child(needs)),
-                    );
+                    let (badge, links, below) = extras(d);
+                    let summary = self
+                        .tile(
+                            *d,
+                            source,
+                            d.content(t, badge, self.selected(d.id())),
+                            I::BOARD,
+                            t,
+                            cx,
+                        )
+                        .when_some(links, |tile, needs| tile.gap_1().child(needs));
+                    line = line.child(summary).children(below);
                 }
                 list = list.child(line);
             }
         }
-        div().flex().flex_col().flex_1().min_h_0().child(list)
+        self.map_viewport(list, t)
+    }
+    pub(crate) fn map_list(&self) -> gpui::Stateful<Div> {
+        div()
+            .id("epic-map")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .px_4()
+            .pb_4()
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll()
+    }
+    pub(crate) fn map_viewport(&self, list: gpui::Stateful<Div>, t: Theme) -> Div {
+        crate::scroll_cue::wrap(list, &self.scroll, t.background, t)
+            .map(crate::hit!("overview viewport"))
     }
     pub(crate) fn group_tiles(
         &self,
         items: &[crate::board::Project],
-        content: impl Fn(&crate::board::Project) -> Div,
+        content: impl Fn(&crate::board::Project, bool) -> Div,
         root: &std::path::Path,
         width: u32,
         t: Theme,
         cx: &Context<Shell>,
     ) -> Div {
+        self.group_rows(
+            items,
+            |item, selected| (content(item, selected), None),
+            TileSource::Local(Some(root)),
+            Some(width),
+            t,
+            cx,
+        )
+    }
+    // All projects uses Project summaries for both Graph's grid and Board's rows.
+    pub(crate) fn group_rows(
+        &self,
+        items: &[crate::board::Project],
+        content: impl Fn(&crate::board::Project, bool) -> (Div, Option<Div>),
+        source: TileSource<'_>,
+        graph_width: Option<u32>,
+        t: Theme,
+        cx: &Context<Shell>,
+    ) -> Div {
         let mut grid = div().flex().flex_col().gap_2().py_2();
-        let columns = columns(width);
+        let board = graph_width.is_none();
+        let columns = columns(graph_width.unwrap_or_default(), board);
         for (label, group) in self.groups(items) {
-            grid = grid.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(t.muted))
-                    .child(group_title(label, &group)),
-            );
+            let heading = group_title(label, &group);
+            grid = grid.child(if board {
+                crate::board::map_heading(label, heading, t)
+            } else {
+                div().text_xs().text_color(rgb(t.muted)).child(heading)
+            });
             for chunk in group.chunks(columns) {
                 grid = grid.child(
                     div()
@@ -356,7 +427,8 @@ impl Overview {
                         .grid_cols(u16::try_from(columns).unwrap_or(1))
                         .gap_2()
                         .children(chunk.iter().map(|d| {
-                            let mut tile = self.tile(*d, Some(root), content(d), t, cx);
+                            let (body, below) = content(d, self.selected(d.id()));
+                            let mut tile = self.tile(*d, source, body, board, t, cx);
                             for blocker in &d.summary.blockers {
                                 let prefix = blocker
                                     .repo
@@ -369,25 +441,55 @@ impl Overview {
                                     ),
                                 ));
                             }
-                            tile
+                            if let Some(rows) = below {
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(tile)
+                                    .child(rows)
+                                    .into_any_element()
+                            } else {
+                                tile.into_any_element()
+                            }
                         })),
                 );
             }
         }
         grid
     }
-    fn tile(
+    // A card shows its copy control while it is highlighted, hovered or focused.
+    pub(crate) fn selected(&self, id: &str) -> bool {
+        [&self.highlight, &self.hovered, &self.focused]
+            .iter()
+            .any(|v| v.as_deref() == Some(id))
+    }
+    pub(crate) fn tile<I: Item>(
         &self,
-        d: &impl Item,
-        root: Option<&std::path::Path>,
+        d: &I,
+        source: TileSource<'_>,
         content: Div,
+        board: bool,
         t: Theme,
         cx: &Context<Shell>,
     ) -> gpui::Stateful<Div> {
         let id = d.id().to_owned();
-        let key = id.clone();
-        let path = root.map(std::path::Path::to_owned);
-        let click = path.clone();
+        let target = id.clone();
+        let tracked = matches!(source, TileSource::Local(None));
+        let (path, project) = match source {
+            TileSource::Local(root) => (root.map(std::path::Path::to_owned), None),
+            TileSource::Far(key) => (None, Some(key.to_owned())),
+        };
+        let far = project.is_some();
+        let open = move |s: &mut Shell| {
+            if let Some(key) = &project {
+                s.machines.open_far_epic(key, &target);
+            } else {
+                s.open_tile(path.as_deref(), &target);
+            }
+        };
+        let press = open.clone();
+        let hover = id.clone();
         div()
             .id(gpui::SharedString::from(id.clone()))
             .flex()
@@ -411,26 +513,53 @@ impl Overview {
             .bg(rgb(t.surface))
             .cursor_pointer()
             .text_sm()
+            .when(board, |tile| {
+                let finished = d.group() == EpicGroup::Finished;
+                let bg = if finished { t.chrome } else { t.surface };
+                tile.group("board-number")
+                    .p(px(7.))
+                    .rounded(px(5.))
+                    .text_size(px(13.))
+                    .line_height(px(18.))
+                    .bg(rgb(bg))
+                    .when(self.highlight.as_ref() != Some(&id), |tile| {
+                        tile.border_color(rgb(bg))
+                    })
+            })
             .map(crate::hit!(format!("tile-{id}")))
             .hover(|s| s.border_color(rgb(t.accent)))
-            .when(root.is_some(), |d| d.focusable().tab_stop(true))
+            .when(!tracked, |d| d.focusable().tab_stop(true))
             .when_some(
-                self.tiles.get(&id).filter(|_| root.is_none()),
+                self.tiles.get(&id).filter(|_| tracked),
                 InteractiveElement::track_focus,
             )
             .focus(|s| s.border_color(rgb(t.accent)))
             .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
                 if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.is_held {
-                    s.open_tile(path.as_deref(), &key);
+                    press(s);
                     cx.stop_propagation();
                     cx.notify();
                 }
             }))
             .on_click(cx.listener(move |s, _, _, cx| {
-                s.open_tile(click.as_deref(), &id);
+                open(s);
                 cx.notify();
             }))
             .child(content)
+            .on_hover(cx.listener(move |s, over, _, cx| {
+                if far {
+                    return;
+                }
+                let current = &mut s.graph.map.hovered;
+                if *over {
+                    *current = Some(hover.clone());
+                } else if current.as_ref() == Some(&hover) {
+                    *current = None;
+                }
+                cx.notify();
+            }))
+            // Graph cards draw their own ID and copy control; the group reveals the copy icon.
+            .when(!board, |tile| tile.group("ticket-number"))
     }
 }
 
@@ -438,7 +567,11 @@ impl Theme {
     pub(crate) fn map_return(self, cx: &Context<Shell>) -> gpui::Stateful<Div> {
         self.button("epic-map-return", "Epic map".into(), false)
             .on_click(cx.listener(|s, _, _, cx| {
-                drop(s.epic_map(None, None));
+                if s.machines.selected.is_some() {
+                    s.machines.far_map(None);
+                } else {
+                    drop(s.epic_map(None, None));
+                }
                 cx.notify();
             }))
     }
@@ -447,6 +580,21 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn copy_reveal_follows_highlight_hover_and_focus() {
+        let mut overview = Overview::default();
+        assert!(!overview.selected("harb-1"));
+        overview.highlight = Some("harb-1".into());
+        assert!(overview.selected("harb-1"));
+        assert!(!overview.selected("harb-2"));
+        overview.highlight = None;
+        overview.hovered = Some("harb-1".into());
+        assert!(overview.selected("harb-1"));
+        overview.hovered = None;
+        overview.focused = Some("harb-1".into());
+        assert!(overview.selected("harb-1"));
+    }
+
     #[test]
     fn graph_first_uses_map_order_not_arrow_order() {
         use EpicGroup::{Active, CrossBlocked, Finished, Idle};

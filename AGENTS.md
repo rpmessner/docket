@@ -37,6 +37,11 @@ scripts/guard-text.sh
 python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
 
+`gate.sh` first takes one of the machine's gate slots (`scripts/gate_slot.py`: CPU count / 5,
+extra slots only while the load average is below the CPU count), so gates from different
+checkouts run side by side without an outer lock. Each check prints `gate: <step> <s>s`.
+`DOCKET_GATE_SLOTS` overrides the count.
+
 All crates inherit `[workspace.lints]`. Core has no terminal, window, async runtime,
 database or network dependencies. CLI and window may depend on core; core never
 imports them, and window never imports CLI. The gate builds GPUI through the window

@@ -85,18 +85,22 @@ Change tickets
   close, reopen         Close a ticket with a reason or reopen it.
   stage, dep, doc path  Set a stage, manage blockers or find a document path.
 Questions and steps for the owner
+  message               File or read an agent message in Inbox.
   question, step        Ask for a decision or request an action.
+  step create           Group instructions with --action, --run and --expect.
 Approval
   go                    Give or remove approval as the owner.
   triage                Review idle work or park a ticket in Backlog.
   park, unpark          Pause this whole project or bring it back as the owner.
   pull                  Check pull request approvals and requests for fixes.
 Builds and capacity
+  branch, work-branch   Show the target branch or register it as the owner.
   capacity, build-limit Check available slots or set a limit as the owner.
   stalled, coordinator  Find stalled work or its coordinator.
   hold, release         Record why work is waiting or lift a hold.
 Setup
   init, repo            Run docket init --prefix app or add a repo locally.
+  registry adopt        Copy Foreman's project registry without overwriting.
   check, ui             Validate tickets or use the Docket window.
 
 Run docket help <command> for examples or docket help migration for repairs.

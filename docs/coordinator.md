@@ -6,16 +6,15 @@ For the coordinator session of this repo. It records what cannot be read from th
 ## Branches and folders
 
 - `main` is protected. Nobody pushes it.
-- Work integrates on one long-lived integration branch with one open pull request to `main` (the
-  "integration pull request"). `gh pr list --base main` names it. The owner merges that one himself
-  when he has tried the whole thing.
-- Every build branches from the integration branch and opens its own pull request **into the
-  integration branch**. The owner's installed docket is built from the integration branch, so a merge
-  there reaches his window the same hour.
-- A blocker counts as done once it is merged into the integration branch. Do not wait for `main`
-  (owner decision, 2026-12-14).
-- Keep one worktree checked out on the integration branch, beside the main checkout, for merging and
+- Read `docket branch --json` in the main checkout before dispatch or publication. Branch builds
+  from `work_branch` and target it with their pull requests. Work normally lands on `main`.
+- Use a separate work branch only for an epic that must land all at once. Record its name (including
+  the epic ID), `work_branch_epic` and `work_branch_until` in `docket.toml` on `main`. The end is
+  `epic-close` or a `YYYY-MM-DD` date (UTC). A blocker counts as done once it lands on the work branch.
+- While an epic branch is active, keep one worktree on it, beside the main checkout, for merging and
   installing. Build worktrees are siblings named after the build.
+- Declare release branches in `release_branches`, separate from the work branch. Never agent-merge
+  into one; `release_branch` in `docket pull show --json` is a refusal, not approval.
 - Captures for pull request bodies live on the `pr-assets` branch, in its own worktree. Never put a
   capture of the owner's real window there: the repo is public.
 - The main checkout stays on `main`. Tickets are created there. Briefs, reports and evidence are written
@@ -25,27 +24,37 @@ For the coordinator session of this repo. It records what cannot be read from th
 
 ## At every wake
 
-Run `docket check` in the main checkout. For each uncommitted ticket warning, compare the named
-file with the integration branch. Publish any outstanding edits in a small records pull request
-from a feature branch into the integration branch. Never commit to `main`.
+Run `docket check` in the main checkout. For uncommitted ticket warnings, compare the named files
+with the work branch. Publish outstanding edits in a small records pull request into that branch.
+Never commit to `main`.
+
+If an epic branch is 3 days behind, bring `main` into it. If the epic closes or its end date arrives,
+open the pull request into `main` that day. Remove `work_branch`, `work_branch_epic` and
+`work_branch_until` in that pull request. The warning stays until the merge reaches cached `origin/main`.
+If the branch has no epic or end condition, fix the record before it drifts.
 
 ## Launching a build
 
 1. The ticket has the owner's Go and `docket ready` lists it, or its only open blocker is already on
    the integration branch.
-2. `git worktree add --no-track -b <branch> <sibling folder> <integration branch>` from the main
-   checkout. Record the base commit.
+2. From the main checkout, `python3 ~/dev/utils/skills/skills/dispatch/scripts/launch.py prepare <id> --name <build> --branch <branch>`.
+   It creates the sibling worktree from the integration branch (`docket branch`) and records the base commit
+   in the build's `loop.md`. Do not run `git worktree add` by hand.
 3. Copy the ticket file into the worktree **from the integration branch's version if it exists there**;
    only a ticket created since then is copied from the main checkout. A main checkout copy can carry a
    legacy `go:` line that fails the round-trip test.
-4. Write the brief with the file tool at the path `docket doc path brief <id> --next` returns. Start from
-   the newest brief under `builds/`: its Standing rules block carries the rules that have bitten.
+4. Write the fills file (dispatch's `launch.md`, Fills file), then run `launch.py fill <id> --from <fills file>`;
+   launch.py writes the brief at the path `docket doc path brief <id> --next` returns. Start from the newest
+   brief under `builds/`: its Standing rules block carries the rules that have bitten.
 5. Before writing "What exists" in a brief, read the code at the base commit. Tickets written days
    earlier describe an older window; two briefs on 2026-12-14 asked for work that had already shipped.
-6. Launch with `hc run` as the `dispatch` skill shows, confirm it reached working, append to the loop
-   record.
+6. Run `launch.py start <id>`. It starts the build in its own Herdr space and logs the stage and terminal in
+   the loop record. Confirm the terminal reached working. Never launch a build with a bare `hc run`.
+   `launch.py go <id> --name <build> --branch <branch> --from <fills file>` does steps 2, 4 and 6 in one call;
+   use it only when step 3 needs no copy.
 
-Launch everything that is ready at once. Parallel builds that touch the same view are expected;
+Launch everything that is ready, one `launch.py` command after another from the main checkout (dispatch's
+`launch.md`, Launch a build). Parallel builds that touch the same view are expected;
 conflicts are fixed at integration, not avoided by running one at a time.
 
 ## Closing out a build
@@ -88,9 +97,14 @@ wait for a fresh Approve on the tab. Never ask for approval or file a question a
 2. Merge with `gh pr merge <url> --merge --match-head-commit <approved-sha>`, alone, with literal
    values. If the branch moves between lookup and merge, stop. Never retry with a substituted SHA.
 3. Fetch, fast-forward the integration worktree, confirm it equals the remote.
-4. Install: `cargo install --path crates/docket-cli --locked` from the integration worktree.
+4. In the clean integration worktree, save the verified commit with `sha=$(git rev-parse HEAD)`.
+   Install with `DOCKET_SOURCE_SHA="$sha" cargo install --path crates/docket-cli --locked`.
+   Stop if the install fails, HEAD moves or the worktree becomes dirty.
 5. Relaunch the owner's window so it runs the new build: end the running `docket ui` on his docket
-   workspace and start it again there, silently, from his home folder. Confirm with `docket ui state`.
+   workspace if open and start it there, silently, from his home folder. Confirm the new PID and
+   `source_sha` with `docket ui state`. Only after success, use the installed CLI in the same shell
+   as step 4: `docket install-receipt publish "$sha"`. It checks the CLI and live window again.
+   `docket install-receipt --json` reads the last verified generation even with the window closed.
    This is the only time the coordinator touches his window. Never drive, capture or close it for a test.
 6. Remove the build's terminal and worktree.
 7. Launch whatever the merge unblocked.

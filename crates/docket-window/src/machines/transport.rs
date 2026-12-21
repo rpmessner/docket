@@ -86,11 +86,87 @@ pub(super) fn send(machine: &Machine, op: herdr::Far<'_>) -> Option<docket_core:
     Some(receipt)
 }
 
+pub(super) struct PairRoute(pub(super) Machine);
+
+impl PairRoute {
+    fn available(&self, machines: &[Machine]) -> bool {
+        machines
+            .iter()
+            .any(|m| m.key == self.0.key && m.name == self.0.name && m.state == "connected")
+    }
+}
+
+impl docket_core::pull::signed::exchange::Courier for PairRoute {
+    fn send(&self, request: &[u8]) -> std::io::Result<Vec<u8>> {
+        use std::io::{Error, ErrorKind};
+        let connected = || directory().is_some_and(|list| self.available(&list));
+        if !connected() {
+            return Err(ErrorKind::NotConnected.into());
+        }
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(15))
+            .ok_or_else(|| Error::from(ErrorKind::TimedOut))?;
+        let reply: Reply = herdr::far(&self.0.name, deadline, herdr::Far::Pair(request))?;
+        if !connected() || reply.code != 0 || reply.timed_out || reply.truncated {
+            return Err(ErrorKind::NotConnected.into());
+        }
+        if reply.stdout.len() > 22_000 {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let bytes = decode(&reply.stdout).ok_or_else(|| Error::from(ErrorKind::InvalidData))?;
+        if bytes.len() > docket_core::pull::signed::exchange_wire::LIMIT {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        Ok(bytes)
+    }
+}
+
 pub(super) fn fetch(machine: &Machine, lookup: &[String]) -> Result<Overview, Problem> {
+    read(machine, herdr::Far::Snapshot(lookup))
+}
+
+pub(super) fn tickets(machine: &Machine, lookup: &[String]) -> Result<Overview, Problem> {
+    ticket_snapshot(read(machine, herdr::Far::Tickets(lookup))?)
+}
+
+pub(super) fn ticket_snapshot(data: Overview) -> Result<Overview, Problem> {
+    if data
+        .projects
+        .iter()
+        .any(|p| p.kind == docket_core::remote::Kind::Repos && p.sections.tickets.is_none())
+    {
+        return Err(Problem::Old);
+    }
+    Ok(data)
+}
+
+pub(super) fn allocation(
+    machine: &Machine,
+    store: &str,
+) -> Option<docket_core::slots::reading::Allocation> {
+    let Ok(reply) = snapshot_reply(machine, herdr::Far::Allocation) else {
+        return None;
+    };
+    if reply.code != 0 || reply.timed_out || reply.truncated {
+        return None;
+    }
+    let Ok(data) =
+        serde_json::from_slice::<docket_core::remote::AllocationSnapshot>(&decode(&reply.stdout)?)
+    else {
+        return None;
+    };
+    (data.store == store).then_some(data.allocation).flatten()
+}
+
+fn read(machine: &Machine, op: herdr::Far<'_>) -> Result<Overview, Problem> {
+    unpack(&snapshot_reply(machine, op)?)
+}
+
+fn snapshot_reply(machine: &Machine, op: herdr::Far<'_>) -> Result<Reply, Problem> {
     let deadline = Instant::now()
         .checked_add(Duration::from_secs(15))
         .ok_or(Problem::Failed("Invalid deadline"))?;
-    let reply = herdr::far::<Reply>(&machine.name, deadline, herdr::Far::Snapshot(lookup));
+    let reply = herdr::far::<Reply>(&machine.name, deadline, op);
     // The route may have been renamed or replaced during exec. Never install
     // data solely on the strength of the alias we submitted.
     if !directory().is_some_and(|list| {
@@ -99,13 +175,125 @@ pub(super) fn fetch(machine: &Machine, lookup: &[String]) -> Result<Overview, Pr
     }) {
         return Err(Problem::Lost);
     }
-    unpack(&reply.map_err(|_error| Problem::Failed("No complete reply from docket"))?)
+    reply.map_err(|_error| Problem::Failed("No complete reply from docket"))
+}
+
+pub(super) fn document(
+    machine: &Machine,
+    req: &docket_core::remote::DocumentRequest,
+) -> Result<String, String> {
+    let connected = || {
+        directory().is_some_and(|list| {
+            list.iter()
+                .any(|r| r.key == machine.key && r.name == machine.name && r.state == "connected")
+        })
+    };
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(15))
+        .ok_or("Invalid deadline")?;
+    if !connected() {
+        return Err("Not connected".into());
+    }
+    let reply = herdr::far::<Reply>(&machine.name, deadline, herdr::Far::Document(req))
+        .map_err(|_error| "No complete reply from docket")?;
+    if !connected() {
+        return Err("Not connected".into());
+    }
+    unpack_document(&reply, &req.store)
+}
+
+#[cfg(test)]
+pub(super) fn fixture_document(store: &str) -> Result<String, String> {
+    let reply:Reply = serde_json::from_str(r#"{"code":0,"signal":null,"timed_out":false,"truncated":false,"stdout":"eyJ2IjoxLCJzdG9yZSI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYXNfb2YiOiIyMDI2LTEyLTE1VDAwOjAwOjAwWiIsImRldGFpbCI6eyJraW5kIjoiZG9jdW1lbnQiLCJ0ZXh0IjoiVGlja2V0IGRvY3VtZW50IGZyb20gd29ya19tYWMiLCJlcnJvciI6bnVsbCwiYnl0ZXMiOm51bGx9LCJuZXh0IjpudWxsfQ==","stderr":""}"#).map_err(|error|error.to_string())?;
+    unpack_document(&reply, store)
+}
+
+fn unpack_document(reply: &Reply, store: &str) -> Result<String, String> {
+    if reply.code != 0 || reply.truncated || reply.timed_out {
+        return Err("Document read failed. Retry.".into());
+    }
+    let data: docket_core::remote::DocumentReply =
+        serde_json::from_slice(&decode(&reply.stdout).ok_or("Invalid document encoding")?)
+            .map_err(|_error| "Invalid document reply")?;
+    if data.v != 1 || data.store != store || data.as_of.is_empty() || data.detail.kind != "document"
+    {
+        return Err("Incompatible document reply".into());
+    }
+    match (data.detail.text, data.detail.error) {
+        (Some(text), None) if text.len() <= 1_048_576 => Ok(text),
+        (None, Some(reason)) if !reason.is_empty() => Err(reason),
+        _ => Err("Incomplete document reply".into()),
+    }
+}
+
+pub(super) fn picture(
+    machine: &Machine,
+    req: &docket_core::remote::ImageRequest,
+) -> Result<Vec<u8>, &'static str> {
+    const OFFLINE: &str = "Machine unavailable";
+    const INVALID: &str = "Invalid image reply";
+    let connected = || {
+        directory().is_some_and(|list| {
+            list.iter()
+                .any(|r| r.key == machine.key && r.name == machine.name && r.state == "connected")
+        })
+    };
+    if !connected() {
+        return Err(OFFLINE);
+    }
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(15))
+        .ok_or(OFFLINE)?;
+    let reply = herdr::far::<Reply>(&machine.name, deadline, herdr::Far::Image(req))
+        .map_err(|_error| OFFLINE)?;
+    if reply.code != 0 || reply.truncated || reply.timed_out || !connected() {
+        return Err(OFFLINE);
+    }
+    let data = serde_json::from_slice::<docket_core::remote::ImageReply>(
+        &decode(&reply.stdout).ok_or(INVALID)?,
+    )
+    .map_err(|_error| INVALID)?;
+    if data.v != 1 || data.store != req.store || data.detail.kind != "image" {
+        return Err(INVALID);
+    }
+    if let Some(error) = data.detail.error {
+        // Never paint arbitrary text supplied by a remote executable.
+        return Err([
+            "GitHub unavailable or offline",
+            "GitHub timed out",
+            "gh not installed",
+            "gh response too large",
+            "Pull changed",
+            "Empty image",
+            "Project unavailable",
+            "Sign in with gh auth login",
+        ]
+        .into_iter()
+        .find(|message| *message == error)
+        .unwrap_or("Image unavailable"));
+    }
+    decode(data.detail.bytes.as_deref().ok_or(INVALID)?)
+        .filter(|v| v.len() <= 4_000_000)
+        .ok_or(INVALID)
 }
 
 fn valid_coordinator(c: &docket_core::remote::Coordinator) -> bool {
     use docket_core::remote::{Presence, terminal_id};
     let mut seen = BTreeSet::new();
     !c.version.is_empty()
+        && c.issue_chats.as_ref().is_none_or(|chats| {
+            chats.iter().all(|(id, chat)| {
+                !id.is_empty()
+                    && terminal_id(&chat.address)
+                    && seen.insert(&chat.address)
+                    && c.chat.as_ref() != Some(&chat.address)
+                    && !matches!(&c.presence, Presence::Live{address} if address==&chat.address)
+            })
+        })
+        && c.chat.as_ref().is_none_or(|chat| {
+            terminal_id(chat)
+                && matches!(&c.presence, Presence::Live { address } if address != chat)
+        })
         && c.candidates
             .iter()
             .all(|s| terminal_id(&s.address) && seen.insert(&s.address))
@@ -158,7 +346,10 @@ fn unpack(reply: &Reply) -> Result<Overview, Problem> {
     }
     let data: Overview = serde_json::from_slice(&bytes).map_err(|_error| INVALID)?;
     let mut keys = BTreeSet::new();
-    if data.global.as_ref().is_some_and(|c| !valid_coordinator(c))
+    if data
+        .global
+        .as_ref()
+        .is_some_and(|c| c.chat.is_some() || !valid_coordinator(c))
         || data.as_of.is_empty()
         || data.store.is_empty()
         || (data.config == Config::Error && data.reason.is_none())
@@ -188,6 +379,24 @@ fn unpack(reply: &Reply) -> Result<Overview, Problem> {
                 || s.step_versions
                     .as_ref()
                     .is_some_and(|v| v.len() != s.steps.rows.as_ref().map_or(0, Vec::len))
+                || s.tickets.as_ref().is_some_and(|section| {
+                    let mut ids = BTreeSet::new();
+                    p.kind == docket_core::remote::Kind::Watch
+                        || !section.valid()
+                        || section.error.as_ref().is_some_and(String::is_empty)
+                        || section.rows.iter().flatten().any(|row| {
+                            !docket_core::valid_id(&row.id)
+                                || !ids.insert(&row.id)
+                                || !matches!(
+                                    row.status.as_str(),
+                                    "open" | "in_progress" | "closed" | "deferred"
+                                )
+                                || !matches!(
+                                    row.state.as_str(),
+                                    "blocked" | "ready" | "building" | "closed"
+                                )
+                        })
+                })
                 || !s.go.valid()
                 || !s.pulls.valid()
         })
@@ -228,9 +437,45 @@ fn decode(text: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Problem, Reply, unpack};
+    use super::{Identity, Machine, PairRoute, Problem, Reply, unpack};
+
+    #[test]
+    fn pairing_route_refuses_a_renamed_replaced_or_disconnected_machine() {
+        let original = Machine {
+            name: "recording".into(),
+            key: Identity {
+                id: "host".into(),
+                session: Some("first".into()),
+            },
+            state: "connected".into(),
+            since_ms: None,
+        };
+        let route = PairRoute(original.clone());
+        assert!(route.available(std::slice::from_ref(&original)));
+        for changed in [
+            Machine {
+                name: "renamed".into(),
+                ..original.clone()
+            },
+            Machine {
+                key: Identity {
+                    id: "host".into(),
+                    session: Some("second".into()),
+                },
+                ..original.clone()
+            },
+            Machine {
+                state: "offline".into(),
+                ..original
+            },
+        ] {
+            assert!(!route.available(&[changed]));
+        }
+    }
+
     #[test]
     fn only_complete_compatible_replies_install() {
+        assert!(super::fixture_document("other").is_err());
         let mut r:Reply=serde_json::from_str(r#"{"code":0,"signal":null,"timed_out":false,"truncated":false,"stdout":"eyJ2IjoxLCJzdG9yZSI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwicmVjZWlwdHMiOltdLCJhc19vZiI6IjIwMjYtMTItMTRUMDA6MDA6MDBaIiwiY29uZmlnIjoib2siLCJyZWFzb24iOm51bGwsInByb2plY3RzIjpbXSwibmV4dCI6bnVsbH0=","stderr":""}"#).unwrap();
         assert!(unpack(&r).unwrap().projects.is_empty());
         r.truncated = true;

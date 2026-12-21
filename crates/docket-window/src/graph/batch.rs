@@ -116,7 +116,7 @@ impl Viewport {
             root.focus(window, cx);
         }
         if self.batch.handles.is_empty() {
-            self.batch.handles = [Action::Epic, Action::All, Action::Undo]
+            self.batch.handles = [Action::Epic, Action::All]
                 .into_iter()
                 .map(|action| (action, cx.focus_handle().tab_stop(true)))
                 .collect();
@@ -160,15 +160,6 @@ impl Viewport {
                 Action::All if !ids.is_empty() && self.diagrams().len() > 1 => {
                     format!("All epics · Approve {}", ids.len())
                 }
-                Action::Undo if let Some((receipt, _)) = &self.batch.receipt => {
-                    let count = receipt.ids().len();
-                    row = row.child(
-                        div()
-                            .text_color(rgb(t.foreground))
-                            .child(format!("Approved {count}")),
-                    );
-                    "Undo".to_owned()
-                }
                 Action::Epic | Action::All | Action::Undo => continue,
             };
             #[cfg(test)]
@@ -202,6 +193,19 @@ impl Viewport {
             let button = super::measured_target(test_label, button, cx);
             row = row.child(button);
         }
+        if let Some((receipt, _)) = &self.batch.receipt {
+            row = row.child(crate::go::receipts::row(
+                Action::Undo.id().into(),
+                format!("Approved {}", receipt.ids().len()),
+                t,
+                cx,
+                |shell, cx| {
+                    shell.handled_release = true;
+                    shell.click(Some(Action::Undo.id()));
+                    shell.run_batch(Action::Undo, &BTreeSet::new(), cx);
+                },
+            ));
+        }
         let mut bar = div()
             .flex()
             .flex_col()
@@ -212,7 +216,7 @@ impl Viewport {
             .text_color(rgb(t.muted))
             .child(row);
         if let Some(error) = &self.batch.error {
-            bar = bar.child(div().text_color(rgb(t.foreground)).child(error.clone()));
+            bar = bar.child(div().text_color(rgb(t.colors[2])).child(error.clone()));
         } else if let Some(action) = self.batch.preview() {
             let ids = self.targets(action, diagram);
             bar = bar.child(
@@ -245,12 +249,7 @@ impl From<RepositoryError> for BatchError {
     fn from(error: RepositoryError) -> Self {
         // Keep paths and arbitrary parser diagnostics out of the journal.
         let reason = match &error {
-            RepositoryError::Io { path, source }
-                if path.ends_with(".foreman-write-lock")
-                    && source.kind() == std::io::ErrorKind::AlreadyExists =>
-            {
-                cause(&error)
-            }
+            _ if error.is_write_locked() => cause(&error),
             RepositoryError::Io { source, .. } => source.kind().to_string(),
             RepositoryError::Parse { .. } => "Could not parse ticket".into(),
             RepositoryError::Invalid { reason, .. } => match reason.as_str() {
@@ -346,7 +345,9 @@ impl Shell {
             repo.undo_go(receipt, owner)?;
             Ok(None)
         } else {
-            Ok(Some(repo.mark_ready(ids, self.live.as_ref(), owner)?))
+            let saved = repo.mark_ready(ids, self.live.as_ref(), owner)?;
+            crate::jev::after_go(&repo.root);
+            Ok(Some(saved))
         }
     }
 }

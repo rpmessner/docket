@@ -127,6 +127,9 @@ impl Shell {
         }
     }
     pub(super) fn decision_root(&self) -> Option<&Path> {
+        if let Some(root) = self.ledger_work_root() {
+            return Some(root);
+        }
         match self.combined_row() {
             Row::List => self.checkout_root(),
             Row::Question(root, _) | Row::Pull(root, _) => Some(root),
@@ -258,18 +261,31 @@ impl Shell {
             return Ok(());
         }
         self.begin_visit();
-        let pulls = self.desk.decision.pulls();
+        let decision = self.desk.decision;
+        let ledger = self.ledger_listing();
+        let answered = matches!(decision, nav::State::Questions | nav::State::Evidence)
+            && self.desk.answers != crate::answered::State::Waiting;
         self.uncover()?;
         self.viewer = None;
         self.scope_event(Event::Combine);
-        self.decision_transition(
-            if pulls {
-                nav::Event::ShowPulls
-            } else {
-                nav::Event::ShowQuestions
-            },
-            None,
-        )
+        if ledger {
+            self.layout(crate::desk::Event::Decisions);
+            return Ok(());
+        }
+        let tab = if decision.pulls() {
+            nav::Event::ShowPulls
+        } else if decision == nav::State::Steps {
+            nav::Event::ShowSteps
+        } else if matches!(decision, nav::State::Go | nav::State::GoReading) {
+            nav::Event::ShowGo
+        } else {
+            nav::Event::ShowQuestions
+        };
+        self.decision_transition(tab, None)?;
+        if answered {
+            self.answer_view(crate::answered::Event::Answers);
+        }
+        Ok(())
     }
     pub(super) fn queue_count(&self, pulls: bool) -> usize {
         let count = |i| {

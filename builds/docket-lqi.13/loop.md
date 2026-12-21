@@ -1,0 +1,22 @@
+# Loop: docket-lqi.13
+
+- Build name: docket-macgestures
+- Tickets: docket-lqi.13
+- Worktree: ~/dev/utils/docket-macgestures
+- Branch: feat/docket-lqi.13-graph-gestures
+- Base SHA: ea9ef12f677fba1a61ea8a9ca5c19265b242c379
+- Model: openai-codex/gpt-6.3-astra
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Coordinator: t1fx
+- Brief: ~/dev/utils/docket/builds/docket-lqi.13/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-lqi.13/report-r2.md
+- Fix rounds: 1
+- Round HEAD: 5361a9f4752b0f8d95ea4fdd6ed773089a7f0b3f
+- Previous terminal: t1sq
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t23q
+- Startup: state=live status=None turn=0
+- Startup: state=live status=working turn=0

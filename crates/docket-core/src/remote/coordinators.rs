@@ -41,10 +41,32 @@ pub(super) mod scope {
 pub enum Presence {
     Missing,
     Offline,
-    Live { address: String },
-    Ended { ended: Ended },
+    Live {
+        address: String,
+    },
+    Ended {
+        ended: Ended,
+    },
     Choose,
-    Trouble { reason: String },
+    Trouble {
+        reason: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        incomplete: bool,
+    },
+}
+impl Presence {
+    /// A client lookup failure says nothing about a previously reviewed session.
+    #[must_use]
+    pub fn incomplete(&self) -> bool {
+        matches!(
+            self,
+            Self::Offline
+                | Self::Trouble {
+                    incomplete: true,
+                    ..
+                }
+        )
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Coordinator {
@@ -53,6 +75,11 @@ pub struct Coordinator {
     pub launch_enabled: bool,
     #[serde(flatten)]
     pub presence: Presence,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// Absent on older peers. Navigation only; not coordinator authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_chats: Option<std::collections::BTreeMap<String, crate::issue_chat::Chat>>,
     pub covered: Option<String>,
     pub warning: Option<String>,
     pub candidates: Vec<Session>,
@@ -102,6 +129,8 @@ impl Coordinator {
             group: String::new(),
             launch_enabled: false,
             presence: Presence::Offline,
+            issue_chats: None,
+            chat: None,
             covered: None,
             warning: None,
             candidates: vec![],
@@ -110,11 +139,15 @@ impl Coordinator {
             c.presence = match config.global(snapshot) {
                 Global::Global { address } => Presence::Live { address },
                 Global::GlobalConfig { address } => Presence::Trouble {
+                    incomplete: false,
                     reason: format!("Label {address} role=global-coordinator before focusing."),
                 },
                 Global::Missing => Presence::Missing,
                 Global::Offline => Presence::Offline,
-                Global::Conflict { fix } => Presence::Trouble { reason: fix },
+                Global::Conflict { fix } => Presence::Trouble {
+                    reason: fix,
+                    incomplete: false,
+                },
                 Global::Ended { ended } => Presence::Ended { ended },
             };
         } else {
@@ -139,6 +172,12 @@ impl Coordinator {
                 return None;
             }
         }
+        if let Some(reason) = herdr::missing_client(snapshot) {
+            c.presence = Presence::Trouble {
+                incomplete: true,
+                reason: reason.into(),
+            };
+        }
         let executable = launcher(config, key);
         if executable.is_none() && matches!(c.presence, Presence::Missing | Presence::Ended { .. })
         {
@@ -152,6 +191,16 @@ impl Coordinator {
             return None;
         };
         c.version = version;
+        // Turn changes must not stale unrelated coordinator actions.
+        if !key.is_empty() {
+            c.issue_chats = Some(
+                snapshot
+                    .iter()
+                    .flat_map(herdr::Snapshot::issue_chats)
+                    .filter_map(|((root, id), chat)| (root == Path::new(key)).then_some((id, chat)))
+                    .collect(),
+            );
+        }
         Some(c)
     }
     fn project(&mut self, link: link::Link) {
@@ -168,11 +217,23 @@ impl Coordinator {
             self.candidates = link.sessions;
         }
         self.presence = match link.route {
-            Route::Label { address } => Presence::Live { address },
+            Route::Label { address } => {
+                self.chat = link.chat;
+                if self.chat.is_none() {
+                    self.warning = Some(
+                        "Chat is not running on that machine. Focus opens the coordinator.".into(),
+                    );
+                }
+                Presence::Live { address }
+            }
             Route::Repo { address } => Presence::Trouble {
+                incomplete: false,
                 reason: format!("Label {address} role=coordinator before focusing."),
             },
-            Route::Conflict { fix } => Presence::Trouble { reason: fix },
+            Route::Conflict { fix } => Presence::Trouble {
+                reason: fix,
+                incomplete: false,
+            },
             _ if state == link::State::Choose => Presence::Choose,
             _ if state.can_resume()
                 && let Some(ended) = link.ended =>
@@ -188,16 +249,67 @@ impl Coordinator {
         };
     }
 }
-fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<String, &'static str> {
+struct Launched {
+    address: String,
+    chat: Option<String>,
+}
+
+fn launch_reply(bytes: &[u8], global: bool) -> Result<Launched, &'static str> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct Reply {
+    struct Single {
         address: String,
     }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Terminal {
+        address: String,
+        role: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Pair {
+        coordinator: Terminal,
+        chat: Terminal,
+    }
+    const INVALID: &str = "Invalid reply from coordinator-start";
+    if global {
+        let reply: Single = serde_json::from_slice(bytes).map_err(|_error| INVALID)?;
+        return Ok(Launched {
+            address: reply.address,
+            chat: None,
+        });
+    }
+    let Pair { coordinator, chat } = serde_json::from_slice(bytes).map_err(|_error| INVALID)?;
+    if coordinator.role != "coordinator"
+        || chat.role != "owner-chat"
+        || !terminal_id(&chat.address)
+        || coordinator.address == chat.address
+    {
+        return Err(INVALID);
+    }
+    Ok(Launched {
+        address: coordinator.address,
+        chat: Some(chat.address),
+    })
+}
+
+fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'static str> {
     let mut cmd =
         Command::new(launcher(config, &r.project).ok_or("Coordinator launcher disabled")?);
+    if !r.project.is_empty() {
+        cmd.arg("--pair");
+    }
     cmd.args(["--headless", "--json"]);
     match (&c.presence, r.op.as_str(), &r.args) {
+        (Presence::Live { address }, "start_chat", Args::Address { address: expected })
+            if !r.project.is_empty()
+                && c.chat.is_none()
+                && address == expected
+                && terminal_id(address) =>
+        {
+            cmd.args(["--expect", address]);
+        }
         (Presence::Missing, "start", Args::Empty {}) => (),
         (Presence::Ended { ended }, "resume", Args::Empty {}) if terminal_id(&ended.address) => {
             cmd.args(["--resume-from", &ended.address]);
@@ -212,8 +324,18 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<String, &'sta
     } else {
         &r.project
     });
+    let output = run_launcher(cmd)?;
+    if !output.status.success() {
+        return Err("Coordinator launch failed. Check coordinator-start on that machine.");
+    }
+    launch_reply(&output.stdout, r.project.is_empty())
+}
+pub(crate) fn run_launcher(cmd: Command) -> Result<std::process::Output, &'static str> {
     let exe = std::env::current_exe().map_err(|_error| "Cannot locate docket")?;
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = docket_platform::herdr::client_path()
+        .map_err(|_error| "Invalid launcher path")?
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
     let paths = std::env::join_paths(
         exe.parent()
             .into_iter()
@@ -221,22 +343,16 @@ fn launch(config: &Config, r: &Request, c: &Coordinator) -> Result<String, &'sta
             .chain(std::env::split_paths(&path)),
     )
     .map_err(|_error| "Invalid launcher path")?;
-    let output = checkout::run(
+    checkout::run(
         Path::new("."),
         Some(&paths),
         Duration::from_secs(10),
         4096,
         cmd,
     )
-    .map_err(|_error| "Cannot confirm launch. Check coordinator-start and Herdr.")?;
-    if !output.status.success() {
-        return Err("Coordinator launch failed. Check coordinator-start on that machine.");
-    }
-    let reply: Reply = serde_json::from_slice(&output.stdout)
-        .map_err(|_error| "Invalid reply from coordinator-start")?;
-    Ok(reply.address)
+    .map_err(|_error| "Cannot confirm launch. Check coordinator-start and Herdr.")
 }
-fn perform(config: &Config, r: &Request, c: &Coordinator) -> Result<String, &'static str> {
+fn perform(config: &Config, r: &Request, c: &Coordinator) -> Result<Launched, &'static str> {
     if let ("choose_coordinator", Args::Address { address }) = (r.op.as_str(), &r.args) {
         let selected = c
             .candidates
@@ -246,7 +362,10 @@ fn perform(config: &Config, r: &Request, c: &Coordinator) -> Result<String, &'st
         config
             .choose(Path::new(&r.project), selected)
             .map_err(|_error| "Could not set coordinator labels. Check Herdr.")?;
-        return Ok(address.clone());
+        return Ok(Launched {
+            address: address.clone(),
+            chat: None,
+        });
     }
     launch(config, r, c)
 }
@@ -261,7 +380,29 @@ pub(super) fn execute(config: &Config, r: &Request) -> Outcome {
             reason: "Coordinator changed. Review the current sessions.".into(),
         };
     }
-    let address = match perform(config, r, &c) {
+    if r.op == "issue_chat" {
+        if r.project.is_empty() || !matches!(r.args, Args::Empty {}) || r.target == "coordinator" {
+            return Outcome::Refused {
+                reason: "Expected a project ticket".into(),
+            };
+        }
+        return match crate::issue_chat::open(
+            Path::new(&r.project),
+            &r.target,
+            launcher(config, &r.project).as_deref(),
+        ) {
+            Ok(chat) => Outcome::Confirmed {
+                at: now(),
+                version: c.version,
+                notice: Notice::None,
+                address: Some(chat.address),
+            },
+            Err(reason) => Outcome::Refused {
+                reason: reason.into(),
+            },
+        };
+    }
+    let Launched { address, chat } = match perform(config, r, &c) {
         Ok(a) => a,
         Err(reason) => {
             return Outcome::Refused {
@@ -270,16 +411,22 @@ pub(super) fn execute(config: &Config, r: &Request) -> Outcome {
         }
     };
     if terminal_id(&address)
+        && !matches!(&c.presence, Presence::Live { address: before } if *before != address)
         && let Ok(latest) = Config::read()
         && let Some(after) = Coordinator::observe(&latest, &herdr::snapshot(), &r.project)
         && after.group == c.group
+        && (chat.is_none() || chat == after.chat)
         && matches!(&after.presence,Presence::Live{address:a} if *a==address)
     {
         return Outcome::Confirmed {
             at: now(),
             version: after.version,
             notice: Notice::None,
-            address: Some(address),
+            address: if r.op == "start_chat" {
+                chat
+            } else {
+                Some(address)
+            },
         };
     }
     Outcome::Refused {

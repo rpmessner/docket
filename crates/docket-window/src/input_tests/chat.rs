@@ -1,0 +1,214 @@
+use super::{COMPLETE, Model, Request, Session, fs};
+use crate::pulls::tests::{buttons, stub};
+use std::io::Write;
+fn save(path: std::path::PathBuf, data: impl AsRef<[u8]>) -> std::io::Result<()> {
+    fs::File::create(path)?.write_all(data.as_ref())
+}
+const ID: &str = "docket-dnc.37.17";
+fn fixture(page: &str, width: u16, height: f32) -> Session {
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("alpha");
+    let tickets = root.join("tickets");
+    fs::rename(&tickets, root.join("old")).unwrap();
+    super::board_lanes::albums(&root);
+    let epic = "Remember album selections across displays when a library reopens in a different workspace.";
+    let title = "Restore the last selected album when a display disconnects and the library returns to the main window after the photographers have switched to another workspace";
+    assert_eq!((epic.len(), title.len()), (90, 160));
+    save(
+        tickets.join("docket-dnc.37.md"),
+        COMPLETE
+            .replace("test-1", "docket-dnc.37")
+            .replace("type: task", "type: epic")
+            .replace("Read me", epic),
+    )
+    .unwrap();
+    let ticket = COMPLETE
+        .replace("test-1", ID)
+        .replace("parent: null", "parent: docket-dnc.37")
+        .replace("Read me", title)
+        .replace("Hello.\n", "")
+        .replace("Find archived notes.", "Keep the same album and photo in view when you unplug a monitor.")
+        .replace("Search skips them.", "Moving the library back to the laptop resets the selection to All photos. You lose your place in a shoot.")
+        .replace("Search index.", "Album selection and display changes in the library window.")
+        .replace("Sorting.", "Photo files, edits and the order of albums.")
+        .replace("Search for an archived note and see it.", "Unplug the monitor. Is the same photo selected?")
+        .replace("Larger index.", "If the album was deleted, fall back to All photos.")
+        .replace("\nNo\n", "\nYes\n");
+    save(tickets.join(format!("{ID}.md")), ticket).unwrap();
+    stub(dir.path(), "echo '[]'");
+    let mut model = Model::default();
+    model.add_repo(docket_core::Repository::load(&root).unwrap());
+    let step = docket_core::steps::OwnerStep {
+        id: "step-18".into(), repo: "alpha".into(), ticket: Some(ID.into()),
+        instruction: "Open the Harbour album on the external display. Select the lighthouse photo, switch workspaces and unplug the display.".into(),
+        then: "I’ll compare the restored selection with the last saved photo.".into(),
+        copy: None, evidence: vec![], result: None, asked_by: "coordinator".into(),
+        created: "2026-12-16T15:00:00Z".into(), state: docket_core::steps::State::Open,
+        reason: None, resolved: None, remote_id: None, details: None,
+    };
+    model.steps.insert(root.clone(), vec![step]);
+    shell.model = Some(model);
+    shell.set_builds(if page == "failed-658" {
+        Err(std::io::Error::other("Herdr unavailable"))
+    } else {
+        Ok(docket_core::herdr::Snapshot::default())
+    });
+    let mut s = Session::with_shell(shell, dir, width.into(), height);
+    if width == 658 {
+        s.hit("Decisions");
+    }
+    s.hit("Pull requests");
+    s.draw();
+    s.ask_named(
+        None,
+        "builds/docket-dnc.37.17/brief.md",
+        "Restore the selection after reconnecting?",
+        ID,
+        "Keep the current photo if you picked another one while the monitor was unplugged.",
+    );
+    s.shell.update(&mut s.app,|shell,cx|{
+        let question=&mut shell.model.as_mut().unwrap().questions.get_mut(&root).unwrap()[0];
+        question.header.id="docket-q-c98388d8c306c4a1".into();
+        question.ask="When the external display reconnects, should the library restore the old selection even if you’ve moved to a different album on the laptop?".into();
+        buttons::album(&mut shell.pulls, &root, cx.background_executor().now());
+    });
+    s.draw();
+    if !page.starts_with("reader") && width == 1198 {
+        s.shell
+            .update(&mut s.app, |shell, _| shell.set_split(Some(47)).unwrap());
+        s.draw();
+        s.hit("Board");
+        if page == "step-1198" {
+            s.hit("Your steps");
+        }
+        if page == "question-1198" {
+            s.hit("Questions");
+        }
+        s.draw();
+        return s;
+    }
+    s.hit("Questions");
+    if width == 658 {
+        s.hit("Tickets");
+    }
+    if width == 1198 {
+        s.shell
+            .update(&mut s.app, |shell, _| shell.set_split(Some(72)).unwrap());
+        s.draw();
+    }
+    s.hit("Board");
+    s.hit("tile-docket-dnc.37");
+    s.hit(ID);
+    s.bounds("reader panel");
+    s
+}
+#[test]
+fn issue_chat() {
+    if !super::wake::isolated_case("issue_chat", "input_tests::chat::issue_chat") {
+        return;
+    }
+    let bin = std::env::temp_dir();
+    let mut s = fixture("reader-658", 658, 1200.);
+    let root = s.dir.path().join("alpha");
+    save(bin.join("root"), root.to_str().unwrap()).unwrap();
+    for (name, body) in [
+        // The isolated PATH includes /usr/bin but not macOS's /bin/cat or /bin/rm.
+        ("cat", "exit 127"),
+        ("rm", "exit 127"),
+        (
+            "hc",
+            r#"cd "$TMPDIR"
+[ ! -f offline ] || exit 1
+case "$1 $2" in
+'ls --json') if test -f chat; then echo '{"terminals":[{"address":"t7","state":"live"}]}'; else echo '{"terminals":[]}'; fi;;
+'get t7') printf '{"address":"t7","state":"live","cwd":"%s","labels":{"ticket":"docket-dnc.37.17","role":"issue-chat","herdr.space":"alpha"},"status":{"state":"working"}}' "$(/bin/cat root)";;
+*) exit 2;; esac"#,
+        ),
+        (
+            "coordinator-start",
+            r#"cd "$TMPDIR"
+test "$1" = "$(/bin/cat root)" && test "$*" = "$1 --issue docket-dnc.37.17 --headless --json" || exit 2
+echo start >> calls
+touch chat
+echo '{"chat":{"address":"t7","role":"issue-chat","ticket":"docket-dnc.37.17"}}'"#,
+        ),
+        // A fresh terminal isn't adopted yet on the first focus: exit 1, as Herdr does.
+        (
+            "herdr-app",
+            r#"echo "$*" >> "$TMPDIR/calls"
+if test -f "$TMPDIR/pending"; then /bin/rm -f "$TMPDIR/pending"; exit 1; fi"#,
+        ),
+    ] {
+        stub(&bin, body);
+        fs::rename(bin.join("gh"), bin.join(name)).unwrap();
+    }
+    save(bin.join("offline"), "").unwrap();
+    s.bounds("Chat about this");
+    // Keep the existing keyboard order (Close, Move, Approval), then Chat.
+    for _ in 0..4 {
+        super::kit::key(&mut s, "tab");
+    }
+    super::kit::key(&mut s, "enter");
+    s.draw();
+    s.bounds("Retry chat");
+    s.bounds(docket_core::issue_chat::OFFLINE);
+    assert!(!bin.join("calls").exists());
+    fs::remove_file(bin.join("offline")).unwrap();
+    // An older launcher or a reply for the owner chat must never focus anything.
+    for reply in [
+        "exit 2",
+        r#"echo '{"chat":{"address":"t1","role":"owner-chat","ticket":"docket-dnc.37.17"}}'"#,
+    ] {
+        stub(&bin, reply);
+        let path = bin.join("gh");
+        assert!(docket_core::issue_chat::open(&root, ID, Some(&path)).is_err());
+        assert!(!bin.join("calls").exists());
+    }
+    save(bin.join("pending"), "").unwrap();
+    s.hit("Retry chat");
+    s.draw();
+    s.bounds("Open chat");
+    s.hit("Open chat");
+    s.draw();
+    assert_eq!(
+        fs::read_to_string(bin.join("calls")).unwrap(),
+        "start\ndo agent.focus --terminal t7\ndo agent.focus --terminal t7\ndo agent.focus --terminal t7\n"
+    );
+}
+#[test]
+fn chat_round() {
+    let Some(folder) = std::env::var_os("CHAT_SHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(folder);
+    for (page, width, height) in [
+        ("reader-658", 658, 1200.),
+        ("reader-1198", 1198, 1158.),
+        ("question-1198", 1198, 900.),
+        ("step-1198", 1198, 900.),
+        ("pull-1198", 1198, 900.),
+        ("starting-658", 658, 910.),
+        ("failed-658", 658, 910.),
+    ] {
+        let mut s = fixture(page, width, height);
+        if page == "starting-658" {
+            s.shell
+                .update(&mut s.app, |shell, _| shell.fixture_error(ID));
+        }
+        s.shell
+            .update(&mut s.app, |shell, _| shell.chat_fixture(ID, page));
+        fs::create_dir_all(dir.join(page)).unwrap();
+        {
+            s.draw();
+            let bytes = s.shell.update(&mut s.app, |shell, cx| {
+                shell.scale = 1.;
+                shell.graph.capture_motion = Some(cx.reduce_motion());
+                let (reply, bytes) = shell.request(Request::Shot);
+                shell.graph.capture_motion = None;
+                assert!(!bytes.is_empty(), "{reply:?}");
+                bytes
+            });
+            save(dir.join(page).join("after.png"), bytes).unwrap();
+        }
+    }
+}

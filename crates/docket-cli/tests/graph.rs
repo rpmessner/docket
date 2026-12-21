@@ -1,4 +1,7 @@
 #![cfg(unix)]
+mod executable;
+mod fixtures;
+mod support;
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
@@ -66,7 +69,7 @@ mod tests {
                 ("x-b.1", "task", "x-b", "open", "x-a.1"),
             ] {
                 let mut file = fs::File::create(repo.0.join(format!("tickets/{id}.md"))).unwrap();
-                write!(file,"---\nid: {id}\ntitle: Test\ntype: {kind}\nstatus: {status}\npriority: 2\nparent: {parent}\nblocked_by: [{dependencies}]\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-12\nclosed: null\nclose_reason: null\n---\n\nText.\n").unwrap();
+                write!(file,"---\nid: {id}\ntitle: Test\ntype: {kind}\nstatus: {status}\npriority: 2\nparent: {parent}\nblocked_by: [{dependencies}]\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-12\nclosed: null\nclose_reason: null\n---\n\nText.\n{}", super::fixtures::proposal()).unwrap();
             }
             let docs = repo.0.join("builds/x-a.1");
             fs::create_dir_all(docs.join("evidence")).unwrap();
@@ -78,9 +81,8 @@ mod tests {
         fn run(&self, args: &[&str]) -> Vec<u8> {
             let out = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(&self.0)
+                .envs(super::support::sandbox(&self.0))
                 .env("PATH", &self.0)
-                .env("XDG_RUNTIME_DIR", &self.0)
-                .env("XDG_CONFIG_HOME", &self.0)
                 .env("XDG_STATE_HOME", &self.0)
                 .args(args)
                 .output()
@@ -92,17 +94,29 @@ mod tests {
             );
             out.stdout
         }
+        fn run_as(&self, terminal: Option<&str>, args: &[&str]) -> std::process::Output {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_docket"));
+            cmd.current_dir(&self.0)
+                .envs(super::support::sandbox(&self.0))
+                .env("PATH", &self.0)
+                .env("XDG_STATE_HOME", &self.0)
+                .env_remove("HC_TERMINAL_ID")
+                .args(args);
+            if let Some(terminal) = terminal {
+                cmd.env("HC_TERMINAL_ID", terminal);
+            }
+            cmd.output().unwrap()
+        }
         fn graph(&self, args: &[&str]) -> Graph {
             serde_json::from_slice(&self.run(args)).unwrap()
         }
 
         fn fake_hc(&self, script: &str) {
-            use std::os::unix::fs::PermissionsExt;
-            let path = self.0.join("hc");
-            let mut file = fs::File::create(&path).unwrap();
-            writeln!(file, "#!/bin/sh\n{script}").unwrap();
-            file.set_permissions(fs::Permissions::from_mode(0o700))
-                .unwrap();
+            crate::executable::install(
+                &self.0.join("hc"),
+                &format!("#!/bin/sh\n{script}\n"),
+                0o700,
+            );
         }
     }
 
@@ -116,7 +130,12 @@ mod tests {
             stale_claim: bool,
         }
         let repo = Fixture::new("claim");
-        repo.fake_hc(r#"echo '{"terminals":[]}'"#);
+        repo.fake_hc(
+            r#"case "$1" in
+ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
+get) echo '{"state":"live","labels":{"ticket":"x-a.1","role":"issue-chat"}}' ;;
+esac"#,
+        );
         let waiting = ["ready", "--unmarked", "--json"];
         let rows: Vec<Ready> = serde_json::from_slice(&repo.run(&waiting)).unwrap();
         assert_eq!(
@@ -139,6 +158,225 @@ mod tests {
         assert!(check.contains("x-a.1: claimed, nothing running"));
         repo.fake_hc("exit 1");
         assert_eq!(repo.run(&["ready", "--go", "--json"]), b"[]\n");
+    }
+
+    #[test]
+    fn coordinator_self_build_is_building_until_coordinator_is_gone() {
+        #[derive(Deserialize, Debug)]
+        struct Ready {
+            id: String,
+            #[serde(default)]
+            stale_claim: bool,
+        }
+        #[derive(Deserialize, Debug)]
+        struct StalledReport {
+            tickets: Vec<StalledRow>,
+        }
+        #[derive(Deserialize, Debug, Eq, PartialEq)]
+        struct Accounted {
+            kind: String,
+            terminal: Option<String>,
+        }
+        #[derive(Deserialize, Debug)]
+        struct StalledRow {
+            id: String,
+            accounted: Accounted,
+        }
+        let repo = Fixture::new("self-build");
+        repo.run(&["build-limit", "1", "--owner"]);
+        fs::File::create(repo.0.join("builds/x-a.1/loop.md"))
+            .unwrap()
+            .write_all(
+                b"# Loop: x-a.1\n\n- Build name: x-self\n- Tickets: x-a.1\n- Worktree: /work/x-self\n- Branch: feat/x-a.1\n- Base SHA: 866e108aaea2865ea736562e48ab9b2b19b5f1df\n- Coordinator: t2j6\n- Author: coordinator\n",
+            )
+            .unwrap();
+        // Live coordinator terminal (idle, no ticket= label).
+        repo.fake_hc(
+            r#"case "$1" in
+ls) echo '{"terminals":[{"address":"t2j6","state":"live"}]}' ;;
+get) echo '{"address":"t2j6","state":"live","labels":{"role":"coordinator"},"status":{"state":"idle","app":"claude-code"}}' ;;
+esac"#,
+        );
+        // Even while unmarked, an in_progress self-build is not a stale claim.
+        let unmarked: Vec<Ready> =
+            serde_json::from_slice(&repo.run(&["ready", "--unmarked", "--json"])).unwrap();
+        assert!(
+            !unmarked
+                .iter()
+                .find(|r| r.id == "x-a.1")
+                .unwrap()
+                .stale_claim
+        );
+
+        repo.run(&["go", "x-a.1", "--owner"]);
+        for args in [&["ready", "--json"][..], &["ready", "--go", "--json"]] {
+            let rows: Vec<Ready> = serde_json::from_slice(&repo.run(args)).unwrap();
+            assert!(
+                rows.iter().all(|r| r.id != "x-a.1" || !r.stale_claim),
+                "{args:?}: {rows:?}"
+            );
+            assert!(rows.is_empty(), "{args:?}: {rows:?}");
+        }
+        let check = String::from_utf8(repo.run(&["check", "--json"])).unwrap();
+        assert!(!check.contains("claimed, nothing running"), "{check}");
+        assert_eq!(repo.graph(&["graph"]).epics[0].nodes[0].state, "building");
+        let stalled: StalledReport =
+            serde_json::from_slice(&repo.run(&["stalled", "--json"])).unwrap();
+        let row = stalled.tickets.iter().find(|r| r.id == "x-a.1").unwrap();
+        assert_eq!(
+            row.accounted,
+            Accounted {
+                kind: "building".into(),
+                terminal: Some("t2j6".into()),
+            }
+        );
+
+        // When the coordinator terminal is gone, both ready and check report it stalled.
+        repo.fake_hc(r#"echo '{"terminals":[]}'"#);
+        for args in [&["ready", "--json"][..], &["ready", "--go", "--json"]] {
+            let rows: Vec<Ready> = serde_json::from_slice(&repo.run(args)).unwrap();
+            assert_eq!(rows.len(), 1, "{args:?}: {rows:?}");
+            assert_eq!(rows[0].id, "x-a.1");
+            assert!(rows[0].stale_claim, "{args:?}: {rows:?}");
+        }
+        let check = String::from_utf8(repo.run(&["check", "--json"])).unwrap();
+        assert!(check.contains("x-a.1: claimed, nothing running"), "{check}");
+        let stalled: StalledReport =
+            serde_json::from_slice(&repo.run(&["stalled", "--json"])).unwrap();
+        let row = stalled.tickets.iter().find(|r| r.id == "x-a.1").unwrap();
+        assert_eq!(row.accounted.kind, "stalled");
+        assert_eq!(row.accounted.terminal, None);
+
+        // With Herdr unavailable, behaviour stays unchanged.
+        repo.fake_hc("exit 1");
+        assert_eq!(repo.run(&["ready", "--go", "--json"]), b"[]\n");
+        let check = String::from_utf8(repo.run(&["check", "--json"])).unwrap();
+        assert!(check.contains("Herdr unavailable"), "{check}");
+    }
+
+    #[test]
+    fn doc_takeover_writes_the_line_only_from_a_live_coordinator() {
+        #[derive(Deserialize)]
+        struct Shown {
+            takeover: Option<Taken>,
+        }
+        #[derive(Deserialize)]
+        struct Taken {
+            coordinator: String,
+        }
+        let repo = Fixture::new("takeover-cli");
+        let loop_path = repo.0.join("builds/x-a.1/loop.md");
+        fs::File::create(&loop_path)
+            .unwrap()
+            .write_all(
+                b"# Loop: x-a.1\n\n- Build name: x-build\n- Tickets: x-a.1\n- Worktree: /work/x-build\n- Branch: feat/x-a.1\n- Base SHA: 866e108aaea2865ea736562e48ab9b2b19b5f1df\n- Coordinator: t2j6\n- Model: m\n- Brief: /b\n- Report: /r\n- Fix rounds: 0\n- Terminal: t9\n",
+            )
+            .unwrap();
+        repo.fake_hc(
+            r#"case "$1" in
+ls) echo '{"terminals":[{"address":"t2j6","state":"live"},{"address":"t3","state":"live"}]}' ;;
+get) case "$2" in
+  t2j6) echo '{"address":"t2j6","state":"live","labels":{"role":"coordinator"}}' ;;
+  t3) echo '{"address":"t3","state":"live","labels":{"ticket":"x-a.2"}}' ;;
+esac ;;
+esac"#,
+        );
+        let before = fs::read(&loop_path).unwrap();
+        for terminal in [None, Some("t3")] {
+            let out = repo.run_as(terminal, &["doc", "takeover", "x-a.1"]);
+            assert!(!out.status.success(), "{terminal:?}");
+            assert_eq!(fs::read(&loop_path).unwrap(), before);
+        }
+        let out = repo.run_as(Some("t2j6"), &["doc", "takeover", "x-a.2"]);
+        assert!(!out.status.success(), "open ticket must be refused");
+        let out = repo.run_as(Some("t2j6"), &["doc", "takeover", "x-a.1"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8(out.stderr).unwrap()
+        );
+        let text = fs::read_to_string(&loop_path).unwrap();
+        assert!(
+            text.lines()
+                .last()
+                .is_some_and(|line| line.starts_with("- Taken over: ")
+                    && line.ends_with(" by coordinator t2j6")),
+            "{text}"
+        );
+        let out = repo.run_as(Some("t2j6"), &["doc", "takeover", "x-a.1"]);
+        assert!(!out.status.success(), "second takeover must be refused");
+        let shown: Shown =
+            serde_json::from_slice(&repo.run(&["doc", "show", "loop", "x-a.1"])).unwrap();
+        assert_eq!(shown.takeover.unwrap().coordinator, "t2j6");
+        let check = String::from_utf8(repo.run(&["check", "--json"])).unwrap();
+        assert!(!check.contains("claimed, nothing running"), "{check}");
+    }
+
+    #[test]
+    fn coordinator_takeover_is_building_while_coordinator_is_live() {
+        #[derive(Deserialize, Debug)]
+        struct Ready {
+            id: String,
+            #[serde(default)]
+            stale_claim: bool,
+        }
+        #[derive(Deserialize, Debug)]
+        struct StalledRow {
+            id: String,
+            accounted: StalledAccounted,
+        }
+        #[derive(Deserialize, Debug)]
+        struct StalledAccounted {
+            kind: String,
+            terminal: Option<String>,
+        }
+        #[derive(Deserialize, Debug)]
+        struct StalledReport {
+            tickets: Vec<StalledRow>,
+        }
+        let repo = Fixture::new("takeover");
+        // A build wrote this loop; its terminal t9 is gone.
+        fs::File::create(repo.0.join("builds/x-a.1/loop.md"))
+            .unwrap()
+            .write_all(
+                b"# Loop: x-a.1\n\n- Build name: x-build\n- Tickets: x-a.1\n- Worktree: /work/x-build\n- Branch: feat/x-a.1\n- Base SHA: 866e108aaea2865ea736562e48ab9b2b19b5f1df\n- Coordinator: t2j6\n- Model: m\n- Brief: /b\n- Report: /r\n- Fix rounds: 0\n- Terminal: t9\n",
+            )
+            .unwrap();
+        repo.fake_hc(
+            r#"case "$1" in
+ls) echo '{"terminals":[{"address":"t2j6","state":"live"}]}' ;;
+get) echo '{"address":"t2j6","state":"live","labels":{"role":"coordinator"},"status":{"state":"idle","app":"claude-code"}}' ;;
+esac"#,
+        );
+        repo.run(&["go", "x-a.1", "--owner"]);
+        let check = String::from_utf8(repo.run(&["check", "--json"])).unwrap();
+        assert!(check.contains("x-a.1: claimed, nothing running"), "{check}");
+
+        // The coordinator takes over: the latest loop record names it.
+        let mut loop_file = fs::OpenOptions::new()
+            .append(true)
+            .open(repo.0.join("builds/x-a.1/loop.md"))
+            .unwrap();
+        loop_file
+            .write_all(b"- Taken over: 2026-12-18T10:00:00Z by coordinator t2j6\n")
+            .unwrap();
+        drop(loop_file);
+        let check = String::from_utf8(repo.run(&["check", "--json"])).unwrap();
+        assert!(!check.contains("claimed, nothing running"), "{check}");
+        let unmarked: Vec<Ready> =
+            serde_json::from_slice(&repo.run(&["ready", "--unmarked", "--json"])).unwrap();
+        assert!(unmarked.iter().all(|r| r.id != "x-a.1" || !r.stale_claim));
+        assert_eq!(repo.graph(&["graph"]).epics[0].nodes[0].state, "building");
+        let stalled: StalledReport =
+            serde_json::from_slice(&repo.run(&["stalled", "--json"])).unwrap();
+        let row = stalled.tickets.iter().find(|r| r.id == "x-a.1").unwrap();
+        assert_eq!(row.accounted.kind, "building");
+        assert_eq!(row.accounted.terminal.as_deref(), Some("t2j6"));
+
+        // Once the coordinator is gone the takeover no longer counts.
+        repo.fake_hc(r#"echo '{"terminals":[]}'"#);
+        let check = String::from_utf8(repo.run(&["check", "--json"])).unwrap();
+        assert!(check.contains("x-a.1: claimed, nothing running"), "{check}");
     }
 
     #[test]

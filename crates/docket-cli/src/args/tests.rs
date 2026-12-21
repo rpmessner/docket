@@ -1,15 +1,21 @@
 use super::{Job, Request, parse};
 use crate::catalog::COMMANDS;
 
-#[test]
-fn catalog_routes_keep_their_jobs() {
+fn cases() -> &'static [(Job, &'static str)] {
     use Job::{Documents, Questions, Read, Window, Write};
-    let cases = [
+    &[
         (Read, "pull show URL"),
+        (Read, "pull pair --list"),
+        (Write, "pull unpair ID --epoch 1 --owner"),
+        (Read, "pull verify-design LINE"),
+        (Read, "pull check-body pr.md BASE HEAD app-1"),
         (Read, "pull sent-back"),
         (Read, "coordinator"),
         (Read, "stalled"),
+        (Read, "branch"),
         (Read, "capacity"),
+        (Read, "capacity report"),
+        (Read, "capacity report --json"),
         (Read, "ready"),
         (Read, "ready --unmarked"),
         (Read, "ls"),
@@ -23,7 +29,9 @@ fn catalog_routes_keep_their_jobs() {
         (Write, "repo add --owner"),
         (Write, "repo request"),
         (Read, "repo status"),
+        (Read, "repo review-routing --json"),
         (Write, "repo withdraw"),
+        (Write, "registry adopt"),
         (Write, "init"),
         (Write, "new title"),
         (Write, "update ID"),
@@ -31,6 +39,10 @@ fn catalog_routes_keep_their_jobs() {
         (Write, "close ID --reason done"),
         (Write, "reopen ID"),
         (Write, "build-limit 2 --owner"),
+        (Write, "capacity set 2 --owner"),
+        (Write, "capacity order /a /b --owner"),
+        (Write, "work-branch staging --owner"),
+        (Write, "work-branch --clear --owner"),
         (Write, "park-unmarked"),
         (Write, "park --owner"),
         (Write, "unpark --owner"),
@@ -42,15 +54,22 @@ fn catalog_routes_keep_their_jobs() {
         (Write, "go ID --clear --owner"),
         (Write, "go --migrate --owner"),
         (Write, "stage ID review"),
+        (Write, "score ID --size large --reason big"),
         (Write, "dep add ID OTHER"),
         (Write, "dep rm ID OTHER"),
         (Write, "step create task --then verify"),
+        (
+            Write,
+            "step create task --then verify --machine work_mac --action list --run ls --expect files --note note --warning warning --image url --action check --expect done --report total",
+        ),
         (Write, "step list"),
         (Write, "step show ID"),
         (Write, "step withdraw ID"),
         (Write, "step done ID --owner"),
         (Write, "step cannot-do ID --reason busy --owner"),
         (Documents, "doc path brief ID"),
+        (Documents, "doc show loop ID --json"),
+        (Write, "doc takeover ID"),
         (
             Questions,
             "question new --ticket ID --kind text --title test --ask why",
@@ -59,6 +78,12 @@ fn catalog_routes_keep_their_jobs() {
             Questions,
             "question new --ticket ID --kind design --title test --ask badge --option Blue --design-options {} --supersedes OLD",
         ),
+        (
+            Write,
+            "message new --from Atlas --asked Why --title Test --body Answer",
+        ),
+        (Write, "message ls --json"),
+        (Write, "message show ID"),
         (Questions, "question ls"),
         (Questions, "question show ID"),
         (Questions, "question answer ID --owner --text yes"),
@@ -66,22 +91,33 @@ fn catalog_routes_keep_their_jobs() {
         (Questions, "question withdraw ID"),
         (Questions, "question reopen ID --owner"),
         (Questions, "question wait ID"),
+        (Questions, "review report ID --note notes/a.md"),
         (Window, "ui"),
         (Window, "ui install-launcher"),
         (Window, "ui state"),
         (Window, "ui shot file"),
         (Window, "ui events"),
         (Window, "ui send board"),
-    ];
+    ]
+}
+
+const SLOTS: &[(Job, &str)] = &[
+    (Job::Write, "slot ask ID fix_round"),
+    (Job::Write, "slot self ID"),
+    (Job::Write, "slot redeem ID fix_round 42 --self --json"),
+    (Job::Write, "slot launch-failed ID 42"),
+    (Job::Write, "slot release ID"),
+];
+
+#[test]
+fn catalog_routes_keep_their_jobs() {
     let mut covered = std::collections::BTreeSet::new();
-    for (job, line) in cases {
+    for &(job, line) in cases().iter().chain(SLOTS) {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
         let request = parse(&input).expect(line);
-        assert!(
-            matches!(&request, Request::Run(args) if args.cmd.job == job),
-            "{line}"
-        );
+        assert!(matches!(&request, Request::Run(_)), "{line}");
         if let Request::Run(args) = request {
+            assert_eq!(args.cmd.job, job, "{line}");
             covered.insert(args.cmd.path);
         }
     }
@@ -93,7 +129,16 @@ fn catalog_routes_keep_their_jobs() {
         assert!(matches!(parse(&input), Ok(Request::Help(Some(c))) if std::ptr::eq(cmd, c)));
         if !matches!(
             cmd.path,
-            "pull" | "repo" | "dep" | "doc" | "step" | "question"
+            "pull"
+                | "repo"
+                | "dep"
+                | "doc"
+                | "step"
+                | "question"
+                | "message"
+                | "review"
+                | "slot"
+                | "registry"
         ) {
             assert!(covered.contains(cmd.path), "{}", cmd.path);
         }

@@ -32,7 +32,7 @@ fn open(width: f32, done: usize) -> Session {
             let mut ticket = if index == 0 {
                 repo.get("test-1.1").unwrap().clone()
             } else {
-                repo.new_task(title.into(), Some("test-1".into()))?
+                proposed_task(repo, title.into(), Some("test-1".into()))?
             };
             ticket.title = title.into();
             if index < done {
@@ -83,7 +83,14 @@ fn finished_epic_views() {
                 s.hit(tab);
                 s.draw();
                 capture(&mut s, width, tab);
-                assert!(s.visible("Finished · 2 closed"), "{width} {tab}");
+                assert!(
+                    s.visible(if tab == "Work approvals" {
+                        "2 closed"
+                    } else {
+                        "Finished · 2 closed"
+                    }),
+                    "{width} {tab}"
+                );
                 s.hit("test-1 Close epic");
                 assert!(s.visible("test-1 Confirm"), "{width} {tab}");
                 s.hit("test-1 Cancel");
@@ -102,14 +109,14 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
             ("test-3", "Release the atlas"),
         ] {
             Repository::write(&root, |repo| {
-                let mut epic = repo.new_task(title.into(), None)?;
+                let mut epic = proposed_task(repo, title.into(), None)?;
                 epic.id = id.into();
                 epic.ticket_type = docket_core::TicketType::Epic;
                 Ok(epic)
             })
             .unwrap();
             Repository::write(&root, |repo| {
-                let mut ticket = repo.new_task("Check the index".into(), Some(id.into()))?;
+                let mut ticket = proposed_task(repo, "Check the index".into(), Some(id.into()))?;
                 ticket.transition(Event::Close, "2026-12-14");
                 ticket.close_reason = Some("Verified".into());
                 Ok(ticket)
@@ -139,7 +146,7 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
                 })
         );
         Repository::write(&root, |repo| {
-            let mut ticket = repo.new_task("Archive the notes".into(), None)?;
+            let mut ticket = proposed_task(repo, "Archive the notes".into(), None)?;
             ticket.transition(Event::Close, "2026-12-14");
             ticket.close_reason = Some("Verified".into());
             Ok(ticket)
@@ -160,10 +167,9 @@ fn finished_epic_follows_new_and_precedes_ready_without_counting_twice() {
         assert!(s.visible("repo 0 needs you 2"));
         assert!(!s.visible("test-2 Close epic"));
         assert!(!s.visible("Approve test-3"));
-        assert!(s.bounds("New, needs your decision").top() < s.bounds("Approve test-2").top());
-        assert!(s.bounds("Approve test-2").top() < s.bounds("Finished epics").top());
-        assert!(s.bounds("Finished epics").top() < s.bounds("test-3 Close epic").top());
-        assert!(s.bounds("test-3 Close epic").top() < s.bounds("Awaiting approval").top());
+        assert!(s.bounds("Needs your decision").top() < s.bounds("Approve test-2").top());
+        assert!(s.bounds("Approve test-2").top() < s.bounds("test-3 Close epic").top());
+        assert!(s.bounds("test-3 Close epic").top() < s.bounds("Approve all ready").top());
     }
 }
 
@@ -173,7 +179,7 @@ fn finished_epic_confirmation_rechecks_children_under_lock() {
     let root = s.dir.path().join("alpha");
     s.hit("test-1 Close epic");
     Repository::write(&root, |repo| {
-        repo.new_task("Fix the scale".into(), Some("test-1".into()))
+        proposed_task(repo, "Fix the scale".into(), Some("test-1".into()))
     })
     .unwrap();
     s.hit("test-1 Confirm");
@@ -202,8 +208,53 @@ fn finished_epic_close_and_undo() {
     s.draw();
     assert_eq!(status(), Status::Closed);
     reload(&mut s);
-    s.hit("test-1 Undo");
+    s.hit("backlog Undo test-1");
     assert_eq!(status(), Status::Deferred);
     assert_eq!(Repository::load(&root).unwrap().new_tickets().len(), 0);
     assert!(!root.join(".git/docket/go/test-1").exists());
+}
+
+fn inside(outer: gpui::Bounds<gpui::Pixels>, inner: gpui::Bounds<gpui::Pixels>) -> bool {
+    inner.left() >= outer.left()
+        && inner.right() <= outer.right()
+        && inner.top() >= outer.top()
+        && inner.bottom() <= outer.bottom()
+}
+
+// The Graph card is the bounds rule: confirmation and long Finished titles stay inside it.
+#[test]
+fn graph_card_text_stays_inside_card_in_narrow_panes() {
+    let single = f32::from(u16::try_from(crate::theme::Theme::SINGLE_TRIM).unwrap());
+    for pane in [536., 658., 767.] {
+        let mut s = open(pane + single, 2);
+        let root = s.dir.path().join("alpha");
+        Repository::write(&root, |repo| {
+            let mut epic = repo.get("test-1").unwrap().clone();
+            epic.title =
+                "Navigation and views: structure the window around what the owner is doing".into();
+            Ok(epic)
+        })
+        .unwrap();
+        reload(&mut s);
+        s.hit("Graph");
+        s.hit("Epic map");
+        s.draw();
+        let card = s.bounds("tile-test-1");
+        assert!(s.visible("tile title test-1"), "{pane}");
+        assert!(
+            inside(card, s.bounds("tile title test-1")),
+            "{pane} title {:?} card {card:?}",
+            s.bounds("tile title test-1")
+        );
+        s.hit("test-1 Close epic");
+        s.draw();
+        // The card grows while confirming, so measure it after the click.
+        let card = s.bounds("tile-test-1");
+        let text = s.bounds("close confirmation test-1");
+        assert!(inside(card, text), "{pane} text {text:?} card {card:?}");
+        for button in ["test-1 Confirm", "test-1 Cancel"] {
+            let b = s.bounds(button);
+            assert!(inside(card, b), "{pane} {button} {b:?} card {card:?}");
+        }
+    }
 }

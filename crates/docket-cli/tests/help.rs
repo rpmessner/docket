@@ -64,6 +64,8 @@ mod tests {
         for path in [
             "pull",
             "pull show",
+            "pull pair",
+            "pull unpair",
             "pull sent-back",
             "coordinator",
             "repo",
@@ -88,6 +90,7 @@ mod tests {
             "ls",
             "ages",
             "ready",
+            "branch",
             "capacity",
             "stalled",
             "build-limit",
@@ -152,6 +155,9 @@ mod tests {
     #[test]
     fn first_steps_are_safe_to_follow() {
         let guide = help(&["--skill"]);
+        assert!(guide.contains("exactly six keys"));
+        assert!(guide.contains("approved_at"));
+        assert!(guide.contains("exactly one GitHub URL for `origin`"));
         for page in [help(&["help"]), help(&["new", "--help"]), guide.clone()] {
             assert!(page.contains("docket init --prefix app"));
         }
@@ -164,16 +170,29 @@ mod tests {
             assert!(example.starts_with("--since"));
         }
     }
+    fn private_runtime() -> tempfile::TempDir {
+        use std::os::unix::fs::PermissionsExt;
+        tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("private runtime")
+    }
+
     #[test]
     fn summary_prints_actions_once_and_reads_older_log_records() {
+        use std::os::unix::fs::DirBuilderExt;
         assert!(help(&["ui", "events", "--help"]).contains("--summary"));
         assert!(help(&["--skill"]).contains("--summary"));
-        let dir = tempfile::tempdir().expect("runtime");
+        let dir = private_runtime();
         let root = dir.path().join("docket");
-        std::fs::create_dir(&root).expect("docket");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .expect("docket");
         let listener = std::os::unix::net::UnixListener::bind(root.join("42.sock")).expect("bind");
         let server = std::thread::spawn(move || {
             let (socket, _) = listener.accept().expect("accept");
+            let socket = socket.into();
             let (request, _reader) =
                 docket_wire::read::<docket_wire::Request>(&socket).expect("request");
             assert!(matches!(
@@ -227,7 +246,7 @@ mod tests {
     }
     #[test]
     fn window_commands_need_a_live_window() {
-        let tmp = tempfile::tempdir().expect("runtime");
+        let tmp = private_runtime();
         for args in [
             &["state"][..],
             &["events"],

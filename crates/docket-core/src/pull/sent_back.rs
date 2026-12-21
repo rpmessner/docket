@@ -30,6 +30,8 @@ pub struct Record {
     pub at: String,
     pub conflicts_with: Option<String>,
     pub checks: Vec<Check>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub design_gaps: Vec<String>,
     pub delivery: Delivery,
 }
 
@@ -37,7 +39,7 @@ fn directory(url: &str) -> io::Result<PathBuf> {
     let (slug, number) = pull_identity(url)
         .ok_or_else(|| io::Error::other("Expected a canonical pull request URL"))?;
     Ok(docket_platform::data_dir()?
-        .join("sent-back")
+        .join(crate::store_paths::SENT_BACK)
         .join(slug)
         .join(number.to_string()))
 }
@@ -51,7 +53,9 @@ fn load(file: &Path) -> io::Result<Record> {
     let record: Record = serde_json::from_slice(&fs::read(file)?)?;
     if path(&record.pull, &record.head)? != file
         || record.at.parse::<jiff::Timestamp>().is_err()
-        || (record.conflicts_with.is_none() && record.checks.is_empty())
+        || (record.conflicts_with.is_none()
+            && record.checks.is_empty()
+            && record.design_gaps.is_empty())
     {
         return Err(io::Error::other("Invalid send-back record"));
     }
@@ -72,7 +76,10 @@ pub fn read(url: &str, head: &str) -> io::Result<Option<Record>> {
 pub fn list(url: Option<&str>) -> io::Result<Vec<Record>> {
     let (dir, depth) = match url {
         Some(url) => (directory(url)?, 0),
-        None => (docket_platform::data_dir()?.join("sent-back"), 3),
+        None => (
+            docket_platform::data_dir()?.join(crate::store_paths::SENT_BACK),
+            3,
+        ),
     };
     let mut records = Vec::new();
     if dir.try_exists()? {
@@ -118,7 +125,7 @@ impl Attempt {
             .truncate(false)
             .write(true)
             .open(file.with_extension("lock"))?;
-        lock.try_lock().map_err(io::Error::other)?;
+        crate::capacity::lock_within(&lock, crate::capacity::LOCK_WAIT)?;
         if read(&record.pull, &record.head)?.as_ref() != previous
             || previous.is_some_and(|r| matches!(r.delivery, Delivery::Sent(_)))
         {

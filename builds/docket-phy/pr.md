@@ -49,6 +49,8 @@ Made-up data, offscreen captures:
 | ![before wide](https://github.com/rpmessner/docket/blob/c721f6610e76c989760807ad3279e36f90c59fe6/docket-phy/before-1198.png?raw=true) | ![after wide](https://github.com/rpmessner/docket/blob/c721f6610e76c989760807ad3279e36f90c59fe6/docket-phy/after-1198.png?raw=true) |
 | new | ![dead label](https://github.com/rpmessner/docket/blob/c721f6610e76c989760807ad3279e36f90c59fe6/docket-phy/after-dead-label.png?raw=true) covered, with the dead-terminal warning |
 
+- Since your first approval: merged the current integration tip, and fixed a compile error on that tip (the park edit returned nothing where the build-limit change now expects "changed or not"; one line in `coordinator/parking.rs`). The tip does not build until this or its sibling pull request merges. Gate exits 0 at this head.
+
 **Not verified:**
 - While you look at one project, an ended global coordinator is no longer announced in the top bar; you see it under **All projects**, or as "covered" turning into "none running" for that project. If you want the global state always visible, say so on this pull request.
 - "Top third" is met by a narrow margin at 658 (32.7%).

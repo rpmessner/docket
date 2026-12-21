@@ -45,6 +45,7 @@ fn approval_does_not_create_an_answered_card() {
         s.hit("Approve");
         s.draw();
         assert!(!s.visible("Approve"));
+        s.assert_ink("pull row", |t| t.closed);
         watch_shot(&mut s, &format!("approved-{width}"));
         s.reveal("Answered", "›");
         s.hit("Answered");
@@ -82,10 +83,11 @@ fn combined_send_back() {
     s.draw();
     s.hit("Pull requests");
     s.draw();
-    s.hit("Pull beta #7");
-    s.draw();
+    let send = s.bounds(BUTTON).center();
+    assert!(s.bounds("Pull beta #7").contains(&send));
     s.hit(BUTTON);
     s.draw();
+    assert_eq!(s.state().decisions, "Pulls");
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
     assert_eq!(list(Some(URL)).expect("alpha").len(), 0);
     assert_eq!(
@@ -98,16 +100,33 @@ fn combined_send_back() {
 }
 
 #[test]
+fn menu_requests_one_fix() {
+    if !isolated("send_back::menu_requests_one_fix") {
+        return;
+    }
+    let mut s = open(658., &SAMPLE.replace("SUCCESS", "FAILURE"));
+    s.right("pull row");
+    assert!(s.visible("menu Send back for a fix"));
+    assert!(!s.visible("menu Approve"));
+    s.hit("menu Send back for a fix");
+    s.draw();
+    assert_eq!(list(Some(URL)).expect("sent back").len(), 1);
+    assert!(messages().contains("alpha #7 sent back"));
+}
+
+#[test]
 fn failing() {
     if !isolated("send_back::failing") {
         return;
     }
     let mut s = open(658., &SAMPLE.replace("SUCCESS", "FAILURE"));
     assert!(!s.visible("Approve"));
+    s.assert_ink("pull row", |t| t.colors[2]);
     watch_shot(&mut s, "before-658");
     s.hit(BUTTON);
     s.draw();
     assert!(!s.visible(BUTTON));
+    s.assert_ink("sent back", |t| t.wash(t.colors[2], 15));
     watch_shot(&mut s, "after-658");
     assert_eq!(
         messages(),
@@ -310,4 +329,58 @@ fn no_coordinator() {
     assert_eq!(messages(), "");
     assert_eq!(list(Some(URL)).expect("local")[0].delivery, Delivery::Local);
     assert!(s.visible("Send again"));
+}
+
+#[test]
+fn leaves_in_review_and_retires_pull_hold() {
+    if !isolated("send_back::leaves_in_review_and_retires_pull_hold") {
+        return;
+    }
+    let listing = SAMPLE
+        .replace("SUCCESS", "FAILURE")
+        .replace("feat/index", "feat/test-1.1-index");
+    let mut s = open(658., &listing);
+    let root = s.dir.path().join("alpha");
+    let mut repo = docket_core::Repository::load(&root).expect("repo");
+    repo.edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .expect("go");
+    let hold = repo
+        .hold("test-1.1", "Await merge", URL, "t99", &[])
+        .expect("pull hold");
+    s.shell.update(&mut s.app, |shell, _| {
+        if let Some(model) = &mut shell.model {
+            model
+                .holds
+                .entry(root.clone())
+                .or_default()
+                .insert("test-1.1".into(), hold);
+        }
+    });
+    assert!(root.join(".git/docket/hold/test-1.1").exists());
+    let before = s.shell.read_with(&s.app, |shell, _| {
+        (
+            shell.pulls.branch_pull(&root, "test-1.1"),
+            shell.pulls.ticket_reviews(&root).get("test-1.1").copied(),
+        )
+    });
+    assert_eq!(before, (Some(7), Some(7)));
+
+    s.hit(BUTTON);
+    s.draw();
+
+    assert!(messages().contains("alpha #7 sent back: checks failed: Tests at abcdef1."));
+    assert!(!root.join(".git/docket/hold/test-1.1").exists());
+    let after = s.shell.read_with(&s.app, |shell, _| {
+        let has_hold = shell
+            .model
+            .as_ref()
+            .and_then(|m| m.holds.get(&root))
+            .is_some_and(|h| h.contains_key("test-1.1"));
+        (
+            shell.pulls.branch_pull(&root, "test-1.1"),
+            shell.pulls.ticket_reviews(&root).get("test-1.1").copied(),
+            has_hold,
+        )
+    });
+    assert_eq!(after, (None, None, false));
 }

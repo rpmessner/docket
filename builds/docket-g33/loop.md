@@ -1,0 +1,21 @@
+# Loop: docket-g33
+
+- Build name: docket-parkingflake
+- Tickets: docket-g33
+- Worktree: ~/dev/utils/docket-parkingflake
+- Branch: fix/docket-g33-parking-flake
+- Base SHA: 453743d6434c5a369d2aeb4b9cf9c73bd67c987b
+- Coordinator: t2j6
+- Harness: pi
+- Model: anthropic/claude-haiku-5-5
+- Brief: ~/dev/utils/docket/builds/docket-g33/brief.md
+- Report: ~/dev/utils/docket/builds/docket-g33/report.md
+- Fix rounds: 0
+- Model policy: default
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t2wd
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Reviewed: ~/dev/utils/docket/builds/docket-g33/report.md at 2026-12-18T23:42:23Z

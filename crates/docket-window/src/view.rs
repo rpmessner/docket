@@ -1,12 +1,83 @@
+pub(crate) mod messages;
+pub(crate) mod needs_you;
 pub(crate) mod panes;
 mod picker;
-pub(super) use picker::{Picker, width as header_width};
-mod requests;
+pub(super) use picker::{
+    Picker, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button,
+    width,
+};
+pub(crate) mod requests;
 mod strip;
 use crate::{Event, Shell, State, model, theme::Theme};
 use docket_core::Repository;
 use gpui::{Div, Window, div, prelude::*, px, rgb};
 pub(super) use strip::Strip;
+
+pub(super) const STALLED_TIP: &str = "See Decisions → Work approvals → Stuck.";
+
+#[derive(Clone, Copy)]
+pub(super) enum FooterLedger {
+    Local(usize),
+    Far(usize),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum FooterDensity {
+    Legacy,
+    Full,
+    SearchPath,
+    ShortHerdr,
+    CheckinsIcon,
+    ShortSlots,
+    WholeWords,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FooterFit {
+    pub(super) density: FooterDensity,
+    pub(super) measuring: bool,
+}
+
+impl FooterFit {
+    pub(super) const LEGACY: Self = Self {
+        density: FooterDensity::Legacy,
+        measuring: false,
+    };
+
+    pub(super) fn checkins_icon(self) -> bool {
+        matches!(
+            self.density,
+            FooterDensity::CheckinsIcon | FooterDensity::ShortSlots | FooterDensity::WholeWords
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct WindowOps {
+    pub(crate) close: fn(&mut Window),
+    pub(crate) quit: fn(&gpui::App),
+    pub(crate) hide: fn(&gpui::App),
+    pub(crate) minimize: fn(&Window),
+}
+
+impl gpui::Global for WindowOps {}
+
+impl Default for WindowOps {
+    fn default() -> Self {
+        Self {
+            close: Window::remove_window,
+            quit: gpui::App::quit,
+            hide: gpui::App::hide,
+            minimize: Window::minimize_window,
+        }
+    }
+}
+
+impl WindowOps {
+    fn current(cx: &gpui::App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+}
 
 fn row() -> Div {
     div().flex().items_center().gap_2()
@@ -31,32 +102,8 @@ pub(crate) fn elapsed_label(seconds: u64) -> String {
     }
 }
 impl Theme {
-    pub(crate) fn read_only_note(self) -> Div {
-        div()
-            .text_sm()
-            .text_color(rgb(self.muted))
-            .map(crate::hit!("Read only for now"))
-            .child("Read only for now")
-    }
-    fn dot(self, label: String) -> Div {
-        div()
-            .flex_none()
-            .size(px(20.))
-            .rounded_full()
-            .border_2()
-            .border_color(rgb(self.background))
-            .bg(rgb(self.foreground))
-            .text_color(rgb(self.background))
-            .text_size(px(10.))
-            .line_height(px(12.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(label)
-    }
-    /// A count beside a tab's label, clear of the selection underline.
-    fn counted_inline(self, tab: gpui::Stateful<Div>, count: usize) -> gpui::Stateful<Div> {
-        tab.when_some(count_label(count), |tab, label| tab.child(self.dot(label)))
+    pub(crate) fn dot(self, label: String) -> Div {
+        self.pill(self.needs_you).px(px(5.)).child(label)
     }
     pub(super) fn button(
         self,
@@ -64,49 +111,12 @@ impl Theme {
         label: String,
         active: bool,
     ) -> gpui::Stateful<Div> {
-        self.button_frame(id, active)
-            .map(crate::hit!(label.clone()))
-            .child(label)
-    }
-    pub(crate) fn button_frame(
-        self,
-        id: impl Into<gpui::ElementId>,
-        active: bool,
-    ) -> gpui::Stateful<Div> {
-        div()
-            .id(id)
-            .rounded_md()
-            .px_3()
-            .py_1()
-            .cursor_pointer()
-            .whitespace_nowrap()
-            .bg(rgb(if active { self.accent } else { self.surface }))
-            .text_color(rgb(if active {
-                self.background
-            } else {
-                self.foreground
-            }))
-            .hover(|s| {
-                if active {
-                    // Keep the selection visible until the pointer moves away.
-                    s.underline().shadow(vec![
-                        gpui::BoxShadow::new(px(0.), px(0.), rgb(self.background).into())
-                            .spread_radius(px(2.))
-                            .inset(),
-                    ])
-                } else {
-                    s.bg(rgb(self.foreground)).text_color(rgb(self.background))
-                }
-            })
-            .active(|s| {
-                s.bg(rgb(self.background))
-                    .text_color(rgb(self.foreground))
-                    .shadow(vec![
-                        gpui::BoxShadow::new(px(0.), px(0.), rgb(self.accent).into())
-                            .spread_radius(px(2.))
-                            .inset(),
-                    ])
-            })
+        let btn = if active {
+            crate::kit::primary(self, id, label, crate::kit::State::Rest)
+        } else {
+            crate::kit::secondary(self, id, label, crate::kit::State::Rest)
+        };
+        btn.tab_stop(false)
     }
 }
 
@@ -135,7 +145,7 @@ impl Shell {
                 div()
                     .text_sm()
                     .text_color(rgb(t.muted))
-                    .child(count.to_string()),
+                    .child(Theme::count_bracket(count)),
             )
     }
     fn body(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
@@ -205,153 +215,403 @@ impl Shell {
     ) -> gpui::Stateful<Div> {
         let label = model::name(&repo.root);
         let active = index == self.repo && !self.all_projects();
-        let button = if repo.lists_pulls() {
-            let button = t
-                .button_frame(("repo", index), active)
-                .when(repo.watched() && !active, |b| {
-                    b.bg(rgb(t.background))
-                        .border_1()
-                        .border_color(rgb(t.border))
-                        .text_color(rgb(t.muted))
-                })
-                .when_some(self.connection_text(&repo.root, true), |button, text| {
-                    button.tooltip(move |_, cx| {
-                        cx.new(|_| crate::connection::Tip(text.clone(), t)).into()
-                    })
-                })
-                .relative()
-                .map(crate::hit!(format!("repo frame {label}")))
-                .child(
+        let n = self.needs_you(index);
+        let tip = self
+            .connection_text(&repo.root, true)
+            .map_or_else(|| label.clone(), |text| format!("{label}\n{text}"));
+        let text = gpui::StyledText::new(label.clone());
+        let cell = div()
+            .min_w_0()
+            .truncate()
+            .map(crate::hit!(format!("project text {label}")));
+        #[cfg(test)]
+        let cell = cell
+            .relative()
+            .when(
+                self.model.as_ref().is_some_and(|m| m.repos.len() <= 5),
+                |d| d.map(crate::hit!(label.clone())),
+            )
+            .when(active, |d| {
+                d.child(crate::input_tests::text_target(
+                    "selected project",
+                    text.layout().clone(),
+                ))
+            });
+        let button = crate::kit::rail_tab(
+            t,
+            ("repo", index),
+            label.clone(),
+            active,
+            true,
+            self.compact_bar(),
+        )
+        .when_some(
+            self.picker.project_focus.as_ref().filter(|_| active),
+            InteractiveElement::track_focus,
+        )
+        .max_w(self.repo_tab_max_w(n > 0))
+        .child(t.mark(&label).map(crate::hit!(format!(
+            "project mark {label} {}",
+            Theme::monogram(&label)
+        ))))
+        .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
+        .relative()
+        .map(crate::hit!(format!("repo frame {label}")))
+        .map(crate::hit!(label.clone()))
+        .child(cell.child(text))
+        .when(
+            !repo.lists_pulls()
+                || (!repo.watched() && self.coordinator_warning(&repo.root).is_some()),
+            |button| {
+                button.child(
                     div()
                         .relative()
-                        .map(crate::hit!(label.clone()))
-                        .child(label),
+                        .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
+                        .flex_none()
+                        .px_0p5()
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(t.needs_you))
+                        .child("!"),
                 )
-                .flex()
-                .items_center()
-                .flex_none()
-                .px_2()
-                .gap_0p5()
-                .when(
-                    !repo.watched() && self.coordinator_warning(&repo.root).is_some(),
-                    |button| {
-                        button.child(
-                            div()
-                                .relative()
-                                .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
-                                .flex_none()
-                                .px_0p5()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(rgb(if active { t.background } else { t.foreground }))
-                                .child("!"),
-                        )
-                    },
-                );
-            let n = self.needs_you(index);
-            button.when_some(count_label(n), |b, count| {
-                let dot = t
-                    .dot(count)
-                    .map(crate::hit!(format!("repo {index} needs you {n}")))
-                    .map(crate::hit!(format!(
-                        "needs you {}",
-                        model::name(&repo.root)
-                    )));
-                b.child(Self::needs_you_button(dot, index, n, t, cx))
-            })
-        } else {
-            t.button(("repo", index), format!("{label}  !"), active)
-        };
-        button.on_click(cx.listener(move |shell, _, _, cx| {
-            shell.flush_wheel();
-            shell.change_repo(index);
-            shell.navigate(Event::Switch, cx);
-        }))
+            },
+        );
+        let button = button.when_some(count_label(n), |b, count| {
+            let dot = t
+                .dot(count)
+                .map(crate::hit!(format!("repo {index} needs you {n}")))
+                .map(crate::hit!(format!(
+                    "needs you {}",
+                    model::name(&repo.root)
+                )));
+            b.child(Self::needs_you_button(dot, index, n, t, cx))
+        });
+        button
+            .child(crate::menu::mark(
+                cx,
+                crate::menu::Subject::Project(repo.root.clone()),
+            ))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.flush_wheel();
+                shell.change_repo(index);
+                shell.navigate(Event::Switch, cx);
+            }))
     }
 
     fn reader_keys(&self, root: Div, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        if !self.desk.layout.reading() || (self.viewer.is_some() && !self.decision_image()) {
-            return root;
-        }
-        // Keep List keyboard navigation alive while the reader covers Decisions.
-        let root = if let Some(search) = &self.search {
-            if !search.focus.contains_focused(w, cx)
+        let reading = self.desk.layout.reading();
+        // Restore List navigation on return, not on every redraw while tabbing in the reader.
+        if let Some(search) = &self.search {
+            let was_reading = w
+                .use_keyed_state("list-reader", cx, |_, _| false)
+                .update(cx, |previous, _| std::mem::replace(previous, reading));
+            if was_reading != reading
+                && !search.focus.contains_focused(w, cx)
                 && !self.divider_focus.as_ref().is_some_and(|h| h.is_focused(w))
             {
                 search.focus.focus(w, cx);
             }
-            root
-        } else {
-            let focus = w
-                .use_state(cx, |window, cx| {
-                    let handle = cx.focus_handle();
-                    handle.focus(window, cx);
-                    handle
-                })
-                .read(cx)
-                .clone();
-            root.track_focus(&focus)
-        };
+        }
+        if !reading || (self.viewer.is_some() && !self.decision_image()) {
+            return root;
+        }
+        if self.search.is_none() {
+            // Reclaim focus when the document header (and its focused button) disappears.
+            let key = if self.screen.document() {
+                "document-focus"
+            } else {
+                "ticket-focus"
+            };
+            let focus = self.desk_focus.clone();
+            w.use_keyed_state(key, cx, |window, cx| {
+                if let Some(focus) = focus {
+                    focus.focus(window, cx);
+                }
+            });
+        }
         root.capture_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
+            if s.backlog
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.read(cx).focus.is_focused(window))
+                || s.composer_focused(window, cx)
+            {
+                return;
+            }
             if e.keystroke.key == "escape" && !s.divider.dragging() {
                 cx.stop_propagation();
                 window.prevent_default();
-                s.navigate(Event::Close, cx);
+                if s.pairing.open() {
+                    s.pairing_cancel(cx);
+                    cx.notify();
+                } else if s.go.menu.take().is_some() {
+                    cx.notify();
+                } else {
+                    s.navigate(Event::Close, cx);
+                }
+            } else if e.keystroke.key == "tab" {
+                if e.keystroke.modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                cx.stop_propagation();
             }
         }))
     }
-    fn footer(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
-        let mut footer = row()
+    pub(super) fn compact_footer(&self) -> bool {
+        // Allow for both action groups, the stalled chip and the panel gutters.
+        self.single_width() < 570
+    }
+
+    pub(crate) fn footer_panel(&self, t: Theme) -> Div {
+        let compact = self.compact_footer();
+        // Follow the top bar (group 2), then the open limit menu (group 4).
+        row()
+            .tab_group()
+            .tab_index(3)
+            .tab_stop(false)
             .flex_none()
-            .px_4()
-            .py_2()
-            .border_t_1()
-            .border_color(rgb(t.border));
+            .bg(rgb(t.chrome))
+            .px(px(if compact { 3. } else { 10. }))
+            .h(px(44.))
+            .gap(px(if compact { 3. } else { 10. }))
+            .text_size(px(12.5))
+            .whitespace_nowrap()
+            .mx(Theme::inset())
+            .on_key_down(crate::kit::tab_key)
+            .map(crate::hit!("footer panel"))
+    }
+    fn footer(&self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let mut footer = self.footer_panel(t);
         if !self.all_projects()
             && let Some(root) = self.checkout_root().filter(|r| self.parked(r))
         {
-            return Some(
-                footer
-                    .text_sm()
-                    .child(format!("{} · Parked", model::name(root))),
-            );
+            let text = format!("{} · Parked", model::name(root));
+            return Some(t.frame(
+                footer.child(crate::connection::message("parked", text, t, cx)),
+                false,
+            ));
         }
         if self.watched() {
             let text = self.connection_text(self.checkout_root()?, false)?;
-            return Some(
-                footer
-                    .text_sm()
-                    .child(crate::selection::Pane::Status.plain(cx, text)),
-            );
+            return Some(t.frame(
+                footer.child(crate::connection::message("watched", text, t, cx)),
+                false,
+            ));
         }
+        let initiative = self.initiative_line(t, cx);
+        let scoped = initiative.is_some();
         let status = if self.all_projects() || self.checkout_root().is_none() {
             self.global_control(t, cx)
+        } else if let Some(line) = initiative {
+            footer = footer.h(px(58.));
+            Some(line)
         } else {
-            self.connection_controls(self.checkout_root()?, t, cx)
+            let root = self.checkout_root()?;
+            if self.fit_offline_footer(root) {
+                return Some(self.local_footer(t, window, cx));
+            }
+            self.connection_controls(root, FooterFit::LEGACY, t, cx)
         };
-        footer = footer.child(div().flex_1().min_w_0().pr_2().children(status));
-        if let Some(indicator) = self.build_indicator(t, cx) {
-            let count = self.repo().map_or(0, |repo| self.stalled(repo).len());
-            footer = footer
-                .when(count > 0, |bar| {
-                    let label = format!("{count} stalled");
-                    bar.child(
-                        div()
-                            .flex_none()
-                            .text_sm()
-                            .text_color(rgb(t.foreground))
-                            .map(crate::hit!(label.clone()))
-                            .child(label),
-                    )
-                })
-                .child(indicator.map(crate::hit!("build indicator")));
+        Some(self.finish_footer(
+            footer.children(status),
+            scoped,
+            || FooterLedger::Local(self.repo().map_or(0, |repo| self.stalled(repo).len())),
+            t,
+            cx,
+        ))
+    }
+    fn local_footer(&self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        use gpui::{AvailableSpace, size};
+        let stalled = self.repo().map_or(0, |repo| self.stalled(repo).len());
+        let build_row = |fit, cx: &Context<Self>| {
+            let status = self
+                .checkout_root()
+                .and_then(|root| self.connection_controls(root, fit, t, cx));
+            let panel =
+                self.footer_panel(t)
+                    .when(!self.compact_footer() && fit.checkins_icon(), |p| {
+                        p.gap(px(if matches!(fit.density, FooterDensity::WholeWords) {
+                            6.
+                        } else {
+                            8.
+                        }))
+                    });
+            self.footer_row(
+                panel.children(status),
+                false,
+                || FooterLedger::Local(stalled),
+                fit,
+                t,
+                cx,
+            )
+        };
+        let font = crate::theme::font(cx);
+        let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+        // Try the actual row with its controls, font, and padding before committing
+        // either status to a shorter label. The frame inset and border are not content.
+        let density = [
+            FooterDensity::Full,
+            FooterDensity::SearchPath,
+            FooterDensity::ShortHerdr,
+            FooterDensity::CheckinsIcon,
+            FooterDensity::ShortSlots,
+        ]
+        .into_iter()
+        .find(|&density| {
+            let mut probe = build_row(
+                FooterFit {
+                    density,
+                    measuring: true,
+                },
+                cx,
+            )
+            .mx(px(0.))
+            .font_family(font)
+            .into_any_element();
+            u32::from(probe.layout_as_root(space, window, cx).width.ceil()) <= self.single_width()
+        })
+        .unwrap_or(FooterDensity::WholeWords);
+        self.frame_footer(
+            build_row(
+                FooterFit {
+                    density,
+                    measuring: false,
+                },
+                cx,
+            ),
+            false,
+            t,
+            cx,
+        )
+    }
+
+    pub(crate) fn finish_footer(
+        &self,
+        footer: Div,
+        scoped: bool,
+        ledger: impl FnOnce() -> FooterLedger,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let row = self.footer_row(footer, scoped, ledger, FooterFit::LEGACY, t, cx);
+        self.frame_footer(row, scoped, t, cx)
+    }
+
+    fn footer_row(
+        &self,
+        mut footer: Div,
+        scoped: bool,
+        ledger: impl FnOnce() -> FooterLedger,
+        fit: FooterFit,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        if let Some(indicator) = self.build_indicator(fit, t, cx) {
+            footer = Self::ledger_chip(footer, ledger(), self.compact_footer(), t)
+                .child(div().flex_grow(1.))
+                .children(self.checkins_footer_trigger(fit, t, cx))
+                .child(indicator.when(scoped, Styled::flex_none));
         }
-        Some(footer)
+        footer
+    }
+
+    fn frame_footer(&self, mut footer: Div, scoped: bool, t: Theme, cx: &Context<Self>) -> Div {
+        if !scoped
+            && self.machines.selected.is_none()
+            && let Some(notice) = self.launch_notice(t, cx)
+        {
+            let compact = self.compact_footer();
+            footer = div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .mx(Theme::inset())
+                .bg(rgb(t.chrome))
+                .text_size(px(12.5))
+                .pb(px(6.))
+                .child(footer.mx(px(0.)).h(px(38.)))
+                .child(div().px(px(if compact { 3. } else { 10. })).child(notice));
+        }
+        t.frame(footer, false)
+    }
+    fn ledger_chip(footer: Div, ledger: FooterLedger, compact: bool, t: Theme) -> Div {
+        let (count, word, ink, compact_inset) = match ledger {
+            FooterLedger::Local(count) => (count, "stalled", t.colors[2], 2.),
+            FooterLedger::Far(count) => (
+                count,
+                "stuck",
+                t.color(docket_core::graph::State::Blocked),
+                4.,
+            ),
+        };
+        footer.when(count > 0, |bar| {
+            let label = format!("{count} {word}");
+            let chip = t
+                .pill(ink)
+                .id(word)
+                .flex_none()
+                .h(px(26.))
+                .text_size(px(11.5))
+                .px(px(if compact { compact_inset } else { 8. }))
+                .map(crate::hit!(label.clone()));
+            #[cfg(test)]
+            let (chip, label) = {
+                let text = gpui::StyledText::new(label);
+                let target = match ledger {
+                    FooterLedger::Local(_) => "stalled label",
+                    FooterLedger::Far(_) => "stuck label",
+                };
+                let probe = crate::input_tests::text_target(target, text.layout().clone());
+                (chip.child(probe), text)
+            };
+            bar.child(chip.child(label).tooltip(move |_, cx| {
+                cx.new(|_| crate::connection::Tip(STALLED_TIP.into(), t))
+                    .into()
+            }))
+        })
     }
 }
+fn code_header(link: &docket_core::CodeLink, t: Theme) -> Div {
+    let path = &link.configured;
+    let header = row().flex_wrap().text_sm().px_3().py_1();
+    let label = |s| div().text_color(rgb(t.muted)).child(s);
+    if let Err(reason) = link.checkout {
+        let (message, hint) = if reason == docket_core::LinkError::Unreadable {
+            (
+                format!("Can’t read code repo: {path}"),
+                "Check folder permissions.",
+            )
+        } else {
+            (
+                format!("Code repo not found: {path}"),
+                "Check the path in docket.toml.",
+            )
+        };
+        return header
+            .map(crate::hit!(message.clone()))
+            .child(div().text_color(rgb(t.needs_you)).child(message))
+            .child(label(hint));
+    }
+    header
+        .map(crate::hit!(format!(
+            "Code repo {path} · Work branch {}",
+            link.branch
+        )))
+        .child(label("Code repo"))
+        .child(path.clone())
+        .child(label("·"))
+        .child(label("Work branch"))
+        .child(link.branch.clone())
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ui_font = crate::theme::font(cx);
         let start = std::time::Instant::now();
+        self.popup.frame(window, cx);
         if self.size != window.viewport_size() {
+            self.popup.dismiss();
             self.size = window.viewport_size();
             self.resize_desk();
             self.record(docket_wire::Detail::Resize {
@@ -359,32 +619,40 @@ impl Render for Shell {
             });
         }
         self.scale = window.scale_factor();
+        self.appearance = docket_platform::THEME_SOURCE.appearance(window.appearance());
+        self.picker.prepare_tabs(cx);
+        self.prepare_request_menu(window, cx);
+        self.sync_update_saving(cx);
+        let t = self
+            .model
+            .as_ref()
+            .map_or_else(Theme::default, |m| m.theme)
+            .for_window(window);
+        self.fit_top_bar(t, window, cx);
+        self.selection.frame(t.border);
         if let Some(name) = self.machines.selected.clone() {
+            self.checkins.close();
+            self.prepare_limits(cx);
             window.set_window_title(&format!("docket · {name}"));
-            let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
-            return self.machine_screen(&name, t, window, cx);
+            return self
+                .machine_screen(&name, t, window, cx)
+                .child(Self::monitor(cx.entity(), start))
+                .children(self.pairing_sheet(t, cx))
+                .children(self.context_menu(t, cx))
+                .on_scroll(cx.listener(Self::history_swipe))
+                .font_family(ui_font);
         }
         window.set_window_title("docket");
-        self.prepare();
-        self.finish_visit();
-        self.prepare_graph(start, window, cx);
-        let t = self.model.as_ref().map_or_else(Theme::default, |m| m.theme);
-        self.selection.frame(t.border);
-        self.prepare_editors(t, cx);
-        self.prepare_search(t, window, cx);
-        self.prepare_divider(window, cx);
-        self.prepare_timeline(window, cx);
-        self.refresh_pulls(cx);
-        self.check_start(cx);
-        let mut header = row()
-            .px_3()
-            .py_1()
-            .border_b_1()
-            .border_color(rgb(t.border))
-            .child(self.machine_bar(t, cx));
+        self.prepare_local(start, t, window, cx);
+        let mut header = self.top_bar(t, cx);
         let mut body = self.panes(t, window, cx);
+        #[cfg(test)]
+        if crate::input_tests::kit::show_sheet() {
+            body = crate::input_tests::kit::sheet(t);
+        }
         let mut notices = div()
             .id("notices")
+            .text_color(rgb(t.needs_you))
             .track_scroll(&self.scroll.notices)
             .max_h(px(120.))
             .overflow_y_scroll();
@@ -397,15 +665,13 @@ impl Render for Shell {
                         .child(crate::selection::Pane::Notices.plain(cx, n.clone()))
                 },
             ));
-            let mut switcher = row()
-                .id("repos")
-                .min_w_0()
-                .track_scroll(&self.scroll.repos)
-                .overflow_x_scroll();
-            for (index, request) in model.requests.iter().enumerate() {
-                switcher = switcher.child(Self::request_button(t, index, request, cx));
+            header = self.project_header(header, model, window, cx);
+            if !self.all_projects()
+                && let Some(repo) = model.repos.get(self.repo)
+                && let Some(link) = model.links.get(&repo.root)
+            {
+                header = stack().gap_0().child(header).child(code_header(link, t));
             }
-            header = self.project_header(header, switcher, model, window, cx);
             notices = notices.children(
                 model
                     .routing
@@ -419,45 +685,108 @@ impl Render for Shell {
                 .children(model::loading(self.started.elapsed()));
         }
         let monitor = Self::monitor(cx.entity(), start);
-        let root = stack().when_some(self.desk_focus.as_ref(), InteractiveElement::track_focus);
-        self.root_keys(root, window, cx)
+        self.root_keys(window, cx)
+            // Bubble last: Graph and the tab strip stop their own pans first.
+            .on_scroll(cx.listener(Self::history_swipe))
             .size_full()
             .gap_0()
-            .bg(rgb(t.background))
+            .map(|root| t.well(root))
+            .font_family(ui_font)
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
-            .child(header)
+            .child(t.frame(header.mx(Theme::inset()), false))
+            .children(self.machine_form(t, window, cx))
             .children(self.request_detail(t, cx))
             .child(notices)
             .child(body)
-            .children(self.limit_controls(t, cx))
-            .children(self.footer(t, cx))
+            .children(self.footer(t, window, cx))
+            .children(self.bottom_panels(t, cx))
+            .children(self.pairing_sheet(t, cx))
             .child(monitor)
             .children(self.project_menu(t, cx))
+            .children(self.context_menu(t, cx))
     }
 }
 impl Shell {
+    fn prepare_local(
+        &mut self,
+        start: std::time::Instant,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare();
+        self.finish_visit();
+        #[cfg(test)]
+        if crate::input_tests::kit::show_sheet() {
+            self.prepare_checkins(cx);
+            self.refresh_pulls(cx);
+            self.check_start(cx);
+            return;
+        }
+        self.prepare_graph(start, window, cx);
+        self.prepare_editors(t, window, cx);
+        self.prepare_results(t, window, cx);
+        self.prepare_search(t, window, cx);
+        self.prepare_divider(window, cx);
+        self.prepare_timeline(window, cx);
+        self.prepare_checkins(cx);
+        self.prepare_limits(cx);
+        self.refresh_pulls(cx);
+        self.check_start(cx);
+    }
+    fn bottom_panels(&self, t: Theme, cx: &Context<Self>) -> Vec<Div> {
+        let mut panels = Vec::new();
+        panels.extend(self.limit_controls(t, cx));
+        panels.extend(self.checkins_footer_popover(t, cx));
+        panels
+    }
     fn monitor(this: gpui::Entity<Self>, start: std::time::Instant) -> impl IntoElement {
         gpui::canvas(
             |_, _, _| (),
             move |_, (), window, cx| {
-                this.read(cx).slow("frame", start);
-                this.read(cx).scroll_selection(window, this.downgrade());
+                docket_platform::trace_gestures(window);
+                let remote = this.read(cx).machines.selected.is_some();
                 // A drag can finish over an occluding divider or outside the
                 // root hitbox. Observe both ends at window scope.
                 let pressing = this.clone();
                 window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, w, cx| {
                     if phase == gpui::DispatchPhase::Capture {
                         pressing.update(cx, |s, cx| {
+                            if s.menu_press(e, w, cx) {
+                                return;
+                            }
+                            if s.footer_menu_press(e, cx) {
+                                return;
+                            }
+                            if s.revision_press(e, cx) {
+                                return;
+                            }
                             // The picker and divider can occlude the root hitbox.
                             if let gpui::MouseButton::Navigate(direction) = e.button {
                                 cx.stop_propagation();
-                                s.travel(direction, cx);
+                                if remote {
+                                    s.history_move(
+                                        direction == gpui::NavigationDirection::Back,
+                                        cx,
+                                    );
+                                } else {
+                                    s.travel(direction, cx);
+                                }
                             } else {
                                 s.text_down(e, w, cx);
                             }
                         });
                     }
+                });
+                this.read(cx).scroll_selection(window, this.downgrade());
+                if !remote {
+                    this.read(cx).slow("frame", start);
+                }
+                this.update(cx, |s, cx| s.validate_menu(window, cx));
+                let reclaiming = this.downgrade();
+                window.defer(cx, move |window, cx| {
+                    drop(reclaiming.update(cx, |s, cx| s.reclaim_focus(window, cx)));
                 });
                 let releasing = this.clone();
                 window.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, _, cx| {
@@ -478,6 +807,12 @@ impl Shell {
                 });
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Capture {
+                        if this.update(cx, |s, cx| s.menu_scroll(e, cx)) {
+                            return;
+                        }
+                        if remote {
+                            return;
+                        }
                         if this.read(cx).divider.dragging() {
                             cx.stop_propagation();
                         } else {
@@ -489,14 +824,114 @@ impl Shell {
         )
         .absolute()
     }
-    fn root_keys(&self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    /// Window shortcuts (Close, Quit, Hide, Minimize) act before key dispatch, so they work
+    /// whatever holds focus. GPUI dispatches a key only along the focused element's path; when
+    /// the focused handle was not painted in the last frame that path is the window root alone,
+    /// and no listener on the shell, `window_key` included, sees the key.
+    pub(crate) fn bind_shortcuts(cx: &mut gpui::App) {
+        cx.intercept_keystrokes(|e, w, cx| {
+            let ops = WindowOps::current(cx);
+            match docket_platform::shortcut(cx, &e.keystroke) {
+                Some(docket_platform::Shortcut::Close) => (ops.close)(w),
+                Some(docket_platform::Shortcut::Quit) => (ops.quit)(cx),
+                Some(docket_platform::Shortcut::Hide) => (ops.hide)(cx),
+                Some(docket_platform::Shortcut::Minimize) => (ops.minimize)(w),
+                _ => return,
+            }
+            cx.stop_propagation();
+            w.prevent_default();
+        })
+        .detach();
+    }
+
+    /// GPUI still hands an intercepted key to the first listener on the focus path; keep it
+    /// from reaching the shell's own key handlers.
+    pub(crate) fn window_key(e: &gpui::KeyDownEvent, w: &mut Window, cx: &mut gpui::App) {
+        if docket_platform::shortcut(cx, &e.keystroke)
+            .is_some_and(docket_platform::Shortcut::is_window)
+        {
+            cx.stop_propagation();
+            w.prevent_default();
+        }
+    }
+
+    /// Reclaim focus onto the shell root when the focused handle was not painted in the
+    /// finished frame, so shell key handlers stay on GPUI's focus dispatch path.
+    fn reclaim_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.focused(cx).is_some_and(|h| h.is_rendered(window)) {
+            return;
+        }
+        if let Some(focus) = self.desk_focus.as_ref().filter(|h| h.is_rendered(window)) {
+            focus.focus(window, cx);
+        }
+    }
+
+    fn rail_decision(&self) -> bool {
+        self.decisions_visible()
+            && (self.desk.mail.active
+                || matches!(
+                    self.desk.decision,
+                    State::Steps | State::Pulls | State::PullReading
+                ))
+    }
+    fn root_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let focus = self
+            .desk_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
+        let root = stack()
+            .track_focus(&focus)
+            .capture_key_down(Self::window_key)
+            .capture_key_down(cx.listener(Self::pairing_key));
         if self.picker.open() {
             return root.capture_key_down(cx.listener(Self::picker_key));
         }
+        let root = root.capture_key_down(cx.listener(Self::menu_key));
+        if self.popup.open() || self.machine_form_focused(window, cx) {
+            return root;
+        }
+        let root = root
+            .capture_key_down(cx.listener(Self::request_menu_key))
+            .capture_key_down(cx.listener(Self::limits_key));
+        let root = root.capture_key_down(cx.listener(Self::revision_key));
+        let root = root.capture_key_down(cx.listener(Self::checkins_key));
         let root = root.capture_key_down(cx.listener(Self::text_key));
         self.reader_keys(root, window, cx)
             .capture_key_down(cx.listener(Self::divider_key))
             .capture_key_down(cx.listener(Self::answer_key))
+            // Split view already forwards the desk's first Tab via divider_key.
+            .when(
+                !self.split_visible() && self.current() == State::Dashboard,
+                |root| {
+                    root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
+                        if e.keystroke.key == "tab"
+                            && s.desk_focus.as_ref().is_some_and(|h| h.is_focused(w))
+                        {
+                            if e.keystroke.modifiers.shift {
+                                w.focus_prev(cx);
+                            } else {
+                                w.focus_next(cx);
+                            }
+                        }
+                    }))
+                },
+            )
+            .when(
+                !self.split_visible()
+                    && self.decisions_visible()
+                    && (matches!(
+                        self.desk.decision,
+                        State::Go | State::Steps | State::Pulls | State::PullReading
+                    ) || self.desk.mail.active
+                        || self.chooser_tab().is_some()),
+                |root| {
+                    root.on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, w, cx| {
+                        if s.desk_focus.as_ref().is_some_and(|h| h.is_focused(w)) {
+                            s.approval_tab(e, w, cx);
+                        }
+                    }))
+                },
+            )
             .on_key_down(cx.listener(Self::history_key))
             .capture_any_mouse_up(cx.listener(|s, e: &gpui::MouseUpEvent, _, cx| {
                 if matches!(e.button, gpui::MouseButton::Navigate(_)) || s.divider.dragging() {

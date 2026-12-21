@@ -1,5 +1,8 @@
+mod choose;
+
 use super::{Event, Shell, State, Theme, row, stack};
 use crate::desk::{Event as Pane, State as Layout};
+use crate::theme::Icon;
 use gpui::{Div, Window, div, prelude::*, rgb};
 
 pub(crate) fn decision_tab(
@@ -12,10 +15,7 @@ pub(crate) fn decision_tab(
         .flex_none()
         .when_some(super::count_label(count), |button, text| {
             button.child(
-                div()
-                    .text_color(rgb(t.foreground))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child(text)
+                t.dot(text)
                     .map(crate::hit!(format!("{label} badge {count}"))),
             )
         })
@@ -27,25 +27,60 @@ pub(super) fn tab(t: Theme, label: &'static str, active: bool) -> gpui::Stateful
         .cursor_pointer()
         .flex()
         .items_center()
-        .gap_1()
+        .gap(gpui::px(7.))
         .whitespace_nowrap()
-        .px_1()
-        .py_1()
-        .border_b_2()
-        .border_color(rgb(if active { t.accent } else { t.background }))
-        .text_color(rgb(if active { t.accent } else { t.foreground }))
-        .hover(|s| s.bg(rgb(t.surface)))
-        .child(label)
+        .px(gpui::Pixels::from(f64::from(Theme::TAB_PAD)))
+        .h(gpui::px(35.))
+        .rounded_t(gpui::px(9.))
+        .text_size(gpui::px(12.5))
+        .text_color(rgb(if active { t.foreground } else { t.muted }))
+        .when(active, |d| {
+            d.bg(rgb(t.background))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .when(!matches!(label, "›" | "‹"), |d| {
+                    d.relative().child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(gpui::px(2.))
+                            .bg(rgb(t.accent)),
+                    )
+                })
+        })
+        .when(matches!(label, "›" | "‹"), |d| {
+            d.h(gpui::px(28.))
+                .px(gpui::px(3.))
+                .gap(gpui::px(3.))
+                .rounded(gpui::px(7.))
+                .when(active, |d| d.bg(rgb(t.border)))
+        })
+        .hover(|d| d.bg(rgb(t.surface)))
+        .when(matches!(label, "›" | "‹"), |d| {
+            d.child(
+                (if label == "›" {
+                    Icon::Right
+                } else {
+                    Icon::Left
+                })
+                .draw(11., t.muted),
+            )
+        })
+        .when(!matches!(label, "›" | "‹"), |d| d.child(label))
 }
+pub(crate) fn tab_row(t: Theme) -> Div {
+    group(t).pb_0()
+}
+
 pub(crate) fn group(t: Theme) -> Div {
     row()
         .flex_none()
-        .gap_1()
+        .gap_0()
         .flex_wrap()
-        .px_3()
-        .py_2()
-        .border_b_1()
-        .border_color(rgb(t.border))
+        .px_1()
+        .py_1()
+        .bg(rgb(t.chrome))
 }
 impl Shell {
     fn pane_tab(
@@ -57,24 +92,70 @@ impl Shell {
     ) -> gpui::Stateful<Div> {
         let decisions = event == Pane::Decisions;
         tab(t, label, self.desk.layout.decisions() == decisions)
-            .when(decisions, |b| self.badges(t, b))
+            .when(self.desk.layout.decisions() != decisions, |d| {
+                d.child(crate::menu::mark(
+                    cx,
+                    crate::menu::Subject::Pane(label, event),
+                ))
+            })
+            .when(decisions, |b| b.children(self.decision_badge(t)))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.pane(event).is_ok() {
                     cx.notify();
                 }
             }))
     }
-    fn badges(&self, t: Theme, b: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
+    fn decision_badge(&self, t: Theme) -> Option<Div> {
         let n = if self.all_projects() {
-            self.queue_count(false)
-                .saturating_add(self.queue_count(true))
+            self.all_counts().into_iter().fold(0, usize::saturating_add)
         } else {
             self.needs_you(self.repo)
         };
-        t.counted_inline(b, n)
+        super::count_label(n)
+            .map(|label| t.dot(label).map(crate::hit!(format!("decision total {n}"))))
+    }
+    pub(crate) fn decisions_toggle(&self, t: Theme, cx: &Context<Self>) -> crate::kit::Tool {
+        let far = self.machines.selected.is_some();
+        let hidden = if far {
+            !self.split_visible()
+        } else {
+            self.desk.layout == Layout::Focused
+        };
+        let (name, icon, badge) = if hidden {
+            (
+                "Show decisions",
+                Icon::PanelRightOpen,
+                if far {
+                    self.machines.decision_badge(t)
+                } else {
+                    self.decision_badge(t)
+                },
+            )
+        } else {
+            ("Hide decisions", Icon::PanelRightClose, None)
+        };
+        crate::kit::icon_button(
+            t,
+            "focus",
+            name,
+            icon,
+            // Keep the old text button's hit area, including its widest (9+) badge.
+            152.,
+            (!hidden).into(),
+            cx.listener(|s, _, _, cx| {
+                if s.machines.selected.is_some() {
+                    s.toggle_far_decisions();
+                } else {
+                    drop(s.pane(Pane::Focus));
+                }
+                cx.notify();
+            }),
+        )
+        .trailing(20., badge)
+        .tip_below()
     }
     fn ticket_tabs(&self, t: Theme, cx: &Context<Self>) -> Div {
-        let mut tabs = group(t);
+        let mut tabs = tab_row(t);
         for (label, event, active) in [
             (
                 "Board",
@@ -91,133 +172,254 @@ impl Shell {
         ] {
             tabs = tabs.child(
                 tab(t, label, active && !self.desk.step_preview.is_open())
+                    .when(!active || self.desk.step_preview.is_open(), |d| {
+                        d.child(crate::menu::mark(
+                            cx,
+                            crate::menu::Subject::Tab(label, Some(event)),
+                        ))
+                    })
                     .when(event == Event::ShowBacklog, |b| {
-                        // A plain count: parked work is not asking for attention.
                         let parked = self
                             .ticket_repos()
                             .iter()
-                            .map(|r| r.decided_backlog().len())
+                            .map(|r| r.backlog().len())
                             .fold(0, usize::saturating_add);
                         b.map(crate::hit!("Backlog tab")).when(parked > 0, |b| {
-                            b.child(div().text_color(rgb(t.muted)).child(format!("({parked})")))
+                            b.child(
+                                div()
+                                    .map(crate::hit!(format!("Backlog count {parked}")))
+                                    .text_color(rgb(t.muted))
+                                    .child(format!("({parked})")),
+                            )
                         })
                     })
                     .on_click(cx.listener(move |s, _, _, cx| s.navigate(event, cx))),
             );
         }
         if !self.desk.layout.narrow() {
-            let focused = self.desk.layout == Layout::Focused;
-            tabs = tabs.child(div().flex_1()).child(
-                t.button(
-                    "focus",
-                    if focused {
-                        "Show decisions"
-                    } else {
-                        "Focus tickets"
-                    }
-                    .into(),
-                    false,
-                )
-                .when(focused, |b| self.badges(t, b.flex().items_center().gap_1()))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    drop(s.pane(Pane::Focus));
-                    cx.notify();
-                })),
-            );
+            tabs = tabs
+                .child(div().flex_1())
+                .child(self.decisions_toggle(t, cx));
         }
-        tabs
+        tabs.on_key_down(crate::kit::tab_key)
     }
     pub(super) fn decision_items(&self) -> Vec<super::strip::Item> {
-        let answered = self.desk.answers != crate::answered::State::Waiting
+        let far = self.machines.decision_data();
+        let watched = far.is_none() && self.watched();
+        let answered = far.is_none()
+            && !self.desk.results
+            && self.desk.answers != crate::answered::State::Waiting
             && matches!(self.desk.decision, State::Questions | State::Evidence);
+        if self.local_ledger() {
+            return self.ledger_tabs();
+        }
+        let [questions, steps, pulls, approvals] = if let Some((_, counts)) = far {
+            counts
+        } else if self.all_projects() {
+            self.all_counts()
+        } else {
+            self.project_counts(self.repo)
+        };
         let mut items: Vec<_> = [
+            (
+                "Inbox",
+                Event::ShowQuestions,
+                far.is_none() && self.desk.mail.active,
+                if far.is_some() {
+                    0
+                } else {
+                    self.unread_messages()
+                },
+            ),
             (
                 "Questions",
                 Event::ShowQuestions,
-                !answered && matches!(self.desk.decision, State::Questions | State::Evidence),
-                self.queue_count(false),
+                !self.desk.mail.active
+                    && !self.desk.results
+                    && !answered
+                    && matches!(self.desk.decision, State::Questions | State::Evidence),
+                questions,
             ),
             (
                 "Your steps",
                 Event::ShowSteps,
                 self.desk.decision == State::Steps,
-                self.step_badge(self.repo),
+                steps,
             ),
             (
                 "Pull requests",
                 Event::ShowPulls,
                 self.desk.decision.pulls(),
-                self.queue_count(true),
+                pulls,
             ),
             (
                 "Work approvals",
                 Event::ShowGo,
                 self.desk.decision == State::Go,
-                self.go_count(self.repo),
+                approvals,
             ),
         ]
         .into_iter()
-        .filter(|(_, event, ..)| {
-            if self.all_projects() {
-                matches!(event, Event::ShowPulls | Event::ShowQuestions)
-            } else {
-                !self.watched() || *event == Event::ShowPulls
-            }
-        })
+        .filter(|(_, event, ..)| !watched || *event == Event::ShowPulls)
         .map(|(label, event, active, count)| super::strip::Item {
             label,
             event: Some(event),
-            active,
+            active: far.map_or(active, |(selected, _)| {
+                label != "Inbox" && selected == event
+            }),
             count,
+            unread: false,
         })
         .collect();
-        if !self.watched() && !self.all_projects() {
+        if far.is_none()
+            && let Some(count) = self.results_tab()
+        {
+            items.insert(
+                items.len().min(2),
+                super::strip::Item {
+                    label: "Results",
+                    event: Some(Event::ShowQuestions),
+                    active: self.desk.results && self.desk.decision == State::Questions,
+                    count,
+                    unread: false,
+                },
+            );
+        }
+        if !watched {
             items.push(super::strip::Item {
                 label: "Answered",
                 event: None,
                 active: answered,
-                count: self.answered_count(),
+                count: if far.is_some() {
+                    0
+                } else {
+                    self.legacy_answered_count()
+                },
+                unread: false,
             });
         }
         items
     }
+    fn legacy_answered_count(&self) -> usize {
+        if self.all_projects() {
+            self.model
+                .iter()
+                .flat_map(crate::model::Model::active_projects)
+                .filter(|(_, repo)| repo.readable().is_some())
+                .map(|(index, _)| self.answers_at(index))
+                .fold(0, usize::saturating_add)
+        } else {
+            self.answered_count()
+        }
+    }
     fn combined_body(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        if let Some(tab) = self.chooser_tab() {
+            return Some(self.choose_pane(tab, t, cx));
+        }
         let body = stack().flex_1().min_h_0();
         if self.desk.decision == State::Pulls {
             return Some(
-                body.child(
+                body.child(crate::scroll_cue::wrap(
                     div()
                         .id("combined-pulls")
+                        .on_key_down(crate::kit::tab_key)
                         .track_scroll(&self.scroll.pulls)
                         .min_h_0()
                         .flex_1()
                         .overflow_y_scroll()
                         .child(self.combined_pulls(t, cx)),
-                ),
+                    &self.scroll.pulls,
+                    t.background,
+                    t,
+                )),
             );
         }
         if self.desk.decision == State::Questions {
             return Some(
                 body.child(
-                    div()
-                        .id("combined-questions")
-                        .track_scroll(&self.scroll.questions)
-                        .min_h_0()
-                        .flex_1()
-                        .overflow_y_scroll()
-                        .child(self.question_cards(t, cx)),
+                    Self::scroll_pane(
+                        "combined-questions",
+                        &self.scroll.questions,
+                        self.question_cards(t, cx),
+                        t,
+                    )
+                    .map(crate::hit!("questions viewport")),
                 ),
             );
         }
         None
     }
+    fn pull_toolbar(&self, t: Theme, cx: &Context<Self>) -> Div {
+        row().justify_between().child(self.pull_link(t, cx)).when(
+            !self.local_ledger() || !self.desk.needs_you.reading(),
+            |bar| {
+                bar.child(crate::kit::icon_button(
+                    t,
+                    "close-pull",
+                    "Close",
+                    Icon::Error,
+                    66.,
+                    crate::kit::State::Rest,
+                    cx.listener(|s, _, _, cx| {
+                        if s.decision_transition(Event::Close, None).is_ok() {
+                            cx.notify();
+                        }
+                    }),
+                ))
+            },
+        )
+    }
+    pub(super) fn scroll_pane(
+        id: &'static str,
+        handle: &gpui::ScrollHandle,
+        body: impl IntoElement,
+        t: Theme,
+    ) -> Div {
+        crate::scroll_cue::wrap(
+            div()
+                .id(id)
+                .track_scroll(handle)
+                .min_h_0()
+                .flex_1()
+                .overflow_y_scroll()
+                .child(body),
+            handle,
+            t.background,
+            t,
+        )
+    }
     fn decision_body(&self, t: Theme, cx: &Context<Self>) -> Div {
+        if self.ledger_listing() {
+            return self.needs_you_body(t, cx);
+        }
+        let body = self.decision_content(t, cx);
+        if self.local_ledger() && self.desk.needs_you.reading() && !self.desk.results {
+            Self::ledger_reader(body, t, cx)
+        } else {
+            body
+        }
+    }
+    fn decision_content(&self, t: Theme, cx: &Context<Self>) -> Div {
+        if let Some(reader) = self.needs_you_detail(t, cx) {
+            return reader;
+        }
+        if self.desk.mail.active {
+            return self.message_panel(t, cx);
+        }
+        if self.desk.results && self.desk.decision == State::Questions {
+            return self.results_pane(t, cx);
+        }
         if self.all_projects()
             && let Some(body) = self.combined_body(t, cx)
         {
             return body;
         }
-        let body = stack().flex_1().min_h_0();
+        let body = stack()
+            .flex_1()
+            .min_h_0()
+            .when(self.rail_decision(), |pane| {
+                pane.on_key_down(crate::kit::tab_key)
+            });
         let Some(repo) = self.decision_checkout().filter(|r| r.lists_pulls()) else {
             return body
                 .children(self.outage_heading(t, cx))
@@ -231,36 +433,21 @@ impl Shell {
         if self.desk.decision == State::PullReading {
             return body
                 .p_3()
-                .child(
-                    row().justify_between().child(self.pull_link(t, cx)).child(
-                        t.button("close-pull", "Close".into(), false)
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                if s.decision_transition(Event::Close, None).is_ok() {
-                                    cx.notify();
-                                }
-                            })),
-                    ),
-                )
-                .child(
-                    div()
-                        .id("pull-card")
-                        .track_scroll(&self.scroll.pull_card)
-                        .min_h_0()
-                        .flex_1()
-                        .overflow_y_scroll()
-                        .child(self.pull_description(repo, t, cx)),
-                );
+                .child(self.pull_toolbar(t, cx))
+                .child(Self::scroll_pane(
+                    "pull-card",
+                    &self.scroll.pull_card,
+                    self.pull_description(repo, t, cx),
+                    t,
+                ));
         }
         if self.desk.decision == State::Pulls {
-            return body.child(
-                div()
-                    .id("pull-list")
-                    .track_scroll(&self.scroll.pulls)
-                    .min_h_0()
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .child(self.pull_cards(repo, t, cx)),
-            );
+            return body.child(Self::scroll_pane(
+                "pull-list",
+                &self.scroll.pulls,
+                self.pull_cards(repo, t, cx),
+                t,
+            ));
         }
         if self.desk.decision == State::Evidence {
             return body
@@ -275,7 +462,7 @@ impl Shell {
                             })),
                     ),
                 )
-                .child(
+                .child(crate::scroll_cue::wrap(
                     div()
                         .id("preview")
                         .track_scroll(&self.scroll.preview)
@@ -283,36 +470,36 @@ impl Shell {
                         .min_h_0()
                         .overflow_y_scroll()
                         .children(self.preview_view(t, cx)),
-                );
+                    &self.scroll.preview,
+                    t.background,
+                    t,
+                ));
         }
         if self.desk.decision == State::Steps {
             if self.desk.layout.narrow() && self.desk.step_preview.is_open() {
                 return body.child(self.step_document(t, cx));
             }
-            return body.child(
-                div()
-                    .id("steps")
-                    .track_scroll(&self.steps.scroll)
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(self.step_list(t, cx)),
-            );
+            return body.child(Self::scroll_pane(
+                "steps",
+                &self.steps.scroll,
+                self.step_list(t, cx),
+                t,
+            ));
         }
         if self.desk.answers != crate::answered::State::Waiting {
             return self.answered_view(t, cx);
         }
         body.child(
-            div()
-                .id("questions")
-                .track_scroll(&self.scroll.questions)
-                .min_h_0()
-                .flex_1()
-                .overflow_y_scroll()
-                .child(self.question_cards(t, cx)),
+            Self::scroll_pane(
+                "questions",
+                &self.scroll.questions,
+                self.question_cards(t, cx),
+                t,
+            )
+            .map(crate::hit!("questions viewport")),
         )
     }
-    fn outage(&self, t: Theme) -> Option<Div> {
+    pub(super) fn outage(&self, t: Theme) -> Option<Div> {
         if self.all_projects()
             && self
                 .model
@@ -329,21 +516,59 @@ impl Shell {
         Some(
             stack()
                 .p_4()
-                .child(div().text_color(rgb(t.foreground)).child(repo.message()?)),
+                .child(div().text_color(rgb(t.colors[2])).child(repo.message()?)),
         )
     }
-    pub(super) fn panes(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        let layout = self.desk.layout;
-        let mut desk = stack().gap_0().flex_1().min_h_0();
-        if layout.narrow() && !self.watched() {
+    pub(crate) fn frame_base(&self, t: Theme) -> Div {
+        stack()
+            .gap_0()
+            .flex_1()
+            .min_h_0()
+            .my(Theme::inset())
+            .when(!self.split_visible(), |d| {
+                t.frame(d.mx(Theme::inset()), true)
+                    .overflow_hidden()
+                    .bg(rgb(t.background))
+            })
+    }
+    pub(crate) fn pane_row() -> Div {
+        div().relative().flex().flex_1().min_h_0().gap(Theme::gap())
+    }
+    pub(crate) fn pane_frame(&self, t: Theme, active: bool, left: bool) -> Div {
+        let pane = stack().gap_0().relative().min_w_0().overflow_hidden();
+        if !self.split_visible() {
+            return pane.flex_1();
+        }
+        let pane = t.frame(pane, active).bg(rgb(t.background));
+        if left {
+            pane.ml(Theme::inset())
+                .w(gpui::Pixels::from(f64::from(self.ticket_frame_width())))
+                .flex_none()
+        } else {
+            pane.flex_1().mr(Theme::inset())
+        }
+    }
+    fn desk_frame(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let mut desk = self.frame_base(t);
+        if self.desk.layout.narrow() && !self.watched() {
             desk = desk.child(
                 group(t)
                     .child(self.pane_tab(t, Pane::Tickets, "Tickets", cx))
                     .child(self.pane_tab(t, Pane::Decisions, "Decisions", cx)),
             );
         }
-        let mut panes = div().relative().flex().flex_1().min_h_0();
-        let pane = || stack().gap_0().relative().min_w_0().overflow_hidden();
+        desk
+    }
+    pub(super) fn panes(&mut self, t: Theme, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.desk.decision == State::Steps && self.decisions_visible() {
+            self.prepare_step_images(cx);
+        }
+        self.prepare_pull_order(w, cx);
+        let desk = self.desk_frame(t, cx);
+        let layout = self.desk.layout;
+        let right_active = layout.decisions() || layout.reading();
+        // Keep the absolute divider's origin at the viewport edge.
+        let mut panes = Self::pane_row();
         let image_visible = if self.decision_image() {
             self.decisions_visible()
         } else {
@@ -354,16 +579,14 @@ impl Shell {
         } else {
             None
         };
+        let wide_pair = self.split_visible() && self.showing_pairs();
+        let bookends = layout.reading() && self.repo().is_some();
         if self.tickets_visible() {
-            let mut left = pane()
-                .map(|p| {
-                    if layout.split() {
-                        p.w(self.split_position()).flex_none()
-                    } else {
-                        p.flex_1()
-                    }
-                })
-                .child(self.ticket_tabs(t, cx));
+            let mut left = self
+                .pane_frame(t, !right_active, true)
+                .when(!(bookends && layout.narrow()), |pane| {
+                    pane.child(self.ticket_tabs(t, cx))
+                });
             if let Some(repo) = self.repo().or_else(|| {
                 self.ticket_repos()
                     .first()
@@ -391,10 +614,9 @@ impl Shell {
             panes = panes.child(left);
         }
         if layout.split() || layout.decisions() {
-            let right = pane()
-                .flex_1()
-                .when(self.split_visible(), Styled::pl_px)
-                .child(self.decision_tabs(t, w, cx))
+            let right = self
+                .pane_frame(t, right_active, false)
+                .when(!bookends, |pane| pane.child(self.decision_tabs(t, w, cx)))
                 .map(|right| {
                     if layout.reading()
                         && let Some(repo) = self.repo()
@@ -404,12 +626,12 @@ impl Shell {
                         right.child(self.decision_body(t, cx))
                     }
                 })
-                .children(modal);
+                .when(!wide_pair, |pane| pane.children(modal.take()));
             panes = panes.child(right);
         }
         if self.split_visible() {
             panes = panes.child(self.divider_view(t, cx));
         }
-        desk.child(panes)
+        desk.child(panes.children(modal))
     }
 }

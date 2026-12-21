@@ -1,5 +1,8 @@
-use crate::{Shell, markdown};
-use docket_core::{Repository, Status, Ticket};
+use crate::{Shell, epic_progress::EpicProgress, markdown};
+use docket_core::{
+    Repository, Status, Ticket, TicketType,
+    graph::{self, State},
+};
 
 use std::io::{self, Read};
 
@@ -43,7 +46,7 @@ impl Sections {
             tickets.sort_by_key(|t| t.status() == Status::Closed);
             tickets.into_iter().map(|t| t.id.clone()).collect()
         };
-        let listing = docket_core::graph::drawer_documents(&repo.root, &ticket.id);
+        let listing = graph::drawer_documents(&repo.root, &ticket.id);
         let (documents, listing_failed) = match listing {
             Ok(files) => (files, false),
             Err(_error) => (Vec::new(), true),
@@ -104,7 +107,11 @@ impl Shell {
         let Some(ticket) = self.ticket_id().and_then(|id| repo.get(id)) else {
             return;
         };
-        if let Some(watch) = self.model.as_ref().and_then(|m| m.watch.as_ref()) {
+        if let Some(watch) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.stage_feed.watch.as_ref())
+        {
             let dir = repo.root.join("builds").join(&ticket.id);
             for path in [&dir, &dir.join("evidence")] {
                 if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
@@ -117,16 +124,100 @@ impl Shell {
     }
 }
 
-use crate::{Event, theme::Theme};
+use crate::{
+    Event, kit,
+    theme::{Icon, Theme},
+};
 use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 
-fn heading(text: &'static str, t: Theme, cx: &Context<Shell>) -> Div {
+fn legacy_status(status: Status, t: Theme) -> (&'static str, State, u32) {
+    match status {
+        Status::InProgress => ("in progress", State::Building, t.colors[0]),
+        Status::Open => ("open", State::Ready, t.colors[1]),
+        Status::Closed => ("closed", State::Closed, t.closed),
+        Status::Deferred => ("deferred", State::Blocked, t.muted),
+    }
+}
+
+fn status_pill(t: Theme, label: &'static str, state: State, color: u32) -> Div {
+    t.pill(color)
+        .gap(px(4.))
+        .child(Theme::state_mark_colored(state, color, 11.))
+        .child(label)
+}
+
+fn ruled_row(divider: bool, t: Theme) -> Div {
+    div().py(px(7.)).when(divider, |row| {
+        row.border_b_1()
+            .border_color(gpui::Hsla::from(rgb(t.border)).opacity(0.45))
+    })
+}
+
+struct RelationRow<'a> {
+    label: &'static str,
+    index: usize,
+    id: &'a str,
+    blocker_label: &'a str,
+    other: &'a Ticket,
+    state: Option<State>,
+    divider: bool,
+}
+
+fn relation_row(row: &RelationRow<'_>, t: Theme, cx: &Context<Shell>) -> gpui::Stateful<Div> {
+    let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
+    let target = row.id.to_owned();
+    let title_color = if row.other.status() == Status::Closed {
+        t.closed
+    } else {
+        t.foreground
+    };
+    let (label, state, ink) = row.state.map_or_else(
+        || legacy_status(row.other.status(), t),
+        |state| (state.label(), state, t.color(state)),
+    );
+    let badge = status_pill(t, label, state, ink)
+        .map(crate::hit!(format!("{} {} {label}", row.label, row.id)))
+        .map(crate::hit!(format!("{} {} status", row.label, row.id)));
+    ruled_row(row.divider, t)
+        .id((row.label, row.index))
+        .map(crate::hit!(format!("{} {}", row.label, row.id)))
+        .flex()
+        .items_center()
+        .gap_2()
+        .cursor_pointer()
+        .hover(move |d| d.bg(rgb(t.surface)))
+        .child(t.ticket_id(row.blocker_label.to_owned(), true, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(rgb(title_color))
+                .map(crate::hit!(format!("{} {} title", row.label, row.id)))
+                .child(text(row.other.title.clone())),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .when(row.label == "Children", |column| column.w(px(74.)))
+                .child(badge),
+        )
+        .on_click(cx.listener(move |s, event, _, cx| {
+            if s.selection.is_click(event) {
+                s.activate(Event::Pick, Some(target.clone()), cx);
+            }
+        }))
+}
+
+fn heading(text: impl Into<String>, t: Theme, cx: &Context<Shell>) -> Div {
     div()
         .pt_2()
         .text_xs()
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(t.muted))
-        .child(crate::selection::Pane::Reader.plain(cx, text))
+        .child(crate::selection::Pane::Reader.plain(cx, text.into()))
 }
 impl Shell {
     pub(super) fn write_go(&mut self, target: Option<&str>, enabled: bool) -> Result<(), String> {
@@ -144,68 +235,151 @@ impl Shell {
         };
         Repository::discover(&repo.root)
             .and_then(|_| repo.edit_go(id, enabled, Some(docket_core::Role::Owner)))
-            .map_err(|e| format!("Go not saved. {}. Try again.", crate::model::cause(&e)))
+            .map_err(|e| format!("Go not saved. {}. Try again.", crate::model::cause(&e)))?;
+        if enabled {
+            crate::jev::after_go(&repo.root);
+        }
+        Ok(())
     }
 
     pub(super) fn go_marker(repo: &Repository, id: &str, t: Theme) -> Option<Div> {
         let label = crate::go::wording(repo.get(id)?).label?;
-        Some(
+        #[cfg(test)]
+        let target = format!("{id} {label}");
+        Some(Self::approval_marker(label, t).map(crate::hit!(target)))
+    }
+    pub(super) fn approval_marker(label: String, t: Theme) -> Div {
+        div()
+            .min_w_0()
+            .truncate()
+            .px_1()
+            .text_xs()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(t.foreground))
+            .child(label)
+    }
+
+    pub(super) fn reader_gutter(&self) -> gpui::Pixels {
+        px(if self.split_visible() { 10. } else { 16. })
+    }
+
+    fn document_bar(&self, bar: Div, t: Theme, cx: &Context<Self>) -> Div {
+        let doc_name = self
+            .evidence
+            .name()
+            .or(self.document.as_deref())
+            .unwrap_or("Document")
+            .to_owned();
+        let doc_tip = doc_name.clone();
+        bar.when_some(self.ticket_id(), |d, id| {
+            let id = id.to_owned();
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_none()
+                    .gap_0()
+                    .child(kit::icon_button(
+                        t,
+                        "back",
+                        "Back to ticket",
+                        Icon::Left,
+                        32.,
+                        kit::State::Rest,
+                        cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx)),
+                    ))
+                    .child(
+                        t.ticket_id_style(div().flex_none(), true, cx)
+                            .id("document-ticket")
+                            .map(crate::hit!("document ticket"))
+                            .cursor_pointer()
+                            .hover(Styled::underline)
+                            .child(id)
+                            .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_sm()
+                    .text_color(rgb(t.muted))
+                    .child("/"),
+            )
+        })
+        .child(
             div()
+                .id("document-name")
+                .map(crate::hit!("document name"))
+                .flex_1()
                 .min_w_0()
                 .truncate()
-                .px_1()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(t.foreground))
-                .child(label),
+                .role(gpui::Role::Heading)
+                .aria_label(doc_name.clone())
+                .tooltip(move |_, cx| {
+                    cx.new(|_| crate::connection::Tip(doc_tip.clone(), t))
+                        .into()
+                })
+                .child(crate::selection::Pane::Title.plain(cx, doc_name)),
         )
     }
 
+    fn reader_bar(&self, t: Theme, ticket: Option<&Ticket>, cx: &Context<Self>) -> Div {
+        let scrolled = self.scroll.drawer.offset().y < px(0.);
+        let bar = div()
+            .flex()
+            .items_center()
+            .flex_none()
+            .gap_2()
+            .px(self.reader_gutter())
+            .py_3()
+            .bg(rgb(t.surface))
+            .border_b_2()
+            .border_color(rgb(if scrolled { t.accent } else { t.muted }))
+            .map(crate::hit!("reader header"));
+        let bar = if self.screen.document() {
+            self.document_bar(bar, t, cx)
+        } else {
+            let id = self.ticket_id().unwrap_or_default().to_owned();
+            bar.child(
+                t.ticket_id_style(div().flex_1().min_w_0().truncate(), false, cx)
+                    .id("reader-number")
+                    .when_some(ticket, |number, ticket| {
+                        let title = ticket.title.clone();
+                        number
+                            .role(gpui::Role::Heading)
+                            .aria_label(format!("{id}: {title}"))
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| crate::connection::Tip(title.clone(), t)).into()
+                            })
+                    })
+                    .child(crate::selection::Pane::Title.plain(cx, id)),
+            )
+        };
+        bar.child(kit::icon_button(
+            t,
+            "close-ticket",
+            "Close",
+            Icon::Error,
+            66.,
+            kit::State::Rest,
+            cx.listener(|s, _, _, cx| s.navigate(Event::Close, cx)),
+        ))
+    }
+
     pub(super) fn ticket_reading(&self, t: Theme, repo: &Repository, cx: &Context<Self>) -> Div {
-        let mut bar = div().flex().items_center().flex_none().gap_2();
-        if let Some(id) = self.ticket_id() {
-            if self.screen.document() {
-                bar = bar.child(
-                    t.button("back", format!("Back to {id}"), false)
-                        .bg(rgb(t.background))
-                        .text_color(rgb(t.accent))
-                        .min_w_0()
-                        .truncate()
-                        .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Back, cx))),
-                );
-            } else {
-                bar = bar.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(rgb(t.foreground))
-                        .child(crate::selection::Pane::Title.plain(cx, id.to_owned())),
-                );
-            }
-        }
-        bar = bar.when(self.screen.document(), |b| b.child(div().flex_1()));
-        if !self.screen.document()
-            && let Some(ticket) = self.ticket_id().and_then(|id| repo.get(id))
-            && ticket.status() != Status::Closed
-        {
-            let go = crate::go::wording(ticket);
-            if !go.secondary() {
-                bar = bar.child(Self::go_button(t, ticket, &go, cx));
-            }
-        }
-        bar = bar.child(
-            t.button("close", "Close".into(), false)
-                .flex_none()
-                .bg(rgb(t.background))
-                .on_click(cx.listener(|s, _, _, cx| s.navigate(Event::Close, cx))),
-        );
+        let ticket = self.ticket_id().and_then(|id| repo.get(id));
+        let document = self.screen.document();
         let mut content = div()
             .id("ticket")
+            .map(crate::hit!("reader body"))
             .track_scroll(&self.scroll.drawer)
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .when(!document, Styled::overflow_x_hidden);
         content = match self.ticket_id() {
             _ if let Some(page) = self.evidence_view(t, cx) => content.child(page),
             None => content.child("Pick a ticket to read it here."),
@@ -225,30 +399,44 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .w_full()
-            .bg(rgb(t.surface))
-            .p_4()
-            .gap_2()
-            .child(bar)
-            .when(!self.screen.document(), |reader| {
-                reader.children(self.ticket_id().and_then(|id| repo.get(id)).map(|ticket| {
-                    div()
-                        .id("reader-title")
-                        .flex_none()
-                        .max_h(px(90.))
-                        .overflow_y_scroll()
-                        .text_size(px(18.))
-                        .font_weight(FontWeight::BOLD)
-                        .child(crate::selection::Pane::Title.plain(cx, ticket.title.clone()))
-                }))
-            })
+            .map(crate::hit!("reader panel"))
+            .bg(rgb(t.chrome))
+            .child(self.reader_bar(t, ticket, cx))
             .children(self.evidence.error.as_ref().map(|e| {
-                div().text_color(rgb(t.foreground)).child(e.replacen(
-                    "Go not saved.",
-                    "Approval not saved.",
-                    1,
-                ))
+                div()
+                    .map(crate::hit!("reader error"))
+                    .px(self.reader_gutter())
+                    .pt_2()
+                    .text_color(rgb(t.colors[2]))
+                    .child(e.replacen("Go not saved.", "Approval not saved.", 1))
             }))
-            .child(content)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .mx(self.reader_gutter())
+                    .my_3()
+                    .overflow_hidden()
+                    .map(crate::hit!("reader viewport"))
+                    .when(document, |d| d.map(crate::hit!("document viewport")))
+                    .child(crate::scroll_cue::wrap(
+                        content,
+                        &self.scroll.drawer,
+                        t.chrome,
+                        t,
+                    )),
+            )
+            .children(
+                ticket
+                    .filter(|ticket| {
+                        !document
+                            && ticket.status() != Status::Closed
+                            && self.unreadable_record(repo, ticket).is_none()
+                    })
+                    .map(|ticket| self.reader_approval(repo, ticket, t, cx)),
+            )
     }
     fn question_link(
         &self,
@@ -283,71 +471,84 @@ impl Shell {
         self.evidence.launch(cx);
         cx.notify();
     }
-    fn go_button(
-        t: Theme,
+    fn ticket_metadata(
+        &self,
+        repo: &Repository,
         ticket: &Ticket,
-        go: &crate::go::Wording,
+        unreadable: Option<graph::dashboard::Unreadable>,
+        waiting: bool,
+        t: Theme,
         cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let id = ticket.id.clone();
-        let event = go.event;
-        t.button("go", go.action.into(), event == Event::Ungo)
-            .flex_none()
-            .when(event == Event::Go, |button| button.bg(rgb(t.background)))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                s.evidence.error = s.pointer_transition(event, Some(id.clone())).err();
-                cx.notify();
-            }))
-    }
-
-    fn go_status(t: Theme, ticket: &Ticket, cx: &Context<Self>) -> Option<Div> {
-        let go = crate::go::wording(ticket);
-        let label = go.label.as_ref()?;
-        let status = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .text_color(rgb(t.muted))
-            .map(crate::hit!(format!("reader {label}")))
-            .child(crate::selection::Pane::Reader.plain(cx, label.clone()));
-        Some(
-            status.when(go.secondary() && ticket.status() != Status::Closed, |row| {
-                row.child(Self::go_button(t, ticket, &go, cx).text_xs())
-            }),
-        )
-    }
-
-    fn claim_status(&self, ticket: &Ticket) -> String {
-        if docket_core::graph::stale_claim(ticket, self.live.as_ref()) {
-            "claimed, nothing running".to_owned()
-        } else {
-            ticket.status().label().replace('_', " ")
+    ) -> Div {
+        let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
+        let metadata = format!("· {} · P{}", ticket.ticket_type.as_str(), ticket.priority);
+        let row = div().flex().items_center().gap_1();
+        if unreadable.is_some() {
+            let status = graph::dashboard::Unreadable::STATUS;
+            return row.child(text(format!("{status} {metadata}")));
         }
+        if ticket.ticket_type == TicketType::Epic {
+            let mut progress = EpicProgress::default();
+            for child in self.drawer.children.iter().filter_map(|id| repo.get(id)) {
+                progress.add(graph::display_state(repo, child, self.live.as_ref()));
+            }
+            let metadata = if waiting {
+                format!("· Waiting on you {metadata}")
+            } else {
+                metadata
+            };
+            return row
+                .gap_2()
+                .flex_wrap()
+                .map(crate::hit!("Reader epic progress"))
+                .child(text("Children:".into()))
+                .child(progress.render(t, &ticket.id, text))
+                .child(text(metadata));
+        }
+        if ticket.is_backlogged() {
+            let status = if waiting {
+                "Waiting on you".into()
+            } else {
+                ticket.status().label().replace('_', " ")
+            };
+            return row.child(text(format!("{status} {metadata}")));
+        }
+        let state = graph::display_state(repo, ticket, self.live.as_ref());
+        let label = state.label();
+        row.child(
+            status_pill(t, label, state, t.color(state))
+                .map(crate::hit!(format!("Reader status {label}"))),
+        )
+        .child(text(metadata))
     }
     fn details(&self, t: Theme, repo: &Repository, ticket: &Ticket, cx: &Context<Self>) -> Div {
         let mut body = div().flex().flex_col().gap_1().pb_4();
         let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
-        let title = div().text_size(px(18.)).font_weight(FontWeight::BOLD);
         if let Some(name) = &self.document {
-            body = body.child(title.child(text(name.clone())));
             if self.drawer.blocks.is_none() {
                 return body.child(format!("Could not read builds/{}/{name}. Check that the file exists and is readable text.",ticket.id));
             }
         } else {
+            body = body.child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::BOLD)
+                    .line_height(px(24.))
+                    .mb_2()
+                    .child(text(ticket.title.clone())),
+            );
+            let unreadable = self.unreadable_record(repo, ticket);
+            if let Some(record) = unreadable {
+                body = body.child(
+                    kit::unreadable_record(t, record.label())
+                        .mb_2()
+                        .map(crate::hit!("reader unreadable record")),
+                );
+            }
             let trial = self.trial_card(&ticket.id, crate::selection::Pane::Reader, t, cx);
-            let status = if trial.is_some() {
-                "Waiting on you".to_owned()
-            } else {
-                self.claim_status(ticket)
-            };
-            body = body.child(text(format!(
-                "{} · {} · P{}",
-                status,
-                ticket.ticket_type.as_str(),
-                ticket.priority
-            )));
-            body = body.children(trial.or_else(|| Self::go_status(t, ticket, cx)));
+            body =
+                body.child(self.ticket_metadata(repo, ticket, unreadable, trial.is_some(), t, cx));
+            body = body.children(trial);
             if !ticket.labels.is_empty() {
                 body = body.child(text(ticket.labels.join(" · ")));
             }
@@ -361,7 +562,15 @@ impl Shell {
                 body = body.children(self.question_link(&ticket.id, t, cx));
             }
             body = self.relationships(body, t, repo, ticket, cx);
-            body = body.child(heading("Documents", t, cx));
+            let docs_heading = if self.drawer.documents.is_empty() {
+                "Documents".to_owned()
+            } else {
+                format!(
+                    "Documents {}",
+                    Theme::count_bracket(self.drawer.documents.len())
+                )
+            };
+            body = body.child(heading(docs_heading, t, cx));
             if self.drawer.listing_failed {
                 body =
                     body.child("Could not list documents. Check the build directory permissions.");
@@ -376,7 +585,7 @@ impl Shell {
         &self,
         edge: &docket_core::ForeignBlocker,
         id: &str,
-    ) -> Option<(usize, &Ticket)> {
+    ) -> Option<(usize, &Repository, &Ticket)> {
         let root = edge.repo.as_ref()?;
         let (index, checkout) = self
             .model
@@ -385,7 +594,8 @@ impl Shell {
             .iter()
             .enumerate()
             .find(|(_, r)| &r.root == root)?;
-        Some((index, checkout.readable()?.get(id)?))
+        let repo = checkout.readable()?;
+        Some((index, repo, repo.get(id)?))
     }
     pub(super) fn follow_blocker(&mut self, id: &str) -> Result<(), String> {
         let Some(edge) = self
@@ -395,7 +605,7 @@ impl Shell {
         else {
             return Ok(());
         };
-        let (index, _) = self
+        let (index, _, _) = self
             .foreign_ticket(edge, id)
             .ok_or("Blocker unavailable.")?;
         self.change_repo(index);
@@ -411,46 +621,71 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Div {
         let text = |value: String| crate::selection::Pane::Reader.plain(cx, value);
+        let no_blockers = self.drawer.waiting.is_empty() && self.drawer.unblocks.is_empty();
+        if no_blockers
+            && self.unreadable_record(repo, ticket).is_none()
+            && repo.owner_hold(&ticket.id, self.live.as_ref()).is_none()
+        {
+            body = body.child(
+                div()
+                    .pt_1()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child(text("No blockers".into())),
+            );
+        }
         for (label, ids) in self.drawer.groups() {
-            if label == "Waiting on"
-                && ids.is_empty()
-                && repo.owner_hold(&ticket.id, self.live.as_ref()).is_some()
-            {
+            if ids.is_empty() {
                 continue;
             }
-            body = body.child(heading(label, t, cx));
-            if ids.is_empty() {
-                body = body.child(text("None".into()));
+            body = body.child(heading(
+                format!("{label} {}", Theme::count_bracket(ids.len())),
+                t,
+                cx,
+            ));
+            let entries: Vec<_> = ids
+                .iter()
+                .filter_map(|id| {
+                    let foreign = ticket.foreign_blockers.get(id);
+                    let other = repo.get(id).map(|ticket| (repo, ticket)).or_else(|| {
+                        let (_, repo, ticket) = self.foreign_ticket(foreign?, id)?;
+                        Some((repo, ticket))
+                    });
+                    if let Some(other) = other {
+                        Some((id, Ok(other)))
+                    } else {
+                        foreign.map(|edge| (id, Err(edge)))
+                    }
+                })
+                .collect();
+            let last = entries.len().saturating_sub(1);
+            let mut rows = div().flex().flex_col();
+            for (index, (id, entry)) in entries.into_iter().enumerate() {
+                let divider = index < last;
+                rows = match entry {
+                    Ok((other_repo, other)) => rows.child(relation_row(
+                        &RelationRow {
+                            label,
+                            index,
+                            id,
+                            blocker_label: ticket.blocker_label(id),
+                            other,
+                            state: (other.ticket_type != TicketType::Epic
+                                && !other.is_backlogged())
+                            .then(|| graph::display_state(other_repo, other, self.live.as_ref())),
+                            divider,
+                        },
+                        t,
+                        cx,
+                    )),
+                    Err(edge) => rows.child(
+                        ruled_row(divider, t)
+                            .text_color(rgb(t.muted))
+                            .child(text(format!("{} · unavailable", edge.label))),
+                    ),
+                };
             }
-            for (index, id) in ids.iter().enumerate() {
-                let foreign = ticket.foreign_blockers.get(id);
-                let other = repo
-                    .get(id)
-                    .or_else(|| Some(self.foreign_ticket(foreign?, id)?.1));
-                if let Some(other) = other {
-                    let target = id.clone();
-                    body = body.child(
-                        div()
-                            .id((label, index))
-                            .map(crate::hit!(format!("{label} {id}")))
-                            .cursor_pointer()
-                            .py_1()
-                            .text_color(rgb(t.accent))
-                            .hover(Styled::underline)
-                            .child(text(format!(
-                                "{} · {} · {}",
-                                ticket.blocker_label(id),
-                                other.status().label().replace('_', " "),
-                                other.title
-                            )))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.activate(Event::Pick, Some(target.clone()), cx);
-                            })),
-                    );
-                } else if let Some(edge) = foreign {
-                    body = body.child(text(format!("{} · unavailable", edge.label)));
-                }
-            }
+            body = body.child(rows);
         }
         body
     }
@@ -475,7 +710,9 @@ impl Shell {
         body
     }
     fn markdown_body(&self, mut body: Div, t: Theme, ticket: &Ticket, cx: &Context<Self>) -> Div {
-        body = body.child(div().my_2().border_t_1().border_color(rgb(t.border)));
+        if !self.screen.document() {
+            body = body.child(div().my_2().border_t_1().border_color(rgb(t.border)));
+        }
         if let Some(blocks) = &self.drawer.blocks {
             if blocks.is_empty() {
                 return body.child(if self.screen.document() {

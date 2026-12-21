@@ -23,6 +23,9 @@ pub(super) enum Earlier {
 
 impl Cache {
     pub(super) fn stale(&self, p: &Pull, questions: &[Question]) -> Option<Earlier> {
+        if p.carried_from.is_some() || self.scope(p) != super::decision::Scope::Allowed {
+            return None;
+        }
         let head = match self.approvals.get(&p.url) {
             Some(Saved::Receipt(head)) => Some(head),
             Some(Saved::History(head)) => head.as_ref(),

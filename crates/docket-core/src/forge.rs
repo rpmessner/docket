@@ -4,17 +4,141 @@ use std::{
     process::{Command, Output},
 };
 
+/// Unknown or unreadable policy never exempts a check.
+#[must_use]
+pub fn advisory_checks(root: &std::path::Path) -> std::collections::BTreeSet<String> {
+    match crate::config::Config::load(root) {
+        Ok(config) => config.advisory_checks,
+        Err(_error) => std::collections::BTreeSet::new(),
+    }
+}
+
 pub const MAX_ROWS: usize = 1000;
 pub const LIST_LIMIT: u64 = 16 * 1024 * 1024;
 
 #[must_use]
 pub fn command(args: &[&str]) -> Command {
-    let mut cmd = Command::new("gh");
+    let mut cmd = docket_platform::checkout::forge_command("gh");
     cmd.env_remove("GH_REPO")
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .args(args);
     cmd
+}
+
+#[must_use]
+pub fn pull_image(pull: &str, body: &str, image: &str) -> Option<Command> {
+    image_endpoint(pull, body, image).map(|endpoint| image_command(&endpoint))
+}
+
+/// Only canonical, commit-pinned proposal and step PNGs from a reviewed record.
+#[must_use]
+pub fn approval_image(root: &std::path::Path, image: &str) -> Option<Command> {
+    let repo = image_repo(image)?;
+    let Ok(origin) = crate::question::Questions::origin(root) else {
+        return None;
+    };
+    if !origin.slug().eq_ignore_ascii_case(repo) {
+        return None;
+    }
+    let (sha, file) = image
+        .strip_prefix(WEB)?
+        .strip_prefix(repo)?
+        .strip_prefix("/blob/")?
+        .strip_suffix("?raw=true")?
+        .split_once('/')?;
+    Some(image_command(&format!(
+        "repos/{repo}/contents/{file}?ref={sha}"
+    )))
+}
+
+fn image_command(endpoint: &str) -> Command {
+    command(&[
+        "api",
+        "-H",
+        "Accept: application/vnd.github.raw",
+        endpoint,
+        "--hostname",
+        "github.com",
+    ])
+}
+
+// Only attachments or files in the pull's repository. Never arbitrary API routes.
+#[must_use]
+pub fn image_endpoint(pull: &str, body: &str, image: &str) -> Option<String> {
+    if image.len() > 4096
+        || !body.split("![").skip(1).any(|span| {
+            span.split_once("](")
+                .and_then(|(_, dest)| dest.split_once(')'))
+                .is_some_and(|(url, _)| url == image)
+        })
+    {
+        return None;
+    }
+    let safe = |s: &str| {
+        !matches!(s, "" | "." | "..")
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    if let Some(id) = image.strip_prefix("https://github.com/user-attachments/assets/") {
+        return safe(id).then(|| image.into());
+    }
+    let (slug, _) = pull_identity(pull)?;
+    let path = if let Some(raw) = image.strip_prefix("https://raw.githubusercontent.com/") {
+        raw.strip_prefix(slug)?.strip_prefix('/')?
+    } else {
+        let rest = image.strip_prefix(WEB)?.strip_prefix(slug)?;
+        rest.strip_prefix("/blob/")
+            .or_else(|| rest.strip_prefix("/raw/"))?
+    };
+    let (branch, file) = path
+        .strip_suffix("?raw=true")
+        .unwrap_or(path)
+        .split_once('/')?;
+    (safe(branch) && file.split('/').all(safe))
+        .then(|| format!("repos/{slug}/contents/{file}?ref={branch}"))
+}
+
+const OUTCOME_FIELDS: &str =
+    "number,title,url,headRefName,headRefOid,baseRefName,isDraft,body,files,state,closedAt";
+
+pub(crate) fn recent_outcomes(repo: &Repo) -> Command {
+    command(&[
+        "pr",
+        "list",
+        "--repo",
+        &format!("github.com/{}", repo.slug()),
+        "--state",
+        "closed",
+        "--search",
+        "sort:updated-desc",
+        "--limit",
+        "50",
+        "--json",
+        OUTCOME_FIELDS,
+    ])
+}
+
+/// Recent closed and merged pull pins for collision reconciliation.
+#[must_use]
+pub fn collision_outcomes(slug: &str) -> Option<Command> {
+    valid_slug(slug).then(|| command(&[
+        "pr", "list", "--repo", &format!("github.com/{slug}"), "--state", "all",
+        "--search", "is:closed sort:updated-desc", "--limit", "50", "--json",
+        "number,url,state,headRefName,headRefOid,baseRefName,baseRefOid,isCrossRepository,mergeCommit",
+    ]))
+}
+
+pub(crate) fn pull_outcome(repo: &Repo, number: u64) -> Command {
+    command(&[
+        "pr",
+        "view",
+        &number.to_string(),
+        "--repo",
+        &format!("github.com/{}", repo.slug()),
+        "--json",
+        OUTCOME_FIELDS,
+    ])
 }
 
 #[must_use]
@@ -29,7 +153,7 @@ pub fn open_pulls(repo: &Repo) -> Command {
         "--limit",
         &MAX_ROWS.to_string(),
         "--json",
-        "number,title,url,headRefName,headRefOid,baseRefName,createdAt,isDraft,mergeable,statusCheckRollup,body,files",
+        "number,title,url,headRefName,headRefOid,baseRefName,baseRefOid,createdAt,isDraft,isCrossRepository,mergeable,statusCheckRollup,body,files",
     ])
 }
 
@@ -78,6 +202,63 @@ pub fn mentions(text: &str) -> Vec<String> {
             crate::valid_id(&id).then_some(id)
         })
         .collect()
+}
+
+/// Tickets a pull request works on. Its branch and its `Tickets:` line decide; a
+/// prose mention never does. Pulls that name neither fall back to mentions in
+/// the title and body, as before.
+#[must_use]
+pub fn pull_tickets(branch: &str, title: &str, body: &str) -> Vec<String> {
+    let named: Vec<&str> = body
+        .lines()
+        .filter_map(|line| {
+            line.trim()
+                .trim_start_matches(['-', '*', '>', ' '])
+                .strip_prefix("Tickets:")
+        })
+        .collect();
+    let mut ids = mentions(branch);
+    for value in &named {
+        ids.extend(mentions(value));
+    }
+    if ids.is_empty() && named.is_empty() {
+        ids.extend(mentions(title));
+        ids.extend(mentions(body));
+    }
+    let mut unique = Vec::new();
+    for id in ids {
+        if !unique.contains(&id) {
+            unique.push(id);
+        }
+    }
+    unique
+}
+
+/// Tickets a pull request is for. Its branch or title names the ID as a whole
+/// token, or it changes `tickets/<id>.md`. The body never decides, so a prose
+/// mention or a `Tickets:` line does not put a ticket in review.
+#[must_use]
+pub fn review_tickets<'a>(
+    branch: &str,
+    title: &str,
+    paths: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    let mut ids = mentions(branch);
+    ids.extend(mentions(title));
+    ids.extend(paths.into_iter().filter_map(ticket_file));
+    let mut unique = Vec::new();
+    for id in ids {
+        if !unique.contains(&id) {
+            unique.push(id);
+        }
+    }
+    unique
+}
+
+/// The ticket a changed path names, when it is `tickets/<id>.md` itself.
+fn ticket_file(path: &str) -> Option<String> {
+    let id = path.strip_prefix("tickets/")?.strip_suffix(".md")?;
+    crate::valid_id(id).then(|| id.to_owned())
 }
 
 /// Legacy confirmations must also flag noncanonical pull references.
@@ -201,6 +382,144 @@ fn valid_slug(repo: &str) -> bool {
     segment(owner, false) && segment(name, true)
 }
 
+pub(crate) const IMAGE_FORMAT: &str =
+    "https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true";
+
+/// Return the repository slug only for an immutable asset URL.
+#[must_use]
+pub fn image_repo(url: &str) -> Option<&str> {
+    let path = url.strip_prefix(WEB)?.strip_suffix("?raw=true")?;
+    let asset = path.splitn(3, '/').nth(2)?;
+    let slug = path.strip_suffix(asset)?.strip_suffix('/')?;
+    let (sha, file) = asset.strip_prefix("blob/")?.split_once('/')?;
+    (url.len() <= 4096
+        && valid_slug(slug)
+        && sha.len() == 40
+        && sha
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        && file.split('/').count() >= 3
+        && file.split('/').all(|s| {
+            !matches!(s, "" | "." | "..")
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        })
+        && std::path::Path::new(file)
+            .extension()
+            .is_some_and(|ext| ext == "png"))
+    .then_some(slug)
+}
+
+/// Build the GitHub REST compare endpoint `repos/<slug>/compare/<branch>...<head>`
+/// with non-unreserved bytes in `<branch>` percent-encoded (notably `/` -> `%2F`).
+#[must_use]
+pub fn compare_endpoint(slug: &str, branch: &str, head: &str) -> Option<String> {
+    if !valid_slug(slug) || !crate::pull::valid_head(head) {
+        return None;
+    }
+    let encoded = encode_branch(branch)?;
+    Some(format!("repos/{slug}/compare/{encoded}...{head}"))
+}
+
+fn encode_branch(branch: &str) -> Option<String> {
+    use std::fmt::Write as _;
+
+    if branch.is_empty()
+        || branch.starts_with('/')
+        || branch.ends_with('/')
+        || branch.contains("//")
+        || branch.contains("..")
+        || branch.contains("@{")
+        || branch.bytes().any(|b| {
+            b <= 0x20 || b == 0x7f || matches!(b, b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\')
+        })
+    {
+        return None;
+    }
+    let mut encoded = String::with_capacity(branch.len());
+    for byte in branch.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(char::from(byte));
+        } else if write!(encoded, "%{byte:02X}").is_err() {
+            return None;
+        }
+    }
+    Some(encoded)
+}
+
+/// Read the exact `refs/heads/<branch>` in the pull request's base repository.
+#[must_use]
+pub fn base_ref_command(slug: &str, branch: &str) -> Option<Command> {
+    if !valid_slug(slug) {
+        return None;
+    }
+    let endpoint = format!("repos/{slug}/git/ref/heads/{}", encode_branch(branch)?);
+    Some(command(&["api", &endpoint, "--hostname", "github.com"]))
+}
+
+/// Decode GitHub's exact, commit-valued reference; a missing or mismatched ref proves nothing.
+#[must_use]
+pub fn base_ref_tip(bytes: &[u8], branch: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct GitRef {
+        r#ref: String,
+        object: GitObject,
+    }
+    #[derive(serde::Deserialize)]
+    struct GitObject {
+        r#type: String,
+        sha: String,
+    }
+
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return None;
+    }
+    let Ok(tip) = serde_json::from_slice::<GitRef>(bytes) else {
+        return None;
+    };
+    (tip.r#ref.strip_prefix("refs/heads/") == Some(branch)
+        && tip.object.r#type == "commit"
+        && crate::pull::valid_head(&tip.object.sha))
+    .then_some(tip.object.sha)
+}
+
+const COMPARE_JQ: &str =
+    "{status,behind_by,base_sha:.base_commit.sha,merge_base_sha:.merge_base_commit.sha}";
+
+/// Build the `gh api` command that compares the live `<branch>` tip with `<head>`.
+#[must_use]
+pub fn compare_command(slug: &str, branch: &str, head: &str) -> Option<Command> {
+    let endpoint = compare_endpoint(slug, branch, head)?;
+    Some(command(&[
+        "api",
+        &endpoint,
+        "--hostname",
+        "github.com",
+        "--jq",
+        COMPARE_JQ,
+    ]))
+}
+
+const FILES_JQ: &str = "[.[] | {filename, previous_filename}]";
+
+/// One page of a pull request's REST file listing, keeping only both sides of each path.
+#[must_use]
+pub fn pull_files_command(slug: &str, number: u64, page: u64) -> Option<Command> {
+    if !valid_slug(slug) || number == 0 || page == 0 {
+        return None;
+    }
+    let per_page = crate::pull::records::PAGE_SIZE;
+    let endpoint = format!("repos/{slug}/pulls/{number}/files?per_page={per_page}&page={page}");
+    Some(command(&[
+        "api",
+        &endpoint,
+        "--hostname",
+        "github.com",
+        "--jq",
+        FILES_JQ,
+    ]))
+}
+
 /// Accept only the canonical spelling stored in approval evidence.
 #[must_use]
 pub fn pull_identity(url: &str) -> Option<(&str, u64)> {
@@ -222,6 +541,53 @@ pub(crate) fn design_origin(url: &str) -> Option<Repo> {
         || base == format!("git@github.com:{}", repo.slug())
         || base == format!("ssh://git@github.com/{}", repo.slug()))
     .then_some(repo)
+}
+
+/// Only construct read-only contents requests, never arbitrary API endpoints.
+pub fn endpoint(url: &str) -> Option<String> {
+    if url.len() > 4096
+        || url.contains(['\\', '{', '}'])
+        || url.contains(char::is_whitespace)
+        || url.contains(char::is_control)
+    {
+        return None;
+    }
+    let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
+    if path.split('/').any(|s| matches!(s, "." | "..")) {
+        return None;
+    }
+    if (host == "githubusercontent.com" || host.ends_with(".githubusercontent.com"))
+        && host
+            .split('.')
+            .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    {
+        return Some(url.into());
+    }
+    if host != "github.com" {
+        return None;
+    }
+    let safe = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    if let Some(id) = path.strip_prefix("user-attachments/assets/") {
+        return safe(id).then(|| url.into());
+    }
+    let mut parts = path.strip_suffix("?raw=true").unwrap_or(path).split('/');
+    let owner = parts.next()?;
+    let repo = parts.next()?;
+    if !matches!(parts.next()?, "blob" | "raw") {
+        return None;
+    }
+    let branch = parts.next()?;
+    let file = parts.collect::<Vec<_>>().join("/");
+    if ![owner, repo, branch].into_iter().all(safe)
+        || !file.split('/').all(|s| safe(&s.replace("%20", "_")))
+    {
+        return None;
+    }
+    Some(format!("repos/{owner}/{repo}/contents/{file}?ref={branch}"))
 }
 
 /// Return the repository and relative path stem of a commit-pinned PNG.
@@ -262,6 +628,55 @@ mod tests {
         ] {
             assert_eq!(design_origin(bad), None);
         }
+    }
+    #[test]
+    fn pull_tickets_follow_branch_and_tickets_line_only() {
+        let prose = "Fixes demo-b2 in prose.\n\n## Summary\nTickets: demo-a1\n";
+        assert_eq!(pull_tickets("feat/demo-a1", "Title", prose), ["demo-a1"]);
+        assert_eq!(pull_tickets("feat/misc", "", prose), ["demo-a1"]);
+        assert_eq!(
+            pull_tickets("feat/misc", "", "- Tickets: demo-a1 demo-b2\n"),
+            ["demo-a1", "demo-b2"]
+        );
+        assert_eq!(
+            pull_tickets("feat/demo-a1", "", "Tickets: demo-a1, demo-a1"),
+            ["demo-a1"]
+        );
+        assert_eq!(
+            pull_tickets("feat/misc", "demo-c3", "Tickets: none\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            pull_tickets("feat/misc", "Ship demo-c3", "See demo-d4."),
+            ["demo-c3", "demo-d4"]
+        );
+    }
+    #[test]
+    fn review_tickets_ignore_the_body_and_match_whole_ids() {
+        assert_eq!(
+            review_tickets("feat/docket-5tz-pr-mention", "Title", []),
+            ["docket-5tz"]
+        );
+        assert_eq!(
+            review_tickets("feat/misc", "Fix docket-nwi.11 and docket-nwi.1", []),
+            ["docket-nwi.11", "docket-nwi.1"]
+        );
+        assert_eq!(
+            review_tickets("feat/docket-nwi.1-index", "", []),
+            ["docket-nwi.1"]
+        );
+        assert_eq!(
+            review_tickets("feat/docket-nwi.11-index", "", []),
+            ["docket-nwi.11"]
+        );
+        assert_eq!(
+            review_tickets("feat/misc", "Title", ["tickets/docket-a1.md", "src/x.rs"]),
+            ["docket-a1"]
+        );
+        assert_eq!(
+            review_tickets("feat/misc", "", ["tickets/docket-a1.md/nested.md"]),
+            Vec::<String>::new()
+        );
     }
     #[test]
     fn checkout_links() {

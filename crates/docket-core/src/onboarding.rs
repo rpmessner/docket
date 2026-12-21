@@ -96,7 +96,7 @@ impl Request {
 const MAX_BYTES: u64 = 1_048_576;
 
 fn read(dir: &Path) -> io::Result<Vec<Request>> {
-    let path = dir.join("requests.json");
+    let path = dir.join(crate::store_paths::REQUESTS);
     match path.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
@@ -134,7 +134,7 @@ pub fn pending(dir: &Path, config: &Config) -> io::Result<Vec<Request>> {
 fn update(dir: &Path, change: impl FnOnce(&mut Vec<Request>) -> io::Result<()>) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let lock = fs::File::open(dir)?;
-    lock.try_lock().map_err(Error::other)?;
+    crate::capacity::lock_within(&lock, crate::capacity::LOCK_WAIT)?;
     let mut entries = read(dir)?;
     change(&mut entries)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
@@ -143,7 +143,7 @@ fn update(dir: &Path, change: impl FnOnce(&mut Vec<Request>) -> io::Result<()>) 
         return Err(Error::other("repo request file is full"));
     }
     tmp.as_file().sync_all()?;
-    tmp.persist(dir.join("requests.json"))
+    tmp.persist(dir.join(crate::store_paths::REQUESTS))
         .map_err(|e| e.error)?;
     Ok(())
 }
@@ -209,7 +209,7 @@ pub fn submit(root: &Path, withdraw: bool) -> io::Result<PathBuf> {
 /// List a local checkout without reading or deciding any pending request.
 /// Returns false if the checkout was already listed.
 /// # Errors
-/// Refuses invalid paths, malformed config and competing writes.
+/// Refuses invalid paths, malformed config and a config lock still busy after the wait.
 pub fn add_local(config: &Path, root: &Path) -> io::Result<bool> {
     crate::capacity::edit_config(config, |doc| {
         let current: Config = toml::from_str(&doc.to_string()).map_err(Error::other)?;

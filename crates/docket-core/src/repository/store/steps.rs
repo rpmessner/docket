@@ -1,8 +1,12 @@
 //! Durable owner requests and a read-through view of active owner holds.
+mod delivery;
+mod details;
 use super::records::Records;
 use super::{Repository, RepositoryError, Role, Status, directory, invalid, io, read};
 use crate::pickup::retention::Event as HoldEvent;
 use crate::question::delivery::DeliveryError;
+pub use delivery::{Delivery, State as DeliveryState};
+pub use details::{Context, Details, Instruction};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -57,6 +61,14 @@ pub struct OwnerStep {
     pub resolved: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
+}
+
+#[derive(Debug, Default)]
+pub struct Extras {
+    pub evidence: Vec<String>,
+    pub details: Option<Details>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -80,6 +92,11 @@ fn line(text: &str) -> bool {
 }
 impl OwnerStep {
     fn validate(&self, root: &Path, prefix: &str) -> Result<(), RepositoryError> {
+        if let Some(details) = &self.details {
+            details
+                .validate(self.copy.as_deref())
+                .map_err(|e| invalid(root, e))?;
+        }
         if !self
             .evidence
             .iter()
@@ -167,6 +184,8 @@ pub(super) fn parse(path: &Path, prefix: &str, text: &str) -> Result<OwnerStep, 
 #[derive(Debug)]
 pub struct Notice {
     root: PathBuf,
+    previous: Option<Delivery>,
+    ticket: Option<String>,
     id: String,
     state: State,
     result: Option<String>,
@@ -176,20 +195,43 @@ impl Notice {
     /// # Errors
     /// Only a proven refusal is retryable. Never repeat an ambiguous paste.
     pub fn attempt(&self) -> Result<(), DeliveryError> {
-        let config = crate::coordinator::Config::read()
-            .map_err(|_error| DeliveryError::Invalid("cannot read coordinator config".into()))?;
-        let route = config.resolve(&self.root, &crate::herdr::snapshot());
+        self.attempt_recorded()
+            .map_err(|e| DeliveryError::Uncertain(e.to_string()))?
+            .1
+    }
+
+    /// # Errors
+    /// The outer error means no reliable receipt; never retry it. The inner
+    /// result describes the paste and is paired with its exact saved receipt.
+    pub fn attempt_recorded(
+        &self,
+    ) -> Result<(Delivery, Result<(), DeliveryError>), RepositoryError> {
+        let Ok(config) = crate::coordinator::Config::read() else {
+            let error = || DeliveryError::Invalid("cannot read coordinator config".into());
+            return self.dispatch(Err(error()), |_| Err(error()));
+        };
+        let routes = config.notices(&self.root, &crate::herdr::snapshot());
+        let route = routes.ticket(self.ticket.as_deref());
         let address = route
             .address()
-            .ok_or_else(|| DeliveryError::Invalid(route.to_string()))?;
-        crate::question::delivery::owner_step(
-            address,
-            &self.id,
-            self.state,
-            self.result.as_deref(),
-            route.notice_suffix(),
-        )
+            .ok_or_else(|| DeliveryError::Invalid(route.to_string()));
+        self.dispatch(address, |target| {
+            crate::question::delivery::owner_step(
+                target,
+                &self.id,
+                self.state,
+                self.result.as_deref(),
+                route.notice_suffix(),
+            )
+        })
     }
+}
+
+#[derive(Debug)]
+pub struct StepDisplay {
+    pub steps: Vec<OwnerStep>,
+    /// File identities only. No state or ticket is inferred from unreadable contents.
+    pub unreadable: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -249,6 +291,34 @@ impl Steps {
         asker: &str,
         evidence: Vec<String>,
     ) -> Result<OwnerStep, RepositoryError> {
+        self.create_with_details(
+            ticket,
+            instruction,
+            then,
+            copy,
+            asker,
+            Extras {
+                evidence,
+                details: None,
+            },
+        )
+    }
+    /// # Errors
+    /// Rejects malformed instructions, invalid image origins and publication failures.
+    pub fn create_with_details(
+        &self,
+        ticket: Option<&str>,
+        instruction: &str,
+        then: &str,
+        copy: Option<&str>,
+        asker: &str,
+        extras: Extras,
+    ) -> Result<OwnerStep, RepositoryError> {
+        details::label(instruction, "INSTRUCTION").map_err(|e| invalid(&self.root, e))?;
+        if let Some(details) = &extras.details {
+            details.validate(copy).map_err(|e| invalid(&self.root, e))?;
+            details.check_origin(&self.root)?;
+        }
         Repository::with_store(&self.root, |store| {
             let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
             if let Some(id) = ticket
@@ -264,7 +334,8 @@ impl Steps {
                 instruction: instruction.into(),
                 then: then.into(),
                 copy: copy.map(str::to_owned),
-                evidence,
+                evidence: extras.evidence,
+                details: extras.details,
                 result: None,
                 asked_by: asker.into(),
                 created: jiff::Timestamp::now().to_string(),
@@ -277,16 +348,20 @@ impl Steps {
             if source.try_exists().map_err(|e| io(&source, e))? {
                 return Err(invalid(&source, "step already exists"));
             }
-            record.publish(&store.join("steps"), None)?;
+            record.publish(&store.join(crate::store_paths::STEPS), None)?;
             Ok(record)
         })
     }
-    pub(super) fn records(&self, repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
+    fn read_stored(&self, id: &str) -> Result<OwnerStep, RepositoryError> {
+        decode(&Records::Steps.source(&self.root, id)?, &self.prefix)
+    }
+
+    fn hold_steps(
+        &self,
+        repo: &Repository,
+        include: impl Fn(&str) -> bool,
+    ) -> Result<Vec<OwnerStep>, RepositoryError> {
         let mut rows = Vec::new();
-        for id in Records::Steps.joined(&self.root)? {
-            let path = Records::Steps.source(&self.root, &id)?;
-            rows.push(decode(&path, &self.prefix)?);
-        }
         for (ticket, hold) in &repo.holds.records {
             if hold.waits_on != "owner"
                 || repo.go_source(ticket).is_none()
@@ -300,7 +375,7 @@ impl Steps {
                 .map_err(|e| invalid(&self.root, e.to_string()))?
                 .as_nanosecond();
             let id = format!("{}-s-hold-{ticket}-{stamp}", self.prefix);
-            if rows.iter().any(|s| s.id == id) {
+            if !include(&id) {
                 continue;
             }
             rows.push(OwnerStep {
@@ -311,6 +386,7 @@ impl Steps {
                 then: format!("Resume {ticket}"),
                 copy: None,
                 evidence: vec![],
+                details: None,
                 result: None,
                 asked_by: hold.by.clone(),
                 created: hold.at.clone(),
@@ -320,13 +396,61 @@ impl Steps {
                 remote_id: None,
             });
         }
-        rows.sort_by(|a, b| (&a.created, &a.id).cmp(&(&b.created, &b.id)));
+        Ok(rows)
+    }
+
+    pub(super) fn records(&self, repo: &Repository) -> Result<Vec<OwnerStep>, RepositoryError> {
+        let ids = Records::Steps.joined(&self.root)?;
+        let mut rows = ids
+            .iter()
+            .map(|id| self.read_stored(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.extend(self.hold_steps(repo, |id| !ids.contains(id))?);
+        sort_steps(&mut rows);
         Ok(rows)
     }
     /// # Errors
     /// Returns unreadable or invalid records rather than silently dropping requests.
     pub fn list(&self) -> Result<Vec<OwnerStep>, RepositoryError> {
         self.records(&Repository::load(&self.root)?)
+    }
+
+    /// Retain a warning for each unreadable file. Use `list` when completeness matters.
+    /// # Errors
+    /// Returns errors that prevent enumerating records or reading the repository.
+    pub fn read_for_display(&self) -> Result<StepDisplay, RepositoryError> {
+        let repo = Repository::load(&self.root)?;
+        let ids = Records::Steps.joined(&self.root)?;
+        let mut display = StepDisplay {
+            steps: self.hold_steps(&repo, |id| !ids.contains(id))?,
+            unreadable: Vec::new(),
+        };
+        for id in ids {
+            match self.read_stored(&id) {
+                Ok(step) => display.steps.push(step),
+                Err(_) => display.unreadable.push(id),
+            }
+        }
+        sort_steps(&mut display.steps);
+        Ok(display)
+    }
+
+    fn record(&self, repo: &Repository, id: &str) -> Result<OwnerStep, RepositoryError> {
+        let stored_ids = Records::Steps.joined(&self.root)?;
+        if let Some(stored_id) = stored_ids.get(id) {
+            return self.read_stored(stored_id);
+        }
+        self.hold_steps(repo, |candidate| candidate == id)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| invalid(&self.root, "unknown step"))
+    }
+
+    /// Read one step, including an active hold step without a saved outcome.
+    /// # Errors
+    /// Refuses missing or unreadable steps and store enumeration failures.
+    pub fn show(&self, id: &str) -> Result<OwnerStep, RepositoryError> {
+        self.record(&Repository::load(&self.root)?, id)
     }
     /// # Errors
     /// Rejects unauthorized, stale or repeated transitions. Delivery follows publication.
@@ -363,11 +487,12 @@ impl Steps {
             row.id == id
                 && !row.ticket.as_ref().is_some_and(|ticket| {
                     id.starts_with(&format!("{}-s-hold-", self.prefix))
-                        && repo
-                            .holds
-                            .records
-                            .get(ticket)
-                            .is_some_and(|hold| hold.at == row.created)
+                        && (repo.unreadable_hold(ticket)
+                            || repo
+                                .holds
+                                .records
+                                .get(ticket)
+                                .is_some_and(|hold| hold.at == row.created))
                 })
         }))
     }
@@ -400,11 +525,7 @@ impl Steps {
     ) -> Result<(OwnerStep, Option<Notice>), RepositoryError> {
         let (record, notify) = Repository::with_store(&self.root, |store| {
             let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
-            let old = self
-                .records(&repo)?
-                .into_iter()
-                .find(|s| s.id == id)
-                .ok_or_else(|| invalid(&self.root, "unknown step"))?;
+            let old = self.record(&repo, id)?;
             if reviewed.is_some_and(|seen| seen != &old) {
                 return Err(invalid(&self.root, "step changed; review it again"));
             }
@@ -434,7 +555,7 @@ impl Steps {
             if let Action::CannotDo(reason) = action {
                 record.reason = Some(reason.into());
             }
-            let dir = store.join("steps");
+            let dir = store.join(crate::store_paths::STEPS);
             if next.effects.contains(&Effect::Publish) {
                 let legacy = id.starts_with(&format!("{}-s-hold-", self.prefix));
                 if legacy && !Repository::is_main_checkout(&self.checkout)? {
@@ -457,19 +578,24 @@ impl Steps {
             }
             Ok((record, next.effects.contains(&Effect::Notify)))
         })?;
-        let notice = notify.then(|| Notice {
-            root: self.root.clone(),
-            id: record.id.clone(),
-            state: record.state,
-            result: record.result.clone(),
-        });
+        let notice = notify.then(|| self.notice(&record, None));
         Ok((record, notice))
     }
+}
+
+fn sort_steps(rows: &mut [OwnerStep]) {
+    rows.sort_by(|a, b| (&a.created, &a.id).cmp(&(&b.created, &b.id)));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_step_bytes_round_trip() {
+        let old = r#"{"id":"app-s-123","repo":"app","ticket":null,"instruction":"1. List files 2. Count files","then":"Publish","copy":"ls","evidence":[],"result":null,"asked_by":"t8","created":"2026-01-01T00:00:00Z","state":"open","reason":null,"resolved":null}"#;
+        let step = parse(Path::new("app-s-123.json"), "app", old).unwrap();
+        assert_eq!(serde_json::to_vec(&step).unwrap(), old.as_bytes());
+    }
     #[test]
     fn refuses_symlinks_and_stale_or_unauthorized_changes() {
         use std::io::Write;

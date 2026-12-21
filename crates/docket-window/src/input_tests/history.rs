@@ -5,7 +5,7 @@ impl Session {
     pub(super) fn side(&mut self, direction: NavigationDirection) {
         self.side_over(direction, "Board");
     }
-    fn side_over(&mut self, direction: NavigationDirection, region: &str) {
+    pub(super) fn side_over(&mut self, direction: NavigationDirection, region: &str) {
         let position = self.bounds(region).center();
         let button = MouseButton::Navigate(direction);
         self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
@@ -21,6 +21,96 @@ impl Session {
             ..Default::default()
         }));
         self.draw();
+    }
+}
+
+// GPUI macOS 0.3.0 events.rs:224–248 emits only a down for an ended Swipe.
+fn ended_swipe(s: &mut Session, direction: NavigationDirection) {
+    let position = s.bounds("Board").center();
+    s.dispatch(PlatformInput::MouseDown(MouseDownEvent {
+        position,
+        button: MouseButton::Navigate(direction),
+        click_count: 1,
+        ..Default::default()
+    }));
+    s.draw();
+}
+
+#[test]
+fn non_scrolling_needs_you_tab_leaves_two_finger_swipe_to_history() {
+    let mut s = Session::open();
+    s.hit("Timeline");
+    s.hit("Needs you");
+    let before = s.state().history_position;
+    assert!(before > 0);
+    s.app.update(|cx| cx.set_global(Page(Back)));
+    let position = s.bounds("Needs you").center();
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        ..Default::default()
+    }));
+    s.dispatch(PlatformInput::Scroll(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(-40.), px(0.))),
+        touch_phase: gpui::TouchPhase::Started,
+        ..Default::default()
+    }));
+    s.draw();
+    assert!(!s.visible("‹") && !s.visible("›"));
+    s.bounds("Needs you");
+    s.bounds("Open");
+    assert_eq!(s.state().history_position, before.saturating_sub(1));
+}
+
+#[test]
+fn ended_swipe_moves_one_visit_without_a_mouse_up() {
+    let mut s = Session::open();
+    s.hit("Timeline");
+    s.hit("List");
+    for (direction, index, tab) in [
+        (Back, 1, "Timeline"),
+        (Back, 0, "Dashboard"),
+        (Back, 0, "Dashboard"),
+        (Forward, 1, "Timeline"),
+        (Forward, 2, "List"),
+        (Forward, 2, "List"),
+    ] {
+        ended_swipe(&mut s, direction);
+        let state = s.state();
+        assert_eq!((state.history_position, state.history_length), (index, 3));
+        assert_eq!(state.tickets, tab);
+    }
+}
+
+#[test]
+fn scroll_without_navigate_never_travels() {
+    // GPUI drops cancelled Swipe. With tracking off we expect only scroll.
+    // Cancelled scroll and momentum both look like Moved, not Navigate.
+    use gpui::TouchPhase::{Ended, Moved, Started};
+    let mut s = Session::open();
+    s.hit("Timeline");
+    s.hit("List");
+    ended_swipe(&mut s, Back);
+    let position = s.bounds("Board").center();
+    for (phase, dx) in [
+        (Started, 0.),
+        (Moved, 450.),
+        (Moved, -450.),
+        (Moved, 0.),
+        (Started, 0.),
+        (Moved, -600.),
+        (Ended, 0.),
+        (Moved, -100.),
+    ] {
+        s.dispatch(PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(dx), px(0.))),
+            touch_phase: phase,
+            ..Default::default()
+        }));
+        let state = s.state();
+        assert_eq!((state.history_position, state.history_length), (1, 3));
+        assert_eq!(state.tickets, "Timeline");
     }
 }
 
@@ -79,15 +169,16 @@ fn projects_and_combined_scope_branch_at_the_current_visit() {
 #[test]
 fn combined_question_history_keeps_the_ticket_project() {
     let mut s = Session::open();
-    s.ask(None);
+    let (_, id) = s.ask(None);
+    let row = format!("decision alpha {id}");
     s.hit("beta");
     s.hit("Project picker");
     s.hit("All projects");
-    s.hit("Question alpha");
+    s.hit(&row);
     assert!(s.visible("Accept"));
     s.side(Back);
     assert!(s.state().all_projects);
-    assert!(s.visible("Question alpha"));
+    assert!(s.visible(&row));
     s.side(Forward);
     assert!(s.visible("Accept"));
     assert_eq!(s.state().repo.as_deref(), Some("beta"));
@@ -155,7 +246,7 @@ fn alt_arrows_branch_and_defer_to_the_editor() {
     s.hit("Work approvals");
     s.side(Forward);
     let state = s.state();
-    assert_eq!((state.history_length, state.history_position), (3, 2));
+    assert_eq!((state.history_length, state.history_position), (4, 3));
     assert_eq!(state.screen, "Go");
 }
 
@@ -179,6 +270,40 @@ fn alt_arrows_do_not_resize_the_focused_divider() {
     s.list_key("alt-left");
     assert_eq!(s.state().tickets, "Dashboard");
     assert_eq!(s.state().split_basis_points, split);
+}
+
+#[test]
+fn command_history_keeps_the_draft_and_leaves_option_arrows_to_text() {
+    use gpui::EntityInputHandler;
+    let mut s = Session::open();
+    s.app
+        .update(|cx| cx.set_global(docket_platform::KeyMap::Command));
+    let (store, id) = s.ask(None);
+    s.hit("question badge");
+    let editor = s
+        .shell
+        .update(&mut s.app, |shell, _| shell.inbox.editors[&id].clone());
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            editor.update(cx, |input, cx| {
+                input.focus.focus(w, cx);
+                input.replace_text_in_range(None, "draft 🦀", w, cx);
+            });
+        })
+        .expect("type answer");
+    s.draw();
+    s.list_key("alt-left");
+    assert_eq!(s.state().history_position, 1);
+    s.list_key("cmd-[");
+    assert_eq!(s.state().history_position, 0);
+    s.list_key("alt-right");
+    assert_eq!(s.state().history_position, 0);
+    s.list_key("cmd-]");
+    assert_eq!(s.state().question, Some(id.clone()));
+    s.shell.update(&mut s.app, |shell, cx| {
+        assert_eq!(shell.inbox.editors[&id].read(cx).text, "draft 🦀");
+    });
+    assert!(store.show(&id).expect("question").header.answer.is_none());
 }
 
 #[test]
@@ -226,17 +351,23 @@ fn selected_question_scroll_and_removed_target() {
         shell.scroll.questions.set_offset(point(px(0.), px(0.)));
     });
     s.side(Back);
+    s.bounds("Open");
+    s.side(Back);
     assert_eq!(s.state().question, Some(id));
     assert_eq!(s.state().scroll.questions, offset);
+    s.side(Forward);
     s.side(Forward);
     s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_mut().expect("model").questions.clear();
     });
     s.draw();
-    assert_eq!(s.state().history_length, 3);
+    assert_eq!(s.state().history_length, 4);
+    s.side(Back);
+    s.bounds("Open");
     s.side(Back);
     assert_eq!(s.state().history_position, 0);
     assert_eq!(s.state().question, None);
+    s.side(Forward);
     s.side(Forward);
     assert_eq!(s.state().screen, "Go");
 }
@@ -278,7 +409,7 @@ fn go_is_not_a_visit_and_history_does_not_replay_it() {
             .success()
     );
     s.hit("test-1.1");
-    s.hit("Approve");
+    s.reader_action("Approve");
     s.side(Back);
     assert_eq!(s.state().history_position, 0);
     assert_eq!(
@@ -289,9 +420,15 @@ fn go_is_not_a_visit_and_history_does_not_replay_it() {
         1
     );
     s.side(Forward);
-    s.hit("Withdraw approval");
+    s.reader_action("Remove Go");
     s.side(Back);
     s.side(Forward);
+    for _ in 0..2 {
+        ended_swipe(&mut s, Back);
+        assert_eq!(s.state().history_position, 0);
+        ended_swipe(&mut s, Forward);
+        assert_eq!(s.state().history_position, 1);
+    }
     assert_eq!(
         docket_core::Repository::load(&root)
             .expect("repo")
@@ -342,7 +479,7 @@ fn graph_reader_and_go_return_across_repos() {
 #[test]
 fn side_buttons_retrace_reader_close_and_repo_switch() {
     let mut s = Session::open();
-    s.hit("Focus tickets");
+    s.hit("Hide decisions");
     s.hit("test-1.1");
     s.hit("Close");
     s.hit("beta");

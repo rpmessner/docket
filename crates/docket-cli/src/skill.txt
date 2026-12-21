@@ -10,7 +10,8 @@ arguments. Replace the sample IDs below with IDs from command output.
 With the owner's permission, run `docket init --prefix app` in a new Git repo.
 If `tickets/` exists without `docket.toml`, use `docket init --adopt` instead.
 Run `docket check`, then `docket repo request` in the main checkout. The owner
-sees Review <name> in the window's repo row and can click Add or Decline.
+sees Review <name> on the window's Local tab, right of the machine tabs, and can
+click Add or Decline.
 Check `docket repo status [--json]`: none, Requested, Added (listed in config),
 Declined or Withdrawn. After Declined the owner can still add the repo by hand.
 `docket ui state` lists pending requests under `requests`. Never edit the owner's
@@ -20,9 +21,15 @@ Use `docket repo withdraw` to retract a pending request.
 ## Pick and finish work
 
 `docket ready` means unblocked, not approved. Use `docket ready --go --json`
-for work the owner approved directly or via an epic. Agents must never grant or revoke
+for work approved directly, via an epic or from the owner's message. Never start
+`pickup: waiting_for_undo`. Agents must never grant or revoke
 Go on real repos. Never pass `--owner`. `docket ui send go ID` and
 `docket ui send ungo ID` act as the owner: scratch tests only, with that ticket open.
+
+Plain `ready` omits tickets labelled `design` without a current pictured owner pick.
+With `ready --go --json`, skip `pickup: needs_design`. Read `why`: `missing`
+needs a proposal, `incomplete` needs evidence, `pending` awaits the owner and
+`not_approved` needs revision or a change of scope. Never use a cached pick.
 
 Only an open window sends coordinator wakes. It notices new `ready --go`
 entries on reload (including CLI edits) and checks previously listed pull
@@ -33,9 +40,23 @@ CLI edits send nothing. Read `docket ready --go --json` at every wake.
 Before going quiet, run `docket stalled`. For automation use
 `docket stalled --json`: filter tickets by accounted.kind == "stalled" and inspect skipped for
 missing terminal or pull request reads. A successful read always exits 0.
+`accounted.kind == "blocked_by"` means the ticket is outside the ready queue waiting on approved work.
+Read `accounted.ticket` for the blocker ID and `accounted.reason` for context.
+Act on the stalled root, not each dependant. Backlog and unapproved blockers still cause stalls.
 
 A `parked` coordinator source or capacity status means the owner paused the project.
 Do not dispatch, warn, park or unpark. Leave existing builds running.
+
+Read `docket branch --json` in the ticket checkout. Use `work_branch` as the
+pull request base. If the ticket main checkout's committed `docket.toml` sets
+`code_repo`, it must also set `work_branch`. The returned `code_repo` is the
+absolute path for reading branches and worktrees. Keep it read-only. Tickets
+and Docket records stay in the ticket checkout.
+
+Without a link, `work_branch` defaults to `default_branch` (cached origin/HEAD)
+unless `docket.toml` on that branch sets it or the owner registered one with
+`docket work-branch`. Agents never change that registration. Local edits do not
+count. The command never fetches. Stop on failure. Do not guess a base.
 
 Before each go dispatch, coordinators run `docket capacity --json`. Start only
 IDs in `next`, label the terminal `ticket=<id>`, then recheck. For two tickets
@@ -45,6 +66,19 @@ snapshot, not a reservation. Both global and repo limits apply. If `status`
 is `global limit unset`, wait for the owner to set it in Builds. A null
 `remaining` never authorizes a launch. If `running` is null,
 Herdr is unavailable: wait and retry. Never change build limits as an agent.
+`scores` in that JSON gives a ticket's size and builder model when Jev or an
+override set them; a missing ticket is medium on the default builder. To
+correct one, run `docket score <id> --size <small|medium|large>` and/or
+`--model <haiku|sonnet|opus>` with `--reason <text>`.
+
+A fix round, resume, model step-up or the build after a design pick is a
+finishing job: run `docket slot ask <id> fix_round|resume|step_up|after_pick`
+and start it only once `granted` in `docket capacity --json` lists it.
+Docket refuses the ask when no build exists. New starts and design rounds
+join by themselves. A `--self` build takes its ticket's grant with
+`docket slot self <id>` and holds the slot until `docket slot release <id>`,
+review or close. A turn working without a grant still counts; capacity
+lists it in `ungranted` and warns "Started without a slot grant".
 
     docket ready
     docket show app-1
@@ -63,9 +97,28 @@ No `--owner` flag is needed.
 
 Pick an open non-epic from ready (priority 0 first). If none qualify, inspect
 `docket ls --status in_progress` and `docket tree`. Verify the work before
-closing. For new work use `docket new 'Fix search'` and keep the returned id.
+closing. File with `docket new 'Fix search' --body "$proposal"` and keep the returned id.
+Only a live role=owner-chat session in its own main checkout may add --owner-request TEXT
+for one new non-epic ticket. Quote the owner's direct message exactly. Never use this for
+forwarded or discovered work, as a coordinator or build, or without Herdr. Dotfiles must
+enforce the session restriction. Work approvals shows the quote and Undo. A message grant
+has go.by=owner_request. Wait for pickup=unclaimed, never start during waiting_for_undo.
+Follow `docket new --help`. Put prose below each exact ## heading in order:
+For you, Why now, Touches, Leaves alone, How to check, Risk or cost, Visual change.
+Bugs and chores need only For you, How to check and Visual change. Keep optional
+answers in order. Use Yes with design in --labels for visual work (including copy),
+No for no visible change. If the owner specified the look, write Specified, then
+quote their words on one or more lines starting with `> `. This skips mockups,
+not approval. Only Yes takes the design label. On refusal correct
+all gaps and retry. Read `docket show ID` before repair: --body and --labels
+replace their contents. Keep Notes after the answers and preserve other labels.
 
 ## Merge approval on the Pull requests screen
+
+For approved work waiting on a pull request, use
+`docket hold <id> --reason <text> --waits-on <pull-request-url>`, never an owner
+hold or `step create`. The open pull request itself asks for approval. After
+merge or close, run `docket pull show <url>` to clear matching holds.
 
 Open the pull request with “What to try” steps in the body, then stop. It appears
 on the Pull requests tab. Only the owner clicks Approve there. If the repo isn't
@@ -79,11 +132,15 @@ Approve saves a receipt for the displayed head and notifies the coordinator:
 
     [docket pull] Approved. Verify: docket pull show <url> --json
 
-Run `docket pull show <url> --json`. Require exit zero and exactly five keys:
-version=1, pull matching the exact URL, head equal to the full current GitHub
-commit ID, approved=true and reason=owner_approved. Otherwise stop. Old answers,
-legacy receipts and notices never authorize a merge. A changed head needs a
-fresh click. Use one literal --match-head-commit pin for that head. Never defer.
+Run `docket pull show <url> --json`. Require exit zero, version=1, the exact
+pull URL, the full current GitHub commit ID as head, and approved=true. The
+`owner_approved` verdict has exactly six keys, including `approved_at` (UTC
+in RFC 3339). `records_only`, `type_personal` and `type_prototyping` have the
+same keys with null `approved_at`. `approval_carried` adds `approved_head`.
+Use a reason only where the merge guards accept it. `blocked` lists open `blockers`
+and never authorizes a merge. Stop on any refusal. Old answers, legacy receipts
+and notices never authorize a merge. Use one literal --match-head-commit pin for
+that head. Never defer.
 Stop during cutover. Do not merge watch-only pulls until both guards have
 passed identical exact-version checks and enabled watch.
 
@@ -95,6 +152,17 @@ Where the repo permits questions, ask before acting on an unresolved decision:
     docket question new --ticket app-1 --kind confirm --title 'Release?' \
       --ask 'Ship the fix today?' --recommend yes --evidence app-1
     docket question wait app-q-0123456789abcdef --timeout 300
+
+For owner actions, run from the asking terminal:
+`docket step create 'Verify export' --machine work_mac --note 'In the demo folder' --action 'Count files' --run 'ls | wc -l' --expect '12' --report 'Send the count' --then 'I will publish'`.
+Keep the title and each --action to one line of at most 120 characters. Repeat
+--action TEXT [--run COMMAND] --expect RESULT in order, one command per group.
+Do not mix --copy with actions. Put repeated --note, --warning and --image
+before the first action for the whole step or after the action they belong to.
+Use up to 16 same-repo pr-assets URLs of the form
+https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true
+(40 lowercase hex digits). Use --ticket ID and repeat --evidence PATH_OR_ID for
+repo links. --machine labels the target only. Only the owner resolves steps.
 
 Use id from question new, not the ticket ID. Questions and steps live in the
 clone's shared store. Never commit them. Read the record with docket, not a
@@ -108,10 +176,16 @@ inspect status:
 ## Ticket design proposals
 
 Upgrade all readers before creating a design: older versions reject the entire
-question list. Use question new --ticket ID --kind design with --title, --ask,
+question list. Design questions require exactly one GitHub URL for `origin`, even in a scratch repo.
+Use question new --ticket ID --kind design with --title, --ask,
 one --option per choice and --design-options JSON, for example:
 
-    {"Blue":{"badge":["URL"]},"Neither":{}}
+    {"Blue":{"badge":{"before":"OLD","after":"BLUE"}},"Red":{"badge":{"after":"RED"}},"Neither":{}}
+
+Give before once per change, shared across options. Omit it for a new screen.
+Each pictured change needs after. Here evidence order is OLD, BLUE, RED.
+Use the same fixture, state, width and capture path on both sides. Label mockup
+options as mockups. Legacy URL arrays still work; do not mix the two forms.
 
 Name each change in the ask. Replace URL with a same-origin image:
 https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true

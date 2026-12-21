@@ -122,7 +122,12 @@ impl Controls {
         }
         actions = actions
             .child(self.edit("Add result", Some(Field::Result), t, cx))
-            .child(self.edit("Cannot do", Some(Field::Reason), t, cx));
+            .child(self.edit("Cannot do", Some(Field::Reason), t, cx))
+            .children(
+                shell
+                    .machines
+                    .far_chat(&self.key.project, step.ticket.as_deref(), t, cx),
+            );
         if self.online {
             actions = actions.child(self.send("Done", Click::Complete, t, cx));
         }
@@ -130,14 +135,11 @@ impl Controls {
     }
 }
 fn description(step: &OwnerStep, source: &str, t: Theme, cx: &Context<Shell>) -> Div {
-    let mut body = card(t, source, step.instruction.clone()).child(Shell::next_action(
-        step,
-        crate::selection::Pane::Steps,
-        t,
-        cx,
-    ));
+    use crate::selection::Pane::Steps;
+    let mut body = card(t, source, step.instruction.clone(), Steps, cx)
+        .child(Shell::next_action(step, Steps, t, cx));
     for item in step.ticket.iter().chain(&step.evidence) {
-        body = body.child(line(item.clone()));
+        body = body.child(super::text_line(Steps, cx, item.clone()));
     }
     body
 }
@@ -163,7 +165,13 @@ impl Shell {
         };
         let source = format!("{name} · {}", p.name);
         let mut rows: Vec<_> = data.rows.iter().flatten().collect();
-        rows.sort_by_key(|r| (r.state != State::Open, std::cmp::Reverse(&r.resolved)));
+        rows.sort_by_key(|r| {
+            (
+                r.state != State::Open,
+                Some(&r.id) != s.linked.as_ref(),
+                std::cmp::Reverse(&r.resolved),
+            )
+        });
         if data.error.is_none() && rows.first().is_none_or(|r| r.state != State::Open) {
             list = list.child(line("Nothing needs you here.".into()));
         }
@@ -179,7 +187,27 @@ impl Shell {
                 step: true,
             };
             let body = if step.state == State::Open {
-                let mut body = description(step, &source, t, cx);
+                let mut body = if let Some(gallery) = s.gallery(&p.key, &step.id) {
+                    let text_line = |text| super::text_line(super::Pane::Steps, cx, text);
+                    let mut heading = stack()
+                        .child(text_line(source.clone()))
+                        .child(text_line(step.instruction.clone()));
+                    for text in step
+                        .ticket
+                        .iter()
+                        .chain(&step.evidence)
+                        .filter(|u| !gallery.contains(u))
+                    {
+                        heading = heading.child(text_line(text.clone()));
+                    }
+                    let details = step.details.clone().unwrap_or_default();
+                    let extra = gallery.previews_except(details.images(), t, cx);
+                    self.rich_content(step, (&details, Some(gallery)), heading, Some(extra), t, cx)
+                        .relative()
+                        .child(gallery.visibility(cx))
+                } else {
+                    description(step, &source, t, cx)
+                };
                 if let Some(text) = &step.copy {
                     body = body.child(self.copy_line(
                         &format!("far-{}-{}", machine.id, step.id),

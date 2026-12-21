@@ -1,6 +1,26 @@
 mod global;
+mod initiative;
 mod start;
-use crate::{Shell, selection::Pane::Go as GoText, theme::Theme};
+
+/// `status` only talks to an existing desktop. Never gate hc reads or sends on it.
+pub(crate) fn app_running(path: &std::ffi::OsStr) -> bool {
+    let mut command = std::process::Command::new("herdr-app");
+    command.arg("status");
+    docket_platform::checkout::run(
+        Path::new("."),
+        Some(path),
+        std::time::Duration::from_secs(5),
+        1_048_576,
+        command,
+    )
+    .is_ok_and(|output| output.status.success())
+}
+use crate::{
+    Shell,
+    selection::Pane::Go as GoText,
+    theme::Theme,
+    view::{FooterDensity, FooterFit},
+};
 use docket_core::coordinator::link::{Event, Link, Session, State};
 use gpui::{Div, Window, div, prelude::*, px, rgb};
 use std::{
@@ -9,48 +29,62 @@ use std::{
     time::SystemTime,
 };
 
+enum LaunchNotice {
+    CoordinatorOnly,
+    Diagnostic(String),
+    InlineError(String),
+}
+
 #[derive(Default)]
 pub(super) struct Actions {
     global_pending: Option<docket_core::coordinator::global::State>,
     global_error: Option<String>,
     choosing: BTreeMap<PathBuf, Result<(), String>>,
     pending: BTreeMap<PathBuf, State>,
-    errors: BTreeMap<PathBuf, (Event, String)>,
+    scoped_pending: BTreeMap<(PathBuf, String), State>,
+    scoped_errors: BTreeMap<(PathBuf, String), (docket_core::coordinator::Route, String)>,
+    launch_notices: BTreeMap<PathBuf, (Event, LaunchNotice)>,
     visible: Option<PathBuf>,
     checking: Option<gpui::Task<()>>,
 }
 
 impl Actions {
     pub(super) fn observe(&mut self, routes: &BTreeMap<PathBuf, Link>) -> bool {
-        let before = self.errors.len();
-        self.errors.retain(|root, (event, _)| {
+        let before = self.launch_notices.len();
+        self.launch_notices.retain(|root, (event, _)| {
             *event != Event::Focus || routes.get(root).is_some_and(|l| !l.clears_focus_error())
         });
-        before != self.errors.len()
+        before != self.launch_notices.len()
     }
 }
 
 pub(super) struct Tip(pub String, pub Theme);
 impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let t = self.1.for_window(window);
         div()
             .max_w(px(400.))
             .p_2()
             .rounded_md()
             .border_1()
-            .border_color(rgb(self.1.border))
-            .bg(rgb(self.1.background))
-            .text_color(rgb(self.1.foreground))
+            .border_color(rgb(t.border))
+            .bg(rgb(t.background))
+            .text_color(rgb(t.foreground))
             .text_sm()
+            .map(crate::hit!(format!("Tooltip {}", self.0)))
             .child(self.0.clone())
     }
 }
 
 pub(super) fn age(start: Option<u64>) -> String {
+    age_at(start, SystemTime::now())
+}
+
+pub(super) fn age_at(start: Option<u64>, now: SystemTime) -> String {
     let Some(start) = start else {
         return "age unknown".into();
     };
-    let Ok(now) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) else {
+    let Ok(now) = now.duration_since(SystemTime::UNIX_EPOCH) else {
         return "age unknown".into();
     };
     let minutes = now.as_millis().saturating_sub(u128::from(start)) / 60_000;
@@ -79,6 +113,131 @@ pub(super) fn choice(name: &str, link: &Link, tab: &str) -> String {
     }
 }
 
+pub(super) fn message(
+    id: &'static str,
+    text: String,
+    t: Theme,
+    cx: &Context<Shell>,
+) -> gpui::Stateful<Div> {
+    message_with_detail(id, text.clone(), text, FooterFit::LEGACY, t, cx)
+}
+
+pub(super) fn message_with_detail(
+    id: &'static str,
+    text: String,
+    detail: String,
+    fit: FooterFit,
+    t: Theme,
+    cx: &Context<Shell>,
+) -> gpui::Stateful<Div> {
+    summary_label(id, text, fit, cx).tooltip(move |_, cx| cx.new(|_| Tip(detail.clone(), t)).into())
+}
+
+fn summary_label(
+    id: &'static str,
+    text: String,
+    fit: FooterFit,
+    cx: &Context<Shell>,
+) -> gpui::Stateful<Div> {
+    let label = div().id(id).min_w_0();
+    if matches!(fit.density, FooterDensity::WholeWords) {
+        return label.child(whole_words(&text, cx.entity()));
+    }
+    let label = label.truncate().map(crate::hit!(text.clone()));
+    // Selectable text registers with Shell in request_layout; the intrinsic
+    // sizing probe runs during Shell::render, before that lease is released.
+    if fit.measuring {
+        label.child(text)
+    } else {
+        label.child(crate::selection::Pane::Status.plain(cx, text))
+    }
+}
+
+fn whole_words(text: &str, shell: gpui::Entity<Shell>) -> Div {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let reserve = div().opacity(0.).child(text.clone());
+    let fitted = gpui::canvas(
+        move |bounds, window, cx| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            let fits = |candidate: &str| {
+                window
+                    .text_system()
+                    .shape_line(
+                        candidate.to_owned().into(),
+                        size,
+                        &[style.to_run(candidate.len())],
+                        None,
+                    )
+                    .width
+                    <= bounds.size.width
+            };
+            let shown = std::iter::once(text.as_str())
+                .chain(
+                    text.rmatch_indices(char::is_whitespace)
+                        .filter_map(|(end, _)| text.get(..end))
+                        .map(|prefix| prefix.trim_end_matches([' ', '·', ':'])),
+                )
+                .find(|candidate| fits(candidate))
+                .unwrap_or_default();
+            let selectable = (!shown.is_empty()).then(|| {
+                shell.update(cx, |_, cx| {
+                    crate::selection::Pane::Status.plain(cx, shown.to_owned())
+                })
+            });
+            let mut label = div()
+                .w(bounds.size.width)
+                .map(crate::hit!(shown.to_owned()))
+                .children(selectable)
+                .into_any_element();
+            label.prepaint_as_root(
+                bounds.origin,
+                bounds.size.map(gpui::AvailableSpace::Definite),
+                window,
+                cx,
+            );
+            label
+        },
+        |_, mut label, window, cx| label.paint(window, cx),
+    )
+    .absolute()
+    .inset_0();
+    div()
+        .relative()
+        .overflow_hidden()
+        .child(reserve)
+        .child(fitted)
+}
+
+pub(crate) fn coordinator_row(t: Theme, compact: bool) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .min_w(px(if compact { 80. } else { 222. }))
+        .gap(px(if compact { 3. } else { 6. }))
+        .when(!compact, |row| {
+            row.child(crate::theme::Icon::Terminal.draw(16., t.muted))
+        })
+        .map(crate::hit!("coordinator group"))
+}
+
+fn footer_diagnostic<'a>(text: &'a str, link: &Link, density: FooterDensity) -> &'a str {
+    let docket_core::coordinator::Route::Unreachable { reason } = link.route else {
+        return text;
+    };
+    if !reason.starts_with("Herdr's hc not found ") || !text.starts_with(reason) {
+        return text;
+    }
+    match density {
+        FooterDensity::Legacy | FooterDensity::Full => text,
+        FooterDensity::SearchPath => reason,
+        FooterDensity::ShortHerdr | FooterDensity::CheckinsIcon | FooterDensity::ShortSlots => {
+            "Herdr: hc not found"
+        }
+        FooterDensity::WholeWords => "hc not found",
+    }
+}
+
 fn absent(root: &Path) -> String {
     format!(
         "No coordinator is running for {}.",
@@ -98,9 +257,12 @@ impl Shell {
             if let Some(current) = model.routes.get_mut(root) {
                 *current = link;
                 if current.clears_focus_error()
-                    && matches!(self.connections.errors.get(root), Some((Event::Focus, _)))
+                    && matches!(
+                        self.connections.launch_notices.get(root),
+                        Some((Event::Focus, _))
+                    )
                 {
-                    self.connections.errors.remove(root);
+                    self.connections.launch_notices.remove(root);
                 }
                 self.check_ended(cx);
             }
@@ -189,53 +351,84 @@ impl Shell {
         }
     }
 
+    pub(super) fn launch_notice(
+        &self,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        if self.all_projects() {
+            return None;
+        }
+        let (_, notice) = self.connections.launch_notices.get(self.checkout_root()?)?;
+        let (text, color) = match notice {
+            LaunchNotice::CoordinatorOnly => (
+                "Chat not started: update coordinator-start for paired sessions.",
+                t.muted,
+            ),
+            LaunchNotice::Diagnostic(reason) => (reason.as_str(), t.colors[2]),
+            LaunchNotice::InlineError(_) => return None,
+        };
+        Some(message("launch-result", text.into(), t, cx).text_color(rgb(color)))
+    }
+
+    pub(super) fn fit_offline_footer(&self, root: &Path) -> bool {
+        self.link(root).is_some_and(|link| {
+            link.state(self.delivery_trouble(root)) == State::Offline
+                && self.progress(link).is_none()
+        }) && !matches!(
+            self.connections.launch_notices.get(root),
+            Some((_, LaunchNotice::InlineError(_)))
+        )
+    }
+
     pub(super) fn connection_controls(
         &self,
         root: &Path,
+        fit: FooterFit,
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
+        let message = |id, text: String| message_with_detail(id, text.clone(), text, fit, t, cx);
         let link = self.link(root)?;
-        let status = crate::selection::Pane::Status;
-        let mut group = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .text_sm()
-            .max_w_full();
-        if let Some((_, reason)) = self.connections.errors.get(root) {
-            group = group.child(
-                div()
-                    .map(crate::hit!(reason.clone()))
-                    .text_color(rgb(t.foreground))
-                    .child(status.plain(cx, reason.clone())),
-            );
+        let compact = self.compact_footer();
+        let mut group = coordinator_row(t, compact);
+        if let Some((_, LaunchNotice::InlineError(reason))) =
+            self.connections.launch_notices.get(root)
+        {
+            group = group
+                .child(message("connection-error", reason.clone()).text_color(rgb(t.colors[2])));
         }
         let text = self.connection_text(root, false)?;
         if self.progress(link).is_some() {
-            return Some(group.child(status.plain(cx, text)));
+            return Some(group.child(message("progress", text)));
         }
         let state = link.state(self.delivery_trouble(root));
         let focus = state.can_focus();
         let warning = self.coordinator_warning(root).is_some();
         let launcher = self.model.as_ref()?.routing.launcher(root);
-        let show_status = !focus || warning || !link.stale.is_empty() || launcher.is_none();
-        if show_status {
-            group = group.child(
-                div()
-                    .max_w_full()
-                    .map(crate::hit!(text.clone()))
-                    .when(warning, |d| {
-                        d.map(crate::hit!("coordinator warning"))
-                            .text_color(rgb(t.foreground))
-                    })
-                    .child(status.plain(cx, text.clone())),
-            );
+        if state == State::Offline && !compact {
+            group = group.gap(px(10.)).min_w_0();
         }
-        let (id, label, event) = if focus {
-            let label = if show_status { "Focus".into() } else { text };
-            ("focus-coordinator", label, Event::Focus)
+        let summary = if state == State::Offline && text == "Cannot verify sessions in Herdr." {
+            "Herdr offline"
+        } else if state == State::Uncovered && text == absent(root) {
+            "No coordinator"
+        } else if compact && focus && !warning {
+            text.strip_prefix("Coordinator: ").unwrap_or(&text)
+        } else {
+            footer_diagnostic(&text, link, fit.density)
+        };
+        group = group.child(
+            summary_label("connection", summary.to_owned(), fit, cx)
+                .map(crate::hit!("coordinator status"))
+                .when(warning, |d| d.map(crate::hit!("coordinator warning")))
+                .when(warning || state == State::Offline, |d| {
+                    d.text_color(rgb(t.colors[0]))
+                })
+                .tooltip(move |_, cx| cx.new(|_| Tip(text.clone(), t)).into()),
+        );
+        let (id, label, event): (_, String, _) = if focus {
+            ("focus-coordinator", "Focus".into(), Event::Focus)
         } else if state.can_resume() {
             (
                 "resume-coordinator",
@@ -248,7 +441,15 @@ impl Shell {
             return Some(group);
         };
         let Some(launcher) = launcher else {
-            return Some(group.child(status.plain(cx, "Launcher needed. Set coordinator_start.")));
+            return Some(
+                group.child(
+                    message(
+                        "launcher-needed",
+                        "Launcher needed. Set coordinator_start.".into(),
+                    )
+                    .text_color(rgb(t.colors[0])),
+                ),
+            );
         };
         if event == Event::Start && self.connections.visible.as_deref() == Some(root) {
             if self.connections.checking.is_some() {
@@ -256,32 +457,30 @@ impl Shell {
             }
             if let Some(program) = launcher.file_name().and_then(|p| p.to_str()) {
                 let runs = format!("Runs {program}");
-                group = group.child(
-                    div()
-                        .map(crate::hit!(runs.clone()))
-                        .text_xs()
-                        .child(status.plain(cx, runs)),
-                );
+                group = group.child(message("launcher", runs).text_xs());
             }
         }
+        let short = if compact {
+            label.trim_end_matches(" coordinator").to_owned()
+        } else {
+            label.clone()
+        };
+        let button = crate::kit::secondary(t, id, short, crate::kit::State::Rest)
+            .aria_label(label.clone())
+            .when(compact, |b| {
+                b.px(px(3.))
+                    .tooltip(move |_, cx| cx.new(|_| Tip(label.clone(), t)).into())
+            });
         let address = link.route.own_address().map(str::to_owned);
         let path = root.to_owned();
         Some(
-            group.child(
-                t.button(id, label, false)
-                    .max_w_full()
-                    .truncate()
-                    .border_1()
-                    .border_color(rgb(t.border))
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        if !focus
-                            || shell.link(&path).and_then(|l| l.route.own_address())
-                                == address.as_deref()
-                        {
-                            shell.coordinator_action(&path, event, cx);
-                        }
-                    })),
-            ),
+            group.child(button.on_click(cx.listener(move |shell, _, _, cx| {
+                if !focus
+                    || shell.link(&path).and_then(|l| l.route.own_address()) == address.as_deref()
+                {
+                    shell.coordinator_action(&path, event, cx);
+                }
+            }))),
         )
     }
 

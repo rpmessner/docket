@@ -125,8 +125,8 @@ approval (reason)`. Keep plain JSON a list of ready tickets only. For an otherwi
 eligible Go ticket, `docket ready --go --json` retains the row with, for example,
 `"pickup":"needs_design","why":"pending"`. Use `missing`, `incomplete`, `pending`
 or `not_approved` for the four readable waits above. A read error fails the command.
-Keep `pulls_checked:false`. This extends [decisions 33a and 39](docket.md): preserve
-build and hold precedence, then check design before generic open asks and slot waits.
+Report `pulls_checked` as decision 33a does. This extends [decisions 33a and 39](docket.md): preserve
+build and hold precedence, then check design before generic open asks, `in_review` and slot waits.
 Show `Needs design approval` with the reason in Work approvals. Count the wait in
 `capacity.excluded.needs_design` when exclusions are known. Do not change slot reasons.
 
@@ -171,9 +171,18 @@ write a sent-back record, notify a build or manufacture an approval on a failed 
 | Observation | Card | Approve |
 | --- | --- | --- |
 | No marked ticket | Unchanged | Existing rules |
-| Checking or required data unreadable | `Checking design evidence` or `Cannot check design: reason. Retry` | Unavailable |
+| Checking or required data unreadable | `Checking design evidence` or `Cannot check design: reason.` | Unavailable |
+| Picture failures | List each picture and side with the reason and any applicable limit. Red cross: the coordinator must replace it. Amber arrows: download failed, Retry that picture. Blue spinner: retrying, Retry disabled. Setup problems have no picture retry. | Unavailable |
 | Any missing or stale item | `Not ready: ...` listing ticket and gaps, e.g. `warning-colours: missing After` | Unavailable |
 | All marked tickets pass | `Design evidence ready` with access to captures | Existing two clicks |
+
+Local cards and All projects rows count changes and pictures when ready. Show changes
+opens the checklist for that pull; the choice survives list refresh. When blocked,
+show the gap and picture reasons first, then the affected changes with their full
+descriptions. Count affected changes once each. Keep passed changes behind a counted
+disclosure. Align Visual, Before and After under one set of headings. A green check
+means passed and an amber square means missing. Picture problems use the same
+signs as their reasons above the grid.
 
 Recheck the open pull, base, head, body, ticket marks and answers before writing
 any receipt, including via non-pointer actions. On change reset confirmation and
@@ -196,7 +205,7 @@ writing a receipt. It does not revoke one later or change the merge hook.
 
 ## Contract for the launcher
 
-Proposed interface for sk-77y. In the main checkout, read each ticket's `labels`.
+In the main checkout, run `docket show TICKET --json` and check `id` and `labels` (an array of strings).
 For `design`, require `TICKET QUESTION PROPOSAL OPTION` under `## Design` in the
 brief, one line per marked ticket. For wholly unmarked work use `None: nothing a user sees changes`. Stop on
 a visible change not covered by the brief. Have the coordinator mark and re-ask.
@@ -208,16 +217,27 @@ image with `--evidence URL` in display order. Use same-repo `pr-assets` images a
 Only an owner pick of one pictured option counts. No separate Accept.
 
 Immediately before launch and publication run `docket question show QUESTION --json`.
-Require exit zero, exact ID and ticket, `kind:"design"`, `status:"answered"`,
-`answer:{"pick":["OPTION"]}` and the following **derived** fields matching the brief:
+Require exit zero. The CLI test `tests::design::launcher::launcher_contract`
+(`crates/docket-cli/tests/tests/design/launcher.rs`) pins these fields:
 
-```json
-{"design_approved":true,"proposal":"64 lowercase hex digits","approved_option":"OPTION"}
-```
+| Field | Required for approval |
+| --- | --- |
+| `id`, `ticket` | Strings matching QUESTION and TICKET respectively |
+| `kind`, `status` | `"design"`, `"answered"` |
+| `answer` | Exactly `{"pick":["OPTION"]}` |
+| `design_approved` | Boolean `true`, derived from the current owner pick |
+| `proposal` | 64 lowercase hex digits matching PROPOSAL |
+| `approved_option` | String matching OPTION |
+| `design_options` | Object mapping each option to an object of change names and nonempty image URL arrays. Publication requires at least one change for OPTION. |
 
-Core returns true only for the current, replayed owner pick bound to this proposal
-and its images in `design_options[OPTION]`. Return `design_approved:false` for
-other readable design questions. Leave ordinary question JSON unchanged.
+Other readable designs return `design_approved:false` and `approved_option:null`,
+even if a superseded question still shows the pick. Ordinary choices omit the
+design fields (null on lookup). To exercise dispatch's read-only design checks,
+build with `cargo build -p docket-cli --no-default-features --locked`, then run
+`python3 .agents/skills/verify-launcher/verify-launcher.py ../skills/skills/dispatch/scripts`
+from the docket checkout. The checker uses a temporary clone-local store and
+never starts a build or publishes a pull request.
+
 Never trust raw history, a notice or
 a saved verdict. Missing, stale or unreadable data stops the action. Also require
 normal Go and current `capacity.next` at launch. At publication check `Tickets:`,

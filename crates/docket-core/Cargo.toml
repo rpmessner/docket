@@ -9,12 +9,19 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+# Used by dev-dependencies so test executables never inherit live Herdr access.
+herdr-test = []
+
 [dependencies]
 # client: remote coordinator launches run commands through docket_platform::checkout.
+base64 = "0.23.1"
 docket-platform = { version = "0.1.0", path = "../docket-platform", features = ["client"] }
 docket-fsm = { version = "0.1.0", path = "../docket-fsm" }
 getrandom = { version = "0.4.4", features = ["std"] }
-jiff = { version = "0.2.46", default-features = false, features = ["tz-system", "tzdb-zoneinfo"] }
+jiff = { version = "0.2.46", default-features = false, features = ["serde", "tz-system", "tzdb-zoneinfo"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
+pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1.13"
 sha2 = "0.11.3"
 toml_edit = "0.25.21"
@@ -25,6 +32,7 @@ tempfile = "3.27.0"
 yaml-rust2 = { version = "0.11.1", default-features = false }
 
 [dev-dependencies]
+docket-core = { version = "0.1.0", path = ".", features = ["herdr-test"] }
 proptest = { version = "1.10.0", default-features = false, features = ["std"] }
 
 [lints]

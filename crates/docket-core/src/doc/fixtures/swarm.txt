@@ -1,0 +1,6 @@
+# Loop: swarm 2026-12-13
+
+- example t3: ex-42, /work/example, feat/example
+example-next t4
+- 2026-12-14 ex-42: build example, terminal t3
+- 2026-12-15 rounds retired

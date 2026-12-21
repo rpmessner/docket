@@ -77,7 +77,7 @@ fn reader_escape_cancels_the_drag_before_closing_the_ticket() {
 #[test]
 fn reading_from_focus_uses_and_restores_the_split() {
     let mut s = Session::open();
-    s.hit("Focus tickets");
+    s.hit("Hide decisions");
     s.hit("test-1.1");
     assert_eq!(s.state().layout, "ReadingFromFocus");
     s.press(650., 350.);
@@ -117,10 +117,10 @@ fn decision_strip_keeps_font_and_height_during_resize() {
     for x in [709., 710., 711., 900.] {
         s.drag_to(x);
         assert_eq!(s.divider_x(), px(x));
-        let font = s.app.update(|cx| cx.global::<Targets>().1["Questions"]);
-        assert_eq!(font, px(13.));
+        let font = s.app.update(|cx| cx.global::<Targets>().1["Needs you"]);
+        assert_eq!(font, px(12.5));
         let size = (
-            s.bounds("Questions").size,
+            s.bounds("Needs you").size,
             s.bounds("Decision strip").size.height,
         );
         assert_eq!(*baseline.get_or_insert(size), size);
@@ -129,9 +129,10 @@ fn decision_strip_keeps_font_and_height_during_resize() {
 }
 
 #[test]
-fn decision_strip_scrolls_without_selecting_and_resize_reveals_selection() {
+fn decision_tab_stays_visible_across_scroll_drag_and_resize() {
     let mut s = Session::open();
-    let position = s.bounds("Your steps").center();
+    s.hit("Needs you");
+    let position = s.bounds("Needs you").center();
     s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
         position,
         ..Default::default()
@@ -142,11 +143,9 @@ fn decision_strip_scrolls_without_selecting_and_resize_reveals_selection() {
         ..Default::default()
     }));
     s.draw();
-    assert!(!s.visible("Questions"));
-    s.bounds("‹ active true");
-    assert!(!s.visible("‹ pending 0"));
-    s.hit("‹");
-    s.bounds("Questions");
+    s.bounds("Needs you");
+    assert!(!s.visible("‹"));
+    assert!(!s.visible("›"));
     s.press(position.x.into(), position.y.into());
     let mut moved = position;
     moved.x -= px(35.);
@@ -157,13 +156,51 @@ fn decision_strip_scrolls_without_selecting_and_resize_reveals_selection() {
     }));
     s.draw();
     s.release(moved.x.into(), moved.y.into());
-    assert_eq!(s.state().decisions, "Questions");
-    assert!(!s.visible("Questions"));
+    s.bounds("Needs you");
+    s.bounds("Open");
     s.press(650., 350.);
     s.drag_to(700.);
     s.release(700., 350.);
-    s.bounds("Questions");
+    s.bounds("Needs you");
     assert!(!s.visible("‹"));
+}
+
+#[test]
+fn panel_edges_follow_the_active_side_and_reader() {
+    let mut s = Session::sized(1198., 828.);
+    let t = s.window_theme();
+    for (hit, right) in [
+        ("List", false),
+        ("Questions", true),
+        ("List", false),
+        ("test-1.1", true),
+    ] {
+        s.hit(hit);
+        let gap = s.bounds("Divider");
+        assert_eq!(gap.size.width, px(8.));
+        assert_eq!(gap.center().x, px(779.));
+        let png = s.shell.update(&mut s.app, |shell, _| {
+            shell.scale = 1.;
+            shell.shot().unwrap()
+        });
+        let frame = image::load_from_memory(&png).unwrap().to_rgb8();
+        let (left, right) = if right {
+            (t.border, t.accent)
+        } else {
+            (t.accent, t.border)
+        };
+        for (x, color) in [(6, left), (774, left), (783, right), (1191, right)]
+            .into_iter()
+            .chain((775..783).map(|x| (x, t.well)))
+        {
+            let [_, red, green, blue] = color.to_be_bytes();
+            assert_eq!(
+                frame.get_pixel(x, 400).0,
+                [red, green, blue],
+                "{hit} at {x}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -188,7 +225,7 @@ fn divider_remembers_share_and_double_click_resets_it() {
     s.press(650., 350.);
     s.drag_to(600.);
     s.release(600., 350.);
-    s.hit("Focus tickets");
+    s.hit("Hide decisions");
     s.hit("Show decisions");
     assert_eq!(s.divider_x(), px(600.));
     let mut s = s.restart(800.);
@@ -203,6 +240,113 @@ fn divider_remembers_share_and_double_click_resets_it() {
     s.release(900., 350.);
     assert_eq!(s.divider_x(), px(975.));
     assert_eq!(s.restart(1000.).divider_x(), px(650.));
+}
+
+impl Session {
+    fn rendered_split() -> Self {
+        let app = HeadlessAppContext::with_platform(
+            docket_platform::headless_text_system(),
+            std::sync::Arc::new(()),
+            docket_platform::current_headless_renderer,
+        );
+        let (shell, dir) = Session::fixture_shell();
+        Self::with_app(app, shell, dir, 1198., 674.)
+    }
+
+    fn assert_resize_cursor(&mut self) {
+        let state = self.app.update(|cx| cx.debug_state());
+        assert_eq!(state["windows"][0]["cursor_style"], "ResizeColumn");
+    }
+
+    fn assert_gap(&mut self, ring: bool) {
+        // The focus border insets the hit bounds, but the center stays put.
+        let left = u32::from(self.divider_x()).saturating_sub(crate::theme::Theme::HALF_GAP);
+        let scale = self
+            .app
+            .update_window(self.handle.into(), |_, w, _| w.scale_factor())
+            .unwrap();
+        let frame = docket_platform::headless_frame(&mut self.app, self.handle.into()).unwrap();
+        let t = self.window_theme();
+        let check = |x: gpui::Pixels, ink: u32| {
+            let [_, red, green, blue] = ink.to_be_bytes();
+            let pixel = frame.get_pixel(x.scale(scale).into(), px(350.).scale(scale).into());
+            assert_eq!(pixel.0, [red, green, blue, 255], "{x:?}");
+        };
+        check(px(6.), t.accent);
+        for offset in 0..8 {
+            if !ring || matches!(offset, 0 | 7) {
+                check(
+                    gpui::Pixels::from(f64::from(left.saturating_add(offset))),
+                    if ring { t.foreground } else { t.well },
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn divider_hover_only_changes_the_cursor() {
+    let mut s = Session::rendered_split();
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: point(px(779.), px(350.)),
+        ..Default::default()
+    }));
+    s.draw();
+    s.assert_resize_cursor();
+    s.assert_gap(false);
+}
+
+#[test]
+fn divider_click_leaves_no_ring() {
+    let mut s = Session::rendered_split();
+    s.click(779., 350.);
+    s.assert_gap(false);
+}
+
+#[test]
+fn divider_drag_only_changes_the_cursor_and_width() {
+    let mut s = Session::rendered_split();
+    s.press(779., 350.);
+    s.drag_to(716.);
+    assert_eq!(s.divider_x(), px(716.));
+    s.assert_resize_cursor();
+    s.assert_gap(false);
+}
+
+#[test]
+fn divider_release_saves_width_without_leaving_a_ring() {
+    let mut s = Session::rendered_split();
+    s.press(779., 350.);
+    s.drag_to(716.);
+    s.release(716., 350.);
+    s.assert_gap(false);
+    let mut s = s.restart(658.);
+    assert_eq!(s.state().layout, "NarrowTickets");
+    assert!(!s.visible("Divider"));
+    assert_eq!(s.restart(1198.).divider_x(), px(716.));
+}
+
+#[test]
+fn divider_keyboard_ring_is_distinct_from_the_active_edge() {
+    for key in ["f6", "tab"] {
+        let mut s = Session::rendered_split();
+        if key == "tab" {
+            s.list_key("f6");
+            s.list_key("shift-tab");
+            s.assert_gap(false);
+        }
+        s.list_key(key);
+        s.assert_gap(true);
+        s.list_key("left");
+        assert_eq!(s.divider_x(), px(769.));
+        s.list_key("right");
+        assert_eq!(s.divider_x(), px(779.));
+        s.press(779., 350.);
+        s.drag_to(716.);
+        s.list_key("escape");
+        s.release(716., 350.);
+        assert_eq!(s.divider_x(), px(779.));
+    }
 }
 
 #[test]

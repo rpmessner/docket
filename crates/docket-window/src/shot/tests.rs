@@ -60,4 +60,35 @@ fn offscreen_fixture() {
         )
         .unwrap();
     }
+
+    // Offscreen capture must preserve a dark window appearance instead of falling
+    // back to HeadlessAppContext's default light appearance, and restore unpinned state.
+    shell.scale = 1.;
+    shell.appearance = Some(docket_platform::Appearance::Dark);
+    let dark_png = shell.shot().expect("dark offscreen fixture");
+    restored(&shell);
+    assert!(!shell.model.as_ref().unwrap().theme.is_pinned());
+    let dark = image::load_from_memory(&dark_png).unwrap().into_rgba8();
+    let [_, r, g, b] = crate::theme::Theme::default().well.to_be_bytes();
+    assert!(
+        dark.pixels().any(|p| p.0[..3] == [r, g, b]),
+        "dark offscreen fixture missing well {r:02x}{g:02x}{b:02x}"
+    );
+}
+
+/// `docket ui shot` renders a copy of the shell; the revision mark must be in it.
+#[test]
+fn shot_carries_the_revision_mark() {
+    let render = |relation| {
+        let mut shell = Shell::empty(None);
+        shell.size = size(px(1194.), px(672.));
+        shell.model = Some(crate::Model::default());
+        shell.revision.relation = relation;
+        shell.shot().expect("offscreen shot")
+    };
+    assert_ne!(
+        render(None),
+        render(Some(docket_wire::Relation::CliNewer)),
+        "the revision mark is missing from the shot"
+    );
 }

@@ -32,6 +32,8 @@ docket_fsm::machine! {
 #[derive(Debug)]
 struct Pending {
     directories: BTreeSet<PathBuf>,
+    files: BTreeSet<PathBuf>,
+    file_parents: BTreeSet<PathBuf>,
     state: State,
     waiter: Option<Waker>,
     failure: Option<io::Error>,
@@ -58,6 +60,8 @@ impl Signal {
         // children only, not every build output or git object in a checkout.
         if paths.iter().any(|path| {
             pending.directories.contains(path)
+                || pending.files.contains(path)
+                || pending.file_parents.contains(path)
                 || path
                     .parent()
                     .is_some_and(|parent| pending.directories.contains(parent))
@@ -104,6 +108,8 @@ impl Watch {
             streams: Mutex::default(),
             signal: Arc::new(Signal(Mutex::new(Pending {
                 directories: BTreeSet::new(),
+                files: BTreeSet::new(),
+                file_parents: BTreeSet::new(),
                 state: State::Watching,
                 waiter: None,
                 failure: None,
@@ -111,13 +117,20 @@ impl Watch {
         })
     }
 
-    fn register(&self, root: &Path) -> io::Result<()> {
-        self.signal
-            .0
-            .lock()
-            .map_err(|_poison| io::Error::other("watch poisoned"))?
-            .directories
-            .insert(root.to_owned());
+    fn register(&self, root: &Path, child: Option<&Path>) -> io::Result<()> {
+        {
+            let mut pending = self
+                .signal
+                .0
+                .lock()
+                .map_err(|_poison| io::Error::other("watch poisoned"))?;
+            if let Some(child) = child {
+                pending.files.insert(root.join(child));
+                pending.file_parents.insert(root.to_owned());
+            } else {
+                pending.directories.insert(root.to_owned());
+            }
+        }
         #[cfg(target_os = "macos")]
         self.arm(root)?;
         Ok(())
@@ -126,6 +139,19 @@ impl Watch {
     /// # Errors
     /// Fails when the nearest existing directory cannot be watched.
     pub fn directory(&self, path: &Path) -> io::Result<()> {
+        self.register_ancestor(path, None)
+    }
+
+    /// Watch a particular file, including creation and atomic replacement.
+    /// # Errors
+    /// Fails when no existing ancestor can be watched.
+    pub fn file(&self, path: &Path) -> io::Result<()> {
+        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        self.register_ancestor(parent, Some(Path::new(name)))
+    }
+
+    fn register_ancestor(&self, path: &Path, file: Option<&Path>) -> io::Result<()> {
         let requested = std::path::absolute(path)?;
         for ancestor in requested.ancestors() {
             let before = match fs::metadata(ancestor) {
@@ -134,17 +160,24 @@ impl Watch {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
             };
-            self.register(&ancestor.canonicalize()?)?;
+            let missing = requested
+                .strip_prefix(ancestor)
+                .map_err(io::Error::other)?
+                .components()
+                .next();
+            self.register(
+                &ancestor.canonicalize()?,
+                file.map(|name| {
+                    missing
+                        .as_ref()
+                        .map_or(name, |child| Path::new(child.as_os_str()))
+                }),
+            )?;
             // Close the discovery-to-arm race: a new intermediate component
             // or replacement means this snapshot needs a fresh watch set.
             let replaced = !fs::metadata(ancestor)
                 .is_ok_and(|now| (before.dev(), before.ino()) == (now.dev(), now.ino()));
-            let appeared = requested
-                .strip_prefix(ancestor)
-                .map_err(io::Error::other)?
-                .components()
-                .next()
-                .is_some_and(|child| ancestor.join(child).exists());
+            let appeared = missing.is_some_and(|child| ancestor.join(child).exists());
             if replaced || appeared {
                 self.signal.receive(Ok(()));
             }
@@ -230,6 +263,21 @@ mod signal_tests {
     }
 
     #[test]
+    fn file_watch_ignores_siblings_and_tracks_parent_replacement() {
+        let tmp = tempfile::tempdir().expect("fixture");
+        let root = tmp.path().canonicalize().expect("fixture path");
+        let record = root.join("record.json");
+        let watch = Watch::new().expect("watch");
+        watch.file(&record).expect("record");
+        watch.signal.paths(&[root.join("history.lock")]);
+        assert!(poll(&watch).is_pending());
+        watch.signal.paths(&[record]);
+        assert!(matches!(poll(&watch), Poll::Ready(Ok(()))));
+        watch.signal.paths(&[root]);
+        assert!(matches!(poll(&watch), Poll::Ready(Ok(()))));
+    }
+
+    #[test]
     fn nearest_ancestor_then_new_snapshot_tracks_recreated_root() {
         let tmp = tempfile::tempdir().expect("fixture");
         let root = tmp.path().canonicalize().expect("fixture path");
@@ -277,8 +325,25 @@ mod signal_tests {
         let mut cx = Context::from_waker(&waker);
         let mut changed = std::pin::pin!(watch.changed());
         assert!(changed.as_mut().poll(&mut cx).is_pending());
+        // Drive the filter directly: native streams can deliver late setup
+        // events even when the fixture is idle.
+        let root = PathBuf::from("repo/tickets");
+        watch
+            .signal
+            .0
+            .lock()
+            .expect("signal")
+            .directories
+            .insert(root.clone());
         for _ in 0..100 {
-            watch.signal.receive(Ok(()));
+            watch
+                .signal
+                .paths(&[PathBuf::from("repo/other"), root.join("nested/log")]);
+        }
+        assert_eq!(count.0.load(Ordering::Relaxed), 0);
+        assert!(changed.as_mut().poll(&mut cx).is_pending());
+        for _ in 0..100 {
+            watch.signal.paths(&[root.join("test.md")]);
         }
         assert_eq!(count.0.load(Ordering::Relaxed), 1);
         assert!(matches!(changed.poll(&mut cx), Poll::Ready(Ok(()))));

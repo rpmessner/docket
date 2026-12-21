@@ -100,6 +100,7 @@ pub(super) struct Prose<'a> {
     body: &'static str,
     source: String,
     remote: bool,
+    far: Option<(crate::machines::Source, crate::pulls::images::Description)>,
     step_document: bool,
     pane: crate::selection::Pane,
     question: Option<String>,
@@ -107,28 +108,7 @@ pub(super) struct Prose<'a> {
 }
 impl<'a> Prose<'a> {
     pub(super) fn new(theme: Theme, shell: &'a Shell, cx: &'a Context<'a, Shell>) -> Self {
-        static FONTS: std::sync::OnceLock<(&str, &str)> = std::sync::OnceLock::new();
-        let (mono, body) = FONTS.get_or_init(|| {
-            let fonts = cx.text_system().all_font_names();
-            let mono = [
-                "JetBrainsMono Nerd Font",
-                "JetBrains Mono",
-                "DejaVu Sans Mono",
-                "Liberation Mono",
-                "Noto Sans Mono",
-                // Ships with macOS, where "monospace" is not a family.
-                "Menlo",
-            ]
-            .into_iter()
-            .find(|name| fonts.iter().any(|f| f == name))
-            .unwrap_or("monospace");
-            // Prefer families with distinct regular, bold and italic faces.
-            let body = ["Liberation Sans", "Noto Sans", "DejaVu Sans"]
-                .into_iter()
-                .find(|name| fonts.iter().any(|f| f == name))
-                .unwrap_or(".SystemUIFont");
-            (mono, body)
-        });
+        let (mono, body) = crate::theme::prose_fonts(cx);
         Self {
             theme,
             shell,
@@ -137,6 +117,7 @@ impl<'a> Prose<'a> {
             body,
             source: String::new(),
             remote: false,
+            far: None,
             step_document: false,
             pane: crate::selection::Pane::Reader,
             question: None,
@@ -146,6 +127,12 @@ impl<'a> Prose<'a> {
     pub(super) fn pull(mut self) -> Self {
         self.remote = true;
         self.pane = crate::selection::Pane::PullCard;
+        self
+    }
+    pub(super) fn far_pull(mut self, gallery: &crate::machines::Gallery) -> Self {
+        self.far = Some((Arc::clone(&gallery.source), gallery.description()));
+        self.remote = true;
+        self.pane = crate::selection::Pane::Pulls;
         self
     }
     pub(super) fn document(mut self, source: &str, blocks: &[Block]) -> Self {
@@ -191,6 +178,10 @@ impl<'a> Prose<'a> {
         )
     }
     fn targets(&self, span: &Span) -> Vec<(std::ops::Range<usize>, String)> {
+        // Far markdown must never dispatch a link into the local checkout.
+        if self.far.is_some() {
+            return Vec::new();
+        }
         if self.remote {
             return span
                 .style
@@ -209,6 +200,23 @@ impl<'a> Prose<'a> {
             plain(root, &self.source, &span.text)
         }
     }
+    fn image(&self, key: String, span: &Span) -> Div {
+        let url = span.style.link.as_deref().unwrap_or_default();
+        if let Some((source, description)) = &self.far {
+            Shell::picture_tile(
+                description,
+                format!("{}-{}-{key}", source.project, source.target),
+                url,
+                &span.text,
+                self.theme,
+                self.cx,
+                Some(Arc::clone(source)),
+            )
+        } else {
+            self.shell
+                .screenshot(key, url, &span.text, self.theme, self.cx)
+        }
+    }
     fn prose(&self, id: String, spans: &[Span], bold: bool) -> AnyElement {
         if self.remote && spans.iter().any(|s| s.image) {
             let mut items = div().w_full().flex().flex_col().gap_1();
@@ -217,15 +225,17 @@ impl<'a> Prose<'a> {
                 if let [span] = group
                     && span.image
                 {
-                    items = items.child(self.shell.screenshot(
-                        key,
-                        span.style.link.as_deref().unwrap_or_default(),
-                        &span.text,
-                        self.theme,
-                        self.cx,
-                    ));
+                    items = items.child(self.image(key, span));
                 } else {
-                    items = items.child(self.prose(key, group, bold));
+                    // An image gets its own row. Don't copy the Markdown soft break
+                    // separating it from the preceding far pull text.
+                    let group = match group {
+                        [text @ .., last] if self.far.is_some() && last.text == " " => text,
+                        _ => group,
+                    };
+                    if !group.is_empty() {
+                        items = items.child(self.prose(key, group, bold));
+                    }
                 }
             }
             return items.into_any_element();
@@ -373,7 +383,13 @@ impl<'a> Prose<'a> {
                         let mut run = TextStyle::default().to_run(line.len());
                         run.font.family = self.mono.into();
                         run.color = rgb(match (&block.kind, line.as_bytes().first()) {
-                            (Kind::Diff, Some(b'-' | b'@')) => self.theme.muted,
+                            (Kind::Diff, Some(sign @ (b'+' | b'-'))) => {
+                                let [_, added, removed] = self.theme.colors;
+                                let hue = if *sign == b'+' { added } else { removed };
+                                run.background_color = Some(rgb(self.theme.wash(hue, 9)).into());
+                                hue
+                            }
+                            (Kind::Diff, Some(b'@')) => self.theme.accent,
                             _ => self.theme.foreground,
                         })
                         .into();
@@ -382,7 +398,8 @@ impl<'a> Prose<'a> {
                     .collect();
                 row.child(
                     area.rounded_md()
-                        .bg(rgb(self.theme.background))
+                        .map(crate::hit!("code block"))
+                        .bg(rgb(self.theme.well))
                         .p_2()
                         .font_family(self.mono)
                         .child(self.styled(text.to_owned(), runs, std::convert::identity)),

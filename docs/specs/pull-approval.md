@@ -13,14 +13,30 @@ matching origin (canonical checkout path; repos wins over watch on overlap).
 Refuse watch-only until both guards pass identical exact-version tests.
 
 Require exit 0 and stdout containing exactly one JSON object with exactly these
-five top-level keys (order immaterial, no duplicates). This is the only allow:
+six top-level keys (order immaterial, no duplicates). This is the only allow:
 
 ```json
-{"version":1,"pull":"https://github.com/demo/alpha/pull/7","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","approved":true,"reason":"owner_approved"}
+{"version":1,"pull":"https://github.com/demo/alpha/pull/7","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","approved":true,"approved_at":"2026-12-14T15:00:03Z","reason":"owner_approved"}
 ```
+
+`approved_at` is the owner's approval time for the live open head in RFC 3339 UTC.
+It is `null` whenever `approved` is false, even if an older head has a receipt.
+The timestamp is metadata, not an independent grant of approval.
 
 Require integer 1, exact target URL, 40 lowercase hex characters equal to the
 single literal `--match-head-commit` argument, boolean true and the exact reason.
+
+**Records only (docket-0my).** A second allow, opt-in per project
+([decision 13](docket.md)): `"approved":true`, `"approved_at":null`,
+`"reason":"records_only"`, same pin rules. Docket gives it only for an open pull
+request into the resolved work branch whose complete file list at the live head is
+under `tickets/` or `builds/` with passing required checks, where cached
+`origin/<default>:docket.toml` sets `records_merge = true`. A guard that accepts
+only `owner_approved` keeps refusing it; nothing loosens until the guards change.
+A guard that accepts it must also require `approved_at` null. GitHub's file
+listing carries no head, so it is read after the head: a push that moves the
+head away and back while the list is read is not detected; any other push fails
+the pinned merge.
 Docket checks live GitHub URL, OPEN and head and validates the owner's window
 receipt at that key. Permit only an immediate server-pinned merge. Reject missing
 or duplicate pins, deferred merges and any route without server enforcement.
@@ -36,7 +52,7 @@ installation and rollback; resume only after both active paths pass comparison.
 ## Cutover (docket-of9)
 
 Owner decision docket-q-99f1a8141e5d3755: “Fine: approvals live on the pull request card only”.
-In either mode the window publishes one receipt for the displayed URL and head,
+In either mode **Approve on Local** publishes one receipt for the displayed URL and head,
 then sends `[docket pull] Approved. Verify: docket pull show <url> --json` using
 the existing route. No new Answered card, no reopen, no conversion or dual write.
 Existing questions and watched files remain readable as history. Open pulls ask
@@ -83,7 +99,9 @@ the final output contract before switching. The rest describes the design.
 
 ## What the button did before cutover
 
-At `a2617f6`, `crates/docket-window/src/pulls.rs` routes one click two ways:
+At `a2617f6`, `crates/docket-window/src/pulls.rs` routed one click two ways.
+PR #174 (docket-of9) replaced both paths with the receipt above. PR #237 (docket-4kb.13)
+shortened the local card action to **Send back**. The menu still says **Send back for a fix**.
 
 ```text
 Approve on Local ┬─ repos → create or accept a confirm question → question ID notice
@@ -91,8 +109,8 @@ Approve on Local ┬─ repos → create or accept a confirm question → questi
 Send back for a fix ──────→ separate request for this head → delivery result
 ```
 
-`pull show` reads only the watched receipt. Claude's enabled shell hook resolves
-`repos` and reads `question ls --json`. Pi runs that same hook. Like
+At that revision `pull show` read only the watched receipt. The shell hook resolved
+`repos` and read `question ls --json`. Pi ran that same hook. Like
 `Question::approves`, the Python check requires `confirm`, `answered`, `accept`
 and exact URL membership in evidence. It doesn't check `pull` or read watched
 receipts. A ticket question can carry that evidence too.
@@ -102,7 +120,7 @@ ID to the final accept entry or watched receipt. A different head, even a clean
 base update, needs another click. Headless records count only for already merged
 history. The old hook cannot enforce this. Don't wait for this decision to fix it.
 
-### Current readers after docket-fq7
+### Historical readers between docket-fq7 and docket-of9
 
 For the same URL, an older headless acceptance and a later acceptance for head H
 can coexist. `Questions::list` returns both. Activity (`accepted_pull`) sees both.
@@ -133,8 +151,9 @@ with the owner file guards. As today, this trusts the local installation and
 files. A role label is not a signature.
 
 In both options keep `pulls/decision.rs` and [decision 38](docket.md) for Send back.
-Failure or conflict → save `sent-back/OWNER/REPO/N/HEAD.json` with checks,
-conflicting base, time and delivery → notify. Retry updates delivery for the same
+PR #187 (docket-1cb) added missing design evidence to the reasons for **Send back**.
+For a failed check, conflict or evidence gap, save `sent-back/OWNER/REPO/N/HEAD.json`
+with the details, time and delivery result. Notify the coordinator after saving. Retry updates delivery for the same
 head. This neither grants nor revokes approval. A fix that moves the head always
 needs approval again.
 
@@ -155,7 +174,10 @@ A unique `watch` match takes the same pinned path as `repos` only after both
 guards pass the same exact-version tests. Until then both refuse watch-only
 targets even with a receipt. Keep the receipt for owner history.
 
-For either format, print `Approved by owner for <head>` or, for example,
+PR #174 (docket-of9) replaced the proposed diagnostics below. `docket pull show URL`
+prints the URL and verdict, for example `Not approved: head changed`. Use `--json` for the live head.
+
+For either format, the proposal was to print `Approved by owner for <head>` or, for example,
 `Not approved: head changed from <old> to <head>`. Report missing, headless,
 reopened and closed decisions separately. This answers only the owner check,
 not whether checks pass. Proposed positive `--json` result:
@@ -180,11 +202,14 @@ Resume only after `verify-merge` agrees across core, CLI, Python, shell and Pi
 on both modes, including wrong URL, stale head, old data and failed reads.
 On rollback stop merges rather than restoring a weaker reader.
 
-Far pulls stay read-only until [remote R11](remote.md) ships the action. Send
-machine, checkout, URL and displayed head with the owner's intent. The far side
-rechecks the open pull and action eligibility, writes A or B there once and
-notifies there. The merge guard runs there too. Never copy approvals between
-machines. B needs R11's two writers replaced before enabling far clicks.
+Owner decision docket-q-1b583f2a2b3d15ba: Approve stays local. For a pull on
+another machine, click **Approve on Local** in the window running on that machine.
+Its local window is
+the only writer of the v1 record and its merge guard checks that record there.
+Never copy approvals between machines. [Remote R11](remote.md) permits Send back,
+not approval. The owner flag is a role assertion, not proof of a click. Paired,
+user-present proof is deferred to docket-vbl; no new source or guard verdict is
+accepted here.
 
 ## Why refuse words in questions?
 

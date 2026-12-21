@@ -1,0 +1,23 @@
+# Loop: docket-lqi.16
+
+- Build name: docket-macappearance
+- Tickets: docket-lqi.16
+- Worktree: ~/dev/utils/docket-macappearance
+- Branch: feat/docket-lqi.16-system-appearance
+- Base SHA: ea9ef12f677fba1a61ea8a9ca5c19265b242c379
+- Model: openai-codex/gpt-6.3-astra
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0
+- Coordinator: t1fx
+- Brief: ~/dev/utils/docket/builds/docket-lqi.16/brief-r2.md
+- Report: ~/dev/utils/docket/builds/docket-lqi.16/report-r2.md
+- Fix rounds: 1
+- Round HEAD: a4b54ccc8d6c08ddd4e3926999d4cee2ec6839bb
+- Previous terminal: t1sv
+- Design: None: nothing a user sees changes.
+- Launch: attempted
+- Terminal: t23s
+- Startup: state=live status=None turn=0
+- Startup: state=live status=idle turn=0
+- Startup: state=live status=working turn=0

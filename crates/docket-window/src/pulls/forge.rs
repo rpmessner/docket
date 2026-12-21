@@ -3,13 +3,17 @@ mod row;
 use super::{Duration, Path};
 use docket_core::forge;
 pub(super) use docket_core::forge::MAX_ROWS;
-use docket_core::forge::{Remote, Repo, mentions, pull_identity};
+use docket_core::{
+    forge::{Remote, Repo, mentions, pull_identity},
+    owner_ops::pull_listing::{OpenPull, parse_open_pulls},
+};
 use docket_platform::checkout;
-pub(super) use image::{endpoint, fetch_image};
+pub(super) use image::{fetch_image, immutable};
 pub(super) use row::Pull;
 use std::ffi::OsStr;
 
 pub(super) const HOST: &str = "GitHub";
+const INVALID: &str = "Invalid gh response";
 
 pub(super) fn heading(remote: &Remote) -> (String, Option<String>) {
     match remote {
@@ -29,85 +33,141 @@ pub(super) fn repository_name(url: &str) -> Option<&str> {
 }
 
 pub(super) type Listing = Result<Vec<Pull>, &'static str>;
-const INVALID: &str = "Invalid gh response";
-
-// Match the URL form recognized by the merge hook, including the displayed number.
-fn identity(p: &Pull) -> bool {
-    pull_identity(&p.url).is_some_and(|(_, n)| n == p.number)
-}
-#[derive(serde::Deserialize)]
-struct Response {
-    #[serde(flatten)]
-    pull: Pull,
-    body: String,
-    files: Vec<File>,
-}
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct File {
-    path: String,
-    change_type: String,
-}
-
-impl Response {
-    fn into_pull(self) -> Pull {
-        let mut pull = self.pull;
-        let mut added = std::collections::BTreeSet::new();
-        let files = self
-            .files
-            .iter()
-            .filter(|f| {
-                matches!(
-                    f.change_type.as_str(),
-                    "ADDED" | "MODIFIED" | "RENAMED" | "COPIED"
-                )
-            })
-            .filter_map(|f| {
-                let id = f.path.strip_prefix("tickets/")?.strip_suffix(".md")?;
-                if !docket_core::valid_id(id) {
-                    return None;
-                }
-                if f.change_type == "ADDED" {
-                    added.insert(id.to_owned());
-                }
-                Some(id.to_owned())
-            })
-            .collect();
-        let ordered = [
-            mentions(&pull.head_ref_name),
-            mentions(&pull.title),
-            mentions(&self.body),
-            files,
-        ];
-        pull.screenshots = super::images::screenshot_count(&self.body);
-        pull.body = self.body.into();
-        pull.sources = super::Sources { ordered, added }.into();
-        pull
-    }
-}
-pub(super) fn parse(bytes: &[u8]) -> Listing {
-    let responses: Vec<Response> = serde_json::from_slice(bytes).map_err(|_error| INVALID)?;
-    let mut rows: Vec<Pull> = responses.into_iter().map(Response::into_pull).collect();
-    let mut seen = std::collections::BTreeSet::new();
-    if rows
+fn into_pull(
+    OpenPull {
+        metadata,
+        is_cross_repository,
+        body,
+        files,
+    }: OpenPull,
+) -> Pull {
+    let mut added = std::collections::BTreeSet::new();
+    let files = files
         .iter()
-        .any(|p| !identity(p) || !seen.insert(p.number) || p.age().is_none())
-    {
-        return Err(INVALID);
+        .filter(|f| {
+            matches!(
+                f.change_type.as_str(),
+                "ADDED" | "MODIFIED" | "RENAMED" | "COPIED"
+            )
+        })
+        .filter_map(|f| {
+            let id = f.path.strip_prefix("tickets/")?.strip_suffix(".md")?;
+            if !docket_core::valid_id(id) {
+                return None;
+            }
+            if f.change_type == "ADDED" {
+                added.insert(id.to_owned());
+            }
+            Some(id.to_owned())
+        })
+        .collect();
+    let ordered = [
+        mentions(&metadata.head_ref_name),
+        mentions(&metadata.title),
+        mentions(&body),
+        files,
+    ];
+    Pull {
+        metadata,
+        is_cross_repository,
+        screenshots: super::images::screenshot_count(&body),
+        body: body.into(),
+        sources: super::Sources { ordered, added }.into(),
+        evidence: super::design::Evidence::Unmarked,
+        review: std::sync::Arc::default(),
+        sent_back: None,
+        carried_from: None,
+        explanation: docket_core::pull::receipt::RowExplanation::default(),
     }
-    rows.sort_by(|a, b| a.created_at.cmp(&b.created_at));
-    Ok(rows)
 }
 
+pub(super) fn parse(bytes: &[u8]) -> Listing {
+    parse_open_pulls(bytes).map(|rows| rows.into_iter().map(into_pull).collect())
+}
+
+#[cfg(test)]
 pub(super) fn fetch(repo: &Repo, root: &Path, path: Option<&OsStr>, timeout: Duration) -> Listing {
-    forge::response(checkout::run(
+    list(repo, root, path, timeout, None)
+}
+
+pub(super) const LIMITED: &str = "GitHub rate limit reached.";
+
+fn graphql_reset(root: &Path, path: Option<&OsStr>) -> Option<i64> {
+    #[derive(serde::Deserialize)]
+    struct Quota {
+        resources: Resources,
+    }
+    #[derive(serde::Deserialize)]
+    struct Resources {
+        graphql: Graphql,
+    }
+    #[derive(serde::Deserialize)]
+    struct Graphql {
+        remaining: u64,
+        reset: i64,
+    }
+    let Ok(bytes) = run(
+        root,
+        path,
+        Duration::from_secs(5),
+        65_536,
+        &["api", "rate_limit"],
+    ) else {
+        return None;
+    };
+    let Ok(quota) = serde_json::from_slice::<Quota>(&bytes) else {
+        return None;
+    };
+    let graphql = quota.resources.graphql;
+    (graphql.remaining == 0).then_some(graphql.reset)
+}
+
+pub(super) fn list(
+    repo: &Repo,
+    root: &Path,
+    path: Option<&OsStr>,
+    timeout: Duration,
+    limit: Option<(&super::throttle::RateLimit, bool)>,
+) -> Listing {
+    let attempt = match limit {
+        Some((limit, manual)) => Some((limit, limit.begin(manual).ok_or(LIMITED)?)),
+        None => None,
+    };
+    let output = checkout::run(
         root,
         path,
         timeout,
         forge::LIST_LIMIT,
         forge::open_pulls(repo),
-    ))
-    .and_then(|bytes| parse(&bytes))
+    );
+    if let Some((limit, generation)) = attempt
+        && let Ok(reply) = &output
+        && !reply.status.success()
+        && limit.observe(generation, &reply.stderr, || graphql_reset(root, path))
+    {
+        return Err(LIMITED);
+    }
+    forge::response(output)
+        .and_then(|bytes| parse(&bytes))
+        .map(|mut rows| {
+            if let Some((limit, generation)) = attempt {
+                limit.success(generation);
+            }
+            let names = forge::advisory_checks(root);
+            for pull in &mut rows {
+                pull.classify(&names);
+            }
+            rows
+        })
+}
+
+pub(super) fn record_observed_pins(repo: &Repo, root: &Path, rows: &[Pull]) {
+    drop(docket_core::pull::observations::record(
+        root,
+        repo,
+        jiff::Timestamp::now(),
+        rows.iter().filter_map(Pull::collision_pin),
+    ));
 }
 
 fn run(
@@ -123,6 +183,79 @@ fn run(
         timeout,
         limit,
         forge::command(args),
+    ))
+}
+
+pub(super) fn carried_head(
+    store: &docket_core::pull::receipt::Store<'_>,
+    pull: &Pull,
+    path: Option<&OsStr>,
+) -> Option<String> {
+    use docket_core::pull::{
+        receipt::{Allowed, BaseFreshness, CheckStatus, LiveCheck, PullHead, evaluate_checks},
+        records::FileList,
+    };
+    let read = |command| {
+        let Ok(bytes) = forge::response(checkout::run(
+            store.checkout(),
+            path,
+            Duration::from_secs(10),
+            65536,
+            command,
+        )) else {
+            return None;
+        };
+        Some(bytes)
+    };
+    let head = PullHead::new(&pull.head_ref_oid, &pull.head_ref_name, &pull.base_ref_name);
+    let checks = pull.check_rollup();
+    let verdict = store.merge_verdict(
+        head,
+        || {
+            let checks = evaluate_checks(&checks);
+            let base = if checks == CheckStatus::Passed {
+                store
+                    .target_branch()
+                    .and_then(|branch| forge::compare_command(store.slug(), branch, head.oid))
+                    .and_then(read)
+                    .and_then(|bytes| compare_freshness(&bytes))
+                    .unwrap_or(BaseFreshness::Unavailable)
+            } else {
+                BaseFreshness::Unavailable
+            };
+            LiveCheck { checks, base }
+        },
+        || {
+            let bytes = read(forge::base_ref_command(store.slug(), head.base)?)?;
+            forge::base_ref_tip(&bytes, head.base)
+        },
+        &checks,
+        // This display only consumes an owner carry, never a type or records-only allowance.
+        || FileList::Unreadable,
+    );
+    match verdict {
+        Ok(Allowed::Carried { head, .. }) => Some(head),
+        _ => None,
+    }
+}
+
+fn compare_freshness(bytes: &[u8]) -> Option<docket_core::pull::receipt::BaseFreshness> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Comparison {
+        status: String,
+        behind_by: u64,
+        base_sha: String,
+        merge_base_sha: String,
+    }
+    let Ok(compare) = serde_json::from_slice::<Comparison>(bytes) else {
+        return None;
+    };
+    Some(docket_core::pull::receipt::evaluate_base_comparison(
+        &compare.status,
+        compare.behind_by,
+        &compare.base_sha,
+        &compare.merge_base_sha,
     ))
 }
 

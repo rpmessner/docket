@@ -1,8 +1,16 @@
+mod executable;
+mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
+    use super::fixtures::proposal;
     use serde::Deserialize;
-    use std::{fs, io::Write, os::unix::fs::PermissionsExt, process::Command};
+    use std::{
+        fs,
+        io::Write,
+        os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+        process::Command,
+    };
     #[derive(Deserialize)]
     struct Item {
         id: String,
@@ -22,29 +30,44 @@ mod tests {
                 .unwrap()
                 .success()
         );
-        fs::create_dir(root.join("docket")).unwrap();
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(root.join("docket"))
+            .unwrap();
         writeln!(
             fs::File::create_new(root.join("docket/config.toml")).unwrap(),
             "repos = [{root:?}]\ncoordinator = 't8'"
         )
         .unwrap();
         let hc = root.join("hc");
-        fs::File::create_new(&hc).unwrap().write_all(br#"#!/bin/sh
+        crate::executable::install(
+            &hc,
+            r#"#!/bin/sh
 case "$1" in
 ls) echo '{"terminals":[{"address":"t8","labels":{},"name":"desk","foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"},"state":"live"}]}';;
 get) echo '{"address":"t8","labels":{},"name":"desk","foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"},"state":"live"}';;
 send) echo "$*" >> messages; test ! -f fail || exit 1; echo '{}';;
 esac
-"#).unwrap();
-        fs::set_permissions(hc, fs::Permissions::from_mode(0o700)).unwrap();
+"#,
+            0o700,
+        );
     }
     fn refused(root: &std::path::Path, id: &str, reason: &str, expected: &str) {
+        refused_command(
+            root,
+            &["hold", id, "--waits-on", "owner", "--reason", reason],
+            expected,
+        );
+    }
+    fn refused_command(root: &std::path::Path, args: &[&str], expected: &str) {
         let out = Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
             .envs(super::support::sandbox(root))
+            .env("HOME", root)
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .env("HC_TERMINAL_ID", "t42")
-            .args(["hold", id, "--waits-on", "owner", "--reason", reason])
+            .env_remove("DOCKET_WINDOW_PID")
+            .args(args)
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(2));
@@ -52,13 +75,167 @@ esac
         assert!(message.contains(expected), "{message}");
     }
     #[test]
+    fn instruction_hold_checks_the_id_and_round_trips_without_a_step() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
+            .unwrap()
+            .id;
+        run(&["go", &id, "--owner"]);
+        for target in [
+            "instruction:",
+            "instruction:f960114c3a0",
+            "instruction:f960114c3a070",
+            "instruction:F960114c3a07",
+            "instruction:g960114c3a07",
+        ] {
+            refused_command(
+                root,
+                &["hold", &id, "--waits-on", target, "--reason", "Stopped"],
+                "expected a valid wait target",
+            );
+        }
+        let target = "instruction:f960114c3a07";
+        run(&["hold", &id, "--waits-on", target, "--reason", "Stopped"]);
+        run(&["check"]);
+        let holds: std::collections::BTreeMap<String, docket_core::pickup::Hold> =
+            serde_json::from_slice(&run(&["hold", "--list"])).unwrap();
+        assert_eq!(holds[&id].waits_on, target);
+        assert_eq!(run(&["step", "list"]), b"[]\n");
+        run(&["release", &id]);
+        assert_eq!(run(&["hold", "--list"]), b"{}\n");
+    }
+
+    const PULL: &str = "https://github.com/demo/app/pull/12";
+
+    #[test]
+    fn pull_hold_names_the_pull_without_a_step_until_merged_or_closed() {
+        let temp = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
+            .unwrap()
+            .id;
+        run(&["go", &id, "--owner"]);
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .args(["remote", "add", "origin", "https://github.com/demo/app.git"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let gh = root.join("gh");
+        crate::executable::install(&gh, "#!/bin/sh\necho called >> calls\ncat reply\n", 0o700);
+        let reply = |state: &str| {
+            writeln!(fs::File::create(root.join("reply")).unwrap(),
+                r#"{{"url":"{PULL}","state":"{state}","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","headRefName":"feat/test-1","baseRefName":"main"}}"#).unwrap();
+        };
+        for state in ["MERGED", "CLOSED"] {
+            run(&[
+                "hold",
+                &id,
+                "--waits-on",
+                PULL,
+                "--reason",
+                "Wait for review",
+            ]);
+            let steps: Vec<Item> = serde_json::from_slice(&run(&["step", "list"])).unwrap();
+            assert!(steps.is_empty());
+            // A pending response for the same URL predates this hold.
+            docket_core::Repository::retire_pull_holds(root, PULL, std::time::UNIX_EPOCH).unwrap();
+            let rows: Vec<Row> = serde_json::from_slice(&run(&["ready", "--go"])).unwrap();
+            assert_eq!(rows[0].hold.waits_on, PULL);
+            assert_eq!(rows[0].pickup, "held");
+            if state == "MERGED" {
+                assert!(!root.join("calls").exists());
+            }
+            reply("OPEN");
+            run(&["pull", "show", PULL]);
+            let holds: std::collections::BTreeMap<String, docket_core::pickup::Hold> =
+                serde_json::from_slice(&run(&["hold", "--list"])).unwrap();
+            assert_eq!(holds[&id].waits_on, PULL);
+            reply(state);
+            let runtime = root.join("docket");
+            assert_eq!(root.symlink_metadata().unwrap().mode() & 0o7777, 0o700);
+            assert_eq!(runtime.symlink_metadata().unwrap().mode() & 0o7777, 0o700);
+            let path = runtime.join("123.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let with_hold = run(&["pull", "show", PULL]);
+            let socket = listener.accept().unwrap().0.into();
+            let (request, _) = docket_wire::read::<docket_wire::Request>(&socket).unwrap();
+            assert!(matches!(request, docket_wire::Request::PullFinished(url) if url == PULL));
+            fs::remove_file(path).unwrap();
+            assert_eq!(run(&["hold", "--list"]), b"{}\n");
+            assert_eq!(with_hold, run(&["pull", "show", PULL]));
+            let other = "https://github.com/demo/app/pull/13";
+            run(&["hold", &id, "--waits-on", other, "--reason", "Other review"]);
+            assert_eq!(with_hold, run(&["pull", "show", PULL]));
+            let other_rows: Vec<Row> = serde_json::from_slice(&run(&["ready", "--go"])).unwrap();
+            assert_eq!(other_rows[0].hold.waits_on, other);
+        }
+        let before = run(&["pull", "show", PULL]);
+        // A broken hold store cannot change the pull verdict or its exit status.
+        fs::File::create_new(root.join(".git/docket/hold/invalid")).unwrap();
+        assert_eq!(before, run(&["pull", "show", PULL]));
+    }
+
+    #[test]
+    fn pull_approval_is_not_an_owner_hold_or_step() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
+            .unwrap()
+            .id;
+        run(&["go", &id, "--owner"]);
+        for reason in [
+            "approve pull request 12",
+            "waiting for your Approve on pull request 12",
+            "Merge PR #12",
+        ] {
+            refused(root, &id, reason, "--waits-on <pull-request-url>");
+        }
+        for instruction in [
+            "Approve pull request 12",
+            "Ship https://github.com/demo/app/pull/12",
+        ] {
+            refused_command(
+                root,
+                &["step", "create", instruction, "--then", "Resume"],
+                "--waits-on <pull-request-url>",
+            );
+        }
+        run(&[
+            "step",
+            "create",
+            "Approve the display permission",
+            "--then",
+            "Check display",
+        ]);
+        let steps: Vec<Item> = serde_json::from_slice(&run(&["step", "list"])).unwrap();
+        assert_eq!(steps.len(), 1);
+    }
+
+    #[test]
     fn owner_hold_does_not_duplicate_a_step() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         setup(root);
         let run = |args: &[&str]| invoke(root, "t42", args, true);
         run(&["init", "--prefix", "app"]);
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display"]))
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
             .unwrap()
             .id;
         run(&["go", &id, "--owner"]);
@@ -118,7 +295,7 @@ esac
         setup(root);
         let run = |args: &[&str]| invoke(root, "t42", args, true);
         run(&["init", "--prefix", "app"]);
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display"]))
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
             .unwrap()
             .id;
         run(&["go", &id, "--owner"]);
@@ -149,7 +326,7 @@ esac
         setup(root);
         let run = |args: &[&str]| invoke(root, "t42", args, true);
         run(&["init", "--prefix", "app"]);
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display"]))
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Display", "--body", proposal()]))
             .unwrap()
             .id;
         run(&["go", &id, "--owner"]);
@@ -195,7 +372,7 @@ esac
         let run = |args: &[&str], ok: bool| invoke(root, "t42", args, ok);
         run(&["init", "--prefix", "app"], true);
         let task = |title: &str| {
-            serde_json::from_slice::<Ticket>(&run(&["new", title], true))
+            serde_json::from_slice::<Ticket>(&run(&["new", title, "--body", proposal()], true))
                 .unwrap()
                 .id
         };
@@ -216,24 +393,98 @@ esac
         run(&["step", "cannot-do", &s.id, "--reason", "Busy"], false);
         assert!(!root.join("messages").exists());
     }
-    fn invoke(root: &std::path::Path, who: &str, args: &[&str], ok: bool) -> Vec<u8> {
-        let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+    fn invoke_output(root: &std::path::Path, who: &str, args: &[&str]) -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
             .envs(super::support::sandbox(root))
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("HOME", root)
+            .env("XDG_DATA_HOME", root)
             .env("HC_TERMINAL_ID", who)
+            .env_remove("DOCKET_WINDOW_PID")
             .args(args)
             .arg("--json")
             .output()
-            .unwrap();
+            .unwrap()
+    }
+    fn invoke(root: &std::path::Path, who: &str, args: &[&str], ok: bool) -> Vec<u8> {
+        let out = invoke_output(root, who, args);
         assert_eq!(
             out.status.success(),
             ok,
             "{args:?} {}",
             String::from_utf8(out.stderr).unwrap()
         );
-        out.stdout
+        if ok { out.stdout } else { out.stderr }
     }
+    #[test]
+    fn unreadable_local_step_does_not_hide_or_block_readable_steps() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        let create = |instruction| {
+            serde_json::from_slice::<Item>(&run(&[
+                "step",
+                "create",
+                instruction,
+                "--then",
+                "Verify",
+            ]))
+            .unwrap()
+            .id
+        };
+        let bad = create("Check maps");
+        let good = create("Check captions");
+        let path = root.join(format!(".git/docket/steps/{bad}.json"));
+        let original = fs::read_to_string(&path).unwrap();
+        fs::create_dir(root.join("steps")).unwrap();
+        let legacy = root.join(format!("steps/{bad}.json"));
+        fs::File::create(&legacy)
+            .unwrap()
+            .write_all(original.as_bytes())
+            .unwrap();
+        let corrupt = original.replacen("\"id\":", "\"future_field\": true, \"id\":", 1);
+        fs::File::create(&path)
+            .unwrap()
+            .write_all(corrupt.as_bytes())
+            .unwrap();
+
+        let out = invoke_output(root, "t42", &["step", "list"]);
+        let warnings = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{warnings}");
+        assert_eq!(
+            warnings,
+            format!("warning: step {bad:?} unreadable. Update docket to read it.\n")
+        );
+        let listed: Vec<Item> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, good);
+        assert_eq!(
+            serde_json::from_slice::<Item>(&run(&["step", "show", &good]))
+                .unwrap()
+                .id,
+            good
+        );
+        run(&["step", "done", &good, "--owner"]);
+        assert_eq!(
+            serde_json::from_slice::<Item>(&run(&["step", "show", &good]))
+                .unwrap()
+                .state,
+            "done"
+        );
+        for args in [
+            &["step", "show", bad.as_str()][..],
+            &["step", "done", &bad, "--owner"],
+            &["step", "cannot-do", &bad, "--reason", "Busy", "--owner"],
+        ] {
+            refused_command(root, args, "unknown field `future_field`");
+        }
+        assert_eq!(fs::read_to_string(path).unwrap(), corrupt);
+        assert_eq!(fs::read_to_string(legacy).unwrap(), original);
+    }
+
     #[test]
     fn legacy_steps_copy_once_and_local_outcomes_win() {
         let temp = tempfile::tempdir().unwrap();
@@ -294,6 +545,140 @@ esac
         assert_eq!(result.delivered, Some(false));
         assert_eq!(result.state, "done");
         assert!(!root.join("messages").exists());
+    }
+    #[test]
+    fn rich_steps() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        setup(root);
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        run(&["init", "--prefix", "app"]);
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .args(["remote", "add", "origin", "git@github.com:demo/app.git"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let image = "https://github.com/demo/app/blob/0123456789abcdef0123456789abcdef01234567/app-1/demo/chart.png?raw=true";
+        let create = ["step", "create", "Check export", "--then", "Publish"];
+        check_invalid_steps(root, &create, image);
+        assert!(
+            serde_json::from_slice::<Vec<Item>>(&run(&["step", "list"]))
+                .unwrap()
+                .is_empty()
+        );
+        check_saved_step(root, &create, image);
+    }
+    fn check_invalid_steps(root: &std::path::Path, create: &[&str], image: &str) {
+        for (bad, hint) in [
+            (vec!["--run", "ls"], "--action"),
+            (vec!["--expect", "files"], "--action"),
+            (
+                vec!["--action", "List", "--expect", "files", "--expect", "12"],
+                "--expect",
+            ),
+            (vec!["--action", "List", "--expect", " "], "--expect"),
+            (["--image", image].repeat(17), "16"),
+            (vec!["--action", "List", "--run", "ls"], "--expect"),
+            (
+                vec!["--action", "List", "--run", "ls", "--run", "pwd"],
+                "--run",
+            ),
+            (
+                vec!["--action", "List", "--run", "ls\npwd", "--expect", "files"],
+                "--run",
+            ),
+            (
+                vec!["--action", "List", "--expect", "files", "--copy", "ls"],
+                "--copy",
+            ),
+            (vec!["--image", "file:///tmp/test.png"], "--image"),
+            (
+                vec!["--image", &image.replace("demo/app", "other/app")],
+                "--image",
+            ),
+            (
+                vec!["--image", &image.replace("/demo/chart", "/../chart")],
+                "--image",
+            ),
+            (
+                vec![
+                    "--image",
+                    &image.replace("0123456789abcdef0123456789abcdef01234567", "main"),
+                ],
+                "--image",
+            ),
+        ] {
+            let msg = invoke(root, "t42", &[create, &bad].concat(), false);
+            let error = String::from_utf8(msg).unwrap();
+            assert!(error.contains(hint), "{error}");
+        }
+        for long in ["1. List files 2. Report total".to_owned(), "a".repeat(121)] {
+            let msg = invoke(
+                root,
+                "t42",
+                &["step", "create", &long, "--then", "Publish"],
+                false,
+            );
+            assert!(String::from_utf8(msg).unwrap().contains("--action"));
+        }
+    }
+    fn check_saved_step(root: &std::path::Path, create: &[&str], image: &str) {
+        let run = |args: &[&str]| invoke(root, "t42", args, true);
+        let raw = run(&[
+            create,
+            &[
+                "--machine",
+                "work_mac",
+                "--report",
+                "Send total",
+                "--note",
+                "Demo only",
+                "--image",
+                image,
+                "--action",
+                "List",
+                "--run",
+                "ls",
+                "--expect",
+                "files",
+                "--warning",
+                "Local only",
+                "--action",
+                "Count",
+                "--expect",
+                "12",
+            ],
+        ]
+        .concat());
+        let step: Item = serde_json::from_slice(&raw).unwrap();
+        let show = run(&["step", "show", &step.id]);
+        assert_eq!(show, raw);
+        let text = String::from_utf8(show).unwrap();
+        for item in [
+            "work_mac",
+            "Send total",
+            "Demo only",
+            image,
+            "Local only",
+            "files",
+        ] {
+            assert!(text.contains(item));
+        }
+        assert!(text.find("List") < text.find("Count"));
+        run(&["step", "done", &step.id, "--owner"]);
+        assert!(
+            String::from_utf8(run(&["step", "show", &step.id]))
+                .unwrap()
+                .contains(image)
+        );
+        let record: docket_core::steps::OwnerStep = serde_json::from_slice(&raw).unwrap();
+        let details = record.details.unwrap();
+        assert_eq!(details.context.warnings, Vec::<String>::new());
+        assert_eq!(details.actions[0].context.warnings, ["Local only"]);
+        assert_eq!(details.actions[1].expect, "12");
     }
     #[test]
     fn evidence_and_result_round_trip() {
@@ -381,7 +766,7 @@ esac
         assert_eq!(item(&["step", "show", &s.id]).state, "cannot_do");
         let s = item(&["step", "create", "Check theme", "--then", "Ship"]);
         assert_eq!(item(&["step", "withdraw", &s.id]).state, "withdrawn");
-        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Backup"]))
+        let id = serde_json::from_slice::<Ticket>(&run(&["new", "Backup", "--body", proposal()]))
             .unwrap()
             .id;
         let create = [

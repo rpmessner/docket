@@ -1,4 +1,5 @@
 //! Explicit-state check of decisions 18–21, using the actual record and replay code.
+use super::super::review::{Comment, Decision, Next, Verdict};
 use super::super::{Action, Draft, Effect, Kind, Question, Questions, State};
 use super::{PR_42 as A, PR_420 as B};
 use crate::Role;
@@ -18,18 +19,54 @@ fn actions() -> Vec<Action> {
         Action::AddEvidence(vec!["notes.md".into()]),
         Action::Reopen,
         Action::Withdraw,
+        verdict(Decision::Accept, Some(Next::File), vec![]),
+        verdict(Decision::SendBack, None, vec![]),
+        verdict(Decision::SendBack, None, vec!["notes.md"]),
+        verdict(Decision::Accept, None, vec![A]),
     ]
+}
+
+fn verdict(decision: Decision, next: Option<Next>, notes: Vec<&str>) -> Action {
+    Action::Review(Verdict {
+        decision,
+        next,
+        comments: notes
+            .into_iter()
+            .map(|note| Comment {
+                note: note.into(),
+                section: "Summary".into(),
+                text: "accept".into(),
+            })
+            .collect(),
+    })
+}
+
+// Independent statement of the review rules: comments name reported evidence,
+// and a send-back carries at least one.
+fn review_ok(v: &Verdict, evidence: &[String]) -> bool {
+    let comments = v.comments.iter().all(|c| evidence.contains(&c.note));
+    comments
+        && match v.decision {
+            Decision::Accept => true,
+            Decision::SendBack => v.next.is_none() && !v.comments.is_empty(),
+        }
 }
 
 // Independent source: the question state table, not the machine's own step result.
 fn expected(q: &Question, action: &Action, role: Option<Role>) -> Option<State> {
     use State::{Answered, NeedsEvidence, Open, SetAside, Withdrawn};
+    let review = q.header.kind == Kind::Review;
     match (q.header.status, action, role) {
-        (Open | SetAside | NeedsEvidence, Action::Withdraw, _) => Some(Withdrawn),
+        (Open | SetAside | NeedsEvidence, Action::Withdraw, r) if !review || r.is_some() => {
+            Some(Withdrawn)
+        }
         (NeedsEvidence, Action::AddEvidence(_), _) => Some(Open),
         (_, _, None) => None,
         (Open | SetAside, Action::Accept, _) if q.header.kind == Kind::Confirm => Some(Answered),
-        (Open | SetAside, Action::Write(_), _) => Some(Answered),
+        (Open | SetAside, Action::Write(_), _) if !review => Some(Answered),
+        (Open | SetAside, Action::Review(v), _) if review && review_ok(v, &q.evidence) => {
+            Some(Answered)
+        }
         (Open | SetAside, Action::Pick(items), _)
             if q.header.kind == Kind::Multi
                 || (q.header.kind == Kind::Choice && items.len() == 1) =>
@@ -113,6 +150,9 @@ fn approval_head_table() {
         assert_eq!(read.approves(A, current, merged), expected);
         assert!(!read.approves(B, current, merged));
     }
+    let mut invalid = q.clone();
+    invalid.history.last_mut().expect("accept").always = true;
+    assert!(Question::decode(&invalid.encode().expect("encode")).is_err());
     q.apply(Action::Reopen, Some(Role::Owner)).expect("reopen");
     q.apply(Action::Accept, Some(Role::Owner))
         .expect("generic accept");
@@ -152,7 +192,13 @@ fn explore(initial: Question) {
 fn merge_approval_predicate() {
     for row in super::TABLE {
         for &state in row.from {
-            for kind in [Kind::Confirm, Kind::Choice, Kind::Multi, Kind::Text] {
+            for kind in [
+                Kind::Confirm,
+                Kind::Choice,
+                Kind::Multi,
+                Kind::Text,
+                Kind::Review,
+            ] {
                 for answer in std::iter::once(None).chain(actions().iter().map(Some)) {
                     assert_eq!(
                         state.accepted(kind, answer),
@@ -170,7 +216,13 @@ fn merge_approval_predicate() {
 
 #[test]
 fn merge_approval_closure() {
-    for kind in [Kind::Confirm, Kind::Choice, Kind::Multi, Kind::Text] {
+    for kind in [
+        Kind::Confirm,
+        Kind::Choice,
+        Kind::Multi,
+        Kind::Text,
+        Kind::Review,
+    ] {
         for pull in [None, Some(A)] {
             for evidence in [
                 vec![],

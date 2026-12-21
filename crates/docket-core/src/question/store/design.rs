@@ -1,7 +1,7 @@
 use super::{Question, Questions, Repository, RepositoryError, invalid, io};
 use crate::{
     forge,
-    question::{DesignOptions, DesignVerdict, Kind, State},
+    question::{DesignOptions, DesignVerdict, Kind, State, design::segment},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -9,13 +9,35 @@ use std::{
 };
 
 impl Questions {
-    fn origin(&self) -> Result<forge::Repo, RepositoryError> {
-        let mut git = Repository::checkout_git(&self.root);
+    pub(super) fn enough_option_captures(&self, ticket: &str, draft: &super::Draft) -> bool {
+        use crate::evidence::{Source, valid_local_path};
+
+        let source = Source::for_repo(&self.root);
+        let captures: BTreeSet<_> = draft
+            .evidence
+            .iter()
+            .filter(|item| match source {
+                Source::Local => valid_local_path(item),
+                Source::PrAssets => forge::design_asset(item).is_some_and(|(_, stem)| {
+                    stem.split_once('/').is_some_and(|(id, path)| {
+                        id == ticket
+                            && path
+                                .split_once('/')
+                                .is_some_and(|(change, file)| segment(change) && segment(file))
+                    })
+                }),
+            })
+            .map(|item| source.canonical_key(item))
+            .collect();
+        captures.len() >= draft.options.len()
+    }
+
+    pub(crate) fn origin(root: &std::path::Path) -> Result<forge::Repo, RepositoryError> {
+        let mut git = Repository::checkout_git(root);
         git.args(["remote", "get-url", "--all", "origin"]);
-        let output =
-            docket_platform::checkout::run(&self.root, None, Duration::from_secs(3), 65536, git)
-                .map_err(|e| io(&self.root, e))?;
-        let bad = || invalid(&self.root, "design requires one GitHub origin");
+        let output = docket_platform::checkout::run(root, None, Duration::from_secs(3), 65536, git)
+            .map_err(|e| io(root, e))?;
+        let bad = || invalid(root, "design requires one GitHub origin");
         let urls = std::str::from_utf8(&output.stdout).map_err(|_err| bad())?;
         if !output.status.success() || urls.lines().count() != 1 {
             return Err(bad());
@@ -28,19 +50,36 @@ impl Questions {
     pub(super) fn validate_chains(&self, rows: &[Question]) -> Result<(), RepositoryError> {
         let mut edges = BTreeMap::new();
         let mut tickets = BTreeSet::new();
+        let source = crate::evidence::Source::for_repo(&self.root);
         let mut origin = None;
         for q in rows.iter().filter(|q| q.header.kind == Kind::Design) {
             let h = &q.header;
-            let home = match &origin {
-                Some(home) => home,
-                None => origin.insert(self.origin()?),
-            };
-            if !h
-                .design_options
-                .as_ref()
-                .is_some_and(|mapping| mapping.same_repo(home))
-            {
-                return Err(invalid(&self.root, "design images must match origin"));
+            match source {
+                crate::evidence::Source::Local => {
+                    if !h
+                        .design_options
+                        .as_ref()
+                        .is_some_and(DesignOptions::all_local)
+                    {
+                        return Err(invalid(
+                            &self.root,
+                            "linked repo design images must be local paths",
+                        ));
+                    }
+                }
+                crate::evidence::Source::PrAssets => {
+                    let home = match &origin {
+                        Some(home) => home,
+                        None => origin.insert(Self::origin(&self.root)?),
+                    };
+                    if !h
+                        .design_options
+                        .as_ref()
+                        .is_some_and(|mapping| mapping.same_repo(home))
+                    {
+                        return Err(invalid(&self.root, "design images must match origin"));
+                    }
+                }
             }
             let ticket = h.ticket.as_deref();
             tickets.insert(ticket);
@@ -76,6 +115,16 @@ impl Questions {
         Ok(!rows
             .iter()
             .any(|row| row.header.supersedes.as_ref() == Some(&q.header.id)))
+    }
+
+    // Local holds already own the repository write lock. Validate the chain
+    // without acquiring it again; a hold needs status, not approval.
+    pub(crate) fn show_locked(&self, id: &str) -> Result<Question, RepositoryError> {
+        let (q, _) = self.read(id)?;
+        if q.header.kind == Kind::Design {
+            self.current(&q)?;
+        }
+        Ok(q)
     }
 
     /// Read the current verdict, never a stored assertion of approval.

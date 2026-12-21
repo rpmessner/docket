@@ -1,4 +1,4 @@
-use docket_core::question::{Question, Questions};
+use docket_core::question::{Question, QuestionDisplay, Questions, UnreadableQuestion};
 use docket_platform::Watch;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -31,6 +31,7 @@ pub(super) struct QuestionFeed {
 #[derive(Default)]
 pub(super) struct QuestionSnapshot {
     pub records: BTreeMap<PathBuf, Vec<Question>>,
+    unreadable: BTreeMap<PathBuf, Vec<UnreadableQuestion>>,
     failed: std::collections::BTreeSet<PathBuf>,
     pub notices: Vec<String>,
 }
@@ -57,9 +58,15 @@ impl QuestionFeed {
                         .push(format!("Could not watch {}: {e}.", dir.display()));
                 }
             }
-            match store.list() {
-                Ok(records) => {
-                    snapshot.records.insert(root.clone(), records);
+            match store.read_for_display() {
+                Ok(QuestionDisplay {
+                    questions,
+                    unreadable,
+                }) => {
+                    snapshot.records.insert(root.clone(), questions);
+                    if !unreadable.is_empty() {
+                        snapshot.unreadable.insert(root.clone(), unreadable);
+                    }
                 }
                 Err(e) => {
                     snapshot.failed.insert(root.clone());
@@ -121,12 +128,7 @@ impl From<docket_core::Repository> for Checkout {
 pub(super) fn cause(error: &docket_core::RepositoryError) -> String {
     use docket_core::RepositoryError::{Invalid, Io, Parse};
     match error {
-        Io { path, source }
-            if path.ends_with(".foreman-write-lock")
-                && source.kind() == std::io::ErrorKind::AlreadyExists =>
-        {
-            "Another write has locked this repo".into()
-        }
+        _ if error.is_write_locked() => "Another write has locked this repo".into(),
         Io { path, source } => format!("{}: {}", name(path), io_reason(source)),
         Parse { path, source } => format!("Could not read {}: {source}", name(path)),
         Invalid { reason, .. } if reason.starts_with("missing tickets/") => {
@@ -152,19 +154,126 @@ pub(super) fn io_reason(error: &std::io::Error) -> String {
     }
 }
 
+#[derive(Clone, Default)]
+pub(super) struct InitiativeIds(std::sync::Arc<BTreeMap<PathBuf, Vec<String>>>);
+
+#[derive(Clone, Default)]
+pub(super) struct Claimed(std::sync::Arc<[(PathBuf, Vec<String>)]>);
+
+impl Claimed {
+    pub(super) fn observe(&self, snapshot: &mut std::io::Result<docket_core::herdr::Snapshot>) {
+        if let Ok(observed) = snapshot {
+            for (root, ids) in self.0.iter() {
+                observed.observe_claimed(root, ids.iter().map(String::as_str));
+            }
+        }
+    }
+}
+
+type InitiativeLinks = BTreeMap<PathBuf, BTreeMap<String, docket_core::coordinator::link::Link>>;
+
+impl InitiativeIds {
+    pub(super) fn observe(
+        &self,
+        routing: &docket_core::coordinator::Config,
+        snapshot: &std::io::Result<docket_core::herdr::Snapshot>,
+    ) -> InitiativeLinks {
+        self.0
+            .iter()
+            .map(|(root, ids)| {
+                (
+                    root.clone(),
+                    routing.initiative_links(root, ids.clone(), snapshot),
+                )
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct CheckinFeed {
+    pub registry: Result<docket_core::checkins::Registry, String>,
+    pub receipt: Option<docket_core::checkins::InstallReceipt>,
+}
+
+impl Default for CheckinFeed {
+    fn default() -> Self {
+        Self {
+            registry: Ok(docket_core::checkins::Registry::default()),
+            receipt: None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct StageFeed {
+    pub watch: Option<std::sync::Arc<Watch>>,
+    targets: BTreeMap<PathBuf, (PathBuf, Vec<String>)>,
+}
+
+impl StageFeed {
+    fn new(notices: &mut Vec<String>) -> Self {
+        match Watch::new() {
+            Ok(watch) => Self {
+                watch: Some(std::sync::Arc::new(watch)),
+                ..Self::default()
+            },
+            Err(error) => {
+                notices.push(format!("Could not watch build files: {error}."));
+                Self::default()
+            }
+        }
+    }
+
+    pub(super) fn take_reader(&mut self) -> Self {
+        Self {
+            watch: self.watch.clone(),
+            targets: std::mem::take(&mut self.targets),
+        }
+    }
+
+    pub(super) fn read(&self) -> BTreeMap<PathBuf, crate::graph::stages::Stages> {
+        self.targets
+            .iter()
+            .map(|(root, (main, ids))| {
+                let stages = ids
+                    .iter()
+                    .filter_map(|id| {
+                        let Ok(record) = docket_core::doc::read_loop_in(main, id) else {
+                            return None;
+                        };
+                        let (stage, off_graph) = record.current_stage()?;
+                        Some((
+                            id.clone(),
+                            crate::graph::stages::Stage::new(stage, off_graph),
+                        ))
+                    })
+                    .collect();
+                (root.clone(), stages)
+            })
+            .collect()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Model {
+    pub checkins: CheckinFeed,
     pub owner_name: Option<String>,
     pub unclaimed_minutes: Option<u64>,
     pub holds: BTreeMap<PathBuf, BTreeMap<String, docket_core::pickup::Hold>>,
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
+    pub links: BTreeMap<PathBuf, docket_core::CodeLink>,
     pub config_path: PathBuf,
     pub parked: std::collections::BTreeSet<PathBuf>,
     pub requests: Vec<docket_core::onboarding::Request>,
     pub limits: docket_core::capacity::Limits,
     pub routing: docket_core::coordinator::Config,
     pub routes: BTreeMap<PathBuf, docket_core::coordinator::link::Link>,
+    pub initiative_ids: InitiativeIds,
+    pub claimed: Claimed,
+    pub initiatives: InitiativeLinks,
+    pub scopes: BTreeMap<PathBuf, BTreeMap<String, docket_core::coordinator::Route>>,
     pub global: docket_core::coordinator::global::Global,
     pub watched_contacts: BTreeMap<PathBuf, docket_core::coordinator::PullContact>,
     pub notifications: Option<bool>,
@@ -172,12 +281,18 @@ pub(super) struct Model {
     // optimistic drawer edit must not manufacture a second Go edge.
     pub queue: BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
+    pub stages: BTreeMap<PathBuf, crate::graph::stages::Stages>,
+    pub stage_feed: StageFeed,
     pub notices: Vec<String>,
     pub questions: BTreeMap<PathBuf, Vec<Question>>,
+    pub messages: BTreeMap<PathBuf, docket_core::message::Mailbox>,
     pub steps: BTreeMap<PathBuf, Vec<docket_core::steps::OwnerStep>>,
+    pub step_results: BTreeMap<(PathBuf, String), docket_core::steps::Delivery>,
     pub question_notices: Vec<String>,
     pub unreadable_steps: std::collections::BTreeSet<PathBuf>,
+    pub unreadable_step_records: BTreeMap<PathBuf, Vec<String>>,
     pub unreadable_questions: std::collections::BTreeSet<PathBuf>,
+    pub unreadable_question_records: BTreeMap<PathBuf, Vec<UnreadableQuestion>>,
     pub feed: QuestionFeed,
     pub roots: BTreeMap<PathBuf, PathBuf>,
     pub watch: Option<std::sync::Arc<Watch>>,
@@ -204,6 +319,17 @@ impl Model {
     pub(super) fn coordinator(&self, root: &Path) -> Option<&str> {
         self.routes.get(root)?.route.address()
     }
+    pub(super) fn ready_coordinator(
+        &self,
+        repo: &docket_core::Repository,
+        id: &str,
+    ) -> Option<&str> {
+        self.scopes
+            .get(&repo.root)
+            .and_then(|routes| routes.get(repo.initiative(id)?))
+            .and_then(docket_core::coordinator::Route::own_address)
+            .or_else(|| self.coordinator(&repo.root))
+    }
     pub(super) fn pull_coordinator(&self, root: &Path) -> Option<&str> {
         self.coordinator(root).or_else(|| {
             self.watched_contacts
@@ -212,9 +338,43 @@ impl Model {
         })
     }
     pub(super) fn refresh_routes(&mut self) -> std::io::Result<docket_core::herdr::Snapshot> {
-        let snapshot = docket_core::herdr::window_snapshot();
+        let mut snapshot = docket_core::herdr::window_snapshot();
+        self.claimed = Claimed(
+            self.repos
+                .iter()
+                .filter_map(|checkout| {
+                    let repo = checkout.readable()?;
+                    let ids: Vec<_> = repo
+                        .list(Some("in_progress"), None)
+                        .into_iter()
+                        .map(|ticket| ticket.id.clone())
+                        .collect();
+                    (!ids.is_empty()).then(|| (repo.root.clone(), ids))
+                })
+                .collect(),
+        );
+        self.claimed.observe(&mut snapshot);
         self.global = self.routing.global(&snapshot);
         self.routes = self.routing.links(&snapshot);
+        self.initiative_ids = InitiativeIds(std::sync::Arc::new(
+            self.active_projects()
+                .filter_map(|(_, checkout)| {
+                    let repo = checkout.readable()?;
+                    let ids = repo
+                        .list(None, Some("epic"))
+                        .into_iter()
+                        .filter(|ticket| {
+                            ticket.parent.is_none()
+                                && ticket.status() != docket_core::Status::Closed
+                        })
+                        .map(|ticket| ticket.id.clone())
+                        .collect();
+                    Some((repo.root.clone(), ids))
+                })
+                .collect(),
+        ));
+        self.initiatives = self.initiative_ids.observe(&self.routing, &snapshot);
+        self.scopes = self.routing.notice_scopes(&snapshot);
         self.watched_contacts = self.routing.watched_contacts(&snapshot);
         snapshot
     }
@@ -243,6 +403,8 @@ impl Model {
                 return;
             }
         }
+        let messages = crate::view::messages::load(&repo.root);
+        self.messages.insert(repo.root.clone(), messages);
         let main = self.roots.get(&repo.root).unwrap_or(&repo.root);
         if docket_core::steps::Steps::may_have_records(main)
             || self
@@ -250,9 +412,27 @@ impl Model {
                 .get(&repo.root)
                 .is_some_and(|h| h.values().any(|hold| hold.waits_on == "owner"))
         {
-            match docket_core::steps::Steps::open(&repo.root).and_then(|s| s.list()) {
-                Ok(records) => {
-                    self.steps.insert(repo.root.clone(), records);
+            match docket_core::steps::Steps::open(&repo.root)
+                .and_then(|s| Ok((s.read_for_display()?, s)))
+            {
+                Ok((display, store)) => {
+                    for row in display.steps.iter().filter(|r| r.resolved.is_some()) {
+                        match store.delivery(row) {
+                            Ok(Some(receipt)) => {
+                                self.step_results
+                                    .insert((repo.root.clone(), row.id.clone()), receipt);
+                            }
+                            Ok(None) => {}
+                            Err(e) => self
+                                .notices
+                                .push(format!("Could not read step result for {}: {e}", row.id)),
+                        }
+                    }
+                    self.steps.insert(repo.root.clone(), display.steps);
+                    if !display.unreadable.is_empty() {
+                        self.unreadable_step_records
+                            .insert(repo.root.clone(), display.unreadable);
+                    }
                 }
                 Err(e) => {
                     self.unreadable_steps.insert(repo.root.clone());
@@ -270,9 +450,19 @@ impl Model {
                 .map(|ticket| ticket.id.clone())
                 .collect(),
         );
-        self.remotes
-            .insert(repo.root.clone(), crate::pulls::checkout(&repo.root));
+        self.read_remote(&repo.root);
         self.repos.push(repo.into());
+    }
+
+    fn read_remote(&mut self, root: &Path) {
+        let remote = if let Some(link) = docket_core::Repository::code_link(root) {
+            let remote = link.remote.clone().unwrap_or_default();
+            self.links.insert(root.to_owned(), link);
+            remote
+        } else {
+            crate::pulls::checkout(root)
+        };
+        self.remotes.insert(root.to_owned(), remote);
     }
 
     fn load_checkout(
@@ -289,6 +479,7 @@ impl Model {
         // Watches are not recursive. Missing paths arm their nearest ancestor.
         let store = main.join(".git/docket");
         self.observe(&store);
+        self.observe(&store.join("messages"));
         self.observe(&store.join("go"));
         self.observe(&store.join("kept"));
         self.observe(&store.join("hold"));
@@ -298,6 +489,7 @@ impl Model {
         self.observe(&store.join("migrated"));
         if main != root {
             self.observe(&Repository::git_dir(root)?);
+            self.observe(&main);
             self.observe(&main.join(".git"));
             self.observe(&main.join("tickets"));
         }
@@ -312,14 +504,45 @@ impl Model {
                 self.observe(&dir);
             }
         }
+        self.watch_stages(&repo, &main);
         self.roots.insert(root.to_owned(), main);
         Ok(repo)
     }
+
+    fn watch_stages(&mut self, repo: &docket_core::Repository, main: &Path) {
+        let builds = main.join("builds");
+        if !builds.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return;
+        }
+        let targets: Vec<_> = repo
+            .list(None, None)
+            .into_iter()
+            .filter(|ticket| {
+                ticket.status() != docket_core::Status::Closed
+                    && builds
+                        .join(&ticket.id)
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.is_dir())
+            })
+            .map(|ticket| ticket.id.clone())
+            .collect();
+        if let Some(watch) = &self.stage_feed.watch {
+            for id in &targets {
+                let path = builds.join(id);
+                if let Err(error) = watch.directory(&path) {
+                    self.notices
+                        .push(format!("Could not watch {}: {error}.", path.display()));
+                }
+            }
+        }
+        self.stage_feed
+            .targets
+            .insert(repo.root.clone(), (main.to_owned(), targets));
+    }
+
     fn read_requests(&mut self, data: &Config) {
-        let requests = docket_platform::data_dir().and_then(|dir| {
-            self.observe(&dir);
-            docket_core::onboarding::pending(&dir, &data.routing)
-        });
+        let requests = docket_platform::data_dir()
+            .and_then(|dir| docket_core::onboarding::pending(&dir, &data.routing));
         match requests {
             Ok(entries) => self.requests = entries,
             Err(e) => self
@@ -327,11 +550,52 @@ impl Model {
                 .push(format!("Could not read repo requests: {e}")),
         }
     }
+    fn read_checkins(&mut self) {
+        let Ok(dir) = docket_platform::data_dir() else {
+            return;
+        };
+        // Slot ranking opens and appends wait history in this same directory.
+        // Only records consumed by the model can invalidate this snapshot.
+        for name in [
+            docket_core::store_paths::REQUESTS,
+            docket_core::checkins::REGISTRY_FILE,
+            docket_core::checkins::RECEIPT_FILE,
+        ] {
+            let path = dir.join(name);
+            if let Some(watch) = &self.watch
+                && let Err(error) = watch.file(&path)
+            {
+                self.notices
+                    .push(format!("Could not watch {}: {error}.", path.display()));
+            }
+        }
+        self.read_checkins_from(&dir);
+    }
+    fn read_checkins_from(&mut self, dir: &Path) {
+        let path = dir.join(docket_core::checkins::REGISTRY_FILE);
+        match docket_core::checkins::Registry::read(&path) {
+            Ok(registry) => self.checkins.registry = Ok(registry),
+            Err(_error) => {
+                let message = String::from("Could not read machine check-ins.");
+                self.checkins.registry = Err(message.clone());
+                self.notices.push(message);
+            }
+        }
+        self.checkins.receipt = docket_core::checkins::InstallReceipt::read(
+            &dir.join(docket_core::checkins::RECEIPT_FILE),
+        )
+        .into_iter()
+        .flatten()
+        .next();
+    }
     pub(super) fn read(config: &Path) -> Self {
         let mut model = Self::default();
         match Watch::new() {
             Ok(watch) => model.watch = Some(std::sync::Arc::new(watch)),
             Err(e) => model.notices.push(format!("Could not watch files: {e}.")),
+        }
+        if model.watch.is_some() {
+            model.stage_feed = StageFeed::new(&mut model.notices);
         }
         config.clone_into(&mut model.config_path);
         if let Some(parent) = config.parent() {
@@ -355,10 +619,11 @@ impl Model {
                 }
             })
             .and_then(|s| toml::from_str::<Config>(&s).map_err(std::io::Error::other));
-        if let Ok(data) = &config_data
-            && docket_platform::window_config().is_ok_and(|p| p == config)
-        {
-            model.read_requests(data);
+        if docket_platform::window_config().is_ok_and(|p| p == config) {
+            model.read_checkins();
+            if let Ok(data) = &config_data {
+                model.read_requests(data);
+            }
         }
         match config_data {
             Ok(data) if data.routing.repos.is_empty() && data.routing.watch.is_empty() => {
@@ -384,9 +649,7 @@ impl Model {
                             // A bare checkout or broken ticket can still have a usable remote.
                             // Never inherit a parent repo's remote from a missing checkout.
                             if root.join(".git").exists() {
-                                model
-                                    .remotes
-                                    .insert(root.clone(), crate::pulls::checkout(&root));
+                                model.read_remote(&root);
                             }
                             model.repos.push(Checkout {
                                 health: Health::Unreadable {
@@ -421,12 +684,35 @@ impl Model {
                 .push(format!("Could not read {}: {e}.", config.display())),
         }
         model.refresh_parking();
+        model.stages = model.stage_feed.read();
         let snapshot = model.feed.read();
         model.set_questions(snapshot);
         model
     }
+    pub(super) fn partial_questions(&self, root: &Path) -> &[UnreadableQuestion] {
+        self.unreadable_question_records
+            .get(root)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn incomplete_steps(&self, root: &Path) -> bool {
+        self.unreadable_steps.contains(root) || self.unreadable_step_records.contains_key(root)
+    }
+
+    pub(super) fn complete_steps(&self, root: &Path) -> &[docket_core::steps::OwnerStep] {
+        if self.incomplete_steps(root) {
+            return &[];
+        }
+        self.steps.get(root).map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn incomplete_questions(&self, root: &Path) -> bool {
+        self.unreadable_questions.contains(root) || !self.partial_questions(root).is_empty()
+    }
+
     pub(super) fn set_questions(&mut self, snapshot: QuestionSnapshot) {
         self.unreadable_questions = snapshot.failed;
+        self.unreadable_question_records = snapshot.unreadable;
         self.questions = snapshot.records;
         self.question_notices = snapshot.notices;
     }
@@ -462,6 +748,58 @@ mod tests {
             )]
         );
     }
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn loop_edits_do_not_invalidate_the_ticket_snapshot() {
+        use std::{
+            io::Write,
+            task::{Context, Waker},
+        };
+        let tmp = tempfile::tempdir().expect("fixture");
+        let root = tmp.path();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(root)
+                .status()
+                .expect("git")
+                .success()
+        );
+        let model_config = root.join("config.toml");
+        writeln!(
+            std::fs::File::create(&model_config).expect("config"),
+            "repos = ['{}']",
+            root.display()
+        )
+        .expect("config");
+        std::fs::create_dir(root.join("tickets")).expect("tickets");
+        std::fs::File::create(root.join("tickets/test-1.md")).expect("ticket").write_all(b"---\nid: test-1\ntitle: Test\ntype: task\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-19\nclosed: null\nclose_reason: null\n---\n").expect("ticket");
+        let build = root.join("builds/test-1");
+        std::fs::create_dir_all(&build).expect("build folder");
+        let model = Model::read(&model_config);
+        assert!(model.repos[0].readable().is_some());
+        let watch = model.watch.as_ref().expect("watch");
+        let poll = || std::pin::pin!(watch.changed()).poll(&mut Context::from_waker(Waker::noop()));
+        assert!(poll().is_pending());
+        let stage = build.join("loop.md");
+        let staged = build.join("new");
+        std::fs::File::create(&staged).expect("staged loop").write_all(concat!("# Loop: test-1 (factory blueprint pilot)\n",
+            r#"- Stage log: {"at":"2026-12-19T00:00:00Z","kind":"stage","to":"review","graph":"off-graph"}"#,
+            "\n").as_bytes()).expect("loop record");
+        std::fs::rename(&staged, &stage).expect("publish loop");
+        assert!(poll().is_pending(), "loop writes must not reload tickets");
+        let stages_watch = model.stage_feed.watch.as_ref().expect("stage watch");
+        assert!(
+            std::pin::pin!(stages_watch.changed())
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_ready()
+        );
+        assert_eq!(
+            model.stage_feed.read()[root]["test-1"],
+            crate::graph::stages::Stage::new("review", true)
+        );
+    }
+
     #[test]
     fn failed_repo_keeps_healthy_neighbor_and_empty_copy() {
         use std::io::Write;
@@ -551,5 +889,18 @@ mod tests {
             loading(Duration::from_millis(201)),
             Some("Reading tickets…")
         );
+    }
+    #[test]
+    fn corrupt_checkins_adds_notice_without_claiming_empty() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().expect("dir");
+        std::fs::File::create(dir.path().join(docket_core::checkins::REGISTRY_FILE))
+            .expect("create")
+            .write_all(b"{corrupt")
+            .expect("write");
+        let mut model = Model::default();
+        model.read_checkins_from(dir.path());
+        assert!(model.checkins.registry.is_err());
+        assert_eq!(model.notices, ["Could not read machine check-ins."]);
     }
 }

@@ -48,10 +48,31 @@ impl Session {
         self.app
             .update(|cx| docket_platform::copy_text(cx, "unchanged"));
         self.list_key("ctrl-c");
+        self.clipboard()
+    }
+    pub(super) fn clipboard(&mut self) -> Option<String> {
         self.app
             .update(|cx| docket_platform::paste_item(cx).and_then(|i| i.text()))
     }
 }
+#[test]
+fn command_copy_is_explicit_and_has_no_primary_selection() {
+    let mut s = Session::open();
+    s.app.update(|cx| {
+        cx.set_global(docket_platform::KeyMap::Command);
+        docket_platform::copy_text(cx, "before");
+    });
+    let start = s.text_at("Read me", 0);
+    let end = s.text_at("Read me", 6);
+    s.select_text(start, end);
+    assert_eq!(s.clipboard().as_deref(), Some("before"));
+    assert_eq!(s.app.update(|cx| docket_platform::primary_text(cx)), None);
+    s.list_key("ctrl-c");
+    assert_eq!(s.clipboard().as_deref(), Some("before"));
+    s.list_key("cmd-c");
+    assert_eq!(s.clipboard().as_deref(), Some("Read m"));
+}
+
 #[test]
 fn board_drag_does_not_open_but_small_motion_does() {
     let mut s = Session::sized(1198., 720.);
@@ -109,19 +130,15 @@ fn releasing_over_the_divider_finishes_the_drag() {
     let start = s.text_at("Read me", 0);
     let end = point(px(650.), start.y);
     s.select_text(start, end);
-    assert_eq!(
-        s.app
-            .update(|cx| docket_platform::primary_text(cx))
-            .as_deref(),
-        Some("Read me")
-    );
+    s.assert_primary("Read me");
+    assert_eq!(s.copied().as_deref(), Some("Read me"));
     assert_eq!(s.state().screen, "Dashboard");
 }
 #[test]
 fn list_id_selects_without_opening() {
     let mut s = Session::sized(1198., 720.);
     s.hit("List");
-    let pos = s.text_at("test-1.1  ·  Read me", 3);
+    let pos = s.text_at("test-1.1 · Read me", 3);
     s.multi(pos, 2, false);
     assert_eq!(s.state().screen, "List");
     assert_eq!(s.copied().as_deref(), Some("test-1.1"));
@@ -132,6 +149,7 @@ fn list_id_selects_without_opening() {
 fn answered_row_drag_copies_without_opening_and_click_opens_selectable_card() {
     let mut s = Session::sized(1198., 720.);
     let (_, id) = s.ask(None);
+    s.hit("Questions");
     s.hit("Accept");
     s.reveal("Answered", "›");
     s.hit("Answered");
@@ -158,7 +176,7 @@ fn copy_question_and_pull_without_visiting() {
     let mut s = Session::open();
     s.ask(None);
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
-    s.draw();
+    s.hit("Questions");
     let before = s.shell.update(&mut s.app, |s, _| s.history.len());
     let start = s.text_at("Publish?", 0);
     let end = s.text_at("Publish?", 7);
@@ -186,12 +204,7 @@ fn copy_across_document_paragraphs() {
     let start = s.text_at("First word here", 6);
     let end = s.text_at("Second line", 6);
     s.select_text(start, end);
-    assert_eq!(
-        s.app
-            .update(|cx| docket_platform::primary_text(cx))
-            .as_deref(),
-        Some("word here\nSecond")
-    );
+    s.assert_primary("word here\nSecond");
     assert_eq!(s.copied().as_deref(), Some("word here\nSecond"));
     s.side(gpui::NavigationDirection::Back);
     assert_eq!(s.state().screen, "Reading");
@@ -211,6 +224,11 @@ fn dragging_outside_scrolls_only_the_originating_document() {
         .write_all(body.as_bytes())
         .expect("body");
     s.hit("test-1.1");
+    // Scroll the link clear of the footer in this short viewport.
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.scroll.drawer.set_offset(point(px(0.), px(-86.)));
+    });
+    s.draw();
     s.hit("brief.md");
     let start = s.text_at("Paragraph 0", 0);
     s.press(start.x.into(), start.y.into());

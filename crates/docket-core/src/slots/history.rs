@@ -1,0 +1,295 @@
+//! The machine's wait history: one append-only file of JSON lines in docket's
+//! user data folder (spec decisions 15 and 24). Lines are appended, never
+//! rewritten. A line that does not parse, such as one cut short by a crash, is
+//! skipped on read.
+use super::{JobKind, Slot, Why};
+use docket_platform::FileStamp;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::{self, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// The history file's name in the data folder.
+pub const FILE: &str = "wait-history.jsonl";
+/// The machine lock's name beside it.
+pub const LOCK: &str = "wait-history.lock";
+
+/// One job event, as a history line logs it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Event {
+    Startable,
+    Waiting,
+    Granted,
+    Started,
+    Freed,
+    Lapsed,
+    Left,
+    Seen,
+    /// A change in collision evidence; not a slot transition.
+    Collision,
+    Redeemed,
+    Revoked,
+    LaunchFailed,
+}
+
+/// One history line. Each carries the job kind and the Go time it ranked with,
+/// so a replay does not depend on Go marks deleted at close.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WaitLine {
+    pub at: Timestamp,
+    pub event: Event,
+    /// The project's ticket prefix.
+    pub project: String,
+    pub ticket: String,
+    pub job: JobKind,
+    /// On a self-started finishing job, the last report round before it started (0 if none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_before_start: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<Slot>,
+    /// Place in line, 1 first, when the job waits or is granted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<usize>,
+    /// What decided a grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<Why>,
+    /// The Go clock the job ranked with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub go_at: Option<Timestamp>,
+    /// A start seen with no grant.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ungranted: bool,
+    /// The machine's total builds when a grant was made. Added after the first
+    /// history lines, so older granted lines lack it and their minutes are
+    /// unmeasured in the capacity report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<usize>,
+    /// The stopped turn on a fix grant, or the idle turn on a new launch's
+    /// first `started` line. Older versions logged the idle turn on `freed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_turn: Option<crate::herdr::BuildTurn>,
+    /// A `started` line for the first working turn of an already logged launch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continued: bool,
+    /// Local collision evidence. Distinct from the persisted admission grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collision: Option<super::collision::CollisionObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collision_roster: Option<super::collision::RosterMark>,
+    /// Input pin on an enforced grant and the same identity on launch facts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission: Option<super::admission::AdmissionGrant>,
+}
+
+impl WaitLine {
+    /// A line with only the fields every event carries.
+    #[must_use]
+    pub fn new(at: Timestamp, event: Event, project: &str, ticket: &str, job: JobKind) -> Self {
+        Self {
+            at,
+            event,
+            project: project.to_owned(),
+            ticket: ticket.to_owned(),
+            job,
+            report_before_start: None,
+            slot: None,
+            place: None,
+            why: None,
+            go_at: None,
+            ungranted: false,
+            total: None,
+            terminal_turn: None,
+            continued: false,
+            collision: None,
+            collision_roster: None,
+            admission: None,
+        }
+    }
+}
+
+/// The history file and its machine lock, in one folder.
+#[derive(Clone, Debug)]
+pub struct History {
+    dir: PathBuf,
+}
+
+/// A window's derived read cursor for the append-only history. CLI reads and
+/// reports can still read from scratch; this is never a source of slot state.
+#[derive(Debug, Default)]
+pub struct Cursor {
+    stamp: Option<FileStamp>,
+    complete_bytes: u64,
+    complete_lines: usize,
+    lines: Vec<WaitLine>,
+}
+
+impl Cursor {
+    /// Return the same sequence as a fresh read, decoding only appended bytes
+    /// for a growing file. Re-read a trailing unterminated line in case a
+    /// writer was still appending it at the unlocked observation.
+    /// # Errors
+    /// Fails when the history exists but cannot be read.
+    pub fn read(&mut self, history: &History) -> io::Result<&[WaitLine]> {
+        let mut file = match fs::File::open(history.path()) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                *self = Self::default();
+                return Ok(&self.lines);
+            }
+            result => result?,
+        };
+        let meta = file.metadata()?;
+        let stamp = FileStamp::of(&meta);
+        if stamp.is_some() && self.stamp == stamp {
+            return Ok(&self.lines);
+        }
+        let grew = stamp
+            .zip(self.stamp)
+            .is_some_and(|(stamped, old)| stamped.grew_since(old));
+        let (offset, keep) = if grew {
+            (self.complete_bytes, self.complete_lines)
+        } else {
+            (0, 0)
+        };
+        if offset != 0 {
+            file.seek(SeekFrom::Start(offset))?;
+        }
+        let length = meta
+            .len()
+            .checked_sub(offset)
+            .ok_or_else(|| io::Error::other("invalid history length"))?;
+        let mut text = String::new();
+        if u64::try_from(file.take(length).read_to_string(&mut text)?) != Ok(length) {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "history changed during read",
+            ));
+        }
+        let end = text.rfind('\n').map_or(0, |i| i.saturating_add(1));
+        let (complete, tail) = text.split_at(end);
+        let tail_bytes = u64::try_from(tail.len()).map_err(io::Error::other)?;
+        self.lines.truncate(keep);
+        self.lines
+            .extend(complete.lines().flat_map(serde_json::from_str::<WaitLine>));
+        self.complete_lines = self.lines.len();
+        self.complete_bytes = meta.len().saturating_sub(tail_bytes);
+        self.lines
+            .extend(tail.lines().flat_map(serde_json::from_str::<WaitLine>));
+        self.stamp = stamp;
+        Ok(&self.lines)
+    }
+}
+
+/// Held while a reader reads, ranks and appends. Dropping it releases the lock.
+#[derive(Debug)]
+pub struct MachineLock {
+    _file: fs::File,
+}
+
+impl History {
+    /// The history in `dir`, normally `docket_platform::data_dir()`.
+    #[must_use]
+    pub fn new(dir: &Path) -> Self {
+        Self {
+            dir: dir.to_owned(),
+        }
+    }
+
+    #[must_use]
+    pub fn path(&self) -> PathBuf {
+        self.dir.join(FILE)
+    }
+
+    /// Take the machine lock, waiting up to `wait` for another reader.
+    /// # Errors
+    /// Fails when the folder cannot be made, the lock cannot be opened, or
+    /// another reader holds it past `wait`.
+    pub fn lock(&self, wait: Duration) -> io::Result<MachineLock> {
+        fs::create_dir_all(&self.dir)?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join(LOCK))?;
+        crate::capacity::lock_within(&file, wait).map_err(|error| {
+            if error
+                .get_ref()
+                .and_then(|inner| inner.downcast_ref::<fs::TryLockError>())
+                .is_some()
+            {
+                io::Error::other("another docket process held the slot lock too long")
+            } else {
+                error
+            }
+        })?;
+        Ok(MachineLock { _file: file })
+    }
+
+    /// Every line that parses, in file order. A missing file is an empty history.
+    /// # Errors
+    /// Fails when the file exists but cannot be read.
+    pub fn read(&self) -> io::Result<Vec<WaitLine>> {
+        let text = match fs::read_to_string(self.path()) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            result => result?,
+        };
+        Ok(text
+            .lines()
+            .flat_map(serde_json::from_str::<WaitLine>)
+            .collect())
+    }
+
+    /// Append `lines` in one write. A previous write cut short keeps its own
+    /// line: a missing final newline is written first.
+    /// # Errors
+    /// Fails when the file cannot be opened, written or synced.
+    pub fn append(&self, lines: &[WaitLine]) -> io::Result<()> {
+        if lines.is_empty() {
+            return Ok(());
+        }
+        fs::create_dir_all(&self.dir)?;
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .read(true)
+            .open(self.path())?;
+        let mut text = String::new();
+        if !ends_in_newline(&mut file)? {
+            text.push('\n');
+        }
+        for line in lines {
+            text.push_str(&serde_json::to_string(line).map_err(io::Error::other)?);
+            text.push('\n');
+        }
+        file.write_all(text.as_bytes())?;
+        file.sync_data()
+    }
+
+    /// Append a successful rank's evidence while still holding the machine
+    /// lock. If a row or day exceeds its budget, leave a gap rather than a
+    /// partial snapshot. This best-effort stream is never read to grant slots.
+    /// # Errors
+    /// Fails if the evidence file cannot be created or appended.
+    pub fn append_capacity(
+        &self,
+        _lock: &MachineLock,
+        snapshot: &super::snapshot::Snapshot,
+    ) -> io::Result<()> {
+        super::capacity_journal::append(&self.dir, snapshot)
+    }
+}
+
+/// True for an empty file or one whose last byte is a newline.
+fn ends_in_newline(file: &mut fs::File) -> io::Result<bool> {
+    if file.metadata()?.len() == 0 {
+        return Ok(true);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0_u8; 1];
+    file.read_exact(&mut last)?;
+    Ok(last == *b"\n")
+}

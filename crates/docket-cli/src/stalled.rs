@@ -1,11 +1,14 @@
+mod board;
 use crate::{CliError, output};
+use board::Board;
 use docket_core::{
     Repository,
     coordinator::Config,
-    forge::{self, Remote, mentions, pull_identity},
+    forge::{self, pull_identity},
     herdr,
     question::Questions,
-    stalled::{Accounted, Evidence, account},
+    slots::collision::{PullPin, PullRoster, Settlement, Target},
+    stalled::{Accounted, Evidence},
     steps::Steps,
 };
 use docket_platform::checkout;
@@ -23,13 +26,33 @@ struct Pull {
     number: u64,
     url: String,
     head_ref_name: String,
+    #[serde(default)]
+    head_ref_oid: String,
     title: String,
-    body: String,
+    #[serde(default)]
+    files: Vec<ChangedFile>,
 }
 
-fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
-    let remote = Remote::parse(&checkout::remote_url(root)?);
-    let request = forge::open_pulls(remote.repo()?);
+#[derive(Deserialize)]
+struct ChangedFile {
+    path: String,
+}
+
+pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
+    pull_index(root).map(|index| index.mentions)
+}
+
+pub(super) struct PullIndex {
+    pub mentions: BTreeMap<String, u64>,
+    pub roster: Option<PullRoster>,
+    branches: Option<BTreeSet<String>>,
+}
+
+pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
+    let remote = Repository::code_remote(root)?;
+    let repo = remote.repo()?;
+    let at = jiff::Timestamp::now();
+    let request = forge::open_pulls(repo);
     let Ok(bytes) = forge::response(checkout::run(
         root,
         None,
@@ -44,17 +67,94 @@ fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
     };
     let mut seen = BTreeSet::new();
     let mut reviews = BTreeMap::new();
+    let mut branches = (pulls.len() < forge::MAX_ROWS).then(BTreeSet::new);
     for p in pulls {
         if pull_identity(&p.url)?.1 != p.number || !seen.insert(p.number) {
             return None;
         }
-        for text in [&p.head_ref_name, &p.title, &p.body] {
-            for id in mentions(text) {
+        let sent_back = !p.head_ref_oid.is_empty()
+            && matches!(
+                docket_core::pull::sent_back::read(&p.url, &p.head_ref_oid),
+                Ok(Some(_))
+            );
+        if !sent_back {
+            let paths = p.files.iter().map(|f| f.path.as_str());
+            for id in forge::review_tickets(&p.head_ref_name, &p.title, paths) {
                 reviews.insert(id, p.number);
             }
         }
+        if let Some(names) = &mut branches {
+            names.insert(p.head_ref_name);
+        }
     }
-    Some(reviews)
+    // A malformed collision-only pin must not erase the existing review lookup.
+    let roster = branches.as_ref().and_then(|_| {
+        let Ok(open) = serde_json::from_slice::<Vec<PullPin>>(&bytes) else {
+            return None;
+        };
+        open.iter()
+            .all(|p| repo.pull(p.number).eq_ignore_ascii_case(&p.url))
+            .then(|| PullRoster {
+                repo: repo.slug().to_ascii_lowercase(),
+                at,
+                open,
+            })
+    });
+    Some(PullIndex {
+        mentions: reviews,
+        roster,
+        branches,
+    })
+}
+
+/// Only used for open pins that disappeared. A bounded listing can confirm
+/// rows it returns; omitted rows are not closure evidence.
+pub(super) fn settlements(root: &Path, target: &Target) -> BTreeMap<u64, Settlement> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Outcome {
+        #[serde(flatten)]
+        pin: PullPin,
+        state: String,
+        merge_commit: Option<Merge>,
+    }
+    #[derive(Deserialize)]
+    struct Merge {
+        oid: String,
+    }
+    let Some(request) = forge::collision_outcomes(&target.repo) else {
+        return BTreeMap::new();
+    };
+    let Ok(bytes) = forge::response(checkout::run(
+        root,
+        None,
+        Duration::from_secs(5),
+        forge::LIST_LIMIT,
+        request,
+    )) else {
+        return BTreeMap::new();
+    };
+    let Ok(outcomes) = serde_json::from_slice::<Vec<Outcome>>(&bytes) else {
+        return BTreeMap::new();
+    };
+    outcomes
+        .into_iter()
+        .filter_map(|row| {
+            let (repo, number) = pull_identity(&row.pin.url)?;
+            if !repo.eq_ignore_ascii_case(&target.repo) || number != row.pin.number {
+                return None;
+            }
+            let result = match row.state.as_str() {
+                "CLOSED" => Settlement::Closed,
+                "MERGED" if !row.pin.base_ref_name.is_empty() => Settlement::Merged {
+                    commit: row.merge_commit?.oid,
+                    pin: row.pin,
+                },
+                _ => return None,
+            };
+            Some((number, result))
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -62,9 +162,15 @@ struct Row<'a> {
     id: &'a str,
     title: &'a str,
     accounted: Accounted,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unreadable_hold: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    send_back: Option<output::SendBack<'a>>,
 }
 #[derive(Serialize)]
 struct Report<'a> {
+    #[serde(flatten)]
+    board: Board<'a>,
     tickets: Vec<Row<'a>>,
     skipped: Vec<&'static str>,
 }
@@ -93,16 +199,31 @@ impl Report<'_> {
                 writeln!(out, "{indent}{} {} — {why}", row.id, row.title)?;
             }
         }
+        for row in &self.tickets {
+            if row.unreadable_hold {
+                writeln!(
+                    out,
+                    "{} {} — held: {}",
+                    row.id,
+                    row.title,
+                    docket_core::pickup::HOLD_UNREADABLE
+                )?;
+            }
+            if let Some(send_back) = &row.send_back {
+                send_back.human(&mut out, &format!("{}: ", row.id))?;
+            }
+        }
         writeln!(out, "{count} stalled")
     }
 }
 
-pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
+pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result<(), CliError> {
     let mut skipped = Vec::new();
     let config = Config::read()?;
     if config.is_parked(&repo.root) {
         return show(
             &Report {
+                board: Board::parked(),
                 tickets: Vec::new(),
                 skipped,
             },
@@ -120,19 +241,31 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     } else {
         (Vec::new(), Vec::new())
     };
-    let pulls = reviews(&repo.root).unwrap_or_else(|| {
+    let pulls = pull_index(&repo.root).unwrap_or_else(|| {
         skipped.push("Pull request read skipped.");
-        BTreeMap::new()
+        PullIndex {
+            mentions: BTreeMap::new(),
+            roster: None,
+            branches: None,
+        }
     });
-    let (terminals, capacity) = match herdr::snapshot() {
-        Ok(snapshot) => {
+    let pull_skip = skipped.first().copied();
+    let (terminals, capacity, live, owns) = match herdr::snapshot() {
+        Ok(mut snapshot) => {
+            snapshot.observe_repo(repo);
+            snapshot.inspect_usage_limits(repo);
             let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
             let capacity = limits.capacity(repo.prefix(), repo.repo_limit, Some(&snapshot.builds));
-            (Some(snapshot.ticket_terminals()), Some(capacity))
+            (
+                Some(snapshot.ticket_terminals()),
+                Some(capacity),
+                Some(snapshot.building_ids()),
+                output::queue_filter(repo, scope, Some(&snapshot))?,
+            )
         }
         Err(_unavailable) => {
             skipped.push("Terminals were not read.");
-            (None, None)
+            (None, None, None, output::queue_filter(repo, scope, None)?)
         }
     };
     let evidence = Evidence {
@@ -141,20 +274,50 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         questions: &questions,
         steps: &steps,
         holds: Some(&holds),
-        pulls,
+        pulls: pulls.mentions,
     };
-    let tickets = account(repo, &evidence)
+    // A job waiting in the wait history waits for a slot, prepared or not.
+    let slots = crate::slots::standings(&docket_core::capacity::Limits::read(
+        &docket_platform::window_config()?,
+    )?);
+    let (states, board) = if json {
+        board::observe(
+            repo,
+            &main,
+            &evidence,
+            live.as_ref(),
+            (pulls.branches.as_ref(), pull_skip),
+            &owns,
+            &slots,
+        )?
+    } else {
+        (
+            docket_core::stalled::account_slotted(repo, &evidence, jiff::Timestamp::now(), &slots),
+            Board::default(),
+        )
+    };
+    let tickets = states
         .into_iter()
+        .filter(|(id, _)| owns(id))
         .filter_map(|(id, accounted)| {
             let ticket = repo.get(&id)?;
             Some(Row {
                 id: &ticket.id,
                 title: &ticket.title,
                 accounted,
+                unreadable_hold: repo.unreadable_hold(&id),
+                send_back: output::SendBack::for_ticket(&questions, &id),
             })
         })
         .collect();
-    show(&Report { tickets, skipped }, json)
+    show(
+        &Report {
+            board,
+            tickets,
+            skipped,
+        },
+        json,
+    )
 }
 
 fn show(report: &Report<'_>, json: bool) -> Result<(), CliError> {
@@ -164,4 +327,260 @@ fn show(report: &Report<'_>, json: bool) -> Result<(), CliError> {
         report.human(io::stdout().lock())
     }
     .map_err(CliError::Stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Report, Row, board};
+    use docket_core::{
+        Repository,
+        herdr::{Build, Turn},
+        stalled::{Evidence, GATE_STALL_LIMIT_SECS, GateActivity, GateHolder, GateStallKind},
+    };
+    use serde::Deserialize;
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        fs,
+        io::Write,
+    };
+
+    #[derive(Deserialize)]
+    struct JsonReport {
+        board: String,
+        needs_attention: Vec<AttentionRow>,
+        skipped_builds: Vec<AttentionRow>,
+        tickets: Vec<TicketRow>,
+    }
+
+    #[derive(Deserialize)]
+    struct AttentionRow {
+        id: String,
+        kind: String,
+        terminal: String,
+        stall: Option<String>,
+        elapsed_minutes: Option<i64>,
+        holder: Option<HolderRow>,
+    }
+
+    #[derive(Deserialize)]
+    struct HolderRow {
+        pid: u32,
+        command: String,
+        worktree: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct TicketRow {
+        id: String,
+        accounted: AccountedRow,
+    }
+
+    #[derive(Deserialize)]
+    struct AccountedRow {
+        kind: String,
+    }
+
+    fn write_repo(root: &std::path::Path) -> Repository {
+        fs::create_dir_all(root.join("tickets")).unwrap();
+        let ticket = include_str!("../../docket-core/tests/fixtures/complete.ticket")
+            .replace("status: open", "status: in_progress")
+            .replace(
+                "close_reason: null",
+                "close_reason: null\ngo: {by: owner, at: '2026-12-18T01:00:00Z'}",
+            );
+        fs::File::create_new(root.join("tickets/test-1.md"))
+            .unwrap()
+            .write_all(ticket.as_bytes())
+            .unwrap();
+        Repository::load_with(root, Some(&[])).unwrap()
+    }
+
+    fn build_report<'a>(
+        repo: &'a Repository,
+        states: BTreeMap<String, docket_core::stalled::Accounted>,
+        board_state: board::Board<'a>,
+        skipped: Vec<&'static str>,
+    ) -> Report<'a> {
+        let tickets = states
+            .into_iter()
+            .filter_map(|(id, accounted)| {
+                let row = repo.get(&id)?;
+                Some(Row {
+                    id: &row.id,
+                    title: &row.title,
+                    accounted,
+                    unreadable_hold: repo.unreadable_hold(&id),
+                    send_back: None,
+                })
+            })
+            .collect();
+        Report {
+            board: board_state,
+            tickets,
+            skipped,
+        }
+    }
+
+    #[test]
+    fn gate_stalled_build_surfaces_in_needs_attention_and_human_report_even_when_pulls_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let repo = write_repo(root);
+
+        let started = 1_797_600_000_i64;
+        let evidence = Evidence {
+            terminals: Some(BTreeMap::from([(
+                "test-1".into(),
+                Build {
+                    terminal: "t8".into(),
+                    turn: Turn::Building,
+                    gate: Some(GateActivity {
+                        kind: GateStallKind::BlockedOnLock,
+                        started_at_secs: started,
+                        holder: GateHolder {
+                            pid: 77777,
+                            command: "sleep 30".into(),
+                            worktree: Some("/tmp/holder-wt".into()),
+                        },
+                    }),
+                    usage_limit: None,
+                },
+            )])),
+            ..Evidence::default()
+        };
+        let live = BTreeSet::from(["test-1".into()]);
+        let owns = |_: &str| true;
+        let past_limit = started + GATE_STALL_LIMIT_SECS + 120;
+
+        let (states, board_state) = board::observe_at_secs(
+            &repo,
+            root,
+            &evidence,
+            Some(&live),
+            (None, Some("Pull request read skipped.")),
+            &owns,
+            past_limit,
+        )
+        .unwrap();
+        let report = build_report(
+            &repo,
+            states,
+            board_state,
+            vec!["Pull request read skipped."],
+        );
+
+        let json: JsonReport =
+            serde_json::from_slice(&serde_json::to_vec(&report).unwrap()).unwrap();
+        assert_eq!(json.board, "work");
+        assert!(json.skipped_builds.is_empty());
+        assert_eq!(json.needs_attention.len(), 1);
+        let item = &json.needs_attention[0];
+        assert_eq!(item.id, "test-1");
+        assert_eq!(item.kind, "gate_stalled");
+        assert_eq!(item.terminal, "t8");
+        assert_eq!(item.stall.as_deref(), Some("blocked_on_lock"));
+        assert_eq!(item.elapsed_minutes, Some(47));
+        let holder = item.holder.as_ref().expect("holder details");
+        assert_eq!(holder.pid, 77777);
+        assert_eq!(holder.command, "sleep 30");
+        assert_eq!(holder.worktree.as_deref(), Some("/tmp/holder-wt"));
+        assert_eq!(json.tickets[0].id, "test-1");
+        assert_eq!(json.tickets[0].accounted.kind, "gate_stalled");
+
+        let mut human = Vec::new();
+        report.human(&mut human).unwrap();
+        let text = String::from_utf8(human).unwrap();
+        assert!(text.contains("test-1"), "{text}");
+        assert!(text.contains("77777"), "{text}");
+        assert!(text.contains("sleep 30"), "{text}");
+        assert!(text.contains("/tmp/holder-wt"), "{text}");
+        assert!(text.contains("1 stalled"), "{text}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn real_flock_observation_reaches_needs_attention_after_limit() {
+        use std::{process::Command, thread, time::Duration};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let lock = root.join("gate.lock");
+        let holder_wt = root.join("holder-wt");
+        fs::create_dir(&holder_wt).unwrap();
+        let repo = write_repo(root);
+
+        let mut holder = Command::new("flock")
+            .arg(&lock)
+            .args(["sleep", "5"])
+            .current_dir(&holder_wt)
+            .spawn()
+            .unwrap();
+        thread::sleep(Duration::from_millis(150));
+        let mut waiter = Command::new("flock")
+            .arg(&lock)
+            .args(["true"])
+            .current_dir(root)
+            .spawn()
+            .unwrap();
+        thread::sleep(Duration::from_millis(150));
+
+        let observed = docket_platform::gate_locks::inspect(&[waiter.id()]);
+        drop(waiter.kill());
+        drop(holder.kill());
+        drop(waiter.wait());
+        drop(holder.wait());
+
+        let raw = observed
+            .get(&waiter.id())
+            .cloned()
+            .expect("expected Linux flock detection");
+        drop(
+            Command::new("kill")
+                .arg(raw.holder.pid.to_string())
+                .status(),
+        );
+        let activity = GateActivity::from_platform(raw);
+        let holder_pid = activity.holder.pid;
+        let started = activity.started_at_secs;
+        let evidence = Evidence {
+            terminals: Some(BTreeMap::from([(
+                "test-1".into(),
+                Build {
+                    terminal: "t8".into(),
+                    turn: Turn::Building,
+                    gate: Some(activity),
+                    usage_limit: None,
+                },
+            )])),
+            ..Evidence::default()
+        };
+        let live = BTreeSet::from(["test-1".into()]);
+        let owns = |_: &str| true;
+        let (states, board_state) = board::observe_at_secs(
+            &repo,
+            root,
+            &evidence,
+            Some(&live),
+            (None, Some("Pull request read skipped.")),
+            &owns,
+            started + GATE_STALL_LIMIT_SECS + 60,
+        )
+        .unwrap();
+        let report = build_report(&repo, states, board_state, vec![]);
+        let json: JsonReport =
+            serde_json::from_slice(&serde_json::to_vec(&report).unwrap()).unwrap();
+        assert_eq!(json.board, "work");
+        assert_eq!(json.needs_attention.len(), 1);
+        let holder_row = json.needs_attention[0].holder.as_ref().unwrap();
+        assert_eq!(holder_row.pid, holder_pid);
+        assert!(
+            holder_row.command.contains("sleep 5"),
+            "{}",
+            holder_row.command
+        );
+        assert_eq!(
+            holder_row.worktree.as_deref(),
+            Some(holder_wt.to_str().unwrap())
+        );
+    }
 }

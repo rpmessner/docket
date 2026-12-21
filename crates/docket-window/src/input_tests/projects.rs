@@ -1,6 +1,8 @@
 use super::*;
 use crate::pulls::tests::{SAMPLE, stub};
 
+mod order;
+
 fn projects(width: f32, total: usize) -> Session {
     let mut s = Session::sized(width, 689.);
     s.shell.update(&mut s.app, |shell, _| {
@@ -59,7 +61,7 @@ fn three_projects(width: f32) -> Session {
                     .success()
             );
         }
-        let template = include_str!("../../../docket-core/tests/fixtures/canonical.ticket");
+        let template = COMPLETE;
         for (file, text) in [
             (
                 "test-1",
@@ -108,20 +110,21 @@ fn three_projects(width: f32) -> Session {
 fn ticket_filter_clicks() {
     for width in [658., 1198.] {
         let mut s = Session::sized(width, 689.);
-        for label in ["Blocked only", "All work", "Show Done", "Hide Done"] {
+        for label in ["Blocked only", "Show Done"] {
+            let check = format!("{label} check");
             s.hit(label);
-            s.draw();
-            assert!(!s.visible(label));
+            assert!(s.visible(&check));
+            s.hit(label);
+            assert!(!s.visible(&check));
         }
         s.hit("Blocked only");
-        s.draw();
         s.hit("Clear filters");
-        s.draw();
         assert!(s.visible("Blocked only"));
+        assert!(!s.visible("Blocked only check"));
         let mut s = three_projects(width);
         s.hit("List");
         s.draw();
-        for label in ["Blocked", "Building"] {
+        for label in ["Blocked", "Building", "Stalled"] {
             s.hit(label);
             s.draw();
         }
@@ -129,7 +132,7 @@ fn ticket_filter_clicks() {
         s.hit("Ready");
         s.draw();
         assert!(!s.visible("Section alpha"));
-        s.hit("Done");
+        s.hit("List status Done");
         s.draw();
         s.hit("Status");
         s.draw();
@@ -162,7 +165,7 @@ fn grouped_finders() {
             capture(&mut s, &format!("{label}-{tab}"));
             assert!(s.visible("Section alpha"), "{label} {tab}");
             let first = s.bounds("Section alpha");
-            assert_eq!(first.left(), px(16.), "{label} {tab}");
+            assert_eq!(first.left(), px(23.), "{label} {tab}");
             assert!(
                 first.top() < s.bounds("Section beta").top(),
                 "{label} {tab}"
@@ -197,7 +200,7 @@ fn grouped_finders() {
 fn grouped_board_mixes_lanes_and_epic_tiles() {
     let mut s = three_projects(1198.);
     docket_core::Repository::write(&s.dir.path().join("beta"), |repo| {
-        let mut done = repo.new_task("Published".into(), Some("beta-1".into()))?;
+        let mut done = proposed_task(repo, "Published".into(), Some("beta-1".into()))?;
         done.blocked_by.push("beta-1.1".into());
         done.transition(docket_core::status::Event::Close, "2026-12-14");
         done.close_reason = Some("Done".into());
@@ -246,9 +249,11 @@ fn grouped_board_reader_keeps_its_checkout_through_history() {
     assert_eq!(s.state().ticket_selection.as_deref(), Some("alpha-1.1"));
     s.side(gpui::NavigationDirection::Back);
     s.side(gpui::NavigationDirection::Forward);
-    s.hit("Approve");
+    s.reader_action("Approve");
     assert!(s.dir.path().join("alpha/.git/docket/go/alpha-1.1").exists());
     assert!(!s.dir.path().join("gamma/.git/docket/go/alpha-1.1").exists());
+    s.hit("Undo Go");
+    assert!(!s.dir.path().join("alpha/.git/docket/go/alpha-1.1").exists());
 }
 
 #[test]
@@ -263,6 +268,173 @@ fn grouped_backlog_writes_to_the_row_checkout() {
         let ticket = repo.get(&format!("{name}-2")).expect("ticket");
         assert_eq!(ticket.own_go().is_some(), name == "alpha");
     }
+}
+
+const REST: [&str; 7] = [
+    "atlas",
+    "beacon",
+    "relay",
+    "studio",
+    "form-engine-playground",
+    "docs",
+    "orbit",
+];
+
+fn overflow_names(width: f32) -> [&'static str; 7] {
+    [
+        if width < 860. {
+            "atlas"
+        } else {
+            "observatory-infrastructure-dashboard"
+        },
+        "analytics-console",
+        "build-automation",
+        "form-engine-playground",
+        "customer-account-service",
+        "notification-delivery-api",
+        "docs",
+    ]
+}
+
+fn seven_projects(width: f32, names: [&str; 7], first_waiting: usize) -> Session {
+    let mut s = Session::sized(width, 689.);
+    s.ask(None);
+    s.shell.update(&mut s.app, |shell, cx| {
+        let model = shell.model.as_mut().unwrap();
+        let sample = model.questions.remove(&s.dir.path().join("alpha")).unwrap();
+        model.repos.clear();
+        for name in names {
+            let root = s.dir.path().join(name);
+            fs::create_dir_all(root.join("tickets")).unwrap();
+            model.add_repo(docket_core::Repository::load(&root).unwrap());
+        }
+        for (name, n) in names.iter().skip(first_waiting).zip([3, 2, 1]) {
+            model.questions.insert(
+                s.dir.path().join(name),
+                sample.iter().cycle().take(n).cloned().collect(),
+            );
+        }
+        cx.notify();
+    });
+    s.draw();
+    s.hit("Project picker");
+    s.draw();
+    for name in &names[1..3] {
+        s.hit(&format!("Pin {name}"));
+        s.draw();
+    }
+    s.list_key("escape");
+    s.draw();
+    s
+}
+
+fn assert_project_mark(s: &mut Session, frame: &str, name: &str) {
+    let monogram = crate::theme::Theme::monogram(name);
+    let mark = s.bounds(&format!("project mark {name} {monogram}"));
+    // Hit targets measure inside the 1px border of the 22x18 badge.
+    assert_eq!(mark.size.width, px(20.));
+    assert!(s.bounds(frame).contains(&mark.center()), "{frame}: {name}");
+}
+
+#[test]
+fn project_marks_in_shortcuts_picker_and_menu() {
+    for width in [658., 1198.] {
+        let mut s = seven_projects(width, REST, 1);
+        capture(&mut s, &format!("rest-{width}"));
+        for name in &REST[1..4] {
+            assert_project_mark(&mut s, name, name);
+        }
+        for name in &REST[4..] {
+            assert!(!s.visible(name));
+        }
+        assert_project_mark(&mut s, "atlas", "atlas");
+        s.hit("Project picker");
+        s.assert_menu_stays_open("Choose atlas");
+        capture(&mut s, &format!("menu-{width}"));
+        for name in REST {
+            assert_project_mark(&mut s, &format!("Choose {name}"), name);
+        }
+        assert!(!s.visible("project mark All projects AP"));
+        s.hit("All projects");
+        s.draw();
+        assert!(!s.visible("project mark All projects AP"));
+    }
+}
+
+#[test]
+fn small_project_picker_marks_only_a_named_project() {
+    for width in [658., 1198.] {
+        let mut s = projects(width, 2);
+        assert_project_mark(&mut s, "repo frame alpha", "alpha");
+        for name in ["alpha", "beta"] {
+            let button = s.bounds(&format!("repo frame {name}"));
+            assert!(button.contains(&s.bounds(name).center()));
+            assert!(button.right() <= s.bounds("Project picker").left());
+        }
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell
+                .model
+                .as_mut()
+                .unwrap()
+                .parked
+                .insert(s.dir.path().join("alpha"));
+            cx.notify();
+        });
+        s.draw();
+        assert!(s.visible("Project picker"));
+        assert!(!s.visible("project mark alpha AL") && !s.visible("project mark Projects PR"));
+    }
+}
+
+#[test]
+fn project_marks_leave_room_for_overflow_and_shorten_long_names() {
+    for (width, shown, more) in [
+        (658., 2, "+3 more need you"),
+        // The Pairing icon takes build-automation's room; it opens from "+3 more"
+        // (`pinned_project_opens_from_more`).
+        (1198., 1, "+3 more need you"),
+    ] {
+        let names = overflow_names(width);
+        let mut s = seven_projects(width, names, 3);
+        s.shell.update(&mut s.app, |shell, _| {
+            shell
+                .machines
+                .strip_fixture(&["laptop", "workbench", "long-machine-name"]);
+        });
+        s.draw();
+        capture(&mut s, &format!("overflow-{width}"));
+        let mut right = s.bounds("Project scroller").left();
+        for name in &names[1..=shown] {
+            assert_project_mark(&mut s, name, name);
+            let button = s.bounds(name);
+            assert!(right <= button.left());
+            let text = s.bounds(&format!("project text {name}"));
+            assert!(text.right() <= button.right());
+            right = button.right();
+        }
+        assert!(s.bounds("project text analytics-console").size.width < px(100.));
+        for name in names.iter().skip(shown.saturating_add(1)) {
+            assert!(!s.visible(name), "{width} {name}");
+        }
+        assert_project_mark(&mut s, names[0], names[0]);
+        assert!(right <= s.bounds(more).left());
+        assert!(s.bounds(more).right() <= s.bounds("Project picker").left());
+        assert!(s.bounds("Project picker").right() <= px(width));
+    }
+}
+
+/// The pinned project the Pairing button leaves off the 1198 bar (docket-6wr) still opens
+/// from "+3 more"; it waits on nobody, so it follows the waiting ones.
+#[test]
+fn pinned_project_opens_from_more() {
+    let mut s = seven_projects(1198., overflow_names(1198.), 3);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell
+            .machines
+            .strip_fixture(&["laptop", "workbench", "long-machine-name"]);
+    });
+    s.draw();
+    s.opens_from_more("+3 more need you", "build-automation", false);
 }
 
 fn waiting_projects(width: f32) -> Session {
@@ -366,7 +538,8 @@ fn one_needs_you_count_opens_the_breakdown() {
                 if mode == "light" {
                     model.theme = crate::theme::Theme::parse(
                         "background='#ffffff'\nforeground='#202030'\nlighter_background='#eeeeff'\nselection='#ddddee'\nlight_foreground='#454555'\naccent='#2154aa'\nyellow='#865000'\nred='#ad2350'\ngreen='#006644'\nblue='#334488'",
-                    );
+                    )
+                    .pinned();
                 }
                 shell.start_pulls(cx);
             });
@@ -381,12 +554,15 @@ fn one_needs_you_count_opens_the_breakdown() {
             s.draw();
             capture(&mut s, &format!("{width}-{mode}-details"));
             assert!(s.visible("Approve"));
-            for label in ["Questions", "Your steps", "Pull requests", "Work approvals"] {
-                if !s.visible(label) {
-                    s.bounds("› pending 1");
-                    s.reveal(label, "›");
-                }
-                assert!(s.visible(&format!("{label} badge 1")), "{label}");
+            s.hit("Needs you");
+            s.bounds("Needs you badge 4");
+            for group in [
+                "Questions 1",
+                "Your steps 1",
+                "Pull requests 1",
+                "Go approvals 1",
+            ] {
+                s.bounds(group);
             }
             s.hit("beta");
             s.hit("Project picker");
@@ -401,7 +577,7 @@ fn one_needs_you_count_opens_the_breakdown() {
 }
 
 #[test]
-fn pull_decisions_do_not_use_ticket_status_colours() {
+fn mergeable_pull_uses_the_ready_colour() {
     let mut s = Session::sized(658., 689.);
     s.ask(None);
     stub(s.dir.path(), &format!("echo '{SAMPLE}'"));
@@ -411,17 +587,19 @@ fn pull_decisions_do_not_use_ticket_status_colours() {
     s.hit("needs you alpha");
     s.draw();
     assert!(s.visible("Approve"));
-    let (png, colors) = s.shell.update(&mut s.app, |shell, _| {
-        (
-            shell.shot().unwrap(),
-            shell.model.as_ref().unwrap().theme.colors,
-        )
-    });
+    let colors = s.window_theme().colors;
+    let png = s.shell.update(&mut s.app, |shell, _| shell.shot().unwrap());
     let frame = image::load_from_memory(&png).unwrap().into_rgb8();
-    for color in colors {
-        let [_, r, g, b] = color.to_be_bytes();
-        assert!(!frame.pixels().any(|p| p.0 == [r, g, b]), "{color:x}");
-    }
+    let [_, ready, _] = colors;
+    let [_, r, g, b] = ready.to_be_bytes();
+    // Count the vertical card stripe, not a connection dot in the header.
+    assert!(
+        frame
+            .rows()
+            .filter(|row| row.clone().any(|p| p.0 == [r, g, b]))
+            .count()
+            > 80
+    );
 }
 
 #[test]
@@ -429,10 +607,19 @@ fn wide_project_badges() {
     let mut s = waiting_projects(1198.);
     capture(&mut s, "1198-badges");
     let mut left = px(0.);
-    for (name, count) in [("project-05", 3), ("project-06", 2), ("project-03", 1)] {
+    for (name, index, count) in [
+        ("project-05", 3, 3),
+        ("project-06", 4, 2),
+        ("project-03", 1, 1),
+    ] {
         let button = s.bounds(name);
         assert!(button.origin.x >= left);
-        assert!(button.contains(&s.bounds(&format!("{name} badge {count}")).center()));
+        assert!(
+            button.contains(
+                &s.bounds(&format!("repo {index} needs you {count}"))
+                    .center()
+            )
+        );
         left = button.right();
     }
     assert!(left <= s.bounds("Project picker").origin.x);
@@ -440,7 +627,7 @@ fn wide_project_badges() {
         s.hit(name);
         s.draw();
         assert_eq!(s.state().repo.as_deref(), Some(name));
-        assert!(!s.visible(name));
+        assert!(s.visible(name));
     }
 }
 
@@ -468,26 +655,27 @@ fn parked_pin_does_not_take_a_shortcut_or_overflow_slot() {
 fn narrow_project_badges() {
     let mut s = waiting_projects(658.);
     capture(&mut s, "658-badges");
-    assert!(s.bounds("project-05").right() <= s.bounds("project-06").left());
-    assert!(s.bounds("project-06").right() <= s.bounds("project-03").left());
-    assert!(s.bounds("project-03").right() <= s.bounds("Project picker").left());
+    assert!(s.bounds("project-02").right() <= s.bounds("Project picker").left());
     assert!(s.bounds("Project picker").right() <= px(658.));
     assert!(!s.visible("Global coordinator: Herdr offline"));
-    let mut s = waiting_projects(520.);
-    let more = "+2 more need you";
     let top = s.bounds("project-05");
-    assert!(top.contains(&s.bounds("project-05 badge 3").center()));
-    assert!(top.origin.x >= px(0.) && top.right() <= s.bounds(more).origin.x);
-    assert!(!s.visible("project-06") && !s.visible("project-03"));
+    assert!(top.contains(&s.bounds("repo 3 needs you 3").center()));
+    assert!(top.origin.x >= px(0.) && top.right() <= s.bounds("project-06").origin.x);
+    assert!(s.bounds("project-06").right() <= s.bounds("project-03").left());
+    let mut s = waiting_projects(520.);
+    let more = "+3 more need you";
+    assert!(s.visible("All projects tab"));
+    assert!(!s.visible("project-05"));
     assert!(s.bounds("Project picker").right() <= px(520.));
     assert!(s.bounds(more).right() <= s.bounds("Project picker").origin.x);
     s.hit(more);
     s.draw();
     capture(&mut s, "520-overflow");
+    assert!(s.bounds("Choose project-05").bottom() <= s.bounds("Choose project-06").origin.y);
     assert!(s.bounds("Choose project-06").bottom() <= s.bounds("Choose project-03").origin.y);
     assert!(s.bounds("Choose project-03").bottom() <= s.bounds("All projects").origin.y);
     s.list_key("enter");
-    assert_eq!(s.state().repo.as_deref(), Some("project-06"));
+    assert_eq!(s.state().repo.as_deref(), Some("project-05"));
 }
 
 #[test]
@@ -526,7 +714,11 @@ fn twenty_projects() {
         assert_eq!(s.state().repo.as_deref(), Some("project-19"));
         s.hit("Project picker");
         s.draw();
+        s.list_key("1");
+        s.list_key("9");
         s.hit("Unpin project-19");
+        s.list_key("backspace");
+        s.list_key("backspace");
         s.list_key("down");
         s.list_key("enter");
         assert_eq!(s.state().repo.as_deref(), Some("alpha"));
@@ -564,10 +756,10 @@ fn all_projects_restores_the_project_card_and_draft() {
         r#""body":"""#,
         &format!(r#""body":"{}""#, "Read me.\\n\\n".repeat(50)),
     );
-    stub(s.dir.path(), &format!("echo '{listing}'"));
+    stub(s.dir.path(), &format!("printf '%s' '{listing}'"));
     s.hit("Pull requests");
     s.draw();
-    s.hit("pull row");
+    s.hit("pull title slot");
     s.shell.update(&mut s.app, |shell, _| {
         shell.scroll.pull_card.set_offset(point(px(0.), px(-60.)));
     });
@@ -599,6 +791,33 @@ fn all_projects_restores_the_project_card_and_draft() {
 }
 
 #[test]
+fn all_projects_question_opens_its_own_ticket_for_approval() {
+    for (width, link) in [(658., "evidence"), (1198., "question ticket test-1.1")] {
+        let mut s = projects(width, 5);
+        let (_, id) = s.ask(None);
+        s.hit("beta");
+        s.hit("Project picker");
+        s.hit("All projects");
+        s.hit(&format!("decision alpha {id}"));
+        s.hit(link);
+        assert!(s.state().all_projects);
+        s.bounds("reader Not decided");
+        s.reader_action("Approve");
+        s.bounds("reader Approved");
+        for project in ["alpha", "beta"] {
+            let repo = docket_core::Repository::load(&s.dir.path().join(project)).unwrap();
+            assert_eq!(
+                repo.get("test-1.1").unwrap().own_go().is_some(),
+                project == "alpha"
+            );
+        }
+        s.hit("Undo Go");
+        s.hit("Close");
+        s.bounds("Back to list");
+    }
+}
+
+#[test]
 fn all_projects_keeps_ticket_project_and_routes_decisions() {
     let mut s = projects(1198., 5);
     let (store, id) = s.ask(None);
@@ -609,7 +828,9 @@ fn all_projects_keeps_ticket_project_and_routes_decisions() {
     s.hit("All projects");
     s.draw();
     assert!(s.state().all_projects);
+    s.hit("Questions");
     capture(&mut s, "all-questions");
+    s.copy_number("test-1.1");
     s.hit("Question alpha");
     s.draw();
     s.hit("Accept");
@@ -634,13 +855,24 @@ fn all_projects_keeps_ticket_project_and_routes_decisions() {
     s.draw();
     assert!(s.visible("Pull alpha #7"));
     capture(&mut s, "all-pulls");
+    s.copy_number("test-1.1");
     s.hit("Pull beta #7");
     s.draw();
     capture(&mut s, "beta-pull");
+    s.hit("Close");
+    s.draw();
+    let approve = s.bounds("Approve").center();
+    assert!(s.bounds("Pull beta #7").contains(&approve));
     s.hit("Approve");
     s.draw();
+    assert_eq!(s.state().decisions, "Pulls");
     let other = docket_core::question::Questions::open(&s.dir.path().join("beta")).expect("beta");
     assert_approved(&other, "https://github.com/demo/beta/pull/7", HEAD);
+    let alpha = docket_core::pull::receipt::Store::local(ALPHA_PULL, store.root(), false).unwrap();
+    assert_ne!(
+        alpha.check(HEAD),
+        docket_core::pull::receipt::Verdict::OwnerApproved
+    );
     assert_eq!(store.list().expect("alpha").len(), 1);
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
 }

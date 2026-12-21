@@ -10,8 +10,8 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-client = ["dep:tempfile"]
-window = ["client", "dep:docket-fsm", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:gpui_platform_apple", "dep:image", "dep:notify-rust", "dep:rustix", "dep:notify"]
+client = ["dep:tempfile", "dep:rustix", "dep:nix", "dep:serde", "dep:serde_json"]
+window = ["client", "dep:docket-fsm", "dep:async-io", "dep:gpui", "dep:gpui_platform", "dep:gpui_platform_apple", "dep:image", "dep:notify-rust", "dep:notify", "dep:block2", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-user-notifications", "dep:async-channel", "dep:async-lock"]
 
 [dependencies]
 tempfile = { version = "3.27", optional = true }
@@ -19,20 +19,33 @@ async-io = { version = "2.6", optional = true }
 gpui = { version = "0.3", optional = true }
 gpui_platform = { version = "0.3", features = ["test-support"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
-rustix = { version = "1.1", features = ["fs"], optional = true }
+rustix = { version = "1.1", features = ["fs", "process"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.30", default-features = false, features = ["socket"], optional = true }
+rustix = { version = "1.1", features = ["net", "termios"], optional = true }
+serde = { version = "1.0", features = ["derive"], optional = true }
+serde_json = { version = "1.0", optional = true }
 gpui_platform = { version = "0.3", features = ["wayland"], optional = true }
 notify-rust = { version = "4.19", optional = true }
 
 # Without font-kit the macOS platform installs a no-op text system and draws no text.
 [target.'cfg(target_os = "macos")'.dependencies]
+async-channel = { version = "2.5", optional = true }
+async-lock = { version = "3.5", optional = true }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSString", "NSError", "NSUUID"], optional = true }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter"], optional = true }
+block2 = { version = "0.6.2", optional = true }
+objc2 = { version = "0.6.5", optional = true }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSResponder", "NSEvent", "block2", "objc2-core-foundation"], optional = true }
 notify = { version = "8.2", default-features = false, features = ["macos_fsevent"], optional = true }
 docket-fsm = { version = "0.1.0", path = "../docket-fsm", optional = true }
 gpui_platform = { version = "0.3", features = ["font-kit"], optional = true }
 gpui_platform_apple = { version = "0.3", features = ["font-kit"], optional = true }
 
 [dev-dependencies]
+async-channel = "2.5"
+async-lock = "3.5"
 docket-fsm = { version = "0.1.0", path = "../docket-fsm" }
 tempfile = "3.27"
 

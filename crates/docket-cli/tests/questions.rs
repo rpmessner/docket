@@ -1,3 +1,5 @@
+#[cfg(unix)]
+mod executable;
 mod support;
 #[cfg(test)]
 mod tests {
@@ -63,13 +65,16 @@ mod tests {
             assert_eq!(out.status.code(), Some(2), "{out:?}");
         }
         fn ask(&self) -> String {
+            self.ask_titled("Merge?")
+        }
+        fn ask_titled(&self, title: &str) -> String {
             let output = self
                 .cmd(&[
                     "new",
                     "--ticket",
                     "test-1",
                     "--title",
-                    "Merge?",
+                    title,
                     "--kind",
                     "confirm",
                     "--ask",
@@ -86,6 +91,140 @@ mod tests {
     fn success(output: &Output) -> Question {
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice(&output.stdout).expect("JSON")
+    }
+    fn ask_text<'a>(ticket: &'a str, title: &'a str, ask: &'a str) -> [&'a str; 9] {
+        [
+            "new", "--ticket", ticket, "--title", title, "--kind", "text", "--ask", ask,
+        ]
+    }
+    #[test]
+    fn an_exact_repeat_returns_the_earlier_answer_without_filing() {
+        let repo = Repo::new();
+        let original = repo.ok(&ask_text("test-1", "Export format", "Which format?"));
+        let id = &original.header.id;
+        repo.ok(&["answer", id, "--owner", "Use CSV"]);
+
+        let out = repo
+            .cmd(&ask_text("test-1", " Export format ", "Which format?\n"))
+            .output()
+            .expect("repeat");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        let refusal = String::from_utf8(out.stderr).expect("refusal");
+        assert!(
+            refusal.contains(id) && refusal.contains("Use CSV"),
+            "{refusal}"
+        );
+        let out = repo.cmd(&["ls", "--json"]).output().expect("list");
+        assert!(out.status.success(), "{out:?}");
+        let questions: Vec<Question> = serde_json::from_slice(&out.stdout).expect("list JSON");
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0].header.status, State::Answered);
+    }
+    fn add_second_ticket(repo: &Repo) {
+        seed(
+            &repo.cwd.join("tickets/test-2.md"),
+            &include_str!("../../docket-core/tests/fixtures/canonical.ticket")
+                .replace("test-1", "test-2"),
+        );
+    }
+    #[test]
+    fn a_standing_answer_is_reused_across_tickets_until_reopened() {
+        let repo = Repo::new();
+        add_second_ticket(&repo);
+        let earlier = repo.ok(&ask_text("test-1", "Export format", "Which format?"));
+        let id = &earlier.header.id;
+        repo.refused(&["answer", id, "--always", "Use CSV"]);
+        repo.ok(&["answer", id, "--owner", "--always", "Use CSV"]);
+
+        let args = ask_text("test-2", "Export format", "Which format?");
+        let out = repo.cmd(&args).output().expect("repeat");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let refusal = String::from_utf8(out.stderr).expect("refusal");
+        assert!(
+            refusal.contains("Standing answer")
+                && refusal.contains(id)
+                && refusal.contains("Use CSV"),
+            "{refusal}"
+        );
+        let out = repo.cmd(&["ls", "--json"]).output().expect("list");
+        let questions: Vec<Question> = serde_json::from_slice(&out.stdout).expect("list JSON");
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0].header.status, State::Answered);
+
+        repo.ok(&["reopen", id, "--owner"]);
+        repo.ok(&["answer", id, "--owner", "Use TSV"]);
+        assert_eq!(repo.ok(&args).header.status, State::Open);
+    }
+    #[test]
+    fn a_standing_answer_wins_and_names_the_earlier_local_answer() {
+        let repo = Repo::new();
+        add_second_ticket(&repo);
+        let args = ask_text("test-1", "Export format", "Which format?");
+        let local = repo.ok(&args).header.id;
+        repo.ok(&["answer", &local, "--owner", "Use TSV"]);
+        let standing = repo
+            .ok(&ask_text("test-2", "Export format", "Which format?"))
+            .header
+            .id;
+        repo.ok(&["answer", &standing, "--owner", "--always", "Use CSV"]);
+
+        let out = repo.cmd(&args).output().expect("repeat");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let refusal = String::from_utf8(out.stderr).expect("refusal");
+        assert!(
+            refusal.contains(&format!("Standing answer ({standing}): Use CSV")),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains(&format!("Earlier answer on this ticket: {local}")),
+            "{refusal}"
+        );
+    }
+    #[test]
+    fn near_matches_other_tickets_and_withdrawals_can_still_be_filed() {
+        let repo = Repo::new();
+        add_second_ticket(&repo);
+        let original = ask_text("test-1", "Export format", "Which format?");
+        let first = repo.ok(&original);
+        repo.ok(&["answer", &first.header.id, "--owner", "Use XLSX"]);
+        repo.ok(&["reopen", &first.header.id, "--owner"]);
+        repo.ok(&["withdraw", &first.header.id]);
+        let second = repo.ok(&original);
+        repo.ok(&["answer", &second.header.id, "--owner", "Use CSV"]);
+        for args in [
+            ask_text("test-1", "Export format", "Which  format?"),
+            ask_text("test-1", "Export Format", "Which format?"),
+            ask_text("test-2", "Export format", "Which format?"),
+        ] {
+            assert_eq!(repo.ok(&args).header.status, State::Open);
+        }
+    }
+    #[test]
+    fn always_cannot_refuse_or_be_saved_on_a_confirmation() {
+        let repo = Repo::new();
+        add_second_ticket(&repo);
+        let title = "Publish the timetable?";
+        let ask = "Ready to send it to stations?";
+        let text = repo.ok(&ask_text("test-1", title, ask));
+        repo.ok(&["answer", &text.header.id, "--owner", "--always", "yes"]);
+        for ticket in ["test-1", "test-2"] {
+            let mut args = ask_text(ticket, title, ask);
+            args[6] = "confirm";
+            let confirm = repo.ok(&args);
+            let id = &confirm.header.id;
+            repo.refused(&["answer", id, "--owner", "--always", "--accept"]);
+            repo.refused(&["answer", id, "--owner", "--always", "yes"]);
+            assert_eq!(repo.ok(&["show", id]).header.status, State::Open);
+            repo.ok(&["answer", id, "--owner", "--accept"]);
+            let out = repo.cmd(&args).output().expect("repeat confirm");
+            assert_eq!(out.status.code(), Some(2), "{out:?}");
+            let refusal = String::from_utf8(out.stderr).expect("refusal");
+            assert!(
+                refusal.contains(id) && refusal.contains("accepted"),
+                "{refusal}"
+            );
+        }
     }
     mod design;
     const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -417,11 +556,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn answer_delivery_requires_a_configured_common_directory() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::fs::symlink;
         let repo = Repo::new();
         let other = Repo::new();
         let hc = repo.cwd.join("hc");
-        seed(
+        crate::executable::install(
             &hc,
             r#"#!/bin/sh
 case "$1" in
@@ -430,8 +569,8 @@ case "$1" in
  send) echo "$*" >> "$HOME/messages"; echo '{}' ;;
 esac
 "#,
+            0o700,
         );
-        fs::set_permissions(hc, fs::Permissions::from_mode(0o700)).expect("mode");
         let run = |cwd: &Path, args: &[&str]| {
             repo.cmd(args)
                 .current_dir(cwd)
@@ -484,22 +623,29 @@ esac
         fs::remove_file(&config).expect("replace config");
         symlink(&repo.cwd, repo.cwd.join("alias")).expect("alias");
         seed(&config, "repos = ['~/alias']\ncoordinator = 't1'");
-        answer(&repo.cwd, &repo.ask(), true);
+        answer(
+            &repo.cwd,
+            &repo.ask_titled("Delivery through an alias"),
+            true,
+        );
         repo.git(&["worktree", "add", "-q", "--orphan", "-b", "topic", "linked"]);
-        answer(&repo.cwd.join("linked"), &repo.ask(), true);
+        answer(
+            &repo.cwd.join("linked"),
+            &repo.ask_titled("Delivery from a linked checkout"),
+            true,
+        );
     }
 
     #[cfg(unix)]
     #[test]
     fn answer_prefers_same_asker_then_falls_back_without_private_text() {
-        use std::os::unix::fs::PermissionsExt;
         #[derive(serde::Deserialize)]
         struct Outcome {
             delivered: bool,
         }
         let repo = Repo::new();
         let hc = repo.cwd.join("hc");
-        seed(
+        crate::executable::install(
             &hc,
             r#"#!/bin/sh
 case "$1" in
@@ -508,8 +654,8 @@ case "$1" in
  send) echo "$*" > message; echo '{}' ;;
 esac
 "#,
+            0o700,
         );
-        fs::set_permissions(hc, fs::Permissions::from_mode(0o700)).expect("mode");
         fs::create_dir(repo.cwd.join("docket")).expect("config");
         seed(
             &repo.cwd.join("docket/config.toml"),
@@ -530,7 +676,7 @@ esac
         for name in ["builder", "renamed"] {
             let q = success(&run(
                 &[
-                    "new", "--ticket", "test-1", "--kind", "text", "--title", "Test", "--ask",
+                    "new", "--ticket", "test-1", "--kind", "text", "--title", name, "--ask",
                     "what?",
                 ],
                 "builder",
@@ -571,7 +717,6 @@ esac
     #[cfg(unix)]
     #[test]
     fn sends_only_after_publication_and_notifies_on_reopen() {
-        use std::os::unix::fs::PermissionsExt;
         let repo = Repo::new();
         fs::create_dir(repo.cwd.join("docket")).expect("config");
         seed(
@@ -579,16 +724,16 @@ esac
             &format!("repos = ['{}']", repo.cwd.display()),
         );
         let hc = repo.cwd.join("hc");
-        seed(
+        crate::executable::install(
             &hc,
             r#"#!/bin/sh
 case "$1" in
   get) printf '{"address":"t99","name":"builder","status":{"app":"claude-code","state":"%s"},"foreground":{"name":"claude"},"state":"live"}' "${TEST_STATE:-working}" ;;
-  send) cp .git/docket/questions/*.md delivered; echo "$*" > message; exit 1 ;;
+  send) /bin/cp .git/docket/questions/*.md delivered; echo "$*" > message; exit 1 ;;
 esac
 "#,
+            0o755,
         );
-        fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).expect("mode");
         let path =
             std::env::join_paths([repo.cwd.as_path(), Path::new("/usr/bin")]).expect("paths");
         let run = |args: &[&str]| {
@@ -738,11 +883,12 @@ esac
     #[cfg(unix)]
     #[test]
     fn unavailable_herdr_does_not_hold_creation() {
-        use std::os::unix::fs::PermissionsExt;
         let repo = Repo::new();
-        let hc = repo.cwd.join("hc");
-        seed(&hc, "#!/bin/sh\nexec sleep 3\n");
-        fs::set_permissions(hc, fs::Permissions::from_mode(0o755)).expect("mode");
+        crate::executable::install(
+            &repo.cwd.join("hc"),
+            "#!/bin/sh\nexec /bin/sleep 3\n",
+            0o755,
+        );
         let path =
             std::env::join_paths([repo.cwd.as_path(), Path::new("/usr/bin")]).expect("paths");
         let start = std::time::Instant::now();

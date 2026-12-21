@@ -1,14 +1,16 @@
+mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
     use std::{
         fs,
         io::Write,
-        process::{Command, Output},
+        process::{Child, Command, Output, Stdio},
     };
     use tempfile::TempDir;
 
-    const ORIGINAL: &str = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+    const ORIGINAL: &str = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+    use super::fixtures::proposal;
     struct Repo(TempDir);
     impl Repo {
         fn new() -> Self {
@@ -27,15 +29,24 @@ mod tests {
                 .expect("file")
                 .write_all(ORIGINAL.as_bytes())
                 .expect("seed");
-            write!(
-                fs::File::create_new(root.join("foreman.toml")).expect("config"),
-                "[[repos]]\nkey = 'test'\npath = '{}'\nprefix = 'test'\ntickets = 'files'\n",
-                root.display()
-            )
-            .expect("config");
+            // The same registry under both names, so a foreman comparison run reads it too.
+            for name in ["projects.toml", "foreman.toml"] {
+                write!(
+                    fs::File::create_new(root.join(name)).expect("config"),
+                    "[[repos]]\nkey = 'test'\npath = '{}'\nprefix = 'test'\ntickets = 'files'\n",
+                    root.display()
+                )
+                .expect("config");
+            }
             Self(dir)
         }
         fn run(&self, bin: &str, args: &[&str]) -> Output {
+            self.run_in_zone(bin, args, "UTC")
+        }
+        fn run_in_zone(&self, bin: &str, args: &[&str], zone: &str) -> Output {
+            self.command(bin, args, zone).output().expect("CLI")
+        }
+        fn command(&self, bin: &str, args: &[&str], zone: &str) -> Command {
             let mut command = Command::new(bin);
             if bin == env!("CARGO_BIN_EXE_docket") {
                 command.envs(super::support::sandbox(self.0.path()));
@@ -43,12 +54,13 @@ mod tests {
             command
                 .args(args)
                 .current_dir(self.0.path())
-                .env("TZ", "UTC")
+                .env("TZ", zone)
+                .env("DOCKET_CONFIG_DIR", self.0.path())
                 .env("FOREMAN_CONFIG_DIR", self.0.path())
                 .env("XDG_CONFIG_HOME", self.0.path())
-                .env_remove("FOREMAN_ACTOR")
-                .output()
-                .expect("CLI")
+                .env_remove("DOCKET_ACTOR")
+                .env_remove("FOREMAN_ACTOR");
+            command
         }
         fn ok(&self, args: &[&str]) -> String {
             let output = self.run(env!("CARGO_BIN_EXE_docket"), args);
@@ -61,6 +73,68 @@ mod tests {
     }
 
     #[test]
+    fn note_author_ignores_foreman_actor() {
+        let repo = Repo::new();
+        let bin = env!("CARGO_BIN_EXE_docket");
+        for (envs, text, author) in [
+            (&[][..], "plain", "user"),
+            (&[("FOREMAN_ACTOR", "old")][..], "legacy", "user"),
+            (
+                &[("DOCKET_ACTOR", "new"), ("FOREMAN_ACTOR", "old")][..],
+                "both",
+                "new",
+            ),
+        ] {
+            let output = repo
+                .command(bin, &["note", "test-1", text], "UTC")
+                .envs(envs.iter().copied())
+                .output()
+                .expect("CLI");
+            assert!(output.status.success(), "{output:?}");
+            assert!(
+                repo.file("test-1")
+                    .lines()
+                    .any(|line| line.ends_with(&format!(" {author}: {text}"))),
+                "{text}: {}",
+                repo.file("test-1")
+            );
+        }
+    }
+
+    #[test]
+    fn note_dates_match_local_date() {
+        let repo = Repo::new();
+        // UTC-10 then UTC+14: different calendar days even if we cross midnight.
+        let [west, east] = ["Pacific/Honolulu", "Pacific/Kiritimati"].map(|zone| {
+            let local_date = || {
+                let output = repo.run_in_zone("/bin/date", &["+%F"], zone);
+                assert!(output.status.success(), "{output:?}");
+                String::from_utf8(output.stdout).expect("date")
+            };
+            let before = local_date();
+            let output = repo.run_in_zone(
+                env!("CARGO_BIN_EXE_docket"),
+                &["note", "test-1", zone],
+                zone,
+            );
+            assert!(output.status.success(), "{output:?}");
+            let after = local_date();
+            let ticket = repo.file("test-1");
+            let suffix = format!(" user: {zone}");
+            let day = ticket
+                .lines()
+                .find_map(|line| line.strip_prefix("- ")?.strip_suffix(&suffix))
+                .expect("saved note");
+            assert!(
+                [before.trim(), after.trim()].contains(&day),
+                "{zone}: {day}"
+            );
+            day.to_owned()
+        });
+        assert_ne!(west, east);
+    }
+
+    #[test]
     fn check_and_repair_legacy_rows_and_warn_on_closed_dependants() {
         let repo = Repo::new();
         let check = || repo.ok(&["check", "--json"]);
@@ -70,7 +144,7 @@ mod tests {
         assert_eq!(repo.ok(&["park-unmarked"]).trim(), "[]");
         assert_eq!(repo.ok(&["ready", "--unmarked"]).trim(), "[]");
         assert!(!check().contains("park-unmarked"));
-        let new = repo.ok(&["new", "Child", "--parent", "test-1"]);
+        let new = repo.ok(&["new", "Child", "--body", proposal(), "--parent", "test-1"]);
         assert!(new.contains(r#""status":"deferred""#));
         for status in ["open", "in_progress"] {
             assert!(
@@ -85,6 +159,69 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_directly_approved_task_does_not_grant_its_child_go() {
+        let repo = Repo::new();
+        fs::File::create_new(repo.0.path().join("tickets/test-1.1.md"))
+            .unwrap()
+            .write_all(
+                ORIGINAL
+                    .replace("id: test-1", "id: test-1.1")
+                    .replace("parent: null", "parent: test-1")
+                    .as_bytes(),
+            )
+            .unwrap();
+        repo.ok(&["go", "test-1", "--owner"]);
+        assert!(!repo.ok(&["ready", "--go", "--json"]).contains("test-1.1"));
+        repo.ok(&["close", "test-1", "--reason", "Parent work finished"]);
+        assert_eq!(repo.ok(&["ready", "--go", "--json"]).trim(), "[]");
+    }
+
+    #[test]
+    fn check_warns_about_open_children_of_closed_tasks() {
+        #[derive(serde::Deserialize)]
+        struct Check {
+            valid: bool,
+            #[serde(default)]
+            warnings: Vec<String>,
+        }
+        let repo = Repo::new();
+        for (id, kind, status, parent) in [
+            ("test-1", "task", "closed", "null"),
+            ("test-1.1", "task", "open", "test-1"),
+            ("test-1.2", "task", "in_progress", "test-1"),
+            ("test-1.3", "task", "closed", "test-1"),
+            ("test-1.4", "task", "deferred", "test-1"),
+            ("test-1.5", "task", "open", "test-1.1"),
+            ("test-2", "epic", "closed", "null"),
+            ("test-2.1", "task", "open", "test-2"),
+        ] {
+            let text = ORIGINAL
+                .replace("id: test-1", &format!("id: {id}"))
+                .replace("type: task", &format!("type: {kind}"))
+                .replace("status: open", &format!("status: {status}"))
+                .replace("parent: null", &format!("parent: {parent}"));
+            fs::File::create(repo.0.path().join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        let check: Check = serde_json::from_str(&repo.ok(&["check", "--json"])).unwrap();
+        assert!(check.valid);
+        assert_eq!(
+            check
+                .warnings
+                .iter()
+                .filter(|line| line.contains("closed parent"))
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "open ticket test-1.1 has closed parent test-1",
+                "open ticket test-1.2 has closed parent test-1",
+            ]
+        );
+    }
+
+    #[test]
     fn finished_epic_notice_only_on_last_close_and_check() {
         #[derive(serde::Deserialize)]
         struct Closed {
@@ -96,7 +233,7 @@ mod tests {
         let check = || repo.ok(&["check", "--json"]);
         assert!(!check().contains("epic test-1:"));
         for title in ["Build", "Verify"] {
-            repo.ok(&["new", title, "--parent", "test-1"]);
+            repo.ok(&["new", title, "--body", proposal(), "--parent", "test-1"]);
         }
         let close = |id| {
             let output = repo.run(
@@ -293,7 +430,7 @@ mod tests {
         repo.ok(&["update", "test-1", "--type", "epic"]);
         repo.ok(&["go", "test-1", "--owner"]);
         assert!(
-            repo.ok(&["new", "Child", "--parent", "test-1"])
+            repo.ok(&["new", "Child", "--body", proposal(), "--parent", "test-1"])
                 .contains(r#""go_from":"test-1""#)
         );
         let child = || repo.ok(&["show", "test-1.1", "--json"]);
@@ -327,7 +464,14 @@ mod tests {
             );
             let mark = repo.ok(&["go", "test-1", "--owner"]);
             assert!(mark.contains(r#""by":"owner""#));
-            assert_eq!(repo.ok(&["show", "test-1"]), mark);
+            assert!(!mark.contains("proposal_complete"));
+            assert_eq!(
+                repo.ok(&["show", "test-1"]),
+                mark.replace(
+                    "}\n",
+                    ",\"proposal_complete\":true,\"visual\":\"no\",\"visual_quote\":null}\n"
+                )
+            );
             assert_eq!(
                 repo.ok(&["ready", "--go", "--json"]),
                 repo.ok(&["ls", "--json"])
@@ -409,7 +553,7 @@ mod tests {
         let id = "test-1";
         pair.docket.ok(&["go", id, "--owner"]);
         let first = pair.compare(&["note", id, "first"], id);
-        assert!(first.contains("Hello.\n\n## Notes\n- "));
+        assert!(first.contains("No\n\n## Notes\n- "));
         assert!(first.ends_with(" user: first\n"));
         pair.compare(
             &["update", id, "--body", "## Notes \t\nold\n\n## Next\ntext"],
@@ -425,7 +569,10 @@ mod tests {
         let id = "test-1";
         let child = "test-1.1";
         pair.docket.ok(&["go", id, "--owner"]);
-        pair.compare(&["new", "child", "--parent", id], child);
+        pair.compare(
+            &["new", "child", "--body", proposal(), "--parent", id],
+            child,
+        );
         let added = pair.compare(&["dep", "add", id, child], id);
         assert!(added.contains(r#"blocked_by: ["test-1.1"]"#));
         let before = pair.docket.file(child);
@@ -461,6 +608,8 @@ mod tests {
             &[
                 "new",
                 "Write",
+                "--body",
+                proposal(),
                 "--parent",
                 "test-1",
                 "--status",
@@ -472,7 +621,15 @@ mod tests {
         );
         assert!(child.contains("parent: test-1\n"));
         pair.compare(
-            &["new", "--title", "Nested", "--parent", "test-1.2"],
+            &[
+                "new",
+                "--title",
+                "Nested",
+                "--body",
+                proposal(),
+                "--parent",
+                "test-1.2",
+            ],
             "test-1.2.1",
         );
     }
@@ -484,7 +641,7 @@ mod tests {
             id: String,
         }
         let pair = Pair::new();
-        let args = ["new", "Root", "--json"];
+        let args = ["new", "Root", "--body", proposal(), "--json"];
         let create = |repo: &Repo, bin: &str| {
             let output = repo.run(bin, &args);
             assert!(output.status.success(), "{output:?}");
@@ -529,7 +686,7 @@ mod tests {
                 "--discovered-from",
                 "test-x",
                 "--body",
-                "Replacement",
+                &format!("Replacement\n{}", proposal()),
             ],
             "test-1",
         );
@@ -577,23 +734,136 @@ mod tests {
             repo.ok(&["stage", "test-1", "--", value]);
             assert!(repo.file("test-1").contains(&format!("stage: \"{value}\"")));
         }
+        repo.ok(&["go", "test-1", "--owner"]);
         repo.ok(&["update", "test-1", "--body", "---\nTitle\n---"]);
         assert!(repo.file("test-1").ends_with("\n\n---\nTitle\n---\n"));
+    }
+
+    struct Writer(Child);
+
+    impl Writer {
+        fn start(repo: &Repo) -> Self {
+            use std::io::{BufRead as _, BufReader};
+            let mut child = Self(
+                Command::new(std::env::current_exe().expect("test executable"))
+                    .args(["--exact", "tests::writer_subprocess", "--nocapture"])
+                    .env("DOCKET_TEST_LOCK_WRITER", "1")
+                    .current_dir(repo.0.path())
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .expect("start writer"),
+            );
+            let output = BufReader::new(child.0.stdout.as_mut().expect("writer stdout"));
+            assert!(
+                output
+                    .lines()
+                    .any(|line| line.expect("writer output") == "lock held")
+            );
+            child
+        }
+    }
+
+    impl Drop for Writer {
+        fn drop(&mut self) {
+            drop(self.0.kill());
+            drop(self.0.wait());
+        }
+    }
+
+    #[test]
+    fn writer_subprocess() {
+        if std::env::var_os("DOCKET_TEST_LOCK_WRITER").is_none() {
+            return;
+        }
+        let root = std::env::current_dir().expect("repo root");
+        docket_core::Repository::write(&root, |_| {
+            use std::io::Read as _;
+            writeln!(std::io::stdout().lock(), "lock held")?;
+            std::io::stdin().read_exact(&mut [0])?;
+            Err(std::io::Error::other("test writer released"))
+        })
+        .expect_err("test writer does not publish");
+    }
+
+    #[test]
+    fn next_cli_write_recovers_after_killed_writer() {
+        let repo = Repo::new();
+        let mut writer = Writer::start(&repo);
+        writer.0.kill().expect("kill writer");
+        assert!(!writer.0.wait().expect("reap writer").success());
+        repo.ok(&["stage", "test-1", "recovered"]);
+        assert!(repo.file("test-1").contains("stage: \"recovered\""));
+    }
+
+    #[test]
+    fn next_cli_write_succeeds_after_writer_unwinds() {
+        let repo = Repo::new();
+        let result = std::panic::catch_unwind(|| {
+            docket_core::Repository::write(repo.0.path(), |_| {
+                std::panic::resume_unwind(Box::new("test writer unwinds"));
+            })
+        });
+        assert!(result.is_err());
+        repo.ok(&["stage", "test-1", "recovered"]);
+    }
+
+    #[test]
+    fn live_writer_keeps_the_checkout_lock() {
+        let repo = Repo::new();
+        let writer = Writer::start(&repo);
+        let lock = repo.0.path().join(".git/.docket-write-lock");
+        let output = repo.run(
+            env!("CARGO_BIN_EXE_docket"),
+            &["stage", "test-1", "blocked"],
+        );
+        assert!(!output.status.success());
+        assert_eq!(repo.file("test-1"), ORIGINAL);
+        assert!(lock.is_dir());
+        let error = String::from_utf8(output.stderr).expect("stderr");
+        assert!(error.contains(".docket-write-lock"), "{error}");
+        assert!(error.contains(&format!("PID {}", writer.0.id())), "{error}");
+        assert!(error.contains("held for"), "{error}");
+    }
+
+    #[test]
+    fn write_holds_only_the_docket_lock() {
+        let repo = Repo::new();
+        let root = repo.0.path();
+        fs::File::create_new(root.join("docket.toml"))
+            .expect("config")
+            .write_all(b"prefix = 'test'\n")
+            .expect("write config");
+        let git = root.join(".git");
+        let docket_lock = git.join(".docket-write-lock");
+        let old_lock = git.join(".foreman-write-lock");
+        docket_core::Repository::write(root, |snapshot| {
+            assert!(docket_lock.is_dir());
+            assert!(!old_lock.exists(), "write took the retired lock");
+            let mut ticket = snapshot.get("test-1").expect("seed").clone();
+            ticket.stage = Some("fresh".into());
+            Ok(ticket)
+        })
+        .expect("write");
+        assert!(repo.file("test-1").contains("stage: \"fresh\""));
+        assert!(!docket_lock.exists());
     }
 
     #[test]
     fn busy_lock_and_invalid_options_do_not_change_files() {
         let repo = Repo::new();
-        let lock = repo.0.path().join(".git/.foreman-write-lock");
-        fs::create_dir(&lock).expect("lock");
         let bin = env!("CARGO_BIN_EXE_docket");
+        let git = repo.0.path().join(".git");
+        let lock = git.join(".docket-write-lock");
+        fs::create_dir(&lock).expect("lock");
+        let output = repo.run(bin, &["stage", "test-1", "stale"]);
+        assert!(!output.status.success(), "{output:?}");
         assert!(
-            !repo
-                .run(bin, &["stage", "test-1", "stale"])
-                .status
-                .success()
+            String::from_utf8(output.stderr)
+                .expect("stderr")
+                .contains(".docket-write-lock")
         );
-        fs::remove_dir(lock).expect("lock still present");
+        fs::remove_dir(&lock).expect("lock still present");
         for (key, value) in [
             ("--status", "parked"),
             ("--priority", "5"),
@@ -608,6 +878,11 @@ mod tests {
             );
         }
         assert_eq!(repo.file("test-1"), ORIGINAL);
+        let old_lock = git.join(".foreman-write-lock");
+        fs::create_dir(&old_lock).expect("retired lock");
+        repo.ok(&["stage", "test-1", "fresh"]);
+        assert!(!lock.exists());
+        assert!(old_lock.is_dir());
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! No polling, unchecked file opens or clipboard substitution on hosts without these services.
 use crate::Notification;
+use std::io;
 #[cfg(not(target_os = "macos"))]
-use std::fs::File;
-use std::{io, path::Path};
+use std::{fs::File, path::Path};
 
 /// # Errors
 /// Refuse the read until descriptor-relative traversal is available.
@@ -16,7 +16,7 @@ pub fn open_beneath(_: &Path, _: &Path) -> io::Result<File> {
 
 /// # Errors
 /// No desktop delivery backend is available.
-pub fn notify(_: &Notification) -> io::Result<()> {
+pub(crate) fn notify(_: &Notification) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "desktop notifications are unavailable",
@@ -41,6 +41,12 @@ impl Watch {
     /// # Errors
     /// No watch can be constructed on this backend.
     pub fn directory(&self, _: &Path) -> io::Result<()> {
+        match *self {}
+    }
+
+    /// # Errors
+    /// No watch can be constructed on this backend.
+    pub fn file(&self, _: &Path) -> io::Result<()> {
         match *self {}
     }
 

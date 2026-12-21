@@ -1,8 +1,13 @@
-//! Keep the column headings outside the single scrolling stack of project rows.
+//! One scrolling board, with fixed headings aligned to the nonempty state lanes.
+pub(crate) mod sections;
+pub(crate) mod standalone;
+use crate::theme::Icon;
 use crate::{Event, Shell, list::mode, overview::Item, theme::Theme};
 use docket_core::graph::{
     EpicGroup, State,
-    dashboard::{Card, Dashboard, Row, Scope, project_board_with_waits, projects_with_waits},
+    dashboard::{
+        BoardWaits, Card, Header, Lane, Scope, Unreadable, display_board, projects_with_waits,
+    },
 };
 use gpui::{Div, SharedString, div, prelude::*, px, rgb};
 
@@ -11,67 +16,136 @@ pub(crate) const UNASSIGNED: &str = "@none";
 
 pub(crate) use docket_core::graph::dashboard::{Project, projects};
 
+pub(crate) type Dashboard<'a> = docket_core::graph::dashboard::Dashboard<'a, 6>;
+type Row<'a> = docket_core::graph::dashboard::Row<'a, 6>;
+
+fn visible_lane(header: &Header, mode: mode::State) -> bool {
+    mode.visible(header.lane.state())
+        && (header.count > 0
+            || !matches!(header.lane, Lane::SlotWait | Lane::Tickets(State::Stalled)))
+}
+
+fn count_cell() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(69.))
+        .min_w_0()
+        .truncate()
+}
+
+pub(super) fn map_heading(name: &str, title: String, t: Theme) -> Div {
+    let row = div().text_size(px(13.)).line_height(px(18.));
+    if name == "Finished" {
+        return row.text_color(rgb(t.muted)).child(
+            div()
+                .map(crate::hit!("Board heading Finished"))
+                .child(title),
+        );
+    }
+    let label = title.replacen(" (", " epics (", 1);
+    row.flex()
+        .items_center()
+        .pr_2()
+        .gap_1()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .map(crate::hit!(format!("Board heading {name}")))
+                .child(label),
+        )
+        .children(crate::list::COLUMNS.into_iter().map(|state| {
+            count_cell()
+                .gap(px(3.))
+                .text_size(px(11.5))
+                .text_color(rgb(t.color(state)))
+                .child(t.state_mark_sized(state, 10.))
+                .child(state.label())
+        }))
+}
+
 impl Item for Project {
+    const BOARD: bool = true;
     fn id(&self) -> &str {
         self.id.as_deref().unwrap_or(UNASSIGNED)
     }
     fn group(&self) -> EpicGroup {
         self.summary.group
     }
-    fn content(&self, t: Theme) -> Div {
-        let total = self.summary.total;
-        let done = self.summary.closed;
-        let title = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(div().flex_1().min_w_0().child(if self.id.is_none() {
-                "No epic".to_owned()
-            } else {
-                self.title.clone()
-            }));
-        let number = div().flex_none().text_color(rgb(t.muted));
+    fn content(&self, t: Theme, badge: Option<Div>, _selected: bool) -> Div {
+        let row = div().flex().items_center().gap_1();
+        let title = if self.id.is_none() {
+            "No epic".to_owned()
+        } else {
+            self.title.clone()
+        };
+        let number = self.id.as_ref().map(|id| {
+            div()
+                .flex()
+                .when(badge.is_some(), Styled::flex_wrap)
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .child(
+                    t.ticket_id_cached(div().min_w_0().truncate(), true)
+                        .child(id.clone()),
+                )
+                .map(crate::hit!(format!("Reveal number {id}")))
+                .child(crate::number::beside_number(id, t))
+                .children(badge)
+        });
         if self.group() == EpicGroup::Finished {
-            let count = if self.id.is_none() {
-                format!("{total} closed")
-            } else {
-                total.to_string()
-            };
-            return title.child(number.child(count));
+            return row
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(title)
+                        .map(crate::hit!(format!("title {}", self.id()))),
+                )
+                .children(number)
+                .when(self.id.is_none(), |d| {
+                    d.child(format!("{} closed", self.summary.closed))
+                });
         }
+        let row = row.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(title)
+                .children(number),
+        );
         if self.counts == [0; 4] {
-            return title.child(number.text_xs().child(format!("{done}/{total} closed")));
+            return row.child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                "{}/{} closed",
+                self.summary.closed, self.summary.total
+            )));
         }
-        let mut lanes = div().grid().grid_cols(2).gap_1().text_xs();
-        for ((state, label), count) in crate::list::COLUMNS
-            .into_iter()
-            .zip(["Blocked", "Ready", "Building", "Done"])
-            .zip(self.counts)
-        {
-            if state == State::Closed && count != done {
-                continue;
-            }
-            lanes = lanes.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex_none()
-                            .size_2()
-                            .rounded_full()
-                            .bg(rgb(t.color(state))),
-                    )
-                    .child(format!("{label} {count}")),
-            );
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(title.child(number.text_xs().child(format!("{done}/{total} done"))))
-            .child(lanes)
+        row.children(
+            crate::list::COLUMNS
+                .into_iter()
+                .zip(self.counts)
+                .map(|(state, count)| {
+                    let cell = count_cell().h(px(34.)).rounded(px(4.));
+                    if state == State::Closed && count != self.summary.closed {
+                        return cell;
+                    }
+                    let color = t.color(state);
+                    cell.bg(rgb(if count == 0 {
+                        t.inset_fill()
+                    } else {
+                        t.wash(color, 12)
+                    }))
+                    .map(crate::hit!(format!("{} {state:?} {count}", self.id())))
+                    .text_color(rgb(if count == 0 { t.muted } else { color }))
+                    .child(count.to_string())
+                }),
+        )
     }
 }
 
@@ -88,18 +162,16 @@ impl Shell {
         repo: &'a docket_core::Repository,
         scope: Scope<'_>,
     ) -> Dashboard<'a> {
-        let mut board = project_board_with_waits(
-            repo,
-            self.board_claims(repo).as_ref(),
-            scope,
-            &self.slot_waits(repo),
-        );
+        let active = self.board_claims(repo, false);
+        let mut board = display_board(repo, active.as_ref(), scope, &self.board_waits(repo));
         let review: std::collections::BTreeSet<_> = repo.review_edges().map(|(_, id)| id).collect();
-        let mut count = 0_usize;
         for row in &mut board.rows {
             for (header, cell) in board.headers.iter().zip(&mut row.cells) {
                 for card in &mut cell.cards {
-                    if header.state != State::Closed
+                    if card.unreadable.is_some() {
+                        continue;
+                    }
+                    if header.lane.state() != State::Closed
                         && let Some(build) = self.terminals.get(&card.ticket.id)
                         && build.turn != docket_core::herdr::Turn::Building
                     {
@@ -107,12 +179,14 @@ impl Shell {
                             || docket_core::pickup::Pickup::from(build.turn),
                             |model| {
                                 model
-                                    .pickup(
+                                    // Show the stopped turn, not its next dispatch requirement.
+                                    .pickup_with_design(
                                         &self.pulls,
                                         &repo.root,
                                         card.ticket,
                                         false,
                                         Some(build),
+                                        None,
                                     )
                                     .state
                             },
@@ -127,32 +201,25 @@ impl Shell {
                     } else if review.contains(card.ticket.id.as_str()) {
                         card.detail = format!("{} · in review", card.ticket.id);
                         card.compact = Some("in review".into());
-                        if header.state == State::Ready {
-                            count = count.saturating_add(1);
-                        }
                     }
                 }
             }
         }
-        let [_, ready, _, _] = &mut board.headers;
-        if count > 0 {
-            ready.title = if count == ready.count {
-                "In review"
-            } else {
-                "Ready / in review"
-            };
-        }
+        crate::results::label_board(self.checkout_questions(&repo.root), &mut board);
         board
     }
-    // Only the Board groups stopped claims with running builds. Preserve real waits.
+    // A stopped turn can still be assigned work. Keep that Board group unless
+    // the claimed ticket has a Stalled lane; the epic map has no such lane.
     fn board_claims(
         &self,
         repo: &docket_core::Repository,
+        aggregate_stalled: bool,
     ) -> Option<std::collections::BTreeSet<String>> {
         let mut claims = self.live.clone()?;
         for (id, build) in &self.terminals {
             if build.turn != docket_core::herdr::Turn::Building
                 && let Some(ticket) = repo.get(id)
+                && (aggregate_stalled || ticket.status() != docket_core::Status::InProgress)
                 && docket_core::graph::state(repo, ticket, self.live.as_ref()) == State::Ready
             {
                 claims.insert(id.clone());
@@ -160,11 +227,36 @@ impl Shell {
         }
         Some(claims)
     }
+    fn board_waits(&self, repo: &docket_core::Repository) -> BoardWaits {
+        BoardWaits {
+            slots: self.slot_waits(repo),
+            unreadable_questions: self
+                .model
+                .iter()
+                .flat_map(|m| m.partial_questions(&repo.root))
+                .filter_map(|row| row.ticket.clone())
+                .collect(),
+        }
+    }
+
+    pub(super) fn unreadable_record(
+        &self,
+        repo: &docket_core::Repository,
+        ticket: &docket_core::Ticket,
+    ) -> Option<Unreadable> {
+        let question = self.model.as_ref().is_some_and(|m| {
+            m.partial_questions(&repo.root)
+                .iter()
+                .any(|row| row.ticket.as_ref() == Some(&ticket.id))
+        });
+        Unreadable::for_ticket(repo, ticket, question)
+    }
+
     fn board_tiles(&self, repo: &docket_core::Repository) -> Vec<Project> {
         projects_with_waits(
             repo,
-            self.board_claims(repo).as_ref(),
-            &self.slot_waits(repo),
+            self.board_claims(repo, true).as_ref(),
+            &self.board_waits(repo),
         )
     }
     pub(crate) fn board_view(
@@ -185,9 +277,7 @@ impl Shell {
                 .size_full()
                 .child(map.map_bar(t, cx))
                 .children(self.epic_message(repo, t, cx))
-                .child(map.tiles(&projects, self.ticket_width(), t, cx, |p| {
-                    self.finished_action(repo, p.id(), t, cx)
-                }))
+                .child(self.board_overview(repo, &projects, t, cx))
         } else {
             t.board(&self.dashboard(repo), repo, self, false, cx)
         };
@@ -196,7 +286,8 @@ impl Shell {
     fn grouped_board(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut list = div()
             .id("all-boards")
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .track_scroll(&self.scroll.board)
             .overflow_y_scroll()
             .px_4();
@@ -222,25 +313,23 @@ impl Shell {
                     section
                         .child(Self::section(&repo.root, tiles.len(), t))
                         .children(self.epic_message(repo, t, cx))
-                        .child(self.graph.map.group_tiles(
+                        .child(self.graph.map.group_rows(
                             &tiles,
-                            |p| {
-                                div().child(p.content(t)).children(self.finished_action(
-                                    repo,
-                                    p.id(),
-                                    t,
-                                    cx,
-                                ))
+                            |p, _| {
+                                let body = div()
+                                    .child(p.content(t, self.coverage_chip(repo, p.id(), t), false))
+                                    .children(self.finished_action(repo, p.id(), t, cx));
+                                (body, self.standalone_tiles(repo, p, t, cx))
                             },
-                            &repo.root,
-                            self.ticket_width(),
+                            crate::overview::TileSource::Local(Some(&repo.root)),
+                            None,
                             t,
                             cx,
                         )),
                 );
             } else {
                 let board = self.scoped_dashboard(repo, Scope::All);
-                let [blocked, _, _, closed] = &board.headers;
+                let [blocked, _, _, _, _, closed] = &board.headers;
                 done = done.saturating_add(closed.count);
                 let count = board
                     .headers
@@ -268,16 +357,21 @@ impl Shell {
                     .pb_2()
                     .child(t.board_heading(mode, done, false, cx)),
             )
-            .child(list.when(empty, |d| d.child("No matching tickets.")));
+            .child(crate::scroll_cue::wrap(
+                list.when(empty, |d| d.child("No matching tickets.")),
+                &self.scroll.board,
+                t.background,
+                t,
+            ));
         self.graph.map_keys(content, cx)
     }
 }
 
-const COLUMN_GAP: f32 = 12.;
-const CARD_GAP: f32 = 8.;
-const LINE_HEIGHT: f32 = 19.;
+const COLUMN_GAP: f32 = 8.;
+const CARD_GAP: f32 = 5.;
+const LINE_HEIGHT: f32 = 18.;
 const STRIPE_WIDTH: f32 = 3.;
-const DOT_SIZE: f32 = 8.;
+
 const BAR_MAX_FRACTION: f32 = 0.3;
 const BAR_WIDTH: f32 = 160.;
 const BAR_HEIGHT: f32 = 6.;
@@ -292,34 +386,24 @@ fn column() -> Div {
 }
 
 impl Theme {
-    pub(super) fn color(self, state: State) -> u32 {
-        let [building, ready, blocked] = self.colors;
-        match state {
-            State::Closed => self.closed,
-            State::Building => building,
-            State::Ready => ready,
-            State::Blocked => blocked,
-        }
-    }
-
     pub(super) fn filter(self, label: &'static str, active: bool) -> gpui::Stateful<Div> {
-        div()
-            .id(label)
-            .map(crate::hit!(label))
-            .text_xs()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(if active { self.accent } else { self.border }))
-            .text_color(rgb(if active { self.accent } else { self.foreground }))
-            .when(active, |d| d.bg(rgb(self.surface)))
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .hover(|d| d.underline().border_color(rgb(self.accent)))
-            .child(label)
+        crate::kit::control(
+            self,
+            label,
+            label.into(),
+            crate::kit::Kind::Secondary,
+            self.accent,
+            active.into(),
+        )
+        .tab_stop(false)
+        .h(px(22.))
+        .px(px(7.))
+        .rounded(px(6.))
+        .text_size(px(11.5))
+        .when(!active, |d| d.text_color(rgb(self.muted)))
+        .when(active, |d| d.border_color(rgb(self.accent)))
     }
-    fn board_heading(
+    pub(crate) fn board_heading(
         self,
         mode: mode::State,
         done: usize,
@@ -328,7 +412,7 @@ impl Theme {
     ) -> Div {
         let blocked = !mode.visible(State::Ready);
         let shown = mode.visible(State::Closed);
-        let mut bar = div()
+        div()
             .flex()
             .items_center()
             .gap_2()
@@ -337,55 +421,55 @@ impl Theme {
             .when(has_projects, |el| el.child(self.map_return(cx)))
             .child(div().flex_1())
             .when(!shown, |d| {
+                let count = Self::count_bracket(done);
                 d.child(
                     div()
                         .text_xs()
                         .text_color(rgb(self.muted))
-                        .child(format!("Done {done}")),
+                        .map(crate::hit!(format!("Done count {count}")))
+                        .child(format!("Done {count}")),
                 )
-            });
-        for (label, active, event) in [
-            (
-                if blocked { "All work" } else { "Blocked only" },
-                blocked,
-                mode::Event::Blocked,
-            ),
-            (
-                if shown { "Hide Done" } else { "Show Done" },
-                shown,
-                mode::Event::Done,
-            ),
-        ] {
-            bar = bar.child(
-                self.filter(label, active)
-                    .on_click(cx.listener(move |s, _, _, cx| s.board_filter(event, cx))),
-            );
-        }
-        bar
+            })
+            .children(
+                [
+                    ("Blocked only", blocked, mode::Event::Blocked),
+                    ("Show Done", shown, mode::Event::Done),
+                ]
+                .map(|(label, checked, event)| {
+                    self.filter(label, checked)
+                        .aria_toggled(if checked {
+                            gpui::Toggled::True
+                        } else {
+                            gpui::Toggled::False
+                        })
+                        .child(div().w(px(12.)).when(checked, |slot| {
+                            slot.map(crate::hit!(format!("{label} check")))
+                                .child(Icon::Check.draw(12., self.accent))
+                        }))
+                        .on_click(cx.listener(move |s, _, _, cx| s.board_filter(event, cx)))
+                }),
+            )
     }
     fn cell(
         self,
         cell: &docket_core::graph::dashboard::Cell<'_>,
         epic: Option<&str>,
-        state: State,
+        lane: Lane,
         repo: &docket_core::Repository,
         shell: &Shell,
         cx: &Context<Shell>,
     ) -> Div {
-        let cards = column().flex_col().gap(px(CARD_GAP)).children(
+        let cards = div().flex().flex_col().gap(px(CARD_GAP)).children(
             cell.cards
                 .iter()
-                .map(|card| self.card(card, self.color(state), repo, shell, cx)),
+                .map(|card| self.card(card, lane, repo, shell, cx)),
         );
         let hidden = cell.count.saturating_sub(cell.cards.len());
         if hidden == 0 {
-            return cards.children(
-                cell.note
-                    .clone()
-                    .map(|text| div().text_xs().text_color(rgb(self.muted)).child(text)),
-            );
+            return cards;
         }
         let epic = epic.map(str::to_owned);
+        let state = lane.state();
         cards.child(
             div()
                 .id(SharedString::from(format!("more-{state:?}-{epic:?}")))
@@ -400,60 +484,103 @@ impl Theme {
                 .on_click(cx.listener(move |s, _, _, cx| s.view_all(epic.as_deref(), state, cx))),
         )
     }
-    fn lane_titles(self, board: &Dashboard<'_>, mode: mode::State, colors: [u32; 4]) -> Div {
-        let mut headings = columns()
-            .flex_none()
-            .flex_wrap()
-            .py_1()
-            .text_xs()
-            .text_color(rgb(self.muted));
-        for (header, color) in board.headers.iter().zip(colors) {
-            if !mode.visible(header.state) {
-                continue;
-            }
-            let label = format!("{} ({})", header.title, header.count);
-            headings = headings.child(
+    pub(crate) fn lane_title(self, title: &'static str, count: usize, color: u32) -> Div {
+        #[cfg(test)]
+        let label = format!("{title} ({count})");
+        let state = State::DISPLAY_ORDER
+            .into_iter()
+            .find(|s| s.label() == title);
+        let heading = column()
+            .map(crate::hit!(label))
+            .items_center()
+            .gap_1()
+            .px_2()
+            .text_color(rgb(color))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .when_some(state, |d, st| d.child(self.state_mark_sized(st, 12.)))
+            .child(div().flex_1().min_w_0().child(title))
+            .child(
                 div()
-                    .flex()
-                    .map(crate::hit!(label.clone()))
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .size(px(DOT_SIZE))
-                            .flex_none()
-                            .rounded_full()
-                            .bg(rgb(color)),
-                    )
-                    .child(label),
+                    .font_weight(gpui::FontWeight::NORMAL)
+                    .text_color(rgb(self.muted))
+                    .child(Self::count_bracket(count)),
             );
+        if count == 0 {
+            heading.text_size(px(11.5)).flex_none()
+        } else {
+            heading
+                .min_h(px(29.))
+                .rounded(px(5.))
+                .bg(rgb(self.wash(color, 10)))
         }
-        headings
     }
-    fn board(
+    fn lane_titles(self, headers: &[Header], mode: mode::State) -> Div {
+        let mut headings = columns();
+        let mut legend = columns();
+        let single = headers
+            .iter()
+            .filter(|h| visible_lane(h, mode) && h.count > 0)
+            .count()
+            == 1;
+        for header in headers.iter().filter(|h| visible_lane(h, mode)) {
+            let color = match header.lane {
+                Lane::Tickets(state) => self.color(state),
+                Lane::SlotWait => self.muted,
+            };
+            let heading = self.lane_title(header.lane.title(), header.count, color);
+            if header.count == 0 {
+                legend = legend.child(heading);
+            } else {
+                headings = headings.child(heading);
+            }
+        }
+        if single {
+            return columns()
+                .items_center()
+                .flex_none()
+                .pb(px(CARD_GAP))
+                .child(headings.flex_1())
+                .child(legend);
+        }
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .pt_2()
+            .pb(px(CARD_GAP))
+            .child(legend)
+            .child(headings)
+    }
+    pub(crate) fn empty_board(self, mode: mode::State, cx: &Context<Shell>) -> Div {
+        let headers = crate::list::COLUMNS.map(|state| Header {
+            lane: Lane::Tickets(state),
+            count: 0,
+        });
+        Self::board_frame()
+            .size_full()
+            .px_4()
+            .child(self.board_heading(mode, 0, false, cx))
+            .child(self.lane_titles(&headers, mode))
+            .children(self.board_notice(mode, 0, Some("No open work."), cx))
+    }
+
+    fn board_frame() -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .text_size(px(13.))
+            .line_height(px(LINE_HEIGHT))
+    }
+
+    fn board_notice(
         self,
-        board: &Dashboard<'_>,
-        repo: &docket_core::Repository,
-        shell: &Shell,
-        inline: bool,
+        mode: mode::State,
+        blocked: usize,
+        empty: Option<&'static str>,
         cx: &Context<Shell>,
-    ) -> Div {
-        let mode = shell.filters().board;
-        let [blocked, _, _, done] = &board.headers;
-        let scroll = &shell.scroll;
-        let colors = board.headers.each_ref().map(|h| self.color(h.state));
-        let headings = self.lane_titles(board, mode, colors);
-        let mut rows = div()
-            .id("projects")
-            .when(!inline, |d| {
-                d.track_scroll(&scroll.board)
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-            })
-            .pb_4();
-        if !mode.visible(State::Ready) && blocked.count == 0 {
-            rows = rows.child(
+    ) -> Option<Div> {
+        if !mode.visible(State::Ready) && blocked == 0 {
+            Some(
                 div()
                     .flex()
                     .items_center()
@@ -463,69 +590,50 @@ impl Theme {
                     .child(self.filter("Clear filters", false).on_click(
                         cx.listener(|s, _, _, cx| s.board_filter(mode::Event::Clear, cx)),
                     )),
-            );
-        } else if let Some(text) = board.empty {
-            rows = rows.child(div().py_3().child(text));
+            )
+        } else {
+            empty.map(|text| div().map(crate::hit!(text)).py_3().child(text))
         }
-        for row in &board.rows {
-            let mut cards = columns();
-            if !mode.visible(State::Ready) && row.cells.first().is_none_or(|c| c.count == 0) {
-                continue;
-            }
-            for (cell, header) in row.cells.iter().zip(&board.headers) {
-                if header.count > 0 && mode.visible(header.state) {
-                    cards =
-                        cards.child(self.cell(cell, row.epic_id, header.state, repo, shell, cx));
-                }
-            }
-            rows = rows.child(
-                div()
-                    .border_t_1()
-                    .border_color(rgb(self.border))
-                    .pb_3()
-                    .child(
-                        self.project(row, &repo.root, cx).when_some(
-                            row.epic_id
-                                .and_then(|id| shell.finished_action(repo, id, self, cx)),
-                            |heading, action| heading.py_1().flex_wrap().child(action),
-                        ),
-                    )
-                    .when(row.done != row.total || mode.visible(State::Closed), |d| {
-                        d.child(cards)
-                    }),
-            );
+    }
+
+    fn board(
+        self,
+        board: &Dashboard<'_>,
+        repo: &docket_core::Repository,
+        shell: &Shell,
+        inline: bool,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let mode = shell.filters().board;
+        let [blocked, _, _, _, _, done] = &board.headers;
+        let scroll = &shell.scroll;
+        let headings = self.lane_titles(&board.headers, mode);
+        let mut rows = div()
+            .id("projects")
+            .when(!inline, |d| {
+                d.track_scroll(&scroll.board)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+            })
+            .pb_4();
+        rows = rows.children(self.board_notice(mode, blocked.count, board.empty, cx));
+        rows = rows.child(self.lanes(board, repo, shell, cx));
+        let included = |row: &&Row<'_>| {
+            mode.visible(State::Ready) || row.cells.first().is_some_and(|cell| cell.count > 0)
+        };
+        rows = rows.children(
+            board
+                .rows
+                .iter()
+                .filter(included)
+                .filter(|r| r.done == r.total)
+                .map(|row| self.finished_project(row, repo, shell, cx)),
+        );
+        if mode.visible(State::Ready) {
+            rows = rows.children(self.finished_summary(board, repo, shell, inline));
         }
-        if mode.visible(State::Ready)
-            && let Some(text) = &board.finished
-        {
-            // Core appends the unassigned group last. Leave epic titles intact.
-            let summary = text
-                .rsplit_once("No project (")
-                .filter(|(prefix, count)| {
-                    (prefix.ends_with(" · ") || *prefix == "Finished projects: ")
-                        && count
-                            .strip_suffix(')')
-                            .is_some_and(|n| n.parse::<usize>().is_ok())
-                })
-                .map_or_else(
-                    || text.clone(),
-                    |(prefix, count)| format!("{prefix}No epic ({count}"),
-                );
-            rows = rows.child(
-                div()
-                    .id("finished")
-                    .when(!inline, |d| d.track_scroll(&scroll.finished))
-                    .overflow_x_scroll()
-                    .whitespace_nowrap()
-                    .text_xs()
-                    .text_color(rgb(self.muted))
-                    .py_2()
-                    .child(summary),
-            );
-        }
-        div()
-            .flex()
-            .flex_col()
+        let mut board_view = Self::board_frame()
             .when(!inline, |d| {
                 d.size_full().px_4().child(self.board_heading(
                     mode,
@@ -534,12 +642,166 @@ impl Theme {
                     cx,
                 ))
             })
-            .children(shell.epic_message(repo, self, cx))
-            .child(headings)
-            .child(rows)
+            .children(shell.epic_message(repo, self, cx));
+        if let [row] = board.rows.as_slice()
+            && row.done != row.total
+            && included(&row)
+        {
+            board_view = board_view.child(self.project(row, repo, shell, cx));
+        } else {
+            rows = rows.children(
+                board
+                    .rows
+                    .iter()
+                    .filter(included)
+                    .filter(|r| r.done != r.total)
+                    .map(|row| self.project(row, repo, shell, cx)),
+            );
+        }
+        let body = if inline {
+            rows.into_any_element()
+        } else {
+            crate::scroll_cue::wrap(rows, &scroll.board, self.background, self)
+                .map(crate::hit!("board viewport"))
+                .into_any_element()
+        };
+        board_view.child(headings).child(body)
     }
 
-    fn project(self, row: &Row<'_>, root: &std::path::Path, cx: &Context<Shell>) -> Div {
+    fn lanes(
+        self,
+        board: &Dashboard<'_>,
+        repo: &docket_core::Repository,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> Div {
+        let mode = shell.filters().board;
+        let mut lanes = columns();
+        for (index, header) in board.headers.iter().enumerate() {
+            if header.count == 0 || !visible_lane(header, mode) {
+                continue;
+            }
+            let mut lane = column().flex_col().gap(px(CARD_GAP));
+            for row in &board.rows {
+                if let Some(cell) = row.cells.get(index).filter(|cell| cell.count > 0) {
+                    lane = lane.child(self.cell(cell, row.epic_id, header.lane, repo, shell, cx));
+                }
+            }
+            lanes = lanes.child(lane);
+        }
+        lanes
+    }
+
+    fn finished_project(
+        self,
+        row: &Row<'_>,
+        repo: &docket_core::Repository,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> Div {
+        div()
+            .bg(rgb(self.chrome))
+            .px_2()
+            .mt_2()
+            .child(self.project(row, repo, shell, cx))
+            .children(
+                row.epic_id
+                    .and_then(|id| shell.finished_action(repo, id, self, cx))
+                    .map(Styled::pb_1),
+            )
+    }
+    fn finished_summary(
+        self,
+        board: &Dashboard<'_>,
+        repo: &docket_core::Repository,
+        shell: &Shell,
+        inline: bool,
+    ) -> Option<gpui::Stateful<Div>> {
+        let text = board.finished.as_ref()?;
+        // Core appends the unassigned group last. Leave epic titles intact.
+        let summary = text
+            .rsplit_once("No project (")
+            .filter(|(prefix, count)| {
+                (prefix.ends_with(" · ") || *prefix == "Finished projects: ")
+                    && count
+                        .strip_suffix(')')
+                        .is_some_and(|n| n.parse::<usize>().is_ok())
+            })
+            .map_or_else(
+                || text.clone(),
+                |(prefix, count)| format!("{prefix}No epic ({count}"),
+            );
+        Some(
+            div()
+                .id("finished")
+                .when(!inline, |d| d.track_scroll(&shell.scroll.finished))
+                .overflow_x_scroll()
+                .on_scroll(docket_platform::keep_horizontal_scroll)
+                .whitespace_nowrap()
+                .text_xs()
+                .text_color(rgb(self.muted))
+                .py_2()
+                .child(self.finished_numbers(summary, board, repo, shell)),
+        )
+    }
+
+    fn finished_numbers(
+        self,
+        summary: String,
+        board: &Dashboard<'_>,
+        repo: &docket_core::Repository,
+        shell: &Shell,
+    ) -> Div {
+        // Closed lanes are omitted from Dashboard.rows. Resolve them from the same project's
+        // counts and IDs, not by splitting titles (which may contain separators or repeat).
+        let mut projects = shell.board_tiles(repo);
+        projects.sort_by_key(|p| {
+            p.id.as_ref()
+                .and_then(|id| repo.get(id))
+                .map(|ticket| ticket.created.clone())
+        });
+        let mut row = div().flex().gap_2().child("Finished projects:");
+        let mut labels = Vec::new();
+        for project in projects {
+            let [0, 0, 0, count] = project.counts else {
+                continue;
+            };
+            if count == 0
+                || board
+                    .rows
+                    .iter()
+                    .any(|lane| lane.epic_id == project.id.as_deref())
+            {
+                continue;
+            }
+            if !labels.is_empty() {
+                row = row.child("·");
+            }
+            let title = if project.id.is_some() {
+                project.title.as_str()
+            } else {
+                "No epic"
+            };
+            let label = format!("{title} ({count})");
+            labels.push(label.clone());
+            row = row.child(div().child(label).when_some(project.id, |d, id| {
+                crate::number::rail_line(d, &id, &id, self)
+            }));
+        }
+        if format!("Finished projects: {}", labels.join(" · ")) == summary {
+            row
+        } else {
+            div().child(summary)
+        }
+    }
+
+    fn project(
+        self,
+        row: &Row<'_>,
+        repo: &docket_core::Repository,
+        shell: &Shell,
+        cx: &Context<Shell>,
+    ) -> Div {
         let mut bar = div()
             .flex()
             .h(px(BAR_HEIGHT))
@@ -571,15 +833,27 @@ impl Theme {
         };
         let title = div()
             .min_w_0()
-            .truncate()
-            .child(Board.plain(cx, name.to_owned()));
+            .flex_1()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(Icon::Layers.draw(14., self.identity))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(Board.plain(cx, name.to_owned())),
+            );
         let mut heading = columns().py_1().items_center();
         if let Some(id) = row.epic_id {
             let id = id.to_owned();
-            let root = root.to_owned();
+            let root = repo.root.clone();
             heading = heading.child(
                 title
+                    .children(shell.coverage_chip(repo, &id, self))
                     .id(SharedString::from(id.clone()))
+                    .map(|row| crate::number::rail_reveal(row, &id, self))
                     .cursor_pointer()
                     .hover(|s| s.text_color(rgb(self.accent)))
                     .on_click(cx.listener(move |shell, _, _, cx| {
@@ -601,36 +875,87 @@ impl Theme {
         )
     }
 
+    fn card_number(self, card: &Card<'_>, state: State, compact: bool, cx: &Context<Shell>) -> Div {
+        let approved = crate::go::wording(card.ticket).label.is_some();
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_wrap()
+            .child(self.state_mark_sized(state, 12.))
+            .when(approved || !compact, |number| {
+                number.child(div().flex().items_center().w(px(15.)).when(approved, |d| {
+                    d.child(Icon::Approved.draw(15., self.color(State::Ready)))
+                }))
+            })
+            .child(
+                self.ticket_id_style(div().min_w_0(), true, cx)
+                    .child(Board.plain(cx, card.ticket.id.clone())),
+            )
+            .when(
+                card.compact
+                    .as_ref()
+                    .is_some_and(|label| !label.starts_with(&card.ticket.id)),
+                |d| d.child(crate::number::beside_number(&card.ticket.id, self)),
+            )
+    }
+
     fn card(
         self,
         card: &Card<'_>,
-        color: u32,
+        lane: Lane,
         repo: &docket_core::Repository,
         shell: &Shell,
         cx: &Context<Shell>,
     ) -> impl IntoElement + use<> {
+        let state = lane.state();
+        let color = self.color(state);
+        let compact = shell.ticket_width() < 800;
         let id = card.ticket.id.clone();
-        let waiting = card.waiting;
-        let stopped = card.ticket.status() != docket_core::Status::Closed
+        let stopped = card.unreadable.is_none()
+            && card.ticket.status() != docket_core::Status::Closed
             && shell
                 .terminals
                 .get(&id)
                 .is_some_and(|b| b.turn != docket_core::herdr::Turn::Building);
         let root = repo.root.clone();
+        let key_root = root.clone();
+        let key_id = id.clone();
+        let number = self
+            .card_number(card, state, compact, cx)
+            .children(shell.badge(repo, &id, self, cx));
         div()
             .id(SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))
+            .child(crate::menu::mark(
+                cx,
+                crate::menu::Subject::Board(root.clone(), id.clone()),
+            ))
+            .group("board-number")
+            .focusable()
+            .tab_stop(true)
+            .focus(|style| style.bg(rgb(self.border)))
+            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
+                if matches!(e.keystroke.key.as_str(), "enter" | "space")
+                    && !e.is_held
+                    && s.target_project(&key_root)
+                {
+                    s.activate(Event::Pick, Some(key_id.clone()), cx);
+                    cx.stop_propagation();
+                }
+            }))
             .on_mouse_down(gpui::MouseButton::Left, Board.padding(cx))
-            .rounded_md()
+            .rounded(px(5.))
+            .text_size(px(13.))
             .bg(rgb(self.surface))
             .when(
                 shell.ticket_id() == Some(&id) && !shell.selection.active(Board),
-                |card| card.bg(rgb(self.border)).text_color(rgb(self.accent)),
+                |card| card.bg(rgb(self.wash(self.accent, 15))),
             )
             .border_l(px(STRIPE_WIDTH))
             .border_color(rgb(color))
             .px_2()
-            .py_2()
+            .py_1()
             .cursor_pointer()
             .when(!shell.selection.active(Board), |card| {
                 card.hover(|s| s.bg(rgb(self.border)))
@@ -640,25 +965,8 @@ impl Theme {
                     shell.activate(Event::Pick, Some(id.clone()), cx);
                 }
             }))
-            .child(
-                div()
-                    .truncate()
-                    .line_height(px(LINE_HEIGHT))
-                    .child(Board.plain(cx, card.ticket.title.clone())),
-            )
-            .when(
-                !waiting
-                    && !stopped
-                    && docket_core::graph::stale_claim(card.ticket, shell.live.as_ref()),
-                |card| {
-                    card.child(
-                        div()
-                            .text_xs()
-                            .line_height(px(LINE_HEIGHT))
-                            .child(Board.plain(cx, "claimed, nothing running")),
-                    )
-                },
-            )
+            .child(number)
+            .child(Board.plain(cx, card.ticket.title.clone()))
             .when_some(card.compact.as_ref().filter(|_| stopped), |d, reason| {
                 d.child(
                     div()
@@ -667,49 +975,56 @@ impl Theme {
                         .child(Board.plain(cx, reason.clone())),
                 )
             })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(div().flex_1().min_w_0().child(self.metadata(card, cx)))
-                    .when(!waiting, |d| {
-                        d.children(Shell::go_marker(repo, &card.ticket.id, self))
-                    })
-                    .children(shell.badge(repo, &card.ticket.id, self, cx)),
+            .children(
+                self.card_status(card, lane, compact, cx)
+                    .into_iter()
+                    .flatten(),
             )
     }
 
-    fn metadata(self, card: &Card<'_>, cx: &Context<Shell>) -> Div {
-        let shell = cx.entity();
-        let id = card.ticket.id.clone();
-        let full = card.detail.clone();
-        let compact = card.compact.clone();
-        div()
-            .text_xs()
-            .line_height(px(LINE_HEIGHT))
-            .text_color(rgb(self.muted))
-            .child(
-                gpui::container_query(move |size, window, cx| {
-                    let style = window.text_style();
-                    let font_size = style.font_size.to_pixels(window.rem_size());
-                    let text = std::iter::once(full)
-                        .chain(compact)
-                        .find(|text| {
-                            let run = style.to_run(text.len());
-                            window
-                                .text_system()
-                                .layout_line(text.clone(), font_size, &[run], None)
-                                .width
-                                <= size.width
-                        })
-                        .unwrap_or(id);
-                    div()
-                        .w_full()
-                        .truncate()
-                        .map(crate::hit!(format!("board {text}")))
-                        .child(shell.update(cx, |_, cx| Board.plain(cx, text)))
-                })
-                .h(px(LINE_HEIGHT)),
+    fn card_status(
+        self,
+        card: &Card<'_>,
+        lane: Lane,
+        compact: bool,
+        cx: &Context<Shell>,
+    ) -> [Option<Div>; 2] {
+        let state = lane.state();
+        let slot = lane == Lane::SlotWait;
+        let color = if slot || card.unreadable.is_some() {
+            self.muted
+        } else {
+            self.color(state)
+        };
+        let detail = card
+            .detail
+            .split_once(" · ")
+            .filter(|_| state != State::Closed)
+            .map(|(_, detail)| {
+                let detail = if slot && compact { "Slot wait" } else { detail };
+                div()
+                    .text_size(px(11.5))
+                    .text_color(rgb(color))
+                    .map(crate::hit!(format!("board {} · {detail}", card.ticket.id)))
+                    .when(slot, |d| {
+                        d.flex()
+                            .items_center()
+                            .gap_1()
+                            .child(Icon::Layers.draw(11., color))
+                    })
+                    .child(Board.plain(cx, detail.to_owned()))
+            });
+        let warning = card.unreadable.map(|unreadable| {
+            div().flex().mt_1().child(
+                self.pill(self.needs_you)
+                    .map(crate::hit!(format!(
+                        "{} {}",
+                        unreadable.label(),
+                        card.ticket.id
+                    )))
+                    .child(unreadable.label()),
             )
+        });
+        [detail, warning]
     }
 }

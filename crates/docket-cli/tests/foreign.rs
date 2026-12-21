@@ -27,7 +27,7 @@ mod tests {
             put(&dir.join("docket.toml"), &format!("prefix='{prefix}'"));
             put(
                 &dir.join(format!("tickets/{prefix}-1.md")),
-                &include_str!("../../docket-core/tests/fixtures/canonical.ticket")
+                &include_str!("../../docket-core/tests/fixtures/complete.ticket")
                     .replace("test-1", &format!("{prefix}-1")),
             );
         }
@@ -39,7 +39,7 @@ mod tests {
             let out = Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(dir)
                 .envs(super::support::sandbox(root))
-                .env("FOREMAN_CONFIG_DIR", root)
+                .env("DOCKET_CONFIG_DIR", root)
                 .args(args)
                 .arg("--json")
                 .output()

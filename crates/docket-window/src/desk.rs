@@ -1,5 +1,5 @@
 //! Layout is orthogonal to navigation: shrinking never sends a view-change event.
-use crate::{Shell, navigation};
+use crate::{Shell, navigation, theme::Theme};
 use gpui::px;
 
 docket_fsm::machine! {
@@ -93,10 +93,15 @@ pub(super) struct Desk {
     pub layout: State,
     pub decision: navigation::State,
     pub question: Option<String>,
+    pub mail: crate::view::messages::Panel,
+    pub needs_you: crate::view::needs_you::Panel,
+    /// Results is selected: a view of Questions.
+    pub results: bool,
     pub answers: crate::answered::State,
     pub engaged: Option<String>,
     pub preview: crate::evidence::Evidence,
     pub step_preview: crate::evidence::Evidence,
+    return_to_decisions: bool,
     pub image_question: Option<String>,
     covered_image: Option<(crate::viewer::Viewer, Option<String>)>,
     pub pull: Option<String>,
@@ -107,10 +112,14 @@ impl Default for Desk {
             layout: State::SplitTickets,
             decision: navigation::State::Questions,
             question: None,
+            mail: crate::view::messages::Panel::default(),
+            needs_you: crate::view::needs_you::Panel::default(),
+            results: false,
             answers: crate::answered::State::Waiting,
             engaged: None,
             preview: crate::evidence::Evidence::default(),
             step_preview: crate::evidence::Evidence::default(),
+            return_to_decisions: false,
             image_question: None,
             covered_image: None,
             pull: None,
@@ -139,6 +148,16 @@ impl Shell {
         }
         Ok(())
     }
+    pub(super) fn open_decision_ticket(&mut self, id: &str) -> Result<(), String> {
+        let event = if self.screen.graph() {
+            navigation::Event::Toggle
+        } else {
+            navigation::Event::Pick
+        };
+        self.pointer_transition(event, Some(id.to_owned()))?;
+        self.desk.return_to_decisions = true;
+        Ok(())
+    }
     pub(super) fn route_reader(&mut self, event: navigation::Event, next: navigation::State) {
         use navigation::Event as Nav;
         self.desk.step_preview.clear();
@@ -150,7 +169,8 @@ impl Shell {
         {
             self.desk.decision = closed.to;
         }
-        let pane = if from_go && event == Nav::Close && !next.drawer() {
+        let from_card = !next.drawer() && std::mem::take(&mut self.desk.return_to_decisions);
+        let pane = if (from_go || from_card) && event == Nav::Close && !next.drawer() {
             Event::Decisions
         } else if event == Nav::Switch {
             if !reading {
@@ -269,7 +289,6 @@ impl Shell {
         desk.covered_image = None;
         desk.image_question = None;
         let mut scroll = take(&mut self.scroll);
-        self.scroll.repos = take(&mut scroll.repos);
         self.scroll.notices = take(&mut scroll.notices);
         self.inboxes.insert(root.clone(), take(&mut self.inbox));
         self.views.insert(
@@ -296,7 +315,6 @@ impl Shell {
             .unwrap_or_default();
         if let Some(mut view) = root.and_then(|root| self.views.remove(&root)) {
             view.desk.layout = self.desk.layout;
-            view.scroll.repos = std::mem::take(&mut self.scroll.repos);
             view.scroll.notices = std::mem::take(&mut self.scroll.notices);
             self.screen = view.finder;
             self.selected = view.epic;
@@ -326,7 +344,11 @@ impl Shell {
         }
         Ok(())
     }
-    fn route_scope(&mut self, event: navigation::Event, targeted: bool) {
+    fn route_scope(
+        &mut self,
+        event: navigation::Event,
+        target: Option<&str>,
+    ) -> Result<(), String> {
         use navigation::Event as Nav;
         if self.all_projects()
             && matches!(
@@ -334,16 +356,38 @@ impl Shell {
                 Nav::ShowQuestions | Nav::ShowPulls | Nav::ShowSteps | Nav::ShowGo
             )
         {
-            if targeted || matches!(event, Nav::ShowSteps | Nav::ShowGo) {
-                self.leave_all();
-            } else {
-                self.set_row(crate::scope::Row::List);
-                self.desk.pull = None;
-                self.desk.preview.clear();
-                self.desk.question = None;
-                self.desk.engaged = None;
+            if let Some(id) = target {
+                if matches!(event, Nav::ShowQuestions | Nav::ShowPulls) {
+                    self.leave_all();
+                    return Ok(());
+                }
+                // IDs are checkout-local. A missing or ambiguous target needs the chooser.
+                if let Some(index) = self.decision_owner(event, id) {
+                    self.change_repo(index);
+                    return self.transition(Nav::Switch, None);
+                }
             }
+            self.set_row(crate::scope::Row::List);
+            self.desk.pull = None;
+            self.desk.preview.clear();
+            self.desk.question = None;
+            self.desk.engaged = None;
         }
+        Ok(())
+    }
+    fn decision_owner(&self, event: navigation::Event, id: &str) -> Option<usize> {
+        let mut hits = self
+            .model
+            .as_ref()?
+            .active_projects()
+            .filter_map(|(i, checkout)| {
+                let repo = checkout.readable()?;
+                let found = (event == navigation::Event::ShowSteps
+                    && self.owner_rows(i).iter().any(|step| step.id == id))
+                    || (event == navigation::Event::ShowGo && repo.get(id).is_some());
+                found.then_some(i)
+            });
+        hits.next().filter(|_| hits.next().is_none())
     }
     pub(super) fn decision_transition(
         &mut self,
@@ -351,7 +395,7 @@ impl Shell {
         target: Option<String>,
     ) -> Result<(), String> {
         use navigation::{Effect, Event as Nav};
-        self.route_scope(event, target.is_some());
+        self.route_scope(event, target.as_deref())?;
         let from = self.current();
         let previous = self.desk.decision;
         let next = navigation::step(previous, event).map_err(|e| format!("{e:?}"))?;
@@ -371,10 +415,8 @@ impl Shell {
             self.viewer = None;
             self.desk.image_question = None;
         }
-        self.layout(Event::Decisions);
-        self.desk.step_preview.clear();
-        self.desk.decision = next.to;
-        if event == Nav::ShowSteps {
+        self.show_decision_state(event, next.to);
+        if event == Nav::ShowSteps && !self.all_projects() {
             self.steps.focus(target.clone());
         } else if event == Nav::ShowQuestions {
             let answered = target.as_ref().filter(|id| {
@@ -450,6 +492,20 @@ impl Shell {
         self.log_transition(from, event, hit, None);
         Ok(())
     }
+    fn show_decision_state(&mut self, event: navigation::Event, screen: navigation::State) {
+        use navigation::Event as Nav;
+        self.layout(Event::Decisions);
+        self.desk.step_preview.clear();
+        self.desk.mail.active = false;
+        self.desk.results = false;
+        self.desk.decision = screen;
+        if matches!(
+            event,
+            Nav::ShowQuestions | Nav::ShowSteps | Nav::ShowPulls | Nav::ShowGo
+        ) {
+            self.desk.needs_you.inspect();
+        }
+    }
     pub(super) fn layout(&mut self, event: Event) {
         if let Ok(next) = step(self.desk.layout, event) {
             self.set_layout(next.to);
@@ -462,7 +518,7 @@ impl Shell {
         }
     }
     pub(super) fn resize_desk(&mut self) {
-        self.layout(if self.size.width < px(860.) {
+        self.layout(if self.narrow_window() {
             Event::Narrow
         } else {
             Event::Wide
@@ -481,7 +537,13 @@ impl Shell {
     pub(super) fn tickets_visible(&self) -> bool {
         !self.watched() && self.desk.layout != State::NarrowDecisions
     }
+    pub(super) fn narrow_window(&self) -> bool {
+        self.size.width < px(860.)
+    }
     pub(super) fn split_visible(&self) -> bool {
+        if self.machines.selected.is_some() {
+            return !self.narrow_window() && self.machines.split();
+        }
         !self.watched() && self.desk.layout.split()
     }
     pub(super) fn current(&self) -> navigation::State {
@@ -491,12 +553,30 @@ impl Shell {
             self.screen
         }
     }
+    /// Window-relative drag coordinate, independent of panel decoration.
+    pub(super) fn split_x(&self) -> u32 {
+        self.divider.width(u32::from(self.size.width))
+    }
+    pub(super) fn single_width(&self) -> u32 {
+        u32::from(self.size.width).saturating_sub(Theme::SINGLE_TRIM)
+    }
+    pub(super) fn ticket_frame_width(&self) -> u32 {
+        self.split_x().saturating_sub(Theme::SPLIT_TRIM)
+    }
     pub(super) fn ticket_width(&self) -> u32 {
-        let width = u32::from(self.size.width);
         if self.split_visible() {
-            self.divider.width(width)
+            self.ticket_frame_width().saturating_sub(Theme::BORDERS)
         } else {
-            width
+            self.single_width()
+        }
+    }
+    pub(super) fn decision_width(&self) -> u32 {
+        if self.split_visible() {
+            u32::from(self.size.width)
+                .saturating_sub(self.split_x())
+                .saturating_sub(Theme::SPLIT_TRIM + Theme::BORDERS)
+        } else {
+            self.single_width()
         }
     }
 }

@@ -56,7 +56,15 @@ fn shell_word(arg: &str) -> String {
     }
 }
 
-pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
+pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
+    if args.cmd.path == "new"
+        && let Some(quote) = args.options.remove("--owner-request")
+    {
+        let ticket = Repository::file_request(root, quote, |repo| {
+            new::create(repo, &args.words, args.options)
+        })?;
+        return output::ticket(&ticket, args.json).map_err(CliError::Stdout);
+    }
     if matches!(args.cmd.path, "park" | "unpark") {
         use docket_core::coordinator::parking::{self, Event};
         if !args.options.contains_key("--owner") {
@@ -65,11 +73,15 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
             );
         }
         let park = args.cmd.path == "park";
-        parking::change(
+        let change = parking::change(
             &docket_platform::window_config()?,
             root,
             if park { Event::Park } else { Event::BringBack },
         )?;
+        if change.unparked {
+            let route = change.config.resolve(root, &docket_core::herdr::snapshot());
+            drop(docket_core::question::delivery::Wake::Unparked(change.project()).attempt(&route));
+        }
         return if args.json {
             output::json(&park)
         } else if park {
@@ -78,6 +90,13 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
             writeln!(io::stdout().lock(), "Project active")
         }
         .map_err(CliError::Stdout);
+    }
+    if let ("score", [id]) = (args.cmd.path, args.words.as_slice()) {
+        return score(root, id, &args.options, args.json);
+    }
+    if let ("note", [id, text]) = (args.cmd.path, args.words.as_slice()) {
+        let ticket = Repository::note(root, id, &note::actor(&args.options)?, text)?;
+        return output::ticket(&ticket, args.json).map_err(CliError::Stdout);
     }
     if args.cmd.path == "park-unmarked" {
         return output::json(&Repository::park_unmarked(root)?).map_err(CliError::Stdout);
@@ -95,7 +114,7 @@ pub(super) fn run(root: &Path, args: Args<'_>) -> Result<(), CliError> {
                 .unwrap_or(main.as_os_str())
                 .to_string_lossy();
             let next = format!(
-                "The owner sees 'Review {name}' in the docket window's repo row. Check with docket repo status."
+                "The owner sees 'Review {name}' in the docket window, right of the machine tabs on the Local tab. Check with docket repo status."
             );
             return output::repo_status("Requested", Some(&next), args.json)
                 .map_err(CliError::Stdout);
@@ -158,38 +177,51 @@ fn list_holds(
         .collect();
     output::json(&rows).map_err(CliError::Stdout)
 }
+fn hold_or_release(root: &Path, args: &Args<'_>) -> Result<(), CliError> {
+    let options = &args.options;
+    let repo = Repository::load(root)?;
+    if args.cmd.path == "hold" && options.contains_key("--list") {
+        if !args.words.is_empty() || options.len() != 1 {
+            return Err(usage("use hold --list without a ticket or reason").into());
+        }
+        let holds = repo.active_holds(&docket_core::coordinator::Config::read()?.repos)?;
+        return list_holds(&repo, &holds);
+    }
+    let [id] = args.words.as_slice() else {
+        return Err(usage("give one ticket id").into());
+    };
+    if args.cmd.path == "release" {
+        repo.release(id)?;
+        return output::json(id).map_err(CliError::Stdout);
+    }
+    let reason = options
+        .get("--reason")
+        .ok_or_else(|| usage("hold requires --reason"))?;
+    let by = std::env::var("HC_TERMINAL_ID")
+        .map_err(|_missing| usage("run hold in a Herdr terminal"))?;
+    let target = options.get("--waits-on").copied().unwrap_or("rescope");
+    if target == "owner" {
+        crate::pull::wording::check_instruction(reason, None)?;
+    }
+    let command = options.get("--recheck").map(|s| (*s).to_owned());
+    let reset_at = options.get("--reset-at").map(|s| (*s).to_owned());
+    let recheck = (command.is_some() || reset_at.is_some())
+        .then_some(docket_core::pickup::Recheck { command, reset_at });
+    let hold = repo.hold_with_recheck(
+        id,
+        reason,
+        target,
+        &by,
+        recheck,
+        &docket_core::coordinator::Config::read()?.repos,
+    )?;
+    output::json(&hold).map_err(CliError::Stdout)
+}
+
 fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     let options = args.options;
     if matches!(args.cmd.path, "hold" | "release") {
-        let repo = Repository::load(root)?;
-        if args.cmd.path == "hold" && options.contains_key("--list") {
-            if !args.words.is_empty() || options.len() != 1 {
-                return Err(usage("use hold --list without a ticket or reason").into());
-            }
-            let holds = repo.active_holds(&docket_core::coordinator::Config::read()?.repos)?;
-            return list_holds(&repo, &holds);
-        }
-        let [id] = args.words.as_slice() else {
-            return Err(usage("give one ticket id").into());
-        };
-        if args.cmd.path == "release" {
-            repo.release(id)?;
-            return output::json(id).map_err(CliError::Stdout);
-        }
-        let reason = options
-            .get("--reason")
-            .ok_or_else(|| usage("hold requires --reason"))?;
-        let by = std::env::var("HC_TERMINAL_ID")
-            .map_err(|_missing| usage("run hold in a Herdr terminal"))?;
-        let target = options.get("--waits-on").copied().unwrap_or("rescope");
-        let hold = repo.hold(
-            id,
-            reason,
-            target,
-            &by,
-            &docket_core::coordinator::Config::read()?.repos,
-        )?;
-        return output::json(&hold).map_err(CliError::Stdout);
+        return hold_or_release(root, &Args { options, ..args });
     }
     if args.cmd.path == "go" {
         let role = options
@@ -227,7 +259,6 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
             removed = ticket.foreign_blockers.get(*blocker).cloned();
             dep::edit(ticket, "rm", blocker)
         }
-        ("note", [id, text]) => note::edit(existing(repo, id)?, text, &options),
         ("reopen", [id]) => Ok(reopen::edit(existing(repo, id)?)),
         ("stage", [id, name]) => stage::edit(repo, id, Some(name)),
         ("stage", [id]) if options.contains_key("--clear") => stage::edit(repo, id, None),
@@ -254,6 +285,81 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         writeln!(io::stderr().lock(), "{notice}")?;
     }
     output::ticket(&ticket, args.json).map_err(CliError::Stdout)
+}
+
+/// Show a ticket's stored Jev record, or set or clear its override.
+fn score(root: &Path, id: &str, options: &Options<'_>, json: bool) -> Result<(), CliError> {
+    use docket_core::jev::{self, JevScore, Model, Override, parse_size};
+    #[derive(serde::Serialize)]
+    struct Shown<'a> {
+        id: &'a str,
+        size: docket_core::slots::Size,
+        model: Option<Model>,
+        #[serde(flatten)]
+        record: &'a JevScore,
+    }
+    let size = options.get("--size").map(|s| parse_size(s)).transpose();
+    let model = options.get("--model").map(|s| Model::parse(s)).transpose();
+    let (size, model) = (size.map_err(|e| usage(&e))?, model.map_err(|e| usage(&e))?);
+    let reason = options.get("--reason").copied();
+    let record = if options.contains_key("--clear") {
+        if size.is_some() || model.is_some() || reason.is_some() {
+            return Err(usage("use --clear alone").into());
+        }
+        jev::set_override(root, id, None)?
+    } else if size.is_some() || model.is_some() || reason.is_some() {
+        let reason = reason.ok_or_else(|| usage("an override requires --reason"))?;
+        let by = std::env::var("HC_TERMINAL_ID")
+            .map_err(|_missing| usage("run score overrides in a Herdr terminal"))?;
+        let value = Override::new(size, model, reason, &by).map_err(|e| usage(&e))?;
+        jev::set_override(root, id, Some(value))?
+    } else {
+        Repository::load(root)?
+            .get(id)
+            .ok_or_else(|| usage("ticket not found"))?;
+        jev::load(root)?.remove(id).unwrap_or_default()
+    };
+    let shown = Shown {
+        id,
+        size: record.size(),
+        model: record.model(),
+        record: &record,
+    };
+    if json {
+        return output::json(&shown).map_err(CliError::Stdout);
+    }
+    print_score(&mut io::stdout().lock(), id, &record).map_err(CliError::Stdout)
+}
+
+fn print_score(
+    out: &mut impl io::Write,
+    id: &str,
+    record: &docket_core::jev::JevScore,
+) -> io::Result<()> {
+    use docket_core::jev::Model;
+    writeln!(
+        out,
+        "{id}: ranks {}, {}.",
+        record.size().as_str(),
+        record.model().map_or("default builder", Model::as_str)
+    )?;
+    match &record.score {
+        Some(s) => writeln!(
+            out,
+            "Jev {} at {}: size {} ({:.2}), model {} ({:.2}).",
+            s.jev_model,
+            s.at,
+            s.size_pick.as_str(),
+            s.size_confidence,
+            s.model_pick.as_str(),
+            s.model_confidence
+        )?,
+        None => writeln!(out, "No Jev score.")?,
+    }
+    if let Some(o) = &record.r#override {
+        writeln!(out, "Override by {} at {}: {}", o.by, o.at, o.reason)?;
+    }
+    Ok(())
 }
 
 fn existing(repo: &Repository, id: &str) -> io::Result<Ticket> {

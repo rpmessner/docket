@@ -1,4 +1,5 @@
 use super::{Shell, Theme, model, row, stack};
+use crate::kit;
 use gpui::{Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
 use std::{
     collections::BTreeSet,
@@ -6,12 +7,19 @@ use std::{
     path::PathBuf,
 };
 
+mod order;
 mod shortcuts;
-pub(crate) use shortcuts::width;
+use order::ProjectOrder;
+pub(crate) use shortcuts::{
+    adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button, width,
+};
 
 const FILE: &str = "pinned-projects.json";
 #[derive(Clone, Default)]
 pub(crate) struct Picker {
+    pub(crate) wrapped: bool,
+    pub(crate) machine_focus: Option<gpui::FocusHandle>,
+    pub(crate) project_focus: Option<gpui::FocusHandle>,
     pins: BTreeSet<PathBuf>,
     menu: Option<Menu>,
 }
@@ -19,11 +27,12 @@ pub(crate) struct Picker {
 struct Menu {
     first: Vec<PathBuf>,
     error: Option<String>,
+    order_error: Option<(PathBuf, String)>,
     query: String,
     active: usize,
     scroll: ScrollHandle,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum Choice {
     All,
     Project(PathBuf),
@@ -51,12 +60,21 @@ impl Picker {
             },
             Err(_) => BTreeSet::new(),
         });
-        Self { pins, menu: None }
+        Self {
+            pins,
+            ..Self::default()
+        }
+    }
+    pub(super) fn prepare_tabs(&mut self, cx: &mut Context<Shell>) {
+        self.machine_focus
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
+        self.project_focus
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
     }
     pub(crate) fn dismiss(&mut self) {
         self.menu = None;
     }
-    pub(super) fn open(&self) -> bool {
+    pub(crate) fn open(&self) -> bool {
         self.menu.is_some()
     }
     pub(crate) fn ordered<'a>(&self, model: &'a model::Model) -> Vec<&'a model::Checkout> {
@@ -70,16 +88,25 @@ impl Picker {
         });
         repos
     }
-    fn choices(&self, model: &model::Model, filter: &str) -> Vec<Choice> {
-        let query = filter.to_lowercase();
+    fn choices(&self, model: &model::Model, menu: &Menu) -> Vec<Choice> {
+        let query = menu.query.to_lowercase();
         let mut choices = vec![Choice::All];
-        choices.extend(
-            self.ordered(model)
-                .into_iter()
-                .map(|r| Choice::Project(r.root.clone())),
-        );
-        choices.retain(|c| c.label().to_lowercase().contains(&query));
-        if let Some(menu) = self.menu.as_ref().filter(|m| !m.first.is_empty()) {
+        let repos = self.ordered(model);
+        if menu.first.is_empty() {
+            choices.extend(
+                ProjectOrder::read(model)
+                    .roots
+                    .into_iter()
+                    .map(Choice::Project),
+            );
+            choices.extend(
+                repos
+                    .into_iter()
+                    .filter(|r| r.watched() || model.parked.contains(&r.root))
+                    .map(|r| Choice::Project(r.root.clone())),
+            );
+        } else {
+            choices.extend(repos.into_iter().map(|r| Choice::Project(r.root.clone())));
             choices.sort_by_cached_key(|choice| match choice {
                 Choice::All => usize::MAX,
                 Choice::Project(root) if model.parked.contains(root) => usize::MAX,
@@ -90,6 +117,7 @@ impl Picker {
                     .unwrap_or(usize::MAX),
             });
         }
+        choices.retain(|c| c.label().to_lowercase().contains(&query));
         choices
     }
 }
@@ -122,8 +150,9 @@ impl Shell {
             Event::Park
         };
         match parking::change(&model.config_path, root, action) {
-            Ok(config) => {
-                model.routing.parked = config.parked;
+            Ok(change) => {
+                let unparked = change.unparked.then(|| change.project());
+                model.routing.parked = change.config.parked;
                 model.refresh_parking();
                 // Discard route polls and config reloads started before the click.
                 self.last_write = Some(std::time::Instant::now());
@@ -131,8 +160,17 @@ impl Shell {
                 self.graph.invalidate();
                 self.refresh_scope();
                 self.refresh_ready(false, cx);
+                if let Some(project) = unparked {
+                    Self::wake(
+                        root,
+                        None,
+                        docket_core::question::delivery::Wake::Unparked(project),
+                        cx,
+                    );
+                }
                 if let Some(menu) = &mut self.picker.menu {
                     menu.error = None;
+                    menu.order_error = None;
                     menu.first.clear();
                     menu.active = 0;
                     menu.scroll.scroll_to_item(0);
@@ -149,7 +187,18 @@ impl Shell {
         }
         cx.notify();
     }
-    fn pin(&mut self, root: &PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn project_menu_target(&self, root: &PathBuf) -> Option<crate::menu::Target> {
+        let model = self.model.as_ref()?;
+        let i = model.repos.iter().position(|r| &r.root == root)?;
+        (!model.parked.contains(root)).then_some(crate::menu::Target::Project {
+            current: !self.all_projects() && i == self.repo,
+            pinned: self.picker.pins.contains(root),
+        })
+    }
+    pub(crate) fn choose_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        self.choose_scope(&Choice::Project(root), cx);
+    }
+    pub(crate) fn pin(&mut self, root: &PathBuf, cx: &mut Context<Self>) {
         if !self.picker.pins.remove(root) {
             self.picker.pins.insert(root.clone());
         }
@@ -177,10 +226,10 @@ impl Shell {
         cx.stop_propagation();
 
         let Some(model) = &self.model else { return };
-        let Some(query) = self.picker.menu.as_ref().map(|m| &m.query) else {
+        let Some(menu) = self.picker.menu.as_ref() else {
             return;
         };
-        let choices = self.picker.choices(model, query);
+        let choices = self.picker.choices(model, menu);
         let Some(menu) = &mut self.picker.menu else {
             return;
         };
@@ -235,6 +284,15 @@ impl Shell {
             self.go_count(i),
         ]
     }
+    pub(super) fn all_counts(&self) -> [usize; 4] {
+        let mut counts = [0usize; 4];
+        for (i, _) in self.model.iter().flat_map(model::Model::active_projects) {
+            for (total, n) in counts.iter_mut().zip(self.project_counts(i)) {
+                *total = total.saturating_add(n);
+            }
+        }
+        counts
+    }
     pub(super) fn needs_you(&self, index: usize) -> usize {
         self.project_counts(index)
             .into_iter()
@@ -262,37 +320,40 @@ impl Shell {
                 s.open_repo_badge(index, cx);
             }))
     }
+    fn marked_name(name: &str, label: Div, t: Theme) -> Div {
+        let mark = t.mark(name).map(crate::hit!(format!(
+            "project mark {name} {}",
+            Theme::monogram(name)
+        )));
+        row().min_w_0().gap(px(9.)).child(mark).child(label)
+    }
+
     fn project_label(&self, choice: &Choice, t: Theme, cx: Option<&Context<Self>>) -> Div {
+        let name = choice.label();
         let mut target = None;
         let mut warning = false;
         let counts = match choice {
             Choice::All => {
-                let mut counts = [0usize; 4];
-                for (i, _) in self.model.iter().flat_map(model::Model::active_projects) {
-                    counts[0] = counts[0].saturating_add(self.waiting_count(i));
-                    counts[2] = counts[2].saturating_add(self.pull_count(i).unwrap_or_default());
-                }
-                counts
+                return Self::project_badges(&name, self.all_counts(), false, t);
             }
             Choice::Project(root) if self.parked(root) => [0; 4],
             Choice::Project(root) => {
-                let Some((i, repo)) = self
+                if let Some((i, repo)) = self
                     .model
                     .as_ref()
                     .and_then(|m| m.repos.iter().enumerate().find(|(_, r)| &r.root == root))
-                else {
-                    return Self::project_badges(&choice.label(), [0; 4], false, t);
-                };
-                if !repo.lists_pulls()
-                    || (!repo.watched() && self.coordinator_warning(root).is_some())
                 {
-                    warning = true;
+                    warning = !repo.lists_pulls()
+                        || (!repo.watched() && self.coordinator_warning(root).is_some());
+                    target = cx.map(|cx| (i, cx));
+                    self.project_counts(i)
+                } else {
+                    [0; 4]
                 }
-                target = cx.map(|cx| (i, cx));
-                self.project_counts(i)
             }
         };
-        Self::project_count(&choice.label(), counts, warning, t, target)
+        let label = Self::project_count(&name, counts, warning, t, target);
+        Self::marked_name(&name, label, t)
     }
     pub(crate) fn project_badges(name: &str, counts: [usize; 4], warning: bool, t: Theme) -> Div {
         Self::project_count(name, counts, warning, t, None)
@@ -308,9 +369,15 @@ impl Shell {
         row()
             .min_w_0()
             .gap_1()
-            .child(div().min_w_0().truncate().child(name.to_owned()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .map(crate::hit!(format!("project text {name}")))
+                    .child(name.to_owned()),
+            )
             .when(warning, |d| {
-                d.child(div().text_color(rgb(t.foreground)).child("!"))
+                d.child(div().text_color(rgb(t.needs_you)).child("!"))
             })
             .when_some(super::count_label(n), |d, text| {
                 let dot = t.dot(text).map(crate::hit!(format!("{name} badge {n}")));
@@ -331,73 +398,12 @@ impl Shell {
         }
         cx.notify();
     }
-    pub(super) fn project_header(
-        &self,
-        header: Div,
-        mut switcher: gpui::Stateful<Div>,
-        model: &model::Model,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let t = model.theme;
-        let Some(repo) = model.repos.get(self.repo) else {
-            return header.child(switcher);
-        };
-        let current = if self.all_projects() {
-            Choice::All
-        } else {
-            Choice::Project(repo.root.clone())
-        };
-        let button = |cx: &Context<Self>| {
-            t.button_frame("project-picker", false)
-                .map(crate::hit!("Project picker"))
-                .flex()
-                .items_center()
-                .min_w_0()
-                .gap_2()
-                .max_w(px(300.))
-                .child(
-                    if !self.all_projects() && model.parked.contains(&repo.root) {
-                        div().child("Projects")
-                    } else if !self.all_projects() && model.repos.len() <= 5 {
-                        div().min_w_0().truncate().child(current.label())
-                    } else {
-                        self.project_label(&current, t, None)
-                    },
-                )
-                .child("▾")
-                .on_click(cx.listener(|s, _, w, cx| s.open_picker(Vec::new(), w, cx)))
-        };
-        if model.repos.len() <= 5 {
-            for (i, r) in model.active_projects() {
-                switcher = switcher.child(self.repo_button(t, i, r, cx));
-            }
-            return header
-                .child(div().flex_1())
-                .child(switcher)
-                .child(button(cx).flex_none());
-        }
-        let fixed = row()
-            .child(self.machine_bar(t, cx))
-            .child(button(cx))
-            .children(
-                model
-                    .requests
-                    .first()
-                    .map(|request| Self::request_button(t, 0, request, cx)),
-            );
-        // Two 12px gutters and two 8px gaps around the flexible spacer.
-        let available = u32::from(self.size.width)
-            .saturating_sub(40)
-            .saturating_sub(width(fixed, window, cx));
-        let header = header.child(switcher).child(div().flex_1());
-        self.shortcuts(header, model, available, window, cx)
-            .child(button(cx))
-    }
+
     pub(super) fn project_menu(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
         let menu = self.picker.menu.as_ref()?;
         let model = self.model.as_ref()?;
-        let choices = self.picker.choices(model, &menu.query);
+        let choices = self.picker.choices(model, menu);
+        let order = menu.first.is_empty().then(|| ProjectOrder::read(model));
         let mut list = div()
             .id("project-options")
             .track_scroll(&menu.scroll)
@@ -417,32 +423,42 @@ impl Shell {
                 .h(px(40.))
                 .px_2()
                 .rounded_md()
-                .when(i == menu.active, |d| d.bg(rgb(t.border)));
+                .when(i == menu.active, |d| {
+                    d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))
+                });
             let select = choice.clone();
-            line = line.child(
-                row()
-                    .id(("choose", i))
-                    .map(crate::hit!(format!("Choose {}", choice.label())))
-                    .when(matches!(choice, Choice::All), |d| {
-                        d.map(crate::hit!("All projects"))
-                    })
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .cursor_pointer()
-                    .hover(|d| d.text_color(rgb(t.accent)))
-                    .child(self.project_label(&choice, t, Some(cx)))
-                    .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&select, cx))),
-            );
+            let ranked = match &choice {
+                Choice::Project(root) => order
+                    .as_ref()
+                    .and_then(|order| order.index(root).map(|index| (order, index, root))),
+                Choice::All => None,
+            };
+            line = line
+                .child(
+                    row()
+                        .id(("choose", i))
+                        .map(crate::hit!(format!("Choose {}", choice.label())))
+                        .when(matches!(choice, Choice::All), |d| {
+                            d.map(crate::hit!("All projects"))
+                        })
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .cursor_pointer()
+                        .hover(|d| d.text_color(rgb(t.accent)))
+                        .children(ranked.map(|(order, index, _)| order.place_cell(index, t)))
+                        .child(self.project_label(&choice, t, Some(cx)))
+                        .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&select, cx))),
+                )
+                .children(ranked.and_then(|(order, index, root)| order.arrows(index, root, t, cx)));
             if let Choice::Project(root) = choice {
                 let parked = model.parked.contains(&root);
                 let verb = if parked { "Bring back" } else { "Park" };
                 let path = root.clone();
                 line = line.child(
-                    t.button_frame(("park", i), false)
+                    kit::secondary(t, ("park", i), verb.into(), kit::State::Rest)
+                        .px_2()
                         .map(crate::hit!(format!("{verb} {}", model::name(&root))))
-                        .text_center()
-                        .child(verb)
                         .on_click(
                             cx.listener(move |s, _, _, cx| s.park_project(&path, parked, cx)),
                         ),
@@ -465,41 +481,43 @@ impl Shell {
                     list = list.child(line);
                     continue;
                 }
+                let error = menu.order_error.as_ref().filter(|(path, _)| path == &root);
                 let pinned = self.picker.pins.contains(&root);
                 let verb = if pinned { "Unpin" } else { "Pin" };
-                line = line.child(
-                    t.button_frame(("pin", i), false)
-                        .map(crate::hit!(format!("{verb} {}", model::name(&root))))
-                        .w(px(62.))
-                        .text_center()
-                        .text_color(rgb(if pinned { t.accent } else { t.muted }))
-                        .child(verb)
-                        .on_click(cx.listener(move |s, _, _, cx| s.pin(&root, cx))),
-                );
+                let pin = kit::secondary(t, ("pin", i), verb.into(), pinned.into())
+                    .px_2()
+                    .map(crate::hit!(format!("{verb} {}", model::name(&root))))
+                    .w(px(62.))
+                    .on_click(cx.listener(move |s, _, _, cx| s.pin(&root, cx)));
+                line = order::with_error(line.child(pin), error.map(|(_, text)| text), t);
             }
             list = list.child(line);
         }
-        Some(Self::picker_overlay(list, menu, model.repos.len(), t, cx))
+        Some(self.picker_overlay(list, menu, model.repos.len(), t, cx))
     }
     fn picker_overlay(
+        &self,
         list: gpui::Stateful<Div>,
         menu: &Menu,
         total: usize,
         t: Theme,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let panel = stack()
+        let top = px(if self.picker.wrapped { 96. } else { 52. });
+        let panel = kit::menu_panel(t)
+            .gap_2()
             .absolute()
             .right_3()
-            .top(px(52.))
-            .w(px(382.))
-            .max_h(gpui::relative(0.85))
-            .p_2()
-            .bg(rgb(t.surface))
-            .border_1()
-            .border_color(rgb(t.border))
-            .rounded_lg()
-            .shadow_lg()
+            .top(top)
+            .w(px(if menu.first.is_empty() { 452. } else { 382. }))
+            .max_w(gpui::Pixels::from(
+                u32::from(self.size.width).saturating_sub(24),
+            ))
+            .max_h(gpui::Pixels::from(
+                u32::from(self.size.height)
+                    .saturating_sub(u32::from(top))
+                    .saturating_sub(12),
+            ))
             .child(
                 div()
                     .p_2()
@@ -515,7 +533,7 @@ impl Shell {
             .children(
                 menu.error
                     .as_ref()
-                    .map(|e| div().p_2().text_color(rgb(t.foreground)).child(e.clone())),
+                    .map(|e| div().p_2().text_color(rgb(t.needs_you)).child(e.clone())),
             )
             .child(list)
             .child(

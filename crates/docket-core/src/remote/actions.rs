@@ -20,7 +20,7 @@ pub fn random_id() -> io::Result<String> {
     Ok(format!("{bytes:032x}"))
 }
 
-pub(super) fn digest(value: &impl Serialize) -> io::Result<String> {
+pub(crate) fn digest(value: &impl Serialize) -> io::Result<String> {
     use sha2::{Digest as _, Sha256};
     use std::fmt::Write as _;
     let mut result = String::with_capacity(64);
@@ -47,13 +47,15 @@ pub struct Card {
     pub question: Question,
 }
 impl Card {
+    /// Project a question for paired machines, preserving the stored revision.
     /// # Errors
     /// Requires a serializable question.
-    pub fn new(question: Question) -> io::Result<Self> {
-        Ok(Self {
-            version: version(&question)?,
-            question,
-        })
+    pub fn new(mut question: Question) -> io::Result<Self> {
+        let version = version(&question)?;
+        for entry in &mut question.history {
+            entry.always = false;
+        }
+        Ok(Self { version, question })
     }
 }
 
@@ -81,13 +83,47 @@ pub struct Request {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Args {
-    Address { address: String },
-    Accept { accept: bool },
-    Write { write: String },
-    Pick { pick: Vec<String> },
-    Result { result: String },
-    Reason { reason: String },
+    ApprovePull(Box<crate::pull::signed::ApproveArgs>),
+    Pull {
+        url: String,
+        head: String,
+    },
+    OutcomeUrl {
+        url: String,
+    },
+    Address {
+        address: String,
+    },
+    Accept {
+        accept: bool,
+    },
+    Write {
+        write: String,
+    },
+    Pick {
+        pick: Vec<String>,
+    },
+    Result {
+        result: String,
+    },
+    Reason {
+        reason: String,
+    },
     Empty {},
+    Ready {
+        ids: Vec<String>,
+    },
+    Batch {
+        scope: String,
+        ids: Vec<String>,
+    },
+    Undo {
+        receipt: String,
+    },
+    Limit {
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        limit: Option<u32>,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -163,6 +199,8 @@ struct Record {
     digest: Option<String>,
     outcome: Outcome,
     proof: Option<Proof>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    undo: Option<crate::repository::WorkUndo>,
 }
 #[derive(Serialize, Deserialize)]
 struct Proof {
@@ -203,6 +241,26 @@ pub fn save_private(path: &Path, value: &impl Serialize) -> io::Result<()> {
     file.as_file().sync_all()?;
     file.persist(path).map_err(|e| e.error)?;
     File::open(dir)?.sync_all()
+}
+
+/// Inputs required to verify and publish a signed `approve_pull` action.
+#[derive(Debug)]
+pub struct SignedApproveContext<'a> {
+    pub gate: &'a crate::pull::signed::DeploymentGate,
+    pub trust: &'a crate::pull::signed::TrustStore,
+    pub journal: &'a crate::pull::signed::ApprovalJournal,
+    pub provider: &'a dyn crate::pull::signed::KeyProvider,
+    pub tracked_checkout: Option<&'a Path>,
+    pub now: jiff::Timestamp,
+    pub now_mono: std::time::Instant,
+}
+
+struct PublishAttempt<'a> {
+    id: &'a str,
+    signed_req: &'a crate::pull::signed::SignedApproveRequest,
+    pair: &'a crate::pull::signed::PairingRecord,
+    trust_lock: &'a crate::pull::signed::TrustLock<'a>,
+    deadline: std::time::Instant,
 }
 
 /// Hold the installation lock through reservation, publication and delivery.
@@ -369,6 +427,7 @@ impl Book {
                 digest: None,
                 outcome: outcome.clone(),
                 proof: None,
+                undo: None,
             },
         )?;
         Ok(self.receipt(&key.id, outcome))
@@ -376,10 +435,216 @@ impl Book {
     /// # Errors
     /// Failure to establish durable publication is not a refusal. Look up the ID.
     pub fn act(&mut self, r: &Request) -> io::Result<Receipt> {
+        if r.op == "approve_pull" {
+            // Production default fails closed until Rule 1 host isolation and
+            // non-exportable hardware key providers are verified.
+            let gate = crate::pull::signed::DeploymentGate::default();
+            if !gate.is_enabled() {
+                return Ok(self.receipt(
+                    &r.id,
+                    refused(
+                        "Signed far approval is disabled until host isolation and hardware key providers are verified.",
+                    ),
+                ));
+            }
+        }
+        self.reserve(r, None)
+    }
+
+    /// Execute a signed `approve_pull` request on the recording machine with explicit
+    /// Rule 1 deployment gate, protected trust store, approval journal, key provider,
+    /// and live GitHub/review eligibility verifier.
+    ///
+    /// Authenticates before reserving; replays are refused (never `Duplicate`);
+    /// writes zero approvals on refusal and at most one strict v2 receipt on success.
+    ///
+    /// # Errors
+    /// Propagates lock or durable storage errors.
+    pub fn act_signed_approve(
+        &self,
+        r: &Request,
+        context: &SignedApproveContext<'_>,
+        live_check: impl FnOnce(&Path, &str, &str, &str) -> Result<(), String>,
+    ) -> io::Result<Receipt> {
+        use crate::pull::signed::SignedApproveRequest;
+        if !context.gate.is_enabled() {
+            return Ok(self.receipt(
+                &r.id,
+                refused(
+                    "Signed far approval is disabled until host isolation and hardware key providers are verified.",
+                ),
+            ));
+        }
+        if r.v != 1 || r.store != self.store || r.op != "approve_pull" {
+            return Ok(self.receipt(&r.id, refused("Invalid signed approval request.")));
+        }
+        let Args::ApprovePull(args) = &r.args else {
+            return Ok(self.receipt(&r.id, refused("Unsigned approval request refused.")));
+        };
+        let signed_req = SignedApproveRequest {
+            v: r.v,
+            store: r.store.clone(),
+            project: r.project.clone(),
+            target: r.target.clone(),
+            version: r.version.clone(),
+            id: r.id.clone(),
+            op: r.op.clone(),
+            head: args.head.clone(),
+            challenge: args.challenge.clone(),
+            signature: args.signature.clone(),
+        };
+        context.trust.with_lock(|trust_lock| {
+            let c = &signed_req.challenge.challenge;
+            let Some(pair) = trust_lock.find_active_recording(&c.transcript_id, c.epoch)? else {
+                return Ok(self.receipt(
+                    &r.id,
+                    refused("Pairing ended. Pair both windows again or approve locally."),
+                ));
+            };
+            let Ok((issued, expires)) = signed_req.verify(&pair) else {
+                return Ok(
+                    self.receipt(&r.id, refused("Signed approval proof failed verification."))
+                );
+            };
+            if context.now < issued || context.now > expires {
+                return Ok(self.receipt(
+                    &r.id,
+                    refused("Request expired. Refresh and approve again."),
+                ));
+            }
+            let deadline = match context
+                .journal
+                .reserve_with_deadline(&signed_req, context.now_mono)
+            {
+                Ok((_, deadline)) => deadline,
+                Err(err) => {
+                    let kind = err.kind();
+                    let reason = if kind == io::ErrorKind::TimedOut {
+                        "Request expired. Refresh and approve again."
+                    } else if kind == io::ErrorKind::AlreadyExists {
+                        "Approval request replay refused."
+                    } else if kind == io::ErrorKind::PermissionDenied {
+                        "Pairing ended. Pair both windows again or approve locally."
+                    } else {
+                        "No active challenge for this approval attempt."
+                    };
+                    return Ok(self.receipt(&r.id, refused(reason)));
+                }
+            };
+            let attempt = PublishAttempt {
+                id: &r.id,
+                signed_req: &signed_req,
+                pair: &pair,
+                trust_lock,
+                deadline,
+            };
+            self.publish_signed_approve(&attempt, context, live_check)
+        })
+    }
+
+    fn publish_signed_approve(
+        &self,
+        attempt: &PublishAttempt<'_>,
+        context: &SignedApproveContext<'_>,
+        live_check: impl FnOnce(&Path, &str, &str, &str) -> Result<(), String>,
+    ) -> io::Result<Receipt> {
+        use crate::pull::receipt::{PairedPublish, Store};
+        let id = attempt.id;
+        let signed_req = attempt.signed_req;
+        let pair = attempt.pair;
+        let Some(checkout) = context.tracked_checkout else {
+            context
+                .journal
+                .mark_refused(id, "Project is not a tracked checkout")?;
+            return Ok(self.receipt(
+                id,
+                refused("Signed far approval is only permitted for tracked projects."),
+            ));
+        };
+        let Ok(store) = Store::local(&signed_req.target, checkout, false) else {
+            context
+                .journal
+                .mark_refused(id, "Cannot resolve pull receipt store")?;
+            return Ok(self.receipt(
+                id,
+                refused("Cannot resolve tracked checkout for this pull request."),
+            ));
+        };
+        let store = store.with_trust_root(context.trust.root().to_path_buf());
+        let publish = store.publish_paired_with_trust_lock(
+            PairedPublish {
+                head: &signed_req.head,
+                at: context.now,
+                window: pair.approving_name.clone(),
+                proof: signed_req.clone(),
+                key_handle: &pair.key_handle,
+            },
+            attempt.trust_lock,
+            context.provider,
+            || {
+                live_check(
+                    checkout,
+                    &signed_req.target,
+                    &signed_req.head,
+                    &signed_req.version,
+                )
+                .map_err(io::Error::other)?;
+                if std::time::Instant::now().max(context.now_mono) > attempt.deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "Request expired. Refresh and approve again.",
+                    ));
+                }
+                if attempt
+                    .trust_lock
+                    .find_active_recording(&pair.transcript_id, pair.epoch)?
+                    .is_none()
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "Pairing ended. Pair both windows again or approve locally.",
+                    ));
+                }
+                Ok(())
+            },
+        );
+        match publish {
+            Ok(()) => {
+                context.journal.mark_committed(id, context.now)?;
+                Ok(self.receipt(
+                    id,
+                    Outcome::Confirmed {
+                        address: None,
+                        at: context.now.to_string(),
+                        version: signed_req.version.clone(),
+                        notice: Notice::None,
+                    },
+                ))
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                context.journal.mark_refused(id, &msg)?;
+                Ok(self.receipt(id, refused(&msg)))
+            }
+        }
+    }
+
+    /// Non-owner requests share the durable reservation, never the owner executor.
+    /// # Errors
+    /// Rejects invalid envelopes and failures writing the receipt book.
+    pub fn notify(&mut self, r: &Request) -> io::Result<Receipt> {
+        self.reserve(r, Some(super::notify::execute))
+    }
+
+    fn reserve(&self, r: &Request, notify: Option<fn(&Request) -> Outcome>) -> io::Result<Receipt> {
         if r.v != 1 || r.store != self.store {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let hash = digest(r)?;
+        let hash = if notify.is_some() {
+            digest(&("notify", r))?
+        } else {
+            digest(r)?
+        };
         if let Some(old) = self.record(&r.id)? {
             let outcome = if old.digest.is_some_and(|d| d != hash) {
                 refused("This ID belongs to another request")
@@ -394,10 +659,15 @@ impl Book {
             digest: Some(hash),
             outcome: Outcome::Pending,
             proof: None,
+            undo: None,
         };
         let path = self.path(&r.id)?;
         save_private(&path, &row)?;
-        row.outcome = self.execute(r, &mut row, &path)?;
+        row.outcome = if let Some(send) = notify {
+            send(r)
+        } else {
+            self.execute(r, &mut row, &path)?
+        };
         save_private(&path, &row)?;
         Ok(self.receipt(&r.id, row.outcome))
     }
@@ -427,8 +697,14 @@ impl Book {
         let Ok(config) = coordinator::Config::read() else {
             return Ok(refused("Cannot read the project list"));
         };
-        if r.target == "coordinator" {
+        if matches!(r.op.as_str(), "send_back" | "retry_send_back") {
+            return Ok(super::pulls::execute(&config, r));
+        }
+        if r.target == "coordinator" || r.op == "issue_chat" {
             return Ok(super::coordinators::execute(&config, r));
+        }
+        if r.project.is_empty() && r.op == "set_limit" {
+            return Ok(crate::repository::global_limit(r));
         }
         if !root.is_absolute()
             || !config
@@ -443,6 +719,53 @@ impl Book {
         if matches!(r.op.as_str(), "step_done" | "step_cannot_do") {
             return execute_step(r, row, path);
         }
+        if matches!(
+            r.op.as_str(),
+            "mark_go"
+                | "batch_go"
+                | "clear_go"
+                | "park_ticket"
+                | "bring_back"
+                | "still_wanted"
+                | "close_stale"
+                | "undo"
+                | "set_limit"
+        ) {
+            let undo = if let ("undo", Args::Undo { receipt }) = (r.op.as_str(), &r.args) {
+                if !valid(receipt) {
+                    return Ok(refused("Invalid receipt"));
+                }
+                let Some(old) = self.record(receipt)? else {
+                    return Ok(refused("Unknown receipt"));
+                };
+                let (Outcome::Confirmed { version, .. }, Some(undo)) = (old.outcome, old.undo)
+                else {
+                    return Ok(refused("Cannot undo this action"));
+                };
+                if version != r.version {
+                    return Ok(Outcome::Changed {
+                        reason: "Work changed since this action.".into(),
+                    });
+                }
+                Some(undo)
+            } else {
+                None
+            };
+            let (outcome, saved) = crate::Repository::remote_work(r, undo.as_ref());
+            row.undo = saved;
+            return Ok(outcome);
+        }
+        self.execute_question(r, row, path, &config)
+    }
+
+    fn execute_question(
+        &self,
+        r: &Request,
+        row: &mut Record,
+        path: &Path,
+        config: &coordinator::Config,
+    ) -> io::Result<Outcome> {
+        let root = Path::new(&r.project);
         let Ok(action) = r.action() else {
             return Ok(refused("Unsupported question response"));
         };
@@ -492,10 +815,11 @@ impl Book {
         };
         let version = version(&q)?;
         let notice = if let Some(message) = message {
-            let route = config.resolve(root, &herdr::window_snapshot());
+            let routes = config.notices(root, &herdr::window_snapshot());
+            let route = routes.ticket(q.header.ticket.as_deref());
             let (_, sent) = delivery::answer_result(
                 q.header.asked_by.as_ref(),
-                Some(&route),
+                Some(route),
                 &r.target,
                 q.header.status,
                 &message,

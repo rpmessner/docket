@@ -15,6 +15,8 @@ pub struct ForeignBlocker {
     #[serde(skip)]
     pub title: Option<String>,
     #[serde(skip)]
+    pub(crate) decision: Option<crate::Decision>,
+    #[serde(skip)]
     pub epic: Option<(String, String)>,
 }
 
@@ -33,15 +35,18 @@ impl Ticket {
     }
 }
 
-// A foreign read never follows more edges or waits for another writer under our lock.
+// A foreign read never follows more edges. It waits only READ_LOCK_WAIT for a
+// lock: a fork window can briefly hold a copy of an in-process writer's lock,
+// but a real writer that outlasts the bound makes the read refuse.
 fn read(root: &Path) -> Result<Repository, RepositoryError> {
     if !root.join(".git").try_exists().map_err(|e| io(root, e))? {
         return Repository::local_snapshot(root, None, None);
     }
     let common = Repository::common_dir(root)?;
     let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
-    lock.try_lock_shared().map_err(|e| io(&common, e.into()))?;
-    Repository::local_snapshot(root, None, Some(&common.join("docket")))
+    crate::capacity::lock_shared_within(&lock, crate::capacity::READ_LOCK_WAIT)
+        .map_err(|e| io(&common, e))?;
+    Repository::local_snapshot(root, None, Some(&common.join(crate::store_paths::ROOT)))
 }
 
 #[derive(Default)]
@@ -114,14 +119,15 @@ impl Catalog {
                 .map(|t| (r, t))
                 .ok_or_else(|| format!("missing blocker: {id} in {}", r.root.display()))
         });
-        let (status, title, epic, error) = match blocker {
+        let (status, decision, title, epic, error) = match blocker {
             Ok((r, t)) => (
                 Some(t.status()),
+                Some(t.decision().clone()),
                 Some(t.title.clone()),
                 t.blocking_epic(r).map(|e| (e.id.clone(), e.title.clone())),
                 None,
             ),
-            Err(reason) => (None, None, None, Some(reason)),
+            Err(reason) => (None, None, None, None, Some(reason)),
         };
         ForeignBlocker {
             id: id.to_owned(),
@@ -129,6 +135,7 @@ impl Catalog {
             status,
             error,
             label,
+            decision,
             title,
             epic,
         }

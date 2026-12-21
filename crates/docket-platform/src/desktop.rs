@@ -8,6 +8,13 @@ use std::{
     sync::Arc,
 };
 
+mod swipes;
+pub use swipes::swipe_log;
+mod gestures;
+pub use gestures::{keep_horizontal_scroll, trace_gestures, track_history_swipe};
+mod shortcuts;
+pub use shortcuts::{KeyMap, Shortcut, remote_shortcut, shortcut, shortcut_hint};
+
 fn state_home() -> Option<PathBuf> {
     env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
@@ -15,9 +22,56 @@ fn state_home() -> Option<PathBuf> {
         .or_else(|| env::home_dir().map(|h| h.join(".local/state")))
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ThemeSource {
+    File,
+    System,
+}
+
+pub const THEME_SOURCE: ThemeSource = if cfg!(target_os = "macos") {
+    ThemeSource::System
+} else {
+    ThemeSource::File
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Appearance {
+    Light,
+    Dark,
+}
+
+impl ThemeSource {
+    #[must_use]
+    pub fn appearance(self, current: gpui::WindowAppearance) -> Option<Appearance> {
+        use gpui::WindowAppearance::{Dark, Light, VibrantDark, VibrantLight};
+        match self {
+            Self::File => None,
+            Self::System => Some(match current {
+                Light | VibrantLight => Appearance::Light,
+                Dark | VibrantDark => Appearance::Dark,
+            }),
+        }
+    }
+
+    pub fn observe(self, window: &gpui::Window) {
+        if self == Self::System {
+            window
+                .observe_window_appearance(|window, _| window.refresh())
+                .detach();
+        }
+    }
+
+    fn path(self) -> Option<PathBuf> {
+        match self {
+            Self::File => state_home().map(|p| p.join("omarchy/current/theme/colors.toml")),
+            Self::System => None,
+        }
+    }
+}
+
 #[must_use]
 pub fn theme_source() -> Option<PathBuf> {
-    state_home().map(|p| p.join("omarchy/current/theme/colors.toml"))
+    THEME_SOURCE.path()
 }
 
 /// # Errors
@@ -66,7 +120,9 @@ pub fn paste_item(cx: &gpui::App) -> Option<gpui::ClipboardItem> {
 
 #[cfg(target_os = "linux")]
 pub fn select_text(cx: &gpui::App, text: &str) {
-    cx.write_to_primary(gpui::ClipboardItem::new_string(text.to_owned()));
+    if KeyMap::current(cx) == KeyMap::Control {
+        cx.write_to_primary(gpui::ClipboardItem::new_string(text.to_owned()));
+    }
 }
 
 #[must_use]
@@ -92,15 +148,23 @@ pub const QUIT_TERMINATES_PROCESS: bool = cfg!(target_os = "macos");
 
 #[must_use]
 pub fn application() -> gpui::Application {
+    gpui_platform::application()
+}
+
+/// Install GPUI's foreground presentation delegate without asking for permission.
+/// Its send API acknowledges queueing only, so delivery uses the native callbacks.
+pub fn prepare_notifications(_cx: &gpui::App) {
     #[cfg(target_os = "macos")]
     {
         use std::io::Write;
-        drop(writeln!(
-            io::stderr(),
+        let message = if crate::notification::mac::installed() {
+            _cx.on_system_notification_response(|_, _| {});
+            "docket: primary selection is unavailable on macOS"
+        } else {
             "docket: desktop notifications and primary selection are unavailable on macOS"
-        ));
+        };
+        drop(writeln!(io::stderr(), "{message}"));
     }
-    gpui_platform::application()
 }
 
 /// Even headless, `MacPlatform` requires the main thread. Test workers need only text.
@@ -132,6 +196,18 @@ pub fn capture<V: Render + 'static>(
 pub use gpui_platform::current_headless_renderer;
 pub type RendererFactory = fn() -> gpui::Result<Option<Box<dyn gpui::PlatformHeadlessRenderer>>>;
 
+/// Read the current headless frame without losing pointer or keyboard focus.
+///
+/// # Errors
+/// Returns the renderer's readback error if no frame is available.
+pub fn headless_frame(
+    app: &mut HeadlessAppContext,
+    handle: gpui::AnyWindowHandle,
+) -> Result<image::RgbaImage, String> {
+    app.capture_screenshot(handle)
+        .map_err(|e| format!("offscreen readback failed: {e:#}"))
+}
+
 /// # Errors
 /// Returns the renderer or PNG encoding error after restoring the snapshot.
 pub fn capture_with_renderer<V: Render + 'static>(
@@ -158,8 +234,7 @@ pub fn capture_with_renderer<V: Render + 'static>(
         app.run_until_parked();
         app.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
             .map_err(|e| e.to_string())?;
-        app.capture_screenshot(handle)
-            .map_err(|e| format!("offscreen readback failed: {e:#}"))
+        headless_frame(&mut app, handle)
     })();
     root.update(&mut app, |snapshot, _| restore(snapshot));
     let image = result?;
@@ -168,4 +243,45 @@ pub fn capture_with_renderer<V: Render + 'static>(
         .write_to(&mut png, image::ImageFormat::Png)
         .map_err(|e| e.to_string())?;
     Ok(png.into_inner())
+}
+
+#[cfg(test)]
+mod appearance_tests {
+    use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_uses_system_appearance_without_a_theme_file() {
+        assert_eq!(THEME_SOURCE, ThemeSource::System);
+        assert_eq!(theme_source(), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_uses_the_theme_file() {
+        assert_eq!(THEME_SOURCE, ThemeSource::File);
+        assert_eq!(
+            theme_source(),
+            state_home().map(|p| p.join("omarchy/current/theme/colors.toml"))
+        );
+    }
+
+    #[test]
+    fn appearance_tracks_live_changes_only_for_system_themes() {
+        use gpui::WindowAppearance::{Dark, Light, VibrantDark, VibrantLight};
+        for (event, expected) in [
+            (Light, Appearance::Light),
+            (Dark, Appearance::Dark),
+            (VibrantLight, Appearance::Light),
+            (VibrantDark, Appearance::Dark),
+        ] {
+            assert_eq!(ThemeSource::System.appearance(event), Some(expected));
+            assert_eq!(ThemeSource::File.appearance(event), None);
+        }
+    }
+
+    #[test]
+    fn system_appearance_has_no_file_to_read_or_watch() {
+        assert_eq!(ThemeSource::System.path(), None);
+    }
 }

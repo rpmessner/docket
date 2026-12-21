@@ -1,8 +1,12 @@
-use super::{Diagram, Shell, Theme, Viewport};
+use super::{Diagram, Shell, Status, Theme, Viewport, stages::Counts};
 mod links;
 use crate::overview::{Effect, Event, Item, Overview, State};
-use docket_core::graph::EpicGroup;
+use docket_core::{
+    Repository,
+    graph::{self, EpicGroup},
+};
 use gpui::{Div, div, prelude::*, rgb};
+use std::collections::BTreeMap;
 
 // The map can hide the graph Escape will reopen. Board's No project
 // tile also hides a real epic, which the next Graph click must resume.
@@ -72,7 +76,18 @@ impl Viewport {
         content
             .when_some(self.batch.root.as_ref(), InteractiveElement::track_focus)
             .on_key_down(cx.listener(|s, e: &gpui::KeyDownEvent, window, cx| {
-                if e.keystroke.key == "escape" && !s.divider.dragging() {
+                if s.screen.graph()
+                    && e.keystroke.modifiers == gpui::Modifiers::default()
+                    && let Some(event) = match e.keystroke.key.as_str() {
+                        "left" => Some(super::Nav::Previous),
+                        "right" => Some(super::Nav::Next),
+                        _ => None,
+                    }
+                    && s.graph.available(event, None)
+                {
+                    drop(s.transition(event, None));
+                    cx.notify();
+                } else if e.keystroke.key == "escape" && !s.divider.dragging() {
                     if s.screen.graph() {
                         drop(s.graph_back());
                     } else if !s.graph.on_map() {
@@ -88,6 +103,8 @@ impl Viewport {
                     let g = &s.graph;
                     if s.screen.graph() {
                         g.map.reveal_tile(g.diagrams(), window, s.ticket_width());
+                    } else if g.on_map() && !s.all_projects() {
+                        s.reveal_board_overview(window);
                     } else {
                         g.map.reveal_tile(g.projects(), window, s.ticket_width());
                     }
@@ -107,6 +124,22 @@ impl Shell {
         }
         drop(self.epic_map(None, Some(id)));
     }
+    fn epic_stage_counts<'a>(&'a self, repo: &'a Repository) -> BTreeMap<&'a str, Counts<'a>> {
+        let stages = self.model.as_ref().and_then(|m| m.stages.get(&repo.root));
+        let mut counts = BTreeMap::<_, Counts<'_>>::new();
+        for ticket in repo.list(None, None) {
+            if let Some(parent) = ticket.parent.as_deref()
+                && graph::state(repo, ticket, self.live.as_ref()) == Status::Building
+            {
+                counts
+                    .entry(parent)
+                    .or_default()
+                    .add(stages.and_then(|s| s.get(&ticket.id)));
+            }
+        }
+        counts
+    }
+
     pub(crate) fn grouped_graph(&self, t: Theme, cx: &Context<Self>) -> Div {
         let map = &self.graph.map;
         let mut list = div()
@@ -124,6 +157,7 @@ impl Shell {
                 continue;
             }
             empty = false;
+            let counts = self.epic_stage_counts(repo);
             list = list.child(
                 div()
                     .id(gpui::SharedString::from(
@@ -133,9 +167,19 @@ impl Shell {
                     .children(self.epic_message(repo, t, cx))
                     .child(map.group_tiles(
                         &tiles,
-                        |p| {
+                        |p, selected| {
                             div()
-                                .child(graph_tile(&p.summary, p.title.clone(), 100, t))
+                                .child(
+                                    graph_tile(
+                                        &p.summary,
+                                        p.id(),
+                                        p.title.clone(),
+                                        100,
+                                        selected,
+                                        t,
+                                    )
+                                    .children(counts.get(p.id()).and_then(|c| c.row(p.id(), t))),
+                                )
                                 .children(self.finished_action(repo, p.id(), t, cx))
                         },
                         &repo.root,
@@ -151,7 +195,12 @@ impl Shell {
                 .flex_col()
                 .size_full()
                 .child(map.map_bar(t, cx))
-                .child(list.when(empty, |d| d.child("No matching epics."))),
+                .child(crate::scroll_cue::wrap(
+                    list.when(empty, |d| d.child("No matching epics.")),
+                    &map.scroll,
+                    t.background,
+                    t,
+                )),
             cx,
         )
     }
@@ -241,7 +290,7 @@ impl Shell {
                         g.current = index;
                         self.selected = g.diagram().map(|d| d.id.clone());
                     }
-                    g.reset();
+                    g.open_epic_camera();
                 }
             }
         }
@@ -256,12 +305,36 @@ impl Item for Diagram {
     fn group(&self) -> EpicGroup {
         self.summary.group
     }
-    fn content(&self, t: Theme) -> Div {
-        graph_tile(&self.summary, self.title.clone(), self.light, t)
+    fn content(&self, t: Theme, _: Option<Div>, selected: bool) -> Div {
+        let mut counts = Counts::default();
+        for card in self.cards.iter().filter(|c| c.state == Status::Building) {
+            counts.add(card.stage.as_ref());
+        }
+        graph_tile(
+            &self.summary,
+            &self.id,
+            self.title.clone(),
+            self.light,
+            selected,
+            t,
+        )
+        .children(counts.row(&self.id, t))
     }
 }
-fn graph_tile(summary: &docket_core::graph::Summary, title: String, light: u64, t: Theme) -> Div {
-    let mut heading = div().flex().items_center().gap_2();
+fn graph_tile(
+    summary: &graph::Summary,
+    id: &str,
+    title: String,
+    light: u64,
+    selected: bool,
+    t: Theme,
+) -> Div {
+    let finished = summary.group == EpicGroup::Finished;
+    let mut heading = div()
+        .flex()
+        .gap_2()
+        .when(finished, Styled::items_start)
+        .when(!finished, Styled::items_center);
     if summary.group == EpicGroup::Active {
         let opacity = std::time::Duration::from_millis(light)
             .div_duration_f32(std::time::Duration::from_millis(100));
@@ -274,24 +347,50 @@ fn graph_tile(summary: &docket_core::graph::Summary, title: String, light: u64, 
                 .opacity(opacity),
         );
     }
-    heading = heading.child(div().flex_1().min_w_0().child(title));
-    if summary.group == EpicGroup::Finished {
-        heading.child(
-            div()
-                .text_color(rgb(t.muted))
-                .child(summary.total.to_string()),
-        )
+    heading = heading.child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .map(crate::hit!(format!("tile title {id}")))
+            .child(title),
+    );
+    let id_row = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_xs()
+        .child(t.ticket_id_cached(div(), true).child(id.to_owned()))
+        .child(crate::number::tile_copy(id, selected, t));
+    if finished {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                heading.child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(t.muted))
+                        .child(Theme::count_bracket(summary.total)),
+                ),
+            )
+            .child(id_row)
     } else {
+        let counts = format!(
+            "{}/{} done · {} ready · {} approved",
+            summary.closed, summary.total, summary.ready, summary.go
+        );
         div().flex().flex_col().gap_1().child(heading).child(
             div()
                 .flex()
                 .flex_wrap()
-                .gap_2()
+                .justify_between()
+                .items_center()
+                .gap_x_2()
                 .text_xs()
                 .text_color(rgb(t.muted))
-                .child(format!("{}/{} done", summary.closed, summary.total))
-                .child(format!("{} ready", summary.ready))
-                .child(format!("{} approved", summary.go)),
+                .child(div().child(counts))
+                .child(id_row),
         )
     }
 }

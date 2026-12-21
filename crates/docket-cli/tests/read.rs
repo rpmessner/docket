@@ -6,8 +6,14 @@ mod tests {
     #[test]
     fn command_line_contracts() {
         let config = tempfile::tempdir().expect("scratch config");
+        // Resolve the gate's Python 3.11+ on the caller's PATH, not Apple's
+        // /usr/bin/python3. Commands.setUp restricts PATH before running docket.
         let output = Command::new("python3")
-            .envs(super::support::sandbox(config.path()))
+            .envs(
+                super::support::sandbox(config.path())
+                    .into_iter()
+                    .filter(|(key, _)| *key != "PATH"),
+            )
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/commands.py"))
             .arg(env!("CARGO_BIN_EXE_docket"))
             .output()
@@ -43,7 +49,7 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         assert_eq!(
             String::from_utf8(output.stdout).expect("UTF-8"),
-            "{\"blocked_by\":[],\"body\":\"Hello.\\n\",\"close_reason\":null,\"closed\":null,\"created\":\"2026-12-12\",\"discovered_from\":null,\"id\":\"test-1\",\"labels\":[],\"parent\":null,\"priority\":2,\"related\":[],\"status\":\"open\",\"supersedes\":[],\"title\":\"Read me\",\"type\":\"task\"}\n"
+            "{\"blocked_by\":[],\"body\":\"Hello.\\n\",\"close_reason\":null,\"closed\":null,\"created\":\"2026-12-12\",\"discovered_from\":null,\"id\":\"test-1\",\"labels\":[],\"parent\":null,\"priority\":2,\"related\":[],\"status\":\"open\",\"supersedes\":[],\"title\":\"Read me\",\"type\":\"task\",\"proposal_complete\":false,\"visual\":null,\"visual_quote\":null}\n"
         );
     }
 }

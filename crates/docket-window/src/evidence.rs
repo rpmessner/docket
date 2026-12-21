@@ -333,7 +333,7 @@ impl Shell {
                         })),
                 ),
             )
-            .child(
+            .child(crate::scroll_cue::wrap(
                 div()
                     .id("step-document")
                     .track_scroll(&self.scroll.preview)
@@ -341,10 +341,13 @@ impl Shell {
                     .min_h_0()
                     .overflow_y_scroll()
                     .when_some(preview.error.clone(), |d, error| {
-                        d.child(div().text_color(rgb(t.foreground)).child(error))
+                        d.child(div().text_color(rgb(t.colors[2])).child(error))
                     })
                     .children(self.render_page(preview, None, true, t, cx)),
-            )
+                &self.scroll.preview,
+                t.background,
+                t,
+            ))
     }
     pub(super) fn refresh_evidence(&mut self) {
         if let Some(name) = self.desk.step_preview.name() {
@@ -380,7 +383,7 @@ impl Shell {
     }
     pub(super) fn preview_view(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         if let Some(error) = &self.desk.preview.error {
-            return Some(div().text_color(rgb(t.foreground)).child(error.clone()));
+            return Some(div().text_color(rgb(t.colors[2])).child(error.clone()));
         }
         self.render_page(&self.desk.preview, self.desk.question.clone(), false, t, cx)
     }
@@ -401,6 +404,7 @@ impl Shell {
             div()
                 .flex()
                 .flex_col()
+                .pb_4()
                 .child(
                     div()
                         .text_color(rgb(t.foreground))
@@ -432,6 +436,20 @@ impl Shell {
             return Err("Wait for the receipt to finish before opening evidence.".into());
         }
         self.evidence.error = None;
+        if let Some(id) = question
+            && let crate::scope::Row::Question(project, selected) = self.combined_row()
+            && selected == id
+            && self
+                .decision_checkout()
+                .and_then(crate::model::Checkout::readable)
+                .is_some_and(|r| r.get(name).is_some())
+        {
+            let project = project.clone();
+            if !self.target_project(&project) {
+                return Err("Ticket project unavailable.".into());
+            }
+            return self.open_decision_ticket(name);
+        }
         let root = self
             .evidence_root(question.is_some())
             .ok_or("No repository.")?
@@ -551,7 +569,7 @@ mod tests {
     #[test]
     fn routes_only_readable_repo_files_and_web_links() {
         let dir = tempfile::tempdir().expect("fixture");
-        let root = dir.path().join("repo");
+        let root = dir.path().canonicalize().expect("temp root").join("repo");
         fs::create_dir(&root).expect("repo");
         for (name, kind) in [
             ("brief.md", Route::Markdown),

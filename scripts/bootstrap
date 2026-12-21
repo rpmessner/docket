@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Local update enrollment for a viewer. This does not install docket."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+from enrollment import (
+    SOURCE, SOURCE_URL, build_source, enroll, registration, review_cli, revoke,
+    update_root, valid_alias, valid_desktop,
+)
+from removal import remove_install
+import schedule_os
+
+
+DISABLED = 'Automatic updates not enabled'
+
+
+def resolve_desktop(name, desktop_id=None, *, hc='hc'):
+    try:
+        output = subprocess.check_output([hc, 'machine', 'ls', '--json'], text=True, timeout=5)
+        machines = json.loads(output)['machines']
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, json.JSONDecodeError) as error:
+        raise ValueError(f'Could not resolve desktop {name!r} from Herdr') from error
+    if not isinstance(machines, list):
+        raise ValueError('Invalid Herdr machine directory')
+    matches = [m for m in machines if isinstance(m, dict) and m.get('name') == name]
+    if len(matches) != 1 or not isinstance(matches[0].get('id'), str):
+        raise ValueError(f'Desktop {name!r} not uniquely listed in Herdr')
+    desktop = dict(name=name, id=matches[0]['id'])
+    if not valid_desktop(desktop):
+        raise ValueError('invalid desktop identity')
+    if desktop_id is not None and desktop['id'] != desktop_id:
+        raise ValueError(f'Desktop {name!r} does not match the expected Herdr ID')
+    return desktop
+
+
+def confirm(word):
+    if not sys.stdin.isatty():
+        return False
+    try:
+        return input(f'Type {word} to confirm: ') == word
+    except EOFError:
+        return False
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_mutually_exclusive_group(required=True)
+    for action in ('enroll', 'check', 'revoke', 'remove'):
+        actions.add_argument('--' + action, action='store_true')
+    parser.add_argument('--desktop', help='Herdr machine alias to pin during enrollment')
+    parser.add_argument('--desktop-id', help='Require this Herdr ID when resolving --desktop')
+    parser.add_argument('--alias', help='This machine’s alias for check-ins')
+    args = parser.parse_args()
+    if not args.enroll and any(value is not None for value in (args.desktop, args.desktop_id, args.alias)):
+        parser.error('--desktop, --desktop-id and --alias are only valid with --enroll')
+    root = update_root()
+    if args.remove:
+        return remove_install(root, confirm)
+    if args.revoke:
+        revoke(root)
+        print(DISABLED)
+        return 0
+    record = registration(root)
+    if record is not None:
+        if any(record.get(key) is None for key in ('desktop', 'alias', 'build_source', 'hc')):
+            raise ValueError('Enrollment is incomplete; run scripts/bootstrap --revoke and enroll again.')
+        if args.enroll:
+            schedule_os.install(root)
+        print('Enrolled for automatic updates')
+        return 0
+    if args.enroll:
+        if not args.desktop:
+            parser.error('choose --desktop NAME from hc machine ls')
+        alias = args.alias
+        if alias is None and sys.stdin.isatty():
+            try:
+                alias = input('Alias for this machine in desktop check-ins: ')
+            except EOFError:
+                pass
+        if not valid_alias(alias):
+            parser.error('choose --alias NAME (1–64 letters, digits, dots, underscores or hyphens; no leading dot or hyphen)')
+        hc = shutil.which('hc')
+        if hc is None:
+            raise ValueError('Cannot enroll: hc not found on PATH. Install Herdr or fix PATH and retry.')
+        # Keep the executable link, not the versioned installation it currently points to.
+        hc = Path(hc).absolute()
+        desktop = resolve_desktop(args.desktop, args.desktop_id, hc=hc)
+        print('Only the local owner may enroll, and only if work policy allows it.\n'
+              f'Follow verified desktop installs from {SOURCE}.\n'
+              'This automatically fetches, builds and runs new code, activates only declared\n'
+              'managed components and relaunches an open docket only on your click.\n'
+              'Report only alias, generation, revisions, time, window state and result to the desktop.\n'
+              'No desktop writes here, package installs, fork edits, shared skill changes or new SSH trust.\n'
+              'Review existing entry points before consenting. Matching installs will be backed up\n'
+              'before replacement. Revoke locally with scripts/bootstrap --revoke.')
+        print(f"Pin desktop {desktop['name']} ({desktop['id']}) over the existing Herdr route.")
+        print(f'Report this machine as {alias}.')
+        print(f"Fetch from {SOURCE_URL} into the private updater mirror {build_source(root)['path']}.")
+        reviewed = review_cli()
+        if reviewed:
+            print(f'Confirm you trust ~/.cargo/bin/docket for the identity check (SHA256 {reviewed[1]}).')
+            if sys.platform == 'darwin':
+                print('Also review ~/Applications/Docket.app before switching the pair.')
+        if confirm('enroll'):
+            enroll(root, reviewed, desktop=desktop, alias=alias, hc=hc, provision_source=True)
+            schedule_os.install(root)
+            print('Enrolled for automatic updates')
+            return 0
+    schedule_os.withdraw()
+    print(DISABLED)
+    return 1
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))

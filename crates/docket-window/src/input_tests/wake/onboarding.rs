@@ -16,14 +16,29 @@ fn wide() {
 }
 
 fn reload_on_change(s: &mut Session, path: &std::path::Path) {
+    struct Notify(std::sync::mpsc::Sender<()>);
+    impl std::task::Wake for Notify {
+        fn wake(self: std::sync::Arc<Self>) {
+            let _sent = self.0.send(()); // A late wake can outlive the receiver.
+        }
+    }
     let watch = s.shell.update(&mut s.app, |shell, _| {
         shell.model.as_ref().unwrap().watch.clone().unwrap()
     });
-    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-    assert!(matches!(
-        std::pin::pin!(watch.changed()).poll(&mut cx),
-        std::task::Poll::Ready(Ok(()))
-    ));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let waker = std::task::Waker::from(std::sync::Arc::new(Notify(tx)));
+    let mut cx = std::task::Context::from_waker(&waker);
+    let mut changed = std::pin::pin!(watch.changed());
+    let mut result = changed.as_mut().poll(&mut cx);
+    let grace = super::super::WATCH_GRACE;
+    if result.is_pending() && !grace.is_zero() {
+        rx.recv_timeout(grace).expect("onboarding watch wake");
+        result = changed.as_mut().poll(&mut cx);
+    }
+    assert!(
+        matches!(result, std::task::Poll::Ready(Ok(()))),
+        "{result:?}"
+    );
     install(s, Model::read(path));
 }
 
@@ -55,17 +70,20 @@ fn first_repo_needs_the_same_request_at_click_time() {
     assert_eq!(review.tickets, 2);
     assert_eq!(review.requester, requester);
     assert_eq!(review.state, "Requested");
-    s.hit("Review alpha");
+    s.hit("1 repo request");
+    s.hit("menu Review alpha");
     submit(&alpha, true).unwrap();
     submit(&beta, false).unwrap();
     s.hit("Add");
     assert!(!config.exists());
     reload_on_change(&mut s, &config);
-    s.hit("Review beta");
+    s.hit("1 repo request");
+    s.hit("menu Review beta");
     s.hit("Add");
     reload_on_change(&mut s, &config);
     assert_eq!(s.state().repo.as_deref(), Some("beta"));
     assert!(s.state().requests.is_empty());
+    assert!(!s.visible("1 repo request"));
     assert_eq!(
         docket_core::coordinator::Config::read().unwrap().repos,
         [beta]
@@ -87,7 +105,8 @@ fn exercise(width: f32) {
     install(&mut s, Model::read(&config));
     submit(&alpha, false).unwrap();
     reload_on_change(&mut s, &config);
-    s.hit("Review alpha");
+    s.hit("1 repo request");
+    s.hit("menu Review alpha");
     s.hit("Decline");
     assert!(!config.exists());
     assert!(submit(&alpha, false).is_err());
@@ -102,7 +121,8 @@ fn exercise(width: f32) {
     submit(&beta, false).unwrap();
     reload_on_change(&mut s, &config);
     shot(&mut s, "pending");
-    s.hit("Review beta");
+    s.hit("1 repo request");
+    s.hit("menu Review beta");
     assert_eq!(s.state().repo.as_deref(), Some("alpha"));
     shot(&mut s, "detail");
     s.hit("Add");

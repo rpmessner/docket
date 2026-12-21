@@ -8,8 +8,9 @@ errors across the window. The New card showed only the first line of the reason.
 
 ## What the agent writes
 
-Require all six parts (owner, docket-q-4f47406200e090e5), even for chores
-(docket-q-8e9d01fa73dfe91e). A chore can use short answers. Give scope two separate lines.
+Bugs and chores require only `## For you`, `## How to check` and `## Visual change`
+(owner, docket-q-b7a29bbe65677737). Keep any optional answers in their usual positions.
+Other types require all seven headings. Give scope two separate lines.
 Use the existing `--body` option, not seven new flags. The ticket stays readable in Git.
 
 ```markdown
@@ -35,7 +36,9 @@ Yes
 Use these exact top-level `##` headings in this order, once each before `## Notes`.
 A section ends at the next heading of the same or higher level. Other sections stay in
 the reader. Require visible prose. Ignore bare links, comments, quotations and code blocks.
-Ignore headings in those examples too. An answer consisting only of `TBD`, `TODO` or its
+Ignore headings in those examples too. The exception for quotations is `## Visual change`:
+if the owner already specified the look, write `Specified` followed immediately by one
+or more nonempty `> ` lines quoting their words. This skips mockups, not work approval. An answer consisting only of `TBD`, `TODO` or its
 printed prompt counts as missing. Core returns ordered answers and all gaps from one parse.
 
 | Refusal | Exact diagnostic (`H` includes `## `) |
@@ -43,9 +46,9 @@ printed prompt counts as missing. Core returns ordered answers and all gaps from
 | Absent, empty or placeholder answer | `Missing: H.` |
 | Repeated heading | `Duplicate: H. Keep one answer.` |
 | Present headings out of order | `Out of order: H. Use the order below.` |
-| Visual answer other than `Yes` or `No` after trimming | `Invalid ## Visual change. Write Yes or No.` |
+| Invalid visual answer or missing quote after `Specified` | `Invalid ## Visual change. Write Yes, No or Specified followed by a quote.` |
 | `Yes` without the exact `design` label | `Add design to --labels. Keep the other labels.` |
-| `No` with `design` | `Visual change conflicts with design. Confirm scope with the coordinator before retrying.` |
+| `No` or `Specified` with `design` | `Visual change conflicts with design. Confirm scope with the coordinator before retrying.` |
 
 Report each applicable row once, in table order. Join heading names with `, ` in template
 order. Check order among unique headings only. Check the visual value only for a single
@@ -55,13 +58,40 @@ Colour, copy and layout count as visual changes. Go does not pick a design or ap
 request. Follow [design approval](design-approval.md) for each marked ticket. Docket cannot
 prove the prose is true. If work expands beyond the stated scope, stop and ask the owner.
 
+## Started from your message
+
+Only `docket new TITLE --body TEXT --owner-request TEXT` can start one new work ticket
+approved **from your message**. Require the exact nonblank quote, a complete proposal,
+an open non-epic ticket and `HC_TERMINAL_ID`. Without Herdr, file normally. The ordinary
+form still inherits epic approval. Neither a ticket edit nor an import grants this source.
+
+Dotfiles must allow the special form only for a live `role=owner-chat` session in its own
+main checkout. Refuse coordinators, builds, other checkouts and unknown identities. Keep
+direct Go and owner commands blocked. Docket cannot prove who typed a quote. A terminal
+ID or `--owner` asserts identity; neither authenticates it. Pull approval remains separate.
+
+Under the shared writer lock, save the exact quote, terminal, ticket ID and UTC filing time
+once in `go/history/<id>` under the local Docket store. Publish `go/<id>` last. Read a
+message grant only with matching history. `ready --go --json` reports `go.by` as
+`owner_request`, not `owner`. For 30 seconds after filing, otherwise unclaimed work has
+`pickup` set to `waiting_for_undo`. Neither pickup nor a ready notice may start it early.
+Dependencies, design review, holds and build limits still apply.
+
+Work approvals groups these tickets above Approved and excludes them from its count.
+Undo rechecks the grant and claim before parking even a child of an approved epic. Show a
+receipt and retain the quote. Lock Undo during a build or when build state is unknown.
+Approving the parked ticket later creates a separate owner grant.
+
 ## Refuse the write first
 
 Every `docket new` requires the answers, including quick captures and children of approved
 epics (owner, docket-q-b86d360002a4a47e). There is no draft flag. Check the resulting ticket
-before committing any change that puts it in New or Awaiting approval, including an update
-or reopen. Also reject edits that strip required answers from a waiting ticket. Do not block
-parking, closing, revoking Go or recording a note because of an old gap.
+before saving an update or reopen that puts it among new Backlog tickets or legacy
+unmarked work in **Needs your decision**. Also reject edits that strip required answers
+from a waiting ticket. Do not block parking, closing, revoking Go or recording a note
+because of an old gap.
+After Go, body and label edits still need a valid quote and no `design` label if the
+result says `Specified`. Those edits do not require repairing unrelated legacy gaps.
 
 On failure (owner, docket-q-752f9b7fee7b270c), exit nonzero with no success output, ticket,
 notes, Go writes or notifications. Print all problems and the complete repair instructions
@@ -70,7 +100,8 @@ on stderr. This is the exact error for two missing answers:
 ```text
 docket new: nothing saved. Missing: ## Leaves alone, ## Risk or cost.
 Retry the same command with --body containing these headings in order.
-For Yes, include design in --labels. For No, the ticket must not be marked design.
+For Yes, include design in --labels. For No or Specified, the ticket must not be marked design.
+After Specified, quote the owner's words on the next lines, each starting with > and a space.
 Put your answer below each heading. Replace the prompts, not the headings.
 ## For you
 What will you see or be able to do?
@@ -85,7 +116,7 @@ What action gives what result?
 ## Risk or cost
 What could go wrong or what will it cost?
 ## Visual change
-Yes or No
+Yes, No or Specified
 ```
 
 After `nothing saved.` insert the applicable diagnostics separated by spaces. For an existing
@@ -107,18 +138,25 @@ change counts or send fresh arrival notices. `docket check` warns with each affe
 ID and its gaps. Old gaps alone do not make the repository unreadable or fail `check`.
 
 The owner asked to see wrapping before choosing (docket-q-ae8e4b0fc111d379).
-He chose **B, highlighted scope** (docket-q-ac12efa034767819). Use the Herdr look once
-docket-jei lands. Put the verdict opposite the metadata, then the linked title and the
-For you answer. Stack labels above answers across the full pane. Give Touches and Leaves
+He chose **B, highlighted scope** (docket-q-ac12efa034767819). Use the colours from docket-jei.
+On legacy rows, put the verdict opposite the metadata, then the linked title and
+the For you answer. Stack labels above answers across the full pane. Give Touches and Leaves
 alone separate shaded rows. Keep list items and paragraph breaks. Use the theme's ready
 and stopped colours alongside the verdict words. Long text scrolls with the list, without
 an inner scrollbar or a Show more link.
 
-Use the same answers on New and both legacy waiting lists. Keep the title link, ID, type,
-epic count and blocker context. Wrap answers in full before the actions. Never truncate scope.
+PR #236 (docket-4kb.10) grouped New, finished epics and legacy unmarked work under
+**Needs your decision**.
+The original design called for the same full proposal on every waiting ticket. Today only
+legacy rows show the verdict, type, blocker context and full answers before the actions.
+New rows show the linked title, ID, **New** and an epic's open descendant count.
+Open the title to read the proposal. If answers are missing, the row also shows the
+available answers and gaps below **Keep in Backlog**. Never truncate scope.
 Keep the current empty state, receipts, Undo, pickup rules and Approved rows.
+The window still shows a matching branch pull as `waiting_on_you`. The CLI dispatch
+queue uses `in_review` for otherwise unclaimed work with an open pull (docket §33a).
 
-| Current ticket | Card and action |
+| Legacy unmarked ticket | Card and action |
 | --- | --- |
 | Complete | `Ready for review`. Offer Approve and the existing Backlog action. For Yes show `Yes · Design approval required`. |
 | Incomplete | `Not ready`. Show available answers and every gap beside the actions, e.g. `Missing: Leaves alone, Risk or cost`. Keep the Backlog action only. |
@@ -175,7 +213,7 @@ reopen, a hand-written ticket, a check warning and a repair that preserves Notes
 ## Risk or cost
 Old scripts that file only a title will fail. Update callers and fixtures before enabling the rule.
 ## Visual change
-Yes
+No
 ```
 
 ### 3. Show the full scope on Work approvals

@@ -10,6 +10,68 @@ fn chore(body: &str, labels: &[&str]) -> crate::Ticket {
     ticket
 }
 
+const SHORT: &str = "## For you\nFaster builds\n## How to check\nRun twice\n## Visual change\nNo";
+
+#[test]
+fn required_headings_by_type() {
+    use crate::TicketType::{Bug, Chore, Decision, Epic, Feature, Task};
+    let extra = &[
+        "## Why now",
+        "## Touches",
+        "## Leaves alone",
+        "## Risk or cost",
+    ][..];
+    for (kind, short_missing) in [
+        (Bug, &[][..]),
+        (Chore, &[]),
+        (Feature, extra),
+        (Task, extra),
+        (Epic, extra),
+        (Decision, extra),
+    ] {
+        for (body, missing) in [
+            (SHORT, short_missing),
+            (CHORE, &[][..]),
+            (
+                CHORE.trim_end_matches("## Visual change\nNo"),
+                &["## Visual change"][..],
+            ),
+        ] {
+            let mut ticket = chore(body, &[]);
+            ticket.ticket_type = kind;
+            let expected = if missing.is_empty() {
+                vec![]
+            } else {
+                vec![super::Gap::Missing(missing.to_vec())]
+            };
+            assert_eq!(check(&ticket).gaps, expected, "{kind:?}: {body}");
+        }
+    }
+}
+
+#[test]
+fn visual_by_label() {
+    for (answer, plain, design) in [
+        ("No", true, false),
+        ("Yes", false, true),
+        (
+            "Specified\n> Move it left.\n> Keep the colour.",
+            true,
+            false,
+        ),
+        ("Specified", false, false),
+        ("Specified\n>   ", false, false),
+        ("Specified\n> <!-- hidden -->", false, false),
+        ("Specified\n> Move it left.\nUnquoted", false, false),
+        ("Specified\n```\n> Example\n```", false, false),
+    ] {
+        for (labels, valid) in [(&[][..], plain), (&["design"][..], design)] {
+            let ticket = chore(&CHORE.replace("No", answer), labels);
+            assert_eq!(check(&ticket).gaps.is_empty(), valid, "{answer} {labels:?}");
+        }
+    }
+}
+
 #[test]
 fn refusal_rows() {
     for (from, to, labels, expected) in [
@@ -36,7 +98,7 @@ fn refusal_rows() {
             "No",
             "yes",
             &["design"],
-            "Invalid ## Visual change. Write Yes or No.",
+            "Invalid ## Visual change. Write Yes, No or Specified followed by a quote.",
         ),
         (
             "No",
@@ -60,7 +122,23 @@ fn refusal_rows() {
         ),
         ("Disk", "TBD", &[], "Missing: ## Risk or cost."),
     ] {
-        let verdict = check(&chore(&CHORE.replace(from, to), labels));
+        let ticket = chore(&CHORE.replace(from, to), labels);
+        let verdict = check(&ticket);
+        let problem = super::incomplete(&ticket);
+        assert_eq!(problem.is_none(), expected.is_empty());
+        if let Some(problem) = problem {
+            let reason = problem.owner_reason();
+            assert!(
+                !reason.contains("##") && reason.contains("coordinator"),
+                "{reason}"
+            );
+            if expected.starts_with("Missing") {
+                assert_eq!(
+                    reason,
+                    "This ticket was written before proposals were required. Its coordinator must complete the proposal before you can approve it."
+                );
+            }
+        }
         assert_eq!(
             verdict
                 .gaps
@@ -101,7 +179,9 @@ fn markdown_examples_are_not_answers() {
         "## Touches\n- https://example.org",
     ] {
         let body = CHORE.replace("## Touches\nCache", example) + "\n## Notes\n## Touches\nCache";
-        let verdict = check(&chore(&body, &[]));
+        let mut ticket = chore(&body, &[]);
+        ticket.ticket_type = crate::TicketType::Task;
+        let verdict = check(&ticket);
         assert_eq!(
             verdict.gaps,
             [super::Gap::Missing(vec!["## Touches"])],
@@ -119,7 +199,7 @@ fn spec_proposals_keep_lists_and_paragraphs() {
         .filter_map(|block| block.split_once("```").map(|(body, _)| body))
         .collect();
     assert_eq!(examples.len(), 4);
-    for (body, design) in examples.into_iter().zip([true, false, true, true]) {
+    for (body, design) in examples.into_iter().zip([true, false, false, true]) {
         let verdict = check(&chore(body, if design { &["design"] } else { &[] }));
         assert!(verdict.gaps.is_empty(), "{verdict:?}");
         assert_eq!(verdict.answers.len(), 7);
@@ -132,7 +212,9 @@ fn spec_proposals_keep_lists_and_paragraphs() {
 #[test]
 fn combined_gaps_follow_the_table() {
     let body = "## Why now\nNow\n## For you\nSpeed\n## How to check\nRun\n## Risk or cost\nDisk\n## How to check\nRun again\n## Visual change\nNo.";
-    let verdict = check(&chore(body, &[]));
+    let mut ticket = chore(body, &[]);
+    ticket.ticket_type = crate::TicketType::Task;
+    let verdict = check(&ticket);
     assert_eq!(
         verdict
             .gaps
@@ -143,7 +225,7 @@ fn combined_gaps_follow_the_table() {
             "Missing: ## Touches, ## Leaves alone.",
             "Duplicate: ## How to check. Keep one answer.",
             "Out of order: ## For you, ## Why now. Use the order below.",
-            "Invalid ## Visual change. Write Yes or No."
+            "Invalid ## Visual change. Write Yes, No or Specified followed by a quote."
         ]
     );
     assert_eq!(

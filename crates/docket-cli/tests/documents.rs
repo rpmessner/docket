@@ -1,3 +1,4 @@
+mod fixtures;
 mod support;
 #[cfg(test)]
 mod tests {
@@ -36,8 +37,13 @@ mod tests {
             .expect("git");
         assert!(result.status.success(), "{result:?}");
     }
+    // Git reports the physical checkout even when TMPDIR goes through /var.
+    fn checkout_dir() -> TempDir {
+        tempfile::tempdir_in(std::env::temp_dir().canonicalize().expect("temp root"))
+            .expect("checkout")
+    }
     fn fixture() -> TempDir {
-        let dir = tempfile::tempdir().expect("fixture");
+        let dir = checkout_dir();
         git(dir.path(), &["init", "-q"]);
         fs::create_dir(dir.path().join("tickets")).expect("tickets");
         put(dir.path().join("docket.toml"), "prefix='ex'\n").expect("config");
@@ -48,11 +54,93 @@ mod tests {
         Command::new(env!("CARGO_BIN_EXE_docket"))
             .envs(super::support::sandbox(root))
             .current_dir(root)
-            .env("FOREMAN_CONFIG_DIR", root)
+            .env("DOCKET_CONFIG_DIR", root)
             .args(args)
             .output()
             .expect("docket")
     }
+    #[test]
+    fn show_loop_reads_json_and_reports_bad_files() {
+        #[derive(serde::Deserialize)]
+        struct Build {
+            ticket: String,
+            terminal: String,
+            state: String,
+            round: u64,
+            report: String,
+        }
+        let dir = fixture();
+        let path = dir.path().join("builds/ex-42/loop.md");
+        let show = || docket(dir.path(), &["doc", "show", "loop", "ex-42", "--json"]);
+        let missing = show();
+        assert_eq!(missing.status.code(), Some(2));
+        assert!(
+            String::from_utf8(missing.stderr)
+                .unwrap()
+                .contains("loop.md")
+        );
+        assert!(!path.exists());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        put(&path, "# Loop: ex-42\n- Worktree: /work\n").unwrap();
+        let bad = show();
+        assert_eq!(bad.status.code(), Some(2));
+        assert!(String::from_utf8(bad.stderr).unwrap().contains("missing"));
+        let text = include_str!("../../docket-core/src/doc/fixtures/round.txt");
+        put(&path, text).unwrap();
+        let out = show();
+        assert!(out.status.success(), "{out:?}");
+        let build: Build = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(build.ticket, "ex-42");
+        assert_eq!(build.terminal, "t3");
+        assert_eq!(build.state, "round launched");
+        assert_eq!(build.round, 2);
+        assert_eq!(build.report, "/work/builds/ex-42/report-r2.md");
+        assert_eq!(fs::read_to_string(path).unwrap(), text);
+    }
+    #[test]
+    fn show_loop_types_stage_log_lines_and_names_a_bad_one() {
+        #[derive(serde::Deserialize)]
+        struct Stage {
+            kind: String,
+            to: Option<String>,
+            graph: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Bad {
+            line: usize,
+            text: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Loop {
+            stage_log: Vec<Stage>,
+            unknown: Vec<Bad>,
+        }
+        let dir = fixture();
+        let path = dir.path().join("builds/ex-42/loop.md");
+        let show = || docket(dir.path(), &["doc", "show", "loop", "ex-42", "--json"]);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = include_str!("../../docket-core/src/doc/fixtures/round.txt");
+        let stage = r#"- Stage log: {"at":"2026-12-18T10:00:00Z","kind":"stage","from":"start","to":"select","graph":"allowed","reason":"go","evidence":"e1","foreman":"t1"}"#;
+        let event = r#"- Stage log: {"at":"2026-12-18T10:05:00Z","kind":"event","event":"approved","stage":"select"}"#;
+        let good = format!("{text}{stage}\n{event}\n");
+        put(&path, &good).unwrap();
+        let out = show();
+        assert!(out.status.success(), "{out:?}");
+        let build: Loop = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(build.stage_log[0].to.as_deref(), Some("select"));
+        assert_eq!(build.stage_log[0].graph.as_deref(), Some("allowed"));
+        assert_eq!(build.stage_log[1].kind, "event");
+        assert!(build.unknown.is_empty());
+        let line = text.lines().count() + 3;
+        put(&path, format!("{good}- Stage log: {{broken\n")).unwrap();
+        let bad = show();
+        assert!(bad.status.success(), "{bad:?}");
+        let build: Loop = serde_json::from_slice(&bad.stdout).unwrap();
+        assert_eq!(build.stage_log.len(), 2);
+        assert_eq!(build.unknown[0].line, line);
+        assert_eq!(build.unknown[0].text, "- Stage log: {broken");
+    }
+
     fn result(out: &Output, status: i32) -> Reply {
         assert_eq!(out.status.code(), Some(status), "{out:?}");
         serde_json::from_slice(&out.stdout).expect("JSON")
@@ -87,7 +175,14 @@ mod tests {
             for part in ["tickets/", "docket.toml", prefix] {
                 assert!(text.contains(part), "{text}");
             }
-            assert!(docket(root, &["new", "First"]).status.success());
+            assert!(
+                docket(
+                    root,
+                    &["new", "First", "--body", super::fixtures::proposal()]
+                )
+                .status
+                .success()
+            );
             let original = fs::read(&config).expect("config");
             fs::rename(&tickets, root.join("saved")).expect("move tickets");
             assert_eq!(
@@ -121,7 +216,7 @@ mod tests {
         error(&["question", "ls"], example);
         error(&["doc", "path", "brief", "app-1"], example);
         put(
-            root.join("foreman.toml"),
+            root.join("projects.toml"),
             "[[repos]]\nkey='one'\nprefix='app'\n[[repos]]\nkey='two'\nprefix='app'\n",
         )
         .expect("ambiguous registry");
@@ -132,7 +227,8 @@ mod tests {
         put(root.join("docket.toml"), "").expect("empty config");
         error(&["new", "First"], example);
     }
-    #[cfg(unix)]
+    // APFS rejects the invalid byte before docket can inspect the file.
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn all_reports_non_utf8_paths_instead_of_treating_them_as_deleted() {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
@@ -307,34 +403,120 @@ mod tests {
                 .any(|e| e.command.as_deref() == Some("docket doc path report ex-a.2 --next"))
         );
     }
+    fn allow_config(root: &Path, pattern: &str) {
+        put(
+            root.join("docket.toml"),
+            format!("prefix='ex'\n[docs]\nallow=['{pattern}']"),
+        )
+        .expect("config");
+    }
     #[test]
-    fn foreman_fallback_is_read_only_and_local_config_wins() {
-        let repo = fixture();
+    fn listed_fixture_paths_pass_and_the_same_file_elsewhere_fails() {
+        let dir = fixture();
+        let root = dir.path();
+        allow_config(root, "evals/**/fixtures/**");
+        stage(
+            root,
+            &[
+                "evals/code-review/fixtures/SPEC.md",
+                "evals/code-review/fixtures/deep/REQUEST.md",
+                "evals/other/SPEC.md",
+            ],
+        );
+        let errors = result(&docket(root, &["check"]), 2).errors;
+        let files: Vec<&str> = errors.iter().map(|e| e.file.as_str()).collect();
+        assert_eq!(files, ["evals/other/SPEC.md"]);
+    }
+    #[test]
+    fn no_allow_setting_rejects_fixture_documents() {
+        let dir = fixture();
+        let root = dir.path();
+        stage(root, &["evals/code-review/fixtures/SPEC.md"]);
+        let errors = result(&docket(root, &["check"]), 2).errors;
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].file, "evals/code-review/fixtures/SPEC.md");
+    }
+    #[test]
+    fn allow_refuses_whole_repo_patterns_and_names_them() {
+        let dir = fixture();
+        let root = dir.path();
+        for pattern in [
+            "**",
+            "*",
+            "**/*",
+            "*/**",
+            "**/*.md",
+            "*.md",
+            "**/fixtures/**",
+            "",
+        ] {
+            allow_config(root, pattern);
+            let errors = result(&docket(root, &["check"]), 2).errors;
+            assert_eq!(errors.len(), 1, "{pattern:?}");
+            assert_eq!(errors[0].file, "docs.allow", "{pattern:?}");
+            assert!(
+                errors[0].reason.contains(&format!("{pattern:?}")),
+                "{pattern:?}: {}",
+                errors[0].reason
+            );
+        }
+    }
+    #[test]
+    fn allow_refuses_patterns_covering_document_directories() {
+        let dir = fixture();
+        let root = dir.path();
+        for pattern in [
+            "docs/**",
+            "builds/**",
+            "tickets/*",
+            "notes/**/*.md",
+            "README.md",
+        ] {
+            allow_config(root, pattern);
+            let errors = result(&docket(root, &["check"]), 2).errors;
+            assert_eq!(errors.len(), 1, "{pattern:?}");
+            assert_eq!(errors[0].file, "docs.allow", "{pattern:?}");
+            assert!(
+                errors[0].reason.contains(&format!("{pattern:?}")),
+                "{pattern:?}: {}",
+                errors[0].reason
+            );
+        }
+    }
+    #[test]
+    fn missing_docket_registry_does_not_read_foremans_registry() {
+        let repo = checkout_dir();
         let root = repo.path();
-        fs::remove_file(root.join("docket.toml")).expect("remove local");
-        let registry = format!(
-            "[[repos]]\nkey='fixture'\npath='{}'\nprefix='old'\ndocs={{allow=['custom/**']}}",
-            root.display()
+        git(root, &["init", "-q"]);
+        let legacy = root.join(".config/foreman");
+        fs::create_dir_all(&legacy).expect("legacy directory");
+        put(
+            legacy.join("foreman.toml"),
+            format!(
+                "[[repos]]\nkey='fixture'\npath='{}'\nprefix='old'\n",
+                root.display()
+            ),
+        )
+        .expect("legacy registry");
+
+        let config = root.join("config");
+        let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+            .envs(super::support::sandbox(root))
+            .current_dir(root)
+            .env("DOCKET_CONFIG_DIR", &config)
+            .env_remove("FOREMAN_CONFIG_DIR")
+            .args(["doc", "path", "review", "old-a", "--json"])
+            .output()
+            .expect("docket");
+        let stderr = String::from_utf8(out.stderr).expect("stderr");
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("missing project registry"), "{stderr}");
+        assert!(
+            stderr.contains(&config.join("projects.toml").display().to_string()),
+            "{stderr}"
         );
-        put(root.join("foreman.toml"), &registry).expect("registry");
-        stage(root, &["custom/test.md"]);
-        result(&docket(root, &["check"]), 0);
-        result(
-            &docket(root, &["doc", "path", "review", "old-a", "--json"]),
-            0,
-        );
-        put(root.join("docket.toml"), "prefix='new'").expect("cutover");
-        result(&docket(root, &["check"]), 2);
-        assert_eq!(
-            docket(root, &["doc", "path", "review", "old-a"])
-                .status
-                .code(),
-            Some(2)
-        );
-        assert_eq!(
-            fs::read_to_string(root.join("foreman.toml")).expect("registry"),
-            registry
-        );
+        assert!(stderr.contains("[[repos]]"), "{stderr}");
+        assert!(!stderr.contains("docket: "), "{stderr}");
     }
     #[test]
     fn configured_prefix_overrides_inferred_prefix() {
@@ -372,7 +554,7 @@ mod tests {
                 .current_dir(root)
                 .envs(super::support::sandbox(root))
                 .env("PATH", &path)
-                .env("FOREMAN_CONFIG_DIR", root)
+                .env("DOCKET_CONFIG_DIR", root)
                 .args([
                     "-c",
                     "user.name=Test",
@@ -415,7 +597,7 @@ mod tests {
 
         let repo = fixture();
         let root = repo.path();
-        let ticket = include_str!("../../docket-core/tests/fixtures/canonical.ticket");
+        let ticket = include_str!("../../docket-core/tests/fixtures/complete.ticket");
         let write = |dir: &Path, id: &str, body: &str| {
             let path = dir.join(format!("tickets/{id}.md"));
             put(
@@ -423,6 +605,7 @@ mod tests {
                 ticket
                     .replace("test-1", id)
                     .replace("status: open", "status: deferred")
+                    + "## Details\n"
                     + body,
             )
             .expect("ticket");
@@ -495,7 +678,7 @@ mod tests {
         let repo = fixture();
         let root = repo.path();
         let file = root.join("tickets/test-1.md");
-        let ticket = include_str!("../../docket-core/tests/fixtures/canonical.ticket")
+        let ticket = include_str!("../../docket-core/tests/fixtures/complete.ticket")
             .replace("status: open", "status: deferred");
         put(
             &file,
@@ -625,16 +808,16 @@ mod tests {
 
     #[test]
     fn registry_merges_local_paths_by_key_and_resolves_from_outside_git() {
-        let dir = tempfile::tempdir().expect("outside");
+        let dir = checkout_dir();
         let root = dir.path();
         put(
-            root.join("foreman.toml"),
+            root.join("projects.toml"),
             "[[repos]]\nkey='app'\nprefix='ex'\npath='/old'",
         )
         .expect("base");
         let docs = root.join("records");
         put(
-            root.join("foreman.local.toml"),
+            root.join("projects.local.toml"),
             format!(
                 "[[repos]]\nkey='app'\npath='{}'\ncode_path='{}'",
                 docs.display(),
@@ -647,7 +830,7 @@ mod tests {
             Command::new(env!("CARGO_BIN_EXE_docket"))
                 .current_dir(root)
                 .envs(super::support::sandbox(root))
-                .env("FOREMAN_CONFIG_DIR", root)
+                .env("DOCKET_CONFIG_DIR", root)
                 .env(
                     "GIT_CEILING_DIRECTORIES",
                     root.parent().expect("temp parent"),
@@ -678,7 +861,7 @@ mod tests {
 
     #[test]
     fn inferred_build_prefix_must_match_and_unreadable_config_is_not_absent() {
-        let dir = tempfile::tempdir().expect("checkout");
+        let dir = checkout_dir();
         let root = dir.path();
         git(root, &["init", "-q"]);
         fs::create_dir(root.join("tickets")).expect("tickets");

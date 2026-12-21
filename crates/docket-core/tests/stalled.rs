@@ -26,7 +26,10 @@ mod tests {
                 "test-1".into(),
                 Hold {
                     reason: "Check layout".into(),
+                    recheck: None,
                     ask_text: None,
+                    owner: None,
+                    clearable: None,
                     waits_on: target.into(),
                     by: "t1".into(),
                     at: "2026-12-13T02:00:00Z".into(),
@@ -56,7 +59,7 @@ mod tests {
     }
 
     #[test]
-    fn foreign_backlog_counts_but_a_missing_checkout_does_not() {
+    fn foreign_wait_requires_a_resolved_go_blocker() {
         let local = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
         let base = include_str!("fixtures/canonical.ticket");
@@ -88,14 +91,53 @@ mod tests {
             account(&repo, &Evidence::default())
         };
         assert!(matches!(read(&[])["test-1"], Accounted::Stalled { .. }));
-        assert!(matches!(
-            read(&[other.path().to_owned()])["test-1"],
-            Accounted::BlockedBy { .. }
-        ));
+        let roots = [other.path().to_owned()];
+        assert!(
+            matches!(&read(&roots)["test-1"], Accounted::Stalled { root, why }
+            if root == "other-1" && why.contains("Backlog"))
+        );
+        let approved = base.replace("test-1", "other-1").replace(
+            "close_reason: null",
+            "close_reason: null\ngo: {by: owner, at: '2026-12-13T01:02:03Z'}",
+        );
+        fs::File::create(other.path().join("tickets/other-1.md"))
+            .unwrap()
+            .write_all(approved.as_bytes())
+            .unwrap();
+        assert!(
+            matches!(&read(&roots)["test-1"], Accounted::BlockedBy { ticket, .. }
+            if ticket == "other-1")
+        );
+        let cycle = approved.replace("blocked_by: []", "blocked_by: [test-1]");
+        fs::File::create(other.path().join("tickets/other-1.md"))
+            .unwrap()
+            .write_all(cycle.as_bytes())
+            .unwrap();
+        assert!(
+            matches!(&read(&roots)["test-1"], Accounted::Stalled { why, .. }
+            if why.contains("cycle"))
+        );
     }
 
     #[test]
-    fn inherited_go_waits_only_for_accounted_blockers() {
+    fn a_dependency_cycle_is_reported_before_accounting() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("tickets")).unwrap();
+        for (id, other) in [("test-1", "test-2"), ("test-2", "test-1")] {
+            let text = include_str!("fixtures/canonical.ticket")
+                .replace("id: test-1", &format!("id: {id}"))
+                .replace("blocked_by: []", &format!("blocked_by: [{other}]"));
+            fs::File::create_new(dir.path().join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        let error = Repository::load(dir.path()).unwrap_err();
+        assert!(error.to_string().contains("blocked_by cycle"));
+    }
+
+    #[test]
+    fn inherited_go_waits_for_approved_blockers_even_when_the_root_stalls() {
         let dir = tempfile::tempdir().unwrap();
         let tickets = dir.path().join("tickets");
         fs::create_dir(&tickets).unwrap();
@@ -109,6 +151,7 @@ mod tests {
             (7, "test-1", ""),
             (8, "test-1", "test-9"),
             (9, "test-1", ""),
+            (10, "test-1", "test-3"),
         ] {
             let mut text = include_str!("fixtures/canonical.ticket")
                 .replace("id: test-1", &format!("id: test-{id}"))
@@ -137,17 +180,207 @@ mod tests {
         let repo = Repository::load(dir.path()).unwrap();
         let mut evidence = Evidence::default();
         let rows = account(&repo, &evidence);
-        assert_eq!(rows.len(), 5);
-        assert!(
-            matches!(&rows["test-6"], Accounted::BlockedBy { ticket, reason } if ticket == "test-7" && reason == "in Backlog")
-        );
+        assert_eq!(rows.len(), 6);
+        assert!(matches!(&rows["test-2"], Accounted::Stalled { root, .. } if root == "test-2"));
+        for (id, blocker) in [("test-3", "test-2"), ("test-10", "test-3")] {
+            assert!(matches!(&rows[id], Accounted::BlockedBy { ticket, .. } if ticket == blocker));
+        }
+        assert!(matches!(&rows["test-5"], Accounted::Stalled { root, .. } if root == "test-4"));
+        assert!(matches!(&rows["test-6"], Accounted::Stalled { root, why }
+            if root == "test-7" && why.contains("test-7") && why.contains("Backlog")));
         assert!(matches!(&rows["test-8"], Accounted::Stalled { root, .. } if root == "test-8"));
-        assert!(matches!(&rows["test-3"], Accounted::Stalled { root, .. } if root == "test-2"));
+        assert!(repo.ready_go(None, None).iter().any(|t| t.id == "test-8"));
         evidence.pulls.insert("test-2".into(), 8);
         let rows = account(&repo, &evidence);
         assert!(matches!(rows["test-3"], Accounted::BlockedBy { .. }));
         assert!(
             matches!(&rows["test-5"], Accounted::Stalled { why, .. } if why == "blocked by test-4, which has no Go")
         );
+    }
+
+    fn gate_repo(entries: &[(&str, String)]) -> (tempfile::TempDir, Repository) {
+        let dir = tempfile::tempdir().unwrap();
+        let tickets = dir.path().join("tickets");
+        fs::create_dir(&tickets).unwrap();
+        for (id, text) in entries {
+            fs::File::create_new(tickets.join(format!("{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        let repo = Repository::load_with(dir.path(), Some(&[])).unwrap();
+        (dir, repo)
+    }
+
+    #[test]
+    fn gate_blocked_build_stalls_only_after_limit_and_surfaces_holder() {
+        use docket_core::{
+            herdr::{Build, Turn},
+            stalled::{
+                GATE_STALL_LIMIT_SECS, GateActivity, GateHolder, GateStallKind, account_at,
+                ledger::Row,
+            },
+        };
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let base = include_str!("fixtures/canonical.ticket").replace(
+            "close_reason: null",
+            "close_reason: null\ngo: {by: owner, at: '2026-12-18T01:00:00Z'}",
+        );
+        let (_dir, repo) = gate_repo(&[
+            (
+                "test-1",
+                base.replace("status: open", "status: in_progress"),
+            ),
+            (
+                "test-2",
+                base.replace("id: test-1", "id: test-2")
+                    .replace("blocked_by: []", "blocked_by: [test-1]"),
+            ),
+        ]);
+        let started: jiff::Timestamp = "2026-12-18T10:00:00Z".parse().unwrap();
+        let evidence = Evidence {
+            terminals: Some(BTreeMap::from([(
+                "test-1".into(),
+                Build {
+                    terminal: "t8".into(),
+                    turn: Turn::Building,
+                    gate: Some(GateActivity {
+                        kind: GateStallKind::BlockedOnLock,
+                        started_at_secs: started.as_second(),
+                        holder: GateHolder {
+                            pid: 98765,
+                            command: "docket_window-deadbeef --nocapture".into(),
+                            worktree: Some("/home/u/dev/docket-a56".into()),
+                        },
+                    }),
+                    usage_limit: None,
+                },
+            )])),
+            ..Evidence::default()
+        };
+        let live = BTreeSet::from(["test-1".into()]);
+
+        let at_limit = started
+            .checked_add(jiff::SignedDuration::from_secs(GATE_STALL_LIMIT_SECS))
+            .unwrap();
+        let rows = account_at(&repo, &evidence, at_limit);
+        assert!(matches!(rows["test-1"], Accounted::Building { .. }));
+        assert!(
+            rows["test-1"]
+                .problem_with_live("test-1", Some(&live))
+                .is_none()
+        );
+
+        let past_limit = at_limit
+            .checked_add(jiff::SignedDuration::from_secs(60))
+            .unwrap();
+        let rows = account_at(&repo, &evidence, past_limit);
+        assert!(matches!(
+            &rows["test-1"],
+            Accounted::GateStalled {
+                terminal,
+                stall: GateStallKind::BlockedOnLock,
+                elapsed_minutes: 46,
+                holder,
+            } if terminal == "t8"
+                && holder.pid == 98765
+                && holder.command.contains("docket_window-deadbeef")
+                && holder.worktree.as_deref() == Some("/home/u/dev/docket-a56")
+        ));
+        let (root, why) = rows["test-1"]
+            .problem_with_live("test-1", Some(&live))
+            .unwrap();
+        assert_eq!(root, "test-1");
+        for needle in [
+            "t8",
+            "46m",
+            "98765",
+            "docket_window-deadbeef",
+            "/home/u/dev/docket-a56",
+        ] {
+            assert!(why.contains(needle), "missing {needle} in {why}");
+        }
+        assert!(matches!(
+            &rows["test-2"],
+            Accounted::BlockedBy { ticket, reason } if ticket == "test-1" && reason.contains("stalled")
+        ));
+        assert_eq!(
+            evidence.ledger_row(
+                repo.get("test-1").unwrap(),
+                rows.get("test-1"),
+                Some(&live),
+                false
+            ),
+            Row::Stuck(why)
+        );
+    }
+
+    #[test]
+    fn running_gate_over_limit_stalls_design_build_without_mockup_prefix() {
+        use docket_core::{
+            herdr::{Build, Turn},
+            stalled::{
+                GATE_STALL_LIMIT_SECS, GateActivity, GateHolder, GateStallKind, account_at,
+                ledger::Row,
+            },
+        };
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let dir = tempfile::tempdir().unwrap();
+        let tickets = dir.path().join("tickets");
+        fs::create_dir(&tickets).unwrap();
+        let text = include_str!("fixtures/canonical.ticket")
+            .replace("status: open", "status: in_progress")
+            .replace("labels: []", "labels: [design]")
+            .replace(
+                "close_reason: null",
+                "close_reason: null\ngo: {by: owner, at: '2026-12-18T01:00:00Z'}",
+            );
+        fs::File::create_new(tickets.join("test-1.md"))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        let repo = Repository::load_with(dir.path(), Some(&[])).unwrap();
+        let started: jiff::Timestamp = "2026-12-18T10:00:00Z".parse().unwrap();
+        let evidence = Evidence {
+            terminals: Some(BTreeMap::from([(
+                "test-1".into(),
+                Build {
+                    terminal: "t9".into(),
+                    turn: Turn::Building,
+                    gate: Some(GateActivity {
+                        kind: GateStallKind::RunningGate,
+                        started_at_secs: started.as_second(),
+                        holder: GateHolder {
+                            pid: 4242,
+                            command: "docket_window-abc".into(),
+                            worktree: Some("/home/u/dev/docket-a56".into()),
+                        },
+                    }),
+                    usage_limit: None,
+                },
+            )])),
+            ..Evidence::default()
+        };
+        let live = BTreeSet::from(["test-1".into()]);
+        let later = started
+            .checked_add(jiff::SignedDuration::from_secs(GATE_STALL_LIMIT_SECS))
+            .unwrap()
+            .checked_add(jiff::SignedDuration::from_hours(10))
+            .unwrap();
+        let rows = account_at(&repo, &evidence, later);
+        let Row::Stuck(why) = evidence.ledger_row(
+            repo.get("test-1").unwrap(),
+            rows.get("test-1"),
+            Some(&live),
+            false,
+        ) else {
+            panic!("expected Stuck row for gate-stalled design build");
+        };
+        assert!(!why.contains("No mockup round"), "{why}");
+        assert!(why.contains("t9"), "{why}");
+        assert!(why.contains("10h 45m"), "{why}");
+        assert!(why.contains("4242"), "{why}");
     }
 }

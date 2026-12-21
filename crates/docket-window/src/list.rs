@@ -4,12 +4,15 @@ pub(super) use view::Search;
 #[cfg(test)]
 mod tests;
 
-use crate::Shell;
+use crate::{Shell, epic_progress::EpicProgress};
 use docket_core::{
     TicketType,
     graph::{self, State},
 };
-use std::{cmp::Reverse, collections::BTreeSet};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sort {
@@ -46,7 +49,7 @@ impl Default for Filters {
         Self {
             board: mode::State::Open,
             query: String::new(),
-            status: COLUMNS
+            status: State::DISPLAY_ORDER
                 .into_iter()
                 .filter(|s| *s != State::Closed)
                 .collect(),
@@ -64,14 +67,37 @@ struct Row {
     age: i32,
     changed: i32,
     epic: Option<String>,
-    is_epic: bool,
+    progress: Option<EpicProgress>,
 }
+pub(super) fn matches_query(lowercase_query: &str, id: &str, title: &str) -> bool {
+    if lowercase_query.is_empty() {
+        return true;
+    }
+    let id = id.to_lowercase();
+    let title = title.to_lowercase();
+    lowercase_query
+        .split_whitespace()
+        .all(|word| id.contains(word) || title.contains(word))
+}
+
 impl Filters {
+    pub(crate) fn select_remote(
+        &self,
+        items: &mut Vec<&docket_core::remote::TicketRow>,
+        state: impl Fn(&docket_core::remote::TicketRow) -> State,
+    ) {
+        items.retain(|item| self.status.contains(&state(item)));
+        match self.sort {
+            Sort::Priority => items.sort_by_key(|r| r.priority),
+            Sort::Age => items.sort_by_key(|r| Reverse(r.age_days)),
+            Sort::Changed => items.sort_by_key(|r| r.effective_idle_days.unwrap_or(i32::MAX)),
+        }
+    }
     pub(super) fn includes_closed(&self) -> bool {
         self.status.contains(&State::Closed)
     }
     fn clear(&mut self) {
-        self.status = COLUMNS.into();
+        self.status = State::DISPLAY_ORDER.into();
         self.epic = None;
         self.query.clear();
     }
@@ -100,17 +126,10 @@ impl Filters {
             .enumerate()
             .filter(|(_, row)| {
                 self.status.contains(&row.state)
-                    && self
-                        .epic
-                        .as_ref()
-                        .is_none_or(|epic| !row.is_epic && epic.id() == row.epic.as_deref())
-                    && (query.is_empty() || {
-                        let id = row.id.to_lowercase();
-                        let title = row.title.to_lowercase();
-                        query
-                            .split_whitespace()
-                            .all(|word| id.contains(word) || title.contains(word))
+                    && self.epic.as_ref().is_none_or(|epic| {
+                        row.progress.is_none() && epic.id() == row.epic.as_deref()
                     })
+                    && matches_query(&query, &row.id, &row.title)
             })
             .collect();
         match self.sort {
@@ -153,9 +172,20 @@ impl Shell {
             .model
             .as_ref()
             .and_then(|m| m.timelines.get(&repo.root));
-        repo.list(None, None)
+        let mut progress = BTreeMap::<&str, EpicProgress>::new();
+        let mut rows: Vec<_> = repo
+            .list(None, None)
             .into_iter()
             .map(|ticket| {
+                let is_epic = ticket.ticket_type == TicketType::Epic;
+                let epic = ticket.parent.as_deref().filter(|id| {
+                    repo.get(id)
+                        .is_some_and(|t| t.ticket_type == TicketType::Epic)
+                });
+                let display = graph::display_state(repo, ticket, self.live.as_ref());
+                if let Some(epic) = epic {
+                    progress.entry(epic).or_default().add(display);
+                }
                 let (age, changed) = timeline
                     .and_then(|chart| chart.dates.get(&ticket.id))
                     .copied()
@@ -175,17 +205,24 @@ impl Shell {
                 Row {
                     id: ticket.id.clone(),
                     title: ticket.title.clone(),
-                    state: graph::state(repo, ticket, self.live.as_ref()),
+                    state: if is_epic {
+                        graph::state(repo, ticket, self.live.as_ref())
+                    } else {
+                        display
+                    },
                     priority: ticket.priority,
                     age,
                     changed,
-                    epic: ticket.parent.clone().filter(|id| {
-                        repo.get(id)
-                            .is_some_and(|t| t.ticket_type == TicketType::Epic)
-                    }),
-                    is_epic: ticket.ticket_type == TicketType::Epic,
+                    epic: epic.map(str::to_owned),
+                    progress: is_epic.then(EpicProgress::default),
                 }
             })
-            .collect()
+            .collect();
+        for row in &mut rows {
+            if let Some(tally) = &mut row.progress {
+                *tally = progress.remove(row.id.as_str()).unwrap_or_default();
+            }
+        }
+        rows
     }
 }

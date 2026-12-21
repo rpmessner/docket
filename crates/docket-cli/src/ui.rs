@@ -7,6 +7,11 @@ use std::{
     time::Duration,
 };
 
+const ANSWER: &str = "answer";
+const GO: &str = "go";
+const UNGO: &str = "ungo";
+pub(super) const OWNER_ACTIONS: &[&str] = &[ANSWER, GO, UNGO];
+
 fn action(words: &[&str]) -> io::Result<Action> {
     use docket_wire::Response;
     let index = |s: &str| {
@@ -18,7 +23,7 @@ fn action(words: &[&str]) -> io::Result<Action> {
     Ok(match words {
         ["question", id] => Action::Question((*id).into()),
         ["evidence", id, n] => Action::Evidence((*id).into(), index(n)?),
-        ["answer", id, tail @ ..] => Action::Answer(
+        [ANSWER, id, tail @ ..] => Action::Answer(
             (*id).into(),
             match tail {
                 ["accept"] => Response::Accept,
@@ -64,8 +69,8 @@ fn action(words: &[&str]) -> io::Result<Action> {
         ["all-projects"] => Action::AllProjects,
         ["repo", name] => Action::Repo((*name).into()),
         ["select", id] => Action::Select((*id).into()),
-        ["go", id] => Action::Go((*id).into()),
-        ["ungo", id] => Action::Ungo((*id).into()),
+        [GO, id] => Action::Go((*id).into()),
+        [UNGO, id] => Action::Ungo((*id).into()),
         ["document", name] => Action::Document((*name).into()),
         ["back"] => Action::Back,
         ["close"] => Action::Close,
@@ -78,11 +83,26 @@ fn action(words: &[&str]) -> io::Result<Action> {
     })
 }
 
+fn print_swipes(args: &Args<'_>) -> Result<(), CliError> {
+    if args.options.contains_key("--machine") {
+        return Err(usage("--swipe-log cannot be combined with --machine").into());
+    }
+    #[cfg(feature = "window")]
+    {
+        io::stdout()
+            .write_all(docket_platform::swipe_log()?.as_bytes())
+            .map_err(CliError::Stdout)
+    }
+    #[cfg(not(feature = "window"))]
+    Err(usage("--swipe-log requires the window feature").into())
+}
+
 pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
     if args.json {
         return Err(usage("ui does not support --json").into());
     }
     let mut request = match args.cmd.path {
+        "ui" if args.options.contains_key("--swipe-log") => return print_swipes(args),
         "ui" => {
             let machine = args.options.get("--machine");
             if machine.is_none() {
@@ -91,8 +111,8 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
             return launch(machine.map(ToString::to_string));
         }
         "ui install-launcher" => {
-            let message = if !docket_platform::launcher::SUPPORTED {
-                String::from("The app launcher is available only on Linux.")
+            let message = if let Some(hint) = docket_platform::launcher::install_hint() {
+                String::from(hint)
             } else if cfg!(feature = "window") {
                 format!(
                     "Installed {}",
@@ -116,18 +136,11 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
         "ui shot" => Request::Shot,
         _ => Request::State,
     };
-    let mut pid = env::var_os("DOCKET_WINDOW_PID")
-        .map(|p| {
-            p.to_string_lossy()
-                .parse()
-                .map_err(|_e| usage("invalid DOCKET_WINDOW_PID"))
-        })
-        .transpose()?;
+    let mut pid = selected_pid()?;
     loop {
         let (id, socket) = docket_platform::control::connect(pid)?;
         pid = Some(id);
-        docket_wire::write(&socket, &request, &[])?;
-        let (reply, mut body) = docket_wire::read::<Reply>(&socket)?;
+        let (reply, body) = docket_wire::exchange(&socket, &request)?;
         match (&mut request, reply) {
             (_, Reply::Error(e)) => return Err(io::Error::other(e).into()),
             (Request::Shot, Reply::Shot(size)) => {
@@ -143,10 +156,20 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
                 docket_platform::save_capture(std::path::Path::new(path), &png)?;
             }
             (Request::Events { cursor, .. }, Reply::Events(next)) => {
+                // The journal returns at most the current and previous 4 MiB segments.
+                let mut bounded = body.take(8 * 1024 * 1024 + 1);
+                let mut events = Vec::new();
+                bounded.read_to_end(&mut events)?;
+                if bounded.limit() == 0 {
+                    return Err(io::Error::other("oversized window events").into());
+                }
                 if args.options.contains_key("--summary") {
-                    summary::print(body)?;
+                    summary::print(events.as_slice())?;
                 } else {
-                    io::copy(&mut body, &mut io::stdout().lock()).map_err(CliError::Stdout)?;
+                    io::stdout()
+                        .lock()
+                        .write_all(&events)
+                        .map_err(CliError::Stdout)?;
                 }
                 if args.options.contains_key("--follow") {
                     *cursor = Some(next);
@@ -154,12 +177,14 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
                     continue;
                 }
             }
-            (Request::State | Request::Send(_), Reply::State(state)) => writeln!(
-                io::stdout().lock(),
-                "{}",
-                serde_json::to_string(&state).map_err(io::Error::other)?
-            )
-            .map_err(CliError::Stdout)?,
+            (Request::State | Request::Send(_), Reply::State(state)) if state.pid == id => {
+                writeln!(
+                    io::stdout().lock(),
+                    "{}",
+                    serde_json::to_string(&state).map_err(io::Error::other)?
+                )
+                .map_err(CliError::Stdout)?;
+            }
             _ => return Err(io::Error::other("unexpected window reply").into()),
         }
         return Ok(());
@@ -183,14 +208,58 @@ fn decide(answer: Option<u32>, claimed: bool) -> Launch {
     }
 }
 
-#[cfg(feature = "window")]
-fn answering_window() -> io::Result<Option<u32>> {
-    let Some((pid, socket)) = docket_platform::control::discover(None)? else {
+fn selected_pid() -> io::Result<Option<u32>> {
+    env::var_os("DOCKET_WINDOW_PID")
+        .map(|p| {
+            p.to_string_lossy()
+                .parse()
+                .map_err(|_e| usage("invalid DOCKET_WINDOW_PID"))
+        })
+        .transpose()
+}
+
+/// Whether a window answers, and the build SHA it reports (absent in builds without one).
+pub(super) enum Window {
+    Closed,
+    Open(Option<String>),
+}
+
+impl Window {
+    pub(super) fn sha(&self) -> Option<&str> {
+        match self {
+            Self::Closed | Self::Open(None) => None,
+            Self::Open(Some(sha)) => Some(sha),
+        }
+    }
+}
+
+pub(super) fn running_sha() -> io::Result<Window> {
+    Ok(match answering_window(selected_pid()?)? {
+        None => Window::Closed,
+        Some(state) => Window::Open(state.source_sha),
+    })
+}
+
+/// The running window's state for the CLI's revision warning: bounded to a
+/// short wait, and `None` when no window socket exists.
+pub(super) fn probe_state() -> io::Result<Option<Box<docket_wire::WindowState>>> {
+    const PROBE_WAIT: Duration = Duration::from_millis(100);
+    let Some((pid, socket)) = docket_platform::control::discover(selected_pid()?)? else {
         return Ok(None);
     };
-    docket_wire::write(&socket, &Request::State, &[])?;
-    match docket_wire::read::<Reply>(&socket)?.0 {
-        Reply::State(state) if state.pid == pid => Ok(Some(pid)),
+    let socket = socket.with_read_cap(PROBE_WAIT);
+    match docket_wire::exchange(&socket, &Request::State)?.0 {
+        Reply::State(state) if state.pid == pid => Ok(Some(state)),
+        Reply::State(_) | Reply::Shot(_) | Reply::Events(_) | Reply::Error(_) => Ok(None),
+    }
+}
+
+fn answering_window(selected: Option<u32>) -> io::Result<Option<Box<docket_wire::WindowState>>> {
+    let Some((pid, socket)) = docket_platform::control::discover(selected)? else {
+        return Ok(None);
+    };
+    match docket_wire::exchange(&socket, &Request::State)?.0 {
+        Reply::State(state) if state.pid == pid => Ok(Some(state)),
         Reply::Error(message) => Err(io::Error::other(message)),
         Reply::State(_) | Reply::Shot(_) | Reply::Events(_) => {
             Err(io::Error::other("unexpected window reply"))
@@ -202,12 +271,14 @@ fn launch(initial: Option<String>) -> Result<(), CliError> {
     #[cfg(feature = "window")]
     {
         use docket_platform::launcher;
-        if !launcher::SUPPORTED {
-            return Ok(docket_window::run_on(initial)?);
-        }
         let claim = launcher::claim()?;
-        let message = match decide(answering_window()?, claim.is_some()) {
-            Launch::Start => return Ok(docket_window::run_on(initial)?),
+        let message = match decide(answering_window(None)?.map(|s| s.pid), claim.is_some()) {
+            Launch::Start => {
+                return Ok(docket_window::run_with_slots(
+                    initial,
+                    crate::slots::window,
+                )?);
+            }
             Launch::Reuse(_) if initial.is_some() => {
                 "Choose the machine in the open docket window."
             }

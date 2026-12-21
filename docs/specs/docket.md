@@ -106,11 +106,36 @@ read, or whose view disagrees with its command line.
     once for capacity. For each ticket prefer building, then error, blocked, then done/idle;
     break ties by terminal address. If Herdr is unavailable, liveness and capacity are unknown;
     graph views fall back to `in_progress`.
-13. (agent call) Repos are found in two ways: the current directory's repo for every command, and a
-    user config file listing repo paths for the window and for `--all`. No registry service. Each
+13. (agent call) Checkout-local commands use the current directory's repo. The window and
+    cross-project commands use the repo paths in user config. No registry service. Each
     cut-over repo carries a small tracked `docket.toml` with its id prefix and its document allowances
     (the values foreman's config holds today). For a repo not yet cut over, docket infers the prefix from
     the existing tickets and reads foreman's config read-only, so the two cannot drift.
+    Only `work_branch` comes from `docket.toml` on the cached `origin/<default>` branch.
+    `docket branch --json` resolves `default_branch` from cached `origin/HEAD` without fetching.
+    If the file or key is absent, `work_branch` equals `default_branch`. An unreadable or invalid
+    file or a missing cached target causes a refusal naming the file at the ref.
+    Without a link, the owner may register a work branch locally with `docket work-branch NAME
+    --owner` (`<git common dir>/docket/work-branch`, one name and a newline). It applies when
+    the cached default branch's `docket.toml` sets no `work_branch`; when both are set they must
+    match. A disagreement, an unreadable registration or a registered branch missing from cached
+    `origin` is refused, never resolved to the default branch. Linked projects ignore it.
+    (docket-nu9) Wherever the resolved work branch is not the default branch, approval and the
+    merge guard admit only recorded pull requests into it, as for linked projects; checks and
+    base freshness stay linked-only. An unresolved work branch refuses approval
+    (`work_branch_unresolved`).
+    (docket-0my) `records_merge = true` in that same cached `origin/<default>:docket.toml`
+    (default false, never the working tree; ignored by linked projects and where the
+    work branch is the default branch) lets a pull request without an owner approval
+    for its head (`missing`, `stale` or `unrecorded`) merge into the resolved work
+    branch when its complete GitHub file list at the live head (paged, count equal to
+    `changedFiles`, at most 3000; both sides of a rename) is non-empty and entirely
+    under `tickets/` or `builds/` (owner decision docket-q-1accdba2dd1b728a), and its
+    required checks pass: all checks except `advisory_checks`
+    from the same blob (decision 38). `pull show` answers `records_only` with
+    `approved: true` and `approved_at: null`. An unreadable list is `unavailable`;
+    failing, pending or missing required checks give `checks_*`; anything else keeps
+    the owner verdict.
 
 ### Local setup (docket-ftn)
 
@@ -144,7 +169,8 @@ Never infer membership from the request file. The config watch reloads the repo.
 | Added or Declined | refuse | refuse | refuse | refuse |
 
 `docket repo request` prints Requested, then tells the caller the owner sees
-Review <name> in the window's repo row and to check `docket repo status`.
+Review <name> on the window's Local tab, right of the machine tabs, and to check
+`docket repo status`.
 `docket repo status` reads only: it reports Added if config lists the repo,
 otherwise Requested, Declined, Withdrawn or none (including a stale Added record).
 Withdrawal retains the snapshot as Withdrawn. Declined explains that the owner
@@ -180,10 +206,13 @@ accepts a request. `watch` alone does not count as a ticket repo.
 
 For proposals, dispatch and captures before Approve, see [Design approval](design-approval.md).
 
-The Decisions pane opens on **Questions**. The tab row keeps its normal height and 13 px labels. When tabs overflow, the wheel, drag and edge chevrons scroll by whole tabs without changing selection. Each chevron uses the underline color if it hides the selected tab and shows the sum of hidden pending counts (omit zero, cap at 99+, exclude Answered). Opening, selecting a tab or resizing reveals the selection.
+The Decisions pane opens on **Questions**. Tabs are 35 px high with 12.5 px labels.
+When tabs overflow, the wheel, drag and edge chevrons scroll by whole tabs without changing selection.
+A shaded chevron marks the side hiding the selected tab. Each chevron sums the hidden counts
+(omit zero, cap at 99+, exclude Answered). Opening, selecting a tab or resizing reveals the selection.
 
 Board, List, Graph, Timeline, Backlog and Answered inset headers and rows 16 logical pixels
-from the pane edge. Filters use outlined pills; underlines mark the selected tab.
+from the pane edge. The selected tab shares the pane's background (docket-jei replaced the underline).
 
 Answered cards move to **Answered**. Its plain count in
 parentheses is hidden at zero and includes merge approvals, which the default **No merges** filter hides. Choose **Multiple choice** (one or several options),
@@ -207,12 +236,20 @@ create a history entry. Typing or changing the filter does not. Keep the list po
     Ids use the repo's prefix with a `q` marker so they never collide with ticket ids.
 18. (user) Card kinds, each a shape in the window: `confirm` (accept the recommendation), `choice` (pick
     one), `multi` (pick any), `text` (write an answer). Every kind also allows a written answer, "ask for
-    more evidence" and "not now". A merge request is a `confirm` question whose evidence is the pull
+    more evidence" and "not now".
+    **Legacy pull questions:** docket-of9 replaced merge confirmations with [pull receipts](pull-approval.md).
+    The following pull rules describe old records.
+    A merge request was a `confirm` question whose evidence is the pull
     request. Only `confirm` may concern a `pull`, a canonical `https://github.com/OWNER/REPO/pull/NUMBER`
     URL. Creation adds it to evidence. A second pull request URL would authorize another merge
     and is refused. Files omit the unused field; JSON returns it as null.
     The ticket-only `design` kind adds named pictured options and a replayed verdict
-    in `question show --json`. See [Design approval](design-approval.md#proposal-and-answer)
+    in `question show --json`. In `--design-options`, map each pictured option to
+    change names with `{"before":"OLD","after":"NEW"}` or `{"after":"NEW"}`.
+    File the optional shared `before` once per change. List evidence in option
+    and change order, before then after, without repeating shared pictures.
+    Legacy lists retain their original hashes and cannot mix with named sides.
+    See [Design approval](design-approval.md#proposal-and-answer)
     for its format and rollout. It cannot authorize a merge.
 19. (agent call) Commands: `docket question new` (requires `--ticket`, kind, title and ask; refuses `--pull`; evidence and
     recommendation strongly expected and warned about when missing), `ls`, `show`, `answer`, `withdraw`,
@@ -255,9 +292,15 @@ Rules, in the owner's terms:
 - A question is never deleted, and every answer it ever had stays in its history.
 - Only the owner answers. An agent can create, add evidence to, or withdraw a question, never answer one.
 - An answer is on disk before anything is sent.
-- A merge happens only on an answered `confirm` question that accepted it.
+- Before docket-of9, a merge required an accepted `confirm` question. Now only a pull receipt for the current head counts (22c).
 - Changing an answer reopens the question and tells the asker; it does not silently replace the old one.
 - A withdrawn question cannot be answered.
+
+### Messages (docket-y88)
+
+- `docket message new --from NAME [--ticket ID] [--asked TEXT] --title TEXT (--body TEXT | --body-file PATH|-) [--evidence REF]...` files an answer, finding or optional preview. Include a ticket or the owner's words, or both. Leave progress in the terminal, decisions in Questions and required actions in Your steps. Messages never hold or approve work.
+- One `<git common dir>/docket/messages/m-<32 hex digits>.md` per message. JSON metadata between `---` lines records ID, creation time, author, title, optional ticket and question, evidence references, state and dismissal (time and prior state). The remaining bytes are the Markdown body. Linked checkouts share the same files and lock. `message ls` and `message show ID` support `--json`; neither marks a message read.
+- Inbox comes first in Decisions; Questions remains the default. Only opening an unread message in the window marks it read. The owner can mark it unread again, save it or dismiss it. Saved messages can move back as read or be dismissed. Restore returns a dismissed message to its previous list. A scan deletes records still dismissed after 30 days under the same lock as Restore. Corrupt records are reported, not deleted.
 
 ### Window
 
@@ -269,6 +312,8 @@ Rules, in the owner's terms:
     Building, Done), one row per epic with its progress, tickets without a parent in a last row, finished
     epics collapsed to one line, Done showing only the most recent few. It is read-only. This replaces the
     prototype's three-column Dashboard in decision 22; the bottom bar reads Board.
+    **Current layout:** docket-dnc.37.3 replaced the bottom bar and drawer with Tickets and Decisions panes.
+    Decision 46 (docket-4kb.4) replaces the four fixed columns with lanes and optional **Show Done**.
 22b. (user, 2026-12-13) Herdr runs, docket records. Herdr owns what is live (terminals, sessions, spaces,
     keys); docket owns the record (tickets, dependencies, questions, documents) and views of it. Docket may
     read Herdr and works without it; Herdr stores no ticket state; anything that connects the two (launching
@@ -281,7 +326,7 @@ Rules, in the owner's terms:
     repeat an attempted send. Missing Herdr never undoes an answer. The interim tickets view inside
     Herdr is retired at cutover.
 22c. (user, 2026-12-13) The window may read GitHub through `gh pr list` in each configured
-    checkout. GitHub stays the source of truth. Approve writes one [receipt](pull-approval.md)
+    checkout. GitHub stays the source of truth. **Approve on Local** writes one [receipt](pull-approval.md)
     for this URL and head. It does not answer or create a question.
     On both `repos` and `watch`, save the displayed head. Any change, even a clean base update,
     makes the pull wait again, including its badge and notices. Show “Approved at an earlier version”
@@ -345,7 +390,8 @@ Rules, in the owner's terms:
 24. (agent call) Layout method: longest-path layering, a virtual waypoint in every layer a long edge
     crosses (one chain per source), repeated barycenter sweeps keeping the pass with the fewest crossings,
     then per-gutter track ordering. Written in the core; no layout library.
-25. (user) Drawer: ticket metadata, what it waits on, what it unblocks, its documents, and the full
+25. (user) In the split layout the reader fills the Decisions pane (docket-dnc.37.3, docket-4kb.11).
+    Original drawer contents: ticket metadata, what it waits on, what it unblocks, its documents, and the full
     ticket text rendered as Markdown; a document opens in the same drawer with a way back. A ticket with
     an open question shows a link to it, and its graph node carries a badge.
 26. (agent call) The window follows the Omarchy theme where it can read it, else a built-in dark theme.
@@ -362,19 +408,18 @@ Screen states and their words:
 | --- | --- | --- |
 | Any | Loading | "Reading tickets…" (only if reading takes over 200 ms) |
 | Any | No repos configured or pending | "No repos yet. Run docket repo request in a checkout or edit <path>." |
-| Any | A repo fails to read | The other repos, plus "Could not read <repo>: <reason>." |
-| Dashboard | Nothing building | "Nothing is building." |
-| Dashboard | Nothing ready | "Nothing is ready." |
-| Dashboard | Nothing blocked | "Nothing is blocked." |
-| Graph | Repo has no epics | "This repo has no epics. Tickets without a parent are on the Dashboard." |
+| Tickets | Selected repo fails to read | `<repo> has been unreadable since <time>. <reason>. Run docket check in the repo for details.` |
+| Board | Empty lane | Show zero in the legend and omit the lane. |
+| Board | Blocked only, no matches | "Nothing is blocked." and **Clear filters** |
+| Graph | Repo has no epics | "This repo has no epics. Tickets without a parent are on the Board." |
 | Questions | None waiting | "Nothing is waiting on you. See Answered for past decisions." |
 | Answered | No answers | "No answers yet. Questions you answer will appear here." |
 | Answered | No matches | "No matching answers. Clear the search or choose All." |
 | Questions | Answer recorded and sent | "Answered · sent to <asker>" |
-| Questions | Answer recorded, send failed | "Answered · not delivered: <reason>. The answer is saved." |
-| Drawer | Nothing selected | "Pick a ticket to read it here." |
-| Drawer | Document missing | "Could not read <path>. Check the file exists." |
-| Drawer | Ticket has no text | "This ticket has no text." |
+| Questions | Answer recorded, send failed | "Answered · notice not delivered to <target>: <reason>. Saved on disk. Choose Resend to try again." |
+| Decisions | No ticket selected | Show the selected decision tab. |
+| Reader | Build document missing | `Could not read builds/<id>/<name>. Check that the file exists and is readable text.` |
+| Reader | Ticket has no text | "This ticket has no text." |
 
 ### Cutover
 
@@ -392,17 +437,28 @@ Screen states and their words:
     sorted by priority then natural ID. A marked epic approves all descendants, including future
     children, except while parked (decision 36). Clearing a direct mark leaves inherited approval in force.
     `ls --json` and `show` report `go` for a direct mark or `go_from` for the granting epic.
-    The reader, Board, Graph, List, Timeline and Work approvals rows show approval, not readiness:
-    **Approved** for a direct mark, `Approved via <epic>` for inherited approval and no badge otherwise.
-    The reader offers **Withdraw approval** for a direct mark and **Approve** for parked or legacy unmarked work.
-    Beside inherited approval, **Approve separately** adds a direct mark. These window labels
+    Approval marks on Board, Graph, List and Timeline mean approval, not readiness.
+    The Board uses a check for either source. List distinguishes **Approved** for a direct mark
+    from `Approved via <epic>` for inherited approval. Unapproved work has no check.
+    In List, a green circle-check beside the state carries those words in its tooltip and accessible name.
+    The tooltip opens to the left of the check, clear of the state and dates. The legend sits beside
+    the count. Rows stay 44 px high. Hover or focus the epic name to replace it with the parent number
+    and **Copy number**. Use a copy icon when space is tight. Only if both numbers and the icon cannot
+    fit may the parent number and icon take the whole second line.
+    PR #238 (docket-4kb.11) moved the approval state and **Approval** menu to the local ticket footer.
+    It says **Approved**, `Approved through epic <id>`, **Not decided** or **Backlog**.
+    Documents and closed tickets have no approval controls.
+    Direct approval offers **Remove Go**, inherited approval offers **Approve separately**, and parked or
+    unmarked work offers **Approve**. All but parked work offer **Move to Backlog**. Show the lock reason
+    during builds or when build state is unknown. Use the same receipts as Work approvals and Backlog;
+    separate grants and grants on epics with children still use direct approval without Undo. These window labels
     do not rename `docket go`, wire fields, navigation events or agent notices.
 
     The optional JSON field is `"go":{"by":"owner","at":"2026-12-13T01:02:03Z"}`. Both keys
     are required. Closing in the main checkout clears the direct mark (decision 36).
     Decision 33 supersedes ticket-file storage.
 
-    The owner toggles the drawer control or runs `docket go ID [--clear] --owner`. Like answering a
+    The owner uses **Approval** or runs `docket go ID [--clear] --owner`. Like answering a
     question, this is an assertion, not authentication. The window acts as the owner, including
     `ui send go ID` and `ui send ungo ID` with that ticket open. Agents may exercise those
     actions only in scratch repos and must never grant or revoke real approval.
@@ -425,11 +481,12 @@ Screen states and their words:
     Open → Done or Cannot do (reason required) publishes before notifying the coordinator;
     Open → Withdrawn is for the asker and sends nothing. All three outcomes are final.
     Read each active `--waits-on owner` hold as a step keyed by ticket and hold timestamp.
-    A hold targeting a question or step ID never adds a step. On resolution of an owner hold,
+    A hold targeting a question, step or pull request never adds a step. On resolution of an owner hold,
     save its history before retiring that exact hold under the shared writer lock. Until
     then it follows the hold rules in 33a. Steps never add to the Work approvals badge.
 
-    (Owner choice docket-q-351032bf3c85f255.) For normal repos, Decisions shows Questions,
+    (Owner choice docket-q-351032bf3c85f255.) For normal repos, docket-y88 put Inbox before Questions.
+    Decisions shows Inbox, Questions,
     Your steps, Pull requests, Work approvals and Answered, in that order. Show the open step count on its
     tab when positive and include it in the project total (44). Watch-only repos show Pull requests at full
     width, with no Your steps tab or step count. Copy takes the optional command or path as text and briefly
@@ -439,7 +496,8 @@ Screen states and their words:
     for that ticket. Keep explicit follow-up instructions. Show explicit evidence and existing repo-relative files recognized by
     the question path rule as links. Use the document view beside the step, or in place of
     the list below 860px with Back to steps. Never launch an external opener for step links.
-    Done stays one click. Add result opens a cancelable field for a line or short paste;
+    Done stays one click. Each open local step has one checkbox before its heading, including steps with several actions. Click it or press Space or Enter while focused to do the same as Done. Tab visits the checkbox and action buttons in display order. Finished steps keep a noninteractive tick for Done and red text for Cannot do.
+    Add result opens a cancelable field for a line or short paste;
     Done & send saves the result and completes the step. Show done (n) discloses one row
     per resolved step with outcome, optional result and local date.
     Cannot do shows the muted reason after the instruction, wrapping if needed. Instructions,
@@ -449,7 +507,20 @@ Screen states and their words:
     `step show --json` includes `evidence` (a list of repo-relative paths or ticket IDs) and
     `result` (optional text, Done only). Missing fields on older records mean `[]` and `null`.
     Coordinators use `docket step create INSTRUCTION --then TEXT [--ticket ID] [--copy TEXT] [--evidence PATH_OR_ID]...`,
-    `docket step list [--all] --json`, `docket step show ID` and, from the asking terminal,
+    optionally adding `--machine NAME` (label, not routing), `--report TEXT` and ordered
+    `--action TEXT [--run COMMAND] --expect RESULT` groups. Each action needs exactly one
+    expected result. Reject duplicate commands, orphan fields and mixing actions with `--copy`.
+    Require nonempty single lines. New titles and action labels have a 120-character limit
+    and cannot pack numbered actions into one line. Repeat `--note`, `--warning` and `--image`
+    before the first action for the step or after an action for that group. Use same-origin
+    immutable pr-assets PNG URLs as in design-approval.md (16 total). Store optional `details`
+    with `machine`, `report`, `context` (notes, warnings, images) and ordered `actions`
+    (action, run, expect, context); older records omit details and retain the old display.
+    In Your steps, Show actions expands all actions inline. Keep warnings before commands,
+    one Copy per command and the expected result immediately below it. Numbers indicate order,
+    never completion. Images open the slideshow. Only whole-step responses change the outcome.
+
+    Coordinators use `docket step list [--all] --json`, `docket step show ID` and, from the asking terminal,
     `docket step withdraw ID`. Only the owner uses `docket step done ID --owner [--result TEXT]` or
     `docket step cannot-do ID --reason TEXT --owner`. Resolve the configured repo's coordinator
     for each notice attempt. Send the ID and outcome pointer, plus the result only on a
@@ -457,11 +528,12 @@ Screen states and their words:
     retries confirmed refusals, never uncertain sends. Failed delivery cannot undo a save.
 
     Exception for 22c: a watched approval is a durable audit record, not live steering or a
-    rebuildable cache. It belongs outside Git in `$XDG_DATA_HOME/docket/pulls/OWNER/REPO/NUMBER.json`
-    (default `~/.local/share/docket/pulls/…`). Read it again when listing pulls after restart.
+    rebuildable cache. It belongs outside Git. Read it again when listing pulls after restart.
+    PR #174 (docket-of9) replaced the old `pulls/` records with `approvals/OWNER/REPO/NUMBER/HEAD.json`.
+    For `watch`, start at the platform's docket data directory. For `repos`, start at `<git common dir>/docket/`.
 
-    Worktrees share `go/<ticket-id>` (the JSON object above) and `build-limit` (a nonnegative
-    integer). The global limit stays in user config. Unlike tracked files or a records branch,
+    Worktrees share `go/<ticket-id>` (the JSON object above), `build-limit` (a nonnegative
+    integer) and `work-branch` (one branch name). The global limit stays in user config. Unlike tracked files or a records branch,
     these files need no commit or sync, cannot block a fast-forward and survive ticket merges.
     They have no Git history and do not travel to another clone. Plain files keep this small
     store inspectable without a database dependency.
@@ -470,12 +542,13 @@ Screen states and their words:
     roll back on failure. Undo checks timestamps. The open window watches the store and sends
     one wake for newly ready approved IDs per batch. `capacity` counts each distinct first
     ticket ID once. A grouped build counts against each repo represented by its IDs.
-    The owner sets the global limit in Builds. Zero pauses dispatch; clearing the limit
+    The owner sets the global limit under **Set build limit**, **Build limit: N** or **Limit**.
+    Zero pauses dispatch; clearing the limit
     restores the unset state. A repo cap can reduce capacity but never grants slots alone.
     Without a global limit `capacity --json` reports `status: "global limit unset"`,
     `limit: null`, `remaining: null` and `next: []` even if Herdr is unavailable.
     Readiness is unchanged. Main-checkout `check` warns, the window prompts the owner
-    to set the limit, and Work approvals and the Board point waiting work to the Builds control.
+    to set the limit, and Work approvals points waiting work to the build limit control.
     `check` rejects malformed files and warns on stale closed-ticket marks in every checkout.
     Readers skip marks for tickets absent from the checkout. Only the main checkout warns
     about them on `check`: a linked worktree may predate the ticket. `check --clean-go --owner`
@@ -488,7 +561,7 @@ Screen states and their words:
     show ready approvals and live builds for approved work. See decision 39 for the order
     shared with `stalled` and the evidence available to each reader.
 
-    `docket hold ID --reason TEXT [--waits-on owner|ID]` records a coordinator's statement,
+    `docket hold ID --reason TEXT [--waits-on owner|ID|PULL_URL]` records a coordinator's statement,
     never approval. The shared `hold/<ticket-id>` file stores the reason, target (`rescope`
     by default), session address, UTC time and effective approval timestamp. `release ID`
     removes it, not Go. `hold --list --json` shows active holds. (docket-lpu)
@@ -497,6 +570,15 @@ Screen states and their words:
     step. Name the ask. Also refuse instructions beginning with waits, waiting, blocked or
     pending (case insensitive). The owner needs what to do and what to expect. Use `step
     create --copy` without a hold for a command to copy.
+
+    (docket-axl) The open pull request is the only approval request. Refuse owner holds
+    and step instructions asking to approve or merge a pull request, including numbered
+    references. Keep existing steps. Accept a canonical GitHub pull URL as `waits_on`
+    without fetching it. Report the URL in both lists and `pickup: held` on the Go queue.
+    Only `pull show` sees explicit MERGED or CLOSED evidence. Apply that observation
+    across both local scans in the resolved main checkout, skipping replacement holds
+    and holds written during lookup. Cleanup never changes the pull verdict or output.
+    Without that read, do not infer closure from approval, absence or elapsed time.
 
     `waits_on` may instead name an open question or step in a configured repo. Keep `reason`
     as the coordinator's note. Join `ask_text` (question title or step instruction) on read,
@@ -507,6 +589,7 @@ Screen states and their words:
     | --- | --- |
     | Agent releases the hold | Remove immediately |
     | Held ticket closes | Remove after confirmation |
+    | `pull show` observes the awaited pull merged or closed | Remove after confirmation |
     | Awaited ticket closes in a configured repo | Remove after confirmation |
     | Awaited question answered or withdrawn, or step done, cannot do or withdrawn | Remove after confirmation |
     | Owner marks the hold’s step Done or Cannot do | Save outcome, then remove immediately in the main checkout |
@@ -544,20 +627,25 @@ Screen states and their words:
     does not reset the timer.
 
     `ready --go --json` keeps ready semantics (no running builds), adds `pickup` and any
-    active `hold`, and reports `pulls_checked: false`. `capacity.next` takes only unclaimed
+    active `hold`, and reports `pulls_checked` for the open pull listing. `capacity.next` takes only unclaimed
     `ready --go` IDs, in order, up to the free slots. `excluded` counts otherwise ready
-    approvals by pickup (`held`, `waiting_on_you`, `building`, `waiting_for_slot`, plus
+    approvals by pickup (`held`, `in_review`, `waiting_on_you`, `building`, `waiting_for_slot`, plus
     `turn_ended`, `build_blocked`, `build_error` when nonzero). The latter three need
     coordinator attention, not a second dispatch. Show their labels on Board cards.
     The Board's Building lane groups claimed work, including **turn ended · awaiting
     coordinator**, while capacity counts only live turns, so the totals can differ.
+    `map` marks Go work labelled `wayfinder:research`, `wayfinder:prototype`, `wayfinder:grilling` or
+    `wayfinder:task`: the owner's map session takes it, so it is never `unclaimed`, never in `capacity.next`,
+    never a slot wait, and never a ready wake.
     Rank before filtering by status or type. Only `waiting_for_slot` adds `why` to
     `ready --go --json`: `limit_unset` without a global limit, otherwise `limit_reached`
     when the global or repo cap binds, including overflow behind higher-ranked IDs.
     Slot waits do not trigger unclaimed notices. Board counts them in Blocked.
-    Without Herdr, `next` is empty and `excluded` is null. The CLI never calls GitHub. Its
-    `--unclaimed` filter therefore cannot rule out a pull request. Only the window uses
-    the existing pull listing, including already-approved pulls still open on GitHub.
+    Without Herdr, `next` is empty and `excluded` is null. `ready --go` and `capacity`
+    use the same open pull listing as `stalled`. A match on otherwise unclaimed work
+    gives `in_review` before slot ranking, excluding it from `--unclaimed` and `next`.
+    If the listing fails or is unavailable, use local evidence alone (`pulls_checked: false`).
+    Plain `ready` lists unblocked tickets regardless of review, without a pickup label.
 
 33b. (docket-sjo) A plan edge is a bare ID in `blocked_by` on the waiting ticket only.
     Local IDs stay local. For a different prefix, use the configured checkout lookup
@@ -585,19 +673,38 @@ Screen states and their words:
     children or a live build prevent closure. These decisions belong in the ticket history,
     not live steering. Like answers, they stay uncommitted until the coordinator includes
     them in a pull request. While the window is open, Undo can restore the previous ticket
-    bytes only if the saved content still matches. Undo does not grant Go.
+    bytes only if the saved content still matches. Ordinary triage Undo does not grant Go.
+    The Approved section has a narrow exception for the same window’s withdrawal receipt (36).
+
+    (owner, question docket-q-7e5469e8c004fb86) Timeline shows one card per open ticket,
+    longest idle first within each project, with parked work last. Show title, number, state
+    and effective idle time (e.g. `11d idle`); show age instead if idle time is unknown.
+    Align the strips to one local calendar. The legend identifies creation, status since,
+    last note, last commit and idle days. When several days share a column, its number is
+    the newest day in it. Wheel over the numbers to zoom and drag to pan. Click a card to
+    read the ticket. Hover or focus to reveal the existing triage actions. This is a view
+    of current ticket facts, not a record of every change.
 
     (owner, question docket-q-b56ad8ff2b918ec6) Backlog uses the existing `deferred` value
-    in ticket files and JSON. From Work approvals or Timeline, collect an optional single-line reason
-    inline. Enter or Park saves the dated owner note; Escape cancels. Parked tickets stay
-    out of Ready, Work approvals and Board columns. The fifth ticket tab alone counts them. It lists
-    the selected repo’s parked tickets oldest first, with undated legacy entries last.
-    Open a title to read it and Close to return. Use epic approval requires an approved epic; Approve grants
+    in ticket files and JSON. On Timeline or a legacy unmarked row in Work approvals, **Move to Backlog**
+    asks for an optional single-line reason. Enter or **Park** saves the dated owner note. Escape cancels.
+    Moving approved work to Backlog skips the prompt. Parked tickets stay out of Ready and Board lanes.
+    Decision 36 (docket-s2p) added new Backlog tickets to Work approvals and split the fifth ticket tab into
+    **New, not decided** then **Kept in Backlog** per project. Each group keeps the oldest dates first,
+    with undated entries last.
+    Open a title to read it and Close to return. In the kept group, offer **Use epic approval**
+    only on non-epics with an approved ancestor epic. For an incomplete kept proposal, show
+    the reason above the locked approval buttons. Either button asks the coordinator once per row and proposal gap set in the window.
+    Report delivery only after confirmation. `show --json` exposes `proposal_complete` (boolean),
+    independent of whether the owner has approved the work. For the [ticket form](work-approval.md),
+    `show --json` also returns `visual` (`no`, `yes`, `specified`, or null for missing or malformed
+    answers) and `visual_quote` (the `Specified` lines without `> `, joined by newlines, otherwise null).
+    These fields do not change `ready --go --json`. Approve grants
     approval under the same store lock. One Undo checks the ticket bytes and any new mark’s
     timestamp before reversing both. Close as stale uses the same confirmation and guards
     as Timeline. CLI: `triage ID park --owner [--reason TEXT]`, `triage ID bring-back --owner`,
-    `triage --backlog --json`. Window state exposes ordered IDs in `backlog` and counts in
-    `backlog_by_repo`, both keyed by checkout.
+    `triage --backlog --json`. Unlike the tab, `ui state` keeps one date-ordered list of IDs
+    per checkout in `backlog`. It reports counts by checkout in `backlog_by_repo`.
 
 35. (owner, docket-dnc.37.20, amended by 43) For repos in `repos`, the status line focuses
     only the repo's own coordinator. After verifying no local session, offer
@@ -644,7 +751,8 @@ Screen states and their words:
 
     Importing older files can leave open tickets without Go. `check` warns for every such
     ticket, including epics. The coordinator runs `docket
-    park-unmarked` per repo to park them with dated notes. No automatic migration on read.
+    park-unmarked` per repo to park them with dated notes. Leave epics with open or in-progress
+    children at the start of that sweep where they are. No automatic migration on read.
     In the main checkout, `check` warns for each finished epic awaiting closure:
     `epic X: all N tickets are closed; close it or add work`. Closing the last open
     descendant with `docket close` prints the same notice on stderr, leaving ticket JSON intact.
@@ -653,17 +761,28 @@ Screen states and their words:
 
     `check` warns about a stored direct mark on a parked ticket. The owner removes it with
     `docket go ID --clear --owner` before editing. Never dispatch a parked ticket. Undo cannot
-    park over a later mark or restore a revoked mark. Use owner triage, not `update --status
+    park over a later mark. Only Undo on an Approved withdrawal receipt may restore the
+    exact Go it removed. Use owner triage, not `update --status
     deferred`, to park directly marked work.
 
-    See [Work approval](work-approval.md) for the proposed filing rules and cards that replace the reason preview.
+    See [Work approval](work-approval.md) for the filing rules and proposal cards.
 
     (docket-s2p) New is a subset of Backlog, not a third status. Filing without approval
-    requests a decision. Lead Work approvals with **New, needs your decision**, including epics. Show
-    title, ID, type, first line of the reason and an epic’s open descendant count. The title
-    opens the reader. **Approve** grants direct approval. **Keep in Backlog** writes an owner and UTC
+    requests a decision. PR #236 (docket-4kb.10) replaced the separate waiting lists and reason
+    preview with **Needs your decision**.
+    New rows come first. Show the linked title, ID, **New** and an epic’s open descendant count.
+    Open the title to read the full proposal. **Approve** grants direct approval on complete proposals.
+    **Keep in Backlog** writes an owner and UTC
     timestamp to `<git common dir>/docket/kept/<id>` without changing the ticket or granting
-    approval. Offer Undo for either action. Only decided rows appear on the Backlog tab.
+    approval. Offer Undo for either action.
+
+    The Backlog tab counts and shows all Backlog tickets. In each project show **New, not decided**
+    above **Kept in Backlog**. Under All projects, keep actions and Undo bound to the row’s checkout.
+    New rows offer the same decisions as Work approvals. In both lists **Approve epic + N** reopens
+    the epic and its N eligible new descendants together under the epic’s approval. Say how many stay
+    in Backlog when descendants are kept or ineligible. Refuse a changed selection or changed proposal.
+    One Undo restores that set, never overwriting a separate decision or revoking a later dependency.
+    Kept rows retain **Approve** and **Close as stale**.
 
     Without a keep record or conflicting Go mark, treat deferred tickets as new unless dated
     Notes show owner parking (`Backlog`, `Backlog: …`, `deferred`) or docket parking for Go
@@ -672,30 +791,50 @@ Screen states and their words:
     together on Work approvals and project badges (44). Notify the owner and coordinator once per project
     batch of arrivals, not on each refresh. New stays out of `ready --unmarked` and the queue.
 
-    **Finished epics** awaiting closure (decision 41) follow New. They are not new decisions
-    and do not count toward badges. Deferred tickets never qualify as finished epics.
-    Legacy unmarked work except epics with children follows these sections. `ready --unmarked`
-    should be empty after migration. List **Awaiting approval** then **Blocked, awaiting approval**,
-    newest first in each group with natural ID ties. Show blocker titles or Building.
-    Each legacy row offers **Approve** and **Move to Backlog**. Put actions below the text
-    on both new and legacy rows. Do not count receipts or approved work. Put **Approve all ready**
-    directly above the ready rows it affects, after New and Finished epics. Keep receipts and errors
-    visible outside the scroll area. Approval never overrides dependencies, live builds or pickup rules.
+    Finished epics awaiting closure (41) follow New. Show the closed count and **Close epic**.
+    They count in **Needs your decision** but not in the tab or project badge.
+    Deferred tickets never qualify as finished epics. Legacy unmarked work except epics with
+    children comes last. `ready --unmarked` should be empty after migration. Put ready rows first,
+    then the rest, newest first within each group with natural ID ties. Show blocker titles or Building.
+    Legacy rows offer **Move to Backlog** and, for complete proposals, **Approve** below the answers.
+    Put **Approve all ready** above the eligible legacy rows. Receipts and errors scroll with the list.
+    Neither receipts nor approved work count toward the badge. Approval never overrides dependencies,
+    live builds or pickup rules.
 
-38. (owner, docket-dnc.37.23) A failed check or merge conflict takes precedence over
+    PR #236 also replaced the single **Show** control with groups under **Approved** after the queue.
+    Count every unfinished approved ticket once. Omit empty groups. **Waiting on you** links to
+    the decision or step. Expand **In hand** rows for details and controls. Tickets waiting on
+    the same blocker share a summary. **Stuck · nobody on it** shows the reason for each stall.
+    Lock withdrawal controls during a build or when build state is unknown.
+    **Remove Go** clears direct approval. Keep the ticket approved
+    through another eligible epic, otherwise park it. Explain inherited-only approval instead
+    of offering to remove it. **Move to Backlog** always parks, clearing any direct mark.
+    Notify the coordinator on either action and Undo. Show the result and Undo at the top of the list.
+    Only these two owner actions can restore their own withdrawn mark and ticket
+    contents, while the receipt is current and no affected work has changed or started.
+
+38. (owner, docket-dnc.37.23) A failed required check or merge conflict takes precedence over
     earlier approval in the row, without changing the approval. Conflicts win the label.
-    Report both reasons if both apply. Derive the row again on each listing:
+    Report both reasons if both apply. In tracked `docket.toml`, `advisory_checks`
+    lists exact, case-sensitive check names (or status contexts). All other checks
+    are required. Show failed checks and running advisory checks on the row and
+    card with their effect on approval and a link to the run when available.
+    Advisory checks never block approval or enter a fix request. On failure, ask
+    the coordinator to file a ticket once per pull URL, head and check per window.
+    Show confirmation only after delivery. Derive the row again on each listing:
 
     | State | Owner action and result |
     | --- | --- |
-    | Mergeable | Approve → Approved |
-    | Pending or Draft | Keep the secondary approval action. No send-back. |
-    | Failing or Conflicts | Send back for a fix → SentBack |
+    | Mergeable, Pending or Draft | **Approve on Local** saves approval. No send-back. |
+    | Checking design evidence | Wait for verification. |
+    | Failing, Conflicts or MissingEvidence | **Send back** saves a request for a fix. |
     | SentBack | Show time and delivery. Send again only for an undelivered or unconfirmed notice. |
     | Approved | Keep the approval receipt unless the pull fails or conflicts. |
 
-    SentBack requires the same pull URL and head and a current failure or conflict.
-    A new failing head needs a new decision. Count only rows awaiting action.
+    PR #187 (docket-1cb) added missing design evidence as a reason to send back.
+    PR #237 (docket-4kb.13) shortened the local card label. The menu still says **Send back for a fix**.
+    SentBack requires the same pull URL and head and a current failure, conflict or evidence gap.
+    A new failing head needs a new decision. Count rows awaiting action or evidence verification.
     Save before notifying the repo’s coordinator through the approval delivery path.
     The notice gives the repo, number, reason, short head and `docket pull sent-back URL`.
     No GitHub writes. No question, answer or approval evidence.
@@ -720,26 +859,50 @@ Screen states and their words:
     | Open question, then open owner step (including an active owner hold) | `asked`: id | `waiting_on_you` (`held` if also held for a ticket or re-scope) |
     | Re-scope hold without a wait target, strictly older than 60 minutes | `stalled`: ticket ID as root, why includes hold reason | `held` |
     | Other active hold (including re-scope at exactly 60 minutes) | `held`: reason | `held` |
-    | Open pull naming the ID in head branch, title or body | `in_review`: pull number | window: `waiting_on_you` for a branch match; CLI: — |
+    | Open pull naming the ID in head branch, title or body | `in_review`: pull number | window: `waiting_on_you` for a branch match; CLI: `in_review` without a build terminal |
     | Live build reporting `error` | `build_error`: terminal | `build_error` |
     | Live build reporting `blocked` | `build_blocked`: terminal | `build_blocked` |
     | Live build reporting `done` or `idle` | `turn_ended`: terminal | `turn_ended` |
     | Otherwise unclaimed ready approval outside `capacity.next` with known liveness | `waiting_for_slot`: why (`limit_unset` or `limit_reached`) | `waiting_for_slot` with the same `why` in JSON |
-    | All open blockers accounted for, including Backlog | `blocked_by`: ticket and reason | omitted from ready |
+    | Otherwise unclaimed ready approval with a wayfinder label | `map`: `map` ID of the nearest `wayfinder:map` ancestor, or no ID | `map`; not a slot wait; no build |
+    | All unfinished blockers have Go and are outside Backlog | `blocked_by`: ticket and reason | omitted from ready |
     | Otherwise | `stalled`: root cause ID and why | `unclaimed` if ready |
 
     A coordinator can stop while the owner decides on an open pull, even if the build
-    terminal sits idle. `ready --go` and `capacity` do not fetch pulls (33a): a pull alone
-    cannot override their terminal evidence. Use `stalled` for the stop decision.
+    terminal sits idle. In `ready --go` and `capacity` a pull alone cannot override
+    terminal evidence. Use `stalled` for the stop decision.
 
     `turn_ended`, `build_blocked` and `build_error` count as stalled, not accounted for.
-    Ignore closed blockers. A stalled or legacy unmarked blocker stalls its dependants. Name the
-    immediate blocker and group by root. Never infer progress from a cycle or unknown edge.
+    Ignore closed blockers. Report a stalled Go ticket once, not again for each dependant.
+    `blocked_by.ticket` names the first unfinished blocker; the window shows “Waiting on” with
+    the blocker IDs and titles. Use the same rule for resolved foreign Go blockers. A blocker
+    in Backlog or without Go stalls its direct dependant: name it in `root` and `why`.
+    Never infer progress from a cycle, unknown edge or a stalled epic omitted from the report.
     Report unavailable terminal and pull reads in `skipped`; omit their evidence. JSON lists
     all Go work in `tickets`; human output lists only stalled work and a count. Success exits
     0 regardless of count. The window uses the same rule with its current observations.
-    Show **Stalled** before **Blocked, awaiting approval**, without changing the Work approvals badge, batch or controls.
-    Show the nonzero count in the status line. Expose rows and counts by repo in `ui state`.
+    `stalled --json` also returns the coordinator board (docket-hp7.1). Lists are present even when empty:
+
+    - `stale_holds`: `id`, `reason`, whole `age_minutes`. Only rescope ages out (>60 min).
+      A different open ask (`other_open_ask`) or owner hold beside an open pull with no build terminal (confirmed by Herdr)
+      (`pull_request_is_the_ask: true`) needs attention immediately.
+    - `finished_epics`: `id`, `title`, direct `children` count; requires children and no open descendants.
+    - `go_outside_queue`: `id`, `title`, `go: true`, `status`, `blocked_by`, `root`, `why`.
+      Exclude inherited approvals, running builds and open work accounted as `blocked_by`.
+    - `needs_design`: actionable `id`, `why` from ready Go pickups, excluding pending designs.
+    - `needs_attention` and `skipped_builds`: stopped `id`, `kind`, `terminal`. The latter adds
+      `reason` when pull evidence is unavailable. `skipped` remains the original list of notes.
+    - `unreported`: `id`, `report` for stopped builds with a current local report, no live wait
+      and no open pull on the loop branch. Null with `unreported_reason` when unknown (including
+      absent Herdr or a parked repo); the reason is null on success. Never treat null as an empty list.
+    - `board` is `work` for finished epics, design work, either stopped list, unclaimed Go
+      pickups or ready open work outside the queue; otherwise `empty`. Check hidden approvals,
+      stale holds and reports separately. Parked repos return an empty board.
+
+    PR #236 (docket-4kb.10) moved **Stalled** into **Approved** as **Stuck · nobody on it** (36).
+    Stalls do not affect the Work approvals badge or batch. The **N stalled** footer count
+    appears only above zero. Hover for directions, not a link (docket-4kb.22).
+    `ui state` reports `stalled` and `stalled_by_repo` by checkout.
 
 40. (docket-dnc.37.4) Switching ticket tabs preserves the Graph epic and camera and
     Timeline’s scroll position and date range, including across a reload while hidden.
@@ -820,8 +983,8 @@ Screen states and their words:
 
     | Scope and status | Footer | Only action |
     | --- | --- | --- |
-    | Project, own | Coordinator: NAME | Click the name to focus this project's address |
-    | Project, uncovered | No coordinator is running for REPO. | Start coordinator |
+    | Project, own | Coordinator: NAME or NAME | Focus |
+    | Project, uncovered | No coordinator | Start coordinator |
     | Project, ended | Coordinator ended AGE ago, with global fallback if present | Resume coordinator |
     | Project, covered | Global coordinator ADDRESS covers REPO | Start coordinator for this project |
     | Covered with dead label | Same line plus the terminal and label to remove | Start coordinator for this project |
@@ -830,6 +993,8 @@ Screen states and their words:
     | All projects, present / missing / ended | Global address / no global coordinator / global coordinator ended | Focus / Start / Resume respectively |
     | All projects, several / offline | Conflict and label to remove / Herdr offline | None |
 
+    PR #245 (docket-4kb.15) replaced clicking the name with **Focus**. Compact footers shorten
+    **Start coordinator** and **Resume coordinator** to **Start** and **Resume**.
     Watch-only projects keep the read-only contact. Missing launchers show setup help. Both machines refuse further clicks while
     Starting or Focusing. Only global actions pass `--global`, never with a repo path.
     See README for the launcher and JSON contracts.
@@ -837,34 +1002,40 @@ Screen states and their words:
 44. (docket-dnc.37.5) The picker starts with All projects, then pinned projects,
     then the rest. Each group sorts by name. Filter by name, move with ↑ and ↓,
     choose with Enter and cancel with Escape. Pins use checkout paths
-    in window state, not repo files or config. Keep direct buttons through five
-    projects. Above five, show shortcuts for the first two pins below 860 logical
-    pixels and the first four otherwise. All pins remain in the scrollable picker.
+    in window state, not repo files or config. PR #244 (docket-4kb.14) replaced direct buttons
+    with project tabs and a **Projects** button. With up to five projects, show as many active
+    tabs as fit. Above five, give priority
+    to two other pins below 860 logical pixels and four otherwise. All pins remain in the picker.
 
     (docket-av0) Project buttons, shortcuts and picker rows show one **needs you**
     number: waiting Questions + open Your steps + Pull requests awaiting action +
     Work approvals (New and legacy unmarked rows). Sum before capping. Hide zero; show 9+ above
     nine. No count for parked projects. Watch-only counts pulls only. All projects
-    in the picker counts questions and pulls from active projects only.
+    in the picker sums all four queues across active projects.
 
     Click a local project's number to reveal Decisions, even from Tickets alone.
     Open waiting pulls first, otherwise questions, steps, then Work approvals. Clicking the name
     still switches projects normally. Decisions and Show decisions use one total;
     labelled tabs show the breakdown in plain numbers. Answered never adds to it.
 
-    Reserve ticket status colours for these meanings. Other messages, controls and
-    counts use text, neutral tones or the interface accent, not status colours.
+    The window uses Omarchy colours and Herdr-style status marks. Keep a word or
+    shape with each signal. Ticket and pull cards keep a 3 px stripe. The active
+    tab joins the sheet; decision tabs use a selected fill. Counts share one role.
 
-    | Theme role | Meaning | Uses |
+    | Omarchy source | Meaning | Uses |
     | --- | --- | --- |
-    | Red (pink) | Blocked | Blocked tickets and open blocking edges |
-    | Green | Ready | Ready tickets |
-    | Yellow | Building | Work in progress |
-    | Closed (blue) | Done | Closed tickets and the completed share of progress |
+    | Orange | Needs you | Counts, waiting decisions, warnings and idle time |
+    | Yellow | Working | Building, pending checks and retries |
+    | Green | Ready | Ready, mergeable, connected and added lines |
+    | Red | Stopped | Blocked, failed, conflicts, sent back, errors and removed lines |
+    | Foreground blend | Finished | Closed, approved, delivered and completed progress |
+    | Muted | Parked | Backlog, draft and inactive work |
+    | Accent | Action | Links, primary buttons, focus, selected filters and recommendations |
+    | Cyan | Identity | Project initial |
 
     (docket-dnc.37.25) Above five projects, show the same total on shortcuts.
     After pins, show other projects with work waiting, highest total first, then
-    by name. The picker button already shows the current project. Fit whole
+    by name. Reserve space for the current tab. Fit whole
     shortcuts on one line. If any waiting projects do not fit, reserve one
     “+N more need you” button. N counts projects, not tasks. It opens the picker
     with those projects first; the regular picker keeps its usual order.
@@ -881,13 +1052,26 @@ Screen states and their words:
     opens on grouped epic tiles. A tile opens that epic’s graph. Ticket actions
     use the ticket’s checkout, not the last project selected in the picker.
 
-    On the decision side, Questions and Pull requests each sort by
-    creation time, oldest first, then checkout path and question ID or pull number.
+    Inbox lists messages newest first. Questions sorts by creation time, oldest first,
+    then checkout path and question ID. PR #246 (docket-4kb.21) replaced one oldest-first pull list
+    with the same order for one project and All projects. Show approvals first, other actions
+    next and waiting pulls last. Within each group sort oldest first, then by checkout path
+    and pull number. While the pointer or keyboard focus is inside the list, keep existing
+    rows in place and append arrivals. Card contents still update.
     Each row names its project. Bind a question to its checkout and ID, a pull to
     its checkout and URL. Use the same receipts and delivery as a project view.
-    Reading a decision never switches tickets. Choose a project for Your steps,
-    Work approvals and Answered. Switching closes the previous reading without an overlay;
-    returning restores the project's tab, card, scroll and unsent answer.
+    Reading a decision never switches tickets. All projects shows all six tabs (docket-y88).
+    Your steps, Work approvals and Answered each list active projects with items
+    in picker order. Each button shows the project mark, name and counts. Choose
+    one to switch both panes to that project and keep the tab and split. Back
+    returns to the list. If there are no items, the tab says so.
+
+    Decisions counts waiting questions, open steps, actionable pull requests and
+    pending approvals. Work approvals also lists approved work, and Answered
+    counts past answers. Neither approved work nor past answers add to the pending total.
+    Inbox also keeps its unread count separate. Switching projects
+    closes the previous reading without an overlay; returning normally restores
+    the project's tab, card, scroll and unsent answer.
 
 45. (docket-dnc.37.9) An epic lists each unresolved outside ticket once, in first-seen
     order across its open children. Skip local chain edges. Keep decision 41's precedence:
@@ -915,13 +1099,26 @@ Screen states and their words:
     reserving columns for lanes empty across the filtered board. At 658 × 689 the first
     card starts in the top third in the normal single-project view.
 
+    (docket-4kb.4) The Board map shows one epic per row, with its number and aligned
+    state counts. Graph keeps its grid. In the ticket view, stack cards by state across
+    epics, keeping each epic's order within a lane. Show the ticket number, the List's
+    green circle-check for approval, the wrapping title and any dependency or wait detail.
+    Tab moves between cards; Enter or Space opens the focused ticket. **Show Done**
+    adds a lane with the existing recent closures and per-epic **View all** links.
+    Keep a single active epic's clickable progress header above the lanes. With multiple
+    rows, put the active epic links below the finished summary instead.
+
     Board tiles use Graph groups and progress, but count only Board cards in Blocked,
     Ready, Building and Done order. Parked children contribute to progress, not lanes.
     Omit empty lane grids and omit the Done count when it differs from closed children.
     Fill the Board bar by the fraction done, not by lane. Keep finished open epics visible
     for closure (decision 41). Under **Outside epics**, group tickets without an active
     epic in one **No epic** tile (`@none` in the control interface). Apply the same filters but never
-    count that tile as a finished epic. It has no Graph page;
+    count that tile as a finished epic. Below it, show up to three in-flight tickets as
+    separate tiles, **Needs you** first (owner questions, steps or holds), then **Building**,
+    then **In review** (open pull requests). Show the title and ID on the left and state
+    on the right. Each tile opens its ticket. If more than three qualify, **View all N in
+    flight** opens List. Never name Done or Backlog tickets here. No epic has no Graph page;
     switching to Graph there uses decision 41 for three or more pages and the map
     for fewer. Focus shows just the chosen project's
     Board, including its lane totals, filters and **View all** links. **Epic map** or
@@ -982,8 +1179,9 @@ proposals about switching machines, reading snapshots and acting through Herdr.
    not delivered, `wait` (run again) returns the answer.
 7. Every rule under the question state table has a test, including: an agent-invoked `answer` is refused
    unless run from the window or with the owner's explicit flag; a withdrawn question refuses an answer.
-8. The window on the real dotfiles and skills repos: the three screens and the drawer match the accepted
-   prototype; the largest epic's graph has no edge crossing a card; pan and zoom work; a ticket file
+8. The window on the real dotfiles and skills repos: check the two panes and reader
+   (docket-dnc.37.3 replaced the prototype's three screens and drawer). Check that no edge
+   crosses a card in the largest epic's graph, pan and zoom work, and a ticket file
    edited on disk appears changed within one second.
 9. Idle cost with the window open and nothing changing: under 1% of one core, measured over a minute.
    Memory is measured and reported.
