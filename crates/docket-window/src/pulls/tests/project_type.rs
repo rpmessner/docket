@@ -1,4 +1,4 @@
-use super::{SAMPLE, parse, seed_repo_pull};
+use super::{SAMPLE, fixture_url, parse, seed_repo_pull};
 use crate::pulls::{Feed, Instant, Pull};
 use docket_core::pull::receipt::{
     Allowed, ChangeCheck, MergeEvaluation, ProjectType, Refused, Requirement, TypedPolicy, Verdict,
@@ -11,7 +11,7 @@ fn pull(project: &str, number: u64, title: &str, slug: &str) -> Pull {
         .replace("Rebuild index", title)
         .replace("feat/test-1.1-index", &format!("feat/test-1.1-{slug}"))
         .replace("\"number\":7", &format!("\"number\":{number}"))
-        .replace("/pull/7", &format!("/pull/{number}"))
+        .replace(&fixture_url(project, 7), &fixture_url(project, number))
         .replace("13T11", &format!("{}T11", number.saturating_add(6)));
     parse(json.as_bytes()).unwrap().remove(0)
 }
