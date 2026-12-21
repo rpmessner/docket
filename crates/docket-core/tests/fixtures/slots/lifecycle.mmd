@@ -3,11 +3,26 @@ stateDiagram-v2
     NotStartable --> Waiting: FinishingAsked / LogStartable, LogWaiting
     Stopped --> Waiting: FinishingAsked / LogStartable, LogWaiting
     Waiting --> Granted: Ranked / LogGranted, Notify
+    Waiting --> Waiting: CollisionBlocked
+    Waiting --> Granted: Admitted / LogGranted, ReserveClaim, Notify
+    Granted --> Launching: Redeemed / LogRedeemed
+    Granted --> Running: SelfRedeemed / LogStarted, KeepClaim
+    Granted --> Waiting: Invalidated / LogRevoked, ReleaseReservation, Rerank
+    Launching --> Waiting: LaunchFailed / LogLaunchFailed, ReleaseReservation, Rerank
+    Granted --> Running: UnredeemedWorking / LogStarted, LogUngranted, Warn, KeepClaim
+    Granted --> Starting: UnredeemedIdle / LogIdleStart, LogUngranted, Warn, KeepClaim
+    Launching --> Running: TurnWorking / LogStarted, KeepClaim
+    Launching --> Starting: StartSeenIdle / LogIdleStart, KeepClaim
+    Launching --> Stopped: StartSeenStopped / LogStarted, LogFreed, KeepClaim, Rerank
     Waiting --> NotStartable: Left / LogLeft
     Granted --> Running: TurnWorking / LogStarted
-    Granted --> Stopped: StartSeenStopped / LogStarted, LogFreed, Rerank
-    Granted --> Waiting: Lapsed / LogLapsed, PauseProject
-    Granted --> NotStartable: Left / LogLeft, Rerank
+    Granted --> Starting: StartSeenIdle / LogIdleStart, KeepClaim
+    Starting --> Running: LaunchTurnWorking / LogContinued
+    Starting --> Stopped: Freed / LogFreed, Rerank
+    Starting --> Running: TurnWorking / LogFreed, LogStarted, LogUngranted, Warn
+    Granted --> Stopped: StartSeenStopped / LogStarted, LogFreed, KeepClaim, Rerank
+    Granted --> Waiting: Lapsed / LogLapsed, PauseProject, ReleaseReservation
+    Granted --> NotStartable: Left / LogLeft, ReleaseReservation, Rerank
     Running --> Stopped: Freed / LogFreed, Rerank
     Stopped --> Done: Finished
     Stopped --> Running: LaunchTurnWorking / LogContinued

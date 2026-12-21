@@ -1,0 +1,347 @@
+//! Merge policy from the owner's project registry and the shared factory's cached default.
+use super::{
+    receipt::{Allowed, Verdict},
+    records::FileList,
+    valid_head,
+};
+use crate::Repository;
+use serde::Deserialize;
+use std::{fs, path::Path, time::Duration};
+use yaml_rust2::YamlLoader;
+
+mod gate_carry;
+pub(super) use gate_carry::gate_carries;
+
+pub(super) const SKILLS_ORIGIN: &str = "rpmessner/skills";
+
+#[derive(Debug)]
+pub(super) struct Policy {
+    rule: Rule,
+    protected: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Rule {
+    GateAndReview,
+    GateOnly,
+}
+
+impl Policy {
+    pub(super) fn load(skills: &Path, kind: &str, mut protected: Vec<String>) -> Option<Self> {
+        let reference = git(skills, &["symbolic-ref", "refs/remotes/origin/HEAD"])?;
+        let reference = reference.trim_end_matches('\n');
+        if !reference.starts_with("refs/remotes/origin/") {
+            return None;
+        }
+        let text = blob(skills, reference, "factory/factory.yaml")?;
+        let Ok(docs) = YamlLoader::load_from_str(&text) else {
+            return None;
+        };
+        let [doc] = docs.as_slice() else {
+            return None;
+        };
+        let config = &doc["x-house"]["merge-types"];
+        let rule = &config["types"][kind];
+        if rule["owner_approve"].as_bool()? || kind == "production" {
+            return None;
+        }
+        // Dispatch selects the commands according to this field; the stage log attests their pass.
+        if !matches!(rule["gate"].as_str()?, "full" | "builds-and-tests") {
+            return None;
+        }
+        let rule = if rule["review"].as_bool()? {
+            Rule::GateAndReview
+        } else {
+            Rule::GateOnly
+        };
+        for path in config["protectedPaths"].as_vec()? {
+            protected.push(path.as_str()?.to_owned());
+        }
+        protected
+            .iter()
+            .all(|path| path_valid(path.strip_suffix('/').unwrap_or(path)))
+            .then_some(Self { rule, protected })
+    }
+
+    pub(super) const fn needs_review(&self) -> bool {
+        matches!(self.rule, Rule::GateAndReview)
+    }
+
+    /// Safety requires a readable door and complete files. Check both sides of renames.
+    pub(super) fn allows_changes(&self, body: Option<&str>, files: &FileList) -> bool {
+        let Some(body) = body else { return false };
+        let FileList::Complete(files) = files else {
+            return false;
+        };
+        !body.lines().any(|line| line.trim() == "**Door:** one-way")
+            && !files.is_empty()
+            && files.iter().all(|file| {
+                self.allows_path(&file.filename)
+                    && file
+                        .previous_filename
+                        .as_deref()
+                        .is_none_or(|path| self.allows_path(path))
+            })
+    }
+
+    fn allows_path(&self, path: &str) -> bool {
+        path_valid(path)
+            && !self.protected.iter().any(|protected| {
+                let root = protected.strip_suffix('/').unwrap_or(protected);
+                path == root
+                    || path
+                        .strip_prefix(root)
+                        .is_some_and(|suffix| suffix.starts_with('/'))
+                    || root
+                        .strip_prefix(path)
+                        .is_some_and(|suffix| suffix.starts_with('/'))
+            })
+    }
+}
+
+fn path_valid(path: &str) -> bool {
+    path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+#[derive(Debug)]
+pub(super) struct Evidence<'a> {
+    pub(super) policy: &'a Policy,
+    pub(super) gate_head: &'a str,
+    pub(super) review_clean: bool,
+    pub(super) changes_allowed: bool,
+}
+
+/// Owner (exact or carried) wins. Otherwise the type may approve the *current* head,
+/// or the owner's original refusal stands for the next rule to consider.
+pub(super) fn verdict(
+    approval: Result<Allowed, Verdict>,
+    head: &str,
+    evidence: Option<Evidence<'_>>,
+) -> Result<Allowed, Verdict> {
+    let refused = match approval {
+        Ok(allowed) => return Ok(allowed),
+        Err(reason @ (Verdict::Missing | Verdict::Stale)) => reason,
+        Err(reason) => return Err(reason),
+    };
+    let Some(evidence) = evidence.filter(|e| e.changes_allowed && e.gate_head == head) else {
+        return Err(refused);
+    };
+    match evidence.policy.rule {
+        Rule::GateAndReview if evidence.review_clean => Ok(Allowed::Personal),
+        Rule::GateOnly => Ok(Allowed::Prototyping),
+        Rule::GateAndReview => Err(refused),
+    }
+}
+
+const STAGE_PREFIX: &str = "- Stage log: ";
+const LIMIT: u64 = 1_048_576;
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum LogEntry {
+    Stage {
+        from: String,
+        to: String,
+        graph: String,
+        head: Option<String>,
+    },
+    Check {
+        check: CheckKind,
+        head: String,
+        result: String,
+        #[serde(default, deserialize_with = "present_tested")]
+        tested: Option<String>,
+    },
+    Event {},
+}
+
+fn present_tested<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CheckKind {
+    Gate,
+    Review,
+}
+
+#[derive(Debug)]
+enum GateCheck {
+    Passed { tested: Option<String> },
+    Failed,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Stages {
+    gate: Option<String>,
+    review: Option<String>,
+    gate_check: Option<GateCheck>,
+    review_check: Option<bool>,
+}
+
+impl Stages {
+    pub(super) fn gate_head<'a>(
+        &'a self,
+        head: &'a str,
+        verify_carry: impl FnOnce(&str) -> bool,
+    ) -> Option<&'a str> {
+        match &self.gate_check {
+            Some(GateCheck::Passed { tested }) => tested
+                .as_deref()
+                .is_none_or(|tested| valid_head(tested) && (tested == head || verify_carry(tested)))
+                .then_some(head),
+            Some(GateCheck::Failed) => None,
+            None => self.gate.as_deref(),
+        }
+    }
+
+    pub(super) fn review_clean(&self, legacy_clean: impl FnOnce(&str) -> bool) -> bool {
+        self.review_check
+            .unwrap_or_else(|| self.review.as_deref().is_some_and(legacy_clean))
+    }
+
+    pub(super) fn load(main: &Path, id: &str, branch: &str, live_head: &str) -> Option<Self> {
+        let path = format!("builds/{id}/loop.md");
+        let text = match local_record(main, id) {
+            Ok(Some(text)) => text,
+            Ok(None) => records_copy(main, id, &path)?,
+            Err(_) => return None,
+        };
+        let tickets = text
+            .lines()
+            .find_map(|line| line.strip_prefix("- Tickets: "))?;
+        let recorded_branch = text
+            .lines()
+            .find_map(|line| line.strip_prefix("- Branch: "))?;
+        if tickets.split_whitespace().next() != Some(id) || recorded_branch != branch {
+            return None;
+        }
+        let mut stages = Self::default();
+        for line in text
+            .lines()
+            .filter_map(|line| line.strip_prefix(STAGE_PREFIX))
+        {
+            let Ok(entry) = serde_json::from_str::<LogEntry>(line) else {
+                return None;
+            };
+            let (from, to, graph, head) = match entry {
+                LogEntry::Stage {
+                    from,
+                    to,
+                    graph,
+                    head,
+                } => (from, to, graph, head),
+                LogEntry::Check {
+                    check,
+                    head,
+                    result,
+                    tested,
+                } if head == live_head => {
+                    match check {
+                        CheckKind::Gate => {
+                            stages.gate_check = Some(if result == "pass" {
+                                GateCheck::Passed { tested }
+                            } else {
+                                GateCheck::Failed
+                            });
+                        }
+                        CheckKind::Review => {
+                            stages.review_check = Some(result == "pass" && tested.is_none());
+                        }
+                    }
+                    continue;
+                }
+                LogEntry::Check { .. } | LogEntry::Event {} => continue,
+            };
+            if from == "start" {
+                stages = Self::default();
+            }
+            if graph != "allowed" {
+                continue;
+            }
+            let head = head.filter(|head| valid_head(head));
+            match (from.as_str(), to.as_str()) {
+                ("build", "review") => stages.gate = head,
+                ("review", "publish") => stages.review = head,
+                _ => {}
+            }
+        }
+        Some(stages)
+    }
+}
+
+/// A local loop overrides its cached copies. A symlink or unreadable file is not an absence.
+fn local_record(main: &Path, id: &str) -> std::io::Result<Option<String>> {
+    let mut path = main.join("builds");
+    for part in [id, "loop.md"] {
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => path.push(part),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err),
+            Ok(_) => return Err(std::io::Error::other("expected a real build directory")),
+        }
+    }
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() && meta.len() <= LIMIT => fs::read_to_string(path).map(Some),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+        Ok(_) => Err(std::io::Error::other(
+            "expected a regular loop record within the read limit",
+        )),
+    }
+}
+
+fn records_copy(main: &Path, id: &str, path: &str) -> Option<String> {
+    let stem = format!("refs/remotes/origin/chore/{id}-records");
+    let refs = git(
+        main,
+        &[
+            "for-each-ref",
+            "--sort=-version:refname",
+            "--format=%(refname)",
+            &stem,
+            &format!("{stem}-*"),
+        ],
+    )?;
+    let reference = refs.lines().find(|name| {
+        *name == stem
+            || name
+                .strip_prefix(&stem)
+                .and_then(|s| s.strip_prefix('-'))
+                .is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 1))
+    })?;
+    blob(main, reference, path)
+}
+
+/// Pin the file to the listed regular blob (no symlink or second ref lookup).
+fn blob(repo: &Path, reference: &str, path: &str) -> Option<String> {
+    let entry = git(repo, &["ls-tree", "--full-tree", reference, "--", path])?;
+    let mut fields = entry.split_whitespace();
+    let (Some("100644" | "100755"), Some("blob"), Some(oid)) =
+        (fields.next(), fields.next(), fields.next())
+    else {
+        return None;
+    };
+    git(repo, &["cat-file", "blob", oid])
+}
+
+fn git(repo: &Path, args: &[&str]) -> Option<String> {
+    let mut command = Repository::checkout_git(repo);
+    command.args(args);
+    let Ok(output) =
+        docket_platform::checkout::run(repo, None, Duration::from_secs(3), LIMIT, command)
+    else {
+        return None;
+    };
+    if !output.status.success() {
+        return None;
+    }
+    let Ok(text) = String::from_utf8(output.stdout) else {
+        return None;
+    };
+    Some(text)
+}
+
+#[cfg(test)]
+mod tests;

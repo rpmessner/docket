@@ -8,7 +8,9 @@ use docket_core::{
     pickup::Pickup,
     slots::{
         JobKind,
-        reading::{Action, Live, Queued, Reading, UNGRANTED},
+        admission::AdmissionGrant,
+        collision::{Blocker, CollisionVerdict},
+        reading::{Action, Launch, Live, Queued, Reading, UNGRANTED},
     },
 };
 use serde::Serialize;
@@ -44,6 +46,10 @@ struct Report<'a> {
     granted: Vec<&'a Live>,
     /// This project's waiting jobs, with their place in the machine's line and who is ahead.
     waiting: Vec<&'a Queued>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    collision_waits: BTreeMap<&'a str, &'a CollisionVerdict>,
+    #[serde(skip_serializing_if = "<[Launch]>::is_empty")]
+    launching: &'a [Launch],
     /// Slots no build runs in and no grant holds: total minus running minus
     /// every project's live grants. Unknown until slots are ranked.
     free: Option<usize>,
@@ -162,7 +168,11 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         .flat_map(|r| &r.waiting)
         .filter(|queued| Some(queued.project.as_str()) == prefix)
         .collect();
-    let free = free(reading, settings.total, capacity.running);
+    let waits = collision_waits(reading, prefix);
+    let launching = reading
+        .and_then(|read| read.admission.as_deref())
+        .map_or(&[][..], |admission| admission.launching.as_slice());
+    let free = reading.map(|reading| reading.free);
     let ungranted = ungranted(reading);
     let granted_ids: BTreeSet<&str> = granted.iter().map(|g| g.ticket.as_str()).collect();
     let waiting_ids: BTreeSet<&str> = waiting.iter().map(|w| w.ticket.as_str()).collect();
@@ -183,6 +193,8 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             next,
             granted,
             waiting,
+            collision_waits: waits,
+            launching,
             free,
             ungranted,
             slots_paused,
@@ -200,10 +212,25 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
                 paused: slots_paused.as_deref(),
                 unstarted: all_granted,
                 ungranted: &ungranted,
+                collision_waits: &waits,
+                launching,
             },
         )
     }
     .map_err(CliError::Stdout)
+}
+
+fn collision_waits<'a>(
+    reading: Option<&'a Reading>,
+    prefix: Option<&str>,
+) -> BTreeMap<&'a str, &'a CollisionVerdict> {
+    reading
+        .and_then(|read| read.admission.as_deref())
+        .into_iter()
+        .flat_map(|admission| &admission.waits)
+        .filter(|(id, _)| id.split_once('-').map(|(prefix, _)| prefix) == prefix)
+        .map(|(id, verdict)| (id.as_str(), verdict))
+        .collect()
 }
 
 /// Working build terminals' labels plus `--self` builds, which hold their
@@ -217,17 +244,6 @@ pub(super) fn counted(builds: &[String], reading: Option<&Reading>) -> Vec<Strin
             .map(|held| held.ticket.clone()),
     );
     builds
-}
-
-/// Total minus running builds and every project's live grants, once ranked.
-fn free(reading: Option<&Reading>, total: Option<u32>, running: Option<usize>) -> Option<usize> {
-    let ((reading, total), running) = reading.zip(total).zip(running)?;
-    Some(
-        usize::try_from(total)
-            .unwrap_or(usize::MAX)
-            .saturating_sub(running)
-            .saturating_sub(reading.granted.len()),
-    )
 }
 
 /// Every project's running jobs that started without a grant.
@@ -249,10 +265,11 @@ struct Notes<'a> {
     /// Every project's live grants, not started.
     unstarted: &'a [Live],
     ungranted: &'a [Ungranted<'a>],
+    collision_waits: &'a BTreeMap<&'a str, &'a CollisionVerdict>,
+    launching: &'a [Launch],
 }
 
-/// `slot ask`, `slot self` and `slot release`: a coordinator's action, applied
-/// in one ranked read under the machine lock.
+/// A slot action, applied in one ranked read under the machine lock.
 pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
     let repo = Repository::load(&Repository::discover(&env::current_dir()?)?)?;
     let ticket = *args
@@ -262,18 +279,7 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
     if repo.get(ticket).is_none() {
         return Err(usage(&format!("{ticket} is not a ticket in this checkout")).into());
     }
-    let action = match args.cmd.path {
-        "slot ask" => {
-            let job = args
-                .words
-                .get(1)
-                .and_then(|word| JobKind::finishing_named(word))
-                .ok_or_else(|| usage("ask for fix_round, resume, step_up or after_pick"))?;
-            Action::Ask { ticket, job }
-        }
-        "slot self" => Action::TakeSelf { ticket },
-        _ => Action::Release { ticket },
-    };
+    let action = slot_action(args, ticket)?;
     let limits = Limits::read(&docket_platform::window_config()?)?;
     if limits.global.is_none() {
         return Err(
@@ -296,6 +302,22 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
             return Err(io::Error::other(UNRANKED).into());
         }
     };
+    if let Some(refusal) = reading
+        .admission
+        .as_deref()
+        .and_then(|admission| admission.action_refusal)
+    {
+        return Err(usage(&refusal.message(ticket)).into());
+    }
+    write_slot_result(args.json, ticket, action, &reading)
+}
+
+fn write_slot_result(
+    json: bool,
+    ticket: &str,
+    action: Action<'_>,
+    reading: &Reading,
+) -> Result<(), CliError> {
     let job = reading
         .lines
         .iter()
@@ -307,7 +329,13 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
         .waiting
         .iter()
         .find(|queued| queued.ticket == ticket);
-    if args.json {
+    let launch = reading.admission.as_deref().and_then(|admission| {
+        admission
+            .launching
+            .iter()
+            .find(|launch| launch.ticket == ticket)
+    });
+    if json {
         #[derive(Serialize)]
         struct Done<'a> {
             ticket: &'a str,
@@ -315,12 +343,29 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
             state: &'static str,
             granted: Option<&'a Live>,
             waiting: Option<&'a Queued>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            launch: Option<&'a Launch>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            admission: Option<&'a AdmissionGrant>,
         }
         let state = match action {
             Action::Ask { .. } if granted.is_some() => "granted",
-            Action::Ask { .. } => "waiting",
-            Action::TakeSelf { .. } => "running",
+            Action::Ask { .. } | Action::LaunchFailed { .. } => "waiting",
+            Action::TakeSelf { .. } | Action::Redeem { as_self: true, .. } => "running",
+            Action::Redeem { .. } => "launching",
             Action::Release { .. } => "freed",
+        };
+        let admission = if matches!(action, Action::Redeem { as_self: true, .. }) {
+            reading
+                .lines
+                .iter()
+                .find(|line| {
+                    line.ticket == ticket
+                        && line.event == docket_core::slots::history::Event::Started
+                })
+                .and_then(|line| line.admission.as_ref())
+        } else {
+            None
         };
         output::json(&Done {
             ticket,
@@ -328,15 +373,61 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
             state,
             granted,
             waiting,
+            launch,
+            admission,
         })
     } else {
         writeln!(
             io::stdout().lock(),
             "{}",
-            said(action, job, granted, waiting)
+            said(action, job, granted, waiting, launch)
         )
     }
     .map_err(CliError::Stdout)
+}
+
+fn slot_action<'a>(args: &Args<'_>, ticket: &'a str) -> Result<Action<'a>, CliError> {
+    let action = match args.cmd.path {
+        "slot ask" => {
+            let job = args
+                .words
+                .get(1)
+                .and_then(|word| JobKind::finishing_named(word))
+                .ok_or_else(|| usage("ask for fix_round, resume, step_up or after_pick"))?;
+            Action::Ask { ticket, job }
+        }
+        "slot self" => Action::TakeSelf { ticket },
+        "slot redeem" => {
+            let job = match args.words.get(1).copied() {
+                Some("new") => Some(JobKind::New),
+                Some("design_round") => Some(JobKind::DesignRound),
+                Some(name) => JobKind::finishing_named(name),
+                None => None,
+            }
+            .ok_or_else(|| usage("give the job shown on the grant"))?;
+            Action::Redeem {
+                ticket,
+                job,
+                id: launch_id(args, 2)?,
+                as_self: args.options.contains_key("--self"),
+            }
+        }
+        "slot launch-failed" => Action::LaunchFailed {
+            ticket,
+            id: launch_id(args, 1)?,
+        },
+        "slot release" => Action::Release { ticket },
+        _ => return Err(usage("give a slot action").into()),
+    };
+    Ok(action)
+}
+
+fn launch_id(args: &Args<'_>, index: usize) -> Result<usize, CliError> {
+    args.words
+        .get(index)
+        .and_then(|word| word.parse().into_iter().next())
+        .filter(|id| *id > 0)
+        .ok_or_else(|| usage("give the numeric grant or launch ID").into())
 }
 
 const UNRANKED: &str = "Herdr unavailable: slots can't be ranked now. Try again.";
@@ -347,6 +438,7 @@ fn said(
     job: JobKind,
     granted: Option<&Live>,
     waiting: Option<&Queued>,
+    launch: Option<&Launch>,
 ) -> String {
     match action {
         Action::Ask { ticket, .. } => match (granted, waiting) {
@@ -362,9 +454,24 @@ fn said(
             ),
             (None, None) => format!("{ticket}, {}: waiting for a slot.", job_words(job)),
         },
-        Action::TakeSelf { ticket } => format!(
+        Action::TakeSelf { ticket }
+        | Action::Redeem {
+            ticket,
+            as_self: true,
+            ..
+        } => format!(
             "{ticket}: --self build running. It holds its slot until slot release, review or close."
         ),
+        Action::Redeem { ticket, id, .. } => match launch {
+            Some(launch) => format!(
+                "{ticket}: launch {id} reserved at {}.",
+                launch.admission.tip
+            ),
+            None => format!("{ticket}: launch {id} reserved."),
+        },
+        Action::LaunchFailed { ticket, id } => {
+            format!("{ticket}: launch {id} released; waiting for a slot.")
+        }
         Action::Release { ticket } => format!("{ticket}: slot freed."),
     }
 }
@@ -497,6 +604,20 @@ fn text(
             .collect();
         writeln!(out, "{UNGRANTED}: {}.", runs.join(", "))?;
     }
+    for launch in notes.launching {
+        writeln!(
+            out,
+            "{}: launch {} awaiting start confirmation.",
+            launch.ticket, launch.admission.id
+        )?;
+    }
+    for (ticket, verdict) in notes.collision_waits {
+        writeln!(
+            out,
+            "{ticket}: waiting for collision check: {}.",
+            collision_reason(verdict)
+        )?;
+    }
     if let Some(paused) = notes.paused {
         writeln!(out, "{paused}.")?;
     }
@@ -504,6 +625,63 @@ fn text(
         writeln!(out, "Project parked. Do not start new builds.")
     } else {
         writeln!(out, "Next: {}", next.join(", "))
+    }
+}
+
+fn collision_reason(verdict: &CollisionVerdict) -> String {
+    let sources = |blockers: &[Blocker]| {
+        blockers
+            .iter()
+            .map(|blocker| {
+                if blocker.paths.is_empty() {
+                    format!("{} (unknown paths)", blocker.source)
+                } else {
+                    format!(
+                        "{} ({:?})",
+                        blocker.source,
+                        blocker.paths.iter().collect::<Vec<_>>()
+                    )
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match verdict {
+        CollisionVerdict::Clear => "clear".into(),
+        CollisionVerdict::ExactOverlap { blockers, unknown } => {
+            let mut reason = sources(blockers);
+            if !unknown.is_empty() {
+                reason.push_str(", ");
+                reason.push_str(&sources(unknown));
+            }
+            reason
+        }
+        CollisionVerdict::UnknownFootprint {
+            candidate: true,
+            blockers,
+        } => {
+            let ids = blockers
+                .iter()
+                .map(|blocker| blocker.source.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("ticket paths unknown; cannot compare with {ids}")
+        }
+        CollisionVerdict::UnknownFootprint { blockers, .. } => sources(blockers),
+        CollisionVerdict::UnavailableRoster { missing } => {
+            use docket_core::slots::collision::Missing;
+            let names = missing
+                .iter()
+                .map(|source| match source {
+                    Missing::Target => "target branch",
+                    Missing::TargetTip => "target tip",
+                    Missing::PullRoster => "open PR roster",
+                    Missing::BuildRoster => "build roster",
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("unavailable: {names}")
+        }
     }
 }
 
@@ -636,6 +814,7 @@ mod tests {
             slot: Slot::Guaranteed,
             at,
             expires: at,
+            admission: None,
         };
         let runs = [Ungranted {
             ticket: "other-1",
@@ -653,6 +832,8 @@ mod tests {
                 paused: None,
                 unstarted: std::slice::from_ref(&grant),
                 ungranted: &runs,
+                collision_waits: &std::collections::BTreeMap::new(),
+                launching: &[],
             },
         )
         .unwrap();
@@ -690,6 +871,8 @@ mod tests {
                 paused: Some("Slots paused: history not saved (Permission denied)"),
                 unstarted: &[],
                 ungranted: &[],
+                collision_waits: &std::collections::BTreeMap::new(),
+                launching: &[],
             },
         )
         .unwrap();
@@ -697,6 +880,22 @@ mod tests {
         assert!(
             shown.contains("Slots paused: history not saved (Permission denied).\nNext: \n"),
             "{shown}"
+        );
+    }
+
+    #[test]
+    fn collision_wait_text_names_the_blocker_and_its_paths() {
+        let verdict = super::CollisionVerdict::ExactOverlap {
+            blockers: vec![super::Blocker {
+                source: "pear-2".to_owned(),
+                head: None,
+                paths: ["src/review.rs".to_owned()].into(),
+            }],
+            unknown: Vec::new(),
+        };
+        assert_eq!(
+            super::collision_reason(&verdict),
+            "pear-2 ([\"src/review.rs\"])"
         );
     }
 

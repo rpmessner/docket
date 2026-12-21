@@ -6,6 +6,7 @@ mod map;
 pub(super) use map::MapPosition;
 mod motion;
 mod paint;
+pub(crate) mod stages;
 #[cfg(test)]
 mod tests;
 
@@ -265,6 +266,7 @@ impl Viewport {
         repo: &Repository,
         live: Option<&BTreeSet<String>>,
         requested: &mut Option<String>,
+        stages: Option<&stages::Stages>,
     ) -> Option<Gesture> {
         if self.diagrams.is_some() {
             return None;
@@ -300,7 +302,7 @@ impl Viewport {
             let diagrams: Vec<_> = graph
                 .epics
                 .iter()
-                .map(|epic| Diagram::new(epic, repo, &review))
+                .map(|epic| Diagram::new(epic, repo, &review, live, stages))
                 .collect();
             self.current = prior.unwrap_or_else(|| {
                 crate::overview::first_epic(diagrams.iter().map(|d| d.summary.group))
@@ -728,6 +730,9 @@ impl Shell {
                     self.current(),
                     crate::State::Graph | crate::State::Dashboard
                 );
+            if board && !self.all_projects() && self.graph.on_map() {
+                self.board_finished.prepare(cx);
+            }
             let g = &mut self.graph;
             g.prepare_batch(window, desk_focused, cx);
             if g.capture_motion.is_none() {
@@ -809,18 +814,15 @@ fn legend(t: Theme) -> Div {
         .py_2()
         .text_xs()
         .text_color(rgb(t.muted));
-    for (label, state) in [
-        ("Blocked", Status::Blocked),
-        ("Ready", Status::Ready),
-        ("Building", Status::Building),
-        ("Done", Status::Closed),
-    ] {
+    for state in Status::DISPLAY_ORDER {
+        let label = state.label();
         row = row.child(
             div()
                 .flex()
                 .gap_1()
                 .items_center()
                 .child(t.state_mark_sized(state, 11.))
+                .map(crate::hit!(format!("Graph legend {label}")))
                 .child(label),
         );
     }
@@ -875,6 +877,9 @@ impl Camera {
         if unit(WIDTH) < px(155.) {
             return None;
         }
+        if card.state == Status::Building {
+            return Some(stages::metadata(card.stage.as_ref(), &card.id, t));
+        }
         let show_unblocks = !card.in_review && !closed && card.unblocks > 0;
         if !(card.in_review || card.go.is_some() || show_unblocks) {
             return None;
@@ -908,6 +913,22 @@ impl Camera {
                 .when(show_unblocks, |m| {
                     m.child(format!("unblocks {}", card.unblocks))
                 }),
+        )
+    }
+    fn card_status(self, t: Theme, card: &diagram::Card) -> Option<Div> {
+        if card.state == Status::Building {
+            return None;
+        }
+        (pixels(self.length(WIDTH)) >= px(155.) && card.go.is_none() && !card.in_review).then(
+            || {
+                let label = card.state.label();
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .text_color(rgb(t.color(card.state)))
+                    .map(crate::hit!(format!("Graph node {} {label}", card.id)))
+                    .child(label)
+            },
         )
     }
     fn card(self, t: Theme, card: &diagram::Card, chosen: bool, faded: bool, badge: bool) -> Div {
@@ -968,7 +989,8 @@ impl Camera {
                     .map(crate::hit!(format!("node {} id", card.id)))
                     .child(card.id.clone()),
             )
-            .children(self.card_secondary(t, card, closed));
+            .children(self.card_secondary(t, card, closed))
+            .children(self.card_status(t, card));
         div()
             .absolute()
             .left(p.x)

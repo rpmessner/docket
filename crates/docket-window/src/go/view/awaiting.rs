@@ -63,7 +63,7 @@ fn wait_line(repo: &Repository, ticket: &Ticket, state: State) -> Option<String>
                 Some(format!("Waiting on {}", labels.join(", ")))
             }
         }
-        State::Closed | State::Ready => None,
+        State::Closed | State::Ready | State::Stalled => None,
     }
 }
 
@@ -265,6 +265,12 @@ impl Shell {
         invoke(title, cx, move |s, cx| {
             if s.machines.selected.is_some() {
                 s.open_far_work(&target, cx);
+                return;
+            }
+            if let Some(root) = s.ledger_work_root().map(std::path::Path::to_owned)
+                && s.all_projects()
+                && !s.target_project(&root)
+            {
                 return;
             }
             if s.decision_transition(Event::Pick, Some(target.clone()))

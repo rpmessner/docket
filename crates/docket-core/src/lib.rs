@@ -17,6 +17,7 @@ pub mod issue_chat;
 pub mod jev;
 mod layout;
 pub mod onboarding;
+pub mod owner_ops;
 pub mod owner_request;
 pub mod pickup;
 pub mod pull;

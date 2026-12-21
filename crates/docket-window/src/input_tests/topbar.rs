@@ -625,11 +625,17 @@ fn all_projects_chip_is_pinned_first_with_divider_and_stable_coordinates() {
     }
 }
 
+const OVERFLOW_PROJECT: &str = "form-bench-performance-reports";
+
+fn one_overflow_fixture() -> Session {
+    // Leave room for wider native glyphs without letting the last project fit.
+    let (shell, dir) = chips_evidence::fixture_shell_with_last_project(OVERFLOW_PROJECT);
+    Session::with_shell(shell, dir, 1225., 720.)
+}
+
 #[test]
 fn arrows_traverse_pinned_all_projects_tab() {
-    let (shell, dir) = chips_evidence::fixture_shell();
-    let mut s = Session::with_shell(shell, dir, 1198., 720.);
-    s.draw();
+    let mut s = one_overflow_fixture();
 
     s.hit("dockyard");
     s.draw();
@@ -662,8 +668,7 @@ fn arrows_traverse_pinned_all_projects_tab() {
     s.list_key("left");
     s.draw();
     assert!(!s.state().all_projects);
-    // Left from All wraps to the last visible tab. At 1198 the Pairing icon leaves
-    // form-bench to "+1 more" (`hidden_tabs_open_from_more`), so herald is last.
+    // Left from All wraps to the last visible tab. One project is in "+1 more", so herald is last.
     assert_eq!(s.state().repo.as_deref(), Some("herald"));
 }
 
@@ -843,17 +848,15 @@ impl crate::pairing::Peer for DesignInbox {
     }
 }
 
-/// Tabs the Pairing button leaves off the 1198 bar (docket-6wr) still open from "+N more".
+/// Waiting projects that don't fit on the top bar still open from "+N more".
 #[test]
 fn hidden_tabs_open_from_more() {
     for name in ["form-engine-next", "jazz"] {
         let mut s = sample(1198.);
         s.opens_from_more("+2 more need you", name, true);
     }
-    let (shell, dir) = chips_evidence::fixture_shell();
-    let mut s = Session::with_shell(shell, dir, 1198., 720.);
-    s.draw();
+    let mut s = one_overflow_fixture();
     s.hit("dockyard");
     s.draw();
-    s.opens_from_more("+1 more need you", "form-bench", true);
+    s.opens_from_more("+1 more need you", OVERFLOW_PROJECT, true);
 }

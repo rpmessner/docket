@@ -72,6 +72,8 @@ pub(crate) struct Status {
 pub(crate) struct Labels {
     pub(crate) ticket: Option<String>,
     pub(crate) scratch: Option<String>,
+    #[serde(rename = "docket.launch", default, deserialize_with = "present_scope")]
+    pub(crate) slot_launch: Option<String>,
     pub(crate) role: Option<String>,
     #[serde(rename = "herdr.space")]
     pub(crate) space: Option<String>,
@@ -264,6 +266,7 @@ impl BuildTurn {
 pub struct BuildObservation {
     pub(crate) identity: BuildTurn,
     status: ObservedStatus,
+    slot_launch: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -274,6 +277,19 @@ enum ObservedStatus {
 }
 
 impl BuildObservation {
+    pub(crate) fn proves_launch(&self, id: usize, before: Option<&BuildTurn>) -> bool {
+        self.slot_launch == Some(id)
+            && before.is_none_or(|before| {
+                self.identity.address != before.address
+                    || self.identity.advanced_from(before)
+                    || (self.identity == *before && self.status == ObservedStatus::Working)
+            })
+    }
+
+    pub(crate) fn changed_since(&self, before: Option<&BuildTurn>) -> bool {
+        before != Some(&self.identity) || self.status == ObservedStatus::Working
+    }
+
     pub(crate) fn initial_idle_turn(&self) -> Option<&BuildTurn> {
         (self.status == ObservedStatus::Idle && self.identity.turn == 0).then_some(&self.identity)
     }
@@ -308,6 +324,10 @@ impl Snapshot {
                         turn,
                     },
                     status,
+                    slot_launch: terminal
+                        .labels
+                        .as_ref()
+                        .and_then(|labels| labels.slot_launch.as_ref()?.parse().into_iter().next()),
                 });
             for id in ticket_ids(label).collect::<BTreeSet<_>>() {
                 builds
@@ -937,6 +957,7 @@ pub enum Far<'a> {
     Act(&'a crate::remote::Request),
     Notify(&'a crate::remote::Request),
     Retire(&'a crate::remote::Key),
+    Pair(&'a [u8]),
 }
 
 /// Only these commands can cross the machine boundary.
@@ -985,6 +1006,11 @@ fn far_command<T: DeserializeOwned>(
         Far::Act(request) => (&["act", "--owner"], serde_json::to_vec(request)?),
         Far::Notify(request) => (&["notify"], serde_json::to_vec(request)?),
         Far::Retire(key) => (&["retire"], serde_json::to_vec(key)?),
+        Far::Pair(bytes) => {
+            let _request: crate::pull::signed::exchange_wire::Request =
+                crate::pull::signed::exchange_wire::decode(bytes)?;
+            (&["pair"], bytes.to_vec())
+        }
     };
     run(
         command
@@ -1184,7 +1210,7 @@ exit 1"#,
     }
 
     #[test]
-    fn far_client_enumerates_only_four_verbs() {
+    fn far_client_enumerates_only_allowed_verbs() {
         use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let hc = dir.path().join("hc");
@@ -1240,6 +1266,7 @@ printf true
             Far::Act(&request),
             Far::Notify(&request),
             Far::Retire(&key),
+            Far::Pair(br#"{"v":1,"store":"s","op":"hello","body":{}}"#),
         ] {
             let verb = match op {
                 Far::Snapshot(_)
@@ -1250,6 +1277,7 @@ printf true
                 Far::Act(_) => "act --owner",
                 Far::Notify(_) => "notify",
                 Far::Retire(_) => "retire",
+                Far::Pair(_) => "pair",
             };
             let mut fake = Command::new("sh");
             fake.arg(&hc).env("VERB", verb);

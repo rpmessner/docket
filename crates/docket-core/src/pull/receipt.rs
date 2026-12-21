@@ -10,7 +10,7 @@ use super::{
     valid_head,
 };
 use serde::{Deserialize, Serialize};
-pub use store::{Allowed, PairedPublish, Store};
+pub use store::{Allowed, PairedPublish, PullChanges, PullHead, RowExplanation, Store};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -22,6 +22,10 @@ pub enum Verdict {
     /// docket-p9m.8: the owner approved an earlier head and every commit since is a clean tip
     /// merge. Reported with `approved_head`.
     ApprovalCarried,
+    /// The project's type accepts the gate and clean review at this head.
+    TypePersonal,
+    /// The project's type accepts the build and tests at this head, without review.
+    TypePrototyping,
     /// docket-p9m.10: approved, but the ticket the head branch names waits on an open ticket.
     /// Reported with `blockers`; never approved.
     Blocked,

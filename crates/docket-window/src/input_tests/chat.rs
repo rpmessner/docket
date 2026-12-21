@@ -112,8 +112,9 @@ fn issue_chat() {
     let root = s.dir.path().join("alpha");
     save(bin.join("root"), root.to_str().unwrap()).unwrap();
     for (name, body) in [
-        // The isolated PATH includes /usr/bin but not macOS's /bin/cat.
+        // The isolated PATH includes /usr/bin but not macOS's /bin/cat or /bin/rm.
         ("cat", "exit 127"),
+        ("rm", "exit 127"),
         (
             "hc",
             r#"cd "$TMPDIR"
@@ -135,7 +136,7 @@ echo '{"chat":{"address":"t7","role":"issue-chat","ticket":"docket-dnc.37.17"}}'
         (
             "herdr-app",
             r#"echo "$*" >> "$TMPDIR/calls"
-if test -f "$TMPDIR/pending"; then rm -f "$TMPDIR/pending"; exit 1; fi"#,
+if test -f "$TMPDIR/pending"; then /bin/rm -f "$TMPDIR/pending"; exit 1; fi"#,
         ),
     ] {
         stub(&bin, body);

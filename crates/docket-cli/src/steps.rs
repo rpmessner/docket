@@ -113,7 +113,14 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
     let asker = || env::var("HC_TERMINAL_ID").map_err(|_error| usage("run in a Herdr terminal"));
     let row = match (args.cmd.path, args.words.as_slice()) {
         ("step list", []) => {
-            let mut rows = store.list()?;
+            let display = store.read_for_display()?;
+            for id in display.unreadable {
+                writeln!(
+                    io::stderr().lock(),
+                    "warning: step {id:?} unreadable. Update docket to read it."
+                )?;
+            }
+            let mut rows = display.steps;
             if option("--all").is_none() {
                 rows.retain(|s| s.state == State::Open);
             }
@@ -133,11 +140,7 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
                 extras(args)?,
             )?
         }
-        ("step show", [id]) => store
-            .list()?
-            .into_iter()
-            .find(|s| s.id == *id)
-            .ok_or_else(|| usage("unknown step"))?,
+        ("step show", [id]) => store.show(id)?,
         (path, [id]) => {
             let who;
             let action = match path {

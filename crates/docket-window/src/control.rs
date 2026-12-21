@@ -327,19 +327,22 @@ impl Shell {
         result
     }
     pub(super) fn prepare(&mut self) {
+        let Some(model) = &self.model else { return };
         let Some(repo) = self
-            .model
-            .as_ref()
-            .and_then(|m| m.repos.get(self.ticket_index()?)?.readable())
+            .ticket_index()
+            .and_then(|index| model.repos.get(index)?.readable())
         else {
             return;
         };
         if self.finder() == State::Dashboard {
             self.graph.prepare_board(repo, self.live.as_ref());
         } else if self.screen.graph()
-            && let Some(cancelled) =
-                self.graph
-                    .prepare(repo, self.live.as_ref(), &mut self.selected)
+            && let Some(cancelled) = self.graph.prepare(
+                repo,
+                self.live.as_ref(),
+                &mut self.selected,
+                model.stages.get(&repo.root),
+            )
         {
             self.cancelled(cancelled);
         }
@@ -616,13 +619,14 @@ impl Shell {
                 self.finder_visible() && self.finder() == State::Dashboard && !self.graph.on_map();
             if !board
                 || !self.repo().is_some_and(|r| {
-                    self.dashboard(r).rows.iter().any(|row| {
-                        let mode = self.filters().board;
+                    let dashboard = self.dashboard(r);
+                    let mode = self.filters().board;
+                    dashboard.rows.iter().any(|row| {
                         row.cells
                             .iter()
-                            .zip(crate::list::COLUMNS)
-                            .any(|(cell, state)| {
-                                mode.visible(state)
+                            .zip(&dashboard.headers)
+                            .any(|(cell, header)| {
+                                mode.visible(header.lane.state())
                                     && if event == Event::ShowGraph {
                                         cell.count > 0 && row.epic_id == Some(id)
                                     } else {

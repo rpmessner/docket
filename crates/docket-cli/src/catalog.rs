@@ -130,6 +130,11 @@ const ASK: &[Flag] = &[
 ];
 const ANSWER: &[Flag] = &[
     ("--owner", "", "Required. Only the owner may answer."),
+    (
+        "--always",
+        "",
+        "After --owner: reuse this text or choice answer on matching questions.",
+    ),
     ("--accept", "", "Accept a confirm question."),
     (
         "--pick",
@@ -209,7 +214,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "pull show",
         "Check whether the live pull request may merge.",
         "<url>",
-        "Questions and legacy watch receipts are history only.\nReasons that allow a merge: owner_approved, approval_carried, records_only.\nRefusals: blocked, release_branch, missing, stale, closed, unconfigured, unavailable, malformed, unsupported_version, wrong_pull, wrong_target, unrecorded, work_branch_unresolved, checks_missing, checks_pending, checks_failed, base_behind, not_owner, not_window, ambiguous.",
+        "Questions and legacy watch receipts are history only.\nReasons that allow a merge: owner_approved, approval_carried, type_personal, type_prototyping, records_only. Use a reason only if the merge guards accept it.\nRefusals: blocked, release_branch, missing, stale, closed, unconfigured, unavailable, malformed, unsupported_version, wrong_pull, wrong_target, unrecorded, work_branch_unresolved, checks_missing, checks_pending, checks_failed, base_behind, not_owner, not_window, ambiguous.",
         &[],
         ["pull show \"$url\"", "pull show \"$url\" --json"],
         "version (1), pull, head, approved, approved_at (RFC 3339 UTC or null), and reason. approval_carried adds approved_head (the earlier approved commit); blocked adds blockers (open ticket IDs) and sets approved to false."
@@ -564,7 +569,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[(
             "--actor",
             "NAME",
-            "Author. Defaults to DOCKET_ACTOR, then FOREMAN_ACTOR, then user."
+            "Author. Defaults to DOCKET_ACTOR, then user."
         )],
         [
             "note app-1 'Tests pass'",
@@ -690,6 +695,32 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[],
         ["slot self app-1", "slot self app-1 --json"],
         "The running job."
+    ),
+    command!(
+        Write,
+        "slot redeem",
+        "Consume one enforced grant before launching.",
+        "<id> <job> <grant-id> [--self]",
+        "Use job and admission.id from capacity --json. Start only after success, on the returned target tip. For a terminal launch, carry admission.id as the Herdr docket.launch label. With --self the slot becomes running immediately.",
+        &[("--self", "", "Take the checked grant as a self build.")],
+        [
+            "slot redeem app-1 new 42 --json",
+            "slot redeem app-1 fix_round 42 --self --json"
+        ],
+        "The launch identity and checked target tip, or the running self build."
+    ),
+    command!(
+        Write,
+        "slot launch-failed",
+        "Return a redeemed slot when no start can still occur.",
+        "<id> <launch-id>",
+        "Use only with positive proof that the launch did not start and cannot still start. A timeout, missing terminal or interrupted launcher is not proof. Never retry an uncertain launch as a new one.",
+        &[],
+        [
+            "slot launch-failed app-1 42",
+            "slot launch-failed app-1 42 --json"
+        ],
+        "The job returned to waiting."
     ),
     command!(
         Write,
@@ -1071,7 +1102,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "step list",
         "List open owner steps.",
         "[--all]",
-        "Includes active owner holds.",
+        "Includes active owner holds. Unreadable files are reported on stderr and omitted from the list.",
         &[("--all", "", "Include history.")],
         ["step list --json", "step list --all"],
         "Steps oldest first."
@@ -1214,8 +1245,8 @@ pub(crate) static COMMANDS: &[Command] = &[
         Questions,
         "question answer",
         "Respond to a question (owner only).",
-        "<id> --owner <response>",
-        "Give the question ID, then --owner, then one response: quoted text or\none of the response options below. There is no default response.",
+        "<id> --owner [--always] <response>",
+        "Give the question ID, then --owner, optionally --always, then one response:\nquoted text or one of the response options below. There is no default response.",
         ANSWER,
         [
             "question answer app-q-0123456789abcdef --owner --accept",

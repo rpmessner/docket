@@ -136,7 +136,8 @@ fn run() -> Result<ExitCode, CliError> {
         && (input == ["remote", "snapshot", "--json"]
             || input == [remote::GROUP, remote::ACT, args::OWNER, "--json"]
             || input == ["remote", "notify", "--json"]
-            || input == ["remote", "retire", "--json"])
+            || input == ["remote", "retire", "--json"]
+            || input == ["remote", "pair", "--json"])
     {
         remote::run(verb)?;
         return Ok(ExitCode::SUCCESS);

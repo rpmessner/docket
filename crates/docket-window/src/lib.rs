@@ -25,6 +25,7 @@ mod desk;
 mod divider;
 mod drawer;
 mod editor;
+mod epic_progress;
 mod evidence;
 mod go;
 mod graph;
@@ -109,6 +110,7 @@ struct Shell {
     views: std::collections::BTreeMap<PathBuf, desk::RepoView>,
     last_write: Option<Instant>,
     graph: graph::Viewport,
+    board_finished: board::sections::Finished,
     last_batch: Option<Instant>,
     filters: std::collections::BTreeMap<PathBuf, list::Filters>,
     search: Option<list::Search>,
@@ -181,9 +183,9 @@ impl Shell {
                         (model, builds)
                     })
                     .await;
-                // The drawer adds the selected build directory while this task waits.
                 let watch = model.watch.as_ref().map(std::sync::Arc::clone);
                 let feed = std::mem::take(&mut model.feed);
+                let stage_feed = model.stage_feed.take_reader();
                 match this.update(cx, |shell, cx| {
                     shell.set_builds(builds);
                     let installed = shell.install(model, reload, cx);
@@ -197,9 +199,13 @@ impl Shell {
                 let Some(watch) = watch else {
                     break;
                 };
-                // Dropping this task cancels the old feed on a full reload.
-                let Ok(_questions) = this.update(cx, |_, cx| Self::watch_questions(feed, cx))
-                else {
+                // Dropping these tasks cancels the old feeds on a full reload.
+                let Ok((_questions, _stages)) = this.update(cx, |_, cx| {
+                    (
+                        Self::watch_questions(feed, cx),
+                        Self::watch_stages(stage_feed, cx),
+                    )
+                }) else {
                     break;
                 };
                 if let Err(error) = Self::wait_for_refresh(&this, &watch, cx).await {
@@ -302,6 +308,7 @@ impl Shell {
             views: std::collections::BTreeMap::default(),
             last_write: None,
             graph: graph::Viewport::default(),
+            board_finished: board::sections::Finished::default(),
             last_batch: None,
             filters: std::collections::BTreeMap::default(),
             search: None,
@@ -370,7 +377,18 @@ impl Shell {
         self.update_health(&mut model, cx);
         let startup = self.model.is_none();
         self.installed = Some(Instant::now());
-        self.go.reload(|| model.repos.get(current?)?.readable());
+        let work_root = self.ledger_work_root().map(std::path::Path::to_owned);
+        self.go.reload(|| {
+            if let Some(root) = &work_root {
+                model
+                    .repos
+                    .iter()
+                    .find(|repo| &repo.root == root)?
+                    .readable()
+            } else {
+                model.repos.get(current?)?.readable()
+            }
+        });
         for (root, view) in &mut self.views {
             view.go
                 .reload(|| model.repos.iter().find(|r| &r.root == root)?.readable());
@@ -490,6 +508,66 @@ impl Shell {
             }
         })
     }
+    fn watch_stages(feed: model::StageFeed, cx: &Context<Self>) -> gpui::Task<()> {
+        cx.spawn(async move |this, cx| {
+            let mut feed = feed;
+            while let Some(watch) = &feed.watch {
+                if let Err(error) = watch.changed().await {
+                    drop(this.update(cx, |shell, cx| {
+                        if let Some(model) = &mut shell.model {
+                            model
+                                .notices
+                                .push(format!("Build file watching stopped: {error}."));
+                            cx.notify();
+                        }
+                    }));
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(40))
+                    .await;
+                let (next, stages) = cx
+                    .background_spawn(async move {
+                        let stages = feed.read();
+                        (feed, stages)
+                    })
+                    .await;
+                feed = next;
+                if this
+                    .update(cx, |shell, cx| {
+                        let mut changed = false;
+                        if let Some(model) = &mut shell.model
+                            && model.stages != stages
+                        {
+                            model.stages = stages;
+                            shell.graph.invalidate();
+                            changed = true;
+                        }
+                        // The active drawer adds its document and evidence directories
+                        // to this feed, so those edits need not reload tickets either.
+                        if shell.screen.drawer() {
+                            shell.refresh_drawer();
+                            changed = true;
+                        }
+                        if shell.evidence.is_open()
+                            || shell.desk.preview.is_open()
+                            || shell.desk.step_preview.name().is_some()
+                        {
+                            shell.refresh_evidence();
+                            changed = true;
+                        }
+                        if changed {
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    }
+
     fn set_builds(&mut self, snapshot: io::Result<docket_core::herdr::Snapshot>) -> bool {
         let chat_changed = self.chats.observe(snapshot.iter().next());
         let (terminals, live, labels) = match snapshot {
@@ -521,6 +599,7 @@ impl Shell {
     }
     fn poll(read_slots: Option<SlotReader>, cx: &Context<Self>) -> gpui::Task<()> {
         cx.spawn(async move |this, cx| {
+            let mut history = docket_core::slots::history::Cursor::default();
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let started = Instant::now();
@@ -550,9 +629,10 @@ impl Shell {
                     builds,
                     observed_update,
                     slots,
+                    next_history,
                 ) = cx
                     .background_spawn(async move {
-                        let (mut snapshot, slots) = SlotReading::observe(slot_input);
+                        let (mut snapshot, slots) = SlotReading::observe(slot_input, &mut history);
                         claimed.observe(&mut snapshot);
                         let observed_update = update_root
                             .as_deref()
@@ -566,9 +646,11 @@ impl Shell {
                             snapshot,
                             observed_update,
                             slots,
+                            history,
                         )
                     })
                     .await;
+                history = next_history;
                 if this
                     .update(cx, |shell, cx| {
                         let update_changed = observed_update.is_some_and(|observed| {
@@ -673,6 +755,9 @@ fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 let mut shell = Shell::new(path, read_slots, window, cx);
+                if let Ok(peer) = pairing::live::Live::start(shell.machines.signed_gate(), cx) {
+                    shell.pairing.peer = peer;
+                }
                 shell.slots = read_slots.map(|_| SlotReading::Loading);
                 let restored_machine = initial.or_else(|| {
                     shell

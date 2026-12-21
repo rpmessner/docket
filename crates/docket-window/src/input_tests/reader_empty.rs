@@ -251,7 +251,7 @@ fn assert_row_hairlines(s: &mut Session, width: f32, ordered: &[(&str, &str)], s
 }
 
 #[test]
-fn child_rows_align_titles_with_flush_right_status_pills() {
+fn child_rows_align_titles_with_a_shared_status_column() {
     use gpui::px;
 
     for width in [1198., 658.] {
@@ -284,12 +284,12 @@ fn child_rows_align_titles_with_flush_right_status_pills() {
             .iter()
             .map(|(id, _)| s.bounds(&format!("Children {id} status")))
             .collect();
-        let right_edge = pills[0].right();
+        let badge_axis = pills[0].left();
         for (i, pill) in pills.iter().enumerate() {
             assert!(
-                (pill.right() - right_edge).abs() <= px(1.),
-                "width={width}: pill {i} right {:?} drifted from {right_edge:?}",
-                pill.right()
+                (pill.left() - badge_axis).abs() <= px(1.),
+                "width={width}: pill {i} left {:?} drifted from {badge_axis:?}",
+                pill.left()
             );
         }
 
@@ -332,10 +332,10 @@ fn child_rows_align_titles_with_flush_right_status_pills() {
         let sample_x = u32::from(row0.left()).saturating_add(40);
         assert_row_hairlines(&mut s, width, &ordered, sample_x);
 
-        // Semantic status pill inks match in_progress (amber), open (green), and closed (grey).
-        s.assert_ink("Children harbor-4k2.3 status", |t| t.wash(t.colors[0], 15));
-        s.assert_ink("Children harbor-4k2.4 status", |t| t.wash(t.colors[1], 15));
-        s.assert_ink("Children harbor-4k2.1 status", |t| t.wash(t.closed, 15));
+        s.assert_ink("Children harbor-4k2.3 Stalled", |t| t.wash(t.needs_you, 15));
+        s.assert_ink("Children harbor-4k2.4 Blocked", |t| t.wash(t.colors[2], 15));
+        s.assert_ink("Children harbor-4k2.5 Ready", |t| t.wash(t.colors[1], 15));
+        s.assert_ink("Children harbor-4k2.1 Done", |t| t.wash(t.closed, 15));
 
         // Dragging across a child title copies text without navigating away.
         let start = s.text_at("Shift weekday early ferry to 06:15", 0);

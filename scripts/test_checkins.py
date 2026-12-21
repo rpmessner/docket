@@ -1,18 +1,44 @@
+import base64
 import json
-import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 
-import enrollment
 import updater_checkins
-from updater_schedule import DesktopUnreachable, MalformedReceipt
+from updater_hc import DesktopUnreachable, MalformedReceipt, exec_json
 
 
 OLD = '8f3c2a1000000000000000000000000000000001'
 NEW = 'c7e4a92000000000000000000000000000000002'
 TOKEN = 'a' * 32
 DESKTOP = dict(name='desktop', id='desk-1')
+
+
+class LiveHcExecTests(unittest.TestCase):
+    def test_local_exec_stdio_contract(self):
+        hc = shutil.which('hc')
+        if hc is None:
+            self.skipTest('hc is not installed; cannot check the live exec contract')
+
+        # Extend Dispatch's sk-d0k contract (tested with hc 0.1.23): the same
+        # shell reply pattern proves stdin reached the child, not just the CLI.
+        command = ['sh', '-c', 'while IFS= read -r line; do printf "received: %s\\n" "$line"; done; '
+                   'printf "diagnostic\\n" >&2']
+        payload = 'made-up-payload\n'
+        raw = subprocess.check_output([hc, 'exec', '--json', '--timeout', '5', '--', *command],
+                                      input=payload, text=True, timeout=10)
+        without_stdin = json.loads(raw)
+        self.assertEqual(without_stdin['code'], 0)
+        self.assertEqual(without_stdin['stdout'], '')
+        self.assertEqual(without_stdin['stderr'], 'ZGlhZ25vc3RpYwo=')
+
+        reply = exec_json(hc, command, timeout=5, input_text=payload)
+        self.assertEqual(reply['code'], 0)
+        for stream, expected in [('stdout', b'received: made-up-payload\n'), ('stderr', b'diagnostic\n')]:
+            with self.subTest(stream=stream):
+                self.assertEqual(reply[stream], expected)
 
 
 class CheckinsTests(unittest.TestCase):
@@ -146,21 +172,24 @@ class CheckinsTests(unittest.TestCase):
             attempt_id='att-1',
         )
         captured = self.root / 'captured.json'
+        reply_file = self.root / 'reply.json'
+        ack_json = b'{"version":1,"outcome":"accepted","alias":"cedar-mac","generation":15,"stage":"current"}'
+        reply = dict(code=0, timed_out=False, truncated=False, signal=None,
+                     stdout=base64.b64encode(ack_json).decode('ascii'), stderr='')
+        reply_file.write_text(json.dumps(reply))
         hc = self.root / 'hc'
         hc.write_text(f'''#!/usr/bin/env python3
 import json, sys
+from pathlib import Path
 if sys.argv[1:4] == ['machine', 'ls', '--json']:
     print(json.dumps({{"machines": [{{"name": "desktop", "id": "desk-1", "state": "connected"}}]}}))
     sys.exit(0)
-assert sys.argv[1:3] == ['exec', '--on']
-assert sys.argv[3] == 'desktop'
-assert sys.argv[-4:] == ['docket', 'updater', 'check-in', '--json']
+assert sys.argv[1:] == ['exec', '--on', 'desktop', '-i', '--json', '--timeout', '15',
+                        '--', 'docket', 'updater', 'check-in', '--json']
 body = sys.stdin.read()
 with open({str(captured)!r}, 'w') as f:
     f.write(body)
-print(json.dumps({{"code": 0, "timed_out": False, "truncated": False, "signal": None,
-                   "stdout": json.dumps({{"version": 1, "outcome": "accepted", "alias": "cedar-mac", "generation": 15, "stage": "current"}}),
-                   "stderr": ""}}))
+print(Path({str(reply_file)!r}).read_text())
 ''')
         hc.chmod(0o755)
         ack = updater_checkins.send_desktop_checkin(DESKTOP, report, hc=str(hc))
@@ -170,3 +199,7 @@ print(json.dumps({{"code": 0, "timed_out": False, "truncated": False, "signal": 
         # Wrong desktop identity is rejected rather than sent.
         with self.assertRaises(MalformedReceipt):
             updater_checkins.send_desktop_checkin(dict(name='desktop', id='wrong-id'), report, hc=str(hc))
+
+        reply_file.write_text(json.dumps(dict(reply, stdout='not base64!')))
+        with self.assertRaisesRegex(MalformedReceipt, 'stdout encoding'):
+            updater_checkins.send_desktop_checkin(DESKTOP, report, hc=str(hc))

@@ -400,9 +400,10 @@ fn results_tab_shows_only_while_a_review_waits() {
     assert!(c.s.visible("tab Results 1"));
     assert!(c.s.visible("Results header"));
     // The review is not a second question.
-    assert!(c.s.visible("tab Questions 1"));
-    c.s.hit("tab Questions 1");
+    c.s.hit("Needs you");
     c.s.draw();
+    c.s.bounds("Questions 1");
+    assert!(!c.s.visible("Questions 2"));
     assert!(c.s.visible("tab Results 1"));
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("harbour");

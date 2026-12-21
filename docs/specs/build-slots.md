@@ -35,7 +35,7 @@ Success: every unparked project with startable approved work starts promptly; fi
 6. (owner) No preemption and no reserved slots. A running build is never stopped to make room.
 7. (owner) Finishing work is a job on a ticket whose build already exists: a fix round after a send-back, a resume after a quota, harness or auth stall, a model step-up after stuck rounds, and the real build after a design pick. It takes a normal slot and goes first. A first design round is a new start. A design round takes a slot, ranks as a new start of its ticket, and its wait shows as waiting for a slot, not needs design.
 8. (owner) The guarantee. A project counts when it has at least one Go job that could start now (ready, not held, not waiting on the owner, project unparked). With more such projects than free slots, the project that has waited longest since its last build start goes first. A project's guaranteed grant is its best job by the tiers in decision 9.
-9. (owner) Ranking tiers for every other grant, highest first. Later tiers also order work inside the finishing tier.
+9. (owner) Ranking tiers, highest first. P0 comes before these tiers in the shared queue and when choosing a project's best job for its guaranteed slot (docket-nwi.28). It does not change which project can reclaim its guaranteed slot first. Use the tiers to order jobs within each priority group.
 
    | # | Tier | Order |
    | --- | --- | --- |
@@ -58,11 +58,11 @@ Success: every unparked project with startable approved work starts promptly; fi
 17. (owner) Only docket, skills and dotfiles may send ticket text to Jev, each opting in with one setting. Nothing from `work_mac`. Setting the TypeSafe key is an owner step.
 18. (owner) The owner sets the total; the shared limit follows. Today's global build limit (8) keeps its value and becomes "total builds on this machine". Shared limit = total − unparked projects, never below 0. Parking a project moves its guaranteed slot into the shared limit; adding an unparked project takes one from it. If unparked projects outnumber the total, guaranteed grants go by decision 8 until the total is full. The window and `docket capacity` show all three numbers.
 19. (agent call) Counting everything. Every job needs a grant and counts while running: new starts, design rounds, fix rounds (including a round sent into a live terminal), resumes, restarts, model step-ups, the real build after a pick, and coordinator `--self` builds. A `--self` build holds its slot from its start until its report or release, because the coordinator's own turn can't be split from it. (owner) A turn seen working without a grant still counts (it may take the total over by one), is logged as ungranted and shows a warning. Map pickups worked live in a coordinator's chat stay uncounted, as today; a map ticket launched as a build counts.
-20. (agent call) How jobs join the queue. New starts and design rounds join by themselves when startable (a design round when the ticket's design is missing, incomplete or not approved; not while the owner's pick is pending). Finishing jobs join when the coordinator asks for one and names its kind; docket refuses the ask unless a build already exists for the ticket.
+20. (agent call) How jobs join the queue. New starts and design rounds join by themselves when startable. A ticket with an owner-specified look queues as new work even if it still carries the `design` label. Otherwise a missing, incomplete or unapproved design queues a design round. Neither can start while an owner's pick is pending. Finishing jobs join when the coordinator asks for one and names its kind; docket refuses the ask unless a build already exists for the ticket.
 21. (agent call) Ranking runs on read. Any docket process that reads slots (the capacity command, the launcher's check, the window's refresh) first ranks and records new grants under one machine-wide lock. The rule is a pure function of the queue, the live build snapshot, settings and the wait history, so any reader produces the same grants. No background service. With the build snapshot unavailable, nothing is granted, as today.
 22. (agent call) Notices. A grant reserves its slot. The coordinator learns of it two ways: a notice on the existing coordinator notice route ("Slot granted: docket-abc, fix round. Start it by 14:32."), and its grants listed in `docket capacity` with their expiry. The launcher refuses to start a job without a live grant for that ticket and job. A waiting job shows as waiting for a slot with its place in line and what is ahead of it, in the window and in `docket capacity`; design rounds and finishing jobs included.
-23. (agent call) Unused grants. A grant not started within 10 minutes lapses: the slot is ranked again, the job returns to waiting at its usual rank, and the project gets no new grant until its coordinator next reads its grants. A ticket that stops being startable while granted releases its grant at once. For a new build or design round, a live terminal labelled with the ticket confirms its start in any turn state. Scratch terminals and issue chats do not count. A stopped terminal alone cannot use a finishing grant. For a fix round, a higher Herdr `turn` on the same terminal address and creation time proves a working turn ended since the grant was made, even if Docket never saw it working. Without matching turn evidence, finishing jobs still need a working read. A new launch first seen idle at turn zero uses and releases its grant as usual; if that same turn later works, it continues the logged launch without a warning.
-24. (agent call) The wait history is one append-only file of JSON lines per machine in docket's user data folder, never rewritten. Events: startable, waiting, granted (the owner's "got a slot"), started, freed, plus lapsed, left (no longer startable without starting) and seen (a paused project's coordinator read its grants). Each line carries the job kind and the Go time it ranked with, so a replay doesn't depend on Go marks that are deleted at close. Shapes are in the design pack. Fix-round grants and initial idle releases can carry `terminal_turn` (address, creation time, Herdr turn); a `started` line with `continued: true` makes an already logged launch running without adding another Go → start sample. Older lines without the fields still replay.
+23. (agent call) Unused grants. A grant not started within 10 minutes lapses: the slot is ranked again, the job returns to waiting at its usual rank, and the project gets no new grant until its coordinator next reads its grants. A ticket that stops being startable while granted releases its grant at once. For a new build or design round, a live terminal labelled with the ticket confirms its start in any turn state. Scratch terminals and issue chats do not count. A stopped terminal alone cannot use a finishing grant. For a fix round, a higher Herdr `turn` on the same terminal address and creation time proves a working turn ended since the grant was made, even if Docket never saw it working. Without matching turn evidence, finishing jobs still need a working read. A new build first seen idle at turn zero uses its grant and keeps the slot reserved while that exact turn is idle. If the same turn starts working, it continues the logged launch without a warning. If the idle observation ends without that continuation, the reservation ends.
+24. (agent call) The wait history is one append-only file of JSON lines per machine in docket's user data folder, never rewritten. Events: startable, waiting, granted (the owner's "got a slot"), started, freed, plus lapsed, left (no longer startable without starting) and seen (a paused project's coordinator read its grants). Each line carries the job kind and the Go time it ranked with, so a replay doesn't depend on Go marks that are deleted at close. Shapes are in the design pack. Fix-round grants and the first `started` line of an idle launch can carry `terminal_turn` (address, creation time, Herdr turn); a `started` line with `continued: true` makes an already logged launch running without adding another Go → start sample. Older lines without the fields still replay.
 25. (owner: placement; agent call: the rest) Jev scores live beside the ticket's Go mark in the repo's local docket store, not in the ticket file, and are kept after close. The opt-in and the key live only in the machine's docket settings, so a clone on `work_mac` never sends text. Ranking ignores the model pick; it is exposed for the launcher.
 26. (agent call) A hold is a slot wait, and refused with a pointer to waiting for a slot, when its reason speaks of a build slot, the build limit or capacity ("8 of 8 in use").
 27. (owner) Reclaiming a lent guaranteed slot (decision 5) goes before finishing work in another project. This replaces docket-nwi.5's "finishing work outranks the guarantee for the last free slot".
@@ -80,22 +80,27 @@ One row per job (a ticket has at most one job in this machine at a time).
 | waiting | ranked into a free slot | granted | log granted; notice to the project's coordinator |
 | waiting | blocked, held, Go removed or parked | not startable | log left |
 | granted | turn seen working | running | log started |
-| granted | new build or design round first seen stopped, or fix round proved by an advanced turn on the same stopped terminal | stopped | log started, freed; slot ranked again |
+| granted | new build first seen idle at turn zero, with terminal identity | starting | log started; keep the slot reserved |
+| starting | the same turn is seen working | running | log started as a continuation, not another launch |
+| starting | that idle turn is no longer observed and no turn is working | stopped | log freed; slot ranked again |
+| starting | a different turn or terminal is seen working | running | log freed, then started, ungranted; warning |
+| granted | other new build or design round first seen stopped, or fix round proved by an advanced turn on the same stopped terminal | stopped | log started, freed; slot ranked again |
 | granted | 10 minutes pass unused | waiting | log lapsed; project paused for grants until its coordinator reads them |
 | granted | blocked, held, Go removed or parked | not startable | log left; slot ranked again |
 | running | turn ended, blocked, errored, or quota-, harness- or auth-stalled | stopped | log freed; slot ranked again |
 | stopped | coordinator asks for a fix round, resume, step-up or the build after a pick | waiting (finishing) | log startable, waiting |
 | stopped | reported, in review with nothing asked, or closed | done | none |
-| stopped | the first turn of a new launch already logged while idle is now working | running | log started as a continuation, not another launch |
+| stopped | an older Docket logged the first idle turn as freed, and the same turn is now working | running | log started as a continuation, not another launch |
 | not startable, waiting or stopped | turn seen working with no grant | running | log started, ungranted; warning |
 | granted | ranked again | refused: one grant per job | |
-| running | ranked again, or a slot needed elsewhere | refused: no preemption | |
+| starting or running | ranked again, or a slot needed elsewhere | refused: no preemption | |
 
 Rules:
 
 - Not startable: never ranked, never granted, never counted.
 - Waiting: ranked on every read; shown as waiting for a slot with its place in line, never as needs design or held.
 - Granted: holds a slot for 10 minutes; only its own project's coordinator may start it.
+- Starting: keeps the slot occupied without counting as running or offering another launch grant. It does not lapse while the same turn is idle.
 - Running: counts toward the total; is never stopped to make room.
 - Stopped: holds no slot. Its next job waits as finishing work.
 - Done: holds no slot and makes no demand.
@@ -105,14 +110,14 @@ Rules:
 
 | Pass | Who | Order | Stops when |
 | --- | --- | --- | --- |
-| 1. Guarantee | each unparked, unpaused project with a waiting job and no granted or running build | longest since its last build start first | no free slot |
-| 2. Shared | every other waiting job of an unparked, unpaused project, under its cap | the tiers of decision 9 | no free slot |
+| 1. Guarantee | each unparked, unpaused project with a waiting job and no granted, starting or running build | longest since its last build start first | no free slot |
+| 2. Shared | every other waiting job of an unparked, unpaused project, under its cap | P0 first, then the tiers of decision 9 | no free slot |
 
-Free slots = total − granted − running, all projects included. With lending, pass 2 may use every free slot; pass 1 runs first at every read, so a project with new work reclaims the next free slot.
+Free slots = total − granted − starting − running, all projects included. With lending, pass 2 may use every free slot; pass 1 runs first at every read, so a project with new work reclaims the next free slot.
 
 ## Acceptance checks
 
-- **Replay, rule only.** Docket's rule, run on the nwi.7 timeline with lending off and a total of 8, reproduces scenario A: Go → start p90 docket 0.91 h, skills 1.20 h, dotfiles 0.80 h, and the same grants the prototype made. Baseline actual, from effective Go: docket 13.2 h, skills 2.9 h, dotfiles 1.4 h.
+- **Replay, rule only.** Docket's rule, run on the nwi.7 timeline with lending off and a total of 8, reproduces scenario A: Go → start p90 docket 0.91 h, skills 1.20 h, dotfiles 0.80 h, and the same grants except for the pinned P0 and natural-ID differences. Baseline actual, from effective Go: docket 13.2 h, skills 2.9 h, dotfiles 1.4 h.
 - **Replay, with lending.** Same timeline with lending on: minutes with a slot free and startable work waiting drop from 305 to 0, and docket's slot-wait p90 is below 4.9 minutes.
 - **Counting.** With a fake build snapshot: a `--self` build, a fix round sent into a live terminal and a design round each appear in running and in the wait history. Baseline: none count today (16 `--self` builds and 17 rounds into live terminals went uncounted in nwi.1's week).
 - **Stalls free slots.** A quota-stalled terminal and a turn-ended terminal hold no slot; "8 of 8" appears only when 8 turns are working. Baseline: 2026-12-18, 19 tickets held at "8 of 8" while 4 builds worked.

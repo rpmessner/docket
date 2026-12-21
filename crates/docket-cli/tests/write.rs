@@ -5,7 +5,7 @@ mod tests {
     use std::{
         fs,
         io::Write,
-        process::{Command, Output},
+        process::{Child, Command, Output, Stdio},
     };
     use tempfile::TempDir;
 
@@ -73,12 +73,12 @@ mod tests {
     }
 
     #[test]
-    fn note_author_prefers_docket_actor_then_foreman_actor() {
+    fn note_author_ignores_foreman_actor() {
         let repo = Repo::new();
         let bin = env!("CARGO_BIN_EXE_docket");
         for (envs, text, author) in [
             (&[][..], "plain", "user"),
-            (&[("FOREMAN_ACTOR", "old")][..], "legacy", "old"),
+            (&[("FOREMAN_ACTOR", "old")][..], "legacy", "user"),
             (
                 &[("DOCKET_ACTOR", "new"), ("FOREMAN_ACTOR", "old")][..],
                 "both",
@@ -156,6 +156,69 @@ mod tests {
         repo.ok(&["close", "test-1.1", "--reason", "done"]);
         assert!(check().contains("closed ticket test-1.1 has open blocker test-1"));
         assert!(repo.ok(&["reopen", "test-1.1"]).contains("deferred"));
+    }
+
+    #[test]
+    fn closing_a_directly_approved_task_does_not_grant_its_child_go() {
+        let repo = Repo::new();
+        fs::File::create_new(repo.0.path().join("tickets/test-1.1.md"))
+            .unwrap()
+            .write_all(
+                ORIGINAL
+                    .replace("id: test-1", "id: test-1.1")
+                    .replace("parent: null", "parent: test-1")
+                    .as_bytes(),
+            )
+            .unwrap();
+        repo.ok(&["go", "test-1", "--owner"]);
+        assert!(!repo.ok(&["ready", "--go", "--json"]).contains("test-1.1"));
+        repo.ok(&["close", "test-1", "--reason", "Parent work finished"]);
+        assert_eq!(repo.ok(&["ready", "--go", "--json"]).trim(), "[]");
+    }
+
+    #[test]
+    fn check_warns_about_open_children_of_closed_tasks() {
+        #[derive(serde::Deserialize)]
+        struct Check {
+            valid: bool,
+            #[serde(default)]
+            warnings: Vec<String>,
+        }
+        let repo = Repo::new();
+        for (id, kind, status, parent) in [
+            ("test-1", "task", "closed", "null"),
+            ("test-1.1", "task", "open", "test-1"),
+            ("test-1.2", "task", "in_progress", "test-1"),
+            ("test-1.3", "task", "closed", "test-1"),
+            ("test-1.4", "task", "deferred", "test-1"),
+            ("test-1.5", "task", "open", "test-1.1"),
+            ("test-2", "epic", "closed", "null"),
+            ("test-2.1", "task", "open", "test-2"),
+        ] {
+            let text = ORIGINAL
+                .replace("id: test-1", &format!("id: {id}"))
+                .replace("type: task", &format!("type: {kind}"))
+                .replace("status: open", &format!("status: {status}"))
+                .replace("parent: null", &format!("parent: {parent}"));
+            fs::File::create(repo.0.path().join(format!("tickets/{id}.md")))
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+        }
+        let check: Check = serde_json::from_str(&repo.ok(&["check", "--json"])).unwrap();
+        assert!(check.valid);
+        assert_eq!(
+            check
+                .warnings
+                .iter()
+                .filter(|line| line.contains("closed parent"))
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "open ticket test-1.1 has closed parent test-1",
+                "open ticket test-1.2 has closed parent test-1",
+            ]
+        );
     }
 
     #[test]
@@ -676,29 +739,131 @@ mod tests {
         assert!(repo.file("test-1").ends_with("\n\n---\nTitle\n---\n"));
     }
 
+    struct Writer(Child);
+
+    impl Writer {
+        fn start(repo: &Repo) -> Self {
+            use std::io::{BufRead as _, BufReader};
+            let mut child = Self(
+                Command::new(std::env::current_exe().expect("test executable"))
+                    .args(["--exact", "tests::writer_subprocess", "--nocapture"])
+                    .env("DOCKET_TEST_LOCK_WRITER", "1")
+                    .current_dir(repo.0.path())
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .expect("start writer"),
+            );
+            let output = BufReader::new(child.0.stdout.as_mut().expect("writer stdout"));
+            assert!(
+                output
+                    .lines()
+                    .any(|line| line.expect("writer output") == "lock held")
+            );
+            child
+        }
+    }
+
+    impl Drop for Writer {
+        fn drop(&mut self) {
+            drop(self.0.kill());
+            drop(self.0.wait());
+        }
+    }
+
+    #[test]
+    fn writer_subprocess() {
+        if std::env::var_os("DOCKET_TEST_LOCK_WRITER").is_none() {
+            return;
+        }
+        let root = std::env::current_dir().expect("repo root");
+        docket_core::Repository::write(&root, |_| {
+            use std::io::Read as _;
+            writeln!(std::io::stdout().lock(), "lock held")?;
+            std::io::stdin().read_exact(&mut [0])?;
+            Err(std::io::Error::other("test writer released"))
+        })
+        .expect_err("test writer does not publish");
+    }
+
+    #[test]
+    fn next_cli_write_recovers_after_killed_writer() {
+        let repo = Repo::new();
+        let mut writer = Writer::start(&repo);
+        writer.0.kill().expect("kill writer");
+        assert!(!writer.0.wait().expect("reap writer").success());
+        repo.ok(&["stage", "test-1", "recovered"]);
+        assert!(repo.file("test-1").contains("stage: \"recovered\""));
+    }
+
+    #[test]
+    fn next_cli_write_succeeds_after_writer_unwinds() {
+        let repo = Repo::new();
+        let result = std::panic::catch_unwind(|| {
+            docket_core::Repository::write(repo.0.path(), |_| {
+                std::panic::resume_unwind(Box::new("test writer unwinds"));
+            })
+        });
+        assert!(result.is_err());
+        repo.ok(&["stage", "test-1", "recovered"]);
+    }
+
+    #[test]
+    fn live_writer_keeps_the_checkout_lock() {
+        let repo = Repo::new();
+        let writer = Writer::start(&repo);
+        let lock = repo.0.path().join(".git/.docket-write-lock");
+        let output = repo.run(
+            env!("CARGO_BIN_EXE_docket"),
+            &["stage", "test-1", "blocked"],
+        );
+        assert!(!output.status.success());
+        assert_eq!(repo.file("test-1"), ORIGINAL);
+        assert!(lock.is_dir());
+        let error = String::from_utf8(output.stderr).expect("stderr");
+        assert!(error.contains(".docket-write-lock"), "{error}");
+        assert!(error.contains(&format!("PID {}", writer.0.id())), "{error}");
+        assert!(error.contains("held for"), "{error}");
+    }
+
+    #[test]
+    fn write_holds_only_the_docket_lock() {
+        let repo = Repo::new();
+        let root = repo.0.path();
+        fs::File::create_new(root.join("docket.toml"))
+            .expect("config")
+            .write_all(b"prefix = 'test'\n")
+            .expect("write config");
+        let git = root.join(".git");
+        let docket_lock = git.join(".docket-write-lock");
+        let old_lock = git.join(".foreman-write-lock");
+        docket_core::Repository::write(root, |snapshot| {
+            assert!(docket_lock.is_dir());
+            assert!(!old_lock.exists(), "write took the retired lock");
+            let mut ticket = snapshot.get("test-1").expect("seed").clone();
+            ticket.stage = Some("fresh".into());
+            Ok(ticket)
+        })
+        .expect("write");
+        assert!(repo.file("test-1").contains("stage: \"fresh\""));
+        assert!(!docket_lock.exists());
+    }
+
     #[test]
     fn busy_lock_and_invalid_options_do_not_change_files() {
         let repo = Repo::new();
         let bin = env!("CARGO_BIN_EXE_docket");
         let git = repo.0.path().join(".git");
-        // Either name alone keeps a writer out: the foreman one is all an older writer takes.
-        for (held, other) in [
-            (".foreman-write-lock", ".docket-write-lock"),
-            (".docket-write-lock", ".foreman-write-lock"),
-        ] {
-            let lock = git.join(held);
-            fs::create_dir(&lock).expect("lock");
-            let output = repo.run(bin, &["stage", "test-1", "stale"]);
-            assert!(!output.status.success(), "{held}: {output:?}");
-            assert!(
-                String::from_utf8(output.stderr)
-                    .expect("stderr")
-                    .contains(held),
-                "{held}"
-            );
-            assert!(!git.join(other).exists(), "{other} left behind");
-            fs::remove_dir(lock).expect("lock still present");
-        }
+        let lock = git.join(".docket-write-lock");
+        fs::create_dir(&lock).expect("lock");
+        let output = repo.run(bin, &["stage", "test-1", "stale"]);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8(output.stderr)
+                .expect("stderr")
+                .contains(".docket-write-lock")
+        );
+        fs::remove_dir(&lock).expect("lock still present");
         for (key, value) in [
             ("--status", "parked"),
             ("--priority", "5"),
@@ -713,9 +878,11 @@ mod tests {
             );
         }
         assert_eq!(repo.file("test-1"), ORIGINAL);
+        let old_lock = git.join(".foreman-write-lock");
+        fs::create_dir(&old_lock).expect("retired lock");
         repo.ok(&["stage", "test-1", "fresh"]);
-        assert!(!git.join(".docket-write-lock").exists());
-        assert!(!git.join(".foreman-write-lock").exists());
+        assert!(!lock.exists());
+        assert!(old_lock.is_dir());
     }
 
     #[test]

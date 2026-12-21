@@ -1,6 +1,8 @@
 use super::{CHILD, LONG, Session, measure};
-use crate::input_tests::kit;
+use crate::{input_tests::kit, theme::Theme};
 use docket_core::question::{Action, Draft, Kind, Questions, State};
+use docket_platform::Appearance;
+use std::io::Write as _;
 
 fn options() -> Vec<String> {
     ['A', 'B', 'C', 'D']
@@ -8,11 +10,11 @@ fn options() -> Vec<String> {
         .into()
 }
 fn card(width: u16, share: u8, kind: Kind, rec: Option<String>) -> (Session, Questions, String) {
-    let mut s = kit::sample(width, 1800., LONG);
-    let root = s.dir.path().join("alpha");
-    let store = Questions::open(&root).unwrap();
-    let q = store
-        .create(Draft {
+    open_card(
+        kit::sample(width, 1800., LONG),
+        width,
+        share,
+        Draft {
             ticket: Some(CHILD.into()),
             pull: None,
             kind,
@@ -26,8 +28,14 @@ fn card(width: u16, share: u8, kind: Kind, rec: Option<String>) -> (Session, Que
             recommendation: rec,
             evidence: vec![],
             asked_by: None,
-        })
-        .unwrap();
+        },
+    )
+}
+
+fn open_card(mut s: Session, width: u16, share: u8, draft: Draft) -> (Session, Questions, String) {
+    let root = s.dir.path().join("alpha");
+    let store = Questions::open(&root).unwrap();
+    let q = store.create(draft).unwrap();
     let id = q.header.id.clone();
     s.shell.update(&mut s.app, |shell, _| {
         let model = shell.model.as_mut().unwrap();
@@ -43,6 +51,203 @@ fn card(width: u16, share: u8, kind: Kind, rec: Option<String>) -> (Session, Que
     s.draw();
     (s, store, id)
 }
+fn harbour_question(width: u16) -> (Session, Questions, String) {
+    let title = "Which legend should the harbour map use?";
+    let (shell, dir) = kit::sample_shell(title);
+    let app = gpui::HeadlessAppContext::with_platform(
+        docket_platform::headless_text_system(),
+        std::sync::Arc::new(()),
+        docket_platform::current_headless_renderer,
+    );
+    open_card(
+        Session::with_app(app, shell, dir, f32::from(width), 820.),
+        width,
+        65,
+        Draft {
+            ticket: Some(CHILD.into()),
+            pull: None,
+            kind: Kind::Choice,
+            title: title.into(),
+            ask: "The printed guide has room for one legend. Which version should we use?".into(),
+            options: vec!["Symbols with text labels".into(), "Symbols only".into()],
+            recommendation: Some("Symbols with text labels".into()),
+            evidence: vec![CHILD.into()],
+            asked_by: None,
+        },
+    )
+}
+
+fn check_secondary_actions(s: &mut Session, appearance: Appearance, name: &str) -> Vec<String> {
+    s.app
+        .simulate_window_scale_factor_change(s.handle.into(), 1.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model.as_mut().unwrap().theme = Theme::default().resolve(Some(appearance)).pinned();
+    });
+    s.draw();
+    // The snapshot renderer can choose different fonts. Sample the same frame as the bounds.
+    let frame = image::DynamicImage::ImageRgba8(
+        docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap(),
+    );
+    if let Some(dir) = std::env::var_os("DOCKET_QUESTION_ACTION_SHOTS") {
+        let path = std::path::PathBuf::from(dir).join(format!("{name}.png"));
+        let mut png = std::io::Cursor::new(Vec::new());
+        frame.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        docket_platform::save_capture(&path, png.get_ref()).unwrap();
+    }
+    let frame = frame.into_rgb8();
+    let ask = s.bounds("Ask for more evidence");
+    let later = s.bounds("Not now");
+    let light = appearance == Appearance::Light;
+    let light_edge = [124, 127, 140];
+    let card = [229, 231, 236];
+    let dark_fill = [38, 39, 55];
+    let (want_edge, want_fill) = if light {
+        (light_edge, [210, 213, 219])
+    } else {
+        (dark_fill, dark_fill)
+    };
+    let mut failures = Vec::new();
+    for (label, bounds) in [("Ask for more evidence", ask), ("Not now", later)] {
+        let x = u32::from(bounds.center().x);
+        let top = u32::from(bounds.top().ceil()).saturating_sub(u32::from(light));
+        let edge = frame.get_pixel(x, top).0;
+        let fill = frame.get_pixel(x, top.saturating_add(4)).0;
+        if edge != want_edge || fill != want_fill {
+            failures.push(format!(
+                "{name} {label}: edge {edge:?}, fill {fill:?}; expected {want_edge:?}, {want_fill:?}"
+            ));
+        }
+    }
+    let y = u32::from(ask.center().y);
+    let between: Vec<_> = (u32::from(ask.right().ceil())..u32::from(later.left().ceil()))
+        .map(|x| frame.get_pixel(x, y).0)
+        .collect();
+    let want_between = if light {
+        &[light_edge, card, card, card, card, card, card, light_edge][..]
+    } else {
+        &[[22, 22, 34]; 2][..]
+    };
+    if between != want_between {
+        failures.push(format!(
+            "{name}: between button interiors {between:?}, expected {want_between:?}"
+        ));
+    }
+    failures
+}
+
+#[test]
+fn secondary_actions_at_rest() {
+    let mut failures = Vec::new();
+    for width in [1198, 658] {
+        let (mut s, _, _) = harbour_question(width);
+        for (tone, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+            failures.extend(check_secondary_actions(
+                &mut s,
+                appearance,
+                &format!("{tone}-{width}"),
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn remote_secondary_actions_at_rest() {
+    let (mut s, store, id) = harbour_question(1198);
+    let question = store.show(&id).unwrap();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.selected = Some("work_mac".into());
+        shell.machines.fixture("connected", vec![question]);
+    });
+    let mut failures = check_secondary_actions(&mut s, Appearance::Dark, "remote-dark-1198");
+    failures.extend(check_secondary_actions(
+        &mut s,
+        Appearance::Light,
+        "remote-light-1198",
+    ));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn answer_always_form() {
+    for (width, appearance, name) in [
+        (1198_u16, Appearance::Dark, "1198-dark"),
+        (658, Appearance::Light, "658-light"),
+    ] {
+        let (mut shell, dir) = Session::fixture_shell();
+        let root = dir.path().join("alpha");
+        std::fs::File::create_new(root.join("docket.toml"))
+            .unwrap()
+            .write_all(b"prefix = 'test'\n")
+            .unwrap();
+        let store = Questions::open(&root).unwrap();
+        let question = store
+            .create(Draft {
+                ticket: Some("test-1.1".into()),
+                pull: None,
+                kind: Kind::Text,
+                title: "Exports for the station team".into(),
+                ask: "Which file format should we use for the timetable?".into(),
+                options: vec![],
+                recommendation: None,
+                evidence: vec![],
+                asked_by: None,
+            })
+            .unwrap();
+        let id = question.header.id.clone();
+        let model = shell.model.as_mut().unwrap();
+        model.theme = Theme::default().resolve(Some(appearance));
+        model.questions.insert(root, vec![question]);
+        let mut s = Session::with_shell(shell, dir, f32::from(width), 790.);
+        if width == 658 {
+            s.hit("Decisions");
+        }
+        s.hit("Questions");
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell
+                .inbox
+                .editors
+                .get(&id)
+                .unwrap()
+                .update(cx, |editor, _| {
+                    editor.text =
+                        "Use CSV so the station team can open it in a spreadsheet.".into();
+                });
+        });
+        s.draw();
+        assert!(s.visible("Send answer"));
+        assert!(s.visible("Always give this answer"));
+        if let Some(path) = std::env::var_os("DOCKET_ANSWER_FORM_CAPTURE") {
+            let path = std::path::PathBuf::from(path).join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            s.save_offscreen_fixture(path, "answer-always");
+        }
+        let send = s.bounds("Send answer");
+        let always = s.bounds("Always give this answer");
+        assert_eq!(send.top(), always.top());
+        assert!(send.right() <= always.left());
+        if width == 1198 {
+            let focus = s.shell.read_with(&s.app, |shell, cx| {
+                shell.inbox.editors.get(&id).unwrap().read(cx).focus.clone()
+            });
+            s.app
+                .update_window(s.handle.into(), |_, w, cx| focus.focus(w, cx))
+                .unwrap();
+            for key in ["tab", "tab", "space"] {
+                kit::key(&mut s, key);
+            }
+            assert_eq!(store.show(&id).unwrap().header.status, State::Open);
+            kit::key(&mut s, "shift-tab");
+            kit::key(&mut s, "enter");
+        } else {
+            s.hit("Always give this answer");
+            assert_eq!(store.show(&id).unwrap().header.status, State::Open);
+            s.hit("Send answer");
+        }
+        assert!(store.show(&id).unwrap().has_standing_answer());
+    }
+}
+
 #[test]
 fn regrouped_options() {
     for (width, share) in [(1000, 99), (658, 50), (1198, 65)] {
@@ -73,6 +278,10 @@ fn regrouped_options() {
             let later = s.bounds("Not now");
             assert!(send.right() < ask.left() || send.bottom() <= ask.top());
             assert!(ask.right() < later.left() && later.right() < frame.right());
+            if kind == Kind::Choice {
+                assert!(s.bounds("Always give this answer").bottom() <= s.bounds(first).top());
+                s.hit("Always give this answer");
+            }
             s.hit(last);
             let picks = if kind == Kind::Multi {
                 assert_eq!(store.show(&id).unwrap().header.status, State::Open);
@@ -82,10 +291,9 @@ fn regrouped_options() {
             } else {
                 vec![last.clone()]
             };
-            assert_eq!(
-                store.show(&id).unwrap().header.answer,
-                Some(Action::Pick(picks))
-            );
+            let recorded = store.show(&id).unwrap();
+            assert_eq!(recorded.header.answer, Some(Action::Pick(picks)));
+            assert_eq!(recorded.has_standing_answer(), kind == Kind::Choice);
         }
     }
 }
@@ -129,11 +337,9 @@ fn regrouped_keyboard() {
             kit::key(&mut s, "tab");
         }
         kit::key(&mut s, "enter");
-        assert_eq!(
-            store.show(&id).unwrap().header.status,
-            expected,
-            "tab count {tabs}"
-        );
+        let recorded = store.show(&id).unwrap();
+        assert_eq!(recorded.header.status, expected, "tab count {tabs}");
+        assert!(!recorded.has_standing_answer());
     }
 }
 #[test]
@@ -151,6 +357,10 @@ fn regrouped_fallback_and_actions() {
     ] {
         let (mut s, store, id) = card(658, 50, kind, rec.map(String::from));
         assert_eq!(s.visible("recommendation slot"), rec.is_some());
+        assert_eq!(
+            s.visible("Always give this answer"),
+            matches!(kind, Kind::Text | Kind::Choice)
+        );
         if kind == Kind::Text {
             s.shell.update(&mut s.app, |shell, cx| {
                 shell

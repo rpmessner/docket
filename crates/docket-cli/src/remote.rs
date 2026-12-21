@@ -30,6 +30,9 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
         #[serde(default)]
         lookup: Vec<String>,
     }
+    if verb == "pair" {
+        return pair(&mut io::stdin().lock(), &mut io::stdout().lock());
+    }
     let mut bytes = Vec::new();
     io::stdin().lock().take(1_048_577).read_to_end(&mut bytes)?;
     if bytes.len() > 1_048_576 {
@@ -102,6 +105,24 @@ pub(super) fn run(verb: &str) -> io::Result<()> {
         docket_core::jev::after_write(&project);
     }
     Ok(())
+}
+
+fn pair(input: &mut impl Read, output: &mut impl Write) -> io::Result<()> {
+    use docket_core::pull::signed::exchange_wire as wire;
+    use docket_platform::control;
+    let mut bytes = Vec::new();
+    input.take(16_385).read_to_end(&mut bytes)?;
+    let request: wire::Request = wire::decode(&bytes)?;
+    let reply = if request.v != wire::VERSION {
+        wire::respond::<()>(&request, Err(wire::Refusal::Invalid))?
+    } else if let Ok(stream) = control::connect_pairing() {
+        control::write_pairing(&stream, &wire::encode(&request)?, wire::LIMIT)?;
+        control::read_pairing(&stream, wire::LIMIT)?
+    } else {
+        wire::respond::<()>(&request, Err(wire::Refusal::Unavailable))?
+    };
+    output.write_all(&reply)?;
+    output.flush()
 }
 
 fn document(store: String, request: &remote::DocumentRequest) -> io::Result<Vec<u8>> {
