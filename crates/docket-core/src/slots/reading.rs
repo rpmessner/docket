@@ -46,7 +46,7 @@ pub struct Seen<'a> {
     /// for on one; a new start may not.
     pub review: &'a [Job],
     /// Tickets whose stopped build is done: in review, closed, or a design
-    /// round whose owner pick is pending.
+    /// round whose owner pick is pending or was rejected.
     pub done: &'a BTreeSet<String>,
     /// Latest report round per relevant ticket (0 if none; absent if unreadable).
     pub reports: &'a BTreeMap<String, u64>,
@@ -601,7 +601,9 @@ fn event(state: State, now: Now<'_>) -> Option<Event> {
         {
             Some(Event::Lapsed)
         }
-        State::NotStartable if now.access == Access::Joins => Some(Event::BecomesStartable),
+        State::NotStartable | State::Stopped if now.access == Access::Joins => {
+            Some(Event::BecomesStartable)
+        }
         State::NotStartable
         | State::Waiting
         | State::Granted
@@ -754,21 +756,26 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
             record.project.clone_from(&job.project);
             record.go_at = Some(job.go_at);
         }
-        // A ticket that needs a design round again (sent back, or its design
-        // went missing) ends its stopped build: the round joins by itself
-        // (decision 20), not by an ask.
-        let redesign = open
-            .joins
-            .contains(id.as_str())
-            .then(|| open.jobs.get(id.as_str()))
-            .flatten()
-            .is_some_and(|job| job.kind == JobKind::DesignRound);
-        let done = seen.done.contains(id) || redesign;
-        // A freed build may be done in the same read, so step until quiet.
-        // Each step moves forward (running, stopped, not startable, waiting).
+        let no_build = !seen.live_builds.contains_key(id) && seen.reports.get(id) == Some(&0);
+        let retryable = matches!(record.job, JobKind::New | JobKind::DesignRound);
+        // Missing design can require a different first job, but does not
+        // by itself send a reported design back for another round.
+        let needs_design = record.job == JobKind::New
+            && no_build
+            && open
+                .jobs
+                .get(id.as_str())
+                .is_some_and(|job| job.kind == JobKind::DesignRound);
+        let done = seen.done.contains(id) || needs_design;
+        // Retry on the read after freeing, so an already waiting job can use
+        // the slot on the read that frees it.
+        let rejoin = record.state == State::Stopped
+            && retryable
+            && no_build
+            && open.joins(id, record.job)
+            && open.stays(id, record.job);
+        // A freed build may be done in the same read.
         for _ in 0..3 {
-            // A done build's ticket starts a new job if it waits again. A
-            // stopped build that is not done waits for its coordinator's ask.
             if !working
                 && done
                 && lifecycle::step(record.state, Event::Finished).is_ok_and(|s| s.to == State::Done)
@@ -780,8 +787,8 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
                     ..Record::new(id)
                 };
             }
-            let joins = record.state == State::NotStartable && open.joins(id, record.job);
-            if joins && !record.job.finishing() {
+            let first_join = record.state == State::NotStartable && open.joins(id, record.job);
+            if first_join && !record.job.finishing() {
                 // A new start or design round joins as what its ticket needs now.
                 if let Some(job) = open.jobs.get(id.as_str()) {
                     record.job = job.kind;
@@ -792,7 +799,7 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
                 record.state,
                 Now {
                     turn,
-                    access: if joins {
+                    access: if first_join || rejoin {
                         Access::Joins
                     } else if open.stays(id, record.job) {
                         Access::Stays
@@ -1187,10 +1194,15 @@ fn lift(pauses: &mut Pauses, seen: &Seen<'_>) -> Option<WaitLine> {
         .then(|| WaitLine::new(seen.now, Line::Seen, project, &pause.ticket, pause.job))
 }
 
-/// Tickets whose report rounds this read needs: running finishing self builds
-/// and a finishing grant about to be taken as a self build.
+/// Tickets whose report rounds this read needs: initial builds that may have
+/// stopped without reporting, and finishing self builds (running or about to start).
 #[must_use]
-pub fn report_tickets<'a>(history: &'a [WaitLine], action: Option<Action<'_>>) -> Vec<&'a str> {
+pub fn report_tickets<'a>(
+    history: &'a [WaitLine],
+    startable: &[Job],
+    action: Option<Action<'_>>,
+) -> Vec<&'a str> {
+    let startable: BTreeSet<_> = startable.iter().map(|job| job.ticket.as_str()).collect();
     let latest: BTreeMap<&str, &WaitLine> = history
         .iter()
         .filter(|line| !matches!(line.event, Line::Seen | Line::Collision))
@@ -1199,7 +1211,10 @@ pub fn report_tickets<'a>(history: &'a [WaitLine], action: Option<Action<'_>>) -
     latest
         .into_values()
         .filter(|line| {
-            (line.event == Line::Started && line.report_before_start.is_some())
+            (line.event == Line::Freed
+                && matches!(line.job, JobKind::New | JobKind::DesignRound)
+                && startable.contains(line.ticket.as_str()))
+                || (line.event == Line::Started && line.report_before_start.is_some())
                 || (line.event == Line::Granted
                     && line.job.finishing()
                     && matches!(action, Some(Action::TakeSelf { ticket } | Action::Redeem { ticket, as_self: true, .. }) if ticket == line.ticket))
@@ -1426,7 +1441,9 @@ fn claims(
             let has_build = seen.live_builds.contains_key(id)
                 || state == Some(State::Stopped)
                 || record.is_some_and(|r| !r.started_claims.is_empty())
-                || history.is_some_and(|past| past.started && past.latest.is_some());
+                || history.is_some_and(|past| {
+                    past.started && (past.latest.is_some() || !seen.done.contains(id))
+                });
             if !active && !has_build && build.is_none_or(|b| b.footprint.paths.is_empty()) {
                 continue;
             }

@@ -760,8 +760,12 @@ mod tests {
         let freed = read_at("2026-12-19T11:00:00Z", &history, &slots, &pending);
         assert_eq!(events(&freed.lines), [("docket-pic", Event::Freed)]);
         history.extend(freed.lines);
-        // The owner sends it back: a new design round joins by itself.
-        let again = read_at("2026-12-19T12:00:00Z", &history, &slots, &world);
+        // The owner sends it back: the old round is done and a new one can join.
+        let rejected = World {
+            done: vec!["docket-pic"],
+            ..world
+        };
+        let again = read_at("2026-12-19T12:00:00Z", &history, &slots, &rejected);
         assert_eq!(
             again
                 .lines

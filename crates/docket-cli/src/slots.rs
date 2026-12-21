@@ -10,7 +10,7 @@ use docket_core::{
     herdr::{self, Snapshot},
     pickup::Pickup,
     slots::{
-        JobKind, Occupied, SlotSettings,
+        Job, JobKind, Occupied, SlotSettings,
         collision::{self, PullRoster, RosterMark, Target},
         history::{Cursor, History, WaitLine},
         inputs, notice,
@@ -635,10 +635,11 @@ fn report_round(repo: &Repository, ticket: &str) -> io::Result<u64> {
 /// Round evidence to read under the history lock. Unreadable reports do not free a slot.
 fn report_rounds(
     history: &[WaitLine],
+    startable: &[Job],
     action: Option<Action<'_>>,
     repos: &[&Repository],
 ) -> BTreeMap<String, u64> {
-    reading::report_tickets(history, action)
+    reading::report_tickets(history, startable, action)
         .into_iter()
         .filter_map(|id| {
             let (prefix, _) = id.split_once('-')?;
@@ -693,10 +694,11 @@ fn rank(
         let sizes = sizes(&project.repo.root);
         for ticket in project.repo.list(None, None) {
             let pickup = project.facts.base_pickup(ticket);
-            // A design round whose owner pick is pending has reported.
+            let design = project.facts.design(ticket);
+            // A pending or rejected design pick ends the previous round.
             if ticket.status() == Status::Closed
                 || pickup == Pickup::InReview
-                || project.facts.design(ticket) == Some(PICK_PENDING)
+                || matches!(design, Some(PICK_PENDING | "not_approved"))
             {
                 done.insert(ticket.id.clone());
             }
@@ -759,7 +761,7 @@ fn rank(
     }
     let working = herdr::building_ids(&snapshot.builds);
     let running = running_slots(snapshot);
-    let reports = report_rounds(history, action, &repos);
+    let reports = report_rounds(history, &startable, action, &repos);
     let seen = Seen {
         now: whole_second(Timestamp::now()),
         settings,
