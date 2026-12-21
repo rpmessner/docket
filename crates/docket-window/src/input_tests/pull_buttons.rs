@@ -1,6 +1,7 @@
 mod header_note;
 mod linked;
 mod order;
+mod project_type;
 mod recorded;
 use super::{COMPLETE, Model, Session, Write, fs};
 use crate::pulls::tests::{buttons, stub};
