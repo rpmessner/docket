@@ -260,9 +260,17 @@ fn quiet_timeline_header_only_shows_one_line_of_legend() {
     }
 }
 
+fn pin_dark_palette(s: &mut Session) {
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model.as_mut().unwrap().theme = crate::theme::Theme::default().pinned();
+    });
+    s.draw();
+}
+
 #[test]
 fn quiet_timeline_paints_three_shapes_and_retains_exact_event_dates() {
     let mut s = quiet_chart(1198.);
+    pin_dark_palette(&mut s);
     let track = s.bounds("test-2ht track");
     let png = s.shell.update(&mut s.app, |shell, _| {
         shell.scale = 1.;
@@ -528,6 +536,7 @@ fn measure_cards() {
 #[test]
 fn painted_days_match_the_facts() {
     let mut s = chart(1198., 3100., false);
+    pin_dark_palette(&mut s);
     let png = s.shell.update(&mut s.app, |shell, _| {
         shell.scale = 1.;
         shell.shot().unwrap()

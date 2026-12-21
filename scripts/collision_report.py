@@ -31,6 +31,8 @@ def instant(value):
 
 PR_SUBJECT = re.compile(r'^Merge pull request #(\d+) from \S+?/(\S+)(?: |$)')
 OID = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})')
+REPO_SLUG = r'[a-z0-9_-]+/(?!\.{1,2}(?:/|$))[a-z0-9_.-]+'
+PULL_URL = re.compile(rf'https://github\.com/({REPO_SLUG})/pull/([1-9][0-9]*)')
 
 
 def git(project, *args, env=None):
@@ -311,47 +313,223 @@ def trial_merge(project, tip, blocker, candidate):
         )
 
 
-def trial_sample(project, episodes, pins):
+def publication_pin(project, stage):
+    pull, sep, head = stage.get('evidence', '').partition(' at ')
+    pull = pull.lower()
+    match = PULL_URL.fullmatch(pull)
+    if not (sep and match and match[1] == project.repo and OID.fullmatch(head)):
+        raise ValueError('invalid publication evidence for this repo')
+    pin = stage.get('pull_pin')
+    target, base = None, None
+    if pin is not None:
+        if (pin['pull'].lower(), pin['head']) != (pull, head):
+            raise ValueError('publication pin disagrees with stage evidence')
+        if not isinstance(pin['target'], str) or not pin['target'] or not OID.fullmatch(pin['base']):
+            raise ValueError('invalid base pin')
+        target, base = pin['target'], pin['base']
+    return {'at': stage['at'], 'pull': pull, 'head': head, 'target': target, 'base': base}
+
+
+def loop_launches(project, path, end):
+    ticket = path.parent.name
+    if not re.fullmatch(rf'{re.escape(project.prefix)}-[a-z0-9]+(?:\.[1-9][0-9]*)*', ticket):
+        return [], 0
+    lines = path.read_text(encoding='utf-8').splitlines()
+    if not lines or lines[0] != f'# Loop: {ticket}':
+        return [], 0
+    branch = next((text.removeprefix('- Branch: ') for text in lines if text.startswith('- Branch: ')), None)
+    launches = []
+    malformed = 0
+    for text in lines:
+        if not text.startswith('- Stage log: '):
+            continue
+        try:
+            stage = json.loads(text.removeprefix('- Stage log: '))
+            at = instant(stage['at'])
+            if stage['kind'] != 'stage' or at >= end:
+                continue
+            edge = (stage.get('from'), stage.get('to'))
+            if (edge in (('prepare', 'build'), ('prepare', 'design'), ('design', 'build'), ('design', 'design'))
+                    and (terminal := re.fullmatch(r'terminal (t[a-z0-9]+)(?: continued on \S+)?',
+                                                  stage.get('evidence', '')))):
+                launches.append({'ticket': ticket, 'branch': branch, 'launched_at': stage['at'],
+                                 'stage': edge[1], 'terminal': terminal[1], 'publications': [],
+                                 'incomplete': False, 'abandoned': False})
+            elif launches:
+                if edge == ('publish', 'merge-approval'):
+                    launches[-1]['publications'].append(publication_pin(project, stage))
+                elif (edge[1] == 'end' and stage.get('reason') == 'retired without a pull request'
+                      and stage.get('evidence', '').startswith('retire --')):
+                    launches[-1]['abandoned'] = True
+        except (AttributeError, KeyError, TypeError, ValueError):
+            malformed += 1
+            if launches:
+                launches[-1]['incomplete'] = True
+    return launches, malformed
+
+
+def pin_refs(pin):
+    return pin['head'], pin['target'], pin['base']
+
+
+def join_launches(project, start, end, observations, prediction_tickets):
+    by_pull = defaultdict(list)
+    for pin in observations:
+        if instant(pin['at']) < end:
+            by_pull[pin['pull']].append(pin)
+    local = {}
+
+    def availability(pin):
+        for oid in (pin['head'], pin['base']):
+            if oid and oid not in local:
+                result = git(project, 'cat-file', '-t', oid)
+                local[oid] = result.returncode == 0 and result.stdout.strip() == 'commit'
+        return dict(pin, head_local=local[pin['head']], base_local=local.get(pin['base']))
+
+    joined = []
+    problems = []
+    for path in sorted(project.path.glob('builds/*/loop.md')):
+        try:
+            launches, malformed = loop_launches(project, path, end)
+        except (OSError, UnicodeError) as error:
+            problems.append(f'{path}: {error}')
+            continue
+        if malformed:
+            problems.append(f'{path}: {malformed} malformed stage lines skipped')
+        for index, launch in enumerate(launches):
+            began = instant(launch['launched_at'])
+            until = instant(launches[index + 1]['launched_at']) if index + 1 < len(launches) else end
+            if began < until and until > start and (began >= start or launch['ticket'] in prediction_tickets):
+                joined.append(join_launch(launch, until, by_pull, availability))
+    return joined, problems
+
+
+def join_launch(launch, until, by_pull, availability):
+    publications = launch.pop('publications')
+    incomplete = launch.pop('incomplete')
+    abandoned = launch.pop('abandoned')
+    status = ('publication_record_unavailable' if incomplete
+              else 'never_published' if abandoned else 'not_published_by_cutoff')
+    publication, moves = None, []
+    if publications and not incomplete:
+        first = publications[0]
+        if any(pin['pull'] != first['pull'] for pin in publications):
+            status = 'ambiguous_publication'
+        else:
+            status = 'published' if first['base'] else 'publication_base_unknown'
+            publication = availability(first)
+            previous = first
+            later = [*publications[1:], *by_pull[first['pull']]]
+            for pin in sorted(later, key=lambda pin: instant(pin['at'])):
+                at = instant(pin['at'])
+                if not instant(first['at']) <= at < until or pin_refs(pin) == pin_refs(previous):
+                    continue
+                if pin['base'] is None and pin['head'] == previous['head']:
+                    continue  # An older republish with no pin does not prove a base move.
+                moves.append(availability(pin))
+                previous = pin
+    return dict(launch, status=status, publication=publication, moves=moves)
+
+
+def launch_for_prediction(row, launches, resets):
+    turn = row.get('terminal_turn')
+    terminal = turn.get('address') if isinstance(turn, dict) else None
+    stage = 'design' if row['job'] == 'design_round' else 'build'
+    matches = [launch for launch in launches if launch['stage'] == stage
+               and (not terminal or row['event'] != 'started' or launch['terminal'] == terminal)]
+    if len(matches) != 1:
+        return None
+    launch = matches[0]
+    if row['event'] == 'granted':
+        at, began = instant(row['at']), instant(launch['launched_at'])
+        if any(at < reset <= began for reset in resets):
+            return None
+        if row['job'] in ('new', 'after_pick', 'design_round') and at > began:
+            return None
+    return launch
+
+
+def trial_candidate(project, row, pins, publication, moves, allow_roster):
+    at = instant(row['at'])
+    if publication:
+        joined = (publication, *moves)
+        candidate = next((pin for pin in joined
+                          if pin['target'] == project.target and instant(pin['at']) >= at), None)
+        if candidate:
+            return candidate, 'launch_join'
+        if publication['base'] is not None or moves:
+            return None, None
+    if allow_roster or publication:
+        later = [pin for pin in pins if pin[1] == row['ticket'] and pin[0] >= at and OID.fullmatch(pin[3])
+                 and (not publication or (pin[2] == publication['pull'] and pin[0] >= instant(publication['at'])))]
+        if len({pin[2] for pin in later}) == 1:
+            pinned, _, url, head = later[0]
+            return dict(pull=url, head=head, at=pinned.isoformat(), base=None), 'capacity_roster'
+    return None, None
+
+
+def trial_sample(project, episodes, pins, launches, rows):
     # Earliest observed launch prediction per pair, at most five trials per project.
     seen = set()
     no_pin = 0
     pairs = []
     eligible = 0
+    not_published = 0
+    by_ticket = defaultdict(list)
+    for launch in launches:
+        by_ticket[launch['ticket']].append(launch)
+    resets = defaultdict(list)
+    for row in rows or ():
+        if row['event'] in ('startable', 'left', 'lapsed'):
+            resets[row['ticket'], row['job']].append(instant(row['at']))
     for row in episodes:
         score = row['collision']
+        ticket = row['ticket']
+        matches = by_ticket[ticket]
+        launch = launch_for_prediction(row, matches, resets[ticket, row['job']])
+        publication = launch['publication'] if launch else None
+        moves = launch['moves'] if launch else ()
+        candidate, source = trial_candidate(project, row, pins, publication, moves, not matches)
         for blocker in score['verdict'].get('blockers', ()):
-            key = (row['ticket'], blocker['source'], blocker.get('head'))
+            key = (ticket, launch['launched_at'] if launch else None, blocker['source'], blocker.get('head'))
             if key in seen:
                 continue
             seen.add(key)
-            later = [pin for pin in pins if pin[1] == row['ticket'] and pin[0] >= instant(row['at'])
-                     and OID.fullmatch(pin[3])]
-            if not later or len({pin[2] for pin in later}) != 1:
+            if launch and launch['status'] in ('not_published_by_cutoff', 'never_published'):
+                not_published += 1
+                continue
+            if not candidate:
                 no_pin += 1
                 continue
             eligible += 1
             if len(pairs) >= 5:
                 continue
-            _, ticket, url, head = later[0]
             tip, other = score.get('tip'), blocker.get('head')
-            pairs.append({'ticket': ticket, 'prediction_at': row['at'], 'candidate_pr': url,
-                          'candidate_head': head, 'blocker': blocker['source'], 'blocker_head': other,
+            pairs.append({'ticket': ticket, 'prediction_at': row['at'], 'candidate_pr': candidate['pull'],
+                          'candidate_head': candidate['head'], 'candidate_base': candidate['base'],
+                          'candidate_pin_at': candidate['at'], 'candidate_pin_source': source,
+                          'launch_at': launch['launched_at'] if launch else None,
+                          'blocker': blocker['source'], 'blocker_head': other,
                           'predicted_paths': blocker.get('paths'), 'pilot_tip': tip,
-                          'result': trial_merge(project, tip, other, head)})
+                          'result': trial_merge(project, tip, other, candidate['head'])})
     return {'pair_predictions': len(seen), 'pairs_without_later_candidate_pin': no_pin,
+            'pairs_not_published_by_cutoff': not_published,
             'pinned_pairs_not_sampled': eligible - len(pairs), 'pairs': pairs}
 
 
-def project_report(project, start, end, history, sends):
+def project_report(project, start, end, history, sends, *, observations=()):
     conflicts, other = records(project, start, end, sends)
     tip, tip_at, prs, error = landed(project, start, end)
     rows = None if history is None else job_rows(project, end, history)
     within = None if rows is None else [r for r in rows if instant(r['at']) >= start]
     scoring, episodes = scoring_metrics(project, within)
     pins = pull_pins(project, end, history or ())
+    launches, problems = join_launches(project, start, end, observations, {row['ticket'] for row in episodes})
     return {'merges': merge_metrics(conflicts, other, tip, tip_at, prs, error),
             'scoring': scoring, 'conflict_audit': conflict_audit(project, start, conflicts, prs, pins, rows),
-            'trial_merge_sample': trial_sample(project, episodes, pins) if scoring['verdict_observations'] else None}
+            'launches': launches, 'launch_record_problems': problems,
+            'trial_merge_sample': trial_sample(project, episodes, pins, launches, rows)
+            if scoring['verdict_observations'] else None}
 
 
 def first_scored_grant(project, history, start, end):
@@ -396,6 +574,35 @@ def read_history(path):
     return rows, malformed
 
 
+def read_pull_observations(project, data):
+    folder = data / 'pull-observations' / project.repo
+    if not folder.is_dir():
+        return [], [f'{project.prefix}: no local pull observation history']
+    rows, problems = [], []
+    for path in sorted(folder.glob('*.jsonl')):
+        try:
+            malformed = 0
+            for text in path.read_text(encoding='utf-8').splitlines():
+                if not text.strip():
+                    continue
+                try:
+                    row = json.loads(text)
+                    instant(row['at'])
+                    match = PULL_URL.fullmatch(row['pull'])
+                    if (not match or (match[1], match[2]) != (project.repo, path.stem)
+                            or not isinstance(row['target'], str) or not row['target']
+                            or not OID.fullmatch(row['head']) or not OID.fullmatch(row['base'])):
+                        raise ValueError('invalid pull observation')
+                    rows.append({key: row[key] for key in ('at', 'pull', 'head', 'target', 'base')})
+                except (KeyError, TypeError, ValueError):
+                    malformed += 1
+            if malformed:
+                problems.append(f'{path}: {malformed} malformed pull observations skipped')
+        except (OSError, UnicodeError) as error:
+            problems.append(f'{path}: {error}')
+    return rows, problems
+
+
 def read_sends(root, history_dir):
     if not (history_dir / 'sent-back').is_dir():
         raise ValueError('no local sent-back store; cannot distinguish an empty store from unavailable history')
@@ -427,6 +634,8 @@ def main():
     prefixes = [p[0] for p in args.project]
     if len(set(prefixes)) != len(prefixes) or set(args.first_grant) - set(prefixes):
         parser.error('projects need unique prefixes; --first-grant must name a listed prefix')
+    if not all(re.fullmatch(REPO_SLUG, repo.lower()) for _, repo, _, _ in args.project):
+        parser.error('projects need GitHub owner/repo slugs')
     data_home = Path(os.environ.get('XDG_DATA_HOME', ''))
     data = (data_home if data_home.is_absolute() else Path.home() / '.local/share') / 'docket'
     problems = []
@@ -450,9 +659,13 @@ def main():
             start = first_scored_grant(project, history, start, end)
         project_end = min(end, start + timedelta(days=args.days)) if start and args.days else end
         pending = 'no scored grant in requested window' if start is None else None
-        result = project_report(project, start, project_end, history, sends) if start else {
-            'merges': None, 'scoring': None, 'conflict_audit': None, 'trial_merge_sample': None,
-        }
+        if start:
+            observations, gaps = read_pull_observations(project, data)
+            problems.extend(gaps)
+            result = project_report(project, start, project_end, history, sends, observations=observations)
+        else:
+            result = {'merges': None, 'scoring': None, 'conflict_audit': None, 'launches': None,
+                      'launch_record_problems': [], 'trial_merge_sample': None}
         projects[prefix] = {
             'repo': project.repo, 'target': target,
             'window_start': start.isoformat() if start else None,

@@ -70,6 +70,7 @@ struct FrameWriter<'a> {
     start: Instant,
     header: bool,
     left: usize,
+    body_limit: usize,
 }
 
 impl io::Write for FrameWriter<'_> {
@@ -84,7 +85,7 @@ impl io::Write for FrameWriter<'_> {
         self.left = self.left.saturating_sub(n);
         if self.header && n == buf.len() && buf.ends_with(b"\n") {
             self.header = false;
-            self.left = 256 * 1024 * 1024;
+            self.left = self.body_limit;
         }
         Ok(n)
     }
@@ -104,6 +105,16 @@ pub fn reader(stream: &Connection) -> io::Result<io::BufReader<&Connection>> {
 /// # Errors
 /// Fails if a bounded write cannot be arranged.
 pub fn writer(stream: &Connection) -> io::Result<impl io::Write + '_> {
+    writer_with_body_limit(stream, 256 * 1024 * 1024)
+}
+
+/// Set the exact body budget for a length-prefixed frame without changing its header limit.
+/// # Errors
+/// Fails if a bounded write cannot be arranged.
+pub fn writer_with_body_limit(
+    stream: &Connection,
+    body_limit: usize,
+) -> io::Result<impl io::Write + '_> {
     stream
         .socket
         .set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -112,6 +123,7 @@ pub fn writer(stream: &Connection) -> io::Result<impl io::Write + '_> {
         start: Instant::now(),
         header: true,
         left: 16384,
+        body_limit,
     })
 }
 
