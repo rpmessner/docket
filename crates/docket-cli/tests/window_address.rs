@@ -67,12 +67,11 @@ mod tests {
         let server = std::thread::spawn(move || {
             for _ in 0..2 {
                 let socket = listener.accept().expect("accept").0.into();
-                assert!(matches!(
-                    docket_wire::read::<Request>(&socket).expect("request").0,
-                    Request::State
-                ));
-                docket_wire::write(
+                let (request, format) = docket_wire::read_request(&socket).expect("request");
+                assert!(matches!(request, Request::State));
+                docket_wire::write_reply(
                     &socket,
+                    format,
                     &Reply::State(Box::new(WindowState {
                         pid,
                         machine: "Local".into(),
@@ -109,12 +108,11 @@ mod tests {
         let server = std::thread::spawn(move || {
             let (socket, _) = listener.accept().expect("accept");
             let socket = socket.into();
-            assert!(matches!(
-                docket_wire::read::<Request>(&socket).expect("request").0,
-                Request::State
-            ));
-            docket_wire::write(
+            let (request, format) = docket_wire::read_request(&socket).expect("request");
+            assert!(matches!(request, Request::State));
+            docket_wire::write_reply(
                 &socket,
+                format,
                 &Reply::State(Box::new(WindowState {
                     pid: 43,
                     ..WindowState::default()
@@ -131,6 +129,34 @@ mod tests {
                 .expect("stderr")
                 .contains("unexpected window reply")
         );
+    }
+
+    #[test]
+    fn returns_the_entire_large_window_state() {
+        let dir = runtime();
+        let listener = UnixListener::bind(dir.path().join("docket/42.sock")).expect("bind");
+        let screen = "界".repeat(20_000);
+        let sent = screen.clone();
+        let server = std::thread::spawn(move || {
+            let socket = listener.accept().expect("accept").0.into();
+            let (request, format) = docket_wire::read_request(&socket).expect("request");
+            assert!(matches!(request, Request::State));
+            docket_wire::write_reply(
+                &socket,
+                format,
+                &Reply::State(Box::new(WindowState {
+                    pid: 42,
+                    screen: sent,
+                    ..WindowState::default()
+                })),
+                &[],
+            )
+        });
+        let result = ui(&dir).arg("state").output().expect("state");
+        let written = server.join().expect("server");
+        assert!(result.status.success(), "{result:?}; write: {written:?}");
+        let state: WindowState = serde_json::from_slice(&result.stdout).expect("state JSON");
+        assert_eq!(state.screen, screen);
     }
 
     #[test]
@@ -165,7 +191,8 @@ mod tests {
         let dir = runtime();
         let root = dir.path().join("docket");
         drop(UnixListener::bind(root.join("17.sock")).expect("stale"));
-        let first = UnixListener::bind(root.join("18.sock")).expect("first");
+        let first_path = root.join("18.sock");
+        let first = UnixListener::bind(&first_path).expect("first");
         let second = UnixListener::bind(root.join("19.sock")).expect("second");
         std::os::unix::fs::symlink("19.sock", root.join("20.sock")).expect("alias");
         let result = ui(&dir)
@@ -185,12 +212,14 @@ mod tests {
             for _ in 0..2 {
                 let (socket, _) = second.accept().expect("accept");
                 let socket = socket.into();
+                let (request, format) = docket_wire::read_request(&socket).expect("request");
                 assert!(matches!(
-                    docket_wire::read::<Request>(&socket).expect("request").0,
-                    Request::Send(_)
+                    request,
+                    Request::Send(docket_wire::Action::Graph(None))
                 ));
-                docket_wire::write(
+                docket_wire::write_reply(
                     &socket,
+                    format,
                     &Reply::State(Box::new(WindowState {
                         pid: 19,
                         ..WindowState::default()
@@ -209,14 +238,19 @@ mod tests {
                 .status
                 .success()
         );
+        // A concurrent fork can keep the listener open until exec closes its inherited fd.
+        let inherited = first.try_clone().expect("duplicate listener");
+        std::fs::remove_file(&first_path).expect("unlink retired listener");
         drop(first);
+        let result = ui(&dir)
+            .args(["send", "graph"])
+            .output()
+            .expect("only live");
+        drop(inherited);
         assert!(
-            ui(&dir)
-                .args(["send", "graph"])
-                .output()
-                .expect("only live")
-                .status
-                .success()
+            result.status.success(),
+            "{}",
+            std::str::from_utf8(&result.stderr).expect("stderr")
         );
         server.join().expect("server");
         assert!(root.join("17.sock").exists());

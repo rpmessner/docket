@@ -72,6 +72,8 @@ pub(crate) struct Status {
 pub(crate) struct Labels {
     pub(crate) ticket: Option<String>,
     pub(crate) scratch: Option<String>,
+    #[serde(rename = "docket.launch", default, deserialize_with = "present_scope")]
+    pub(crate) slot_launch: Option<String>,
     pub(crate) role: Option<String>,
     #[serde(rename = "herdr.space")]
     pub(crate) space: Option<String>,
@@ -264,6 +266,7 @@ impl BuildTurn {
 pub struct BuildObservation {
     pub(crate) identity: BuildTurn,
     status: ObservedStatus,
+    slot_launch: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -274,6 +277,19 @@ enum ObservedStatus {
 }
 
 impl BuildObservation {
+    pub(crate) fn proves_launch(&self, id: usize, before: Option<&BuildTurn>) -> bool {
+        self.slot_launch == Some(id)
+            && before.is_none_or(|before| {
+                self.identity.address != before.address
+                    || self.identity.advanced_from(before)
+                    || (self.identity == *before && self.status == ObservedStatus::Working)
+            })
+    }
+
+    pub(crate) fn changed_since(&self, before: Option<&BuildTurn>) -> bool {
+        before != Some(&self.identity) || self.status == ObservedStatus::Working
+    }
+
     pub(crate) fn initial_idle_turn(&self) -> Option<&BuildTurn> {
         (self.status == ObservedStatus::Idle && self.identity.turn == 0).then_some(&self.identity)
     }
@@ -308,6 +324,10 @@ impl Snapshot {
                         turn,
                     },
                     status,
+                    slot_launch: terminal
+                        .labels
+                        .as_ref()
+                        .and_then(|labels| labels.slot_launch.as_ref()?.parse().into_iter().next()),
                 });
             for id in ticket_ids(label).collect::<BTreeSet<_>>() {
                 builds

@@ -98,8 +98,11 @@ fn standalone_ticket_ids_use_the_monospace_ticket_style() {
     for width in [658., 1198.] {
         let mut s = fixture(width, 2, false);
         let accent = s.shell.update(&mut s.app, |shell, _| {
-            shell.model.as_ref().unwrap().theme.accent
+            let model = shell.model.as_mut().unwrap();
+            model.theme = theme::Theme::default().pinned();
+            model.theme.accent
         });
+        s.draw();
         for id in ["docket-21m", "docket-tn7"] {
             s.app.update(|cx| {
                 let (style, rem) = &cx.global::<PaintedTextStyles>().0[id];

@@ -108,6 +108,70 @@ const PULL_URL: &str = "https://github.com/demo/app/pull/42";
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NEXT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+#[test]
+fn approval_does_not_publish_when_the_displayed_target_is_now_a_release() {
+    use crate::pull::receipt::{Store, Verdict};
+    let dir = repo();
+    let root = dir.path();
+    let listing = format!(
+        r#"[{{"number":42,"url":"{PULL_URL}","title":"Export","headRefName":"export","headRefOid":"{HEAD}","baseRefName":"release","createdAt":"2026-12-20T00:00:00Z","isDraft":false,"mergeable":"MERGEABLE","body":"","files":[]}}]"#
+    );
+    let displayed = pull_listing::parse_open_pulls(listing.as_bytes())
+        .unwrap()
+        .pop()
+        .unwrap();
+    let review = crate::design_review::Review::default();
+    let approval = pull::Approval::reviewed(
+        &displayed.metadata,
+        &displayed.body,
+        &review,
+        pull::DisplayedEvidence::Unmarked,
+        pull::State::Mergeable,
+    )
+    .unwrap();
+
+    git(
+        root,
+        &["remote", "add", "origin", "https://github.com/demo/app"],
+    );
+    put(
+        &root.join("docket.toml"),
+        "prefix = 'app'\nrelease_branches = ['release']\n",
+    );
+    git(root, &["add", "."]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.org",
+            "commit",
+            "-qm",
+            "declare a release target",
+        ],
+    );
+    git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(
+        root,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+
+    let store = Store::local(PULL_URL, root, false).unwrap();
+    assert!(store.rules().is_release_target("release"));
+    assert!(store.allows_pull("export", "release").is_ok());
+    let result = approval.publish(root, false, None, &NoPictures);
+    assert!(
+        matches!(result, Err(pull::ApprovalError::Save { refresh: true, .. })),
+        "{result:?}"
+    );
+    assert_eq!(store.check(HEAD), Verdict::Missing);
+}
+
 struct NoPictures;
 impl pull::Pictures for NoPictures {
     fn visible(&self, _: &str, _: crate::evidence::Source) -> Vec<String> {
