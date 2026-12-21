@@ -13,7 +13,7 @@ pub use swipes::swipe_log;
 mod gestures;
 pub use gestures::{keep_horizontal_scroll, trace_gestures, track_history_swipe};
 mod menu_bar;
-pub use menu_bar::{MAC_MENU_BAR, MenuEntry};
+pub use menu_bar::{MAC_MENU_BAR, MenuEntry, NATIVE_MENU_BAR};
 mod shortcuts;
 pub use shortcuts::{KeyMap, Shortcut, mac_menu_binding, remote_shortcut, shortcut, shortcut_hint};
 

@@ -6,6 +6,9 @@ pub enum MenuEntry {
     Separator,
 }
 
+/// Whether the host uses Docket's native menu bar.
+pub const NATIVE_MENU_BAR: bool = cfg!(target_os = "macos");
+
 /// Docket's own macOS menu entries. `AppKit` supplies its system entries separately.
 pub const MAC_MENU_BAR: &[(&str, &[MenuEntry])] = &[
     (
