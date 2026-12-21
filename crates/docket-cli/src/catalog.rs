@@ -312,7 +312,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "--json",
         "Works outside a checkout. Gives the consumer declaration paths, pickup values, guard settings keys and dispatch JSON fields.",
         &[],
-        ["contract --json"],
+        ["contract --json", "contract --json | jq .version"],
         "The installed Docket's contract as JSON."
     ),
     command!(
