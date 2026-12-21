@@ -1,4 +1,4 @@
-//! docket-u0h: the Results tab at the window seam, and the captures for review.
+//! docket-u0h: Results at the window seam, and the captures for review.
 //! Captures run only when `U0H_SHOTS` names a directory.
 use super::*;
 use docket_core::question::review::{Comment, Decision, Drafts, Next, State as Stage, Verdict};
@@ -348,11 +348,13 @@ fn count_scene(width: f32, appearance: Appearance, with_question: bool) -> Scene
 #[test]
 fn waiting_review_counts_in_the_project_and_decisions_badges() {
     let mut c = count_scene(658., Dark, true);
+    c.s.click_target("Back to list");
+    c.s.draw();
     assert_eq!(
         (
             c.s.visible("repo 0 needs you 2"),
             c.s.visible("decision total 2"),
-            c.s.visible("Needs you badge 1"),
+            c.s.visible("Questions 1"),
         ),
         (true, true, true),
         "rendered badges: {:?}",
@@ -360,7 +362,9 @@ fn waiting_review_counts_in_the_project_and_decisions_badges() {
             .0
             .keys()
             .filter(|label| {
-                label.to_lowercase().contains("needs you") || label.starts_with("decision total")
+                label.contains("needs you")
+                    || label.starts_with("decision total")
+                    || label.starts_with("Questions")
             })
             .cloned()
             .collect::<Vec<_>>()),
@@ -371,7 +375,7 @@ fn waiting_review_counts_in_the_project_and_decisions_badges() {
 fn project_badge_opens_results_when_only_a_review_waits() {
     for width in [658., 1198.] {
         let mut c = count_scene(width, Dark, false);
-        c.s.hit("Needs you");
+        c.s.click_target("Back to list");
         c.s.draw();
         assert!(!c.s.visible("Results header"));
         c.s.hit("repo 0 needs you 1");
@@ -381,12 +385,22 @@ fn project_badge_opens_results_when_only_a_review_waits() {
 }
 
 #[test]
+fn project_badge_opens_the_question_when_both_a_question_and_a_review_wait() {
+    for width in [658., 1198.] {
+        let mut c = count_scene(width, Dark, true);
+        c.s.hit("repo 0 needs you 2");
+        c.s.draw();
+        assert!(!c.s.visible("Results header"));
+        assert_eq!(c.s.state().decisions, "Questions");
+    }
+}
+
+#[test]
 fn accepting_a_review_leaves_only_the_question_in_the_badges() {
     for (width, appearance) in [(658_u16, Dark), (658, Light), (1198, Dark), (1198, Light)] {
         let mut c = count_scene(f32::from(width), appearance, true);
         let s = &mut c.s;
-        assert!(s.visible("Needs you badge 1"));
-        assert!(s.visible("Results badge 1"));
+        assert!(s.visible("Results header"));
         assert!(s.visible("repo 0 needs you 2"));
         if width == 1198 {
             assert!(!s.visible("decision total 2"));
@@ -399,18 +413,13 @@ fn accepting_a_review_leaves_only_the_question_in_the_badges() {
             s.hit("Show decisions");
             s.draw();
         }
-        s.hit("repo 0 needs you 2");
-        s.draw();
-        assert!(!s.visible("Results header"));
-        assert_eq!(s.state().decisions, "Questions");
-        s.hit("tab Results 1");
-        s.draw();
         s.hit("Accept");
         s.draw();
         assert!(s.visible("Review receipt"));
-        assert!(s.visible("tab Results 0"));
-        assert!(!s.visible("Results badge 0") && !s.visible("Results badge 1"));
-        assert!(s.visible("Needs you badge 1"));
+        s.click_target("Back to list");
+        s.draw();
+        assert!(!s.visible("Research results"));
+        assert!(s.visible("Questions 1"));
         assert!(s.visible("repo 0 needs you 1"));
         if width == 658 {
             assert!(s.visible("decision total 1"));
