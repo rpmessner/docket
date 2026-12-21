@@ -9,6 +9,7 @@ use forge::Pull;
 pub(crate) use forge::checkout;
 pub(super) mod images;
 pub(crate) use images::load as load_image;
+mod notice;
 mod order;
 mod refresh;
 mod throttle;
@@ -160,6 +161,8 @@ pub(super) struct Feed {
     requested: Option<Trigger>,
     receipts: BTreeMap<String, Receipt>,
     approved_notices: BTreeMap<(String, String), Receipt>,
+    resending: std::collections::BTreeSet<notice::Key>,
+    resent: BTreeMap<notice::Key, Receipt>,
     subjects: BTreeMap<String, PullSubject>,
     sending: BTreeMap<(String, String), Receipt>,
     fix_errors: BTreeMap<(String, String), String>,

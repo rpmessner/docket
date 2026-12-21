@@ -1411,6 +1411,7 @@ impl Shell {
                     .child(name)
             }),
         ))
+        .children(self.approval_notice_line(repo, p, state, t, cx))
         .when(state != State::Release, |row| {
             row.children(self.check_lines(p, t, expanded, cx))
         });
