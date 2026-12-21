@@ -630,6 +630,7 @@ impl Render for Shell {
         self.fit_top_bar(t, window, cx);
         self.selection.frame(t.border);
         if let Some(name) = self.machines.selected.clone() {
+            self.mermaid.cancel();
             self.checkins.close();
             self.prepare_limits(cx);
             window.set_window_title(&format!("docket · {name}"));
@@ -642,6 +643,7 @@ impl Render for Shell {
                 .font_family(ui_font);
         }
         window.set_window_title("docket");
+        self.prepare_mermaid(t, cx);
         self.prepare_local(start, t, window, cx);
         let mut header = self.top_bar(t, cx);
         let mut body = self.panes(t, window, cx);

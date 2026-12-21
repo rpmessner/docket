@@ -46,6 +46,7 @@ mod list;
 mod machines;
 mod markdown;
 mod menu;
+mod mermaid;
 mod model;
 mod navigation;
 mod number;
@@ -121,6 +122,7 @@ struct Shell {
     selected: Option<String>,
     document: Option<String>,
     drawer: drawer::Sections,
+    mermaid: mermaid::Reader,
     inbox: questions::Inbox,
     results: results::Results,
     steps: steps::Panel,
@@ -315,6 +317,7 @@ impl Shell {
             selected: None,
             document: None,
             drawer: drawer::Sections::default(),
+            mermaid: mermaid::Reader::default(),
             inbox: questions::Inbox::default(),
             results: results::Results::default(),
             steps: steps::Panel::default(),
