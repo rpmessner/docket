@@ -67,12 +67,11 @@ mod tests {
         let server = std::thread::spawn(move || {
             for _ in 0..2 {
                 let socket = listener.accept().expect("accept").0.into();
-                assert!(matches!(
-                    docket_wire::read::<Request>(&socket).expect("request").0,
-                    Request::State
-                ));
-                docket_wire::write(
+                let (request, format) = docket_wire::read_request(&socket).expect("request");
+                assert!(matches!(request, Request::State));
+                docket_wire::write_reply(
                     &socket,
+                    format,
                     &Reply::State(Box::new(WindowState {
                         pid,
                         machine: "Local".into(),
@@ -109,12 +108,11 @@ mod tests {
         let server = std::thread::spawn(move || {
             let (socket, _) = listener.accept().expect("accept");
             let socket = socket.into();
-            assert!(matches!(
-                docket_wire::read::<Request>(&socket).expect("request").0,
-                Request::State
-            ));
-            docket_wire::write(
+            let (request, format) = docket_wire::read_request(&socket).expect("request");
+            assert!(matches!(request, Request::State));
+            docket_wire::write_reply(
                 &socket,
+                format,
                 &Reply::State(Box::new(WindowState {
                     pid: 43,
                     ..WindowState::default()
@@ -131,6 +129,34 @@ mod tests {
                 .expect("stderr")
                 .contains("unexpected window reply")
         );
+    }
+
+    #[test]
+    fn returns_the_entire_large_window_state() {
+        let dir = runtime();
+        let listener = UnixListener::bind(dir.path().join("docket/42.sock")).expect("bind");
+        let screen = "界".repeat(20_000);
+        let sent = screen.clone();
+        let server = std::thread::spawn(move || {
+            let socket = listener.accept().expect("accept").0.into();
+            let (request, format) = docket_wire::read_request(&socket).expect("request");
+            assert!(matches!(request, Request::State));
+            docket_wire::write_reply(
+                &socket,
+                format,
+                &Reply::State(Box::new(WindowState {
+                    pid: 42,
+                    screen: sent,
+                    ..WindowState::default()
+                })),
+                &[],
+            )
+        });
+        let result = ui(&dir).arg("state").output().expect("state");
+        let written = server.join().expect("server");
+        assert!(result.status.success(), "{result:?}; write: {written:?}");
+        let state: WindowState = serde_json::from_slice(&result.stdout).expect("state JSON");
+        assert_eq!(state.screen, screen);
     }
 
     #[test]
@@ -185,12 +211,14 @@ mod tests {
             for _ in 0..2 {
                 let (socket, _) = second.accept().expect("accept");
                 let socket = socket.into();
+                let (request, format) = docket_wire::read_request(&socket).expect("request");
                 assert!(matches!(
-                    docket_wire::read::<Request>(&socket).expect("request").0,
-                    Request::Send(_)
+                    request,
+                    Request::Send(docket_wire::Action::Graph(None))
                 ));
-                docket_wire::write(
+                docket_wire::write_reply(
                     &socket,
+                    format,
                     &Reply::State(Box::new(WindowState {
                         pid: 19,
                         ..WindowState::default()

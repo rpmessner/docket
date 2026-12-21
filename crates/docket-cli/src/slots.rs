@@ -16,6 +16,7 @@ use docket_core::{
         inputs, notice,
         reading::{self, Action, Allocation, CollisionProject, Reading, Refusal, Seen, Usage},
     },
+    work_approval::{self, Visual},
 };
 use jiff::{Timestamp, Unit, tz::TimeZone};
 
@@ -648,6 +649,7 @@ fn rank(
     let unblocks = inputs::unblock_counts(&repos);
     let zone = TimeZone::system();
     let mut startable = Vec::new();
+    let mut specified = BTreeSet::new();
     let mut staying = Vec::new();
     let mut review = Vec::new();
     let mut done = BTreeSet::new();
@@ -674,7 +676,17 @@ fn rank(
         for ticket in project.repo.ready_go_with_live(None, None, Some(&none)) {
             let terminal = project.facts.terminal(ticket);
             let (into, kind) = match project.facts.base_pickup(ticket) {
-                Pickup::Unclaimed => (&mut startable, JobKind::New),
+                Pickup::Unclaimed => {
+                    if ticket.labels.iter().any(|label| label == "design")
+                        && matches!(
+                            work_approval::check(ticket).visual,
+                            Some(Visual::Specified(_))
+                        )
+                    {
+                        specified.insert(ticket.id.clone());
+                    }
+                    (&mut startable, JobKind::New)
+                }
                 Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => {
                     (&mut staying, JobKind::New)
                 }
@@ -711,7 +723,28 @@ fn rank(
         }
     }
     let working = herdr::building_ids(&snapshot.builds);
-    let running: Vec<Occupied> = Limits::default()
+    let running = running_slots(snapshot);
+    let reports = report_rounds(history, action, &repos);
+    let seen = Seen {
+        now: whole_second(Timestamp::now()),
+        settings,
+        working: &working,
+        live_builds: &snapshot.live_build_turns(),
+        running: &running,
+        startable: &startable,
+        specified: &specified,
+        staying: &staying,
+        review: &review,
+        done: &done,
+        reports: &reports,
+        built: &built,
+        coordinator,
+    };
+    reading::read_with_collisions(history, &seen, action, collision)
+}
+
+fn running_slots(snapshot: &Snapshot) -> Vec<Occupied> {
+    Limits::default()
         .capacity(None, None, Some(&snapshot.builds))
         .ids
         .unwrap_or_default()
@@ -723,23 +756,7 @@ fn rank(
                 .to_owned(),
             ticket,
         })
-        .collect();
-    let reports = report_rounds(history, action, &repos);
-    let seen = Seen {
-        now: whole_second(Timestamp::now()),
-        settings,
-        working: &working,
-        live_builds: &snapshot.live_build_turns(),
-        running: &running,
-        startable: &startable,
-        staying: &staying,
-        review: &review,
-        done: &done,
-        reports: &reports,
-        built: &built,
-        coordinator,
-    };
-    reading::read_with_collisions(history, &seen, action, collision)
+        .collect()
 }
 
 /// Stored Jev sizes. Reading capacity never scores; unreadable records rank as medium.
