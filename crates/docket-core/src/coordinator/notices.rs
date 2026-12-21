@@ -162,9 +162,11 @@ mod tests {
                 .success()
         );
         Repository::init(&root, "ex").unwrap();
-        fs::write(
-            root.join("tickets/ex-42.md"),
-            "---\nid: ex-42\ntitle: Build\ntype: task\nstatus: open\npriority: 2\nparent: null\n\
+        let tickets = root.join("tickets");
+        docket_platform::write_private_atomic(
+            &tickets,
+            &tickets.join("ex-42.md"),
+            b"---\nid: ex-42\ntitle: Build\ntype: task\nstatus: open\npriority: 2\nparent: null\n\
              blocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\n\
              created: 2026-12-20\nclosed: null\nclose_reason: null\n---\n",
         )
@@ -176,19 +178,16 @@ mod tests {
         let worktree = home.join("x");
         let mut snapshot = Snapshot::default();
         for (address, labels, cwd) in [
-            (
-                "t1",
-                serde_json::json!({"role": "coordinator", "scope": "ex-99"}),
-                &root,
-            ),
-            ("t2", serde_json::json!({"role": "coordinator"}), &root),
-            ("t3", serde_json::json!({"ticket": id}), &worktree),
+            ("t1", r#"{"role":"coordinator","scope":"ex-99"}"#, &root),
+            ("t2", r#"{"role":"coordinator"}"#, &root),
+            ("t3", r#"{"ticket":"ex-42"}"#, &worktree),
         ] {
-            let terminal: Terminal = serde_json::from_value(serde_json::json!({
-                "state": "live", "cwd": cwd, "labels": labels,
-                "foreground": {"name": "pi"}, "status": {"app": "pi", "state": "idle"}
-            }))
+            let mut terminal: Terminal = serde_json::from_str(
+                r#"{"state":"live","foreground":{"name":"pi"},"status":{"app":"pi","state":"idle"}}"#,
+            )
             .unwrap();
+            terminal.cwd = Some(cwd.clone());
+            terminal.labels = Some(serde_json::from_str(labels).unwrap());
             snapshot.terminals.insert(address.into(), terminal);
         }
         let live = Ok(snapshot);
@@ -202,7 +201,12 @@ mod tests {
             ("~user/x".to_owned(), "t2"),
         ] {
             let record = include_str!("../doc/fixtures/round.txt").replace("/work/example", &path);
-            fs::write(folder.join("loop.md"), record).unwrap();
+            docket_platform::write_private_atomic(
+                &folder,
+                &folder.join("loop.md"),
+                record.as_bytes(),
+            )
+            .unwrap();
             assert_eq!(
                 config.notices(&root, &live).ticket(Some(id)).own_address(),
                 Some(owner),

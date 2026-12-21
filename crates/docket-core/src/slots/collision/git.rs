@@ -480,9 +480,11 @@ mod tests {
         let root = root.canonicalize().unwrap();
         git(&root, &["init", "-qb", "main"]);
         Repository::init(&root, "ex").unwrap();
-        fs::write(
-            root.join("tickets/ex-42.md"),
-            "---\nid: ex-42\ntitle: Build\ntype: task\nstatus: open\npriority: 2\nparent: null\n\
+        let tickets = root.join("tickets");
+        docket_platform::write_private_atomic(
+            &tickets,
+            &tickets.join("ex-42.md"),
+            b"---\nid: ex-42\ntitle: Build\ntype: task\nstatus: open\npriority: 2\nparent: null\n\
              blocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\n\
              created: 2026-12-20\nclosed: null\nclose_reason: null\n---\n",
         )
@@ -500,7 +502,8 @@ mod tests {
             &root,
             &["worktree", "add", "-qb", "custom-branch", "../build"],
         );
-        fs::write(tree.join("shared.rs"), "dirty file\n").unwrap();
+        docket_platform::write_private_atomic(&tree, &tree.join("shared.rs"), b"dirty file\n")
+            .unwrap();
         let project = Repository::load(&root).unwrap();
         let folder = root.join("builds/ex-42");
         fs::create_dir_all(&folder).unwrap();
@@ -515,7 +518,7 @@ mod tests {
                 "# Loop: ex-42\n- Build name: build\n- Tickets: ex-42\n- Worktree: {worktree}\n\
                  - Branch: custom-branch\n- Base SHA: {base}\n- Coordinator: t1\n- Author: coordinator\n"
             );
-            fs::write(&loop_path, &text).unwrap();
+            docket_platform::write_private_atomic(&folder, &loop_path, text.as_bytes()).unwrap();
             let seen = snapshot(&project, None, &BTreeMap::new(), |_| BTreeMap::new());
             let build = seen
                 .builds

@@ -18,7 +18,7 @@ fn reading_a_loop_expands_path_fields_but_leaves_the_record_unchanged() {
     std::fs::create_dir_all(&folder).unwrap();
     let text = home_relative_round();
     let file = folder.join("loop.md");
-    std::fs::write(&file, &text).unwrap();
+    docket_platform::write_private_atomic(&folder, &file, text.as_bytes()).unwrap();
     let record = super::read_loop_in(&root, "ex-42").unwrap();
     let json = serde_json::to_value(record).unwrap();
     let home = docket_platform::expand_home("~".into());
@@ -32,7 +32,7 @@ fn reading_a_loop_expands_path_fields_but_leaves_the_record_unchanged() {
         .replace("Worktree: ~/x", "Worktree: ~user/x")
         .replace("Brief: ~\n", "Brief: ./~/brief.md\n")
         .replace("Report: ~/report.md", "Report: reports/~/report.md");
-    std::fs::write(&file, literals).unwrap();
+    docket_platform::write_private_atomic(&folder, &file, literals.as_bytes()).unwrap();
     let json = serde_json::to_value(super::read_loop_in(&root, "ex-42").unwrap()).unwrap();
     assert_eq!(json["worktree"], "~user/x");
     assert_eq!(json["brief"], "./~/brief.md");
