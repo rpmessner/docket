@@ -2,7 +2,7 @@
 id: docket-xg4.37.1
 title: "Board: where a ticket waiting for a build slot sits"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 481."
+stage: "end"
 ---
 
 ## For you

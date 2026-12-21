@@ -135,8 +135,9 @@ fn keyboard_jump_and_escape() {
 }
 
 #[test]
-fn zoom_matches_wheel_and_reset_restores_fit() {
+fn zoom_matches_wheel_and_fit_restores_the_whole_map() {
     let mut s = graph(658.);
+    s.hit("Fit");
     let fit = s.state();
     for (name, direction, limit) in [("Zoom in", 1., 300), ("Zoom out", -1., 25)] {
         let position = s.bounds("Graph surface").center().map(|v| v.floor());
@@ -148,7 +149,7 @@ fn zoom_matches_wheel_and_reset_restores_fit() {
         s.draw();
         let wheel = s.state();
         assert_ne!(wheel.zoom, fit.zoom);
-        s.hit("Reset view");
+        s.hit("Fit");
         assert_eq!((s.state().zoom, s.state().pan), (fit.zoom, fit.pan));
         s.hit(name);
         assert_eq!((s.state().zoom, s.state().pan), (wheel.zoom, wheel.pan));
@@ -156,7 +157,7 @@ fn zoom_matches_wheel_and_reset_restores_fit() {
             s.hit(name);
         }
         assert_eq!(s.state().zoom, Some(limit));
-        s.hit("Reset view");
+        s.hit("Fit");
         assert_eq!((s.state().zoom, s.state().pan), (fit.zoom, fit.pan));
     }
 }
@@ -169,7 +170,7 @@ fn graph_control_geometry() {
     for width in [480., 548., 550., 658., 1198.] {
         let mut s = sample(width, false, &[(id, long, "bwbrd", [long; 5])], 760.);
         s.graph();
-        check_row(&mut s, width);
+        check_row(&mut s);
         s.hit("1 of 1");
         let item = s.bounds("Jump to docket-dnc.37");
         assert!(item.left() >= px(0.) && item.right() <= px(width));
@@ -189,11 +190,11 @@ fn graph_control_geometry() {
             );
         });
         s.draw();
-        check_row(&mut s, width);
+        check_row(&mut s);
     }
 }
 
-fn check_row(s: &mut Session, width: f32) {
+fn check_row(s: &mut Session) {
     let title = s.bounds("Graph title");
     let counts = s.bounds("Graph counts");
     let nav = s.bounds("Graph navigation");
@@ -201,17 +202,13 @@ fn check_row(s: &mut Session, width: f32) {
     let pane = s.bounds("Graph surface");
     assert!(s.bounds("Epic map").left() >= pane.left());
     assert!(s.bounds("Epic map").right() <= title.left());
-    assert!(title.right() <= counts.left() && counts.right() <= px(width));
-    assert!(nav.right() <= zoom.left() && zoom.right() <= pane.right());
-    if width >= 548. {
-        assert!(counts.right() <= nav.left());
-        assert_eq!(title.center().y.round(), zoom.center().y.round());
-    } else {
-        assert!(counts.bottom() <= nav.top());
-    }
+    assert!(title.right() <= nav.left() && nav.right() <= pane.right());
+    assert!(counts.right() <= zoom.left() && zoom.right() <= pane.right());
+    assert!(nav.bottom() <= counts.top());
+    assert_eq!(counts.center().y.round(), zoom.center().y.round());
     for (group, buttons) in [
         (nav, ["Previous epic", "1 of 1", "Next epic"]),
-        (zoom, ["Zoom out", "Reset view", "Zoom in"]),
+        (zoom, ["Zoom out", "Zoom in", "Fit"]),
     ] {
         let mut end = group.left();
         for label in buttons {
