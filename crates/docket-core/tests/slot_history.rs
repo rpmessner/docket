@@ -487,11 +487,8 @@ mod tests {
         );
     }
 
-    /// The finishing ask replaced nwi.11's interim rule: a stopped build waits
-    /// for its coordinator's ask, terminal or not. Only a done build's ticket
-    /// waits again by itself, as a new job.
     #[test]
-    fn a_stopped_build_waits_for_its_coordinators_ask() {
+    fn a_stopped_build_with_unknown_report_evidence_waits_for_an_ask() {
         let slots = settings(2, &[]);
         let history = vec![
             line("docket-1", Event::Granted),
@@ -506,13 +503,13 @@ mod tests {
             read_at("2026-12-19T11:00:00Z", &history, &slots, &no_terminal)
                 .lines
                 .is_empty(),
-            "a stopped build with no terminal left does not rejoin as a new start"
+            "no terminal does not prove there is no report"
         );
         let running = &history[..2];
         assert_eq!(
             events(&read_at("2026-12-19T11:00:00Z", running, &slots, &no_terminal).lines),
             [("docket-1", Event::Freed)],
-            "a build whose terminal is gone is freed and waits for the ask"
+            "the read that first sees the terminal gone frees the slot"
         );
         let idle_terminal = World {
             staying: vec!["docket-1"],
