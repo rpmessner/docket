@@ -4,6 +4,7 @@ mod screen;
 
 mod terminal;
 use data::{Item, Key, Snapshot};
+use docket_platform::terminal::dimensions;
 use std::{
     io::{self, IsTerminal, Write},
     sync::mpsc::{self, Receiver, TryRecvError},
@@ -165,7 +166,7 @@ pub(super) fn run() -> io::Result<()> {
     let _session = Session::enter()?;
     let mut out = io::stdout().lock();
     let mut input = terminal::Keys::default();
-    let mut size = terminal::size()?;
+    let mut size = dimensions()?;
     let mut view = View::new();
     let mut status = "working";
     publish_status(&mut out, status)?;
@@ -202,9 +203,9 @@ pub(super) fn run() -> io::Result<()> {
                 }
             }
         }
-        let dimensions = terminal::size()?;
-        if dimensions != size {
-            size = dimensions;
+        let current_size = dimensions()?;
+        if current_size != size {
+            size = current_size;
             draw = true;
         }
         if reader.is_none() && (read_requested || settled_at.elapsed() >= PERIOD) {

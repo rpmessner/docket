@@ -52,6 +52,12 @@ pub fn approval_image(root: &std::path::Path, image: &str) -> Option<Command> {
     )))
 }
 
+/// Build a read-only command for an image accepted by the forge picture viewer.
+#[must_use]
+pub fn picture_command(url: &str) -> Option<Command> {
+    endpoint(url).map(|endpoint| image_command(&endpoint))
+}
+
 fn image_command(endpoint: &str) -> Command {
     command(&[
         "api",

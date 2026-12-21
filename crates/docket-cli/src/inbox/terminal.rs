@@ -1,9 +1,6 @@
 //! The handful of VT keys used by inbox. Paste is consumed without storing its contents.
 use super::Event;
-use rustix::{
-    event::{PollFd, PollFlags, Timespec, poll},
-    termios::{self, OptionalActions, Termios},
-};
+use docket_platform::terminal::{RawMode, read_ready};
 use std::{
     io::{self, Write},
     time::{Duration, Instant},
@@ -13,15 +10,14 @@ const ESCAPE_DELAY: Duration = Duration::from_millis(50);
 const PASTE_END: &[u8] = b"\x1b[201~";
 
 #[derive(Debug)]
-pub(super) struct Session(Termios);
+pub(super) struct Session {
+    _mode: RawMode,
+}
 impl Session {
     pub(super) fn enter() -> io::Result<Self> {
-        let stdin = io::stdin();
-        let original = termios::tcgetattr(&stdin)?;
-        let mut raw = original.clone();
-        raw.make_raw();
-        termios::tcsetattr(&stdin, OptionalActions::Flush, &raw)?;
-        let session = Self(original);
+        let session = Self {
+            _mode: RawMode::enter()?,
+        };
         control(b"\x1b[?1049h\x1b[?25l\x1b[?2004h")?;
         Ok(session)
     }
@@ -29,12 +25,6 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         drop(control(b"\x1b[?2004l\x1b[?25h\x1b[?1049l"));
-        if let Err(error) = termios::tcsetattr(io::stdin(), OptionalActions::Flush, &self.0) {
-            drop(writeln!(
-                io::stderr().lock(),
-                "Could not restore terminal mode: {error}"
-            ));
-        }
     }
 }
 
@@ -42,11 +32,6 @@ fn control(bytes: &[u8]) -> io::Result<()> {
     let mut out = io::stdout().lock();
     out.write_all(bytes)?;
     out.flush()
-}
-
-pub(super) fn size() -> io::Result<(u16, u16)> {
-    let size = termios::tcgetwinsize(io::stdout())?;
-    Ok((size.ws_col, size.ws_row))
 }
 
 #[derive(Debug)]
@@ -135,14 +120,9 @@ impl Keys {
         } else {
             wait
         };
-        let stdin = io::stdin();
-        let mut fds = [PollFd::new(&stdin, PollFlags::IN)];
-        let timeout = Timespec {
-            tv_sec: i64::try_from(wait.as_secs()).map_err(io::Error::other)?,
-            tv_nsec: wait.subsec_nanos().into(),
-        };
-        match poll(&mut fds, Some(&timeout)) {
-            Ok(0) | Err(rustix::io::Errno::INTR) => {
+        let mut bytes = [0; 1024];
+        match read_ready(&mut bytes, wait)? {
+            None => {
                 if matches!(self.state, Decoding::Escape(since) if since.elapsed() >= ESCAPE_DELAY)
                 {
                     self.state = Decoding::Key;
@@ -150,21 +130,12 @@ impl Keys {
                 }
                 Ok(Vec::new())
             }
-            Ok(_) => {
-                let mut bytes = [0; 1024];
-                // Read the descriptor directly: std::io::Stdin can retain bytes
-                // in its buffer after the descriptor stops polling as readable.
-                let count = rustix::io::read(&stdin, &mut bytes)?;
-                if count == 0 {
-                    return Ok(vec![Input::Quit]);
-                }
-                Ok(bytes
-                    .into_iter()
-                    .take(count)
-                    .filter_map(|b| self.byte(b))
-                    .collect())
-            }
-            Err(error) => Err(error.into()),
+            Some(0) => Ok(vec![Input::Quit]),
+            Some(count) => Ok(bytes
+                .into_iter()
+                .take(count)
+                .filter_map(|b| self.byte(b))
+                .collect()),
         }
     }
 }

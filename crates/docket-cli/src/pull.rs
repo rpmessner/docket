@@ -240,7 +240,6 @@ fn open_verdict(store: &Store<'_>, live: &Live, fields: &str) -> Result<Allowed,
 
 /// Read the verdict without the ordinary CLI lookup's finish notices or hold cleanup.
 /// Never interpret a verdict for a different listed head as an invitation to approve.
-#[cfg(unix)]
 pub(super) fn inbox_needs_approval(
     store: &Store<'_>,
     row: &docket_core::owner_ops::pull_listing::PullMetadata,

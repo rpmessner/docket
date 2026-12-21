@@ -19,11 +19,11 @@ async-io = { version = "2.6", optional = true }
 gpui = { version = "0.3", optional = true }
 gpui_platform = { version = "0.3", features = ["test-support"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
-rustix = { version = "1.1", features = ["fs", "process"], optional = true }
+rustix = { version = "1.1", features = ["event", "fs", "process", "termios"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.30", default-features = false, features = ["socket"], optional = true }
-rustix = { version = "1.1", features = ["net", "termios"], optional = true }
+rustix = { version = "1.1", features = ["net"], optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 serde_json = { version = "1.0", optional = true }
 gpui_platform = { version = "0.3", features = ["wayland"], optional = true }

@@ -49,20 +49,13 @@ fn picture(root: &Path, url: &str, source: Source) -> Result<bool, ()> {
             bytes
         }
         Source::PrAssets => {
-            let request = forge::endpoint(url).ok_or(())?;
+            let command = forge::picture_command(url).ok_or(())?;
             forge::response(checkout::run(
                 root,
                 None,
                 Duration::from_secs(12),
                 PICTURE_BYTES.saturating_add(1),
-                forge::command(&[
-                    "api",
-                    "-H",
-                    "Accept: application/vnd.github.raw",
-                    &request,
-                    "--hostname",
-                    "github.com",
-                ]),
+                command,
             ))
             .map_err(|_error| ())?
         }
