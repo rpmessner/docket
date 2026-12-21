@@ -42,9 +42,10 @@ def scratch_env(root):
                 GIT_CONFIG_GLOBAL='/dev/null')
 
 
-def capture(root, docket, helper):
-    env = scratch_env(root)
-    fixture(root, docket, env)
+def capture(root, docket, helper, slug, image):
+    runtime = root / slug
+    runtime.mkdir(mode=0o700)
+    env = dict(scratch_env(root), XDG_RUNTIME_DIR=str(runtime))
     with subprocess.Popen([docket, 'ui'], cwd=root, env=env, stdin=subprocess.DEVNULL) as app:
         try:
             control = dict(env, DOCKET_WINDOW_PID=str(app.pid))
@@ -59,8 +60,8 @@ def capture(root, docket, helper):
                 raise RuntimeError('The scratch window did not load Orchard.')
             subprocess.run([docket, 'ui', 'send', 'backlog'], cwd=root, env=control,
                            check=True, timeout=5, stdout=subprocess.DEVNULL)
-            subprocess.run([helper, str(app.pid), docket, root], cwd=root, env=env,
-                           check=True, timeout=45)
+            subprocess.run([helper, str(app.pid), docket, slug, image], cwd=root, env=env,
+                           check=True, timeout=25)
         finally:
             if app.poll() is None:
                 app.terminate()
@@ -76,6 +77,26 @@ def appearance(helper):
     if style not in ('light', 'dark'):
         raise RuntimeError('Could not determine the current macOS appearance.')
     return style
+
+
+def capture_manifest(root, docket, helper, output, style):
+    rows = [(slug, output / slug / f'standard-{style}.png') for slug in MENUS]
+    if any(path.exists() for _, path in rows):
+        raise RuntimeError(f'Move the old {style} captures out of {output} before rerunning.')
+    for slug, path in rows:
+        if appearance(helper) != style:
+            raise RuntimeError(f'macOS appearance changed before {slug}; earlier captures kept.')
+        draft = root / f'{slug}.png'
+        capture(root, docket, helper, slug, draft)
+        if appearance(helper) != style:
+            raise RuntimeError(f'macOS appearance changed during {slug}; earlier captures kept.')
+        content = draft.read_bytes()
+        if not content.startswith(b'\x89PNG\r\n\x1a\n'):
+            raise RuntimeError(f'{slug} did not produce a PNG.')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('xb') as image:
+            image.write(content)
+        print(path, flush=True)
 
 
 def interrupted(_number, _frame):
@@ -99,18 +120,10 @@ def main():
         jobs = str(max(1, (os.cpu_count() or 1) // 4))
         subprocess.run(['nice', '-n', '19', 'cargo', 'build', '--locked', '-p', 'docket-cli',
                         '--jobs', jobs, '--target-dir', target], cwd=SOURCE, check=True)
+        docket = target / 'debug/docket'
         style = appearance(helper)
-        rows = [(slug, output / slug / f'standard-{style}.png') for slug in MENUS]
-        if any(path.exists() for _, path in rows):
-            raise RuntimeError(f'Move the old {style} captures out of {output} before rerunning.')
-        capture(root, target / 'debug/docket', helper)
-        if appearance(helper) != style:
-            raise RuntimeError('macOS appearance changed during capture; no images were published.')
-        for slug, path in rows:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open('xb') as image:
-                image.write((root / f'{slug}.png').read_bytes())
-            print(path.relative_to(SOURCE))
+        fixture(root, docket, scratch_env(root))
+        capture_manifest(root, docket, helper, output, style)
 
 
 if __name__ == '__main__':

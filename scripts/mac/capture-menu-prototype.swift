@@ -1,4 +1,4 @@
-// Throwaway docket-e8q helper. Input and window capture are scoped to the scratch PID.
+// Throwaway docket-e8q helper; only the frontmost scratch PID is driven.
 import AppKit
 import ApplicationServices
 import ImageIO
@@ -9,6 +9,12 @@ private struct Refusal: LocalizedError {
     let errorDescription: String?
     init(_ message: String) { errorDescription = message }
 }
+
+private let menus = [
+    ("docket-menu", "docket", ["Hide docket", "Quit docket"]),
+    ("edit-menu", "Edit", ["Cut", "Copy", "Paste", "Select All"]),
+    ("window-menu", "Window", ["Minimize", "Close Window"]),
+]
 
 private func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
     var value: CFTypeRef?
@@ -26,18 +32,6 @@ private func frame(_ element: AXUIElement) -> CGRect? {
     return CGRect(origin: origin, size: extent)
 }
 
-@available(macOS 14.2, *)
-private func shot(_ rect: CGRect, _ filter: SCContentFilter) async throws -> CGImage {
-    let config = SCStreamConfiguration()
-    let scale = CGFloat(filter.pointPixelScale)
-    config.sourceRect = rect
-    config.width = Int((rect.width * scale).rounded())
-    config.height = Int((rect.height * scale).rounded())
-    config.showsCursor = false
-    config.includeChildWindows = true
-    return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-}
-
 @main
 struct CaptureMenuPrototype {
     @MainActor
@@ -53,11 +47,12 @@ struct CaptureMenuPrototype {
                 print(style == "Dark" ? "dark" : "light")
                 return
             }
-            guard args.count == 4, let pid = pid_t(args[1]), pid > 1 else {
-                throw Refusal("Missing scratch PID, executable, or output directory.")
+            guard args.count == 5, let pid = pid_t(args[1]), pid > 1,
+                  let (_, name, expectedRows) = menus.first(where: { $0.0 == args[3] }) else {
+                throw Refusal("Expected a scratch PID, executable, menu slug and PNG path.")
             }
             let executable = URL(fileURLWithPath: args[2]).resolvingSymlinksInPath()
-            try await capture(pid, executable, URL(fileURLWithPath: args[3], isDirectory: true))
+            try await capture(pid, executable, name, expectedRows, URL(fileURLWithPath: args[4]))
         } catch {
             FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
             exit(1)
@@ -66,7 +61,8 @@ struct CaptureMenuPrototype {
 
     @available(macOS 14.2, *)
     @MainActor
-    private static func capture(_ pid: pid_t, _ executable: URL, _ output: URL) async throws {
+    private static func capture(_ pid: pid_t, _ executable: URL, _ name: String,
+                                _ expectedRows: [String], _ output: URL) async throws {
         func requireFront() throws {
             guard let front = NSWorkspace.shared.frontmostApplication,
                   front.processIdentifier == pid,
@@ -83,10 +79,20 @@ struct CaptureMenuPrototype {
               let screen = NSScreen.screens.first else {
             throw Refusal("No scratch window or native menu bar on the primary display.")
         }
+        let itemsWithTitles = try menus.map { _, title, _ in
+            guard let item = items.first(where: { (attribute($0, kAXTitleAttribute) as String?)?.lowercased() == title.lowercased() }),
+                  let bounds = frame(item) else { throw Refusal("Could not find native menu \(title).") }
+            return (title, item, bounds)
+        }
+        guard let (_, item, _) = itemsWithTitles.first(where: { $0.0 == name }),
+              let titleEdge = itemsWithTitles.map({ $0.2.maxX }).max() else {
+            throw Refusal("Could not locate \(name) in the menu bar.")
+        }
         let barHeight = (screen.frame.maxY - screen.visibleFrame.maxY).rounded(.down)
         var origin = CGPoint(x: 0, y: barHeight)
         var size = CGSize(width: 980, height: 640)
-        guard barHeight > 0, screen.frame.width >= size.width,
+        let region = CGRect(x: 0, y: 0, width: 540, height: 420)
+        guard barHeight > 0, titleEdge < region.maxX, screen.frame.width >= size.width,
               screen.visibleFrame.height >= size.height,
               let axOrigin = AXValueCreate(.cgPoint, &origin), let axSize = AXValueCreate(.cgSize, &size),
               AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, axSize) == .success,
@@ -94,61 +100,88 @@ struct CaptureMenuPrototype {
             throw Refusal("Use a primary display that fits a 980×640 pt window below a visible menu bar.")
         }
         try await Task.sleep(nanoseconds: 400_000_000)
-
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }),
-              let scratch = content.applications.first(where: { $0.processID == pid }),
               let appWindow = content.windows.first(where: { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }),
-              appWindow.frame.size == size, appWindow.frame.origin == origin else {
+              appWindow.frame == CGRect(origin: origin, size: size) else {
             throw Refusal("Could not resolve the fixed scratch window on the primary display.")
         }
-        let menus = [("docket", "docket-menu"), ("Edit", "edit-menu"), ("Window", "window-menu")]
-        let targets = try menus.map { name, slug in
-            guard let item = items.first(where: { (attribute($0, kAXTitleAttribute) as String?)?.lowercased() == name.lowercased() }),
-                  let bounds = frame(item) else { throw Refusal("Could not find native menu \(name).") }
-            return (name, slug, item, bounds)
+
+        try requireFront()
+        let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        guard pressed == .success || pressed == .cannotComplete else { throw Refusal("Could not open \(name).") }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        guard let children: [AXUIElement] = attribute(item, kAXChildrenAttribute), let submenu = children.first,
+              let rows: [AXUIElement] = attribute(submenu, kAXChildrenAttribute) else {
+            throw Refusal("No accessible rows in \(name).")
         }
-        let rightEdge = targets.map { $0.3.maxX }.max()?.rounded(.up) ?? 0
-        guard rightEdge > 0, rightEdge <= size.width else { throw Refusal("Unexpected menu bar geometry.") }
-        // A window-ID-only shot drops AppKit's separate menu popup. Include only the scratch app
-        // and the left strip of the system menu bar; never capture full-display pixels or status items.
-        let filter = SCContentFilter(display: display, including: [scratch], exceptingWindows: [])
-        let barRect = CGRect(x: 0, y: 0, width: rightEdge, height: barHeight)
-        for (name, slug, item, _) in targets {
-            try requireFront()
-            let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString)
-            guard pressed == .success || pressed == .cannotComplete else { throw Refusal("Could not open \(name).") }
-            try await Task.sleep(nanoseconds: 400_000_000)
-            guard let children: [AXUIElement] = attribute(item, kAXChildrenAttribute), let submenu = children.first,
-                  let rows: [AXUIElement] = attribute(submenu, kAXChildrenAttribute),
-                  let first = rows.first, frame(first) != nil else { throw Refusal("Could not confirm \(name) opened.") }
-            try requireFront()
-            filter.includeMenuBar = true
-            let top = try await shot(barRect, filter)
-            try requireFront()
-            filter.includeMenuBar = false
-            let body = try await shot(appWindow.frame, filter)
-            try requireFront()
-            let height = body.height + top.height
-            guard let canvas = CGContext(data: nil, width: body.width, height: height, bitsPerComponent: 8,
-                                         bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-                throw Refusal("Could not allocate the scratch screenshot.")
+        let rowFrames = try expectedRows.map { title in
+            guard let row = rows.first(where: { (attribute($0, kAXTitleAttribute) as String?) == title }),
+                  let bounds = frame(row), region.contains(bounds), bounds.minY >= barHeight else {
+                throw Refusal("\(name) is missing a visible row for \(title).")
             }
-            canvas.draw(body, in: CGRect(x: 0, y: 0, width: body.width, height: body.height))
-            canvas.draw(top, in: CGRect(x: 0, y: body.height, width: top.width, height: top.height))
-            guard let image = canvas.makeImage(),
-                  let png = CGImageDestinationCreateWithURL(output.appendingPathComponent("\(slug).png") as CFURL,
-                                                           UTType.png.identifier as CFString, 1, nil) else {
-                throw Refusal("Could not write \(slug).png.")
-            }
-            CGImageDestinationAddImage(png, image, nil)
-            guard CGImageDestinationFinalize(png) else { throw Refusal("Could not save \(slug).png.") }
-            if AXUIElementPerformAction(submenu, kAXCancelAction as CFString) != .success {
-                // Escape goes only to the scratch process, never to the desktop event stream.
-                CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)?.postToPid(pid)
-                CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: false)?.postToPid(pid)
-            }
+            return bounds
         }
+        print("AX \(name): \(expectedRows.joined(separator: ", "))")
+
+        let body = region.intersection(appWindow.frame)
+        func requireUnobstructedMenu() throws {
+            try requireFront()
+            guard frame(window) == appWindow.frame else {
+                throw Refusal("The scratch window moved during \(name) capture.")
+            }
+            guard let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .excludeDesktopElements],
+                                                       appWindow.windowID) as? [[String: Any]] else {
+                throw Refusal("Could not check which windows overlap the scratch capture.")
+            }
+            var sawPopup = false
+            for metadata in above {
+                guard let rect = metadata[kCGWindowBounds as String] as? [String: Any],
+                      let bounds = CGRect(dictionaryRepresentation: rect as CFDictionary),
+                      bounds.intersects(body),
+                      (metadata[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { continue }
+                guard (metadata[kCGWindowOwnerPID as String] as? Int32) == pid else {
+                    throw Refusal("Another window overlaps the scratch capture; no PNG saved for \(name).")
+                }
+                sawPopup = sawPopup || rowFrames.allSatisfy {
+                    bounds.contains(CGPoint(x: $0.midX, y: $0.midY))
+                }
+            }
+            guard sawPopup else { throw Refusal("\(name) has rows, but its popup is not on screen.") }
+        }
+        try requireUnobstructedMenu()
+
+        // A display crop preserves the system menu bar and popup in the same frame.
+        // An app-only filter omits the native menu-bar layer even when its popup is present.
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        filter.includeMenuBar = true
+        let scale = CGFloat(filter.pointPixelScale)
+        let config = SCStreamConfiguration()
+        config.sourceRect = region
+        config.width = Int((region.width * scale).rounded())
+        config.height = Int((region.height * scale).rounded())
+        config.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        try requireUnobstructedMenu()
+        try save(image, output: output, barHeight: barHeight * scale, titleEdge: ceil(titleEdge * scale))
+    }
+
+    private static func save(_ image: CGImage, output: URL, barHeight: CGFloat, titleEdge: CGFloat) throws {
+        guard let canvas = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                     bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw Refusal("Could not allocate the scratch screenshot.")
+        }
+        let width = CGFloat(image.width)
+        let height = CGFloat(image.height)
+        canvas.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        // Keep only the app titles in the bar, not the owner's system status items.
+        canvas.clear(CGRect(x: titleEdge, y: height - barHeight, width: width - titleEdge, height: barHeight))
+        guard let cropped = canvas.makeImage(),
+              let png = CGImageDestinationCreateWithURL(output as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            throw Refusal("Could not write \(output.lastPathComponent).")
+        }
+        CGImageDestinationAddImage(png, cropped, nil)
+        guard CGImageDestinationFinalize(png) else { throw Refusal("Could not save \(output.lastPathComponent).") }
     }
 }
