@@ -2,7 +2,7 @@
 id: docket-nwi.28
 title: "An owner-urgent ticket waits behind the whole slot queue"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 476."
+stage: "end"
 ---
 
 ## For you
