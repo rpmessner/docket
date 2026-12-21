@@ -34,6 +34,7 @@ class Commands(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="docket-cmd-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        state_home = self.enterContext(tempfile.TemporaryDirectory(prefix='docket-state-'))
         clients = ['/usr/bin/hc']
         if sys.platform in ('darwin', 'linux'):
             clients.extend(['/opt/homebrew/bin/hc', '/usr/local/bin/hc'])
@@ -43,7 +44,7 @@ class Commands(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, PATH='/usr/bin', HOME=str(self.root),
                                      XDG_RUNTIME_DIR=str(self.root / 'run'), XDG_CONFIG_HOME=str(self.root),
                                      XDG_DATA_HOME=str(self.root / '.local/share'),
-                                     XDG_STATE_HOME=str(self.root / 'state'),
+                                     XDG_STATE_HOME=state_home,
                                      DOCKET_HERDR_FIXTURE_ROOT=str(self.root), HC_SESSION='',
                                      HC_SOCKET=str(self.root / 'hc.sock')))
         os.environ.pop('HC_TERMINAL_SOCKET', None)
