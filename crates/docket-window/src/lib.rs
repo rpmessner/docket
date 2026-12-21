@@ -46,7 +46,6 @@ mod list;
 mod machines;
 mod markdown;
 mod menu;
-mod menu_bar;
 mod model;
 mod navigation;
 mod number;
@@ -754,14 +753,6 @@ fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result
         let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         Shell::bind_shortcuts(cx);
-        if docket_platform::NATIVE_MENU_BAR
-            && let Err(err) = menu_bar::install(cx)
-        {
-            drop(writeln!(
-                io::stderr(),
-                "docket: could not install menu bar: {err}"
-            ));
-        }
         let options = docket_platform::window_options(WindowBounds::Windowed(bounds));
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {

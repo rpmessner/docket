@@ -174,23 +174,46 @@ mod tests {
 
     #[test]
     fn mac_menu_chords_resolve_to_the_same_keyboard_actions() {
+        use super::super::{MAC_MENU_BAR, MenuEntry};
+
+        let expected: &[(&str, &[(&str, &str)])] = &[
+            (
+                "docket",
+                &[("Hide docket", "cmd-h"), ("", ""), ("Quit docket", "cmd-q")],
+            ),
+            (
+                "Edit",
+                &[
+                    ("Cut", "cmd-x"),
+                    ("Copy", "cmd-c"),
+                    ("Paste", "cmd-v"),
+                    ("Select All", "cmd-a"),
+                ],
+            ),
+            (
+                "Window",
+                &[("Minimize", "cmd-m"), ("Close Window", "cmd-w")],
+            ),
+        ];
         gpui::TestAppContext::single().update(|cx| {
-            for (action, chord) in [
-                (Shortcut::Hide, "cmd-h"),
-                (Shortcut::Quit, "cmd-q"),
-                (Shortcut::Cut, "cmd-x"),
-                (Shortcut::Copy, "cmd-c"),
-                (Shortcut::Paste, "cmd-v"),
-                (Shortcut::SelectAll, "cmd-a"),
-                (Shortcut::Minimize, "cmd-m"),
-                (Shortcut::Close, "cmd-w"),
-            ] {
-                assert_eq!(mac_menu_binding(action).as_deref(), Some(chord));
-                let key = Keystroke::parse(chord).expect("menu chord");
-                cx.set_global(KeyMap::Command);
-                assert_eq!(shortcut(cx, &key), Some(action));
-                cx.set_global(KeyMap::Control);
-                assert_eq!(shortcut(cx, &key), None);
+            assert_eq!(MAC_MENU_BAR.len(), expected.len());
+            for ((menu, entries), (name, rows)) in MAC_MENU_BAR.iter().zip(expected) {
+                assert_eq!(menu, name);
+                assert_eq!(entries.len(), rows.len(), "{menu}");
+                for (entry, &(label, chord)) in entries.iter().zip(*rows) {
+                    match *entry {
+                        MenuEntry::Separator => assert_eq!((label, chord), ("", "")),
+                        MenuEntry::Action(text, action) => {
+                            assert_eq!(text, label);
+                            assert_eq!(mac_menu_binding(action).as_deref(), Some(chord));
+                            let key = Keystroke::parse(chord).expect("menu chord");
+                            cx.set_global(KeyMap::Command);
+                            assert_eq!(shortcut(cx, &key), Some(action));
+                            cx.set_global(KeyMap::Control);
+                            assert_eq!(shortcut(cx, &key), None);
+                        }
+                    }
+                }
             }
         });
     }
