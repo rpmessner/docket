@@ -2,7 +2,7 @@
 id: docket-p9m.20
 title: "Verdict explains what a personal or prototyping pull request still needs"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-p9m
 blocked_by: ["docket-p9m.16"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-20
+close_reason: "Merged as pull request 475."
+stage: "end"
 ---
 
 ## For you
