@@ -245,7 +245,7 @@ fn unmarked_rows_ignore_broken_proposals() {
     assert_eq!(r.gaps.len(), 1);
 }
 #[test]
-fn refuses_extra_images_instead_of_hiding_them() {
+fn accepts_multiple_capture_widths_without_a_picture_count_limit() {
     let text = body();
     let row = text.lines().last().unwrap();
     let extra = (0..8)
@@ -253,7 +253,8 @@ fn refuses_extra_images_instead_of_hiding_them() {
         .collect::<Vec<_>>()
         .join("\n");
     let r = review(&format!("{text}\n{extra}"));
-    assert_eq!(r.gaps[0].item, "screenshots");
+    assert_eq!(r.gaps, []);
+    assert_eq!(r.images.len(), 18);
 }
 #[test]
 fn branch_cannot_hide_second_marked_ticket() {
@@ -293,6 +294,55 @@ fn replay_158_badge_pictures_do_not_cover_warnings() {
     );
 }
 
+#[test]
+fn twenty_pictures_publish_as_ten_bound_pairs_that_require_checks() {
+    use crate::owner_ops::{pull, pull_listing::PullMetadata};
+
+    let mut designs = picture_fixture();
+    designs
+        .marked
+        .get_mut(ID)
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .changes = (1..=10).map(|i| format!("step{i}")).collect();
+    let source = picture_body_with_changes(10, 0, false);
+    let published = designs.check_body(&source, BASE, HEAD, &[ID]);
+    assert_eq!(published.gaps, []);
+    assert_eq!(published.images.len(), 20);
+    for i in 1..=10 {
+        let change = format!("step{i}");
+        for (side, file) in [("Before", "before"), ("After", "after")] {
+            let expected = Capture {
+                key: format!("{ID}/{change}"),
+                side,
+                url: fixture_image("demo/alpha", ID, &change, file),
+            };
+            assert!(published.images.contains(&expected), "{expected:?}");
+            let broken = source.replace(&expected.url, &format!("{}-wrong", expected.url));
+            assert!(
+                designs
+                    .check_body(&broken, BASE, HEAD, &[ID])
+                    .gaps
+                    .iter()
+                    .any(|gap| gap.subject == expected.key && gap.item == side)
+            );
+        }
+    }
+    let repo = forge::design_origin("https://github.com/demo/alpha").unwrap();
+    let metadata: PullMetadata = serde_json::from_value(serde_json::json!({
+        "number": 1, "title": "Demo", "url": "https://github.com/demo/alpha/pull/1",
+        "headRefName": "feat/docket-av0-index", "headRefOid": HEAD,
+        "baseRefName": "main", "baseRefOid": BASE, "createdAt": "2026-01-01",
+        "isDraft": false, "mergeable": "MERGEABLE"
+    }))
+    .unwrap();
+    assert!(
+        matches!(pull::design_evidence(&metadata, &source, &designs, &repo),
+        pull::DesignEvidence::NeedsPictures(review) if review == published)
+    );
+}
+
 fn picture_fixture() -> Designs {
     let mut designs = fixture();
     let pick = designs.marked.get_mut(ID).unwrap().as_mut().unwrap();
@@ -302,19 +352,23 @@ fn picture_fixture() -> Designs {
 // Seven changes give fourteen required captures. `extras` pictures precede the Evidence table
 // when `extras_first`, and follow it otherwise.
 fn picture_body(extras: usize, extras_first: bool) -> String {
+    picture_body_with_changes(7, extras, extras_first)
+}
+
+fn picture_body_with_changes(changes: usize, extras: usize, extras_first: bool) -> String {
     let mut summary = vec![
         "## Summary".to_owned(),
         format!("Tickets: {ID}"),
         format!("Design: {ID} {PICK}"),
     ];
-    summary.extend((1..=7).map(|i| format!("Visual change: {ID}/step{i}: Change step {i}")));
+    summary.extend((1..=changes).map(|i| format!("Visual change: {ID}/step{i}: Change step {i}")));
     let extra: Vec<String> = (1..=extras)
         .map(|i| {
             let url = fixture_image("demo/alpha", ID, "extra", &format!("shot{i}"));
             format!("![extra]({url})")
         })
         .collect();
-    let rows: Vec<String> = (1..=7)
+    let rows: Vec<String> = (1..=changes)
         .map(|i| {
             let before = fixture_image("demo/alpha", ID, &format!("step{i}"), "before");
             let after = fixture_image("demo/alpha", ID, &format!("step{i}"), "after");
@@ -342,31 +396,35 @@ fn picture_body(extras: usize, extras_first: bool) -> String {
 }
 
 #[test]
-fn pictures_past_the_window_limit_are_named() {
+fn unrelated_pictures_do_not_hide_required_captures() {
     let designs = picture_fixture();
-    let late = designs.check_body(&picture_body(6, true), BASE, HEAD, &[ID]);
-    let gap = |step: usize, item: &'static str, picture: usize| Gap {
-        subject: format!("{ID}/step{step}"),
-        item,
-        reason: format!("beyond the window's first 16, picture {picture}"),
-    };
-    assert_eq!(
-        late.gaps,
-        [
-            gap(6, "Before", 17),
-            gap(6, "After", 18),
-            gap(7, "Before", 19),
-            gap(7, "After", 20),
-        ]
-    );
-    let screen = designs.check(&picture_body(6, true), ID, "demo/alpha", BASE, HEAD);
-    assert_eq!(screen.gaps, late.gaps);
+    let source = picture_body(20, true);
+    let published = designs.check_body(&source, BASE, HEAD, &[ID]);
+    let screen = designs.check(&source, ID, "demo/alpha", BASE, HEAD);
+    assert_eq!(published.gaps, []);
+    assert_eq!(published.images.len(), 14);
+    assert_eq!(screen, published);
 }
 
 #[test]
-fn pictures_after_the_evidence_table_pass_within_the_window_limit() {
-    let designs = picture_fixture();
-    let ok = designs.check_body(&picture_body(6, false), BASE, HEAD, &[ID]);
-    assert_eq!(ok.gaps, []);
-    assert_eq!(ok.images.len(), 14);
+fn body_budget_counts_utf8_bytes_without_accepting_a_valid_prefix() {
+    let head = format!("{}\n\n## Context\n", body());
+    let padding = (64_usize * 1024).saturating_sub(head.len());
+    let exact = format!(
+        "{head}{}{}",
+        "é".repeat(padding / 2),
+        "x".repeat(padding % 2)
+    );
+    let designs = fixture();
+    assert_eq!(designs.check_body(&exact, BASE, HEAD, &[ID]).gaps, []);
+    let over = format!("{exact}x");
+    let published = designs.check_body(&over, BASE, HEAD, &[ID]);
+    let screen = designs.check(&over, "unmarked-branch", "demo/alpha", BASE, HEAD);
+    assert_eq!(published, screen);
+    assert_eq!(published.gaps.len(), 1);
+    assert_eq!(
+        published.gaps[0].to_string(),
+        "64 KiB size limit exceeded for PR body"
+    );
+    assert!(published.images.is_empty());
 }
