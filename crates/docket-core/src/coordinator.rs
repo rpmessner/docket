@@ -18,6 +18,8 @@ use std::{
 pub struct Config {
     pub repos: Vec<PathBuf>,
     pub parked: std::collections::BTreeSet<PathBuf>,
+    /// Machine-local ticket prefixes opted in to collision admission.
+    pub collision_enforce: std::collections::BTreeSet<String>,
     pub watch: Vec<PathBuf>,
     pub coordinator: Option<String>,
     pub coordinators: BTreeMap<PathBuf, String>,
@@ -654,6 +656,7 @@ mod tests {
                 ticket: None,
                 scratch: None,
                 scope: None,
+                slot_launch: None,
             });
             t.cwd = cwd.map(Path::to_owned);
             snapshot.terminals.insert(address.into(), t);

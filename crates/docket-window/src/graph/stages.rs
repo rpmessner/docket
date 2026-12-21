@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 pub(crate) type Stages = BTreeMap<String, Stage>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Stage {
     label: String,
     off_graph: bool,

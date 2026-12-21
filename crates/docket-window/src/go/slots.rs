@@ -8,6 +8,7 @@ use docket_core::{
     slots::{
         JobKind,
         collision::PullRoster,
+        history::Cursor,
         reading::{Allocation, Queued, Reading, UNGRANTED},
     },
 };
@@ -43,8 +44,9 @@ pub enum SlotReading {
 impl SlotReading {
     pub(crate) fn observe(
         request: Option<(SlotReader, SlotInput)>,
+        history: &mut Cursor,
     ) -> (io::Result<Snapshot>, (Self, Option<Allocation>)) {
-        match request.map(|(read, input)| read(input)) {
+        match request.map(|(read, input)| read(input, history)) {
             Some(Ok(observed)) => (
                 observed
                     .snapshot
@@ -65,7 +67,7 @@ impl SlotReading {
     }
 }
 
-pub type SlotReader = fn(SlotInput) -> io::Result<SlotObservation>;
+pub type SlotReader = fn(SlotInput, &mut Cursor) -> io::Result<SlotObservation>;
 
 #[derive(Clone, Copy)]
 pub(super) enum Tone {
