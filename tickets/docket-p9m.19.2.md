@@ -2,7 +2,7 @@
 id: docket-p9m.19.2
 title: "Collisions: reserve exact paths when granting a slot"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-p9m.19
 blocked_by: ["docket-p9m.19.1"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 471."
+stage: "end"
 ---
 
 ## For you

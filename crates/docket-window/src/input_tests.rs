@@ -20,6 +20,7 @@ mod dock_badge;
 mod docket_web_shots;
 mod finished;
 mod footer_menus;
+mod graph_fit;
 mod graph_input;
 mod graph_stages;
 mod history;

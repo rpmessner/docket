@@ -2,7 +2,7 @@
 id: docket-1ph.1
 title: "An unreadable step record should mark only its step, not fail Your steps"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-20
+close_reason: "Merged as pull request 468."
+stage: "end"
 ---
 
 ## For you

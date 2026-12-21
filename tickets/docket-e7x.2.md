@@ -2,7 +2,7 @@
 id: docket-e7x.2
 title: "Mac updater can't check in: enrollment doesn't pin the desktop, and launchd can't find hc"
 type: bug
-status: open
+status: closed
 priority: 1
 parent: docket-e7x
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "merge-approval"
+closed: 2026-12-20
+close_reason: "Merged as pull request 478."
+stage: "end"
 ---
 
 ## For you
