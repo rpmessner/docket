@@ -152,6 +152,7 @@ fn stalled_button_opens_only_the_counted_repos_stalled_filter() {
         let other = repo(&s.dir.path().join("atlas"), "atlas");
         s.shell.update(&mut s.app, |shell, cx| {
             shell.model.as_mut().unwrap().add_repo(other);
+            shell.view_all(None, docket_core::graph::State::Ready, cx);
             if all {
                 shell.show_all().unwrap();
             }
@@ -173,6 +174,7 @@ fn stalled_button_opens_only_the_counted_repos_stalled_filter() {
         assert_eq!(s.state().screen, "List");
         assert_eq!(s.state().repo.as_deref(), Some("docket"));
         assert!(!s.state().all_projects);
+        s.bounds("Status");
         s.bounds("List docket-map.1 Stalled");
         s.bounds("List docket-map.2 Stalled");
         assert!(!s.visible("List docket-map.3 Building"));
