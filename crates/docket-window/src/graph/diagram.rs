@@ -206,6 +206,7 @@ mod tests {
             finished: false,
             sample: super::super::motion::Sample::default(),
             in_review: false,
+            stage: None,
             unblocks: 0,
             origin: point(x, y),
         };
