@@ -170,9 +170,6 @@ impl Shell {
             cx.set_reduce_motion(true);
         }
         let started = Instant::now();
-        if let Some(set_badge) = docket_platform::DOCK_BADGE {
-            Self::observe_dock_badge(cx, set_badge);
-        }
         cx.on_release(|shell, _| shell.flush_wheel()).detach();
         cx.spawn(async move |this, cx| {
             loop {
@@ -757,6 +754,9 @@ fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result
         let options = docket_platform::window_options(WindowBounds::Windowed(bounds));
         let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
+                if let Some(set_badge) = docket_platform::DOCK_BADGE {
+                    Shell::observe_dock_badge(cx, set_badge);
+                }
                 let mut shell = Shell::new(path, read_slots, window, cx);
                 if let Ok(peer) = pairing::live::Live::start(shell.machines.signed_gate(), cx) {
                     shell.pairing.peer = peer;
