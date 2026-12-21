@@ -1111,17 +1111,12 @@ impl Shell {
         fields.child(actions)
     }
 
-    fn answer_sections(
-        q: &Question,
+    fn response_buttons<'a>(
         t: Theme,
-        cx: &Context<Self>,
-        inputs: Inputs<'_>,
-        mut chat: Option<Div>,
+        cx: &'a Context<Self>,
         reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
-        desk: bool,
-    ) -> (Div, Div) {
-        let h = &q.header;
-        let button = |name: &'static str, text: &'static str, primary: bool, response: Response| {
+    ) -> impl Fn(&'static str, &'static str, bool, Response) -> gpui::Stateful<Div> + 'a {
+        move |name, text, primary, response| {
             let send = reply.clone();
             let kind = if primary {
                 kit::Kind::Primary
@@ -1133,7 +1128,20 @@ impl Shell {
                 .on_click(cx.listener(move |s, _, _, cx| {
                     send(s, response.clone(), cx);
                 }))
-        };
+        }
+    }
+
+    fn answer_sections(
+        q: &Question,
+        t: Theme,
+        cx: &Context<Self>,
+        inputs: Inputs<'_>,
+        mut chat: Option<Div>,
+        reply: impl Fn(&mut Self, Response, &mut Context<Self>) + Clone + 'static,
+        desk: bool,
+    ) -> (Div, Div) {
+        let h = &q.header;
+        let button = Self::response_buttons(t, cx, reply.clone());
         // Expanding a compact title on press moves the button before release.
         let mut body = stack()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1189,7 +1197,7 @@ impl Shell {
                     input.clone(),
                     t,
                     cx,
-                    reply.clone(),
+                    reply,
                 );
                 if inline {
                     body = body.child(row().child(submit));
