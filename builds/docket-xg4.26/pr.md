@@ -16,11 +16,13 @@ open Graph for an epic
 below 65%: nodes show ID + status mark only, lighter edges
 ```
 
+With #440 merged in, cards wide enough for words keep its status words. Below 65% a card shows only its ID, the shared status mark and a bottom rule. The counts use #440's five states, including Stalled, which never pulls the opening view away from Blocked, Building or Ready.
+
 ## Evidence
 
 Made-up data (40-ticket fixture), native window in headless Sway.
 
-Captured: 9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc 9a0b77ff08f5a1b2bac0b6f1b031093bc351fdcb
+Captured: 5ee53984cd9ed73f99097125717a324c31678642 9b7524cc0df398b06ac8d1745f043eeb454cfdb1
 
 | Change | Before | After |
 | --- | --- | --- |
@@ -32,7 +34,7 @@ Captured: 9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc 9a0b77ff08f5a1b2bac0b6f1b0310
 - **Before:** the rendered Graph tests failed on the tip: a 40-ticket epic opened fitted at 39% (658) or 47% (1198), titles unreadable.
   **After:** the opening Graph pane matches the picked Caption strip pictures pixel for pixel; 55 focused Graph tests pass. Small graphs still open at 100% with ID and title.
 - One older wire test assumed opening at 25%, so one zoom step gave 35%. It now checks the 10-point step itself.
-- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 9a0b77ff on base 9d4c274f.
+- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 9b7524cc on base 5ee53984. The 658 captures match the previous round byte for byte; at 1198 the Graph pane is pixel-identical and only the right pane shows the newer Needs you view.
 
 ## Merge Danger
 
