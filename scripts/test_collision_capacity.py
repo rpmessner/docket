@@ -89,6 +89,14 @@ class CapacityReportTest(unittest.TestCase):
         idle = result['projects']['demo']['scoring']['idle_slot_time_with_other_eligible_work']
         self.assertEqual(idle, {'reads': 5, 'idle_reads': 5, 'covered_seconds': 10, 'slot_seconds': 10})
 
+    def test_enforced_reads_do_not_count_as_counterfactual_coverage(self):
+        result = self.run_report(runs=[(snapshot(0), '3'),
+                                       (snapshot(6, counterfactual=None), '33')])
+        scoring = result['projects']['demo']['scoring']
+        self.assertEqual(scoring['idle_slot_time_with_other_eligible_work']['covered_seconds'], 12)
+        self.assertEqual(scoring['capacity_counterfactual']['reads'], 2)
+        self.assertEqual(scoring['capacity_counterfactual']['covered_seconds'], 3)
+
     def test_bad_delta_does_not_bridge_two_otherwise_close_runs(self):
         waiting = [candidate('demo-waiting')]
         runs = [(snapshot(0, candidates=waiting), '2'), (snapshot(3), 'x'), (snapshot(5), '1')]

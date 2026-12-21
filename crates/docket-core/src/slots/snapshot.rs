@@ -2,9 +2,8 @@
 //! enter lifecycle replay. Keep this wire format independent of wait events.
 use super::{
     Grant, Job, JobKind, Lending, Occupied, Size, Slot, SlotSettings, Why,
-    collision::{Claim, CollisionInput, CollisionObservation, CollisionVerdict, Target},
+    collision::{CollisionObservation, CollisionVerdict, Target},
     history::{Event, WaitLine},
-    rank,
     reading::CollisionProject,
 };
 use jiff::Timestamp;
@@ -24,7 +23,7 @@ pub struct Snapshot {
     occupants: Vec<Occupant>,
     candidates: Vec<Candidate>,
     grants: Vec<Granted>,
-    counterfactual: Counterfactual,
+    counterfactual: Option<Counterfactual>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -67,14 +66,12 @@ enum Score {
     UnavailableRoster,
 }
 
-fn summarize(verdict: &CollisionVerdict) -> (Score, bool) {
+fn summarize(verdict: &CollisionVerdict) -> Score {
     match verdict {
-        CollisionVerdict::Clear => (Score::Clear, false),
-        CollisionVerdict::ExactOverlap { .. } => (Score::ExactOverlap, true),
-        CollisionVerdict::UnknownFootprint { blockers, .. } => {
-            (Score::UnknownFootprint, !blockers.is_empty())
-        }
-        CollisionVerdict::UnavailableRoster { .. } => (Score::UnavailableRoster, true),
+        CollisionVerdict::Clear => Score::Clear,
+        CollisionVerdict::ExactOverlap { .. } => Score::ExactOverlap,
+        CollisionVerdict::UnknownFootprint { .. } => Score::UnknownFootprint,
+        CollisionVerdict::UnavailableRoster { .. } => Score::UnavailableRoster,
     }
 }
 
@@ -87,6 +84,8 @@ enum Exclusion {
     NoFreeSlot,
     ProjectCap,
     LendingOff,
+    CollisionBlocked,
+    Interrupted,
     NotRanked,
 }
 
@@ -126,11 +125,14 @@ pub(super) struct Inputs<'a> {
     pub paused: &'a BTreeSet<String>,
     pub starts: &'a BTreeMap<String, Timestamp>,
     pub projects: &'a BTreeMap<String, CollisionProject>,
-    pub scores: BTreeMap<&'a str, &'a CollisionObservation>,
+    pub scores: &'a BTreeMap<String, (JobKind, CollisionObservation)>,
+    pub overrides: &'a BTreeMap<String, CollisionObservation>,
+    pub skipped: &'a BTreeSet<&'a str>,
+    pub blocked: &'a BTreeMap<String, CollisionVerdict>,
 }
 
 impl Inputs<'_> {
-    pub(super) fn capture(&self) -> Snapshot {
+    pub(super) fn capture(&self, alternate: Option<Vec<Grant>>) -> Snapshot {
         let free = self.settings.total.saturating_sub(self.occupants.len());
         Snapshot {
             version: 2,
@@ -168,9 +170,22 @@ impl Inputs<'_> {
                 .iter()
                 .map(|job| {
                     let score = self
-                        .scores
-                        .get(job.ticket.as_str())
-                        .map(|value| summarize(&value.verdict));
+                        .overrides
+                        .get(&job.ticket)
+                        .or_else(|| {
+                            self.scores
+                                .get(&job.ticket)
+                                .filter(|(kind, _)| *kind == job.kind)
+                                .map(|(_, score)| score)
+                        })
+                        .map(|score| summarize(&score.verdict));
+                    let exclusion = if self.skipped.contains(job.ticket.as_str()) {
+                        Some(Exclusion::Interrupted)
+                    } else if self.blocked.contains_key(&job.ticket) {
+                        Some(Exclusion::CollisionBlocked)
+                    } else {
+                        None
+                    };
                     Candidate {
                         ticket: job.ticket.clone(),
                         project: job.project.clone(),
@@ -179,85 +194,19 @@ impl Inputs<'_> {
                         size: job.size,
                         go_at: job.go_at,
                         unblocks: job.unblocks,
-                        score: score.map(|(kind, _)| kind),
-                        collision_blocked: score.is_none_or(|(_, blocked)| blocked),
-                        exclusion: None,
+                        score,
+                        collision_blocked: score != Some(Score::Clear),
+                        exclusion,
                     }
                 })
                 .collect(),
             grants: Vec::new(),
-            counterfactual: self.counterfactual(),
+            counterfactual: alternate.map(|grants| Counterfactual {
+                free_after: free.saturating_sub(grants.len()),
+                grants: grants.into_iter().map(Granted::from).collect(),
+            }),
         }
     }
-
-    /// A one-read simulation, not a second timeline. Existing occupants stay
-    /// fixed; each hypothetical grant can block subsequent picks in this read.
-    fn counterfactual(&self) -> Counterfactual {
-        let mut jobs: Vec<Job> = self
-            .jobs
-            .iter()
-            .filter(|job| {
-                self.scores
-                    .get(job.ticket.as_str())
-                    .is_some_and(|value| !summarize(&value.verdict).1)
-            })
-            .cloned()
-            .collect();
-        let mut occupied = self.occupants.to_vec();
-        let mut grants = Vec::new();
-        while let Some(grant) = rank(&jobs, &occupied, self.settings, self.paused, self.starts)
-            .into_iter()
-            .next()
-        {
-            let claim = self.scores.get(grant.ticket.as_str()).and_then(|winner| {
-                Some(Claim {
-                    source: grant.ticket.clone(),
-                    owners: BTreeSet::from([grant.ticket.clone()]),
-                    target: winner.target.clone()?,
-                    active: true,
-                    footprint: winner.footprint.clone(),
-                    head: None,
-                })
-            });
-            jobs.retain(|job| {
-                job.ticket != grant.ticket
-                    && claim.as_ref().is_none_or(|claim| {
-                        self.scores
-                            .get(job.ticket.as_str())
-                            .is_some_and(|score| !blocks_new_claim(job, score, claim))
-                    })
-            });
-            occupied.push(Occupied {
-                ticket: grant.ticket.clone(),
-                project: grant.project.clone(),
-            });
-            grants.push(Granted::from(grant));
-        }
-        Counterfactual {
-            free_after: self.settings.total.saturating_sub(occupied.len()),
-            grants,
-        }
-    }
-}
-
-fn blocks_new_claim(job: &Job, score: &CollisionObservation, claim: &Claim) -> bool {
-    if score.target.as_ref() != Some(&claim.target) {
-        return false;
-    }
-    let verdict = CollisionInput {
-        ticket: &job.ticket,
-        job: job.kind,
-        target: score.target.as_ref(),
-        tip: score.tip.as_deref(),
-        roster_at: score.roster_at,
-        footprint: &score.footprint,
-        missing: &BTreeSet::new(),
-        claims: std::slice::from_ref(claim),
-        // A new grant is active, so no pre-round exemption applies to it.
-        before_round: &BTreeMap::new(),
-    }
-    .verdict();
-    summarize(&verdict).1
 }
 
 impl Snapshot {
@@ -288,7 +237,7 @@ impl Snapshot {
             *count = count.saturating_add(1);
         }
         for candidate in &mut self.candidates {
-            if granted.contains(candidate.ticket.as_str()) {
+            if candidate.exclusion.is_some() || granted.contains(candidate.ticket.as_str()) {
                 continue;
             }
             let project = self.projects.iter().find(|p| p.name == candidate.project);

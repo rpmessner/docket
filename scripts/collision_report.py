@@ -407,7 +407,7 @@ class CapacityRead:
     targets: dict
     waiting: Counter
     free: int
-    alternate_free: int
+    alternate_free: int | None
     displaced: set
     replacements: set
 
@@ -431,9 +431,10 @@ def capacity_run(text, day, version):
     waiting = Counter(c['project'] for c in row['candidates'] if c['exclusion'] in READY_BUT_WAITING)
     alternate = row['counterfactual']
     actual_ids = {(g['project'], g['ticket']) for g in row['grants']}
-    alternate_ids = {(g['project'], g['ticket']) for g in alternate['grants']}
-    free, alternate_free = row['free_after'], alternate['free_after']
-    if any(type(n) is not int or n < 0 for n in (free, alternate_free)):
+    alternate_ids = actual_ids if alternate is None else {(g['project'], g['ticket']) for g in alternate['grants']}
+    free, alternate_free = row['free_after'], None if alternate is None else alternate['free_after']
+    counts = (free,) if alternate is None else (free, alternate_free)
+    if any(type(n) is not int or n < 0 for n in counts):
         raise ValueError('invalid free slot count')
     if not all(isinstance(p, str) and isinstance(t, str) for p, t in actual_ids | alternate_ids):
         raise ValueError('invalid grant identity')
@@ -486,6 +487,8 @@ class CapacityTotals:
     more_idle: float = 0
     reads: int = 0
     idle_reads: int = 0
+    alternate_reads: int = 0
+    alternate_covered: float = 0
     displaced: Counter = field(default_factory=Counter)
     replacements: Counter = field(default_factory=Counter)
 
@@ -511,16 +514,20 @@ def add_capacity_metrics(projects, data, problems):
             if t.start <= row.at < t.end:
                 t.reads += 1
                 t.idle_reads += bool(row.free and row.waiting[prefix])
-                t.displaced.update(ticket for project, ticket in row.displaced if project == prefix)
-                t.replacements.update(ticket for project, ticket in row.replacements if project == prefix)
+                if row.alternate_free is not None:
+                    t.alternate_reads += 1
+                    t.displaced.update(ticket for project, ticket in row.displaced if project == prefix)
+                    t.replacements.update(ticket for project, ticket in row.replacements if project == prefix)
             if (previous is None or previous.targets.get(prefix) != t.target
                     or not timedelta(0) < row.at - previous.at <= CAPACITY_GAP):
                 continue
             seconds = max(0, (min(row.at, t.end) - max(previous.at, t.start)).total_seconds())
             t.covered += seconds
             t.idle += min(previous.free, previous.waiting[prefix]) * seconds
-            if any(project == prefix for project, _ in previous.displaced):
-                t.more_idle += max(0, previous.alternate_free - previous.free) * seconds
+            if row.alternate_free is not None and previous.alternate_free is not None:
+                t.alternate_covered += seconds
+                if any(project == prefix for project, _ in previous.displaced):
+                    t.more_idle += max(0, previous.alternate_free - previous.free) * seconds
         previous = row
     for prefix, t in totals.items():
         scoring = projects[prefix]['scoring']
@@ -532,11 +539,12 @@ def add_capacity_metrics(projects, data, problems):
         if t.covered:
             scoring['idle_slot_time_missing'] = None
         scoring['capacity_counterfactual'] = {
-            'reads': t.reads,
+            'reads': t.alternate_reads,
+            'covered_seconds': t.alternate_covered,
             'displaced_grant_reads': dict(t.displaced),
             'replacement_grant_reads': dict(t.replacements),
-            'additional_machine_idle_slot_seconds_on_displacement': t.more_idle if t.covered else None,
-        } if t.reads or t.covered else None
+            'additional_machine_idle_slot_seconds_on_displacement': t.more_idle if t.alternate_covered else None,
+        } if t.alternate_reads or t.alternate_covered else None
 
 
 def read_sends(root, history_dir):

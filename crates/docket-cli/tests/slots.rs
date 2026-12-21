@@ -7,6 +7,7 @@ mod support;
 #[cfg(test)]
 mod tests {
     use docket_core::slots::{
+        admission::AdmissionGrant,
         collision::{Blocker, CollisionVerdict, Missing, PullPin},
         history::{Event as HistoryEvent, History as CollisionHistory},
     };
@@ -198,6 +199,8 @@ mod tests {
         next: Vec<String>,
         granted: Vec<Granted>,
         waiting: Vec<Waiting>,
+        #[serde(default)]
+        collision_waits: std::collections::BTreeMap<String, CollisionVerdict>,
         status: String,
         remaining: Option<usize>,
         slots_paused: Option<String>,
@@ -220,6 +223,7 @@ mod tests {
         slot: String,
         at: String,
         expires: String,
+        admission: Option<AdmissionGrant>,
     }
 
     #[derive(Debug, Deserialize)]
@@ -346,6 +350,8 @@ mod tests {
         role: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         scratch: Option<&'a str>,
+        #[serde(rename = "docket.launch", skip_serializing_if = "Option::is_none")]
+        launch: Option<&'a str>,
     }
 
     #[derive(Serialize)]
@@ -403,6 +409,17 @@ mod tests {
     }
 
     fn herdr_turn(home: &Path, ticket: &str, state: &str, created_ms: u64, turn: u64) {
+        launch_turn(home, ticket, state, created_ms, turn, None);
+    }
+
+    fn launch_turn(
+        home: &Path,
+        ticket: &str,
+        state: &str,
+        created_ms: u64,
+        turn: u64,
+        launch: Option<&str>,
+    ) {
         install_herdr(
             home,
             [HerdrTerminal {
@@ -410,6 +427,7 @@ mod tests {
                 state: "live",
                 labels: HerdrLabels {
                     ticket,
+                    launch,
                     ..HerdrLabels::default()
                 },
                 status: Some(HerdrStatus { state }),
@@ -624,11 +642,9 @@ mod tests {
         assert_eq!(tickets(&scored.granted), tickets(&baseline.granted));
         let capacity = capacity_rows(&home);
         let current = capacity.last().unwrap();
-        assert_eq!(current.counterfactual.free_after, 2);
-        assert_eq!(
-            recorded_tickets(&current.counterfactual.grants),
-            [c.as_str()]
-        );
+        let alternate = current.counterfactual.as_ref().unwrap();
+        assert_eq!(alternate.free_after, 2);
+        assert_eq!(recorded_tickets(&alternate.grants), [c.as_str()]);
         for candidate in [&a, &b] {
             let blockers = exact(&home, HistoryEvent::Granted, candidate);
             let blocker = blockers.first().unwrap();
@@ -659,7 +675,7 @@ mod tests {
         grants: Vec<RecordedTicket>,
         candidates: Vec<RecordedCandidate>,
         projects: Vec<RecordedProject>,
-        counterfactual: RecordedCounterfactual,
+        counterfactual: Option<RecordedCounterfactual>,
     }
 
     #[derive(Debug, Deserialize)]
@@ -730,7 +746,7 @@ mod tests {
             [first.as_str(), second.as_str()]
         );
         assert_eq!(
-            recorded_tickets(&row.counterfactual.grants),
+            recorded_tickets(&row.counterfactual.as_ref().unwrap().grants),
             [first.as_str(), clear.as_str()]
         );
         let waiting = row.candidates.iter().find(|c| c.ticket == clear).unwrap();
@@ -787,6 +803,341 @@ mod tests {
             observed_verdict(&home, HistoryEvent::Granted, &ticket),
             Some(CollisionVerdict::Clear)
         );
+    }
+
+    #[test]
+    fn overlapping_candidates_cannot_take_two_slots_from_concurrent_readers() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        configure(
+            &home,
+            &[&root],
+            "collision_enforce = [\"docket\"]\n[builds]\nglobal = 2\n",
+        );
+        let a = collision_ticket(&home, &root, "shared.rs", "0");
+        let b = collision_ticket(&home, &root, "shared.rs", "1");
+        let c = collision_ticket(&home, &root, "other.rs", "2");
+        pull_roster(&home, &[]);
+        File::create(home.join("slow")).unwrap();
+        let readers = [(); 2].map(|()| {
+            on(&home, &root, &["capacity", "--json"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        });
+        for reader in readers {
+            let out = reader.wait_with_output().unwrap();
+            assert!(out.status.success());
+            let shown: Read = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(shown.next, [a.as_str(), c.as_str()]);
+        }
+        let grants: Vec<_> = lines(&home)
+            .into_iter()
+            .filter(|line| line.event == "granted")
+            .map(|line| line.ticket)
+            .collect();
+        assert!(!grants.contains(&b));
+        assert_eq!(grants, [a, c]);
+        let rows = capacity_rows(&home);
+        assert!(rows.iter().all(|row| row.counterfactual.is_none()));
+        let first = rows.first().unwrap();
+        let blocked = first.candidates.iter().find(|job| job.ticket == b).unwrap();
+        assert_eq!(blocked.exclusion.as_deref(), Some("collision_blocked"));
+    }
+
+    #[test]
+    fn only_one_launcher_redeems_a_grant_and_an_uncertain_launch_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        configure(
+            &home,
+            &[&root],
+            "collision_enforce = [\"docket\"]\n[builds]\nglobal = 2\n",
+        );
+        pull_roster(&home, &[]);
+        let a = collision_ticket(&home, &root, "shared.rs", "0");
+        let b = collision_ticket(&home, &root, "shared.rs", "1");
+        let id = grant_id(&home, &root, &a);
+        let args = ["slot", "redeem", &a, "new", &id, "--json"];
+        let launchers = [(); 2].map(|()| {
+            on(&home, &root, &args)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        });
+        let attempts = launchers.map(|child| child.wait_with_output().unwrap());
+        assert_eq!(
+            attempts
+                .iter()
+                .filter(|output| output.status.success())
+                .count(),
+            1
+        );
+        let reserved = read(&home, &root);
+        assert!(reserved.next.is_empty(), "{reserved:?}");
+        assert_eq!(reserved.free, Some(1));
+        ok(&home, &root, &["slot", "launch-failed", &a, &id]);
+        assert_eq!(read(&home, &root).next, [b]);
+        assert!(!on(&home, &root, &args).output().unwrap().status.success());
+    }
+
+    #[test]
+    fn an_enforced_self_build_must_redeem_and_release_preserves_its_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let ticket = collision_ticket(&home, &root, "shared.rs", "0");
+        let rival = collision_ticket(&home, &root, "shared.rs", "1");
+        let id = grant_id(&home, &root, &ticket);
+        for refused in [
+            vec!["slot", "self", &ticket],
+            vec!["slot", "redeem", &ticket, "fix_round", &id, "--self"],
+        ] {
+            let result = on(&home, &root, &refused).output().unwrap();
+            assert!(!result.status.success(), "{result:?}");
+        }
+        let args = ["slot", "redeem", &ticket, "new", &id, "--self", "--json"];
+        ok(&home, &root, &args);
+        assert_eq!(read(&home, &root).running, Some(1));
+        assert!(!on(&home, &root, &args).output().unwrap().status.success());
+        ok(&home, &root, &["slot", "release", &ticket]);
+        let stopped = read(&home, &root);
+        assert_eq!((stopped.running, stopped.free), (Some(0), Some(2)));
+        assert!(stopped.next.is_empty(), "{stopped:?}");
+        assert_eq!(
+            exact(&home, HistoryEvent::Collision, &rival)[0].source,
+            ticket
+        );
+    }
+
+    #[test]
+    fn an_unmatched_turn_cannot_settle_an_uncertain_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let ticket = collision_ticket(&home, &root, "shared.rs", "0");
+        let id = grant_id(&home, &root, &ticket);
+        ok(&home, &root, &["slot", "redeem", &ticket, "new", &id]);
+        herdr_turn(&home, &ticket, "working", 42, 0);
+        let working = read(&home, &root);
+        assert_eq!(working.ungranted[0].ticket, ticket);
+        assert_eq!(working.free, Some(1));
+        let refused = on(&home, &root, &["slot", "launch-failed", &ticket, &id])
+            .output()
+            .unwrap();
+        assert!(!refused.status.success(), "{refused:?}");
+        launch_turn(&home, &ticket, "done", 43, 1, Some(&id));
+        assert_eq!(read(&home, &root).free, Some(2));
+        assert!(
+            lines(&home)
+                .iter()
+                .any(|line| line.ticket == ticket && line.event == "started")
+        );
+    }
+
+    fn enforce(home: &Path, root: &Path) {
+        configure(
+            home,
+            &[root],
+            "collision_enforce = [\"docket\"]\n[builds]\nglobal = 2\n",
+        );
+    }
+
+    fn grant_id(home: &Path, root: &Path, ticket: &str) -> String {
+        let shown = read(home, root);
+        shown
+            .granted
+            .iter()
+            .find(|grant| grant.ticket == ticket)
+            .and_then(|grant| grant.admission.as_ref())
+            .unwrap_or_else(|| panic!("missing enforced grant for {ticket}: {shown:?}"))
+            .id
+            .to_string()
+    }
+
+    #[test]
+    fn exact_or_unknown_pull_blockers_yield_the_guarantee_to_clear_work() {
+        for unknown in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            let root = home.join("repo");
+            let base = collision_project(&home, &root);
+            enforce(&home, &root);
+            git(&root, &["switch", "-qc", "sibling"]);
+            write_fixture(&root.join("shared.rs"), "sibling edits\n");
+            git(&root, &["add", "shared.rs"]);
+            git(&root, &["commit", "-qm", "sibling pull"]);
+            let head = git(&root, &["rev-parse", "HEAD"]);
+            git(&root, &["switch", "-q", "--detach", &base]);
+            let clear = collision_ticket(&home, &root, "other.rs", "2");
+            let blocked = if unknown {
+                go(&home, &root, &["--priority", "0"])
+            } else {
+                collision_ticket(&home, &root, "shared.rs", "0")
+            };
+            pull_roster(&home, &[forge_pull("sibling", &head, "main", &base)]);
+            let shown = read(&home, &root);
+            assert_eq!(shown.next, [clear]);
+            assert_eq!(shown.granted[0].slot, "guaranteed");
+            assert_eq!(shown.free, Some(1));
+            match &shown.collision_waits[&blocked] {
+                CollisionVerdict::UnknownFootprint {
+                    candidate: true,
+                    blockers,
+                } if unknown => {
+                    assert!(blockers.iter().any(|blocker| blocker.source == PULL_URL));
+                }
+                CollisionVerdict::ExactOverlap { blockers, .. } if !unknown => {
+                    assert_eq!(blockers[0].source, PULL_URL);
+                    assert_eq!(blockers[0].paths, ["shared.rs".to_owned()].into());
+                }
+                wrong @ (CollisionVerdict::ExactOverlap { .. }
+                | CollisionVerdict::UnknownFootprint { .. }
+                | CollisionVerdict::Clear
+                | CollisionVerdict::UnavailableRoster { .. }) => {
+                    panic!("unexpected verdict: {wrong:?}")
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn changed_inputs_revoke_unused_grants_without_a_lapse() {
+        for change in ["paths", "target", "roster", "pull"] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            let root = home.join("repo");
+            let base = collision_project(&home, &root);
+            enforce(&home, &root);
+            let ticket = collision_ticket(&home, &root, "shared.rs", "0");
+            pull_roster(&home, &[]);
+            let id = grant_id(&home, &root, &ticket);
+            match change {
+                "paths" => {
+                    let path = root.join("tickets").join(format!("{ticket}.md"));
+                    let text = std::fs::read_to_string(&path)
+                        .unwrap()
+                        .replace("shared.rs", "other.rs");
+                    write_fixture(&path, text);
+                }
+                "target" => {
+                    git(&root, &["update-ref", "refs/remotes/origin/other", &base]);
+                    git(
+                        &root,
+                        &[
+                            "symbolic-ref",
+                            "refs/remotes/origin/HEAD",
+                            "refs/remotes/origin/other",
+                        ],
+                    );
+                }
+                "roster" => write_fixture(&home.join("pulls.json"), "unreadable"),
+                "pull" => {
+                    git(&root, &["switch", "-qc", "sibling"]);
+                    write_fixture(&root.join("shared.rs"), "sibling edits\n");
+                    git(&root, &["add", "shared.rs"]);
+                    git(&root, &["commit", "-qm", "sibling pull"]);
+                    let head = git(&root, &["rev-parse", "HEAD"]);
+                    git(&root, &["switch", "-q", "--detach", &base]);
+                    pull_roster(&home, &[forge_pull("sibling", &head, "main", &base)]);
+                }
+                unexpected => panic!("unknown fixture mutation: {unexpected}"),
+            }
+            let attempted = on(
+                &home,
+                &root,
+                &["slot", "redeem", &ticket, "new", &id, "--json"],
+            )
+            .output()
+            .unwrap();
+            assert!(!attempted.status.success(), "{change}: {attempted:?}");
+            let journal = lines(&home);
+            assert!(
+                journal.iter().any(|line| line.event == "revoked"),
+                "{change}: {journal:?}"
+            );
+            assert!(
+                !journal
+                    .iter()
+                    .any(|line| line.event == "lapsed" || line.event == "redeemed")
+            );
+            if matches!(change, "paths" | "target") {
+                assert_ne!(grant_id(&home, &root, &ticket), id);
+            } else {
+                let shown = read(&home, &root);
+                assert!(shown.next.is_empty(), "{shown:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_redeemed_slot_stops_holding_capacity_before_its_paths_handoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        let ticket = collision_ticket(&home, &root, "shared.rs", "0");
+        let rival = collision_ticket(&home, &root, "shared.rs", "1");
+        pull_roster(&home, &[]);
+        let id = grant_id(&home, &root, &ticket);
+        ok(&home, &root, &["slot", "redeem", &ticket, "new", &id]);
+        let branch = format!("feat/{ticket}-work");
+        let tree = home.join("tree");
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-qb",
+                &branch,
+                tree.to_str().unwrap(),
+                &base,
+            ],
+        );
+        write_fixture(&tree.join("shared.rs"), "work in progress\n");
+        launch_turn(&home, &ticket, "idle", 42, 0, Some(&id));
+        assert_eq!(read(&home, &root).free, Some(1));
+        launch_turn(&home, &ticket, "working", 42, 0, Some(&id));
+        let working = read(&home, &root);
+        assert_eq!(working.running, Some(1));
+        assert!(working.ungranted.is_empty());
+        launch_turn(&home, &ticket, "done", 42, 1, Some(&id));
+        let stopped = read(&home, &root);
+        assert_eq!(stopped.free, Some(2));
+        assert!(stopped.next.is_empty(), "{stopped:?}");
+        assert!(
+            !on(&home, &root, &["slot", "launch-failed", &ticket, &id])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert_eq!(
+            exact(&home, HistoryEvent::Collision, &rival)[0].source,
+            ticket
+        );
+        git(&tree, &["add", "shared.rs"]);
+        git(&tree, &["commit", "-qm", "published"]);
+        let head = git(&tree, &["rev-parse", "HEAD"]);
+        pull_roster(&home, &[forge_pull(&branch, &head, "main", &base)]);
+        herdr(&home, &[]);
+        let published = read(&home, &root);
+        assert!(published.next.is_empty(), "{published:?}");
+        let blockers = exact(&home, HistoryEvent::Collision, &rival);
+        assert_eq!(blockers.len(), 1);
+        assert_eq!(blockers[0].source, PULL_URL);
     }
 
     #[test]
@@ -1043,6 +1394,99 @@ mod tests {
             observed_verdict(&home, HistoryEvent::Granted, &id),
             Some(CollisionVerdict::Clear)
         );
+    }
+
+    #[test]
+    fn two_inactive_overlapping_pulls_can_finish_but_only_in_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        let first = collision_ticket(&home, &root, "shared.rs", "0");
+        let second = collision_ticket(&home, &root, "shared.rs", "1");
+        let new = collision_ticket(&home, &root, "shared.rs", "2");
+        let make_pull = |ticket: &str| {
+            let branch = format!("feat/{ticket}-work");
+            let tree = home.join(ticket);
+            git(
+                &root,
+                &[
+                    "worktree",
+                    "add",
+                    "-qb",
+                    &branch,
+                    tree.to_str().unwrap(),
+                    &base,
+                ],
+            );
+            write_fixture(&tree.join("shared.rs"), ticket);
+            git(&tree, &["add", "shared.rs"]);
+            git(&tree, &["commit", "-qm", "published"]);
+            let head = git(&tree, &["rev-parse", "HEAD"]);
+            forge_pull(&branch, &head, "main", &base)
+        };
+        let a = make_pull(&first);
+        let mut b = make_pull(&second);
+        b.pin.number = 426;
+        b.pin.url = "https://github.com/example/docket/pull/426".into();
+        pull_roster(&home, &[a, b]);
+        herdr(&home, &[(&first, "done"), (&second, "done")]);
+        let idle = read(&home, &root);
+        assert!(idle.next.is_empty(), "{idle:?}");
+        ok(&home, &root, &["slot", "ask", &first, "fix_round"]);
+        ok(&home, &root, &["slot", "ask", &second, "fix_round"]);
+        let shown = read(&home, &root);
+        assert_eq!(tickets(&shown.granted), [&first]);
+        assert_eq!(shown.free, Some(1));
+        assert!(shown.next.is_empty(), "{new} is not finishing work");
+        assert_eq!(
+            exact(&home, HistoryEvent::Collision, &second)[0].source,
+            first
+        );
+    }
+
+    #[test]
+    fn a_finishing_ask_cannot_excuse_new_or_unknown_overlap() {
+        for unknown in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            let root = home.join("repo");
+            let base = collision_project(&home, &root);
+            enforce(&home, &root);
+            let ticket = collision_ticket(&home, &root, "original.rs", "0");
+            let clean = home.join("tree");
+            let branch = format!("feat/{ticket}-work");
+            git(
+                &root,
+                &[
+                    "worktree",
+                    "add",
+                    "-qb",
+                    &branch,
+                    clean.to_str().unwrap(),
+                    &base,
+                ],
+            );
+            herdr_turn(&home, &ticket, "done", 42, 1);
+            git(&root, &["switch", "-qc", "sibling"]);
+            write_fixture(&root.join("shared.rs"), "sibling edits\n");
+            git(&root, &["add", "shared.rs"]);
+            git(&root, &["commit", "-qm", "sibling pull"]);
+            let head = git(&root, &["rev-parse", "HEAD"]);
+            git(&root, &["switch", "-q", "--detach", &base]);
+            pull_roster(&home, &[forge_pull("sibling", &head, "main", &base)]);
+            assert!(read(&home, &root).granted.is_empty());
+            if unknown {
+                pull_roster(&home, &[forge_pull("sibling", "", "main", &base)]);
+            } else {
+                write_fixture(&clean.join("shared.rs"), "new overlap\n");
+            }
+            ok(&home, &root, &["slot", "ask", &ticket, "fix_round"]);
+            let shown = read(&home, &root);
+            assert!(shown.granted.is_empty());
+            assert_eq!(shown.free, Some(2));
+        }
     }
 
     #[test]

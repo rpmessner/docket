@@ -627,7 +627,7 @@ impl Shell {
                 notices.push(message);
                 continue;
             }
-            if model.unreadable_questions.contains(root) || model.unreadable_steps.contains(root) {
+            if model.unreadable_questions.contains(root) || model.incomplete_steps(root) {
                 notices.push(format!(
                     "{name} · Some decisions couldn’t be read. Counts may be incomplete."
                 ));
