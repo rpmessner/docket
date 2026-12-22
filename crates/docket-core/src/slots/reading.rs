@@ -127,10 +127,19 @@ pub struct Reading {
 /// Enforcement results are separate from the legacy slot counts.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AdmissionReading {
-    pub waits: BTreeMap<String, CollisionVerdict>,
+    pub waits: Vec<CollisionWait>,
     pub launching: Vec<Launch>,
     /// An action can fail after revalidation; the resulting journal must still be saved.
     pub action_refusal: Option<Refusal>,
+}
+
+/// A waiting job that cannot enter the slot line while its collision verdict holds.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct CollisionWait {
+    pub ticket: String,
+    pub project: String,
+    pub job: JobKind,
+    pub held_by: CollisionVerdict,
 }
 
 /// The machine-wide part of a capacity read, for both Builds menus.
@@ -2209,12 +2218,20 @@ fn rank_and_report(
     );
     let Ranked {
         grants,
-        waits: collision_waits,
+        waits: mut collision_waits,
         scores,
         capacity_snapshot,
         ..
     } = ranked;
-    lines.extend(collision_changes(read.history, &records, seen.now, scores));
+    let changes = collision_changes(
+        read.history,
+        &lines,
+        &records,
+        seen.now,
+        scores,
+        &collision_waits,
+    );
+    lines.extend(changes);
     lines.extend(roster_changes(&previous_rosters, rosters, seen.now));
     let left: Vec<Job> = waiting
         .into_iter()
@@ -2246,7 +2263,18 @@ fn rank_and_report(
         ungranted,
         admission: (!collision_waits.is_empty() || !launching.is_empty()).then(|| {
             Box::new(AdmissionReading {
-                waits: collision_waits,
+                waits: left
+                    .into_iter()
+                    .filter_map(|job| {
+                        let reason = collision_waits.remove(&job.ticket)?;
+                        Some(CollisionWait {
+                            ticket: job.ticket,
+                            project: job.project,
+                            job: job.kind,
+                            held_by: reason,
+                        })
+                    })
+                    .collect(),
                 launching,
                 action_refusal: None,
             })
@@ -2267,28 +2295,55 @@ fn enforced(projects: &BTreeMap<String, CollisionProject>, prefix: &str) -> bool
 
 fn collision_changes(
     history: &[WaitLine],
+    lines: &[WaitLine],
     records: &Records,
     now: Timestamp,
-    scores: BTreeMap<String, (JobKind, CollisionObservation)>,
-) -> impl Iterator<Item = WaitLine> {
+    scores: Scores,
+    waits: &BTreeMap<String, CollisionVerdict>,
+) -> Vec<WaitLine> {
     let previous: BTreeMap<_, _> = history
         .iter()
         .filter_map(|line| Some((line.ticket.as_str(), line.collision.as_ref()?)))
         .collect();
+    let previous_waits = collision_waits(history.iter().chain(lines));
     scores
         .into_iter()
-        .filter_map(move |(ticket, (job, score))| {
+        .filter_map(|(ticket, (job, score))| {
             let prior = previous.get(ticket.as_str());
-            if (score.target.is_none() && prior.is_none())
-                || prior.is_some_and(|before| score.same_outcome(before))
-            {
+            let held = waits.get(&ticket);
+            let same_score = (score.target.is_none() && prior.is_none())
+                || prior.is_some_and(|before| score.same_outcome(before));
+            if same_score && held == previous_waits.get(ticket.as_str()).copied() {
                 return None;
             }
             let mut line = WaitLine::new(now, Line::Collision, prefix(&ticket), &ticket, job);
             line.go_at = records.get(&ticket).and_then(|record| record.go_at);
-            line.collision = Some(score);
+            line.collision = (!same_score).then_some(score);
+            line.collision_hold = held.cloned();
             Some(line)
         })
+        .collect()
+}
+
+/// Collision holds last seen by a slot reader. An observed verdict in record-only
+/// mode does not hold the job, and a slot transition invalidates its prior hold.
+#[must_use]
+pub fn collision_waits<'a>(
+    lines: impl IntoIterator<Item = &'a WaitLine>,
+) -> BTreeMap<&'a str, &'a CollisionVerdict> {
+    let mut waits = BTreeMap::new();
+    for line in lines {
+        if let Some(reason) = line
+            .collision_hold
+            .as_ref()
+            .filter(|_| line.event == Line::Collision)
+        {
+            waits.insert(line.ticket.as_str(), reason);
+        } else if line.event != Line::Seen {
+            waits.remove(line.ticket.as_str());
+        }
+    }
+    waits
 }
 
 fn roster_changes(
