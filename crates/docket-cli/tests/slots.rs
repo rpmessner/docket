@@ -585,6 +585,253 @@ mod tests {
         id
     }
 
+    fn started_collision_build(
+        home: &Path,
+        root: &Path,
+        base: &str,
+        design: bool,
+    ) -> (String, String, PathBuf) {
+        let ticket = if design {
+            let body = super::fixtures::proposal()
+                .replace("## Touches\n", "## Touches\nPaths:\n- shared.rs\n\n")
+                .replace("## Visual change\nNo", "## Visual change\nYes");
+            let id = serde_json::from_slice::<Created>(&ok(
+                home,
+                root,
+                &[
+                    "new", "Design", "--body", &body, "--labels", "design", "--json",
+                ],
+            ))
+            .unwrap()
+            .id;
+            ok(home, root, &["go", &id, "--owner"]);
+            id
+        } else {
+            collision_ticket(home, root, "shared.rs", "0")
+        };
+        let grant = grant_id(home, root, &ticket);
+        let kind = if design { "design_round" } else { "new" };
+        ok(home, root, &["slot", "redeem", &ticket, kind, &grant]);
+        let branch = format!("feat/{ticket}-work");
+        let tree = home.join(&ticket);
+        git(
+            root,
+            &[
+                "worktree",
+                "add",
+                "-qb",
+                &branch,
+                tree.to_str().unwrap(),
+                base,
+            ],
+        );
+        launch_turn(home, &ticket, "working", 42, 0, Some(&grant));
+        assert_eq!(read(home, root).running, Some(1));
+        assert!(
+            lines(home)
+                .iter()
+                .any(|line| line.event == "started" && line.ticket == ticket && line.job == kind)
+        );
+        (ticket, branch, tree)
+    }
+
+    #[test]
+    fn a_retired_design_releases_its_claim_when_the_build_is_gone() {
+        a_retired_design_stops_blocking(false);
+    }
+
+    #[test]
+    fn the_build_after_a_design_pick_also_releases_retired_rivals() {
+        a_retired_design_stops_blocking(true);
+    }
+
+    fn a_retired_design_stops_blocking(after_pick: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let (ticket, branch, tree) = started_collision_build(&home, &root, &base, true);
+        ok(
+            &home,
+            &root,
+            &["hold", &ticket, "--reason", "Review the design."],
+        );
+        build_loop(
+            &root,
+            &ticket,
+            &branch,
+            &tree,
+            &base,
+            &format!("- Retiring design tip: {base}\n"),
+        );
+        let candidate = collision_ticket(&home, &root, "shared.rs", "1");
+        if after_pick {
+            herdr_turn(&home, &candidate, "done", 43, 1);
+            ok(&home, &root, &["slot", "ask", &candidate, "after_pick"]);
+        } else {
+            herdr(&home, &[]);
+        }
+        let blocked = read(&home, &root);
+        assert!(
+            blocked.granted.is_empty(),
+            "retire is only intent while the worktree exists"
+        );
+        let CollisionVerdict::ExactOverlap { blockers, unknown } =
+            &blocked.collision_waits[&candidate]
+        else {
+            panic!("expected overlap: {blocked:?}");
+        };
+        assert_eq!(
+            blockers
+                .iter()
+                .map(|blocker| blocker.source.as_str())
+                .collect::<Vec<_>>(),
+            [ticket.as_str()]
+        );
+        assert!(unknown.iter().all(|blocker| blocker.source != candidate));
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Collision, &candidate).as_ref(),
+            Some(&blocked.collision_waits[&candidate])
+        );
+        git(&root, &["worktree", "remove", tree.to_str().unwrap()]);
+        assert!(
+            read(&home, &root).granted.is_empty(),
+            "the unarchived branch still exists"
+        );
+        git(
+            &root,
+            &["branch", "-m", &branch, &format!("archive/{branch}")],
+        );
+        herdr(&home, &[(&ticket, "done"), (&candidate, "done")]);
+        assert!(
+            read(&home, &root).granted.is_empty(),
+            "the retired ticket still has a live terminal"
+        );
+        if after_pick {
+            herdr_turn(&home, &candidate, "done", 43, 1);
+        } else {
+            herdr(&home, &[]);
+        }
+        build_loop(&root, &ticket, &branch, &tree, &base, "");
+        assert!(
+            read(&home, &root).granted.is_empty(),
+            "an open ticket without retire evidence stays claimed"
+        );
+        build_loop(
+            &root,
+            &ticket,
+            &branch,
+            &tree,
+            &base,
+            &format!("- Retiring design tip: {base}\n"),
+        );
+        let after = read(&home, &root);
+        assert_eq!(tickets(&after.granted), [candidate.as_str()], "{after:?}");
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Granted, &candidate),
+            Some(CollisionVerdict::Clear)
+        );
+    }
+
+    fn build_loop(root: &Path, ticket: &str, branch: &str, tree: &Path, base: &str, ending: &str) {
+        let folder = root.join("builds").join(ticket);
+        std::fs::create_dir_all(&folder).unwrap();
+        write_fixture(
+            &folder.join("loop.md"),
+            format!(
+                "# Loop: {ticket}\n- Build name: fixture\n- Tickets: {ticket}\n- Worktree: {}\n\
+             - Branch: {branch}\n- Base SHA: {base}\n- Coordinator: t1\n- Author: coordinator\n{ending}",
+                tree.display()
+            ),
+        );
+    }
+
+    #[test]
+    fn a_recorded_retire_keeps_a_detached_build_worktree_claimed() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let (ticket, branch, tree) = started_collision_build(&home, &root, &base, true);
+        ok(
+            &home,
+            &root,
+            &["hold", &ticket, "--reason", "Review the design."],
+        );
+        let stage = |reason| {
+            format!(
+                "- Stage log: {{\"at\":\"2026-12-22T00:00:00Z\",\"kind\":\"stage\",\"to\":\"end\",\
+             \"reason\":\"{reason}\",\"evidence\":\"retire --design-round\"}}\n"
+            )
+        };
+        build_loop(
+            &root,
+            &ticket,
+            &branch,
+            &tree,
+            &base,
+            &stage("retired without a pull request"),
+        );
+        git(&tree, &["switch", "-q", "--detach"]);
+        git(&root, &["branch", "-d", &branch]);
+        herdr(&home, &[]);
+        let candidate = collision_ticket(&home, &root, "shared.rs", "1");
+        let still_there = read(&home, &root);
+        assert!(still_there.granted.is_empty(), "{still_there:?}");
+        git(&root, &["worktree", "remove", tree.to_str().unwrap()]);
+        build_loop(
+            &root,
+            &ticket,
+            &branch,
+            &tree,
+            &base,
+            &stage("design round retired"),
+        );
+        assert_eq!(read(&home, &root).next, [candidate]);
+    }
+
+    #[test]
+    fn a_closed_build_releases_only_after_its_merged_pull_lands() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let (ticket, branch, tree) = started_collision_build(&home, &root, &base, false);
+        write_fixture(&tree.join("shared.rs"), "merged work\n");
+        git(&tree, &["add", "shared.rs"]);
+        git(&tree, &["commit", "-qm", "work"]);
+        let head = git(&tree, &["rev-parse", "HEAD"]);
+        let mut pin = forge_pull(&branch, &head, "main", &base);
+        pull_roster(&home, std::slice::from_ref(&pin));
+        git(&root, &["worktree", "remove", tree.to_str().unwrap()]);
+        git(&root, &["branch", "-D", &branch]);
+        herdr(&home, &[]);
+        ok(&home, &root, &["close", &ticket, "--reason", "Merged"]);
+        let candidate = collision_ticket(&home, &root, "shared.rs", "1");
+        assert!(read(&home, &root).next.is_empty(), "the pull is still open");
+        pin.state = Some("MERGED");
+        pin.merge_commit = Some(MergeCommit { oid: &head });
+        serde_json::to_writer(
+            File::create(home.join("closed-pulls.json")).unwrap(),
+            &[pin],
+        )
+        .unwrap();
+        pull_roster(&home, &[]);
+        assert!(
+            read(&home, &root).next.is_empty(),
+            "the target hasn't seen the merge"
+        );
+        git(&root, &["update-ref", "refs/remotes/origin/main", &head]);
+        let after = read(&home, &root);
+        assert_eq!(after.next, [candidate], "{after:?}");
+    }
+
     fn observed_verdict(
         home: &Path,
         event: HistoryEvent,
