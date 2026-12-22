@@ -72,6 +72,7 @@ fn into_pull(
         metadata,
         is_cross_repository,
         screenshots: super::images::screenshot_count(&body),
+        picture_source: docket_core::evidence::Source::PrAssets,
         body: body.into(),
         sources: super::Sources { ordered, added }.into(),
         evidence: super::design::Evidence::Unmarked,

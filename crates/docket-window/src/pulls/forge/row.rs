@@ -21,6 +21,7 @@ pub(in crate::pulls) struct Pull {
     pub(in crate::pulls) sources: Arc<Sources>,
     pub(in crate::pulls) body: Arc<str>,
     pub(in crate::pulls) screenshots: usize,
+    pub(in crate::pulls) picture_source: docket_core::evidence::Source,
     pub(in crate::pulls) is_cross_repository: Option<bool>,
 }
 

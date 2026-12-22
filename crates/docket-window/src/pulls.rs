@@ -667,7 +667,8 @@ impl Shell {
         };
         let watched = cache.watched;
         // A link fixes the rules; otherwise resolve them fresh with each read.
-        let linked = cache.rules.is_linked().then(|| cache.rules.clone());
+        let is_linked = cache.rules.is_linked();
+        let linked = is_linked.then(|| cache.rules.clone());
         let limit = Arc::clone(&cache.limit);
         let generation = Arc::clone(&cache.generation);
         let manual = cache.manual;
@@ -681,7 +682,7 @@ impl Shell {
                     let budget = Some((&*limit, manual));
                     let result = forge::list(&repo, &dir, path.as_deref(), timeout, budget)
                         .inspect(|rows| forge::record_observed_pins(&repo, &dir, rows))
-                        .map(|rows| design::attach(rows, &dir, &repo, watched))
+                        .map(|rows| design::attach(rows, &dir, &repo, watched, is_linked))
                         .and_then(send_back::restore)
                         .and_then(|mut rows| {
                             let rules = linked.unwrap_or_else(|| Rules::resolve(&dir));

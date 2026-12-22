@@ -212,6 +212,78 @@ fn model_rejects_an_unloaded_pick() {
 }
 
 #[test]
+fn opted_in_project_loads_a_local_design_picture_without_a_code_link() {
+    let f = Fixture::new();
+    let root = f.dir.path();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(root.join("docket.toml"))
+        .expect("config")
+        .write_all(b"local_design_pictures = true\n")
+        .expect("setting");
+    for args in [
+        &["add", "docket.toml"][..],
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "Keep pictures local",
+        ],
+        &["remote", "remove", "origin"],
+    ] {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .env("HOME", root)
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "{out:?}");
+    }
+    let picture = "builds/test-1/evidence/blue.png";
+    fs::create_dir_all(root.join("builds/test-1/evidence")).expect("evidence");
+    image::RgbImage::new(20, 10)
+        .save(root.join(picture))
+        .expect("png");
+    let q = f
+        .store
+        .create_design(
+            Draft {
+                ticket: Some("test-1".into()),
+                pull: None,
+                kind: Kind::Design,
+                title: "Review".into(),
+                ask: "Compare badge options".into(),
+                recommendation: None,
+                options: vec!["Blue".into()],
+                evidence: vec![picture.into()],
+                asked_by: None,
+            },
+            serde_json::from_str(&format!(
+                r#"{{"Blue":{{"badge":{{"after":"{picture}"}}}}}}"#
+            ))
+            .expect("mapping"),
+            None,
+        )
+        .expect("proposal");
+
+    let mut app = gpui::HeadlessAppContext::new(docket_platform::headless_text_system());
+    let shell = app.new(|_| f.window());
+    shell.update(&mut app, |s, cx| {
+        s.load_design(&q.header.id, false, None, cx)
+    });
+    app.run_until_parked();
+    shell.update(&mut app, |s, _| {
+        let review = s.inbox.design.as_ref().expect("design card");
+        assert!(review.can_pick(&q, "Blue"), "local picture did not load");
+        let viewer = review.viewer("Blue", None).expect("slideshow");
+        assert_eq!(viewer.path(), Some(picture));
+    });
+}
+
+#[test]
 fn reopening_a_question_reuses_decoded_images_without_disk_or_gh() {
     let f = Fixture::new();
     let q = f.propose(None);
