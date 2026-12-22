@@ -386,7 +386,7 @@ fn write_slot_result(
     .map_err(CliError::Stdout)
 }
 
-fn slot_action<'a>(args: &Args<'_>, ticket: &'a str) -> Result<Action<'a>, CliError> {
+fn slot_action<'a>(args: &Args<'a>, ticket: &'a str) -> Result<Action<'a>, CliError> {
     let action = match args.cmd.path {
         "slot ask" => {
             let job = args
@@ -415,6 +415,11 @@ fn slot_action<'a>(args: &Args<'_>, ticket: &'a str) -> Result<Action<'a>, CliEr
         "slot launch-failed" => Action::LaunchFailed {
             ticket,
             id: launch_id(args, 1)?,
+            reason: args
+                .options
+                .get("--reason")
+                .map(|reason| reason.trim())
+                .filter(|reason| !reason.is_empty()),
         },
         "slot release" => Action::Release { ticket },
         _ => return Err(usage("give a slot action").into()),
@@ -469,7 +474,7 @@ fn said(
             ),
             None => format!("{ticket}: launch {id} reserved."),
         },
-        Action::LaunchFailed { ticket, id } => {
+        Action::LaunchFailed { ticket, id, .. } => {
             format!("{ticket}: launch {id} released; waiting for a slot.")
         }
         Action::Release { ticket } => format!("{ticket}: slot freed."),

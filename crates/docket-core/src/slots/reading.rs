@@ -12,7 +12,7 @@ use super::{
         self, Claim, CollisionInput, CollisionObservation, CollisionVerdict, Footprint,
         GitSnapshot, Missing, RosterMark, Target,
     },
-    history::{Event as Line, WaitLine},
+    history::{Event as Line, GrantLapses, WaitLine},
     lifecycle::{self, Effect, Event, State},
     pause, rank, snapshot,
 };
@@ -113,6 +113,8 @@ pub struct Reading {
     pub guaranteed_in_line: BTreeSet<String>,
     /// The missed deadline of each currently waiting ticket whose grant lapsed.
     pub lapsed: BTreeMap<String, Timestamp>,
+    /// Grants that ran out unused since each project's last build start.
+    pub grant_lapses: Option<Box<GrantLapses>>,
     pub admission: Option<Box<AdmissionReading>>,
     /// `--self` builds holding a slot with no working terminal: they count as running.
     pub self_builds: Vec<Occupied>,
@@ -159,14 +161,9 @@ pub const UNGRANTED: &str = "Started without a slot grant";
 pub enum Action<'a> {
     /// Ask for a finishing job (fix round, resume, step-up, after pick) on a
     /// ticket whose build exists. It waits in the finishing tier.
-    Ask {
-        ticket: &'a str,
-        job: JobKind,
-    },
+    Ask { ticket: &'a str, job: JobKind },
     /// A `--self` build takes its ticket's live grant and holds it as running.
-    TakeSelf {
-        ticket: &'a str,
-    },
+    TakeSelf { ticket: &'a str },
     Redeem {
         ticket: &'a str,
         job: JobKind,
@@ -176,11 +173,10 @@ pub enum Action<'a> {
     LaunchFailed {
         ticket: &'a str,
         id: usize,
+        reason: Option<&'a str>,
     },
     /// A `--self` build gives its slot back.
-    Release {
-        ticket: &'a str,
-    },
+    Release { ticket: &'a str },
 }
 
 /// Why docket refused an [`Action`]. A refusal may still log new observations.
@@ -1235,7 +1231,7 @@ pub fn report_tickets<'a>(history: &'a [WaitLine], action: Option<Action<'_>>) -
 pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
     let open = Open::new(seen);
     let (replayed, lines) = observed(history, seen, &open);
-    rank_and_report(
+    let mut reading = rank_and_report(
         replayed,
         lines,
         seen,
@@ -1244,7 +1240,16 @@ pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
             projects: &BTreeMap::new(),
             history: &[],
         },
-    )
+    );
+    reading.collect_grant_lapses(history);
+    reading
+}
+
+impl Reading {
+    fn collect_grant_lapses(&mut self, history: &[WaitLine]) {
+        let lapses = GrantLapses::read(history.iter().chain(&self.lines));
+        self.grant_lapses = (!lapses.is_empty()).then(|| Box::new(lapses));
+    }
 }
 
 /// One read with a coordinator's action applied after what is seen now and
@@ -1284,7 +1289,10 @@ pub fn read_with_collisions(
     let mut refused = None;
     if let Some(action) = action {
         match act(&mut replayed, seen, &open, action, &checked, projects) {
-            Ok(events) => lines.extend(events),
+            Ok(mut events) => {
+                record_launch_failure_reason(action, &mut events);
+                lines.extend(events);
+            }
             Err(reason)
                 if matches!(action, Action::Redeem { .. } | Action::LaunchFailed { .. })
                     || lines.iter().any(|line| line.event == Line::Revoked) =>
@@ -1301,7 +1309,21 @@ pub fn read_with_collisions(
             .get_or_insert_with(Box::default)
             .action_refusal = Some(reason);
     }
+    reading.collect_grant_lapses(history);
     Ok(reading)
+}
+
+fn record_launch_failure_reason(action: Action<'_>, events: &mut [WaitLine]) {
+    if let Action::LaunchFailed {
+        reason: Some(reason),
+        ..
+    } = action
+        && let Some(line) = events
+            .iter_mut()
+            .find(|line| line.event == Line::LaunchFailed)
+    {
+        line.launch_failure_reason = Some(reason.to_owned());
+    }
 }
 
 fn score(
@@ -2168,6 +2190,7 @@ fn rank_and_report(
             .iter()
             .filter_map(|job| Some((job.ticket.clone(), records.get(&job.ticket)?.lapsed?)))
             .collect(),
+        grant_lapses: None,
         lent: lent(&occupied, seen.settings),
         free: seen.settings.total.saturating_sub(occupied.len()),
         self_builds,

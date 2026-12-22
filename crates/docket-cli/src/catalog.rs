@@ -733,9 +733,13 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "slot launch-failed",
         "Return a redeemed slot when no start can still occur.",
-        "<id> <launch-id>",
+        "<id> <launch-id> [--reason <text>]",
         "Use only with positive proof that the launch did not start and cannot still start. A timeout, missing terminal or interrupted launcher is not proof. Never retry an uncertain launch as a new one.",
-        &[],
+        &[(
+            "--reason",
+            "text",
+            "Record why the launcher refused to start."
+        )],
         [
             "slot launch-failed app-1 42",
             "slot launch-failed app-1 42 --json"

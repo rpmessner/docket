@@ -122,13 +122,17 @@ impl Slots {
 /// ranking, for pickup data and `stalled`. Empty with no total set (nothing
 /// is ranked) or an unreadable history, which leaves the old per-repo pass.
 pub(super) fn standings(limits: &Limits) -> docket_core::stalled::Slotted {
-    if limits.global.is_none() {
-        return BTreeMap::new();
-    }
-    match docket_platform::data_dir().and_then(|dir| History::new(&dir).read()) {
+    match standing_history(limits) {
         Ok(lines) => reading::standings(&lines, Timestamp::now()),
         Err(_unreadable) => BTreeMap::new(),
     }
+}
+
+pub(super) fn standing_history(limits: &Limits) -> io::Result<Vec<WaitLine>> {
+    if limits.global.is_none() {
+        return Ok(Vec::new());
+    }
+    History::new(&docket_platform::data_dir()?).read()
 }
 
 /// One project as the rank sees it.

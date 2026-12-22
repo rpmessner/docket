@@ -7,7 +7,11 @@ use docket_core::{
     forge::{self, pull_identity},
     herdr,
     question::Questions,
-    slots::collision::{PullPin, PullRoster, Settlement, Target},
+    slots::{
+        collision::{PullPin, PullRoster, Settlement, Target},
+        history::{GrantLapses, LapseSummary, lapse_label},
+        reading,
+    },
     stalled::{Accounted, Evidence},
     steps::Steps,
 };
@@ -162,6 +166,8 @@ struct Row<'a> {
     id: &'a str,
     title: &'a str,
     accounted: Accounted,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grant_lapses: Option<&'a LapseSummary>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     unreadable_hold: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -172,6 +178,8 @@ struct Report<'a> {
     #[serde(flatten)]
     board: Board<'a>,
     tickets: Vec<Row<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project_grant_lapses: Option<&'a LapseSummary>,
     skipped: Vec<&'static str>,
 }
 
@@ -197,6 +205,21 @@ impl Report<'_> {
             for (row, why) in group {
                 let indent = if grouped && row.id != root { "  " } else { "" };
                 writeln!(out, "{indent}{} {} — {why}", row.id, row.title)?;
+            }
+        }
+        if let Some(summary) = self.project_grant_lapses {
+            let noun = if summary.count == 1 {
+                "grant"
+            } else {
+                "grants"
+            };
+            writeln!(
+                out,
+                "{} {noun} ran out unused in this project",
+                summary.count
+            )?;
+            if let Some(reason) = &summary.launch_failure_reason {
+                writeln!(out, "Launcher refused: {reason}")?;
             }
         }
         for row in &self.tickets {
@@ -225,6 +248,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
             &Report {
                 board: Board::parked(),
                 tickets: Vec::new(),
+                project_grant_lapses: None,
                 skipped,
             },
             json,
@@ -277,9 +301,15 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         pulls: pulls.mentions,
     };
     // A job waiting in the wait history waits for a slot, prepared or not.
-    let slots = crate::slots::standings(&docket_core::capacity::Limits::read(
-        &docket_platform::window_config()?,
-    )?);
+    let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
+    let (slots, lapses) = match crate::slots::standing_history(&limits) {
+        Ok(history) => (
+            reading::standings(&history, jiff::Timestamp::now()),
+            GrantLapses::read(&history),
+        ),
+        Err(_unreadable) => (BTreeMap::new(), GrantLapses::default()),
+    };
+    let prefix = repo.prefix().unwrap_or_default();
     let (states, board) = if json {
         let (states, mut board) = board::observe(
             repo,
@@ -298,28 +328,54 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
             Board::default(),
         )
     };
-    let tickets = states
-        .into_iter()
-        .filter(|(id, _)| owns(id))
-        .filter_map(|(id, accounted)| {
-            let ticket = repo.get(&id)?;
-            Some(Row {
-                id: &ticket.id,
-                title: &ticket.title,
-                accounted,
-                unreadable_hold: repo.unreadable_hold(&id),
-                send_back: output::SendBack::for_ticket(&questions, &id),
-            })
-        })
-        .collect();
+    let tickets = ticket_rows(repo, states, &owns, &questions, live.as_ref(), &lapses);
     show(
         &Report {
             board,
             tickets,
+            project_grant_lapses: lapses.project(prefix),
             skipped,
         },
         json,
     )
+}
+
+fn ticket_rows<'a>(
+    repo: &'a Repository,
+    states: BTreeMap<String, Accounted>,
+    owns: &dyn Fn(&str) -> bool,
+    questions: &'a [docket_core::question::Question],
+    live: Option<&BTreeSet<String>>,
+    lapses: &'a GrantLapses,
+) -> Vec<Row<'a>> {
+    let prefix = repo.prefix().unwrap_or_default();
+    states
+        .into_iter()
+        .filter(|(id, _)| owns(id))
+        .filter_map(|(id, mut accounted)| {
+            let ticket = repo.get(&id)?;
+            let grant_lapses = lapses.ticket(prefix, &id).filter(|_| {
+                !ticket.is_backlogged()
+                    && !live.is_some_and(|live| live.contains(&id))
+                    && (matches!(&accounted, Accounted::WaitingForSlot { .. })
+                        || matches!(&accounted, Accounted::Stalled { root, .. } if root == &id))
+            });
+            if let Some(lapse) = grant_lapses {
+                accounted = Accounted::Stalled {
+                    root: id.clone(),
+                    why: lapse_label(lapse.count),
+                };
+            }
+            Some(Row {
+                id: &ticket.id,
+                title: &ticket.title,
+                accounted,
+                grant_lapses,
+                unreadable_hold: repo.unreadable_hold(&id),
+                send_back: output::SendBack::for_ticket(questions, &id),
+            })
+        })
+        .collect()
 }
 
 fn show(report: &Report<'_>, json: bool) -> Result<(), CliError> {
@@ -411,6 +467,7 @@ mod tests {
                     id: &row.id,
                     title: &row.title,
                     accounted,
+                    grant_lapses: None,
                     unreadable_hold: repo.unreadable_hold(&id),
                     send_back: None,
                 })
@@ -419,6 +476,7 @@ mod tests {
         Report {
             board: board_state,
             tickets,
+            project_grant_lapses: None,
             skipped,
         }
     }

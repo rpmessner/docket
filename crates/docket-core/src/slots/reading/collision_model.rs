@@ -717,6 +717,7 @@ fn take(bounds: &Bounds, sys: &Sys, lines: &[WaitLine], step: Step) -> (Sys, Tak
         Step::LaunchFailed(index) => Some(Some(Action::LaunchFailed {
             ticket: ticket(index),
             id: world.tickets[index].known.unwrap(),
+            reason: None,
         })),
         Step::Forge(_)
         | Step::Open(_)
