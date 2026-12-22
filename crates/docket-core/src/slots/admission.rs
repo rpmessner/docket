@@ -1,6 +1,6 @@
 //! The input pin written with an enforced slot grant. Its identity is also
 //! the single launch identity if redeemed. It is local to this wait journal.
-use super::collision::{CollisionObservation, CollisionVerdict, Footprint, Target};
+use super::collision::{CollisionObservation, Footprint, Target};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -20,7 +20,7 @@ impl AdmissionGrant {
         score: &CollisionObservation,
         intent: Footprint,
     ) -> Option<Self> {
-        if score.verdict != CollisionVerdict::Clear {
+        if !score.verdict.permits_start() {
             return None;
         }
         Some(Self {
