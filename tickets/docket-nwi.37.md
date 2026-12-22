@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-21
 closed: null
 close_reason: null
-stage: "review"
+stage: "integrate"
 ---
 
 ## For you
