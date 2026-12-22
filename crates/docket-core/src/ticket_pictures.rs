@@ -108,7 +108,7 @@ fn invalid(message: impl Into<String>) -> io::Error {
 /// Check the project's question-evidence source and keep local files out of Git.
 ///
 /// # Errors
-/// Returns an error for a wrong source, an unsafe path or missing/non-PNG local evidence.
+/// Refuses a reference from the wrong source and missing or invalid local PNG evidence.
 pub fn attachment(root: &Path, reference: &str) -> io::Result<Attachment> {
     let root = Repository::main_checkout(root).map_err(io::Error::other)?;
     match Source::for_repo(&root) {
@@ -133,7 +133,7 @@ pub fn attachment(root: &Path, reference: &str) -> io::Result<Attachment> {
 /// Open ignored local PNG evidence, without following symlinks or accepting other file types.
 ///
 /// # Errors
-/// Returns an error for an unsafe path, a file not ignored by Git, or invalid PNG magic.
+/// Refuses paths that escape the checkout, files Git does not ignore and invalid PNG signatures.
 fn open_local(root: &Path, reference: &str) -> io::Result<File> {
     let mut file = evidence::open_local(root, reference).map_err(|_unreadable| {
         invalid("Use a readable relative PNG in the host checkout's git-ignored evidence.")
