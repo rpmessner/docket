@@ -2,7 +2,7 @@
 id: docket-nwi.37
 title: "A ticket whose build started and went away never gets a slot again: ready --go says unclaimed, capacity never grants"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged as #515 (789724f3): a build stopped by its owner rejoins the slot line when released, keeping its history"
+stage: "end"
 ---
 
 ## For you
