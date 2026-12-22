@@ -2353,6 +2353,45 @@ esac
     }
 
     #[test]
+    fn capacity_and_slot_ask_keep_the_fields_dispatch_reads() {
+        type Fields = std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>>;
+        #[derive(Deserialize)]
+        struct CapacityFields {
+            granted: Vec<Fields>,
+            #[serde(flatten)]
+            rest: Fields,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let fix = go(&home, &home, &[]);
+        herdr(&home, &[(&fix, "done")]);
+        let asked: Fields = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &["slot", "ask", &fix, "fix_round", "--json"],
+        ))
+        .unwrap();
+        let mut capacity: CapacityFields =
+            serde_json::from_slice(&ok(&home, &home, &["capacity", "--json"])).unwrap();
+        capacity
+            .rest
+            .insert("granted".into(), Some(serde::de::IgnoredAny));
+        let contract: docket_core::consumer_contract::Contract =
+            serde_json::from_slice(&ok(&home, &home, &["contract", "--json"])).unwrap();
+        for (command, row) in [
+            ("slot ask", &asked),
+            ("capacity", &capacity.rest),
+            ("capacity.granted[]", capacity.granted.first().unwrap()),
+        ] {
+            for key in contract.launcher_fields.get(command).unwrap() {
+                assert!(row.contains_key(key), "{command} no longer reports {key}");
+            }
+        }
+    }
+
+    #[test]
     fn a_fix_round_ended_between_reads_uses_its_grant() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
