@@ -169,7 +169,8 @@ fn epic_context_stays_under_the_ticket_when_the_proposal_opens() {
         s.hit("Show proposal relay-1.1");
         assert_eq!(s.bounds(progress), fact);
         s.bounds("context relay-1.1: Find archived notes.");
-        let origin = s.bounds("context relay-1.1: From Capture signed events · Filed Dec 12");
+        let origin =
+            s.bounds("context relay-1.1: From relay-3 · Capture signed events · Filed Dec 12");
         let answer = s.bounds("proposal For you");
         assert_eq!(answer.top(), origin.bottom() + gpui::px(12.));
         assert!(answer.left() < fact.left());
@@ -200,7 +201,7 @@ fn queue_context_distinguishes_current_place_from_current_counts() {
 #[test]
 fn origin_context_names_the_recorded_source_and_labels_the_filing_date() {
     let mut s = scenario(1198., Fixture::Standard);
-    s.bounds("context relay-1.1: From Capture signed events · Filed Dec 12");
+    s.bounds("context relay-1.1: From relay-3 · Capture signed events · Filed Dec 12");
     s.bounds("context relay-2: Filed Dec 12");
 }
 
@@ -214,5 +215,10 @@ fn long_context_wraps_inside_the_row() {
         assert!(value.size.height > gpui::px(17.));
         assert!(value.right() < row.right());
         assert!(value.bottom() <= next.top());
+        let origin = s.bounds(&format!(
+            "context relay-1.1: From relay-3 · {LONG_SOURCE} · Filed Dec 12"
+        ));
+        assert!(origin.size.height > gpui::px(17.));
+        assert!(origin.right() < row.right() && origin.bottom() < row.bottom());
     }
 }

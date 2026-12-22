@@ -185,9 +185,10 @@ fn goal(epic: &Ticket) -> Option<String> {
 }
 
 fn origin(ticket: &Ticket, source: Option<&Ticket>, t: Theme, cx: &Context<Shell>) -> Option<Div> {
+    const FROM: &str = "From ";
     let mut recorded = Vec::new();
     if let Some(source) = source {
-        recorded.push(format!("From {}", source.title));
+        recorded.push(format!("{FROM}{} · {}", source.id, source.title));
     }
     if ticket.owner_request().is_some() {
         recorded.push("Your request".into());
@@ -195,7 +196,37 @@ fn origin(ticket: &Ticket, source: Option<&Ticket>, t: Theme, cx: &Context<Shell
     if let Ok(date) = ticket.created.parse::<jiff::civil::Date>() {
         recorded.push(format!("Filed {}", date.strftime("%b %-d")));
     }
-    (!recorded.is_empty()).then(|| fact(ticket, "Origin", recorded.join(" · "), None, t, cx))
+    if recorded.is_empty() {
+        return None;
+    }
+    let value = recorded.join(" · ");
+    let runs = source.map(|source| {
+        let style = gpui::TextStyle {
+            color: rgb(t.foreground).into(),
+            font_family: crate::theme::ui_font(cx).into(),
+            ..Default::default()
+        };
+        let mut id = style.to_run(source.id.len());
+        id.font.family = crate::theme::mono(cx).into();
+        id.color = rgb(t.muted).into();
+        vec![
+            style.to_run(FROM.len()),
+            id,
+            style.to_run(
+                value
+                    .len()
+                    .saturating_sub(FROM.len())
+                    .saturating_sub(source.id.len()),
+            ),
+        ]
+    });
+    let text = fact_text(ticket, &value, t.foreground).child(GoText.styled(
+        cx,
+        value.into(),
+        runs,
+        std::convert::identity,
+    ));
+    Some(fact_row(ticket, "Origin", text, None, t))
 }
 
 fn render<const N: usize>(t: Theme, facts: [Option<Div>; N]) -> Option<Div> {
@@ -222,15 +253,34 @@ fn fact(
     t: Theme,
     cx: &Context<Shell>,
 ) -> Div {
+    let text =
+        |value: String, color| fact_text(ticket, &value, color).child(GoText.plain(cx, value));
+    fact_row(
+        ticket,
+        label,
+        text(value, t.foreground),
+        detail.map(|detail| text(detail, t.muted)),
+        t,
+    )
+}
+
+fn fact_text(ticket: &Ticket, value: &str, color: u32) -> Div {
+    let _: (&Ticket, &str) = (ticket, value);
+    div()
+        .min_w_0()
+        .whitespace_normal()
+        .text_color(rgb(color))
+        .map(crate::hit!(format!("context {}: {value}", ticket.id)))
+}
+
+fn fact_row(
+    ticket: &Ticket,
+    label: &'static str,
+    value: Div,
+    detail: Option<Div>,
+    t: Theme,
+) -> Div {
     let _: &Ticket = ticket;
-    let text = |value: String, color| {
-        div()
-            .min_w_0()
-            .whitespace_normal()
-            .text_color(rgb(color))
-            .map(crate::hit!(format!("context {}: {value}", ticket.id)))
-            .child(GoText.plain(cx, value))
-    };
     div()
         .flex()
         .items_start()
@@ -243,11 +293,5 @@ fn fact(
                 .map(crate::hit!(format!("context {label} {}", ticket.id)))
                 .child(label),
         )
-        .child(
-            column()
-                .gap_0()
-                .flex_1()
-                .child(text(value, t.foreground))
-                .children(detail.map(|detail| text(detail, t.muted))),
-        )
+        .child(column().gap_0().flex_1().child(value).children(detail))
 }
