@@ -34,6 +34,7 @@ class Commands(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="docket-cmd-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        self.data_home = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='docket-data-')))
         clients = ['/usr/bin/hc']
         if sys.platform in ('darwin', 'linux'):
             clients.extend(['/opt/homebrew/bin/hc', '/usr/local/bin/hc'])
@@ -42,7 +43,7 @@ class Commands(unittest.TestCase):
         # Darwin control discovery can create $XDG_RUNTIME_DIR/docket even without a window.
         self.enterContext(patch.dict(os.environ, PATH='/usr/bin', HOME=str(self.root),
                                      XDG_RUNTIME_DIR=str(self.root / 'run'), XDG_CONFIG_HOME=str(self.root),
-                                     XDG_DATA_HOME=str(self.root / '.local/share'),
+                                     XDG_DATA_HOME=str(self.data_home),
                                      XDG_STATE_HOME=str(self.root / 'state'),
                                      DOCKET_HERDR_FIXTURE_ROOT=str(self.root), HC_SESSION='',
                                      HC_SOCKET=str(self.root / 'hc.sock')))
@@ -85,7 +86,7 @@ echo '{"terminals":[]}'
     def fresh_capacity(self, cwd=None):
         # Ranking on read keeps grants between reads (docket-nwi.11). These
         # checks pin what one read grants from an empty wait history.
-        (self.root / '.local/share/docket/wait-history.jsonl').unlink(missing_ok=True)
+        (self.data_home / 'docket/wait-history.jsonl').unlink(missing_ok=True)
         return self.read('capacity', '--json', cwd=cwd)
 
     def branch_remote(self, config=None, root=None):
@@ -787,7 +788,7 @@ esac
         git('commit', '-qm', 'fixture')
         linked = self.root / 'linked'
         git('worktree', 'add', '-q', '--detach', str(linked))
-        history = self.root / '.local/share/docket/wait-history.jsonl'
+        history = self.data_home / 'docket/wait-history.jsonl'
         def check(reason):
             # Decision 20: a design round joins the slot line by itself unless
             # the owner's pick is pending (docket-nwi.13).

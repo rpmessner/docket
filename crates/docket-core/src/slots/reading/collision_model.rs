@@ -338,7 +338,7 @@ fn pulls(bounds: &Bounds, prs: &[(Tree, Pr)], landed: u8) -> (Vec<RetainedPull>,
     for (index, (_, pr)) in prs.iter().enumerate() {
         let ticket = &bounds.tickets[index];
         let mut pin = PullPin {
-            url: format!("https://github.com/{REPO}/pull/{}", Ticket::number(index)),
+            url: crate::forge::test_pull_url(REPO, Ticket::number(index)),
             number: Ticket::number(index),
             head_ref_name: ticket.branch(),
             head_ref_oid: head(index),
@@ -406,6 +406,11 @@ fn git(bounds: &Bounds, evidence: &Evidence) -> GitSnapshot {
             head(index)
         } else {
             BASE.to_owned()
+        });
+        build.launch_checkouts.push(collision::LaunchCheckout {
+            root: ticket.id.into(),
+            clean_head: build.head.clone().filter(|_| build.clean),
+            base: Some(BASE.to_owned()),
         });
         // Published: the open listing pins this head. Landed: the tip has it.
         build.handed_off =
@@ -1216,6 +1221,8 @@ enum Reached {
     SecondRedeemRefused,
     /// A launcher proved no start and the claim went back to waiting.
     LaunchFailedAccepted,
+    /// A launcher reported failure after the build left edits and was refused.
+    LateLaunchFailedRefused,
     /// A ticket with an unknown footprint holds a grant.
     UnknownGranted,
 }
@@ -1287,6 +1294,9 @@ fn reached(
         }
         Step::LaunchFailed(_) if taken.lines.iter().any(|l| l.event == Line::LaunchFailed) => {
             found.push(Reached::LaunchFailedAccepted);
+        }
+        Step::LaunchFailed(_) if taken.refusal == Some(Refusal::LaunchWorktreeUnresolved) => {
+            found.push(Reached::LateLaunchFailedRefused);
         }
         Step::Tick
         | Step::Read(_)
@@ -1475,29 +1485,22 @@ const PAIR: Bounds = Bounds {
     limit: 800_000,
 };
 
-/// Search `bounds` to the end. Fails on a cut-short search or a projection
-/// that merges histories that act differently.
-fn exhaustive(bounds: &Bounds) -> Found {
-    let found = search(bounds);
-    assert!(!found.cut_short, "the search stopped at its state limit");
-    assert_eq!(
-        found.projection, None,
-        "the projection merges histories that act differently: fix key"
-    );
-    assert!(found.audited > 0, "no merge was audited");
-    found
-}
-
 /// Search `bounds` to the end and require both properties and every
 /// milestone in `must`. Pinned counts catch a change in what is reached.
 fn checked(bounds: &Bounds, must: &[Reached], states: usize, steps: usize) -> Found {
-    let found = exhaustive(bounds);
+    let found = search(bounds);
     if let Some(both) = &found.shared_path {
         panic!("a grant shares a path with work in flight:\n{both}");
     }
     if let Some(bad) = &found.redemption {
         panic!("a grant was redeemed twice or out of turn:\n{bad}");
     }
+    assert!(!found.cut_short, "the search stopped at its state limit");
+    assert_eq!(
+        found.projection, None,
+        "the projection merges histories that act differently: fix key"
+    );
+    assert!(found.audited > 0, "no merge was audited");
     for milestone in must {
         assert!(
             found.reached.contains_key(milestone),
@@ -1510,6 +1513,10 @@ fn checked(bounds: &Bounds, must: &[Reached], states: usize, steps: usize) -> Fo
         "the search reached a different set of states"
     );
     found
+}
+
+fn exhaustive_enabled() -> bool {
+    std::env::var("DOCKET_COLLISION_EXHAUSTIVE").is_ok_and(|value| value == "1")
 }
 
 /// The gate's copy: no discards, no clock.
@@ -1533,8 +1540,10 @@ fn two_tickets_one_shared_path_without_discards() {
 }
 
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn two_tickets_one_shared_path() {
+    if !exhaustive_enabled() {
+        return;
+    }
     checked(
         &PAIR,
         &[
@@ -1551,8 +1560,10 @@ fn two_tickets_one_shared_path() {
 /// A third ticket on another path may take the remaining slot. It only
 /// builds; its own files and pull request are not modelled.
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn a_disjoint_third_ticket_shares_the_machine() {
+    if !exhaustive_enabled() {
+        return;
+    }
     let bounds = Bounds {
         tickets: &[A, B, C],
         allows: &[Allow::Discard, Allow::Failures],
@@ -1569,26 +1580,139 @@ fn a_disjoint_third_ticket_shares_the_machine() {
 
 /// A prose-only Touches whose build edits the shared file.
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn an_unknown_footprint_serializes() {
+    const UNKNOWN_FIRST: Ticket = Ticket { id: A.id, ..U };
+    if !exhaustive_enabled() {
+        return;
+    }
     let bounds = Bounds {
-        tickets: &[A, U],
+        tickets: &[UNKNOWN_FIRST, B],
         ..PAIR
     };
-    let found = checked(&bounds, &[], 231, 707);
-    // Known gap, reported with the skill: decision 3 lets an unknown candidate
-    // with no other work in flight start, but enforcement grants only a clear
-    // verdict. If this fails the gap is closed: update the known gaps.
-    assert!(
-        !found.reached.contains_key(&Reached::UnknownGranted),
-        "an unknown footprint was granted: update the known gaps"
+    checked(
+        &bounds,
+        &[
+            Reached::UnknownGranted,
+            Reached::GrantAfterLanding,
+            Reached::GrantAfterDiscard,
+        ],
+        8_829,
+        40_379,
     );
+}
+
+#[test]
+fn an_unknown_footprint_can_start_alone() {
+    let bounds = Bounds {
+        tickets: &[U],
+        ..PAIR
+    };
+    let sys = bounds.start();
+    let snapshot = evidence(&sys.world, sys.ticks, &[]);
+    let reading = locked_read(&bounds, &sys, &[], &snapshot, true, None).unwrap();
+    let [grant] = reading.granted.as_slice() else {
+        panic!("expected one grant, got {:?}", reading.granted);
+    };
+    assert_eq!(grant.ticket, U.id);
+    let pin = grant.admission.as_ref().unwrap();
+    assert!(!pin.footprint.complete);
+
+    let redeemed = locked_read(
+        &bounds,
+        &sys,
+        &reading.lines,
+        &snapshot,
+        true,
+        Some(Action::Redeem {
+            ticket: U.id,
+            job: JobKind::New,
+            id: pin.id,
+            as_self: false,
+        }),
+    )
+    .unwrap();
+    let admission = redeemed.admission.unwrap();
+    assert_eq!(admission.action_refusal, None);
+    assert_eq!(admission.launching[0].admission, *pin);
+}
+
+#[test]
+fn an_unknown_footprint_waits_behind_disjoint_work() {
+    const KNOWN: Ticket = Ticket {
+        id: "docket-1",
+        ..C
+    };
+    let bounds = Bounds {
+        tickets: &[KNOWN, U],
+        ..PAIR
+    };
+    let mut sys = bounds.start();
+    change(&mut sys.world, Step::Edit(0));
+    let snapshot = evidence(&sys.world, sys.ticks, &[]);
+    let reading = locked_read(&bounds, &sys, &[], &snapshot, true, None).unwrap();
+    assert!(!reading.granted.iter().any(|grant| grant.ticket == U.id));
+    let admission = reading.admission.unwrap();
+    assert!(matches!(
+        &admission.waits[U.id],
+        collision::CollisionVerdict::UnknownFootprint {
+            candidate: true,
+            blockers,
+        } if blockers.iter().any(|blocker| blocker.source == KNOWN.id)
+    ));
+}
+
+#[test]
+fn an_unblocked_unknown_footprint_queues_when_there_is_no_capacity() {
+    let bounds = Bounds {
+        total: 0,
+        tickets: &[U],
+        ..PAIR
+    };
+    let sys = bounds.start();
+    let snapshot = evidence(&sys.world, sys.ticks, &[]);
+    let reading = locked_read(&bounds, &sys, &[], &snapshot, true, None).unwrap();
+    assert_eq!(reading.granted.as_slice(), &[]);
+    assert!(
+        reading
+            .admission
+            .is_none_or(|admission| admission.waits.is_empty())
+    );
+    assert_eq!(reading.waiting[0].ticket, U.id);
+}
+
+#[test]
+fn an_unknown_grant_blocks_a_disjoint_candidate_in_the_same_read() {
+    const KNOWN: Ticket = Ticket {
+        id: "docket-4",
+        ..C
+    };
+    let bounds = Bounds {
+        tickets: &[U, KNOWN],
+        ..PAIR
+    };
+    let sys = bounds.start();
+    let snapshot = evidence(&sys.world, sys.ticks, &[]);
+    let reading = locked_read(&bounds, &sys, &[], &snapshot, true, None).unwrap();
+    let [grant] = reading.granted.as_slice() else {
+        panic!("expected one grant, got {:?}", reading.granted);
+    };
+    assert_eq!(grant.ticket, U.id);
+    let admission = reading.admission.unwrap();
+    assert!(matches!(
+        &admission.waits[KNOWN.id],
+        collision::CollisionVerdict::UnknownFootprint {
+            candidate: false,
+            blockers,
+        } if blockers.iter().any(|blocker| blocker.source == U.id)
+    ));
 }
 
 /// `gh pr list` fails and recovers at any point.
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn a_forge_outage_releases_nothing() {
+    if !exhaustive_enabled() {
+        return;
+    }
     let bounds = Bounds {
         allows: &[Allow::Discard, Allow::Failures, Allow::Outage],
         ..PAIR
@@ -1599,8 +1723,10 @@ fn a_forge_outage_releases_nothing() {
 /// One coordinator read Git and the forge, then waited for the lock while
 /// everything else moved on.
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn a_reader_with_older_evidence() {
+    if !exhaustive_enabled() {
+        return;
+    }
     let bounds = Bounds {
         allows: &[Allow::Slow, Allow::Discard, Allow::Failures],
         ..PAIR
@@ -1610,8 +1736,10 @@ fn a_reader_with_older_evidence() {
 
 /// Grants lapse and rosters age.
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn grants_lapse_and_rosters_age() {
+    if !exhaustive_enabled() {
+        return;
+    }
     let bounds = Bounds {
         allows: &[Allow::Clock, Allow::Discard, Allow::Failures],
         ..PAIR
@@ -1620,25 +1748,25 @@ fn grants_lapse_and_rosters_age() {
 }
 
 /// A launcher reports `launch-failed` after its terminal ran, edited and
-/// closed with no read in between. Fresh readers still see the worktree; a
-/// reader whose Git evidence predates the edits does not.
+/// closed with no read in between. Refusal keeps the claim visible even to
+/// a reader whose Git evidence predates the edits.
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn a_late_launch_failure_needs_fresh_evidence() {
+    if !exhaustive_enabled() {
+        return;
+    }
     let fresh = Bounds {
         allows: &[Allow::LateFailures],
         ..PAIR
     };
-    checked(&fresh, &[Reached::LaunchFailedAccepted], 12_430, 76_840);
-    // Known gap, reported with the skill. If this fails the gap is closed:
-    // move it out of the known gaps and require the property here.
+    let reached = [
+        Reached::LaunchFailedAccepted,
+        Reached::LateLaunchFailedRefused,
+    ];
+    checked(&fresh, &reached, 5_036, 29_422);
     let slow = Bounds {
         allows: &[Allow::Slow, Allow::LateFailures],
         ..PAIR
     };
-    let path = exhaustive(&slow)
-        .shared_path
-        .expect("a late launch-failed can no longer pass a stale reader: update the known gaps");
-    assert!(path.contains("LaunchFailed docket-"), "{path}");
-    assert!(path.contains("older evidence"), "{path}");
+    checked(&slow, &reached, 114_549, 758_668);
 }

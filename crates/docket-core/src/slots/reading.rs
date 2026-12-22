@@ -199,6 +199,7 @@ pub enum Refusal {
     NeedsRedemption,
     NoRedemption,
     LaunchUnresolved,
+    LaunchWorktreeUnresolved,
     /// The finishing job's existing reports could not be read before starting it.
     ReportsUnavailable,
     /// Only a running `--self` build is released.
@@ -235,6 +236,9 @@ impl Refusal {
             ),
             Self::LaunchUnresolved => format!(
                 "{ticket}: no matching launch can be released safely. Reconcile the existing launch before retrying."
+            ),
+            Self::LaunchWorktreeUnresolved => format!(
+                "{ticket}: cannot release the launch: its worktree is not proved clean at its base."
             ),
             Self::ReportsUnavailable => format!(
                 "Could not read the existing build reports for {ticket}; the slot was not taken."
@@ -317,9 +321,9 @@ impl Record {
         matches!(self.state, State::Granted | State::Launching) && self.job.finishing()
     }
 
-    /// A running `--self` build holds its slot even without a working terminal.
+    /// A granted `--self` build holds its slot even without a working terminal.
     fn holds_self(&self) -> bool {
-        self.state == State::Running && self.job == JobKind::SelfBuild
+        self.state == State::Running && self.job == JobKind::SelfBuild && !self.ungranted
     }
 
     fn self_finished(&self, ticket_done: bool, report: Option<u64>) -> bool {
@@ -845,6 +849,7 @@ fn act(
     open: &Open<'_>,
     action: Action<'_>,
     checked: &BTreeMap<String, AdmissionGrant>,
+    projects: &BTreeMap<String, CollisionProject>,
 ) -> Result<Vec<WaitLine>, Refusal> {
     let Replayed {
         records,
@@ -922,7 +927,9 @@ fn act(
                 .ok_or(Refusal::NoRedemption)?;
             prepare_redemption(&mut record, ticket, pin, as_self, seen)?;
         }
-        Action::LaunchFailed { id, .. } => verify_failed_launch(&record, ticket, id, seen)?,
+        Action::LaunchFailed { id, .. } => {
+            verify_failed_launch(&record, ticket, id, seen, projects)?;
+        }
         Action::TakeSelf { .. } => return Err(Refusal::NoGrant),
         Action::Release { .. } if record.holds_self() => {}
         Action::Release { .. } => return Err(Refusal::NotSelf),
@@ -971,13 +978,27 @@ fn verify_failed_launch(
     ticket: &str,
     id: usize,
     seen: &Seen<'_>,
+    projects: &BTreeMap<String, CollisionProject>,
 ) -> Result<(), Refusal> {
-    if record.reservation.as_ref().is_none_or(|pin| pin.id != id)
-        || seen.live_builds.contains_key(ticket)
-            && observation(seen, ticket)
-                .is_none_or(|build| build.changed_since(record.terminal_turn.as_ref()))
+    let pin = record
+        .reservation
+        .as_ref()
+        .filter(|pin| pin.id == id && record.state == State::Launching)
+        .ok_or(Refusal::LaunchUnresolved)?;
+    if seen.live_builds.contains_key(ticket)
+        && observation(seen, ticket)
+            .is_none_or(|build| build.changed_since(record.terminal_turn.as_ref()))
     {
         return Err(Refusal::LaunchUnresolved);
+    }
+    let git = projects
+        .get(&record.project)
+        .map(|project| &project.git)
+        .filter(|git| git.builds_read && git.target.as_ref() == Some(&pin.target))
+        .ok_or(Refusal::LaunchUnresolved)?;
+    // Readers that took their Git snapshot before the edits still need this claim.
+    if git.launch_blocker(ticket, &pin.tip).is_some() {
+        return Err(Refusal::LaunchWorktreeUnresolved);
     }
     Ok(())
 }
@@ -1194,15 +1215,21 @@ fn lift(pauses: &mut Pauses, seen: &Seen<'_>) -> Option<WaitLine> {
         .then(|| WaitLine::new(seen.now, Line::Seen, project, &pause.ticket, pause.job))
 }
 
-/// Tickets whose report rounds this read needs: initial builds that may have
-/// stopped without reporting, and finishing self builds (running or about to start).
+/// Why the reader may need to check for a report.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReportNeed {
+    /// A stopped initial build, only if its ticket is startable now.
+    StoppedStart,
+    /// A running or about-to-start finishing self build.
+    SelfBuild,
+}
+
+/// Tickets that may need fresh report evidence, derived from the journal.
 #[must_use]
 pub fn report_tickets<'a>(
     history: &'a [WaitLine],
-    startable: &[Job],
     action: Option<Action<'_>>,
-) -> Vec<&'a str> {
-    let startable: BTreeSet<_> = startable.iter().map(|job| job.ticket.as_str()).collect();
+) -> Vec<(&'a str, ReportNeed)> {
     let latest: BTreeMap<&str, &WaitLine> = history
         .iter()
         .filter(|line| !matches!(line.event, Line::Seen | Line::Collision))
@@ -1210,16 +1237,22 @@ pub fn report_tickets<'a>(
         .collect();
     latest
         .into_values()
-        .filter(|line| {
-            (line.event == Line::Freed
+        .filter_map(|line| {
+            let need = if line.event == Line::Freed
                 && matches!(line.job, JobKind::New | JobKind::DesignRound)
-                && startable.contains(line.ticket.as_str()))
-                || (line.event == Line::Started && line.report_before_start.is_some())
+            {
+                Some(ReportNeed::StoppedStart)
+            } else if (line.event == Line::Started && line.report_before_start.is_some())
                 || (line.event == Line::Granted
                     && line.job.finishing()
                     && matches!(action, Some(Action::TakeSelf { ticket } | Action::Redeem { ticket, as_self: true, .. }) if ticket == line.ticket))
+            {
+                Some(ReportNeed::SelfBuild)
+            } else {
+                None
+            };
+            need.map(|need| (line.ticket.as_str(), need))
         })
-        .map(|line| line.ticket.as_str())
         .collect()
 }
 
@@ -1254,7 +1287,7 @@ pub fn act_on(
 }
 
 /// Evidence prepared outside the machine lock for one configured project.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CollisionProject {
     pub git: GitSnapshot,
     pub intents: BTreeMap<String, Footprint>,
@@ -1277,7 +1310,7 @@ pub fn read_with_collisions(
     let checked = revalidate(&read, seen, &mut replayed, &mut lines);
     let mut refused = None;
     if let Some(action) = action {
-        match act(&mut replayed, seen, &open, action, &checked) {
+        match act(&mut replayed, seen, &open, action, &checked, projects) {
             Ok(events) => lines.extend(events),
             Err(reason)
                 if matches!(action, Action::Redeem { .. } | Action::LaunchFailed { .. })
@@ -1644,7 +1677,7 @@ fn current_rosters<'a>(
             continue;
         };
         let prior = past.get(&mark.target);
-        if now.duration_since(mark.at) > SignedDuration::from_mins(5)
+        if now.duration_since(mark.at) > collision::ROSTER_FOR
             || (git.previous_roster.as_ref() != prior
                 && !prior.is_some_and(|p| p.pulls == mark.pulls))
         {
@@ -2018,7 +2051,7 @@ fn enforced_waits(
         enforced(admission.projects, &job.project) && !ranked.pins.contains_key(&job.ticket)
     }) {
         if let Some(observation) = admission.score(job, records) {
-            if observation.verdict != CollisionVerdict::Clear {
+            if !observation.verdict.permits_start() {
                 ranked
                     .waits
                     .insert(job.ticket.clone(), observation.verdict.clone());
@@ -2286,7 +2319,7 @@ pub fn standings(history: &[WaitLine], now: Timestamp) -> BTreeMap<String, Stand
                     }
                 }
                 State::Granted => Standing::Granted(record.job),
-                State::Running if record.job == JobKind::SelfBuild => Standing::SelfBuild,
+                State::Running if record.holds_self() => Standing::SelfBuild,
                 State::NotStartable
                 | State::Launching
                 | State::Starting
