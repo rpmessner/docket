@@ -2913,6 +2913,58 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
     }
 
     #[test]
+    fn stalled_slot_waits_name_a_fix_round_without_listing_occupied_slots() {
+        #[derive(Deserialize)]
+        struct Report {
+            slot_waits: Vec<SlotWait>,
+        }
+        #[derive(Debug, Eq, PartialEq, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct SlotWait {
+            ticket: String,
+            job: String,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 2\n");
+        let running = go(&home, &home, &[]);
+        let granted = go(&home, &home, &[]);
+        herdr(&home, &[(&running, "working")]);
+        let occupied = read(&home, &home);
+        assert_eq!(occupied.running, Some(1));
+        assert_eq!(tickets(&occupied.granted), [granted.as_str()]);
+        let report = String::from_utf8(ok(&home, &home, &["stalled", "--json"])).unwrap();
+        assert!(!report.contains("\"slot_waits\":"), "{report}");
+
+        let fix = go(&home, &home, &[]);
+        herdr(&home, &[(&running, "working"), (&fix, "done")]);
+        let asked: Asked = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &["slot", "ask", &fix, "fix_round", "--json"],
+        ))
+        .unwrap();
+        assert_eq!(asked.state, "waiting");
+        let lock = home
+            .join(".local/share/docket")
+            .join(docket_core::slots::history::LOCK);
+        std::fs::remove_file(&lock).unwrap();
+
+        let report: Report =
+            serde_json::from_slice(&ok(&home, &home, &["stalled", "--json"])).unwrap();
+        assert_eq!(
+            report.slot_waits,
+            [SlotWait {
+                ticket: fix,
+                job: "fix_round".into(),
+            }]
+        );
+        assert!(!lock.exists(), "stalled must not run capacity ranking");
+    }
+
+    #[test]
     fn map_work_is_never_ranked_or_counted() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
