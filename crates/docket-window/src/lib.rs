@@ -605,9 +605,8 @@ impl Shell {
         }
         changed
     }
-    fn poll(read_slots: Option<SlotReader>, cx: &Context<Self>) -> gpui::Task<()> {
+    fn poll(mut read_slots: Option<SlotReader>, cx: &Context<Self>) -> gpui::Task<()> {
         cx.spawn(async move |this, cx| {
-            let mut history = docket_core::slots::history::Cursor::default();
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let started = Instant::now();
@@ -620,7 +619,7 @@ impl Shell {
                                 m.initiative_ids.clone(),
                                 m.claimed.clone(),
                                 root,
-                                read_slots.zip(shell.slot_input()),
+                                read_slots.as_ref().and_then(|_| shell.slot_input()),
                             )
                         })
                     }) {
@@ -637,10 +636,11 @@ impl Shell {
                     builds,
                     observed_update,
                     slots,
-                    next_history,
+                    next_reader,
                 ) = cx
                     .background_spawn(async move {
-                        let (mut snapshot, slots) = SlotReading::observe(slot_input, &mut history);
+                        let (mut snapshot, slots) =
+                            SlotReading::observe(read_slots.as_mut().zip(slot_input));
                         claimed.observe_window(&mut snapshot);
                         let observed_update = update_root
                             .as_deref()
@@ -654,11 +654,11 @@ impl Shell {
                             snapshot,
                             observed_update,
                             slots,
-                            history,
+                            read_slots,
                         )
                     })
                     .await;
-                history = next_history;
+                read_slots = next_reader;
                 if this
                     .update(cx, |shell, cx| {
                         let update_changed = observed_update.is_some_and(|observed| {
@@ -773,11 +773,12 @@ fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result
                 if let Some(set_badge) = docket_platform::DOCK_BADGE {
                     Shell::observe_dock_badge(cx, set_badge);
                 }
+                let ranked = read_slots.is_some();
                 let mut shell = Shell::new(path, read_slots, window, cx);
                 if let Ok(peer) = pairing::live::Live::start(shell.machines.signed_gate(), cx) {
                     shell.pairing.peer = peer;
                 }
-                shell.slots = read_slots.map(|_| SlotReading::Loading);
+                shell.slots = ranked.then_some(SlotReading::Loading);
                 let restored_machine = initial.or_else(|| {
                     shell
                         .pending_session

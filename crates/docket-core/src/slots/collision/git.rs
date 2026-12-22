@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BuildFiles {
     pub footprint: Footprint,
     pub head: Option<String>,
@@ -17,6 +17,14 @@ pub struct BuildFiles {
     pub clean: bool,
     /// No unpublished checkout remains after a recorded deliberate abandonment.
     pub abandoned: bool,
+    pub(crate) launch_checkouts: Vec<LaunchCheckout>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct LaunchCheckout {
+    pub root: PathBuf,
+    pub clean_head: Option<String>,
+    pub base: Option<String>,
 }
 
 #[derive(Debug)]
@@ -26,7 +34,7 @@ struct Worktree {
     head: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GitSnapshot {
     pub target: Option<Target>,
     pub tip: Option<String>,
@@ -35,6 +43,22 @@ pub struct GitSnapshot {
     pub pulls: Vec<Claim>,
     pub builds: BTreeMap<String, BuildFiles>,
     pub builds_read: bool,
+}
+
+impl GitSnapshot {
+    /// A checkout not proved clean at its recorded base (or the launch tip
+    /// when there is no recorded base for that checkout).
+    #[must_use]
+    pub fn launch_blocker(&self, ticket: &str, launch_tip: &str) -> Option<&Path> {
+        self.builds
+            .get(ticket)?
+            .launch_checkouts
+            .iter()
+            .find(|tree| {
+                tree.clean_head.as_deref() != Some(tree.base.as_deref().unwrap_or(launch_tip))
+            })
+            .map(|tree| tree.root.as_path())
+    }
 }
 
 #[must_use]
@@ -185,16 +209,32 @@ fn build_roster(
                 .map(|(id, _)| (*id).to_owned()),
         );
         for id in ids.into_iter().filter(|id| project.get(id).is_some()) {
-            let build = build_files(tree, common_dir, tip, loop_records.get(id.as_str()), roster);
-            builds
-                .entry(id)
-                .and_modify(|prior| {
+            let record = loop_records.get(id.as_str());
+            let mut build = build_files(tree, common_dir, tip, record, roster);
+            let base = record
+                .and_then(crate::doc::LoopRecord::build_checkout)
+                .filter(|(path, branch, _)| {
+                    *path == tree.root && tree.branch.as_deref() == Some(*branch)
+                })
+                .map(|(_, _, base)| base.to_owned());
+            build.launch_checkouts.push(LaunchCheckout {
+                root: tree.root.clone(),
+                clean_head: build.head.clone().filter(|_| build.clean),
+                base,
+            });
+            match builds.entry(id) {
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    let prior = entry.get_mut();
                     prior.footprint.add(&build.footprint);
                     prior.handed_off &= build.handed_off;
                     prior.clean &= build.clean;
                     prior.head = None;
-                })
-                .or_insert(build);
+                    prior.launch_checkouts.append(&mut build.launch_checkouts);
+                }
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(build);
+                }
+            }
         }
     }
     for (id, record) in loop_records {
@@ -382,7 +422,7 @@ fn build_files(
         head: Some(head),
         handed_off: clean && (published || landed),
         clean,
-        abandoned: false,
+        ..BuildFiles::default()
     }
 }
 
@@ -455,4 +495,80 @@ fn paths(root: &Path, args: &[&str]) -> Option<Footprint> {
         }
     }
     Some(Footprint { paths, complete })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn git(root: &Path, args: &[&str]) {
+        let output = Repository::checkout_git(root)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.test"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+
+    #[test]
+    fn a_home_relative_loop_claims_the_files_of_a_custom_branch() {
+        let home = docket_platform::expand_home("~".into());
+        let dir = tempfile::tempdir_in(&home).unwrap();
+        let root = dir.path().join("repo");
+        fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        git(&root, &["init", "-qb", "main"]);
+        Repository::init(&root, "ex").unwrap();
+        let tickets = root.join("tickets");
+        docket_platform::write_private_atomic(
+            &tickets,
+            &tickets.join("ex-42.md"),
+            b"---\nid: ex-42\ntitle: Build\ntype: task\nstatus: open\npriority: 2\nparent: null\n\
+             blocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\n\
+             created: 2026-12-20\nclosed: null\nclose_reason: null\n---\n",
+        )
+        .unwrap();
+        git(&root, &["add", "docket.toml", "tickets"]);
+        git(&root, &["commit", "--no-gpg-sign", "-qm", "base"]);
+        git(
+            &root,
+            &["remote", "add", "origin", "https://github.com/example/test"],
+        );
+        git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&root, &["remote", "set-head", "origin", "main"]);
+        let tree = root.with_file_name("build");
+        git(
+            &root,
+            &["worktree", "add", "-qb", "custom-branch", "../build"],
+        );
+        docket_platform::write_private_atomic(&tree, &tree.join("shared.rs"), b"dirty file\n")
+            .unwrap();
+        let project = Repository::load(&root).unwrap();
+        let folder = root.join("builds/ex-42");
+        fs::create_dir_all(&folder).unwrap();
+        let loop_path = folder.join("loop.md");
+        let relative = dir.path().strip_prefix(&home).unwrap().join("build");
+        let base = oid(&root, &["rev-parse", "HEAD"]).unwrap();
+        for worktree in [
+            tree.display().to_string(),
+            format!("~/{}", relative.display()),
+        ] {
+            let text = format!(
+                "# Loop: ex-42\n- Build name: build\n- Tickets: ex-42\n- Worktree: {worktree}\n\
+                 - Branch: custom-branch\n- Base SHA: {base}\n- Coordinator: t1\n- Author: coordinator\n"
+            );
+            docket_platform::write_private_atomic(&folder, &loop_path, text.as_bytes()).unwrap();
+            let seen = snapshot(&project, None, &BTreeMap::new(), |_| BTreeMap::new());
+            let build = seen
+                .builds
+                .get("ex-42")
+                .unwrap_or_else(|| panic!("no claim for {worktree}"));
+            assert_eq!(
+                build.footprint,
+                Footprint::known(BTreeSet::from(["shared.rs".into()]))
+            );
+            assert_eq!(fs::read_to_string(&loop_path).unwrap(), text);
+        }
+    }
 }
