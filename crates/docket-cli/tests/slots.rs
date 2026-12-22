@@ -2475,6 +2475,23 @@ esac
     }
 
     #[test]
+    fn an_owner_stop_requeues_a_build_that_predates_the_slot_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let ticket = go(&home, &home, &[]);
+        herdr(&home, &[(&ticket, "done")]);
+        hold(&home, &home, &ticket, STOP_INSTRUCTION);
+        assert_eq!(read(&home, &home).paused, [ticket.as_str()]);
+
+        ok(&home, &home, &["release", &ticket]);
+        let resumed = read(&home, &home);
+        assert_eq!(tickets(&resumed.granted), [ticket.as_str()], "{resumed:?}");
+        assert_eq!(resumed.granted[0].job, "resume");
+    }
+
+    #[test]
     fn an_owner_stop_releases_a_self_slot_without_a_live_build() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);

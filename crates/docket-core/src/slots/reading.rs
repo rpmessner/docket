@@ -758,6 +758,7 @@ fn observe(
     let tickets: BTreeSet<String> = records
         .keys()
         .chain(seen.working)
+        .chain(seen.owner_stopped)
         .cloned()
         .chain(open.joins.iter().map(|id| (*id).to_owned()))
         .collect();
