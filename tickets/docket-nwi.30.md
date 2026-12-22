@@ -2,7 +2,7 @@
 id: docket-nwi.30
 title: "Slot ranking replays the same inputs every 3 seconds when nothing changed"
 type: task
-status: open
+status: closed
 priority: 3
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-6fl
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-22
+close_reason: "Merged as pull request 488: the idle window reuses the last slot rank while nothing it ranks from has changed, instead of reranking on every poll."
+stage: "end"
 ---
 
 ## For you
