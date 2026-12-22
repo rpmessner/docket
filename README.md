@@ -8,17 +8,52 @@ or `docket --skill` for the agent workflow.
 
 ## Set up this checkout
 
-With Rust stable and Cargo's bin directory (normally `~/.cargo/bin`) on `PATH`, run from the repo root:
+With Python 3.11+, Rust stable, and Cargo's bin directory (normally `~/.cargo/bin`) on `PATH`,
+run from the repo root:
 
 ```sh
-cargo install --path crates/docket-cli --locked
+python3 scripts/install.py
 docket --version
 git config --local core.hooksPath .foreman/hooks
 docket check
 ```
 
-The hook setting applies to all worktrees of this clone.
-The existing hook directory keeps its name; its pre-commit hook runs `docket check`.
+For the paired macOS app and CLI, use `scripts/mac/install.sh` instead of the first command.
+Both installers check the [consumer contract](#consumer-contract) before replacing Docket.
+The hook setting applies to all worktrees of this clone. Its pre-commit hook runs `docket check`.
+
+### Consumer contract
+
+`docket contract --json` prints the installed contract. To see what a new build requires before
+installing it, read [`consumer_contract.json`](crates/docket-core/src/consumer_contract.json) in
+that checkout. Update both consumers before installing Docket. Once tested against contract version 1, their
+installers each write one JSON file containing `{"version":1}`:
+
+| Consumer | File |
+| --- | --- |
+| Dispatch launcher (skills) | `~/.config/docket/consumer-contract/launcher.json` |
+| Guard hook (dotfiles) | `~/.config/docket/consumer-contract/guard-hook.json` |
+
+Use these fixed paths even if `XDG_CONFIG_HOME` is set; the scheduled job may have a different
+shell environment. A valid declaration is a JSON object with only `version`, a positive integer.
+Missing, unreadable or invalid files declare nothing. A higher declaration also satisfies the
+check; consumers should keep support for older Docket versions still in use.
+
+If an installer refuses, update the named consumer, let its installer write the declaration,
+then retry. To proceed despite the warning, pass `--accept-behind launcher` or
+`--accept-behind guard-hook` to the manual installer. Repeat the flag to name both consumers.
+`docket ready --go` warns on stderr once per behind consumer and contract version, without
+changing the command's result. The scheduled updater has no override. **Waiting for fork**
+means the Dispatch launcher is behind; **Waiting for hook update** means the guard hook is behind.
+The next poll can proceed once the consumer is updated.
+
+For the first rollout, put both declarations in place before installing a build with contract version 1. Update the
+checkout that runs each enrolled scheduler to include the new preflight before publishing a
+version-1 install receipt; older scheduler scripts do not check the contract.
+
+When changing the contract, raise its version and add a new test snapshot. Before removing a
+pickup value, list it in `retired_pickup_values` with the retirement version. Keep the old spelling
+working and listed for that release. Remove it only in a later version.
 
 ## Set up this machine
 

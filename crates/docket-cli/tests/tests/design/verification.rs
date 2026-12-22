@@ -124,6 +124,69 @@ fn specified_posted_body_at_the_screenshot_limit() {
 }
 
 #[test]
+fn check_body_accepts_new_before_for_an_after_only_pick() {
+    let repo = setup();
+    super::mark_design(&repo);
+    let image = |file: &str| IMAGE.replace("badge/a.png", file);
+    let toolbar = image("toolbar/blue.png");
+    let shared_before = image("toolbar/current.png");
+    let other_after = image("toolbar/green.png");
+    let options = format!(
+        r#"{{"Blue":{{"badge":{{"after":"{IMAGE}"}},"toolbar":{{"after":"{toolbar}"}}}},"Green":{{"toolbar":{{"before":"{shared_before}","after":"{other_after}"}}}}}}"#
+    );
+    let id = repo
+        .ok(&[
+            "new",
+            "--ticket",
+            "test-1",
+            "--kind",
+            "design",
+            "--title",
+            "Design",
+            "--ask",
+            "Compare badge and toolbar",
+            "--option",
+            "Blue",
+            "--option",
+            "Green",
+            "--evidence",
+            IMAGE,
+            "--evidence",
+            &toolbar,
+            "--evidence",
+            &shared_before,
+            "--evidence",
+            &other_after,
+            "--design-options",
+            &options,
+        ])
+        .header
+        .id;
+    repo.ok(&["answer", &id, "--owner", "--pick", "Blue"]);
+    let hash = show(&repo, &id).proposal;
+    let base = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let badge_after = format!("![]({})", image("badge/after.png"));
+    let toolbar_before = format!("![]({})", image("toolbar/before.png"));
+    let source = format!(
+        "## Summary\nTickets: test-1\nDesign: test-1 {id} {hash} Blue\nVisual change: test-1/badge: New badge\nVisual change: test-1/toolbar: Updated toolbar\n\n## Evidence\nCaptured: {base} {head}\n\n| Change | Before | After |\n| --- | --- | --- |\n| test-1/badge | new | {badge_after} |\n| test-1/toolbar | {toolbar_before} | ![]({}) |",
+        image("toolbar/after.png")
+    );
+    let body = repo.cwd.join("linked/pr.md");
+    let args = ["check-body", "pr.md", base, head, "test-1"];
+    stage(&body, &source);
+    verify(&repo, &args, &[]);
+    for (from, to, item) in [
+        (toolbar_before.as_str(), "", "Before"),
+        (toolbar_before.as_str(), "new", "Before"),
+        (badge_after.as_str(), "", "After"),
+    ] {
+        stage(&body, &source.replace(from, to));
+        verify(&repo, &args, &[item]);
+    }
+}
+
+#[test]
 fn linked_checkout_replays_the_current_pick_and_checks_the_body_without_writing() {
     let repo = setup();
     let id = create(&repo, &proposal());

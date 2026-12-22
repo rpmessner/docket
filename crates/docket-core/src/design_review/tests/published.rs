@@ -7,6 +7,7 @@ fn published(source: &str, ticket: &str, identity: &str, names: &[&str], base: &
         identity: identity.into(),
         answered: Some("2026-12-15".into()),
         changes: names.iter().map(|s| (*s).into()).collect(),
+        new_changes: BTreeSet::new(),
         proposal_images: names
             .iter()
             .map(|name| fixture_image("rpmessner/docket", ticket, name, "mock"))

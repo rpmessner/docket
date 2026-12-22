@@ -6,6 +6,7 @@ pub mod check;
 pub mod checkins;
 mod codec;
 mod config;
+pub mod consumer_contract;
 pub mod coordinator;
 pub mod design_review;
 pub mod doc;
