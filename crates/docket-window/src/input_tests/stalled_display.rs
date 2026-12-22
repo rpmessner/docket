@@ -260,6 +260,78 @@ fn prepared_claim_in_the_slot_line_is_not_stalled() {
 }
 
 #[test]
+fn grant_lapses_share_the_board_list_and_footer_stall() {
+    use docket_core::slots::{
+        JobKind,
+        history::{Event, GrantLapses, WaitLine},
+    };
+    let mut s = fixture(1198., false);
+    rank_claim(&mut s, false);
+    let line = |event| {
+        WaitLine::new(
+            jiff::Timestamp::UNIX_EPOCH,
+            event,
+            "harbor",
+            "harbor-02",
+            JobKind::New,
+        )
+    };
+    let mut history = [
+        line(Event::Lapsed),
+        line(Event::Lapsed),
+        line(Event::Lapsed),
+        line(Event::LaunchFailed),
+    ];
+    history.last_mut().unwrap().launch_failure_reason =
+        Some("expected an unclaimed ticket.".into());
+    s.shell.update(&mut s.app, |shell, cx| {
+        let Some(crate::SlotReading::Ranked(reading)) = &mut shell.slots else {
+            panic!("ranked fixture");
+        };
+        reading.grant_lapses = Some(Box::new(GrantLapses::read(&history)));
+        cx.notify();
+    });
+    s.draw();
+    s.bounds("board harbor-02 · Grant ran out unused · 3 times");
+    s.bounds("alpha · 3 grants ran out unused");
+    s.bounds("Launcher refused: expected an unclaimed ticket.");
+    s.bounds("project stalled alpha");
+    s.hit("4 stalled");
+    s.bounds("List harbor-02 · Grant ran out unused · 3 times");
+}
+
+#[test]
+fn grant_started_in_time_leaves_project_mark_and_capacity_unchanged() {
+    use docket_core::slots::{
+        JobKind,
+        history::{Event, GrantLapses, WaitLine},
+    };
+    let mut s = fixture(658., false);
+    rank_claim(&mut s, false);
+    let history = [Event::Granted, Event::Started].map(|event| {
+        WaitLine::new(
+            jiff::Timestamp::UNIX_EPOCH,
+            event,
+            "harbor",
+            "harbor-11",
+            JobKind::New,
+        )
+    });
+    s.shell.update(&mut s.app, |shell, cx| {
+        let Some(crate::SlotReading::Ranked(reading)) = &mut shell.slots else {
+            panic!("ranked fixture");
+        };
+        let lapses = GrantLapses::read(&history);
+        reading.grant_lapses = (!lapses.is_empty()).then(|| Box::new(lapses));
+        cx.notify();
+    });
+    s.draw();
+    assert!(!s.visible("project stalled alpha"));
+    assert!(!s.visible("alpha · 1 grant ran out unused"));
+    s.bounds("Building (2)");
+}
+
+#[test]
 fn vanished_claim_after_started_then_freed_is_stalled() {
     let mut s = fixture(1198., false);
     rank_claim(&mut s, true);

@@ -241,9 +241,18 @@ impl Shell {
         let label = model::name(&repo.root);
         let active = index == self.repo && !self.all_projects();
         let n = self.needs_you(index);
+        let stalled = repo
+            .readable()
+            .and_then(|repo| self.project_grant_lapses(repo))
+            .is_some();
+        let name = if stalled {
+            format!("{label} · Stalled")
+        } else {
+            label.clone()
+        };
         let tip = self
             .connection_text(&repo.root, true)
-            .map_or_else(|| label.clone(), |text| format!("{label}\n{text}"));
+            .map_or_else(|| name.clone(), |text| format!("{name}\n{text}"));
         let text = gpui::StyledText::new(label.clone());
         let cell = div()
             .min_w_0()
@@ -262,44 +271,44 @@ impl Shell {
                     text.layout().clone(),
                 ))
             });
-        let button = crate::kit::rail_tab(
-            t,
-            ("repo", index),
-            label.clone(),
-            active,
-            true,
-            self.compact_bar(),
-        )
-        .when_some(
-            self.picker.project_focus.as_ref().filter(|_| active),
-            InteractiveElement::track_focus,
-        )
-        .max_w(self.repo_tab_max_w(n > 0))
-        .child(t.mark(&label).map(crate::hit!(format!(
-            "project mark {label} {}",
-            Theme::monogram(&label)
-        ))))
-        .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
-        .relative()
-        .map(crate::hit!(format!("repo frame {label}")))
-        .map(crate::hit!(label.clone()))
-        .child(cell.child(text))
-        .when(
-            !repo.lists_pulls()
-                || (!repo.watched() && self.coordinator_warning(&repo.root).is_some()),
-            |button| {
+        let compact = self.compact_bar();
+        let button = crate::kit::rail_tab(t, ("repo", index), name, active, true, compact)
+            .when_some(
+                self.picker.project_focus.as_ref().filter(|_| active),
+                InteractiveElement::track_focus,
+            )
+            .max_w(self.repo_tab_max_w(n > 0))
+            .child(t.mark(&label).map(crate::hit!(format!(
+                "project mark {label} {}",
+                Theme::monogram(&label)
+            ))))
+            .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
+            .relative()
+            .map(crate::hit!(format!("repo frame {label}")))
+            .map(crate::hit!(label.clone()))
+            .child(cell.child(text))
+            .when(stalled, |button| {
                 button.child(
-                    div()
-                        .relative()
-                        .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
-                        .flex_none()
-                        .px_0p5()
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(rgb(t.needs_you))
-                        .child("!"),
+                    t.state_mark_sized(docket_core::graph::State::Stalled, 13.)
+                        .map(crate::hit!(format!("project stalled {label}"))),
                 )
-            },
-        );
+            })
+            .when(
+                !repo.lists_pulls()
+                    || (!repo.watched() && self.coordinator_warning(&repo.root).is_some()),
+                |button| {
+                    button.child(
+                        div()
+                            .relative()
+                            .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
+                            .flex_none()
+                            .px_0p5()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(t.needs_you))
+                            .child("!"),
+                    )
+                },
+            );
         let button = button.when_some(count_label(n), |b, count| {
             let dot = t
                 .dot(count)
@@ -591,8 +600,77 @@ impl Shell {
                 .child(footer.mx(px(0.)).h(px(38.)))
                 .child(div().px(px(if compact { 3. } else { 10. })).child(notice));
         }
+        if let Some(warning) = self.grant_lapse_warning(t) {
+            footer = div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .mx(Theme::inset())
+                .bg(rgb(t.chrome))
+                .overflow_hidden()
+                .child(footer.mx(px(0.)))
+                .child(warning);
+        }
         t.frame(footer, false)
     }
+
+    fn grant_lapse_warning(&self, t: Theme) -> Option<Div> {
+        if self.all_projects() {
+            return None;
+        }
+        let repo = self.repo()?;
+        let lapse = self.project_grant_lapses(repo)?;
+        let noun = if lapse.count == 1 { "grant" } else { "grants" };
+        let text = format!(
+            "{} · {} {noun} ran out unused",
+            model::name(&repo.root),
+            lapse.count
+        );
+        let state = docket_core::graph::State::Stalled;
+        let ink = t.color(state);
+        let detail = div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().map(crate::hit!(text.clone())).child(text))
+            .when_some(lapse.launch_failure_reason.as_deref(), |detail, reason| {
+                let text = format!("Launcher refused: {reason}");
+                let tip = text.clone();
+                detail.child(
+                    div()
+                        .id("grant-lapse-reason")
+                        .text_size(px(12.))
+                        .text_color(rgb(t.muted))
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .map(crate::hit!(text.clone()))
+                        .child(text)
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| crate::connection::Tip(tip.clone(), t)).into()
+                        }),
+                )
+            });
+        Some(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .border_t_1()
+                .border_color(rgb(t.border))
+                .bg(rgb(t.wash(ink, 9)))
+                .when(!self.narrow_window(), |row| {
+                    row.ml_auto().w(px(432.)).max_w_full().border_l_1()
+                })
+                .px(px(10.))
+                .py(px(8.))
+                .text_size(px(13.))
+                .whitespace_normal()
+                .child(t.state_mark_sized(state, 14.).mt(px(2.)))
+                .child(detail),
+        )
+    }
+
     fn stalled_button(
         &self,
         count: usize,
