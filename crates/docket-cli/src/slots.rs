@@ -105,7 +105,7 @@ pub(super) enum Slots {
     Paused(io::Error),
     /// A coordinator's action was refused: nothing was logged.
     Refused(Refusal),
-    Ranked(Reading),
+    Ranked(Box<Reading>),
 }
 
 impl Slots {
@@ -505,7 +505,7 @@ impl Machine {
                                 // Never turn a successful grant into a refusal for telemetry.
                                 drop(history.append_capacity(&lock, &evidence));
                             }
-                            Slots::Ranked(reading)
+                            Slots::Ranked(Box::new(reading))
                         }
                         Err(error) => Slots::Paused(error),
                     },

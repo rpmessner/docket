@@ -149,7 +149,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         "running count unknown"
     };
     let reading = match &slots {
-        Slots::Ranked(reading) => Some(reading),
+        Slots::Ranked(reading) => Some(reading.as_ref()),
         Slots::Unranked | Slots::Paused(_) | Slots::Refused(_) => None,
     };
     let builds = snapshot.as_ref().map(|s| counted(&s.builds, reading));
@@ -177,14 +177,8 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         .map_or(&[][..], |admission| admission.launching.as_slice());
     let free = reading.map(|reading| reading.free);
     let ungranted = ungranted(reading);
-    let granted_ids: BTreeSet<&str> = granted
-        .iter()
-        .filter(|grant| !grant.job.finishing())
-        .map(|grant| grant.ticket.as_str())
-        .collect();
-    let waiting_ids: BTreeSet<&str> = waiting.iter().map(|w| w.ticket.as_str()).collect();
     let (next, excluded) = if snapshot.is_some() && !parked {
-        let (next, counts) = queue(repo, &facts, &granted_ids, &waiting_ids);
+        let (next, counts) = queue(repo, &facts, &granted, &waiting);
         (next, Some(counts))
     } else {
         (Vec::new(), None)
@@ -501,9 +495,15 @@ const fn job_words(job: JobKind) -> &'static str {
 fn queue<'a>(
     repo: &'a Repository,
     facts: &output::Facts,
-    granted: &BTreeSet<&str>,
-    waiting: &BTreeSet<&str>,
+    granted: &[&Live],
+    waiting: &[&Queued],
 ) -> (Vec<&'a str>, Excluded) {
+    let granted: BTreeSet<_> = granted
+        .iter()
+        .filter(|grant| !grant.job.finishing())
+        .map(|grant| grant.ticket.as_str())
+        .collect();
+    let waiting: BTreeSet<_> = waiting.iter().map(|job| job.ticket.as_str()).collect();
     let mut next = Vec::new();
     let mut counts = Excluded::default();
     // Apply liveness at pickup, not readiness, so otherwise ready builds get counted.

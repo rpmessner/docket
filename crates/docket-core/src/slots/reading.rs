@@ -741,6 +741,24 @@ fn apply(
     lines
 }
 
+fn owner_stop_event(
+    record: &mut Record,
+    id: &str,
+    open: &Open<'_>,
+    asked: Option<&str>,
+    held: bool,
+) -> Option<Event> {
+    if held {
+        return (record.state != State::Paused).then_some(Event::OwnerPaused);
+    }
+    if record.state == State::Paused && asked != Some(id) && open.job(id, JobKind::Resume).is_some()
+    {
+        record.job = JobKind::Resume;
+        return Some(Event::FinishingAsked);
+    }
+    None
+}
+
 /// Fire each job's event from what is seen now and log the step's effects.
 /// A lapse pauses its project.
 fn observe(
@@ -765,6 +783,7 @@ fn observe(
     let mut lines = Vec::new();
     for id in &tickets {
         let working = seen.working.contains(id);
+        let owner_stopped = seen.owner_stopped.contains(id);
         let mut record = records.get(id).cloned().unwrap_or_else(|| Record::new(id));
         if let Some(job) = open.job(id, record.job) {
             record.project.clone_from(&job.project);
@@ -815,7 +834,7 @@ fn observe(
                         Access::Closed
                     },
                     held: record.holds_self()
-                        && !seen.owner_stopped.contains(id)
+                        && !owner_stopped
                         && !record.self_finished(done, seen.reports.get(id).copied()),
                     must_redeem: record.reservation.is_some(),
                     expires: record.granted.map(|(at, _)| expiry(at)),
@@ -823,20 +842,8 @@ fn observe(
                 },
             );
             let fired = fired.or_else(|| {
-                if working || done {
-                    return None;
-                }
-                if seen.owner_stopped.contains(id) {
-                    return (record.state != State::Paused).then_some(Event::OwnerPaused);
-                }
-                if record.state == State::Paused
-                    && asked != Some(id.as_str())
-                    && open.job(id, JobKind::Resume).is_some()
-                {
-                    record.job = JobKind::Resume;
-                    return Some(Event::FinishingAsked);
-                }
-                None
+                (!working && !done).then_some(())?;
+                owner_stop_event(&mut record, id, open, asked, owner_stopped)
             });
             let Some(step) =
                 fired.and_then(|event| lifecycle::step(record.state, event).into_iter().next())
