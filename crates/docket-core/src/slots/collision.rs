@@ -155,11 +155,14 @@ pub fn rosters(lines: &[super::history::WaitLine]) -> BTreeMap<Target, RosterMar
     latest
 }
 
+/// Maximum age of pull evidence in a slot read.
+pub const ROSTER_FOR: SignedDuration = SignedDuration::from_mins(5);
+
 impl PullRoster {
     #[must_use]
     pub fn current(&self, target: &Target, now: Timestamp) -> bool {
         self.repo == target.repo
-            && now.duration_since(self.at) <= SignedDuration::from_mins(5)
+            && now.duration_since(self.at) <= ROSTER_FOR
             && self.open.len() < crate::forge::MAX_ROWS
             && self.open.iter().all(|p| {
                 !p.base_ref_name.is_empty()

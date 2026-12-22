@@ -1260,7 +1260,7 @@ pub fn act_on(
 }
 
 /// Evidence prepared outside the machine lock for one configured project.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CollisionProject {
     pub git: GitSnapshot,
     pub intents: BTreeMap<String, Footprint>,
@@ -1648,7 +1648,7 @@ fn current_rosters<'a>(
             continue;
         };
         let prior = past.get(&mark.target);
-        if now.duration_since(mark.at) > SignedDuration::from_mins(5)
+        if now.duration_since(mark.at) > collision::ROSTER_FOR
             || (git.previous_roster.as_ref() != prior
                 && !prior.is_some_and(|p| p.pulls == mark.pulls))
         {
