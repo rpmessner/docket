@@ -444,6 +444,34 @@ impl Machines {
         })
     }
 
+    pub(super) fn send_back_candidates(&self, url: &str) -> BTreeSet<String> {
+        use docket_core::remote::{Kind, Presence, terminal_id};
+        let mut candidates = BTreeSet::new();
+        for machine in self.routes.iter().filter(|m| m.state == "connected") {
+            let Some(overview) = self
+                .sessions
+                .get(&machine.key)
+                .filter(|s| s.state == State::Connected)
+                .and_then(|s| s.data.as_ref())
+            else {
+                continue;
+            };
+            for project in &overview.projects {
+                let pulls = &project.sections.pulls;
+                if project.kind == Kind::Repos
+                    && pulls.error.is_none()
+                    && pulls.rows.iter().flatten().any(|pull| pull.url == url)
+                    && let Some(coordinator) = &project.coordinator
+                    && let Presence::Live { address } = &coordinator.presence
+                    && terminal_id(address)
+                {
+                    candidates.insert(format!("{}/{address}", machine.name));
+                }
+            }
+        }
+        candidates
+    }
+
     /// Repository project names on the far machine being viewed, for the pairing sheet.
     pub(crate) fn far_tracked_projects(&self) -> Vec<String> {
         self.session()

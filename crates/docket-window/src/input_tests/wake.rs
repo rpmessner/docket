@@ -53,6 +53,13 @@ fn recording_herdr(bin: &Path) {
         &bin.join("hc"),
         r#"if test "$*" = 'ls --json' && test -f "$TMPDIR/listings"; then echo ls >> "$TMPDIR/listings"; fi
 if test "$1 $2" = 'get t99' && test -f "$TMPDIR/unreachable"; then exit 1; fi
+if test -f "$TMPDIR/fix-roster"; then
+  case "$*" in
+    'ls --json') exec /bin/cat "$TMPDIR/fix-roster" ;;
+    'get t1 --json') /bin/mv "$TMPDIR/fix-next-roster" "$TMPDIR/fix-roster"; exit 3 ;;
+    'get '*) exec /bin/cat "$TMPDIR/fix-${2##*/}" ;;
+  esac
+fi
 if test -f "$TMPDIR/scoped"; then
   if test "$1" = ls && test -f "$TMPDIR/slow-list"; then
     /bin/mv "$TMPDIR/slow-list" "$TMPDIR/delayed" || exit 1

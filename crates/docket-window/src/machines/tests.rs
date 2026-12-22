@@ -79,6 +79,29 @@ fn legacy_approval_is_unknown() {
 }
 
 impl Machines {
+    pub(crate) fn fix_candidate_fixture(&mut self, alias: &str, address: &str, url: &str) {
+        let machine = Machine {
+            name: alias.into(),
+            ..route(alias)
+        };
+        let mut data = snapshot(vec![]);
+        let project = data.projects.first_mut().unwrap();
+        project.coordinator = Some(
+            serde_json::from_value(serde_json::json!({
+                "version": "1", "group": "", "launch_enabled": false,
+                "status": "live", "address": address, "candidates": [],
+            }))
+            .unwrap(),
+        );
+        project.sections.pulls.rows.as_mut().unwrap()[0].url = url.into();
+        let mut session = super::Session::new(super::Preferences::default());
+        assert!(session.apply(Event::Refresh, None));
+        session.finish(session.generation, Ok(data));
+        assert_eq!(session.state, State::Connected);
+        self.sessions.insert(machine.key.clone(), session);
+        self.routes.push(machine);
+    }
+
     pub(crate) fn signed_pull_setup(&mut self, recording_name: &str) {
         self.selected = Some("work_mac".into());
         self.pull_fixture(false);

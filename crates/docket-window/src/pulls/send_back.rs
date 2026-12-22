@@ -68,7 +68,9 @@ impl super::Feed {
     pub(crate) fn finish_fix(&mut self, record: Record, saved: bool) {
         let key = (record.pull.clone(), record.head.clone());
         self.sending.remove(&key);
-        if !saved {
+        if saved {
+            self.fix_errors.remove(&key);
+        } else {
             self.fix_errors.insert(
                 key.clone(),
                 "Delivery receipt not saved. Check with the coordinator before retrying.".into(),

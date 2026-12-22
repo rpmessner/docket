@@ -273,6 +273,31 @@ impl Config {
         self.resolve_at(&scope, snapshot)
     }
 
+    /// Observe the checkout's send-back route and the name to put on its receipt.
+    #[must_use]
+    pub fn resolve_send_back(
+        &self,
+        root: &Path,
+        ticket: Option<&str>,
+        watched: bool,
+    ) -> (Route, Option<String>) {
+        let snapshot = crate::herdr::send_back_snapshot();
+        let route = if watched {
+            self.resolve_pull(root, &snapshot)
+        } else {
+            self.notices(root, &snapshot).ticket(ticket).clone()
+        };
+        let name = route.address().map(|address| {
+            snapshot
+                .as_ref()
+                .ok()
+                .and_then(|live| live.terminal_name(address))
+                .unwrap_or(address)
+                .to_owned()
+        });
+        (route, name)
+    }
+
     #[must_use]
     pub fn launcher(&self, root: &Path) -> Option<PathBuf> {
         self.coordinator_starts
