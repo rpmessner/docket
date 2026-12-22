@@ -202,6 +202,7 @@ pub enum Refusal {
     NeedsRedemption,
     NoRedemption,
     LaunchUnresolved,
+    LaunchWorktreeUnresolved,
     /// The finishing job's existing reports could not be read before starting it.
     ReportsUnavailable,
     /// Only a running `--self` build is released.
@@ -238,6 +239,9 @@ impl Refusal {
             ),
             Self::LaunchUnresolved => format!(
                 "{ticket}: no matching launch can be released safely. Reconcile the existing launch before retrying."
+            ),
+            Self::LaunchWorktreeUnresolved => format!(
+                "{ticket}: cannot release the launch: its worktree is not proved clean at its base."
             ),
             Self::ReportsUnavailable => format!(
                 "Could not read the existing build reports for {ticket}; the slot was not taken."
@@ -330,9 +334,9 @@ impl Record {
         matches!(self.state, State::Granted | State::Launching) && self.job.finishing()
     }
 
-    /// A running `--self` build holds its slot even without a working terminal.
+    /// A granted `--self` build holds its slot even without a working terminal.
     fn holds_self(&self) -> bool {
-        self.state == State::Running && self.job == JobKind::SelfBuild
+        self.state == State::Running && self.job == JobKind::SelfBuild && !self.ungranted
     }
 
     fn self_finished(&self, ticket_done: bool, report: Option<u64>) -> bool {
@@ -867,6 +871,7 @@ fn act(
     open: &Open<'_>,
     action: Action<'_>,
     checked: &BTreeMap<String, AdmissionGrant>,
+    projects: &BTreeMap<String, CollisionProject>,
 ) -> Result<Vec<WaitLine>, Refusal> {
     let Replayed {
         records,
@@ -938,16 +943,12 @@ fn act(
         Action::Redeem {
             job, id, as_self, ..
         } => {
-            if record.grant_id != Some(id) || record.job != job {
-                return Err(Refusal::NoRedemption);
-            }
-            if record.reservation.is_some() {
-                record.reservation =
-                    Some(checked.get(ticket).ok_or(Refusal::NoRedemption)?.clone());
-            }
-            prepare_redemption(&mut record, ticket, as_self, seen)?;
+            let checked = checked.get(ticket);
+            prepare_redemption(&mut record, ticket, job, id, as_self, seen, checked)?;
         }
-        Action::LaunchFailed { id, .. } => verify_failed_launch(&record, ticket, id, seen)?,
+        Action::LaunchFailed { id, .. } => {
+            verify_failed_launch(&record, ticket, id, seen, projects)?;
+        }
         Action::TakeSelf { .. } => return Err(Refusal::NoGrant),
         Action::Release { .. } if record.holds_self() => {}
         Action::Release { .. } => return Err(Refusal::NotSelf),
@@ -975,9 +976,18 @@ fn act(
 fn prepare_redemption(
     record: &mut Record,
     ticket: &str,
+    job: JobKind,
+    id: usize,
     as_self: bool,
     seen: &Seen<'_>,
+    checked: Option<&AdmissionGrant>,
 ) -> Result<(), Refusal> {
+    if record.grant_id != Some(id) || record.job != job {
+        return Err(Refusal::NoRedemption);
+    }
+    if record.reservation.is_some() {
+        record.reservation = Some(checked.ok_or(Refusal::NoRedemption)?.clone());
+    }
     let build = observation(seen, ticket);
     if !as_self && seen.live_builds.contains_key(ticket) && build.is_none() {
         return Err(Refusal::LaunchUnresolved);
@@ -994,13 +1004,27 @@ fn verify_failed_launch(
     ticket: &str,
     id: usize,
     seen: &Seen<'_>,
+    projects: &BTreeMap<String, CollisionProject>,
 ) -> Result<(), Refusal> {
-    if record.grant_id != Some(id)
+    if record.state != State::Launching
+        || record.grant_id != Some(id)
         || seen.live_builds.contains_key(ticket)
             && observation(seen, ticket)
                 .is_none_or(|build| build.changed_since(record.terminal_turn.as_ref()))
     {
         return Err(Refusal::LaunchUnresolved);
+    }
+    let Some(pin) = &record.reservation else {
+        return Ok(());
+    };
+    let git = projects
+        .get(&record.project)
+        .map(|project| &project.git)
+        .filter(|git| git.builds_read && git.target.as_ref() == Some(&pin.target))
+        .ok_or(Refusal::LaunchUnresolved)?;
+    // Readers that took their Git snapshot before the edits still need this claim.
+    if git.launch_blocker(ticket, &pin.tip).is_some() {
+        return Err(Refusal::LaunchWorktreeUnresolved);
     }
     Ok(())
 }
@@ -1275,7 +1299,7 @@ pub fn act_on(
 }
 
 /// Evidence prepared outside the machine lock for one configured project.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CollisionProject {
     pub git: GitSnapshot,
     pub intents: BTreeMap<String, Footprint>,
@@ -1298,7 +1322,7 @@ pub fn read_with_collisions(
     let checked = revalidate(&read, seen, &mut replayed, &mut lines);
     let mut refused = None;
     if let Some(action) = action {
-        match act(&mut replayed, seen, &open, action, &checked) {
+        match act(&mut replayed, seen, &open, action, &checked, projects) {
             Ok(events) => lines.extend(events),
             Err(reason)
                 if matches!(action, Action::Redeem { .. } | Action::LaunchFailed { .. })
@@ -1663,7 +1687,7 @@ fn current_rosters<'a>(
             continue;
         };
         let prior = past.get(&mark.target);
-        if now.duration_since(mark.at) > SignedDuration::from_mins(5)
+        if now.duration_since(mark.at) > collision::ROSTER_FOR
             || (git.previous_roster.as_ref() != prior
                 && !prior.is_some_and(|p| p.pulls == mark.pulls))
         {
@@ -2044,7 +2068,7 @@ fn enforced_waits(
         enforced(admission.projects, &job.project) && !ranked.pins.contains_key(&job.ticket)
     }) {
         if let Some(observation) = admission.score(job, records) {
-            if observation.verdict != CollisionVerdict::Clear {
+            if !observation.verdict.permits_start() {
                 ranked
                     .waits
                     .insert(job.ticket.clone(), observation.verdict.clone());
@@ -2304,7 +2328,7 @@ pub fn standings(history: &[WaitLine], now: Timestamp) -> BTreeMap<String, Stand
                     }
                 }
                 State::Granted => Standing::Granted(record.job),
-                State::Running if record.job == JobKind::SelfBuild => Standing::SelfBuild,
+                State::Running if record.holds_self() => Standing::SelfBuild,
                 State::NotStartable
                 | State::Launching
                 | State::Starting
