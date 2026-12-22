@@ -276,7 +276,7 @@ fn assert_pull_only(s: &mut Session) {
             "Answered",
             "Questions",
             "Work approvals",
-            "Start coordinator",
+            "Start repo coordinator + chat",
             "Use this one",
             "choose t42",
             "choose t43",
@@ -2072,9 +2072,24 @@ fn scrolled_epic_links() {
             ..Default::default()
         }));
         s.draw();
+        let target = "needs-test-2-test-1.1";
+        let viewport = s.bounds("overview viewport");
+        let link = s.bounds(target);
+        if !viewport.contains(&link.center()) {
+            s.dispatch(PlatformInput::Scroll(ScrollEvent {
+                position: viewport.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), viewport.center().y - link.center().y)),
+                ..Default::default()
+            }));
+            s.draw();
+        }
         let offset = s.state().map_scroll.expect("scroll");
         assert!(offset < 0.);
-        s.hit("needs-test-2-test-1.1");
+        assert!(
+            viewport.contains(&s.bounds(target).center()),
+            "{width}: {link:?} outside {viewport:?}"
+        );
+        s.hit(target);
         s.draw();
         assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
         assert!(s.state().map_scroll.expect("revealed") > offset);
@@ -2482,7 +2497,7 @@ fn session_before_start() {
         assert!(
             !cx.global::<super::Targets>()
                 .0
-                .contains_key("Start coordinator")
+                .contains_key("Start repo coordinator + chat")
         );
     });
 }
@@ -2511,7 +2526,7 @@ fn session_between_render_and_click() {
     s.hit("Approve");
     install(&mut s, Model::read(config.path()));
     coordinator_at(&root);
-    s.hit("Start coordinator");
+    s.hit("Start repo coordinator + chat");
     assert!(!bin.join("unexpected").exists());
     assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
 }
@@ -2556,14 +2571,14 @@ echo 'alpha-chat: started at t44'"#,
         }
         fs::File::create(bin.join("normal")).unwrap();
         reload(&mut s, None);
-        s.bounds("Start coordinator");
+        s.bounds("Start repo coordinator + chat");
         fs::remove_file(bin.join("normal")).unwrap();
         fs::File::create(bin.join("offline")).unwrap();
         reload(&mut s, None);
         fs::remove_file(bin.join("offline")).unwrap();
         coordinator_at(&root);
         reload(&mut s, None);
-        s.bounds("Coordinator: t42");
+        s.bounds("Focus repo coordinator + chat");
         assert!(rx.try_recv().is_err());
         fs::remove_file(bin.join("root")).unwrap();
         reload(&mut s, Some("t99"));
@@ -2582,12 +2597,12 @@ echo 'alpha-chat: started at t44'"#,
         assert!(!s.visible("lead (global)"));
         s.hit("Resume coordinator");
         s.bounds("Coordinator: t42 · Configured address unavailable: t99");
-        s.bounds("Focus");
+        s.bounds("Focus repo coordinator + chat");
         fs::remove_file(bin.join("root")).unwrap();
         reload(&mut s, None);
         watch_shot(&mut s, &format!("ended-{width}"));
         s.hit("Resume coordinator");
-        s.bounds("Coordinator: t42");
+        s.bounds("Focus repo coordinator + chat");
         assert!(rx.try_recv().is_err());
         assert_eq!(
             fs::read_to_string(bin.join("calls")).unwrap(),
@@ -2623,7 +2638,7 @@ fn covered_coordinator_warning() {
     reload(&mut s, Some("t99"));
     watch_shot(&mut s, "dead-label");
     s.bounds("Global coordinator t99 covers alpha · t42 cannot receive notices. Remove its role=coordinator label.");
-    s.bounds("Start coordinator");
+    s.bounds("Start repo coordinator + chat");
     assert!(!s.visible("global-focus"));
 }
 
@@ -2644,7 +2659,7 @@ fn compact_board() {
         assert!(card.size.width > gpui::px(600.));
         s.bounds("Blocked (0)");
         s.bounds("Building (0)");
-        s.bounds("Start coordinator");
+        s.bounds("Start repo coordinator + chat");
         assert!(!s.visible("global-resume"));
     }
 }
@@ -2664,7 +2679,7 @@ fn global_unsupported() {
     s.hit("All projects");
     s.hit("global-start");
     s.bounds("Update coordinator-start to manage the global coordinator.");
-    assert!(!s.visible("Start coordinator"));
+    assert!(!s.visible("Start repo coordinator + chat"));
 }
 
 #[test]
@@ -2695,7 +2710,7 @@ esac"#,
         s.hit("Project picker");
         s.hit("All projects");
         s.bounds("No global coordinator");
-        assert!(!s.visible("Start coordinator"));
+        assert!(!s.visible("Start repo coordinator + chat"));
         s.hit("Start global coordinator");
         s.bounds("Global coordinator · Live");
         assert!(!s.visible("Global coordinator: t99"));
@@ -2797,7 +2812,7 @@ echo 'harbor-inventory: started at t42'"#,
         )
         .unwrap();
         install(&mut s, Model::read(config.path()));
-        s.hit("Start coordinator");
+        s.hit("Start repo coordinator + chat");
         s.draw();
         if let Some(folder) = env::var_os("FK5_SHOTS") {
             let png = s.shell.update(&mut s.app, |shell, cx| {
@@ -2817,7 +2832,7 @@ echo 'harbor-inventory: started at t42'"#,
         fs::remove_file(bin.join("flag")).unwrap();
         if flag == "--focus" {
             s.bounds("coordinator-start: error: unrecognized arguments: --focus");
-            s.bounds("Start coordinator");
+            s.bounds("Start repo coordinator + chat");
             assert_eq!(calls, format!("--pair --focus {}\n", root.display()));
             continue;
         }
@@ -2825,13 +2840,13 @@ echo 'harbor-inventory: started at t42'"#,
             calls,
             format!("--pair --focus {0}\n--focus {0}\n", root.display())
         );
-        s.bounds("Focus");
+        s.bounds("Focus repo coordinator + chat");
         s.bounds(notice);
         fs::remove_file(bin.join("root")).unwrap();
         fs::File::create_new(bin.join("updated")).unwrap();
         install(&mut s, Model::read(config.path()));
-        s.hit("Start coordinator");
-        s.bounds("Focus");
+        s.hit("Start repo coordinator + chat");
+        s.bounds("Focus repo coordinator + chat");
         assert!(!s.visible(notice));
         for file in ["calls", "root", "chat", "updated"] {
             fs::remove_file(bin.join(file)).unwrap();
@@ -2872,7 +2887,7 @@ fi"#,
         stub(s.dir.path(), "echo '[]'");
         reload(&mut s, None);
         watch_shot(&mut s, &format!("none-{width}"));
-        s.hit("Start coordinator");
+        s.hit("Start repo coordinator + chat");
         watch_shot(&mut s, &format!("connected-{width}"));
         fs::remove_file(bin.join("chat")).expect("chat started");
         let mut expected_path = env::var("PATH").unwrap();
@@ -2885,12 +2900,12 @@ fi"#,
             )
             .unwrap();
             fs::File::create(bin.join("app-down")).unwrap();
-            s.hit("Focus");
+            s.hit("Focus repo coordinator + chat");
             s.bounds("Herdr app unavailable. Check the terminal in Herdr.");
             assert!(!bin.join("chat").exists());
             fs::remove_file(bin.join("app-down")).unwrap();
         }
-        s.hit("Focus");
+        s.hit("Focus repo coordinator + chat");
         assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
         let exe = env::current_exe().unwrap();
         assert_eq!(
@@ -2909,9 +2924,9 @@ fi"#,
         s.bounds("Global coordinator t99 covers alpha");
         assert!(!s.visible("global-focus"));
         s.bounds("coordinator is deprecated. Use role=global-coordinator.");
-        s.hit("Start coordinator");
+        s.hit("Start repo coordinator + chat");
         s.bounds("Coordinator: t42 · Configured address unavailable: t99");
-        s.hit("Focus");
+        s.hit("Focus repo coordinator + chat");
         assert_eq!(
             fs::read_to_string(bin.join("calls")).expect("calls"),
             format!(
@@ -2942,7 +2957,7 @@ fn coordinator_failures() {
     )
     .expect("config");
     install(&mut s, Model::read(config.path()));
-    s.hit("Start coordinator");
+    s.hit("Start repo coordinator + chat");
     s.bounds("Launcher not found. Install coordinator-start or set coordinator_start.");
     stub(
         &bin,
@@ -2965,30 +2980,30 @@ exit 1"#,
     coordinator_at(&root);
     install(&mut s, Model::read(config.path()));
     fs::File::create_new(bin.join("old")).expect("old");
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("This launcher cannot focus: update coordinator-start");
     install(&mut s, Model::read(config.path()));
     assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
     fs::remove_file(bin.join("old")).expect("updated");
     fs::File::create_new(bin.join("chat-failed")).unwrap();
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("cannot start chat");
     fs::remove_file(bin.join("chat-failed")).unwrap();
     fs::File::create_new(bin.join("incomplete")).unwrap();
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("This launcher cannot focus: update coordinator-start");
     fs::remove_file(bin.join("incomplete")).unwrap();
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("Terminal t42 is gone.");
-    s.bounds("Start coordinator");
+    s.bounds("Start repo coordinator + chat");
     coordinator_at(&root);
     install(&mut s, Model::read(config.path()));
     assert!(!s.visible("Terminal t42 is gone."));
     fs::remove_file(bin.join("root")).expect("gone");
     fs::File::create_new(bin.join("offline")).expect("offline");
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("Herdr is offline.");
-    assert!(!s.visible("Start coordinator"));
+    assert!(!s.visible("Start repo coordinator + chat"));
     assert_eq!(
         fs::read_to_string(bin.join("calls")).expect("calls"),
         format!(
@@ -3034,7 +3049,7 @@ echo 'alpha-chat: started at t44'"#,
         assert!(
             !cx.global::<super::Targets>()
                 .0
-                .contains_key("Start coordinator")
+                .contains_key("Start repo coordinator + chat")
         );
     });
     fs::remove_file(bin.join("offline")).expect("online");
@@ -3052,14 +3067,14 @@ echo 'alpha-chat: started at t44'"#,
         assert!(
             !cx.global::<super::TextTargets>()
                 .0
-                .contains_key("Start coordinator")
+                .contains_key("Start repo coordinator + chat")
         );
     });
     fs::File::create_new(bin.join("fail-start")).expect("fail");
-    s.hit("Start coordinator");
+    s.hit("Start repo coordinator + chat");
     s.bounds("cannot start probe");
     fs::remove_file(bin.join("fail-start")).expect("success");
-    s.hit("Start coordinator");
+    s.hit("Start repo coordinator + chat");
     install(&mut s, load());
     assert_eq!(
         fs::read_to_string(bin.join("launches")).expect("launches"),
@@ -3080,8 +3095,8 @@ fn unlabelled_requires_click() {
     let bin = env::temp_dir();
     fs::File::create_new(bin.join("unlabelled-t42")).unwrap();
     reload(&mut s, None);
-    s.bounds("Start coordinator");
-    assert!(!s.visible("Coordinator: t42"));
+    s.bounds("Start repo coordinator + chat");
+    assert!(!s.visible("Focus repo coordinator + chat"));
     s.hit("Decisions");
     s.hit("Work approvals");
     assert!(!bin.join("labels").exists());
@@ -3090,7 +3105,7 @@ fn unlabelled_requires_click() {
         fs::read_to_string(bin.join("labels")).unwrap(),
         "label t42 role=coordinator --json\n"
     );
-    s.bounds("Coordinator: t42");
+    s.bounds("Focus repo coordinator + chat");
 }
 
 #[test]
@@ -3378,7 +3393,7 @@ fn parked_project_stays_quiet_with_a_live_coordinator() {
         });
     });
     install(&mut s, Model::read(config.path()));
-    assert!(!s.visible("Start coordinator"));
+    assert!(!s.visible("Start repo coordinator + chat"));
     assert!(!s.visible("global-focus"));
     assert!(!s.visible("global-start"));
     s.shell.update(&mut s.app, |shell, cx| {
@@ -4340,8 +4355,8 @@ fn two_tickets_one_build() {
             .unwrap();
     }
     reload(&mut s, Some("t99"));
-    s.bounds("1 running in all projects");
-    s.bounds("Limit for all projects: 8");
+    s.bounds("1 running");
+    s.bounds("Limit: 8");
     assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
