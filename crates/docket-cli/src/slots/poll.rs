@@ -43,13 +43,13 @@ impl Journal {
 }
 
 impl Poll {
-    pub(super) fn rosters(
+    pub(super) fn before_git(
         &mut self,
         history: &History,
-    ) -> io::Result<&BTreeMap<Target, RosterMark>> {
+    ) -> io::Result<(&BTreeMap<Target, RosterMark>, usize)> {
         self.journal
             .read(history)
-            .map(|(derived, _)| &derived.rosters)
+            .map(|(derived, lines)| (&derived.rosters, lines.len()))
     }
 
     pub(super) fn rank(
