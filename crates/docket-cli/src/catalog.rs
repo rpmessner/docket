@@ -595,7 +595,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "<id> --picture REF [--picture REF ...]",
         "Use a same-project pr-assets PNG URL pinned to a full commit, or a relative\nPNG in git-ignored evidence for a project that keeps evidence local.",
         &[PICTURE],
-        ["attach app-1 --picture builds/app-1/evidence/defect.png"],
+        [
+            "attach app-1 --picture builds/app-1/evidence/defect.png",
+            "attach app-1 --picture builds/app-1/evidence/wide.png --picture builds/app-1/evidence/narrow.png"
+        ],
         TICKET
     ),
     command!(
