@@ -7,7 +7,11 @@ use docket_core::{
     forge::{self, pull_identity},
     herdr,
     question::Questions,
-    slots::collision::{PullPin, PullRoster, Settlement, Target},
+    slots::{
+        JobKind,
+        collision::{PullPin, PullRoster, Settlement, Target},
+        reading::Standing,
+    },
     stalled::{Accounted, Evidence},
     steps::Steps,
 };
@@ -168,11 +172,19 @@ struct Row<'a> {
     send_back: Option<output::SendBack<'a>>,
 }
 #[derive(Serialize)]
+struct SlotWait<'a> {
+    ticket: &'a str,
+    job: JobKind,
+}
+
+#[derive(Serialize)]
 struct Report<'a> {
     #[serde(flatten)]
     board: Board<'a>,
     tickets: Vec<Row<'a>>,
     skipped: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    slot_waits: Vec<SlotWait<'a>>,
 }
 
 impl Report<'_> {
@@ -226,6 +238,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
                 board: Board::parked(),
                 tickets: Vec::new(),
                 skipped,
+                slot_waits: Vec::new(),
             },
             json,
         );
@@ -280,7 +293,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
     let slots = crate::slots::standings(&docket_core::capacity::Limits::read(
         &docket_platform::window_config()?,
     )?);
-    let (states, board) = if json {
+    let (states, board, slot_waits) = if json {
         let (states, mut board) = board::observe(
             repo,
             &main,
@@ -291,11 +304,24 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
             &slots,
         )?;
         board.observe_parked_holds(&holds, &config, evidence.terminals.is_some(), &owns);
-        (states, board)
+        let slot_waits = slots
+            .iter()
+            .filter_map(|(id, standing)| match standing {
+                Standing::Waiting { job, .. } if owns(id) && repo.get(id).is_some() => {
+                    Some(SlotWait {
+                        ticket: id,
+                        job: *job,
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        (states, board, slot_waits)
     } else {
         (
             docket_core::stalled::account_slotted(repo, &evidence, jiff::Timestamp::now(), &slots),
             Board::default(),
+            Vec::new(),
         )
     };
     let tickets = states
@@ -317,6 +343,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
             board,
             tickets,
             skipped,
+            slot_waits,
         },
         json,
     )
@@ -420,6 +447,7 @@ mod tests {
             board: board_state,
             tickets,
             skipped,
+            slot_waits: Vec::new(),
         }
     }
 
