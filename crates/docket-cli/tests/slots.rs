@@ -208,6 +208,13 @@ mod tests {
         #[serde(default)]
         ungranted: Vec<Ungranted>,
         ids: Option<Vec<String>>,
+        excluded: Option<Excluded>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Excluded {
+        waiting_for_slot: usize,
+        unclaimed: usize,
     }
 
     #[derive(Debug, Deserialize)]
@@ -1433,6 +1440,15 @@ mod tests {
             exact(&home, HistoryEvent::Collision, &rival)[0].source,
             ticket
         );
+        herdr(&home, &[]);
+        let retry = read(&home, &root);
+        assert_eq!(retry.next, std::slice::from_ref(&ticket));
+        assert_ne!(
+            retry.granted[0].admission.as_ref().unwrap().id.to_string(),
+            id
+        );
+        assert!(retry.collision_waits.contains_key(&rival), "{retry:?}");
+
         git(&tree, &["add", "shared.rs"]);
         git(&tree, &["commit", "-qm", "published"]);
         let head = git(&tree, &["rev-parse", "HEAD"]);
@@ -2962,6 +2978,183 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         .unwrap();
         ok(home, home, &["go", &created.id, "--owner"]);
         created.id
+    }
+
+    fn stopped_start(home: &Path, id: &str, kind: &str) {
+        assert_eq!(read(home, home).granted[0].job, kind);
+        ok(home, home, &["update", id, "--status", "in_progress"]);
+        herdr(home, &[(id, "working")]);
+        assert_eq!(read(home, home).running, Some(1));
+        herdr(home, &[(id, "done")]);
+        assert!(read(home, home).granted.is_empty());
+        let events: Vec<String> = lines(home)
+            .into_iter()
+            .filter(|line| line.ticket == id)
+            .map(|line| line.event)
+            .collect();
+        assert_eq!(
+            events,
+            ["startable", "waiting", "granted", "started", "freed"]
+        );
+    }
+
+    #[test]
+    fn a_start_with_no_terminal_or_report_rejoins_as_its_original_kind() {
+        for kind in ["new", "design_round"] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            project(&home, &home, "apple");
+            configure(&home, &[&home], "[builds]\nglobal = 1\n");
+            herdr(&home, &[]);
+            let id = if kind == "new" {
+                go(&home, &home, &[])
+            } else {
+                go_design(&home)
+            };
+            stopped_start(&home, &id, kind);
+
+            herdr(&home, &[("other-1", "working")]);
+            let waiting = read(&home, &home);
+            assert!(waiting.granted.is_empty(), "{waiting:?}");
+            assert_eq!(
+                waiting.waiting.first().map(|w| w.ticket.as_str()),
+                Some(id.as_str()),
+                "{kind}: {waiting:?}"
+            );
+            assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+
+            herdr(&home, &[]);
+            let granted = read(&home, &home);
+            assert_eq!(granted.next, [id]);
+            assert_eq!(granted.granted[0].job, kind);
+        }
+    }
+
+    #[test]
+    fn a_stopped_build_with_a_report_stays_out_of_the_line() {
+        for kind in ["design_round", "new"] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            project(&home, &home, "apple");
+            configure(&home, &[&home], "[builds]\nglobal = 1\n");
+            herdr(&home, &[]);
+            let id = if kind == "new" {
+                go(&home, &home, &[])
+            } else {
+                go_design(&home)
+            };
+            stopped_start(&home, &id, kind);
+            let folder = home.join("builds").join(&id);
+            std::fs::create_dir_all(&folder).unwrap();
+            File::create(folder.join("report.md")).unwrap();
+            herdr(&home, &[]);
+
+            let shown = read(&home, &home);
+            assert!(
+                shown.waiting.is_empty() && shown.granted.is_empty(),
+                "{kind}: {shown:?}"
+            );
+            assert!(shown.next.is_empty(), "{shown:?}");
+        }
+    }
+
+    #[test]
+    fn a_reported_design_round_stays_out_until_the_owner_rejects_the_design() {
+        #[derive(Deserialize)]
+        struct DesignQuestion {
+            id: String,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        git(
+            &home,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/demo/alpha.git",
+            ],
+        );
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go_design(&home);
+        stopped_start(&home, &id, "design_round");
+        let folder = home.join("builds").join(&id);
+        std::fs::create_dir_all(&folder).unwrap();
+        File::create(folder.join("report.md")).unwrap();
+        let image = format!(
+            "https://github.com/demo/alpha/blob/{}/{id}/badge/a.png?raw=true",
+            "a".repeat(40)
+        );
+        let options = format!(r#"{{"Blue":{{"badge":["{image}"]}},"Neither":{{}}}}"#);
+        let question: DesignQuestion = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &[
+                "question",
+                "new",
+                "--ticket",
+                &id,
+                "--kind",
+                "design",
+                "--title",
+                "Badge",
+                "--ask",
+                "Which badge?",
+                "--option",
+                "Blue",
+                "--option",
+                "Neither",
+                "--evidence",
+                &image,
+                "--design-options",
+                &options,
+            ],
+        ))
+        .unwrap();
+        herdr(&home, &[]);
+        let pending = read(&home, &home);
+        assert!(
+            pending.waiting.is_empty() && pending.granted.is_empty(),
+            "{pending:?}"
+        );
+
+        ok(
+            &home,
+            &home,
+            &[
+                "question",
+                "answer",
+                &question.id,
+                "--owner",
+                "--pick",
+                "Neither",
+            ],
+        );
+        let rejected = read(&home, &home);
+        assert_eq!(rejected.next, [id]);
+        assert_eq!(rejected.granted[0].job, "design_round");
+    }
+
+    #[test]
+    fn excluded_waiting_for_slot_counts_only_tickets_in_the_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        herdr(&home, &[("other-1", "working")]);
+        let id = go(&home, &home, &[]);
+        configure(&home, &[&home], "");
+        let unranked = read(&home, &home);
+        assert!(unranked.waiting.is_empty(), "{unranked:?}");
+        let excluded = unranked.excluded.unwrap();
+        assert_eq!((excluded.waiting_for_slot, excluded.unclaimed), (0, 1));
+
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let queued = read(&home, &home);
+        assert_eq!(queued.waiting[0].ticket, id);
+        let excluded = queued.excluded.unwrap();
+        assert_eq!((excluded.waiting_for_slot, excluded.unclaimed), (1, 0));
     }
 
     #[test]
