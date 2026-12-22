@@ -2,11 +2,20 @@ import plistlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from install import install
 
 
 class Install(unittest.TestCase):
+    def setUp(self):
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict('os.environ', HOME=home))
+        declarations = Path(home) / '.config/docket/consumer-contract'
+        declarations.mkdir(parents=True)
+        for name in ('launcher', 'guard-hook'):
+            (declarations / f'{name}.json').write_text('{"version":1}')
+
     def test_icon_contains_normal_and_retina_artwork(self):
         folder = Path(__file__).resolve().parents[2] / 'crates/docket-platform/icons'
         data = Path(__file__).with_name('Docket.icns').read_bytes()[8:]
