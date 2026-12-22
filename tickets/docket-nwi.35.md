@@ -2,7 +2,7 @@
 id: docket-nwi.35
 title: "A docket release can reach a machine before its launcher and guard hook understand it"
 type: feature
-status: in_progress
+status: closed
 priority: 0
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-21
+close_reason: "Merged as pull request 507: docket contract --json publishes consumer contract v1, and installs and scheduled updates refuse, naming the consumer, when the launcher or guard hook is behind. Rollout: the skills and dotfiles coordinators ship the consumer declarations; the install receipt waits until both are installed."
+stage: "end"
 ---
 
 ## For you
