@@ -17,6 +17,14 @@ pub struct BuildFiles {
     pub clean: bool,
     /// No unpublished checkout remains after a recorded deliberate abandonment.
     pub abandoned: bool,
+    pub(crate) launch_checkouts: Vec<LaunchCheckout>,
+}
+
+#[derive(Debug)]
+pub(crate) struct LaunchCheckout {
+    pub root: PathBuf,
+    pub clean_head: Option<String>,
+    pub base: Option<String>,
 }
 
 #[derive(Debug)]
@@ -35,6 +43,22 @@ pub struct GitSnapshot {
     pub pulls: Vec<Claim>,
     pub builds: BTreeMap<String, BuildFiles>,
     pub builds_read: bool,
+}
+
+impl GitSnapshot {
+    /// A checkout not proved clean at its recorded base (or the launch tip
+    /// when there is no recorded base for that checkout).
+    #[must_use]
+    pub fn launch_blocker(&self, ticket: &str, launch_tip: &str) -> Option<&Path> {
+        self.builds
+            .get(ticket)?
+            .launch_checkouts
+            .iter()
+            .find(|tree| {
+                tree.clean_head.as_deref() != Some(tree.base.as_deref().unwrap_or(launch_tip))
+            })
+            .map(|tree| tree.root.as_path())
+    }
 }
 
 #[must_use]
@@ -185,16 +209,32 @@ fn build_roster(
                 .map(|(id, _)| (*id).to_owned()),
         );
         for id in ids.into_iter().filter(|id| project.get(id).is_some()) {
-            let build = build_files(tree, common_dir, tip, loop_records.get(id.as_str()), roster);
-            builds
-                .entry(id)
-                .and_modify(|prior| {
+            let record = loop_records.get(id.as_str());
+            let mut build = build_files(tree, common_dir, tip, record, roster);
+            let base = record
+                .and_then(crate::doc::LoopRecord::build_checkout)
+                .filter(|(path, branch, _)| {
+                    *path == tree.root && tree.branch.as_deref() == Some(*branch)
+                })
+                .map(|(_, _, base)| base.to_owned());
+            build.launch_checkouts.push(LaunchCheckout {
+                root: tree.root.clone(),
+                clean_head: build.head.clone().filter(|_| build.clean),
+                base,
+            });
+            match builds.entry(id) {
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    let prior = entry.get_mut();
                     prior.footprint.add(&build.footprint);
                     prior.handed_off &= build.handed_off;
                     prior.clean &= build.clean;
                     prior.head = None;
-                })
-                .or_insert(build);
+                    prior.launch_checkouts.append(&mut build.launch_checkouts);
+                }
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(build);
+                }
+            }
         }
     }
     for (id, record) in loop_records {
@@ -382,7 +422,7 @@ fn build_files(
         head: Some(head),
         handed_off: clean && (published || landed),
         clean,
-        abandoned: false,
+        ..BuildFiles::default()
     }
 }
 
