@@ -23,7 +23,7 @@ import uuid
 
 from enrollment import consent_lock, grant, identity, locked_install, read, registration, validate, write
 from mac.install import installed_cli, stage_bundle
-from managed import bind, check_bindings, inventory, manifest, prepare, register, rollback_bindings
+from managed import bind, check_bindings, inventory, legacy, manifest, prepare, register, rollback_bindings
 
 
 @dataclass(frozen=True)
@@ -358,6 +358,8 @@ class Updater:
                     return
             elif target.generation <= installed.generation:
                 raise ValueError('stale or conflicting target')
+        elif sys.platform == 'darwin':
+            legacy(self.root, self.source, target.revision)
         if self.candidate is not None:
             staged = Target(**read(self.candidate / 'receipt.json')['target'])
             if target != staged and target.generation <= staged.generation:
@@ -386,6 +388,8 @@ class Updater:
         if latest != target:
             if latest.generation <= target.generation:
                 raise ValueError('conflicting or stale recheck')
+            if sys.platform == 'darwin' and self.active() is None:
+                legacy(self.root, self.source, latest.revision)
             self.stage(latest, self.step('Newer'))
             return
         if self.preflight is not None:
@@ -397,7 +401,7 @@ class Updater:
             return
         migration = None
         if self.active() is None and (observed == 'Closed' or (click and observed == 'Open')):
-            migration = prepare(self.root, self.candidate)
+            migration = prepare(self.root, self.candidate, self.source, target.revision)
             if observed == 'Open' and not migration[0]['previous']:
                 raise ValueError('no managed running generation')
         with consent_lock(self.root):

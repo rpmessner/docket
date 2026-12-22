@@ -1,6 +1,6 @@
 """Run by the CLI integration suite against the actual policy export."""
 import base64
-from contextlib import redirect_stderr
+from contextlib import contextmanager, redirect_stderr
 import fcntl
 import io
 import json
@@ -117,6 +117,124 @@ chmod +x "$6/bin/docket"
 
 
 class Rollout(Fixture):
+    def install_legacy_mac(self, revision, *, cli_script=None):
+        binary = self.home / 'Applications/Docket.app/Contents/MacOS/Docket'
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        info = dict(CFBundleIdentifier='org.docketapp.Docket', CFBundleExecutable='Docket',
+                    DocketManaged=True, DocketCommit=revision)
+        (binary.parents[1] / 'Info.plist').write_bytes(plistlib.dumps(info))
+        if cli_script is None:
+            cli_script = '''#!/bin/sh
+echo '{"version":1,"window":true,"revision":null,"build":null}'
+'''
+        for path in (binary, self.cli):
+            path.write_text(cli_script)
+            path.chmod(0o755)
+
+    @contextmanager
+    def fake_macos_signatures(self):
+        run, check_call = subprocess.run, subprocess.check_call
+
+        def signed_run(args, **kwargs):
+            if args[0] == '/usr/bin/codesign':
+                return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+            return run(args, **kwargs)
+
+        def signed_call(args, **kwargs):
+            return 0 if args[0] == '/usr/bin/codesign' else check_call(args, **kwargs)
+
+        with patch('subprocess.run', side_effect=signed_run), patch('subprocess.check_call', side_effect=signed_call):
+            yield
+
+    def mac_target(self, number):
+        icon = self.source / 'scripts/mac/Docket.icns'
+        icon.parent.mkdir(parents=True, exist_ok=True)
+        icon.write_bytes(b'fixture icon')
+        self.git('add', 'scripts/mac/Docket.icns')
+        return self.commit(number)
+
+    def test_mac_refuses_ancestor_even_when_installed_cli_was_reviewed(self):
+        older = self.mac_target(2)
+        newer = self.commit(3)
+        self.install_legacy_mac(newer.revision)
+        revoke(update_root())
+        enroll(update_root(), review_cli())
+        self.target = older
+        with patch('sys.platform', 'darwin'), self.fake_macos_signatures():
+            updater = self.updater()
+            self.assertEqual(updater.poll(), 'Retry')
+        step, error = updater.failure
+        self.assertEqual(step, 'Checking', error)
+        self.assertIn(newer.revision, str(error))
+        self.assertIn(older.revision, str(error))
+        self.assertFalse(self.active.exists())
+        self.assertFalse(self.builds)
+
+    def test_mac_accepts_a_descendant_of_the_reviewed_install(self):
+        installed = self.mac_target(2)
+        self.install_legacy_mac(installed.revision)
+        revoke(update_root())
+        enroll(update_root(), review_cli())
+        self.target = self.commit(3)
+        with patch('sys.platform', 'darwin'), self.fake_macos_signatures():
+            updater = self.updater()
+            self.assertEqual(updater.poll(), 'Current', updater.failure)
+        self.assertTrue(self.active.is_symlink())
+        self.assertEqual(json.loads((self.active / 'receipt.json').read_text())['target']['revision'],
+                         self.target.revision)
+
+    def test_mac_refuses_when_installed_history_is_unavailable(self):
+        self.target = self.mac_target(2)
+        unknown = 'f' * 40
+        self.install_legacy_mac(unknown)
+        revoke(update_root())
+        enroll(update_root(), review_cli())
+        with patch('sys.platform', 'darwin'), self.fake_macos_signatures():
+            updater = self.updater()
+            self.assertEqual(updater.poll(), 'Retry')
+        error = str(updater.failure[1])
+        self.assertIn(f'Cannot verify update history from installed {unknown} to target {self.target.revision}', error)
+        self.assertFalse(self.builds)
+        self.assertFalse(self.active.exists())
+
+    def test_mac_reports_a_hand_install_once_without_running_or_replacing_it(self):
+        older = self.mac_target(2)
+        self.install_legacy_mac(older.revision)
+        root = update_root()
+        revoke(root)
+        enroll(root, review_cli(), desktop=dict(name='studio', id='studio-7'), alias='fixture-viewer')
+        newer = self.commit(3)
+        self.install_legacy_mac(newer.revision, cli_script='#!/bin/sh\ntouch "$HOME/unreviewed-ran"\nexit 91\n')
+        self.git('branch', '-M', 'main')
+        received = []
+        original = self.cli.read_bytes()
+        def poll(receipt_reader):
+            poller = SchedulePoller(Path(os.environ['DOCKET_TEST_CLI']), root, self.source, self, self,
+                                    receipt_reader=receipt_reader, platform='darwin', os_runner=lambda _argv: None,
+                                    checkin_sender=lambda _desktop, report: received.append(report))
+            return poller.trigger('timer')
+
+        def offline(_desktop):
+            raise DesktopUnreachable('fixture offline')
+
+        with patch('sys.platform', 'darwin'), self.fake_macos_signatures(), redirect_stderr(io.StringIO()) as log:
+            for reader in (lambda _desktop: older, offline, lambda _desktop: older):
+                if reader is offline:
+                    self.assertEqual(poll(reader), 'Offline')
+                    continue
+                self.assertEqual(poll(reader), 'Scheduled')
+                status = json.loads((root / 'schedule-status.json').read_text())
+                self.assertEqual(status['status'], 'hand install')
+                self.assertNotIn('failure_stage', status)
+                for text in ('scripts/bootstrap --revoke', 'enroll again', newer.revision, older.revision):
+                    self.assertIn(text, status['last_error'])
+        self.assertEqual(log.getvalue().count('scripts/bootstrap --revoke'), 1)
+        self.assertEqual(received, [])
+        self.assertFalse(self.builds)
+        self.assertFalse((self.home / 'unreviewed-ran').exists())
+        self.assertEqual(self.cli.read_bytes(), original)
+        self.assertFalse(self.active.exists())
+
     def test_first_verified_activation_and_legacy_rollback(self):
         legacy = '''#!/bin/sh
 echo '{"version":1,"window":true,"revision":null,"build":null}'
@@ -146,7 +264,7 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
         binary.parent.mkdir(parents=True)
         plist = binary.parents[1] / 'Info.plist'
         info = dict(CFBundleIdentifier='org.docketapp.Docket', CFBundleExecutable='Docket',
-                    DocketManaged=True, DocketCommit='a' * 40)
+                    DocketManaged=True, DocketCommit=self.target.revision)
         plist.write_bytes(plistlib.dumps(info))
         for path in (binary, self.cli):
             path.write_text('''#!/bin/sh
@@ -165,7 +283,7 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
             return execute(args, **kwargs)
 
         with patch('sys.platform', 'darwin'), patch('subprocess.run', side_effect=signed):
-            plan, content = prepare(root, root / 'candidate')
+            plan, content = prepare(root, root / 'candidate', self.source, self.target.revision)
             bind(root, plan, content)
             check_bindings(root, plan)
             self.assertEqual(binary.parents[2].readlink(), self.active / 'Docket.app')
@@ -174,7 +292,7 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
             self.assertEqual(binary.read_bytes(), self.cli.read_bytes())
             plist.write_bytes(plistlib.dumps(dict(info, CFBundleIdentifier='another')))
             with self.assertRaisesRegex(ValueError, 'Unmanaged install at .*Docket.app'):
-                prepare(root, root / 'candidate')
+                prepare(root, root / 'candidate', self.source, self.target.revision)
             self.assertFalse(self.cli.is_symlink())
 
     def test_unmanaged_collision(self):

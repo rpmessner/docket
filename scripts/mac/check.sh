@@ -39,7 +39,11 @@ check_updater() {
             ScheduleRollout.test_failed_scheduled_build_logs_the_command_and_safe_diagnostics \
             ScheduleRollout.test_legacy_mac_enrollment_without_cargo_explains_how_to_recover \
             ScheduleRollout.test_scheduled_poll_explains_missing_enrollment_prerequisites \
-            ScheduleRollout.test_unverified_sha_not_in_published_integration_history_rejected
+            ScheduleRollout.test_unverified_sha_not_in_published_integration_history_rejected \
+            Rollout.test_mac_refuses_ancestor_even_when_installed_cli_was_reviewed \
+            Rollout.test_mac_accepts_a_descendant_of_the_reviewed_install \
+            Rollout.test_mac_refuses_when_installed_history_is_unavailable \
+            Rollout.test_mac_reports_a_hand_install_once_without_running_or_replacing_it
 }
 
 failed=0
