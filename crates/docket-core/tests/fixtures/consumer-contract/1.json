@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "consumers": [
+    {
+      "id": "launcher",
+      "name": "dispatch launcher",
+      "declaration": ".config/docket/consumer-contract/launcher.json",
+      "wait": "Fork",
+      "must_learn": "the pickup values and JSON fields used by dispatch"
+    },
+    {
+      "id": "guard-hook",
+      "name": "guard hook",
+      "declaration": ".config/docket/consumer-contract/guard-hook.json",
+      "wait": "Hook",
+      "must_learn": "the settings keys reported by docket guard paths --json"
+    }
+  ],
+  "pickup_values": [
+    "build_blocked", "build_error", "building", "granted", "held", "in_review", "map",
+    "needs_design", "turn_ended", "unclaimed", "waiting_for_slot", "waiting_for_undo", "waiting_on_you"
+  ],
+  "retired_pickup_values": {},
+  "guard_paths_keys": [
+    "checkout", "config", "data", "data_root", "git_common", "owner_commands", "owner_flags",
+    "owner_ui_send", "projects", "projects_local"
+  ],
+  "launcher_fields": {
+    "ready --go": ["hold", "id", "labels", "pickup", "stale_claim", "status", "title", "why"],
+    "capacity": ["granted", "ids", "next", "remaining", "running", "status"],
+    "capacity.granted[]": ["expires", "job", "ticket"],
+    "slot ask": ["state"]
+  }
+}

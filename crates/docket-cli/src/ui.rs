@@ -276,7 +276,7 @@ fn launch(initial: Option<String>) -> Result<(), CliError> {
             Launch::Start => {
                 return Ok(docket_window::run_with_slots(
                     initial,
-                    crate::slots::window,
+                    crate::slots::window::reader(),
                 )?);
             }
             Launch::Reuse(_) if initial.is_some() => {

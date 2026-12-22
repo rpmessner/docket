@@ -266,9 +266,23 @@ impl Hold {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Pickup {
+// Keep the exhaustive list for the wire drift test tied to the enum declaration.
+macro_rules! pickups {
+    ($( $(#[$meta:meta])* $variant:ident, )+) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum Pickup {
+            $($(#[$meta])* $variant,)+
+        }
+
+        #[cfg(test)]
+        impl Pickup {
+            const ALL: &'static [Self] = &[$(Self::$variant,)+];
+        }
+    };
+}
+
+pickups! {
     Building,
     TurnEnded,
     BuildBlocked,
@@ -432,4 +446,24 @@ pub fn open_question<'a>(questions: &'a [Question], id: &str) -> Option<&'a Ques
     questions
         .iter()
         .find(|q| q.header.status == State::Open && q.header.ticket.as_deref() == Some(id))
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::Pickup;
+    use crate::consumer_contract::{Contract, JSON};
+
+    #[test]
+    fn serialized_pickups_match_the_versioned_declaration() {
+        let mut actual: Vec<String> = Pickup::ALL
+            .iter()
+            .map(|pickup| serde_json::from_str(&serde_json::to_string(pickup).unwrap()).unwrap())
+            .collect();
+        actual.sort_unstable();
+        let declared: Contract = serde_json::from_str(JSON).unwrap();
+        assert_eq!(
+            actual, declared.pickup_values,
+            "raise the consumer contract version for a changed pickup"
+        );
+    }
 }
