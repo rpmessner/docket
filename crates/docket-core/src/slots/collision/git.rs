@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-#[derive(Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BuildFiles {
     pub footprint: Footprint,
     pub head: Option<String>,
@@ -20,7 +20,7 @@ pub struct BuildFiles {
     pub(crate) launch_checkouts: Vec<LaunchCheckout>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct LaunchCheckout {
     pub root: PathBuf,
     pub clean_head: Option<String>,
@@ -34,7 +34,7 @@ struct Worktree {
     head: String,
 }
 
-#[derive(Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GitSnapshot {
     pub target: Option<Target>,
     pub tip: Option<String>,

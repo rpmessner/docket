@@ -1260,7 +1260,7 @@ pub fn act_on(
 }
 
 /// Evidence prepared outside the machine lock for one configured project.
-#[derive(Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CollisionProject {
     pub git: GitSnapshot,
     pub intents: BTreeMap<String, Footprint>,

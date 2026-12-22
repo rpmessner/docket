@@ -458,7 +458,7 @@ impl Machine {
             },
         );
         let mut projects = self.projects(reader, config, &pulls, &previous)?;
-        let collision = projects
+        let collision: BTreeMap<String, CollisionProject> = projects
             .iter_mut()
             .filter_map(|project| {
                 Some((
@@ -485,7 +485,8 @@ impl Machine {
                     coordinator,
                     action,
                 };
-                let input = RankInput::new(&projects, &snapshot, settings, &built, collision);
+                let input =
+                    RankInput::new(&projects, &snapshot, settings, &built, collision.clone());
                 let ranked = match poll {
                     Some(poll) => poll.rank(&history, &projects, input),
                     None => history.read().map(|lines| {
