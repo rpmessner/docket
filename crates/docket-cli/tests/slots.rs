@@ -2551,6 +2551,38 @@ esac
         assert!(twice.contains("holds no --self build slot"), "{twice}");
     }
 
+    #[test]
+    fn a_released_self_slot_is_free_after_its_terminal_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let ticket = go(&home, &home, &[]);
+        read(&home, &home);
+        ok(&home, &home, &["slot", "self", &ticket]);
+
+        herdr(&home, &[(&ticket, "working")]);
+        ok(&home, &home, &["slot", "release", &ticket]);
+        let working = read(&home, &home);
+        assert_eq!(
+            (working.running, working.free),
+            (Some(1), Some(0)),
+            "{working:?}"
+        );
+        assert_eq!(working.ungranted.len(), 1, "{working:?}");
+        assert_eq!(working.ungranted[0].ticket, ticket);
+
+        herdr(&home, &[]);
+        let closed = read(&home, &home);
+        assert_eq!(
+            (closed.running, closed.free),
+            (Some(0), Some(1)),
+            "{closed:?}"
+        );
+        assert!(closed.ungranted.is_empty(), "{closed:?}");
+    }
+
     fn install_ordered_self_fix_readers(home: &Path, fix: &str) {
         // Apple reaches the snapshot with the lock before Pear finishes reading
         // repository facts. Neither can append before both reads have begun.
