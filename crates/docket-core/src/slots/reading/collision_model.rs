@@ -407,6 +407,11 @@ fn git(bounds: &Bounds, evidence: &Evidence) -> GitSnapshot {
         } else {
             BASE.to_owned()
         });
+        build.launch_checkouts.push(collision::LaunchCheckout {
+            root: ticket.id.into(),
+            clean_head: build.head.clone().filter(|_| build.clean),
+            base: Some(BASE.to_owned()),
+        });
         // Published: the open listing pins this head. Landed: the tip has it.
         build.handed_off =
             build.clean && ((evidence.forge && *pr == Pr::Open) || *pr == Pr::Landed);
@@ -1216,6 +1221,8 @@ enum Reached {
     SecondRedeemRefused,
     /// A launcher proved no start and the claim went back to waiting.
     LaunchFailedAccepted,
+    /// A launcher reported failure after the build left edits and was refused.
+    LateLaunchFailedRefused,
     /// A ticket with an unknown footprint holds a grant.
     UnknownGranted,
 }
@@ -1287,6 +1294,9 @@ fn reached(
         }
         Step::LaunchFailed(_) if taken.lines.iter().any(|l| l.event == Line::LaunchFailed) => {
             found.push(Reached::LaunchFailedAccepted);
+        }
+        Step::LaunchFailed(_) if taken.refusal == Some(Refusal::LaunchWorktreeUnresolved) => {
+            found.push(Reached::LateLaunchFailedRefused);
         }
         Step::Tick
         | Step::Read(_)
@@ -1475,29 +1485,22 @@ const PAIR: Bounds = Bounds {
     limit: 800_000,
 };
 
-/// Search `bounds` to the end. Fails on a cut-short search or a projection
-/// that merges histories that act differently.
-fn exhaustive(bounds: &Bounds) -> Found {
-    let found = search(bounds);
-    assert!(!found.cut_short, "the search stopped at its state limit");
-    assert_eq!(
-        found.projection, None,
-        "the projection merges histories that act differently: fix key"
-    );
-    assert!(found.audited > 0, "no merge was audited");
-    found
-}
-
 /// Search `bounds` to the end and require both properties and every
 /// milestone in `must`. Pinned counts catch a change in what is reached.
 fn checked(bounds: &Bounds, must: &[Reached], states: usize, steps: usize) -> Found {
-    let found = exhaustive(bounds);
+    let found = search(bounds);
     if let Some(both) = &found.shared_path {
         panic!("a grant shares a path with work in flight:\n{both}");
     }
     if let Some(bad) = &found.redemption {
         panic!("a grant was redeemed twice or out of turn:\n{bad}");
     }
+    assert!(!found.cut_short, "the search stopped at its state limit");
+    assert_eq!(
+        found.projection, None,
+        "the projection merges histories that act differently: fix key"
+    );
+    assert!(found.audited > 0, "no merge was audited");
     for milestone in must {
         assert!(
             found.reached.contains_key(milestone),
@@ -1636,8 +1639,8 @@ fn grants_lapse_and_rosters_age() {
 }
 
 /// A launcher reports `launch-failed` after its terminal ran, edited and
-/// closed with no read in between. Fresh readers still see the worktree; a
-/// reader whose Git evidence predates the edits does not.
+/// closed with no read in between. Refusal keeps the claim visible even to
+/// a reader whose Git evidence predates the edits.
 #[test]
 fn a_late_launch_failure_needs_fresh_evidence() {
     if !exhaustive_enabled() {
@@ -1647,16 +1650,14 @@ fn a_late_launch_failure_needs_fresh_evidence() {
         allows: &[Allow::LateFailures],
         ..PAIR
     };
-    checked(&fresh, &[Reached::LaunchFailedAccepted], 12_430, 76_840);
-    // Known gap, reported with the skill. If this fails the gap is closed:
-    // move it out of the known gaps and require the property here.
+    let reached = [
+        Reached::LaunchFailedAccepted,
+        Reached::LateLaunchFailedRefused,
+    ];
+    checked(&fresh, &reached, 5_036, 29_422);
     let slow = Bounds {
         allows: &[Allow::Slow, Allow::LateFailures],
         ..PAIR
     };
-    let path = exhaustive(&slow)
-        .shared_path
-        .expect("a late launch-failed can no longer pass a stale reader: update the known gaps");
-    assert!(path.contains("LaunchFailed docket-"), "{path}");
-    assert!(path.contains("older evidence"), "{path}");
+    checked(&slow, &reached, 114_549, 758_668);
 }

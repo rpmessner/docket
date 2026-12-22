@@ -1,5 +1,7 @@
 //! Path collision evidence and the pure verdict shared by rank and redemption.
 mod git;
+#[cfg(test)]
+pub(crate) use git::LaunchCheckout;
 pub use git::{GitSnapshot, snapshot};
 
 use super::JobKind;

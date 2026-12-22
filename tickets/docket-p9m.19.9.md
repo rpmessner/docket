@@ -2,7 +2,7 @@
 id: docket-p9m.19.9
 title: "Main fails the gate: the collision model names the forge host outside the forge module"
 type: bug
-status: in_progress
+status: closed
 priority: 0
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-21
+close_reason: "Merged as pull request 506 (a5152365): the forge host check and the text guard pass on main again; the exhaustive collision searches run only through the verify-collisions skill."
+stage: "end"
 ---
 
 ## For you
