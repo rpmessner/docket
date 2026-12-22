@@ -203,11 +203,28 @@ def save_high_water(root, desktop, target):
                          generation=target.generation, revision=target.revision))
 
 
+def read_schedule_status(root):
+    path = root / 'schedule-status.json'
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        data = read(path)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def write_schedule_status(root, payload):
+    """While holding the consent lock, preserve the enrollment's notice across status changes."""
     validate(root)
     path = root / 'schedule-status.json'
-    if not path.is_symlink():
-        write(path, payload)
+    if path.is_symlink():
+        return False
+    previous = read_schedule_status(root) or {}
+    if 'hand_install_notice' in previous:
+        payload.setdefault('hand_install_notice', previous['hand_install_notice'])
+    write(path, payload)
+    return True
 
 
 def classify_target(high_water, candidate):
@@ -312,16 +329,6 @@ class SchedulePoller:
         save_high_water(self.root, reg['desktop'], candidate)
         return candidate
 
-    def _read_status(self):
-        path = self.root / 'schedule-status.json'
-        if path.is_symlink() or not path.is_file():
-            return None
-        try:
-            data = read(path)
-        except (OSError, ValueError):
-            return None
-        return data if isinstance(data, dict) else None
-
     def _write_status(self):
         if not self.root.exists():
             return
@@ -336,10 +343,7 @@ class SchedulePoller:
         if isinstance(self.last_error, MalformedReceipt):
             payload['last_error'] = str(self.last_error)
             print(f'desktop receipt rejected: {self.last_error}', file=sys.stderr)
-        previous = self._read_status() or {}
-        notice = previous.get('hand_install_notice')
-        if notice is not None:
-            payload['hand_install_notice'] = notice
+        previous = read_schedule_status(self.root) or {}
         diagnostic = None
         if self.status == 'hand install' and isinstance(self.last_error, HandInstall):
             if grant(self.root) != self.token:
@@ -347,7 +351,7 @@ class SchedulePoller:
             key = enrollment_id(self.token)
             payload['hand_install_notice'] = key
             payload['last_error'] = str(self.last_error)
-            if notice != key:
+            if previous.get('hand_install_notice') != key:
                 diagnostic = payload['last_error']
         if (self.status == 'offline'
                 and previous.get('status') == 'ready'
@@ -388,8 +392,7 @@ class SchedulePoller:
                     payload['last_error'] = str(error)
                     if previous.get('last_error') != payload['last_error']:
                         diagnostic = payload['last_error']
-        write_schedule_status(self.root, payload)
-        if diagnostic is not None:
+        if write_schedule_status(self.root, payload) and diagnostic is not None:
             print(diagnostic, file=sys.stderr)
 
     def _set_worker_status(self, worker_state):
@@ -468,7 +471,7 @@ class SchedulePoller:
             effects = self.step(outcome)
             if 'HandOff' in effects:
                 if self.worker.candidate is None:
-                    previous = self._read_status()
+                    previous = read_schedule_status(self.root)
                     if previous and previous.get('status') == 'ready':
                         self.worker.load_staged(previous.get('candidate'))
                 self._pending_target = candidate
@@ -544,7 +547,7 @@ class SchedulePoller:
             self.token = reg['token']
             self.step('TokenChanged')
         if self.worker.candidate is None:
-            previous = self._read_status()
+            previous = read_schedule_status(self.root)
             candidate_name = previous.get('candidate') if previous and previous.get('status') == 'ready' else None
             if not self.worker.load_staged(candidate_name):
                 if self.worker.state == 'NotEnrolled':
@@ -778,7 +781,8 @@ def main(argv=None):
     if issue:
         status, reason = issue
         print(reason, file=sys.stderr)
-        write_schedule_status(root, dict(version=1, state='Scheduled', status=status, last_error=reason))
+        with consent_lock(root):
+            write_schedule_status(root, dict(version=1, state='Scheduled', status=status, last_error=reason))
         return 1 if args.sync or args.relaunch else 0
     if args.sync:
         schedule_os.install(root)

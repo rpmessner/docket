@@ -202,7 +202,8 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
         self.install_legacy_mac(older.revision)
         root = update_root()
         revoke(root)
-        enroll(root, review_cli(), desktop=dict(name='studio', id='studio-7'), alias='fixture-viewer')
+        enroll(root, review_cli(), desktop=dict(name='studio', id='studio-7'), alias='fixture-viewer',
+               cargo=self.tools / 'cargo')
         newer = self.commit(3)
         self.install_legacy_mac(newer.revision, cli_script='#!/bin/sh\ntouch "$HOME/unreviewed-ran"\nexit 91\n')
         self.git('branch', '-M', 'main')
@@ -221,6 +222,12 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
             for reader in (lambda _desktop: older, offline, lambda _desktop: older):
                 if reader is offline:
                     self.assertEqual(poll(reader), 'Offline')
+                    script = Path(__file__).with_name('updater_schedule.py')
+                    result = subprocess.run([sys.executable, '-c', AS_MAC, script, '--trigger', 'timer',
+                                             '--hc', self.home / 'absent-hc'], capture_output=True, text=True,
+                                            timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('Herdr executable not found', result.stderr)
                     continue
                 self.assertEqual(poll(reader), 'Scheduled')
                 status = json.loads((root / 'schedule-status.json').read_text())
