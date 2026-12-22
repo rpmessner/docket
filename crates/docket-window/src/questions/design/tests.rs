@@ -272,7 +272,7 @@ fn opted_in_project_loads_a_local_design_picture_without_a_code_link() {
     let mut app = gpui::HeadlessAppContext::new(docket_platform::headless_text_system());
     let shell = app.new(|_| f.window());
     shell.update(&mut app, |s, cx| {
-        s.load_design(&q.header.id, false, None, cx)
+        s.load_design(&q.header.id, false, None, cx);
     });
     app.run_until_parked();
     shell.update(&mut app, |s, _| {

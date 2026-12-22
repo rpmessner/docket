@@ -956,12 +956,12 @@ Before filing the project's first design question, add `local_design_pictures = 
 to the main ticket checkout's `docket.toml` and commit it. Docket ignores uncommitted
 edits and settings in a worktree's branch. Linked projects already use local pictures.
 
-Save PNGs under `builds/<ticket>/` in the ticket checkout and refer to them by their
-relative paths. Use those paths for design questions and for the evidence of pull
-requests that require design review. Docket reads the files on this machine instead
-of fetching them from `pr-assets`. Ordinary pull request galleries in an unlinked
-project still show GitHub images. The setting does not migrate saved questions that
-already use `pr-assets` URLs.
+Save PNGs under `builds/<ticket>/evidence/` in the ticket checkout and keep the
+files out of Git. Use relative paths for design questions and for the evidence of
+pull requests that require design review. Docket reads the files on this machine
+instead of fetching them from `pr-assets`. Ordinary pull request galleries in an
+unlinked project still show GitHub images. The setting does not migrate saved
+questions that already use `pr-assets` URLs.
 
 ## Watch a window
 
