@@ -1,5 +1,7 @@
 //! Path collision evidence and the pure verdict shared by rank and redemption.
 mod git;
+#[cfg(test)]
+pub(crate) use git::LaunchCheckout;
 pub use git::{GitSnapshot, snapshot};
 
 use super::JobKind;
@@ -153,11 +155,14 @@ pub fn rosters(lines: &[super::history::WaitLine]) -> BTreeMap<Target, RosterMar
     latest
 }
 
+/// Maximum age of pull evidence in a slot read.
+pub const ROSTER_FOR: SignedDuration = SignedDuration::from_mins(5);
+
 impl PullRoster {
     #[must_use]
     pub fn current(&self, target: &Target, now: Timestamp) -> bool {
         self.repo == target.repo
-            && now.duration_since(self.at) <= SignedDuration::from_mins(5)
+            && now.duration_since(self.at) <= ROSTER_FOR
             && self.open.len() < crate::forge::MAX_ROWS
             && self.open.iter().all(|p| {
                 !p.base_ref_name.is_empty()
@@ -212,6 +217,19 @@ pub enum CollisionVerdict {
     UnavailableRoster {
         missing: BTreeSet<Missing>,
     },
+}
+
+impl CollisionVerdict {
+    pub(super) fn permits_start(&self) -> bool {
+        match self {
+            Self::Clear => true,
+            Self::UnknownFootprint {
+                candidate,
+                blockers,
+            } => *candidate && blockers.is_empty(),
+            Self::ExactOverlap { .. } | Self::UnavailableRoster { .. } => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]

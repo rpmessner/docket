@@ -887,6 +887,64 @@ mod tests {
     }
 
     #[test]
+    fn launch_failed_refuses_edited_worktrees_even_without_an_observed_start() {
+        for commit in [false, true] {
+            let (dir, ticket, id) = unobserved_launch();
+            let home = root_path(&dir);
+            let root = home.join("repo");
+            let tree = home.join("tree");
+            launch_turn(&home, &ticket, "working", 42, 0, Some(&id));
+            write_fixture(&tree.join("shared.rs"), "work in progress\n");
+            if commit {
+                git(&tree, &["add", "shared.rs"]);
+                git(&tree, &["commit", "-qm", "build work"]);
+            }
+            herdr(&home, &[]);
+            let result = on(&home, &root, &["slot", "launch-failed", &ticket, &id])
+                .output()
+                .unwrap();
+            assert!(!result.status.success(), "committed={commit}: {result:?}");
+            let stderr = std::str::from_utf8(&result.stderr).unwrap();
+            assert!(stderr.contains(tree.to_str().unwrap()), "{stderr}");
+            assert_eq!(read(&home, &root).free, Some(1));
+        }
+    }
+
+    #[test]
+    fn launch_failed_frees_a_slot_with_an_untouched_worktree() {
+        let (dir, ticket, id) = unobserved_launch();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let rival = collision_ticket(&home, &root, "shared.rs", "1");
+        ok(&home, &root, &["slot", "launch-failed", &ticket, &id]);
+        assert_eq!(read(&home, &root).next, [rival]);
+    }
+
+    fn unobserved_launch() -> (tempfile::TempDir, String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let ticket = collision_ticket(&home, &root, "shared.rs", "0");
+        let id = grant_id(&home, &root, &ticket);
+        ok(&home, &root, &["slot", "redeem", &ticket, "new", &id]);
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-qb",
+                &format!("feat/{ticket}-work"),
+                home.join("tree").to_str().unwrap(),
+                &base,
+            ],
+        );
+        (dir, ticket, id)
+    }
+
+    #[test]
     fn an_enforced_self_build_must_redeem_and_release_preserves_its_paths() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
@@ -2292,6 +2350,45 @@ esac
             (started.job.as_str(), started.ungranted),
             ("fix_round", false)
         );
+    }
+
+    #[test]
+    fn capacity_and_slot_ask_keep_the_fields_dispatch_reads() {
+        type Fields = std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>>;
+        #[derive(Deserialize)]
+        struct CapacityFields {
+            granted: Vec<Fields>,
+            #[serde(flatten)]
+            rest: Fields,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let fix = go(&home, &home, &[]);
+        herdr(&home, &[(&fix, "done")]);
+        let asked: Fields = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &["slot", "ask", &fix, "fix_round", "--json"],
+        ))
+        .unwrap();
+        let mut capacity: CapacityFields =
+            serde_json::from_slice(&ok(&home, &home, &["capacity", "--json"])).unwrap();
+        capacity
+            .rest
+            .insert("granted".into(), Some(serde::de::IgnoredAny));
+        let contract: docket_core::consumer_contract::Contract =
+            serde_json::from_slice(&ok(&home, &home, &["contract", "--json"])).unwrap();
+        for (command, row) in [
+            ("slot ask", &asked),
+            ("capacity", &capacity.rest),
+            ("capacity.granted[]", capacity.granted.first().unwrap()),
+        ] {
+            for key in contract.launcher_fields.get(command).unwrap() {
+                assert!(row.contains_key(key), "{command} no longer reports {key}");
+            }
+        }
     }
 
     #[test]
