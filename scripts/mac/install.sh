@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-exec python3 -B scripts/mac/install.py
+exec python3 -B scripts/mac/install.py "$@"
