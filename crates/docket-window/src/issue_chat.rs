@@ -9,6 +9,8 @@ use docket_core::{
 use gpui::{Div, div, prelude::*, rgb};
 use std::{
     collections::BTreeMap,
+    ffi::OsStr,
+    io::ErrorKind,
     path::{Path, PathBuf},
     process::Command,
     thread,
@@ -81,6 +83,7 @@ impl Request {
     }
 }
 const FOCUS_FAILED: &str = "Could not focus the chat. Open Herdr and try again.";
+const APP_NOT_FOUND: &str = "Could not find herdr-app. Check that Herdr is installed.";
 /// Herdr adopts a terminal hc just started a few hundred ms later.
 const FOCUS_WAIT: Duration = Duration::from_secs(5);
 const FOCUS_PAUSE: Duration = Duration::from_millis(200);
@@ -90,15 +93,27 @@ enum Attempt {
     Focused,
     /// Exit 1: Herdr doesn't have the terminal yet.
     NotAdopted,
+    AppNotFound,
     Failed,
 }
 
-fn focus_once(address: &str) -> Attempt {
-    let mut cmd = Command::new("herdr-app");
-    cmd.args(["do", "agent.focus", "--terminal", address]);
-    match docket_platform::checkout::run(Path::new("."), None, Duration::from_secs(5), 65536, cmd) {
+pub(crate) fn focus_command(address: &str) -> Command {
+    let mut command = Command::new("herdr-app");
+    command.args(["do", "agent.focus", "--terminal", address]);
+    command
+}
+
+fn focus_once(address: &str, path: Option<&OsStr>) -> Attempt {
+    match docket_platform::checkout::run(
+        Path::new("."),
+        path,
+        Duration::from_secs(5),
+        65_536,
+        focus_command(address),
+    ) {
         Ok(o) if o.status.success() => Attempt::Focused,
         Ok(o) if o.status.code() == Some(1) => Attempt::NotAdopted,
+        Err(error) if error.kind() == ErrorKind::NotFound => Attempt::AppNotFound,
         _ => Attempt::Failed,
     }
 }
@@ -116,6 +131,7 @@ fn focus_until(
             Attempt::NotAdopted if deadline.is_some_and(|d| Instant::now() < d) => {
                 thread::sleep(pause);
             }
+            Attempt::AppNotFound => return Err(APP_NOT_FOUND.into()),
             Attempt::NotAdopted | Attempt::Failed => return Err(FOCUS_FAILED.into()),
         }
     }
@@ -123,7 +139,12 @@ fn focus_until(
 
 /// Runs on the background thread, never the UI thread.
 pub(crate) fn focus(address: &str) -> Result<(), String> {
-    focus_until(FOCUS_WAIT, FOCUS_PAUSE, || focus_once(address))
+    let path = docket_platform::herdr::desktop_path().map_err(|error| error.to_string())?;
+    focus_with_path(address, path.as_deref())
+}
+
+fn focus_with_path(address: &str, path: Option<&OsStr>) -> Result<(), String> {
+    focus_until(FOCUS_WAIT, FOCUS_PAUSE, || focus_once(address, path))
 }
 impl Shell {
     fn open_chat(&mut self, key: Key, cx: &mut Context<Self>) {
@@ -280,6 +301,64 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn dock_launch_focuses_the_chat_using_the_desktop_path() {
+        const CHILD: &str = "DOCKET_TEST_DOCK_CHAT_FOCUS";
+        if std::env::var_os(CHILD).is_some() {
+            // Linux's desktop path is None; client_path builds the Mac's search path.
+            #[cfg(target_os = "linux")]
+            let result = focus_with_path(
+                "t7",
+                docket_platform::herdr::client_path().unwrap().as_deref(),
+            );
+            #[cfg(target_os = "macos")]
+            let result = focus("t7");
+            assert_eq!(result, Ok(()));
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        crate::pulls::tests::stub(
+            &bin,
+            r#"test "$*" = 'do agent.focus --terminal t7' || exit 2"#,
+        );
+        std::fs::rename(bin.join("gh"), bin.join("herdr-app")).unwrap();
+        let mut path = OsStr::new("/usr/bin:/bin");
+        // Never focus a real terminal if Herdr was installed system-wide.
+        if std::env::split_paths(path).any(|dir| dir.join("herdr-app").exists()) {
+            path = home.path().as_os_str();
+        }
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "issue_chat::tests::dock_launch_focuses_the_chat_using_the_desktop_path",
+            ])
+            .env(CHILD, "1")
+            .env("HOME", home.path())
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn focus_reports_a_missing_herdr_executable() {
+        let bin = tempfile::tempdir().unwrap();
+        assert_eq!(
+            focus_with_path("t7", Some(bin.path().as_os_str())),
+            Err("Could not find herdr-app. Check that Herdr is installed.".into())
+        );
+    }
+
     #[test]
     fn focus_waits_for_a_fresh_terminal_to_be_adopted() {
         // Herdr adopts a new terminal a few hundred ms after hc starts it.
