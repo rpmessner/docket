@@ -49,7 +49,7 @@ def install_lock(directory):
 
 
 @contextmanager
-def installed_cli(cli, run):
+def installed_cli(cli, run, *, cargo='cargo'):
     # Serialize paired installs and restore the previous executable if signing fails.
     with install_lock(cli.parent):
         if cli.is_symlink():
@@ -59,7 +59,7 @@ def installed_cli(cli, run):
             if cli.exists():
                 shutil.copy2(cli, backup)
             # Explicit root: version managers can otherwise redirect the install.
-            run('cargo', 'install', '--path', 'crates/docket-cli', '--locked',
+            run(cargo, 'install', '--path', 'crates/docket-cli', '--locked',
                 '--root', cli.parent.parent, '--force')
             try:
                 yield
@@ -82,13 +82,13 @@ def install(app, cargo_root, run=command, *, accept_behind=()):
     return stage_bundle(app, cargo_root, run, Path(__file__).with_name('Docket.icns'))
 
 
-def stage_bundle(app, cargo_root, run, icon):
+def stage_bundle(app, cargo_root, run, icon, *, cargo='cargo'):
     """Build a pair at the supplied destinations; the updater passes private staging paths."""
     check_destination(app)
     cli = cargo_root / 'bin/docket'
     commit = revision(run)
     app.parent.mkdir(parents=True, exist_ok=True)
-    with installed_cli(cli, run), tempfile.TemporaryDirectory(dir=app.parent) as folder:
+    with installed_cli(cli, run, cargo=cargo), tempfile.TemporaryDirectory(dir=app.parent) as folder:
         if revision(run) != commit:
             raise ValueError('Checkout changed during install')
         version = run(cli, '--version')
