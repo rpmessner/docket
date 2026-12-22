@@ -141,6 +141,27 @@ pub(crate) fn pull_outcome(repo: &Repo, number: u64) -> Command {
     ])
 }
 
+/// Decode optional collision evidence without rejecting a row used for review.
+///
+/// # Errors
+/// Propagates JSON syntax errors.
+pub fn optional_evidence<'de, D, T>(value: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Evidence<T> {
+        Known(T),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match serde::Deserialize::deserialize(value)? {
+        Evidence::Known(data) => Some(data),
+        Evidence::Other(_) => None,
+    })
+}
+
 #[must_use]
 pub fn open_pulls(repo: &Repo) -> Command {
     command(&[
@@ -153,7 +174,7 @@ pub fn open_pulls(repo: &Repo) -> Command {
         "--limit",
         &MAX_ROWS.to_string(),
         "--json",
-        "number,title,url,headRefName,headRefOid,baseRefName,baseRefOid,createdAt,isDraft,isCrossRepository,mergeable,statusCheckRollup,body,files",
+        "number,title,url,headRefName,headRefOid,baseRefName,baseRefOid,createdAt,isDraft,isCrossRepository,mergeable,statusCheckRollup,body,files,changedFiles",
     ])
 }
 

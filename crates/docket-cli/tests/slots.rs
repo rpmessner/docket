@@ -13,6 +13,7 @@ mod tests {
     };
     use serde::{Deserialize, Serialize};
     use std::{
+        collections::BTreeSet,
         fs::File,
         io::Write,
         path::{Path, PathBuf},
@@ -496,9 +497,20 @@ mod tests {
         title: &'a str,
         is_draft: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
+        changed_files: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        files: Option<Vec<ForgeFile<'a>>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         state: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         merge_commit: Option<MergeCommit<'a>>,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ForgeFile<'a> {
+        path: &'a str,
+        change_type: &'a str,
     }
 
     #[derive(Serialize)]
@@ -519,6 +531,8 @@ mod tests {
             },
             title: "Fixture PR",
             is_draft: false,
+            changed_files: None,
+            files: None,
             state: None,
             merge_commit: None,
         }
@@ -861,6 +875,106 @@ mod tests {
             panic!("missing exact overlap for {id}");
         };
         blockers
+    }
+
+    const FORGE_ONLY_HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn forge_only_pull<'a>(base: &str, path: &'a str) -> ForgePull<'a> {
+        ForgePull {
+            changed_files: Some(1),
+            files: Some(vec![ForgeFile {
+                path,
+                change_type: "MODIFIED",
+            }]),
+            ..forge_pull("pull-425", FORGE_ONLY_HEAD, "main", base)
+        }
+    }
+
+    #[test]
+    fn a_forge_only_records_pull_does_not_block_a_disjoint_code_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        let candidate = collision_ticket(&home, &root, "shared.rs", "0");
+        pull_roster(&home, &[forge_only_pull(&base, "tickets/other.md")]);
+        let after = read(&home, &root);
+        assert_eq!(tickets(&after.granted), [candidate.as_str()], "{after:?}");
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Granted, &candidate),
+            Some(CollisionVerdict::Clear)
+        );
+    }
+
+    #[test]
+    fn a_forge_only_pull_blocks_exact_code_and_record_overlaps() {
+        for path in ["shared.rs", "tickets/other.md"] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            let root = home.join("repo");
+            let base = collision_project(&home, &root);
+            enforce(&home, &root);
+            let candidate = collision_ticket(&home, &root, path, "0");
+            pull_roster(&home, &[forge_only_pull(&base, path)]);
+            let after = read(&home, &root);
+            assert!(after.granted.is_empty(), "{after:?}");
+            assert_eq!(
+                after.collision_waits[&candidate],
+                CollisionVerdict::ExactOverlap {
+                    blockers: vec![Blocker {
+                        source: PULL_URL.into(),
+                        head: Some(FORGE_ONLY_HEAD.into()),
+                        paths: [path.to_owned()].into(),
+                    }],
+                    unknown: vec![],
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_forge_only_pull_without_complete_paths_stays_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        let candidate = collision_ticket(&home, &root, "shared.rs", "0");
+        let complete = || forge_only_pull(&base, "tickets/other.md");
+        for pull in [
+            ForgePull {
+                changed_files: Some(0),
+                files: None,
+                ..complete()
+            },
+            ForgePull {
+                changed_files: Some(2),
+                ..complete()
+            },
+            ForgePull {
+                files: Some(vec![ForgeFile {
+                    path: "tickets/other.md",
+                    change_type: "RENAMED",
+                }]),
+                ..complete()
+            },
+        ] {
+            pull_roster(&home, &[pull]);
+            let after = read(&home, &root);
+            assert!(after.granted.is_empty(), "{after:?}");
+            assert_eq!(
+                after.collision_waits[&candidate],
+                CollisionVerdict::UnknownFootprint {
+                    candidate: false,
+                    blockers: vec![Blocker {
+                        source: PULL_URL.into(),
+                        head: Some(FORGE_ONLY_HEAD.into()),
+                        paths: BTreeSet::new(),
+                    }],
+                }
+            );
+        }
     }
 
     #[test]

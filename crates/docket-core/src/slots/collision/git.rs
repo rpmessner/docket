@@ -140,8 +140,7 @@ pub fn snapshot(
                 },
                 target: target.clone(),
                 active: false,
-                footprint: committed(code, &pin.base_ref_oid, &pin.head_ref_oid)
-                    .unwrap_or_default(),
+                footprint: pull_footprint(code, pull, roster),
                 head: crate::pull::valid_head(&pin.head_ref_oid).then(|| pin.head_ref_oid.clone()),
             }
         }));
@@ -533,6 +532,20 @@ fn oid(root: &Path, args: &[&str]) -> Option<String> {
     };
     let value = value.strip_suffix('\n')?;
     crate::pull::valid_head(value).then(|| value.to_owned())
+}
+
+fn pull_footprint(code: &Path, pull: &RetainedPull, roster: &PullRoster) -> Footprint {
+    let pin = &pull.pin;
+    if let Some(local) = committed(code, &pin.base_ref_oid, &pin.head_ref_oid) {
+        return local;
+    }
+    if pull.settlement.is_some()
+        || !crate::pull::valid_head(&pin.base_ref_oid)
+        || !crate::pull::valid_head(&pin.head_ref_oid)
+    {
+        return Footprint::default();
+    }
+    roster.files.get(&pin.number).cloned().unwrap_or_default()
 }
 
 fn committed(root: &Path, base: &str, head: &str) -> Option<Footprint> {

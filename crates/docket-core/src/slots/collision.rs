@@ -36,6 +36,31 @@ impl Footprint {
         self.complete &= other.complete;
         self.paths.extend(other.paths.iter().cloned());
     }
+
+    /// `gh pr list` returns at most 100 files and omits the old name of a rename.
+    /// Only an explicit, complete list with both sides accounted for is evidence.
+    #[must_use]
+    pub fn from_forge<'a>(
+        count: Option<u64>,
+        files: impl ExactSizeIterator<Item = (&'a str, &'a str)>,
+    ) -> Option<Self> {
+        let Ok(length) = u64::try_from(files.len()) else {
+            return None;
+        };
+        if length != count? {
+            return None;
+        }
+        let mut paths = BTreeSet::new();
+        for (path, change) in files {
+            if !matches!(change, "ADDED" | "MODIFIED" | "DELETED")
+                || !git_path(path)
+                || !paths.insert(path.to_owned())
+            {
+                return None;
+            }
+        }
+        Some(Self::known(paths))
+    }
 }
 
 // Git relative names are case-sensitive, and backslash is a literal Git byte.
@@ -109,6 +134,8 @@ pub struct PullRoster {
     pub repo: String,
     pub at: Timestamp,
     pub open: Vec<PullPin>,
+    /// Complete file lists keyed by pull number, from the same read as `open`.
+    pub files: BTreeMap<u64, Footprint>,
 }
 
 /// Confirmation obtained for a pull absent from a newer open listing.
