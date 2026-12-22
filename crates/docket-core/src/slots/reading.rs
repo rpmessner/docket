@@ -664,11 +664,10 @@ impl<'a> Open<'a> {
         if !self.joins.contains(id) {
             return None;
         }
-        match open.kind {
-            JobKind::AfterPick if built || prior == JobKind::DesignRound => None,
-            JobKind::AfterPick => Some(JobKind::New),
-            kind => Some(kind),
+        if open.kind != JobKind::AfterPick {
+            return Some(open.kind);
         }
+        (!built && prior != JobKind::DesignRound).then_some(JobKind::New)
     }
 }
 
@@ -851,9 +850,9 @@ fn refresh_design_waits(
     for (id, record) in records {
         if record.state != State::Waiting
             || record.job != JobKind::DesignRound
-            || !open
+            || open
                 .job(id, record.job)
-                .is_some_and(|job| job.kind == JobKind::AfterPick)
+                .is_none_or(|job| job.kind != JobKind::AfterPick)
         {
             continue;
         }
