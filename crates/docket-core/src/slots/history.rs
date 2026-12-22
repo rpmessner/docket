@@ -35,6 +35,8 @@ pub enum Event {
     Redeemed,
     Revoked,
     LaunchFailed,
+    /// A stopped build will re-enter the finishing queue once its owner hold ends.
+    OwnerPaused,
 }
 
 /// One history line. Each carries the job kind and the Go time it ranked with,

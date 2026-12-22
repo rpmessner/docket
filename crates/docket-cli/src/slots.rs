@@ -651,6 +651,7 @@ struct RankInput {
     working: BTreeSet<String>,
     live_builds: BTreeMap<String, Option<BuildObservation>>,
     running: Vec<Occupied>,
+    owner_stopped: BTreeSet<String>,
     startable: Vec<Job>,
     specified: BTreeSet<String>,
     staying: Vec<Job>,
@@ -752,6 +753,11 @@ impl RankInput {
             working,
             live_builds: snapshot.live_build_turns(),
             running,
+            owner_stopped: projects
+                .iter()
+                .flat_map(|project| project.facts.confirmed_owner_stops())
+                .cloned()
+                .collect(),
             startable,
             specified,
             staying,
@@ -775,6 +781,7 @@ impl RankInput {
             working: &self.working,
             live_builds: &self.live_builds,
             running: &self.running,
+            owner_stopped: &self.owner_stopped,
             startable: &self.startable,
             specified: &self.specified,
             staying: &self.staying,

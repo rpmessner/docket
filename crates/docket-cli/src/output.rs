@@ -633,6 +633,16 @@ impl Facts {
         }
         Ok(facts)
     }
+    pub(super) fn confirmed_owner_stops(&self) -> impl Iterator<Item = &String> {
+        self.holds.iter().filter_map(|(id, hold)| {
+            (hold.kind() == Some(docket_core::pickup::HoldKind::Instruction)
+                && self
+                    .terminals
+                    .get(id)
+                    .is_none_or(|build| build.turn == docket_core::herdr::Turn::Ended))
+            .then_some(id)
+        })
+    }
     pub(super) fn design(&self, ticket: &Ticket) -> Option<&'static str> {
         self.designs.get(&ticket.id).copied()
     }

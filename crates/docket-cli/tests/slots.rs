@@ -196,6 +196,7 @@ mod tests {
     #[derive(Debug, Deserialize)]
     struct Read {
         running: Option<usize>,
+        repo_running: Option<usize>,
         next: Vec<String>,
         granted: Vec<Granted>,
         waiting: Vec<Waiting>,
@@ -204,6 +205,8 @@ mod tests {
         status: String,
         remaining: Option<usize>,
         slots_paused: Option<String>,
+        #[serde(default)]
+        paused: Vec<String>,
         free: Option<usize>,
         #[serde(default)]
         ungranted: Vec<Ungranted>,
@@ -229,6 +232,7 @@ mod tests {
     #[derive(Debug, Deserialize)]
     struct Waiting {
         ticket: String,
+        job: String,
         place: usize,
         ahead: Vec<Ahead>,
     }
@@ -1446,6 +1450,31 @@ mod tests {
     }
 
     #[test]
+    fn an_owner_stop_releases_capacity_but_not_unpublished_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let (ticket, _branch, tree) = started_collision_build(&home, &root, &base, false);
+        write_fixture(&tree.join("shared.rs"), "work in progress\n");
+        let rival = collision_ticket(&home, &root, "shared.rs", "1");
+        let disjoint = collision_ticket(&home, &root, "other.rs", "2");
+        hold(&home, &root, &ticket, STOP_INSTRUCTION);
+        herdr_turn(&home, &ticket, "done", 42, 1);
+
+        let stopped = read(&home, &root);
+        assert_eq!(stopped.paused, [ticket.as_str()]);
+        assert_eq!(stopped.running, Some(0));
+        assert_eq!(stopped.next, [disjoint]);
+        assert_eq!(
+            exact(&home, HistoryEvent::Collision, &rival)[0].source,
+            ticket
+        );
+    }
+
+    #[test]
     fn a_stopped_build_still_contributes_commits_and_dirty_paths() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
@@ -2339,6 +2368,187 @@ esac
             pear.granted.iter().all(|grant| grant.ticket != waiting),
             "total=1; idle read={idle:?}\nApple read={apple:?}\nPear read={pear:?}\nhistory:\n{history}"
         );
+    }
+
+    const STOP_INSTRUCTION: &str = "instruction:f960114c3a07";
+
+    fn hold(home: &Path, root: &Path, ticket: &str, waits_on: &str) {
+        let out = on(
+            home,
+            root,
+            &[
+                "hold",
+                ticket,
+                "--waits-on",
+                waits_on,
+                "--reason",
+                "Wait here",
+            ],
+        )
+        .env("HC_TERMINAL_ID", "t1")
+        .output()
+        .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    #[test]
+    fn owner_stop_frees_the_slot_for_the_next_ticket() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let first = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, std::slice::from_ref(&first));
+        let waiting = go(&home, &home, &[]);
+
+        // Before its first working turn, an idle launch still holds a slot.
+        herdr_turn(&home, &first, "idle", 100, 0);
+        assert_eq!(read(&home, &home).free, Some(0));
+        hold(&home, &home, &first, STOP_INSTRUCTION);
+
+        let stopped = read(&home, &home);
+        assert_eq!(stopped.next, [waiting], "{stopped:?}");
+        assert_eq!(stopped.running, Some(0), "{stopped:?}");
+        assert_eq!(stopped.paused, [first], "{stopped:?}");
+    }
+
+    #[test]
+    fn releasing_two_owner_stops_requeues_both_without_exceeding_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+
+        herdr(&home, &[]);
+        let first = go(&home, &home, &["--priority", "1"]);
+        assert_eq!(read(&home, &home).next, [first.as_str()]);
+        herdr(&home, &[(&first, "working")]);
+        assert_eq!(read(&home, &home).running, Some(1));
+        hold(&home, &home, &first, STOP_INSTRUCTION);
+        herdr(&home, &[(&first, "done")]);
+        assert_eq!(read(&home, &home).paused, [first.as_str()]);
+
+        let second = go(&home, &home, &["--priority", "2"]);
+        assert_eq!(read(&home, &home).next, [second.as_str()]);
+        herdr(&home, &[(&second, "working")]);
+        assert_eq!(read(&home, &home).running, Some(1));
+        hold(&home, &home, &second, STOP_INSTRUCTION);
+        let current = go(&home, &home, &["--priority", "3"]);
+        herdr(&home, &[]);
+        assert_eq!(read(&home, &home).next, [current.as_str()]);
+        herdr(&home, &[(&current, "working")]);
+        assert_eq!(read(&home, &home).running, Some(1));
+
+        for ticket in [&second, &first] {
+            ok(&home, &home, &["release", ticket]);
+        }
+        let full = read(&home, &home);
+        assert_eq!(full.running, Some(1), "{full:?}");
+        assert!(
+            full.paused.is_empty() && full.granted.is_empty(),
+            "{full:?}"
+        );
+        let order: Vec<_> = full
+            .waiting
+            .iter()
+            .map(|job| (job.ticket.as_str(), job.job.as_str(), job.place))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                (first.as_str(), "resume", 1),
+                (second.as_str(), "resume", 2)
+            ]
+        );
+
+        herdr(&home, &[(&current, "done")]);
+        let room = read(&home, &home);
+        assert_eq!(tickets(&room.granted), [first.as_str()], "{room:?}");
+        assert_eq!(room.granted[0].job, "resume");
+        assert_eq!(room.waiting[0].ticket, second);
+        assert_eq!(room.free, Some(0), "{room:?}");
+        assert!(
+            room.next.is_empty(),
+            "finishing grants are not new builds: {room:?}"
+        );
+    }
+
+    #[test]
+    fn an_owner_stop_releases_a_self_slot_without_a_live_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let first = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, [first.as_str()]);
+        ok(&home, &home, &["slot", "self", &first]);
+        let second = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).running, Some(1));
+        hold(&home, &home, &first, STOP_INSTRUCTION);
+
+        let stopped = read(&home, &home);
+        assert_eq!(stopped.running, Some(0), "{stopped:?}");
+        assert_eq!(stopped.repo_running, Some(0), "{stopped:?}");
+        assert_eq!(stopped.paused, [first]);
+        assert_eq!(stopped.next, [second]);
+    }
+
+    #[test]
+    fn an_owner_stop_with_a_working_terminal_cannot_free_its_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let first = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, [first.as_str()]);
+        herdr(&home, &[(&first, "working")]);
+        assert_eq!(read(&home, &home).running, Some(1));
+        hold(&home, &home, &first, STOP_INSTRUCTION);
+        let second = go(&home, &home, &[]);
+
+        for status in ["working", "future_status"] {
+            herdr(&home, &[(&first, status)]);
+            let working = read(&home, &home);
+            assert_eq!((working.running, working.free), (Some(1), Some(0)));
+            assert_eq!(working.ids.as_deref(), Some(std::slice::from_ref(&first)));
+            assert!(
+                working.paused.is_empty() && working.granted.is_empty(),
+                "{working:?}"
+            );
+            assert_eq!(working.waiting[0].ticket, second);
+        }
+
+        herdr(&home, &[(&first, "done")]);
+        let stopped = read(&home, &home);
+        assert_eq!((stopped.running, stopped.free), (Some(0), Some(0)));
+        assert_eq!(stopped.paused, [first]);
+        assert_eq!(stopped.next, [second]);
+    }
+
+    #[test]
+    fn a_dependency_hold_does_not_cancel_an_idle_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let first = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, [first.as_str()]);
+        let dependency = go(&home, &home, &[]);
+        herdr_turn(&home, &first, "idle", 100, 0);
+        assert_eq!(read(&home, &home).free, Some(0));
+        hold(&home, &home, &first, &dependency);
+
+        let held = read(&home, &home);
+        assert_eq!(held.free, Some(0));
+        assert!(
+            held.paused.is_empty() && held.granted.is_empty(),
+            "{held:?}"
+        );
+        assert_eq!(held.waiting[0].ticket, dependency);
     }
 
     #[test]

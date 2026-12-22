@@ -539,6 +539,7 @@ fn locked_read(
         working: &sight.working,
         live_builds: &sight.live_builds,
         running: &sight.running,
+        owner_stopped: &BTreeSet::new(),
         startable: &sight.startable,
         specified: &BTreeSet::new(),
         staying: &sight.staying,
@@ -1006,7 +1007,10 @@ fn in_flight(
         Some(State::Granted) => return Some("holds a grant"),
         Some(State::Launching) => return Some("holds a redeemed launch"),
         Some(State::Starting | State::Running) => return Some("is building"),
-        Some(State::NotStartable | State::Waiting | State::Stopped | State::Done) | None => {}
+        Some(
+            State::NotStartable | State::Waiting | State::Stopped | State::Paused | State::Done,
+        )
+        | None => {}
     }
     match (tk.tree, tk.pr) {
         (Tree::Dirty, _) => Some("has uncommitted edits"),
@@ -1027,7 +1031,9 @@ fn holds_grant(jobs: &BTreeMap<String, (State, Option<usize>, bool)>, id: &str) 
         .is_some_and(|(state, _, ungranted)| match state {
             State::Granted | State::Launching => true,
             State::Starting | State::Running => !ungranted,
-            State::NotStartable | State::Waiting | State::Stopped | State::Done => false,
+            State::NotStartable | State::Waiting | State::Stopped | State::Paused | State::Done => {
+                false
+            }
         })
 }
 
@@ -1111,7 +1117,8 @@ fn bad_redemption(
             | Line::Seen
             | Line::Collision
             | Line::Revoked
-            | Line::LaunchFailed => {}
+            | Line::LaunchFailed
+            | Line::OwnerPaused => {}
         }
     }
     None

@@ -10,7 +10,7 @@ mod tests {
     };
     use std::fmt::Write;
 
-    const STATES: [State; 8] = [
+    const STATES: [State; 9] = [
         NotStartable,
         Waiting,
         Granted,
@@ -18,9 +18,10 @@ mod tests {
         Starting,
         Running,
         Stopped,
+        Paused,
         Done,
     ];
-    const EVENTS: [Event; 20] = [
+    const EVENTS: [Event; 21] = [
         BecomesStartable,
         FinishingAsked,
         Ranked,
@@ -39,6 +40,7 @@ mod tests {
         LaunchTurnWorking,
         Lapsed,
         Freed,
+        OwnerPaused,
         Finished,
         SlotNeeded,
     ];
@@ -143,15 +145,20 @@ mod tests {
                 Ok(to(NotStartable, &[LogLeft, ReleaseReservation, Rerank])),
             ),
             (&[Running], Freed, Ok(to(Stopped, &[LogFreed, Rerank]))),
-            (&[Stopped], FinishingAsked, Ok(to(Waiting, wait))),
-            (&[Stopped], Finished, Ok(to(Done, &[]))),
+            (
+                &[NotStartable, Stopped],
+                OwnerPaused,
+                Ok(to(Paused, &[LogOwnerPaused])),
+            ),
+            (&[Stopped, Paused], FinishingAsked, Ok(to(Waiting, wait))),
+            (&[Stopped, Paused], Finished, Ok(to(Done, &[]))),
             (
                 &[Stopped],
                 LaunchTurnWorking,
                 Ok(to(Running, &[LogContinued])),
             ),
             (
-                &[NotStartable, Waiting, Stopped],
+                &[NotStartable, Waiting, Stopped, Paused],
                 TurnWorking,
                 Ok(to(Running, &[LogStarted, LogUngranted, Warn])),
             ),
@@ -191,7 +198,7 @@ mod tests {
     #[test]
     fn running_builds_are_never_stopped_and_done_is_final() {
         for state in [Launching, Starting, Running] {
-            for event in [Ranked, SlotNeeded, Left] {
+            for event in [Ranked, SlotNeeded, Left, OwnerPaused] {
                 assert_eq!(step(state, event), Err(Refused::NoPreemption));
             }
         }

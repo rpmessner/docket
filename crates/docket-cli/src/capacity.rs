@@ -58,6 +58,9 @@ struct Report<'a> {
     ungranted: Vec<Ungranted<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     slots_paused: Option<String>,
+    /// Machine-wide ticket IDs whose owner stop has freed their build slot.
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    paused: &'a [String],
     excluded: Option<Excluded>,
     /// Stored Jev records for open tickets, with the size and model they rank
     /// and launch with. A ticket without one ranks medium on the default builder.
@@ -174,7 +177,11 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         .map_or(&[][..], |admission| admission.launching.as_slice());
     let free = reading.map(|reading| reading.free);
     let ungranted = ungranted(reading);
-    let granted_ids: BTreeSet<&str> = granted.iter().map(|g| g.ticket.as_str()).collect();
+    let granted_ids: BTreeSet<&str> = granted
+        .iter()
+        .filter(|grant| !grant.job.finishing())
+        .map(|grant| grant.ticket.as_str())
+        .collect();
     let waiting_ids: BTreeSet<&str> = waiting.iter().map(|w| w.ticket.as_str()).collect();
     let (next, excluded) = if snapshot.is_some() && !parked {
         let (next, counts) = queue(repo, &facts, &granted_ids, &waiting_ids);
@@ -198,6 +205,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             free,
             ungranted,
             slots_paused,
+            paused: reading.map_or(&[], |read| read.paused.as_slice()),
             excluded,
             scores: scores(repo),
         })
