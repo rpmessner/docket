@@ -290,9 +290,9 @@ impl Config {
         let name = route.address().map(|address| {
             snapshot
                 .as_ref()
-                .ok()
-                .and_then(|live| live.terminal_name(address))
-                .unwrap_or(address)
+                .map_or(address, |live| {
+                    live.terminal_name(address).unwrap_or(address)
+                })
                 .to_owned()
         });
         (route, name)

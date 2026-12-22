@@ -68,6 +68,12 @@ enum NoticeRoute {
     Fix(Route),
 }
 
+enum ContactChoice {
+    Ready(Contact),
+    Missing,
+    Conflict(Vec<String>),
+}
+
 impl Contact {
     fn resolve(
         config: &Config,
@@ -75,34 +81,37 @@ impl Contact {
         ticket: Option<String>,
         notice: &Notice,
         peers: std::collections::BTreeSet<String>,
-    ) -> Result<Option<Self>, Vec<String>> {
+    ) -> ContactChoice {
         if let Notice::Approval(approval) = notice {
-            return Ok(approval
-                .resolve(config, root, ticket.as_deref())
-                .and_then(|target| {
-                    let name = target.address()?.to_owned();
-                    let subject = PullSubject {
-                        ticket,
-                        legacy_merge: target.legacy_merge(),
-                    };
-                    Some(Self {
-                        route: NoticeRoute::Approval(target),
-                        name,
-                        subject,
-                    })
-                }));
+            let Some(target) = approval.resolve(config, root, ticket.as_deref()) else {
+                return ContactChoice::Missing;
+            };
+            let Some(name) = target.address().map(str::to_owned) else {
+                return ContactChoice::Missing;
+            };
+            let subject = PullSubject {
+                ticket,
+                legacy_merge: target.legacy_merge(),
+            };
+            return ContactChoice::Ready(Self {
+                route: NoticeRoute::Approval(target),
+                name,
+                subject,
+            });
         }
         let (route, name) = config.resolve_send_back(root, ticket.as_deref(), notice.watched());
         match route {
-            Route::Ambiguous { addresses, .. } => Err(addresses),
+            Route::Ambiguous { addresses, .. } => ContactChoice::Conflict(addresses),
             Route::Covered { .. } | Route::Unreachable { .. } if peers.len() > 1 => {
-                Err(peers.into_iter().collect())
+                ContactChoice::Conflict(peers.into_iter().collect())
             }
-            _ => Ok(name.map(|name| Self {
-                route: NoticeRoute::Fix(route),
-                name,
-                subject: PullSubject::new(ticket),
-            })),
+            _ => name.map_or(ContactChoice::Missing, |name| {
+                ContactChoice::Ready(Self {
+                    route: NoticeRoute::Fix(route),
+                    name,
+                    subject: PullSubject::new(ticket),
+                })
+            }),
         }
     }
 }
@@ -1025,12 +1034,16 @@ impl Shell {
         config: &Config,
         defer_root: &Path,
         ticket: Option<String>,
-        target: Result<Option<Contact>, Vec<String>>,
+        target: ContactChoice,
         notice: Notice,
     ) -> PullNoticeOutcome {
         match notice {
             Notice::Approval(approval) => {
-                Self::deliver_approval_notice(&approval, config, defer_root, target.ok().flatten())
+                let target = match target {
+                    ContactChoice::Ready(contact) => Some(contact),
+                    ContactChoice::Missing | ContactChoice::Conflict(_) => None,
+                };
+                Self::deliver_approval_notice(&approval, config, defer_root, target)
             }
             Notice::Fix {
                 record,
@@ -1042,11 +1055,11 @@ impl Shell {
                 let mut conflict = None;
                 let mut record = *record;
                 let receipt = match target {
-                    Ok(Some(Contact {
+                    ContactChoice::Ready(Contact {
                         route: NoticeRoute::Fix(route),
                         name,
                         subject,
-                    })) => match delivery::sent_back_result(&route, &record) {
+                    }) => match delivery::sent_back_result(&route, &record) {
                         Ok(()) => Receipt::Sent(name),
                         Err(err) => {
                             if !watched && matches!(err, delivery::DeliveryError::Refused(_)) {
@@ -1056,17 +1069,15 @@ impl Shell {
                             Receipt::Failed(name)
                         }
                     },
-                    Err(addresses) => {
+                    ContactChoice::Conflict(addresses) => {
                         conflict = Some(addresses);
                         Receipt::Local
                     }
-                    Ok(
-                        None
-                        | Some(Contact {
-                            route: NoticeRoute::Approval(_),
-                            ..
-                        }),
-                    ) => {
+                    ContactChoice::Missing
+                    | ContactChoice::Ready(Contact {
+                        route: NoticeRoute::Approval(_),
+                        ..
+                    }) => {
                         if !watched {
                             let snapshot = docket_core::herdr::snapshot();
                             if config.notices(defer_root, &snapshot).repo != Route::Parked {
@@ -1141,7 +1152,7 @@ impl Shell {
                     )
                 })
                 .await;
-            if let Ok(Some(Contact { name, subject, .. })) = &target
+            if let ContactChoice::Ready(Contact { name, subject, .. }) = &target
                 && this
                     .update(cx, |shell, cx| {
                         let telling = Receipt::Telling(name.clone());
