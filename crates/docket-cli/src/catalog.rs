@@ -709,15 +709,15 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Write,
         "slot redeem",
-        "Consume one enforced grant before launching.",
+        "Consume one slot grant before launching.",
         "<id> <job> <grant-id> [--self]",
-        "Use job and admission.id from capacity --json. Start only after success, on the returned target tip. For a terminal launch, carry admission.id as the Herdr docket.launch label. With --self the slot becomes running immediately.",
-        &[("--self", "", "Take the checked grant as a self build.")],
+        "Use job and id from the grant in capacity --json. Start only after success. Carry launch.id as the Herdr docket.launch label. If launch.admission is present, start on its target tip. With --self the slot becomes running immediately.",
+        &[("--self", "", "Take the grant as a self build.")],
         [
             "slot redeem app-1 new 42 --json",
             "slot redeem app-1 fix_round 42 --self --json"
         ],
-        "The launch identity and checked target tip, or the running self build."
+        "The launch identity and, with collision enforcement, the checked target tip; or the running self build."
     ),
     command!(
         Write,
