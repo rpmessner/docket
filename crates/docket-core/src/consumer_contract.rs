@@ -33,8 +33,6 @@ pub struct Consumer {
     pub must_learn: String,
 }
 
-pub const LAUNCHER_DECLARATION: &str = ".config/docket/consumer-contract/launcher.json";
-
 /// A v1 installer declaration can also contain `"issue_chat": true` and
 /// `"executable": "/absolute/path/to/coordinator-start"`. Only that executable
 /// is declared to accept `--issue TICKET --headless --json`.
@@ -48,6 +46,19 @@ pub struct LauncherDeclaration {
 }
 
 impl LauncherDeclaration {
+    /// The installer declaration path, relative to the user's home in the shipped contract.
+    #[must_use]
+    pub fn path_in(home: &Path) -> Option<PathBuf> {
+        let Ok(contract) = serde_json::from_str::<Contract>(JSON) else {
+            return None;
+        };
+        let launcher = contract
+            .consumers
+            .iter()
+            .find(|consumer| consumer.id == "launcher")?;
+        Some(home.join(&launcher.declaration))
+    }
+
     #[must_use]
     pub fn read(path: &Path) -> Option<Self> {
         const LIMIT: u16 = 8192;
@@ -87,7 +98,7 @@ impl LauncherDeclaration {
 
 #[cfg(test)]
 mod tests {
-    use super::{Contract, JSON, LAUNCHER_DECLARATION};
+    use super::{Contract, JSON};
     use std::path::Path;
 
     fn release(version: u64) -> Contract {
@@ -101,9 +112,6 @@ mod tests {
     fn changed_contract_requires_a_new_release_snapshot() {
         let contract: Contract = serde_json::from_str(JSON).unwrap();
         let version = contract.version;
-        assert!(contract.consumers.iter().any(|consumer| {
-            consumer.id == "launcher" && consumer.declaration == LAUNCHER_DECLARATION
-        }));
         assert_eq!(
             contract,
             release(version),

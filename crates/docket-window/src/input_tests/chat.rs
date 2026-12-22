@@ -1,5 +1,6 @@
 use super::{COMPLETE, Model, Request, Session, fs};
 use crate::pulls::tests::{buttons, stub};
+use docket_core::consumer_contract::LauncherDeclaration;
 use std::io::Write;
 fn save(path: std::path::PathBuf, data: impl AsRef<[u8]>) -> std::io::Result<()> {
     fs::File::create(path)?.write_all(data.as_ref())
@@ -105,9 +106,7 @@ fn fixture(page: &str, width: u16, height: f32) -> Session {
 #[test]
 fn unsupported_launcher_hides_chat_on_the_review_cards() {
     let home = tempfile::tempdir().unwrap();
-    let declaration = home
-        .path()
-        .join(".config/docket/consumer-contract/launcher.json");
+    let declaration = LauncherDeclaration::path_in(home.path()).unwrap();
     fs::create_dir_all(declaration.parent().unwrap()).unwrap();
     save(declaration, r#"{"version":1}"#).unwrap();
 
@@ -142,9 +141,7 @@ fn install_chat_declaration(s: &mut Session, bin: &std::path::Path) -> tempfile:
         issue_chat: bool,
     }
     let home = tempfile::tempdir().unwrap();
-    let declaration = home
-        .path()
-        .join(".config/docket/consumer-contract/launcher.json");
+    let declaration = LauncherDeclaration::path_in(home.path()).unwrap();
     fs::create_dir_all(declaration.parent().unwrap()).unwrap();
     let launcher = bin.join("coordinator-start");
     save(

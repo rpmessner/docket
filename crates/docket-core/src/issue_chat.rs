@@ -1,9 +1,6 @@
 //! A chat is navigation, never a coordinator candidate or build.
 use crate::{
-    Repository,
-    consumer_contract::{LAUNCHER_DECLARATION, LauncherDeclaration},
-    herdr, remote,
-    remote::terminal_id,
+    Repository, consumer_contract::LauncherDeclaration, herdr, remote, remote::terminal_id,
 };
 use serde::Deserialize;
 use std::{
@@ -37,8 +34,8 @@ impl LaunchSupport {
         if !home.is_absolute() {
             return None;
         }
-        let executable =
-            LauncherDeclaration::read(&home.join(LAUNCHER_DECLARATION))?.issue_chat_executable()?;
+        let path = LauncherDeclaration::path_in(home)?;
+        let executable = LauncherDeclaration::read(&path)?.issue_chat_executable()?;
         let Ok(search_path) = remote::launcher_search_path() else {
             return None;
         };
@@ -51,31 +48,9 @@ impl LaunchSupport {
     /// Return the declared executable only if it is the one the launch would use.
     #[must_use]
     pub fn matching_executable(&self, program: &Path) -> Option<PathBuf> {
-        let candidate = if program.parent().is_some_and(|p| !p.as_os_str().is_empty()) {
-            executable(program).then(|| program.to_owned())?
-        } else {
-            std::env::split_paths(&self.search_path)
-                .map(|dir| dir.join(program))
-                .find(|path| executable(path))?
-        };
-        let Ok(resolved) = candidate.canonicalize() else {
-            return None;
-        };
+        let resolved = docket_platform::herdr::resolve_launcher(program, &self.search_path)?;
         (resolved == self.executable).then_some(resolved)
     }
-}
-
-fn executable(path: &Path) -> bool {
-    let Ok(metadata) = path.metadata() else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    metadata.is_file()
 }
 
 impl herdr::Snapshot {
