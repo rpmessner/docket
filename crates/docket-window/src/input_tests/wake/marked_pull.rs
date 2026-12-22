@@ -243,8 +243,10 @@ fn send_back() {
         Store::local(URL, store.root(), false).unwrap().check(HEAD),
         Verdict::Missing
     );
+    // Replacing a picture does not change the commit that was sent back.
     refresh(&mut s, &text);
-    assert!(s.visible("Approve"));
+    assert!(s.visible("Already sent back") && !s.visible("Approve"));
+    assert!(s.visible(MISSING));
 }
 #[test]
 fn two_marked_tickets_and_a_late_label() {

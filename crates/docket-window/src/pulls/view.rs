@@ -459,6 +459,7 @@ impl Shell {
             })
             .child(div().line_clamp(2).text_ellipsis().child(p.title.clone()))
             .children(compact_requirements(t, p))
+            .children(actions::send_back_receipt(p, state, t))
             .children(self.evidence_panel(p, t, cx))
             .when_some(
                 match state {
@@ -1518,6 +1519,7 @@ impl Shell {
                 )
                 .child(div().flex_1());
         }
+        block = block.children(actions::send_back_receipt(p, state, t));
         if let Some(panel) = self.aligned_evidence_panel(p, t, cx) {
             block = block.child(panel);
         }
