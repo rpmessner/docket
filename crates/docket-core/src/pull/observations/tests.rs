@@ -13,6 +13,53 @@ fn pin(head: char, target: &str, base: char) -> PullPin {
 }
 
 #[test]
+fn records_a_pin_when_a_busy_lock_is_released() {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("checkout");
+    fs::create_dir(&root).unwrap();
+    let data = scratch.path().join("data");
+    let dir = data.join("pull-observations/example/project");
+    fs::create_dir_all(&dir).unwrap();
+    let holder = fs::File::create(dir.join("lock")).unwrap();
+    holder.lock().unwrap();
+    let remote = forge::Remote::parse("https://github.com/Example/Project");
+    let repo = remote.repo().unwrap();
+    let (started, ready) = mpsc::channel();
+    let (finished, result) = mpsc::channel();
+
+    thread::scope(|scope| {
+        let caller = scope.spawn(move || {
+            let recorded = record_in(
+                &data,
+                &root,
+                repo,
+                "2026-12-20T01:00:00Z".parse().unwrap(),
+                std::iter::once_with(|| {
+                    started.send(()).unwrap();
+                    pin('a', "main", 'b')
+                }),
+            );
+            finished.send(recorded).unwrap();
+        });
+        ready.recv().unwrap();
+        let early = result.recv_timeout(Duration::from_millis(150));
+        holder.unlock().unwrap();
+        caller.join().unwrap();
+        assert!(
+            matches!(early, Err(mpsc::RecvTimeoutError::Timeout)),
+            "recorder returned while the other handle still held the lock: {early:?}"
+        );
+        result.recv().unwrap().unwrap();
+    });
+
+    let rows = fs::read_to_string(dir.join("12.jsonl")).unwrap();
+    let row: Observation = serde_json::from_str(&rows).unwrap();
+    assert_eq!(row.head, "a".repeat(40));
+}
+
+#[test]
 fn records_pin_changes_without_capacity_and_keeps_a_return_to_an_earlier_pin() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("checkout");
