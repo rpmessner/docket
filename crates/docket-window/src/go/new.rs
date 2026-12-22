@@ -389,7 +389,7 @@ impl Shell {
     pub(super) fn new_row(
         &self,
         source: super::Source<'_>,
-        ticket: &Ticket,
+        (ticket, facts): (&Ticket, Option<Div>),
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
@@ -407,11 +407,17 @@ impl Shell {
         let (actions, note, _) = self.new_actions(source, ticket, false, t, cx);
         let complete = proposal.gaps.is_empty();
         let open = complete && self.open_proposal() == Some(id);
+        let has_facts = facts.is_some();
         self.decision_row((ticket, complete.then_some(open)), meta, actions, t, cx)
             .children(note)
+            .children(facts)
             .when(open, |d| d.bg(rgb(t.wash(t.accent, 7))))
             .when(open || !complete, |d| {
-                d.child(card::answers(proposal, open, t, cx).when(open, |a| a.mt(px(4.))))
+                d.child(
+                    card::answers(proposal, open, t, cx).when(open || has_facts, |a| {
+                        a.mt(px(if has_facts { 12. } else { 4. }))
+                    }),
+                )
             })
     }
 }

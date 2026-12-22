@@ -1,4 +1,4 @@
-use super::{GoText, Icon, Shell, Theme, column, group, line, number, row};
+use super::{GoText, Icon, Shell, Theme, column, context, group, line, number, row};
 use crate::{
     Event,
     go::slots::{Detail, Tone},
@@ -21,16 +21,45 @@ fn with_header(rows: Vec<Div>, header: impl FnOnce(usize) -> Div) -> impl Iterat
         .chain(rows)
 }
 
+#[derive(Default)]
+struct LedgerRows<'a> {
+    owner: Vec<Div>,
+    quiet: Vec<Div>,
+    maps: Vec<Div>,
+    stuck: Vec<Div>,
+    waiting: BTreeMap<String, Vec<(&'a Ticket, String)>>,
+}
+
 impl Shell {
     pub(super) fn ledger(
         &self,
-        repo: &Repository,
+        facts: &context::Local<'_>,
         only: Option<&str>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Vec<Div> {
+        let rows = self.ledger_rows(facts, only, t, cx);
+        self.render_ledger(facts, rows, t, cx)
+    }
+
+    fn ledger_rows<'a>(
+        &self,
+        facts: &context::Local<'a>,
+        only: Option<&str>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> LedgerRows<'a> {
+        let repo = facts.repo;
+        let with_facts = |row: Div, ticket| {
+            row.children(
+                facts
+                    .render(ticket, t, cx)
+                    .map(|d| div().px_2().pb_2().child(d)),
+            )
+        };
+        let mut rows = LedgerRows::default();
         let Some(evidence) = self.work_evidence(repo) else {
-            return Vec::new();
+            return rows;
         };
         // Only actionable pulls have a destination on the Pull requests tab.
         let actionable: std::collections::BTreeSet<_> = self
@@ -45,11 +74,6 @@ impl Shell {
             .model
             .as_ref()
             .is_some_and(|m| m.incomplete_questions(&repo.root));
-        let mut owner = Vec::new();
-        let mut quiet = Vec::new();
-        let mut maps = Vec::new();
-        let mut stuck = Vec::new();
-        let mut waiting = BTreeMap::<_, Vec<_>>::new();
         for ticket in repo.list(None, None) {
             let id = &ticket.id;
             if only.is_some_and(|selected| selected != id)
@@ -64,27 +88,59 @@ impl Shell {
             if !matches!(base, Row::Owner(Target::Question(_) | Target::Step(_)))
                 && let Some(slot) = self.slot_detail(repo, ticket)
             {
-                quiet.push(self.slot_row(repo, ticket, slot, t, cx));
+                rows.quiet
+                    .push(with_facts(self.slot_row(repo, ticket, slot, t, cx), ticket));
                 continue;
             }
             match base {
                 Row::Owner(Target::Pull(number)) if !actionable.contains(&number) => {
-                    quiet.push(self.quiet_row(repo, ticket, ("In review", None), t, cx));
+                    rows.quiet.push(with_facts(
+                        self.quiet_row(repo, ticket, ("In review", None), t, cx),
+                        ticket,
+                    ));
                 }
-                Row::Owner(target) => owner.push(self.owner_row(repo, ticket, target, t, cx)),
+                Row::Owner(target) => rows.owner.push(with_facts(
+                    self.owner_row(repo, ticket, target, t, cx),
+                    ticket,
+                )),
                 Row::InHand(label, why) => {
-                    quiet.push(self.quiet_row(repo, ticket, (label, why), t, cx));
+                    rows.quiet.push(with_facts(
+                        self.quiet_row(repo, ticket, (label, why), t, cx),
+                        ticket,
+                    ));
                 }
-                Row::Waiting(root, why) => waiting.entry(root).or_default().push((ticket, why)),
+                Row::Waiting(root, why) => {
+                    rows.waiting.entry(root).or_default().push((ticket, why));
+                }
                 Row::Stuck(why) => {
                     if let Some(map) = crate::go::named_map(repo, account) {
-                        maps.push(self.map_row(repo, ticket, &map.title, t, cx));
+                        rows.maps.push(with_facts(
+                            self.map_row(repo, ticket, &map.title, t, cx),
+                            ticket,
+                        ));
                     } else {
-                        stuck.push(self.stuck_row(repo, ticket, why, t, cx));
+                        rows.stuck
+                            .push(with_facts(self.stuck_row(repo, ticket, why, t, cx), ticket));
                     }
                 }
             }
         }
+        rows
+    }
+
+    fn render_ledger(
+        &self,
+        facts: &context::Local<'_>,
+        LedgerRows {
+            owner,
+            quiet,
+            maps,
+            stuck,
+            waiting,
+        }: LedgerRows<'_>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Vec<Div> {
         let in_hand = waiting
             .values()
             .fold(quiet.len(), |n, v| n.saturating_add(v.len()));
@@ -109,11 +165,16 @@ impl Shell {
                 if open {
                     out.extend(rows.into_iter().map(|(ticket, why)| {
                         self.quiet_row(
-                            repo,
+                            facts.repo,
                             ticket,
                             ("Blocked", Some(format!("Waiting on {root}: {why}"))),
                             t,
                             cx,
+                        )
+                        .children(
+                            facts
+                                .render(ticket, t, cx)
+                                .map(|d| div().px_2().pb_2().child(d)),
                         )
                     }));
                 }
@@ -341,17 +402,18 @@ impl Shell {
             )
             .children(self.pickup_warning(&repo.root, id))
             .children(self.trial_card(id, GoText, t, cx));
-        row(t)
-            .map(crate::hit!(format!("ledger row {id}")))
-            .flex()
-            .gap(px(8.))
-            .when(small, Styled::flex_col)
-            .when(!small, Styled::items_center)
-            .child(detail)
-            .child(
-                self.withdrawal_controls(repo, ticket, t, cx)
-                    .when(!small, |d| d.w(px(232.)).flex_none()),
-            )
+        row(t).map(crate::hit!(format!("ledger row {id}"))).child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .when(small, Styled::flex_col)
+                .when(!small, Styled::items_center)
+                .child(detail)
+                .child(
+                    self.withdrawal_controls(repo, ticket, t, cx)
+                        .when(!small, |d| d.w(px(232.)).flex_none()),
+                ),
+        )
     }
     fn owner_link(
         repo: &Repository,
