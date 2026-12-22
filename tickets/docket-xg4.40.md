@@ -2,7 +2,7 @@
 id: docket-xg4.40
 title: "Revision mismatch dot sits on the last machine tab instead of the Local tab"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-21
+close_reason: "Merged as pull request 501: the revision dot sits whole on the Local tab when remote machines are listed, per the owner pick Dot over Local; gate exit 0 at bd9e0df3."
+stage: "end"
 ---
 
 ## For you

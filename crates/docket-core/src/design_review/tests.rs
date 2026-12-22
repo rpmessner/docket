@@ -27,6 +27,7 @@ fn fixture() -> Designs {
                 identity: PICK.into(),
                 answered: Some("now".into()),
                 changes: vec!["badge".into()],
+                new_changes: BTreeSet::new(),
                 proposal_images: vec![image("proposal")],
             }),
         )]),
@@ -117,6 +118,55 @@ fn publication_requires_exact_build_membership_and_selected_changes() {
         let review = designs.check_body(&source, BASE, HEAD, tickets);
         assert!(review.gaps.iter().any(|gap| gap.item == item), "{review:?}");
     }
+}
+
+#[test]
+fn an_explicit_new_before_leaves_after_in_the_window_review() {
+    let mut designs = fixture();
+    let before = format!("![base]({})", image("before"));
+    let after = format!("![head]({})", image("after"));
+    let source = body().replace(&before, "new");
+    let check = |designs: &Designs, text: &str| {
+        let review = designs.check(text, ID, "demo/alpha", BASE, HEAD);
+        assert_eq!(review, designs.check_body(text, BASE, HEAD, &[ID]));
+        review
+    };
+    for text in [&source, &source.replace("| new |", "| | ")] {
+        assert_eq!(check(&designs, text).gaps[0].item, "Before");
+    }
+    designs
+        .marked
+        .get_mut(ID)
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .new_changes
+        .insert("badge".into());
+    let review = check(&designs, &source);
+    assert_eq!(review.gaps, []);
+    assert_eq!(
+        review.images,
+        [Capture {
+            key: format!("{ID}/badge"),
+            side: "After",
+            url: image("after"),
+        }]
+    );
+    for marker in ["", "New", "**new**", "`new`", "[new](https://example.com)"] {
+        assert_eq!(
+            check(
+                &designs,
+                &source.replace("| new |", &format!("| {marker} |"))
+            )
+            .gaps[0]
+                .item,
+            "Before"
+        );
+    }
+    assert_eq!(
+        check(&designs, &source.replace(&after, "")).gaps[0].item,
+        "After"
+    );
 }
 
 #[test]
