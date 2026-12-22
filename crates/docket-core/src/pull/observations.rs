@@ -68,7 +68,7 @@ fn record_in(
         .truncate(false)
         .write(true)
         .open(dir.join("lock"))?;
-    lock.try_lock()?;
+    crate::capacity::lock_within(&lock, crate::capacity::LOCK_WAIT)?;
     let mut first_failure = None;
     for pin in pins {
         let path = dir.join(format!("{}.jsonl", pin.number));

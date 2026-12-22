@@ -22,7 +22,7 @@ import tempfile
 import uuid
 
 from enrollment import consent_lock, grant, identity, locked_install, read, registration, validate, write
-from mac.install import install, installed_cli
+from mac.install import installed_cli, stage_bundle
 from managed import bind, check_bindings, inventory, manifest, prepare, register, rollback_bindings
 
 
@@ -40,6 +40,10 @@ class Target:
 
 class Waiting(Exception):
     """A prerequisite probe can raise Waiting('Fork') or Waiting('Hook')."""
+
+    def __init__(self, kind, *, consumer=None, detail=None):
+        super().__init__(kind)
+        self.consumer, self.detail = consumer, detail
 
 
 class RollbackFailed(Exception):
@@ -61,7 +65,7 @@ def log_build_failure(args, detail, env, token):
     print(message.rstrip(), file=sys.stderr)
 
 
-def build(source, folder, target, components, *, cargo, token):
+def build(source, folder, target, components, preflight, *, cargo, token):
     with tempfile.TemporaryDirectory(dir=folder.parent) as scratch:
         checkout = Path(scratch) / 'source'
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
@@ -83,8 +87,10 @@ def build(source, folder, target, components, *, cargo, token):
         run('git', 'checkout', '-q', '--detach', target.revision)
         if run('git', 'rev-parse', 'HEAD') != target.revision:
             raise ValueError('wrong checkout')
+        if preflight is not None:
+            preflight.check_source(checkout)
         if sys.platform == 'darwin':
-            install(folder / 'Docket.app', folder, run, checkout / 'scripts/mac/Docket.icns', cargo=cargo)
+            stage_bundle(folder / 'Docket.app', folder, run, checkout / 'scripts/mac/Docket.icns', cargo=cargo)
         else:
             with installed_cli(folder / 'bin/docket', run):
                 pass  # Linux uses this same executable for `docket ui`.
@@ -95,13 +101,14 @@ def build(source, folder, target, components, *, cargo, token):
 
 
 class Updater:
-    def __init__(self, policy_cli, root, source, latest, components, window):
+    def __init__(self, policy_cli, root, source, latest, components, window, *, preflight=None):
         policy = json.loads(subprocess.check_output([policy_cli, 'updater', 'table', '--json']))
         if policy['version'] != 1:
             raise ValueError('incompatible updater')
         self.steps = policy['steps']
         self.root, self.source, self.latest = root, source, latest
         self.components, self.window = components, window
+        self.preflight = preflight
         if not root.is_absolute() or not source.is_absolute():
             raise ValueError('absolute local paths required')
         record = registration(root) or {}
@@ -113,6 +120,7 @@ class Updater:
         self.candidate = None
         self.failure = None
         self.blocker = None
+        self.blocking_consumer = None
         self.retry_seconds = 0
 
     def step(self, event):
@@ -284,7 +292,7 @@ class Updater:
         return self.run(True)
 
     def run(self, click):
-        self.failure = self.blocker = None
+        self.failure = self.blocker = self.blocking_consumer = None
         if not self.authorized():
             self.step('Revoke')
             return self.state
@@ -313,6 +321,9 @@ class Updater:
                 if (isinstance(error, Waiting) and error.args in [('Hook',), ('Fork',)]
                         and f'{self.state}.{error.args[0]}' in self.steps):
                     self.blocker = error.args[0]
+                    self.blocking_consumer = error.consumer
+                    if error.detail:
+                        print(error.detail, file=sys.stderr)
                     self.step(self.blocker)
                 else:
                     self.failure = (self.state, error)
@@ -360,7 +371,8 @@ class Updater:
         if 'Stage' in effects:
             self.candidate = self.root / ('build-' + uuid.uuid4().hex)
             self.candidate.mkdir(mode=0o700)
-            build(self.source, self.candidate, target, self.components, cargo=self.cargo, token=self.token)
+            build(self.source, self.candidate, target, self.components, self.preflight,
+                  cargo=self.cargo, token=self.token)
             register(self.candidate)
             self.finish(target, False)
 
@@ -376,6 +388,9 @@ class Updater:
                 raise ValueError('conflicting or stale recheck')
             self.stage(latest, self.step('Newer'))
             return
+        if self.preflight is not None:
+            # Don't apply a new install prerequisite when verifying a running or rollback build.
+            self.preflight.check_candidate(self.candidate)
         observed = self.window.observe()
         if not self.authorized():
             self.step('Revoke')

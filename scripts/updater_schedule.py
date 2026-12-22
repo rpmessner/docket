@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 
+from consumer_contract import CONTRACT, behind
 from enrollment import (
     MISSING_CARGO_RECORD, SOURCE, canonical_build_source, consent_lock, grant, read, registration,
     update_root, valid_desktop, validate, write,
@@ -25,7 +26,7 @@ from enrollment import (
 from removal import closed_window
 import schedule_os
 import signal
-from updater import RollbackFailed, Target, Updater
+from updater import RollbackFailed, Target, Updater, Waiting
 from updater_hc import DesktopUnreachable, MalformedReceipt, exec_json
 from updater_checkins import (
     PendingReports, build_report, classify_worker_outcome,
@@ -227,6 +228,7 @@ class SchedulePoller:
                  platform=None,
                  os_runner=None,
                  now=None,
+                 preflight=None,
                  checkin_alias=None,
                  checkin_sender=None):
         policy = json.loads(subprocess.check_output([policy_cli, 'updater', 'schedule-table', '--json']))
@@ -237,6 +239,7 @@ class SchedulePoller:
         self.root = Path(root)
         self.source = Path(source)
         self.components = components
+        self.preflight = preflight
         self.window = window
         self.hc = hc
         self.integration_refs = integration_refs
@@ -269,6 +272,7 @@ class SchedulePoller:
             self.worker = Updater(
                 self.policy_cli, self.root, self.source,
                 self._worker_latest, self.components, self.window,
+                preflight=self.preflight,
             )
             self.workers_created += 1
             self._pending_target = None
@@ -351,6 +355,8 @@ class SchedulePoller:
                     )
                 elif self.worker.state == 'Waiting' and self.worker.blocker in ('Fork', 'Hook'):
                     payload['blocker'] = self.worker.blocker.lower()
+                    if self.worker.blocking_consumer is not None:
+                        payload['consumer'] = self.worker.blocking_consumer
                 elif self.worker.state == 'Retry' and self.worker.failure is not None:
                     stage = self.worker.failure[0]
                     stage_map = {
@@ -586,12 +592,26 @@ def watch_linux(on_trigger, root, *, debounce_seconds=2.0):
             proc.terminate()
 
 
-class NoopComponents:
+class ConsumerComponents:
     def stage(self, checkout, folder):
-        pass
+        # Snapshot the target's contract, not the running binary's. The existing
+        # generation inventory already binds this file to its build receipt.
+        shutil.copyfile(checkout / CONTRACT, folder / CONTRACT.name)
 
     def verify(self, folder, target):
-        pass
+        pass  # Running and rollback generations don't need to qualify for a new install.
+
+    def check_source(self, checkout):
+        self.check(checkout / CONTRACT)
+
+    def check_candidate(self, folder):
+        self.check(folder / CONTRACT.name)
+
+    @staticmethod
+    def check(path):
+        contract = json.loads(path.read_bytes())
+        for consumer, detail in behind(contract):
+            raise Waiting(consumer['wait'], consumer=consumer['name'], detail=detail)
 
 
 class HeadlessWindow:
@@ -738,9 +758,11 @@ def main(argv=None):
     cli = args.cli or os.getenv('DOCKET_UPDATER_CLI') or shutil.which('docket') or str(Path.home() / '.cargo/bin/docket')
     refs = tuple(args.refs) if args.refs else ('refs/heads/main', 'refs/heads/integration')
     window = InteractiveWindow(wait_pid=args.wait_pid) if args.relaunch else HeadlessWindow()
+    components = ConsumerComponents()
     poller = SchedulePoller(
-        Path(cli), root, Path(source), NoopComponents(), window,
+        Path(cli), root, Path(source), components, window,
         hc=hc, integration_refs=refs, fetch_remote=fetch_remote,
+        preflight=components,
     )
     if args.relaunch:
         result = poller.relaunch()

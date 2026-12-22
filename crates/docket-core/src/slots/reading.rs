@@ -199,6 +199,7 @@ pub enum Refusal {
     NeedsRedemption,
     NoRedemption,
     LaunchUnresolved,
+    LaunchWorktreeUnresolved,
     /// The finishing job's existing reports could not be read before starting it.
     ReportsUnavailable,
     /// Only a running `--self` build is released.
@@ -235,6 +236,9 @@ impl Refusal {
             ),
             Self::LaunchUnresolved => format!(
                 "{ticket}: no matching launch can be released safely. Reconcile the existing launch before retrying."
+            ),
+            Self::LaunchWorktreeUnresolved => format!(
+                "{ticket}: cannot release the launch: its worktree is not proved clean at its base."
             ),
             Self::ReportsUnavailable => format!(
                 "Could not read the existing build reports for {ticket}; the slot was not taken."
@@ -838,6 +842,7 @@ fn act(
     open: &Open<'_>,
     action: Action<'_>,
     checked: &BTreeMap<String, AdmissionGrant>,
+    projects: &BTreeMap<String, CollisionProject>,
 ) -> Result<Vec<WaitLine>, Refusal> {
     let Replayed {
         records,
@@ -915,7 +920,9 @@ fn act(
                 .ok_or(Refusal::NoRedemption)?;
             prepare_redemption(&mut record, ticket, pin, as_self, seen)?;
         }
-        Action::LaunchFailed { id, .. } => verify_failed_launch(&record, ticket, id, seen)?,
+        Action::LaunchFailed { id, .. } => {
+            verify_failed_launch(&record, ticket, id, seen, projects)?;
+        }
         Action::TakeSelf { .. } => return Err(Refusal::NoGrant),
         Action::Release { .. } if record.holds_self() => {}
         Action::Release { .. } => return Err(Refusal::NotSelf),
@@ -964,13 +971,27 @@ fn verify_failed_launch(
     ticket: &str,
     id: usize,
     seen: &Seen<'_>,
+    projects: &BTreeMap<String, CollisionProject>,
 ) -> Result<(), Refusal> {
-    if record.reservation.as_ref().is_none_or(|pin| pin.id != id)
-        || seen.live_builds.contains_key(ticket)
-            && observation(seen, ticket)
-                .is_none_or(|build| build.changed_since(record.terminal_turn.as_ref()))
+    let pin = record
+        .reservation
+        .as_ref()
+        .filter(|pin| pin.id == id && record.state == State::Launching)
+        .ok_or(Refusal::LaunchUnresolved)?;
+    if seen.live_builds.contains_key(ticket)
+        && observation(seen, ticket)
+            .is_none_or(|build| build.changed_since(record.terminal_turn.as_ref()))
     {
         return Err(Refusal::LaunchUnresolved);
+    }
+    let git = projects
+        .get(&record.project)
+        .map(|project| &project.git)
+        .filter(|git| git.builds_read && git.target.as_ref() == Some(&pin.target))
+        .ok_or(Refusal::LaunchUnresolved)?;
+    // Readers that took their Git snapshot before the edits still need this claim.
+    if git.launch_blocker(ticket, &pin.tip).is_some() {
+        return Err(Refusal::LaunchWorktreeUnresolved);
     }
     Ok(())
 }
@@ -1239,7 +1260,7 @@ pub fn act_on(
 }
 
 /// Evidence prepared outside the machine lock for one configured project.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CollisionProject {
     pub git: GitSnapshot,
     pub intents: BTreeMap<String, Footprint>,
@@ -1262,7 +1283,7 @@ pub fn read_with_collisions(
     let checked = revalidate(&read, seen, &mut replayed, &mut lines);
     let mut refused = None;
     if let Some(action) = action {
-        match act(&mut replayed, seen, &open, action, &checked) {
+        match act(&mut replayed, seen, &open, action, &checked, projects) {
             Ok(events) => lines.extend(events),
             Err(reason)
                 if matches!(action, Action::Redeem { .. } | Action::LaunchFailed { .. })
@@ -1627,7 +1648,7 @@ fn current_rosters<'a>(
             continue;
         };
         let prior = past.get(&mark.target);
-        if now.duration_since(mark.at) > SignedDuration::from_mins(5)
+        if now.duration_since(mark.at) > collision::ROSTER_FOR
             || (git.previous_roster.as_ref() != prior
                 && !prior.is_some_and(|p| p.pulls == mark.pulls))
         {
@@ -2001,7 +2022,7 @@ fn enforced_waits(
         enforced(admission.projects, &job.project) && !ranked.pins.contains_key(&job.ticket)
     }) {
         if let Some(observation) = admission.score(job, records) {
-            if observation.verdict != CollisionVerdict::Clear {
+            if !observation.verdict.permits_start() {
                 ranked
                     .waits
                     .insert(job.ticket.clone(), observation.verdict.clone());
@@ -2283,3 +2304,6 @@ pub fn standings(history: &[WaitLine], now: Timestamp) -> BTreeMap<String, Stand
         })
         .collect()
 }
+
+#[cfg(test)]
+mod collision_model;

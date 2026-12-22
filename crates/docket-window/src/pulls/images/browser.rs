@@ -13,53 +13,60 @@ use std::{
 };
 
 #[derive(Clone)]
-struct Pair {
+struct ChangeRow {
     name: String,
-    before: String,
+    before: Option<String>,
     after: String,
 }
 
-// A valid review emits both captures of each row together, in approved change order.
-// Incomplete evidence does not get silently re-paired with a neighbouring capture.
-fn pairs(review: &Review) -> impl Iterator<Item = Pair> + '_ {
+impl ChangeRow {
+    fn urls(&self) -> impl Iterator<Item = &String> {
+        self.before.iter().chain([&self.after])
+    }
+}
+
+fn change_rows(review: &Review) -> impl Iterator<Item = ChangeRow> + '_ {
     review
-        .images
-        .as_chunks::<2>()
-        .0
+        .changes
         .iter()
-        .filter_map(|[before, after]| {
-            if !review.gaps.is_empty()
-                || before.side != "Before"
-                || after.side != "After"
-                || before.key != after.key
-            {
-                return None;
-            }
-            let name = review
-                .changes
+        .filter(|_| review.gaps.is_empty())
+        .flat_map(|change| {
+            let mut captures = review
+                .images
                 .iter()
-                .find(|change| change.key == before.key)
-                .and_then(|c| c.description.clone())
-                .unwrap_or_else(|| before.key.clone());
-            Some(Pair {
-                name,
-                before: before.url.clone(),
-                after: after.url.clone(),
+                .filter(|c| c.key == change.key)
+                .peekable();
+            std::iter::from_fn(move || {
+                let before = if captures.peek().is_some_and(|c| c.side == "Before") {
+                    captures.next().map(|c| c.url.clone())
+                } else {
+                    None
+                };
+                let after = captures.next().filter(|c| c.side == "After")?;
+                Some(ChangeRow {
+                    name: change
+                        .description
+                        .clone()
+                        .unwrap_or_else(|| change.key.clone()),
+                    before,
+                    after: after.url.clone(),
+                })
             })
         })
 }
 
 pub(in crate::pulls) fn label(pull: &super::super::Pull) -> Option<String> {
-    if pull.review.gaps.is_empty() && !pull.review.images.is_empty() {
-        let count = pull.review.images.len() / 2;
-        Some(format!(
+    let count = change_rows(&pull.review).count();
+    (count > 0).then(|| {
+        format!(
             "View {count} {}",
             if count == 1 { "change" } else { "changes" }
-        ))
-    } else {
-        None
-    }
+        )
+    })
 }
+
+#[cfg(test)]
+mod rows_tests;
 
 docket_fsm::machine! {
     states { Idle, Loading, Ready, Retryable, Unavailable }
@@ -109,7 +116,7 @@ pub(in crate::pulls) struct Browser {
     body: Arc<str>,
     id: Arc<()>,
     local_root: Option<PathBuf>,
-    pairs: Arc<[Pair]>,
+    rows: Arc<[ChangeRow]>,
     slots: BTreeMap<String, Slot>,
     wanted: BTreeSet<String>,
     visible: Range<usize>,
@@ -132,8 +139,8 @@ impl Shell {
         let Some(pull) = self.resting_pull(root, url) else {
             return false;
         };
-        let pairs: Arc<[Pair]> = pairs(&pull.review).collect();
-        if pairs.is_empty() && pull.screenshots <= PRELOAD {
+        let rows: Arc<[ChangeRow]> = change_rows(&pull.review).collect();
+        if rows.is_empty() && pull.screenshots <= PRELOAD {
             return false;
         }
         let body = Arc::clone(&pull.body);
@@ -142,7 +149,7 @@ impl Shell {
         let local_root = source.is_local().then(|| root.to_owned());
         let focus = cx.focus_handle();
         let return_focus = w.focused(cx);
-        if pairs.is_empty() {
+        if rows.is_empty() {
             let paths = screenshot_urls_for(&pr_blocks(&body), source);
             match Viewer::stream(paths, paired::entries(&body), local_root.clone(), None) {
                 Ok(viewer) => self.viewer = Some(viewer),
@@ -160,7 +167,7 @@ impl Shell {
             body,
             id: Arc::new(()),
             local_root,
-            pairs,
+            rows,
             slots: BTreeMap::new(),
             wanted: BTreeSet::new(),
             visible: 0..0,
@@ -227,7 +234,7 @@ impl Shell {
         let Some(browser) = self.pulls.picture_browser.as_mut() else {
             return;
         };
-        if browser.pairs.is_empty() {
+        if browser.rows.is_empty() {
             self.close_pull_picture_browser(w, cx);
         } else if let Some((_, focus)) = &browser.row_focus {
             browser.restore_row = Some(focus.clone());
