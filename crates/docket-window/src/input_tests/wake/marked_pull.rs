@@ -309,6 +309,31 @@ fn picture_reasons() {
 }
 
 #[test]
+fn send_back_receipt_formats_saved_picture_dimensions() {
+    if !isolated("marked_pull::send_back_receipt_formats_saved_picture_dimensions") {
+        return;
+    }
+    let (mut s, _, _, text) = setup(658, true);
+    let path = s.dir.path().join("large.png");
+    image::GrayImage::new(8, 9509).save(&path).unwrap();
+    refresh(&mut s, &text);
+    s.hit(FIX);
+    s.draw();
+    let record = sent_back::read(URL, HEAD).unwrap().unwrap();
+    assert!(
+        record
+            .design_gaps
+            .iter()
+            .any(|gap| gap.contains("Too tall: 9509 pixels. Limit: 8192."))
+    );
+    let label = "warning-colours: Before picture is 9,509 px tall. Limit: 8,192 px.";
+    assert!(s.visible(label));
+    fs::remove_file(path).unwrap();
+    refresh(&mut s, &text);
+    assert!(s.visible(label));
+}
+
+#[test]
 fn mixed_pictures() {
     if !isolated("marked_pull::mixed_pictures") {
         return;

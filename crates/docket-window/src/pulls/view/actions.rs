@@ -2,7 +2,7 @@ use super::{Checkout, Event, Icon, Pull, Receipt, Shell, State, Theme, decision}
 use crate::kit::{self, State as Face};
 use crate::pulls::{
     design::{Evidence, picture},
-    notice,
+    images, notice,
 };
 use docket_core::pull::sent_back::{Delivery, Record};
 use gpui::{Div, Stateful, div, prelude::*, px, rgb};
@@ -74,6 +74,32 @@ fn sent(t: Theme, record: &Record, parked: bool) -> Note {
     (format!("Sent back · {when} · {suffix}"), t.needs_you)
 }
 
+fn receipt_gap(p: &Pull, gap: &str) -> String {
+    for capture in &p.review.images {
+        let Some(reason) = gap.strip_prefix(&picture::record_prefix(capture)) else {
+            continue;
+        };
+        let text = images::saved_size_reason(capture.side, reason).unwrap_or_else(|| {
+            let wording = p
+                .evidence
+                .pictures()
+                .iter()
+                .find(|pic| pic.capture == *capture && pic.reason.replace(',', "") == reason);
+            format!(
+                "{} picture: {}",
+                capture.side,
+                wording.map_or(reason, |pic| &pic.reason)
+            )
+        });
+        if p.review.changes.len() <= 1 {
+            return text;
+        }
+        let (_, name) = capture.key.split_once('/').unwrap_or(("", &capture.key));
+        return format!("{name}: {text}");
+    }
+    gap.to_owned()
+}
+
 pub(super) fn send_back_receipt(p: &Pull, state: State, t: Theme) -> Option<Div> {
     if state != State::SentBack {
         return None;
@@ -91,7 +117,7 @@ pub(super) fn send_back_receipt(p: &Pull, state: State, t: Theme) -> Option<Div>
                 .collect();
             format!("Checks failed: {}", names.join(", "))
         }))
-        .chain(record.design_gaps.iter().cloned());
+        .chain(record.design_gaps.iter().map(|gap| receipt_gap(p, gap)));
     Some(
         div()
             .flex()
