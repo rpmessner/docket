@@ -13,9 +13,14 @@ mod tests {
     };
 
     fn run(root: &Path, args: &[&str]) -> std::process::Output {
+        run_in_zone(root, args, "UTC")
+    }
+
+    fn run_in_zone(root: &Path, args: &[&str], zone: &str) -> std::process::Output {
         Command::new(env!("CARGO_BIN_EXE_docket"))
             .current_dir(root)
             .envs(support::sandbox(root))
+            .env("TZ", zone)
             .args(args)
             .output()
             .unwrap()
@@ -49,10 +54,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ready_go_warns_each_behind_consumer_once_without_changing_stdout() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+    fn init(root: &Path) {
         assert!(
             Command::new("git")
                 .current_dir(root)
@@ -62,14 +64,59 @@ mod tests {
                 .success()
         );
         assert!(run(root, &["init", "--prefix", "test"]).status.success());
+    }
+
+    const READY: &[&str] = &["ready", "--go", "--json"];
+    const LAUNCHER_WARNING: &str = "warning: dispatch launcher declares no version; Docket needs consumer contract version 1. Update it to support the pickup values and JSON fields used by dispatch, then have its installer write {\"version\":1} to ~/.config/docket/consumer-contract/launcher.json.";
+
+    fn warns_launcher(out: std::process::Output) {
+        assert!(out.status.success(), "{out:?}");
+        let warning = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            warning.lines().any(|line| line == LAUNCHER_WARNING),
+            "{warning}"
+        );
+    }
+
+    #[test]
+    fn ready_go_warns_again_on_the_next_local_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init(root);
+        // These two fixed-offset zones show consecutive dates at the same instant.
+        warns_launcher(run_in_zone(root, READY, "Etc/GMT+12"));
+        warns_launcher(run_in_zone(root, READY, "Etc/GMT-12"));
+    }
+
+    #[test]
+    fn ready_go_still_warns_if_the_stamp_cannot_be_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init(root);
+        // A directory at the stamp path blocks a file replacement, even as root.
+        std::fs::create_dir_all(
+            root.join(".local/share/docket/consumer-contract-warnings/launcher-1"),
+        )
+        .unwrap();
+        warns_launcher(run(root, READY));
+        warns_launcher(run(root, READY));
+    }
+
+    #[test]
+    fn ready_go_warns_each_behind_consumer_once_without_changing_stdout() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init(root);
         let config = root.join(".config/docket/consumer-contract");
         std::fs::create_dir_all(&config).unwrap();
         std::fs::File::create_new(config.join("launcher.json"))
             .unwrap()
             .write_all(b"{\"version\":1}")
             .unwrap();
-        let args = ["ready", "--go", "--json"];
-        let first = run(root, &args);
+        let legacy = root.join(".local/share/docket/consumer-contract-warnings/guard-hook-1");
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(legacy, b"").unwrap();
+        let first = run(root, READY);
         assert!(first.status.success(), "{first:?}");
         let warning = String::from_utf8(first.stderr).unwrap();
         assert!(
@@ -77,7 +124,7 @@ mod tests {
             "{warning}"
         );
         assert!(!warning.contains("dispatch launcher"), "{warning}");
-        let second = run(root, &args);
+        let second = run(root, READY);
         assert!(second.status.success(), "{second:?}");
         assert_eq!(first.stdout, second.stdout);
         assert!(

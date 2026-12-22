@@ -1,4 +1,7 @@
-use docket_core::consumer_contract::{Contract, JSON};
+use docket_core::{
+    consumer_contract::{Consumer, Contract, JSON},
+    status::today,
+};
 use serde::Deserialize;
 use std::{
     fs,
@@ -49,29 +52,105 @@ pub(super) fn warn_once() {
         return;
     };
     let state = data.join("consumer-contract-warnings");
-    let required = contract.version;
-    for consumer in contract.consumers {
-        let version = declared(&home.join(&consumer.declaration));
-        if version.is_some_and(|v| v >= required) {
-            continue;
+    let day = today();
+    for consumer in &contract.consumers {
+        if let Some(warning) = warning(&home, &state, consumer, contract.version, &day) {
+            drop(writeln!(io::stderr().lock(), "{warning}"));
         }
-        let marker = state.join(format!("{}-{required}", consumer.id));
-        if fs::create_dir_all(&state)
-            .and_then(|()| fs::File::create_new(marker))
-            .is_err_and(|e| e.kind() == io::ErrorKind::AlreadyExists)
-        {
-            continue;
+    }
+}
+
+fn warning(
+    home: &Path,
+    state: &Path,
+    consumer: &Consumer,
+    required: u64,
+    day: &str,
+) -> Option<String> {
+    let version = declared(&home.join(&consumer.declaration));
+    if version.is_some_and(|v| v >= required) {
+        return None;
+    }
+    let stamp = version.map_or_else(
+        || state.join(format!("{}-{required}", consumer.id)),
+        |v| state.join(format!("{}-{required}-declared-{v}", consumer.id)),
+    );
+    if !claim_warning(state, &stamp, day).unwrap_or(true) {
+        return None;
+    }
+    let declared = version.map_or_else(
+        || "declares no version".into(),
+        |v| format!("declares version {v}"),
+    );
+    Some(format!(
+        "warning: {} {declared}; Docket needs consumer contract version {required}. Update it to support {}, then have its installer write {{\"version\":{required}}} to ~/{}.",
+        consumer.name, consumer.must_learn, consumer.declaration,
+    ))
+}
+
+fn claim_warning(state: &Path, stamp: &Path, day: &str) -> io::Result<bool> {
+    fs::create_dir_all(state)?;
+    let lock_path = state.join("warnings.lock");
+    if lock_path
+        .symlink_metadata()
+        .is_ok_and(|meta| !meta.is_file())
+    {
+        return Err(io::Error::other("expected a regular warning lock file"));
+    }
+    let lock = docket_platform::open_private_lock(&lock_path)?;
+    lock.lock()?;
+    match stamp.symlink_metadata() {
+        Ok(meta) if !meta.is_file() => {
+            return Err(io::Error::other("expected a warning stamp file"));
         }
-        let declared = version.map_or_else(
-            || "declares no version".into(),
-            |v| format!("declares version {v}"),
-        );
-        drop(writeln!(
-            io::stderr().lock(),
-            "warning: {} {declared}; Docket needs consumer contract version {required}. Update it to support {}, then have its installer write {{\"version\":{required}}} to ~/{}.",
-            consumer.name,
-            consumer.must_learn,
-            consumer.declaration,
-        ));
+        Ok(_) => {
+            let mut bytes = Vec::new();
+            fs::File::open(stamp)?.take(32).read_to_end(&mut bytes)?;
+            if bytes == day.as_bytes() {
+                return Ok(false);
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e),
+    }
+    docket_platform::write_private_atomic(state, stamp, day.as_bytes())?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Contract, JSON, fs, warning};
+
+    #[test]
+    fn a_new_declared_problem_warns_immediately_even_on_the_same_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let state = home.join("warnings");
+        let contract: Contract = serde_json::from_str(JSON).unwrap();
+        let consumer = contract
+            .consumers
+            .iter()
+            .find(|c| c.id == "launcher")
+            .unwrap();
+        let declaration = home.join(&consumer.declaration);
+        fs::create_dir_all(declaration.parent().unwrap()).unwrap();
+        // A synthetic requirement lets positive, behind declarations exercise this branch.
+        let warn = || warning(home, &state, consumer, 3, "2026-12-22");
+        assert!(warn().unwrap().contains("declares no version"));
+        for version in [1, 2] {
+            fs::write(&declaration, format!("{{\"version\":{version}}}")).unwrap();
+            let message = warn().expect("an unseen version should warn immediately");
+            assert!(
+                message.contains(&format!("declares version {version}")),
+                "{message}"
+            );
+            assert!(
+                message.contains("installer write {\"version\":3}"),
+                "{message}"
+            );
+            assert!(warn().is_none());
+        }
+        fs::remove_file(declaration).unwrap();
+        assert!(warn().is_none(), "missing already warned today");
     }
 }
