@@ -180,7 +180,7 @@ writes the answer again. A later Undo or Change answer is a new decision.
 R10. (transport facts in docket-4bo.1 and .2) **Overview, question and step lookups, v1**
 
 Install the command line on the far machine from the same revision with
-`cargo install --locked --path crates/docket-cli --no-default-features --force`.
+`python3 scripts/install.py --no-default-features`.
 On that machine, the owner runs `docket repo add --owner` in each checkout
 and configures GitHub access. The sitting window runs
 `hc exec --on NAME --json --timeout 15 -i -- docket remote snapshot --json`.
