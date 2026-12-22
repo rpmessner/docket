@@ -111,6 +111,7 @@ struct Excluded {
     in_review: usize,
     waiting_on_you: usize,
     waiting_for_slot: usize,
+    unclaimed: usize,
     building: usize,
     #[serde(flatten)]
     stopped: BTreeMap<&'static str, usize>,
@@ -524,9 +525,12 @@ fn queue<'a>(
                 next.push(ticket.id.as_str());
                 continue;
             }
-            Pickup::Unclaimed | Pickup::WaitingForSlot | Pickup::Granted => {
+            Pickup::Unclaimed | Pickup::WaitingForSlot | Pickup::Granted
+                if waiting.contains(ticket.id.as_str()) =>
+            {
                 &mut counts.waiting_for_slot
             }
+            Pickup::Unclaimed | Pickup::WaitingForSlot | Pickup::Granted => &mut counts.unclaimed,
             Pickup::Map => continue,
         };
         *count = count.saturating_add(1);
