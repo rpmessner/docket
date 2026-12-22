@@ -253,6 +253,28 @@ mod tests {
     }
 
     #[test]
+    fn ready_explains_why_a_design_pick_keeps_the_ticket_out_of_line() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("tickets")).unwrap();
+        let repo = super::Repository::load_with(dir.path(), Some(&[])).unwrap();
+        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+        let ticket = docket_core::parse(text).unwrap();
+        let facts = super::Facts {
+            designs: [(ticket.id.clone(), "pending")].into(),
+            ..super::Facts::default()
+        };
+        let mut out = Vec::new();
+        super::write_ticket_status(&mut out, &repo, &facts, &ticket, None).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.lines()
+                .any(|line| line
+                    == "  Out of the slot line: waiting for the owner to pick a design."),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn only_design_records_gain_gaps() {
         let original = r#"{"pull":"https://github.com/demo/app/pull/42","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"2026-12-14T00:00:00Z","conflicts_with":"main","checks":[],"delivery":"local"}"#;
         let mut r: docket_core::pull::sent_back::Record = serde_json::from_str(original).unwrap();
@@ -612,13 +634,12 @@ impl Facts {
         self.terminals.contains_key(&ticket.id)
     }
     /// The ticket needs a design round: its design is missing, incomplete or
-    /// not approved, and nothing waits on the owner. A pending pick is not one.
+    /// not approved, with no open owner step. A pending pick is not one.
     pub(super) fn design_round(&self, ticket: &Ticket) -> bool {
         matches!(
             self.design(ticket),
             Some("missing" | "incomplete" | "not_approved")
         ) && !self.steps.contains(&ticket.id)
-            && docket_core::pickup::open_question(&self.questions, &ticket.id).is_none()
     }
     fn why(&self, ticket: &Ticket) -> Option<Why> {
         // A wait in the history keeps the per-repo pass's reason when it has one.
@@ -837,6 +858,12 @@ fn write_ticket_status(
         )?;
     } else if docket_core::graph::stale_claim(ticket, live) {
         writeln!(out, "  claimed, nothing running")?;
+    }
+    if matches!(facts.why(ticket), Some(Why::Design("pending"))) {
+        writeln!(
+            out,
+            "  Out of the slot line: waiting for the owner to pick a design."
+        )?;
     }
     if let Some(send_back) = SendBack::for_ticket(&facts.questions, &ticket.id) {
         send_back.human(out, "  ")?;
