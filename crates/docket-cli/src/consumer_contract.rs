@@ -1,4 +1,4 @@
-use docket_core::consumer_contract::{Contract, JSON};
+use docket_core::consumer_contract::{Contract, JSON, LauncherDeclaration};
 use serde::Deserialize;
 use std::{
     fs,
@@ -51,7 +51,12 @@ pub(super) fn warn_once() {
     let state = data.join("consumer-contract-warnings");
     let required = contract.version;
     for consumer in contract.consumers {
-        let version = declared(&home.join(&consumer.declaration));
+        let path = home.join(&consumer.declaration);
+        let version = if consumer.id == "launcher" {
+            LauncherDeclaration::read(&path).map(|declaration| declaration.version)
+        } else {
+            declared(&path)
+        };
         if version.is_some_and(|v| v >= required) {
             continue;
         }

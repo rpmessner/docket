@@ -799,16 +799,16 @@ impl Render for Shell {
                 .children(model::loading(self.started.elapsed()));
         }
         let monitor = Self::monitor(cx.entity(), start);
-        self.root_keys(window, cx)
+        t.well(self.root_keys(window, cx))
             // Bubble last: Graph and the tab strip stop their own pans first.
             .on_scroll(cx.listener(Self::history_swipe))
             .size_full()
             .gap_0()
-            .map(|root| t.well(root))
             .font_family(ui_font)
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
             .child(t.frame(header.mx(Theme::inset()), false))
+            .children(self.issue_chat_notice(t))
             .children(self.machine_form(t, window, cx))
             .children(self.request_detail(t, cx))
             .child(notices)

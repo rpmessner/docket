@@ -260,6 +260,10 @@ impl Shell {
         if let Err(e) = server::listen(window, cx) {
             drop(writeln!(io::stderr(), "docket window socket: {e}"));
         }
+        Self::desktop_shell(started, window.is_window_active())
+    }
+
+    fn desktop_shell(started: Instant, active: bool) -> Self {
         let journal = match journal::Journal::open() {
             Ok(j) => Some(j),
             Err(e) => {
@@ -270,7 +274,8 @@ impl Shell {
         Self {
             started,
             alerts: alerts::Alerts::desktop(),
-            active: window.is_window_active(),
+            active,
+            chats: issue_chat::Chats::startup(&docket_platform::expand_home("~".into())),
             ..Self::empty(journal)
         }
     }
@@ -341,7 +346,7 @@ impl Shell {
             builds: None,
             slots: None,
             allocation: None,
-            chats: issue_chat::Chats::default(),
+            chats: issue_chat::Chats::for_empty_shell(),
             limits: builds::State::Closed,
             limit_error: None,
             limit_edges: builds::Edges::default(),
@@ -404,6 +409,7 @@ impl Shell {
             self.save_view();
         }
         self.connections.observe(&model.routes);
+        self.chats.configure(&model);
         self.model = Some(model);
         self.refresh_scope();
         self.start_pulls(cx);

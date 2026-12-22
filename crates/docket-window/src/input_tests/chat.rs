@@ -103,6 +103,85 @@ fn fixture(page: &str, width: u16, height: f32) -> Session {
     s
 }
 #[test]
+fn unsupported_launcher_hides_chat_on_the_review_cards() {
+    let home = tempfile::tempdir().unwrap();
+    let declaration = home
+        .path()
+        .join(".config/docket/consumer-contract/launcher.json");
+    fs::create_dir_all(declaration.parent().unwrap()).unwrap();
+    save(declaration, r#"{"version":1}"#).unwrap();
+
+    for page in ["pull-1198", "question-1198", "step-1198"] {
+        let mut s = fixture(page, 1198, 900.);
+        s.bounds("Chat about this");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.chats = crate::issue_chat::Chats::startup(home.path());
+        });
+        s.draw();
+        assert!(!s.visible("Chat about this"), "{page}");
+        s.bounds("Issue chat unavailable.");
+        s.bounds("Update Skills to install a newer coordinator-start, then reopen Docket.");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.chat_fixture(ID, "failed-658");
+        });
+        s.draw();
+        assert!(!s.visible("Retry chat"), "{page}");
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.chat_fixture(ID, "step-1198");
+        });
+        s.draw();
+        s.bounds("Open chat");
+    }
+}
+
+fn install_chat_declaration(s: &mut Session, bin: &std::path::Path) -> tempfile::TempDir {
+    #[derive(serde::Serialize)]
+    struct Declaration {
+        version: u64,
+        executable: std::path::PathBuf,
+        issue_chat: bool,
+    }
+    let home = tempfile::tempdir().unwrap();
+    let declaration = home
+        .path()
+        .join(".config/docket/consumer-contract/launcher.json");
+    fs::create_dir_all(declaration.parent().unwrap()).unwrap();
+    let launcher = bin.join("coordinator-start");
+    save(
+        declaration.clone(),
+        serde_json::to_vec(&Declaration {
+            version: 1,
+            executable: launcher.clone(),
+            issue_chat: true,
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let root = s.dir.path().join("alpha");
+    s.shell.update(&mut s.app, |shell, _| {
+        let model = shell.model.as_mut().unwrap();
+        model.routing.coordinator_start = Some(launcher);
+        model
+            .routing
+            .coordinator_starts
+            .insert(root.clone(), bin.join("herdr-app"));
+        shell.chats = crate::issue_chat::Chats::startup(home.path());
+        shell.chats.configure(model);
+    });
+    s.draw();
+    assert!(!s.visible("Chat about this"));
+    s.bounds("Issue chat unavailable.");
+    s.shell.update(&mut s.app, |shell, _| {
+        let model = shell.model.as_mut().unwrap();
+        model.routing.coordinator_start = None;
+        model.routing.coordinator_starts.remove(&root);
+        shell.chats.configure(model);
+    });
+    save(declaration, r#"{"version":1}"#).unwrap();
+    home
+}
+
+#[test]
 fn issue_chat() {
     if !super::wake::isolated_case("issue_chat", "input_tests::chat::issue_chat") {
         return;
@@ -142,6 +221,9 @@ if test -f "$TMPDIR/pending"; then /bin/rm -f "$TMPDIR/pending"; exit 1; fi"#,
         stub(&bin, body);
         fs::rename(bin.join("gh"), bin.join(name)).unwrap();
     }
+    let home = install_chat_declaration(&mut s, &bin);
+    s.draw();
+    assert!(!s.visible("Issue chat unavailable."));
     save(bin.join("offline"), "").unwrap();
     s.bounds("Chat about this");
     // Keep the existing keyboard order (Close, Move, Approval), then Chat.
@@ -170,9 +252,24 @@ if test -f "$TMPDIR/pending"; then /bin/rm -f "$TMPDIR/pending"; exit 1; fi"#,
     s.bounds("Open chat");
     s.hit("Open chat");
     s.draw();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.chats = crate::issue_chat::Chats::startup(home.path());
+        shell.chat_fixture(ID, "step-1198");
+    });
+    s.draw();
+    s.bounds("Issue chat unavailable.");
+    s.hit("Open chat");
+    s.draw();
+    fs::remove_file(bin.join("chat")).unwrap();
+    s.hit("Open chat");
+    s.draw();
+    assert!(!s.visible("Retry chat"));
     assert_eq!(
         fs::read_to_string(bin.join("calls")).unwrap(),
-        "start\ndo agent.focus --terminal t7\ndo agent.focus --terminal t7\ndo agent.focus --terminal t7\n"
+        concat!(
+            "start\ndo agent.focus --terminal t7\ndo agent.focus --terminal t7\n",
+            "do agent.focus --terminal t7\ndo agent.focus --terminal t7\n"
+        )
     );
 }
 #[test]

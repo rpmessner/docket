@@ -50,6 +50,39 @@ mod tests {
     }
 
     #[test]
+    fn ready_go_accepts_only_the_named_launcher_additions() {
+        for (body, warns) in [
+            (
+                r#"{"version":1,"executable":"/opt/skills/coordinator-start","issue_chat":true}"#,
+                false,
+            ),
+            (r#"{"version":1,"issue_chat":true,"unknown":false}"#, true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            assert!(
+                Command::new("git")
+                    .current_dir(root)
+                    .args(["init", "-q"])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            assert!(run(root, &["init", "--prefix", "test"]).status.success());
+            let config = root.join(".config/docket/consumer-contract");
+            std::fs::create_dir_all(&config).unwrap();
+            std::fs::File::create_new(config.join("launcher.json"))
+                .unwrap()
+                .write_all(body.as_bytes())
+                .unwrap();
+            let out = run(root, &["ready", "--go", "--json"]);
+            assert!(out.status.success(), "{out:?}");
+            let warning = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(warning.contains("dispatch launcher"), warns, "{warning}");
+        }
+    }
+
+    #[test]
     fn ready_go_warns_each_behind_consumer_once_without_changing_stdout() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

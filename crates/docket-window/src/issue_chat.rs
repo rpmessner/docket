@@ -1,12 +1,13 @@
 use crate::{
     Shell, kit,
+    model::Model,
     theme::{Icon, Theme},
 };
 use docket_core::{
     herdr,
-    issue_chat::{self, Chat},
+    issue_chat::{self, Chat, LaunchSupport},
 };
-use gpui::{Div, div, prelude::*, rgb};
+use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 use std::{
     collections::BTreeMap,
     ffi::OsStr,
@@ -39,8 +40,54 @@ type Key = (PathBuf, String);
 pub(super) struct Chats {
     live: BTreeMap<Key, Chat>,
     requests: BTreeMap<Key, Request>,
+    support: Option<LaunchSupport>,
+    executables: BTreeMap<PathBuf, Option<PathBuf>>,
+    #[cfg(test)]
+    assume_supported: bool,
 }
 impl Chats {
+    pub(super) fn startup(home: &Path) -> Self {
+        Self {
+            support: LaunchSupport::read(home),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn for_empty_shell() -> Self {
+        Self {
+            live: BTreeMap::new(),
+            requests: BTreeMap::new(),
+            support: None,
+            executables: BTreeMap::new(),
+            #[cfg(test)]
+            assume_supported: true,
+        }
+    }
+
+    pub(super) fn configure(&mut self, model: &Model) {
+        let Some(support) = &self.support else {
+            return;
+        };
+        for program in model
+            .repos
+            .iter()
+            .filter_map(|repo| model.routing.launcher(&repo.root))
+        {
+            self.executables
+                .entry(program)
+                .or_insert_with_key(|program| support.matching_executable(program));
+        }
+    }
+
+    fn launcher(&self, model: &Model, root: &Path) -> Option<PathBuf> {
+        let program = model.routing.launcher(root)?;
+        #[cfg(test)]
+        if self.assume_supported {
+            return Some(program);
+        }
+        self.executables.get(&program)?.clone()
+    }
+
     pub(super) fn observe(&mut self, snapshot: Option<&herdr::Snapshot>) -> bool {
         let next = snapshot.map_or_else(BTreeMap::new, herdr::Snapshot::issue_chats);
         let changed = next != self.live;
@@ -148,17 +195,25 @@ fn focus_with_path(address: &str, path: Option<&OsStr>) -> Result<(), String> {
 }
 impl Shell {
     fn open_chat(&mut self, key: Key, cx: &mut Context<Self>) {
-        if !self.chats.advance(&key, Event::Press, None) {
+        let launcher = self
+            .model
+            .as_ref()
+            .and_then(|m| self.chats.launcher(m, &key.0));
+        if (launcher.is_none() && !self.chats.live.contains_key(&key))
+            || !self.chats.advance(&key, Event::Press, None)
+        {
             return;
         }
-        let launcher = self.model.as_ref().and_then(|m| m.routing.launcher(&key.0));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let (key, result) = cx
                 .background_spawn(async move {
-                    let result = issue_chat::open(&key.0, &key.1, launcher.as_deref())
-                        .map_err(String::from)
-                        .and_then(|chat| focus(&chat.address).map(|()| chat));
+                    let result = match launcher.as_deref() {
+                        Some(program) => issue_chat::open(&key.0, &key.1, Some(program)),
+                        None => issue_chat::reuse(&key.0, &key.1),
+                    }
+                    .map_err(String::from)
+                    .and_then(|chat| focus(&chat.address).map(|()| chat));
                     (key, result)
                 })
                 .await;
@@ -207,13 +262,55 @@ impl Shell {
         repo.get(id)
             .filter(|ticket| ticket.status() != docket_core::Status::Closed)?;
         let key = (repo.root.clone(), id.to_owned());
+        let can_start = self.chats.launcher(self.model.as_ref()?, &key.0).is_some();
+        let live = self.chats.live.get(&key);
+        if !can_start && live.is_none() {
+            return None;
+        }
         Some(control(
             self.chats.requests.get(&key),
-            self.chats.live.get(&key),
+            live,
+            can_start,
             t,
             cx,
             move |s, cx| s.open_chat(key.clone(), cx),
         ))
+    }
+
+    pub(super) fn issue_chat_notice(&self, t: Theme) -> Option<Div> {
+        const TITLE: &str = "Issue chat unavailable.";
+        const ACTION: &str =
+            "Update Skills to install a newer coordinator-start, then reopen Docket.";
+        let model = self.model.as_ref()?;
+        let unavailable = |root| self.chats.launcher(model, root).is_none();
+        let show = if self.all_projects() {
+            model
+                .active_projects()
+                .any(|(_, repo)| unavailable(&repo.root))
+        } else {
+            self.repo().is_some_and(|repo| unavailable(&repo.root))
+        };
+        show.then(|| {
+            div()
+                .mx(Theme::inset())
+                .my_2()
+                .px_3()
+                .py_2()
+                .flex_none()
+                .border_l(px(2.))
+                .border_color(rgb(t.needs_you))
+                .bg(rgb(t.wash(t.needs_you, 9)))
+                .flex()
+                .flex_wrap()
+                .gap_x_2()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .map(crate::hit!(TITLE))
+                        .child(TITLE),
+                )
+                .child(div().map(crate::hit!(ACTION)).child(ACTION))
+        })
     }
 }
 pub(crate) fn inline((button, error): (Div, Option<Div>)) -> Div {
@@ -227,6 +324,7 @@ pub(crate) fn inline((button, error): (Div, Option<Div>)) -> Div {
 pub(crate) fn control(
     request: Option<&Request>,
     live: Option<&Chat>,
+    can_start: bool,
     t: Theme,
     cx: &Context<Shell>,
     open: impl Fn(&mut Shell, &mut Context<Shell>) + 'static,
@@ -245,7 +343,7 @@ pub(crate) fn control(
     }
     let error = request.and_then(|r| r.error.clone());
     let (label, color, badge) = match live {
-        _ if error.is_some() => ("Retry chat", t.accent, None),
+        _ if can_start && error.is_some() => ("Retry chat", t.accent, None),
         Some(chat) if chat.idle => ("Open chat", t.identity, Some("Idle")),
         Some(_) => ("Open chat", t.colors[1], Some("Live")),
         None => ("Chat about this", t.accent, None),
