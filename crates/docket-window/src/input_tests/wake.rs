@@ -3353,10 +3353,22 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
         assert!(mark.right() <= s.bounds("needs you alpha").origin.x);
         s.hit(repo);
         if repo == "alpha" {
+            let panel = s.bounds("footer panel");
             let warning = s.bounds("coordinator warning");
             let builds = s.bounds("build indicator");
-            assert!(warning.right() < builds.origin.x);
-            assert!(builds.right() <= gpui::px(658.));
+            assert!(
+                warning.right() < builds.left() || warning.bottom() < builds.top(),
+                "warning {warning:?} overlaps Limit {builds:?}"
+            );
+            for cell in [warning, builds] {
+                assert!(
+                    cell.left() >= panel.left()
+                        && cell.right() <= panel.right()
+                        && cell.top() >= panel.top()
+                        && cell.bottom() <= panel.bottom(),
+                    "{cell:?} outside {panel:?}"
+                );
+            }
         } else {
             s.app.update(|cx| {
                 assert!(
