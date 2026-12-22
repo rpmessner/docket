@@ -99,7 +99,7 @@ fn project_focus_shows_the_verified_chat_here() {
         let (coordinator, address) =
             qualified(&machine, data, "project-a", &data.store, &version).unwrap();
         assert_eq!(coordinator, "t7");
-        let command = show(&address);
+        let command = focus_command(&address);
         assert_eq!(
             command.get_args().collect::<Vec<_>>(),
             ["do", "agent.focus", "--terminal", expected]

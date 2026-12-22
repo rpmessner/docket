@@ -2,7 +2,7 @@
 id: docket-xg4.46
 title: "PRs for a brand-new screen can't publish: the check demands a Before picture"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-21
+close_reason: "Pull requests accept a new screen: a Before cell may say new, and the Pictures list shows it with a New label. Merged as pull request 504 at the approved head."
+stage: "end"
 ---
 
 ## For you
