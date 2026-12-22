@@ -552,6 +552,8 @@ fn collision_origin_does_not_change_pull_readiness() {
     }
 }
 
+pub(crate) const ATLAS_REMOTE: &str = "https://github.com/example/atlas";
+
 pub(super) fn fixture_url(project: &str, number: u64) -> String {
     format!("https://github.com/demo/{project}/pull/{number}")
 }

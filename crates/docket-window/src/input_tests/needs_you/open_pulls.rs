@@ -1,6 +1,7 @@
 use super::Session;
-use crate::pulls::tests::open_pulls::{
-    FIRST, OTHER, REMOTE, SECOND, UNRECORDED, seed, seed_other_states,
+use crate::pulls::tests::{
+    ATLAS_REMOTE,
+    open_pulls::{FIRST, OTHER, SECOND, UNRECORDED, seed, seed_other_states},
 };
 
 fn atlas() -> Session {
@@ -13,7 +14,7 @@ fn atlas() -> Session {
             .as_mut()
             .unwrap()
             .remotes
-            .insert(root, docket_core::forge::Remote::parse(REMOTE));
+            .insert(root, docket_core::forge::Remote::parse(ATLAS_REMOTE));
     });
     s.draw();
     s.hit("Decisions");
@@ -38,7 +39,7 @@ fn github_only_pulls_appear_below_waiting_rows_without_approval_actions() {
     s.bounds("Not opened by docket.");
     assert!(!s.visible("Approve") && !s.visible("Record") && !s.visible("Record pull request"));
     for number in [82, 84] {
-        let url = format!("{REMOTE}/pull/{number}");
+        let url = format!("{ATLAS_REMOTE}/pull/{number}");
         s.click_target(&format!("Open on GitHub {url}"));
         assert_eq!(
             s.shell

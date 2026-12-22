@@ -1,10 +1,9 @@
-use super::{HEAD, SAMPLE};
+use super::{ATLAS_REMOTE, HEAD, SAMPLE, fixture_url};
 use crate::pulls::{Cache, Feed, Instant, Pull, forge};
 use docket_core::pull::rules::Rules;
 use std::path::Path;
 
 pub(crate) const BASE: &str = "work/atlas";
-pub(crate) const REMOTE: &str = "https://github.com/example/atlas";
 pub(crate) const FIRST: &str = "Keep saved routes after signing out";
 pub(crate) const UNRECORDED: &str = "Fix typos in the trail guide";
 pub(crate) const SECOND: &str = "Show the last map update";
@@ -12,7 +11,7 @@ pub(crate) const OTHER: &str = "Update the map data license";
 
 pub(crate) fn seed(feed: &mut Feed, root: &Path, extra_waiting: u64) {
     let mut cache = Cache::new(Instant::now());
-    cache.remote = docket_core::forge::Remote::parse(REMOTE);
+    cache.remote = docket_core::forge::Remote::parse(ATLAS_REMOTE);
     cache.rules = Rules::WorkBranch {
         branch: BASE.into(),
         default_branch: Some("main".into()),
@@ -102,14 +101,15 @@ pub(crate) fn seed_other_states(feed: &mut Feed, root: &Path) {
 }
 
 fn row(sample: &str, number: u64, title: &str, head: &str, base: &str) -> Pull {
+    let remote = docket_core::forge::Remote::parse(ATLAS_REMOTE);
     let data = sample
         .replace("\"number\":7", &format!("\"number\":{number}"))
         .replace("Rebuild index", title)
         .replace("feat/test-1.1-index", head)
         .replace("\"main\"", &format!("\"{base}\""))
         .replace(
-            "https://github.com/demo/alpha/pull/7",
-            &format!("{REMOTE}/pull/{number}"),
+            &fixture_url("alpha", 7),
+            &remote.repo().unwrap().pull(number),
         );
     forge::parse(data.as_bytes()).unwrap().pop().unwrap()
 }
