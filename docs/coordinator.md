@@ -98,8 +98,9 @@ wait for a fresh Approve on the tab. Never ask for approval or file a question a
    values. If the branch moves between lookup and merge, stop. Never retry with a substituted SHA.
 3. Fetch, fast-forward the integration worktree, confirm it equals the remote.
 4. In the clean integration worktree, save the verified commit with `sha=$(git rev-parse HEAD)`.
-   Install with `DOCKET_SOURCE_SHA="$sha" cargo install --path crates/docket-cli --locked`.
-   Stop if the install fails, HEAD moves or the worktree becomes dirty.
+   Install with `DOCKET_SOURCE_SHA="$sha" python3 scripts/install.py`.
+   Stop if the install fails, HEAD moves or the worktree becomes dirty. Before the first receipt
+   carrying consumer contract version 1, follow the [consumer rollout](../README.md#consumer-contract).
 5. Relaunch the owner's window so it runs the new build: end the running `docket ui` on his docket
    workspace if open and start it there, silently, from his home folder. Confirm the new PID and
    `source_sha` with `docket ui state`. Only after success, use the installed CLI in the same shell

@@ -210,6 +210,11 @@ impl Inputs<'_> {
 }
 
 impl Snapshot {
+    /// Record the time of a poll that reused this unchanged capacity evidence.
+    pub fn set_observed_at(&mut self, at: Timestamp) {
+        self.at = at;
+    }
+
     /// Use the grants that actually transitioned, not speculative rank output.
     pub(super) fn finish(&mut self, occupied: &[Occupied], lines: &[WaitLine]) {
         self.free_after = self.total.saturating_sub(occupied.len());

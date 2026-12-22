@@ -2,7 +2,7 @@
 id: docket-1ph.9
 title: "Review desk does not fit the sidebar's real width, and its heading is drawn as a one-tab tab bar"
 type: bug
-status: in_progress
+status: closed
 priority: 0
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-1ph.8
 labels: ["design"]
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-21
+close_reason: "Merged as pull request 498: the Review desk has a Queues menu and queue/item tabs in place of the second tab bar, per the owner pick Queue and item tabs; gate exit 0 at 61fe8d89."
+stage: "end"
 ---
 
 ## For you

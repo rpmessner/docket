@@ -4,7 +4,10 @@ use crate::{
     valid_id,
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[cfg(test)]
 mod tests;
@@ -133,7 +136,9 @@ fn read_loop_at(path: &Path, ticket: &str) -> Result<LoopRecord, RepositoryError
         ));
     }
     let text = fs::read_to_string(path).map_err(|e| io(path, e))?;
-    parse(ticket, &text).map_err(|reason| invalid(path, reason))
+    let mut record = parse(ticket, &text).map_err(|reason| invalid(path, reason))?;
+    record.expand_paths(docket_platform::expand_home);
+    Ok(record)
 }
 
 fn parse(ticket: &str, text: &str) -> Result<LoopRecord, String> {
@@ -237,6 +242,21 @@ fn terminal_address(token: &str) -> bool {
 }
 
 impl LoopRecord {
+    fn expand_paths(&mut self, expand_home: impl Fn(PathBuf) -> PathBuf) {
+        for value in [&mut self.worktree, &mut self.brief, &mut self.report]
+            .into_iter()
+            .flatten()
+            .filter(|value| value.as_str() == "~" || value.starts_with("~/"))
+        {
+            let expanded = expand_home(PathBuf::from(value.as_str()));
+            if expanded.is_absolute()
+                && let Ok(expanded) = expanded.into_os_string().into_string()
+            {
+                *value = expanded;
+            }
+        }
+    }
+
     /// The checked-out work named by the launcher, excluding detached journals.
     pub(crate) fn build_checkout(&self) -> Option<(&Path, &str, &str)> {
         Some((
@@ -246,20 +266,24 @@ impl LoopRecord {
         ))
     }
 
-    pub(crate) fn abandoned(&self) -> bool {
-        self.stage_log
-            .iter()
-            .rev()
-            .find(|entry| entry.to.is_some())
-            .is_some_and(|entry| {
-                // Dispatch's unchanged retire writes this after removing the worktree and branch.
-                entry.to.as_deref() == Some("end")
-                    && entry.reason.as_deref() == Some("retired without a pull request")
-                    && entry
-                        .evidence
-                        .as_deref()
-                        .is_some_and(|evidence| evidence.starts_with("retire --"))
-            })
+    /// Dispatch records design retirement intent before it removes the checkout.
+    /// Neither marker proves the build is gone; the collision reader checks that separately.
+    pub(crate) fn retiring(&self) -> bool {
+        self.retiring_design_tip
+            .as_deref()
+            .is_some_and(crate::pull::valid_head)
+            || self
+                .stage_log
+                .iter()
+                .rfind(|entry| entry.kind == "stage")
+                .is_some_and(|entry| {
+                    entry.to.as_deref() == Some("end")
+                        && entry
+                            .evidence
+                            .as_deref()
+                            .and_then(|evidence| evidence.split_ascii_whitespace().next())
+                            == Some("retire")
+                })
     }
 
     /// The destination and off-graph flag of the last stage move. Events do not move a build.
