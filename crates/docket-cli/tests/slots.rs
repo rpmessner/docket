@@ -3075,6 +3075,17 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
 
     #[test]
     fn a_waiting_design_round_leaves_only_until_its_pick_is_withdrawn() {
+        #[derive(Deserialize)]
+        struct Proposal {
+            id: String,
+        }
+        #[derive(Deserialize)]
+        struct Ready {
+            id: String,
+            pickup: String,
+            why: String,
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         project(&home, &home, "apple");
@@ -3088,7 +3099,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             "https://github.com/test/apple/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/{id}/badge/a.png?raw=true"
         );
         let options = format!(r#"{{"Blue":{{"badge":{{"after":"{image}"}}}},"Neither":{{}}}}"#);
-        let proposal: serde_json::Value = serde_json::from_slice(&ok(
+        let proposal: Proposal = serde_json::from_slice(&ok(
             &home,
             &home,
             &[
@@ -3115,14 +3126,13 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         ))
         .unwrap();
         assert!(read(&home, &home).waiting.is_empty());
-        let rows: Vec<serde_json::Value> =
+        let rows: Vec<Ready> =
             serde_json::from_slice(&ok(&home, &home, &["ready", "--go", "--json"])).unwrap();
-        let row = rows.iter().find(|row| row["id"] == id).unwrap();
-        assert_eq!(row["pickup"], "needs_design");
-        assert_eq!(row["why"], "pending");
+        let row = rows.iter().find(|row| row.id == id).unwrap();
+        assert_eq!(row.pickup, "needs_design");
+        assert_eq!(row.why, "pending");
 
-        let question = proposal["id"].as_str().unwrap();
-        ok(&home, &home, &["question", "withdraw", question]);
+        ok(&home, &home, &["question", "withdraw", &proposal.id]);
         assert_eq!(read(&home, &home).waiting[0].ticket, id);
         assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
     }
