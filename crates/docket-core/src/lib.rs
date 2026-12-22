@@ -30,6 +30,7 @@ pub mod stalled;
 pub mod status;
 pub mod store_paths;
 mod ticket;
+pub mod ticket_pictures;
 pub mod updater;
 pub mod updater_schedule;
 pub mod work_approval;

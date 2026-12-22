@@ -163,6 +163,36 @@ impl Shell {
     }
 }
 impl Loader {
+    pub(crate) async fn ticket_picture(
+        self: Arc<Self>,
+        root: PathBuf,
+        url: String,
+        executor: gpui::BackgroundExecutor,
+    ) -> Result<Arc<RenderImage>, &'static str> {
+        use docket_core::ticket_pictures::{self, Attachment};
+        #[cfg(test)]
+        use tests::picture_pool;
+
+        let permit = turn(picture_pool(), Visibility::default(), true).await;
+        executor
+            .spawn(async move {
+                let _permit = permit;
+                match ticket_pictures::attachment(&root, &url)
+                    .map_err(|_invalid| "Image unavailable")?
+                {
+                    Attachment::Local(file) => decode_local_file(file, &url),
+                    Attachment::PrAssets => read_picture(
+                        self.dir.as_deref().ok_or("No state directory")?,
+                        &url,
+                        self.path.as_deref(),
+                        &self.roots,
+                    ),
+                }
+                .map_err(Failure::viewer_message)
+            })
+            .await
+    }
+
     pub(crate) async fn picture(
         self: Arc<Self>,
         url: &str,

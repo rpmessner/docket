@@ -575,6 +575,7 @@ impl Shell {
             self.prepare_step_images(cx);
         }
         self.prepare_pull_order(w, cx);
+        self.prepare_defect_pictures(cx);
         let desk = self.desk_frame(t, cx);
         let layout = self.desk.layout;
         let right_active = layout.decisions() || layout.reading();

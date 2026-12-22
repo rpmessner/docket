@@ -162,8 +162,13 @@ fn decode_picture(bytes: &[u8]) -> Result<Arc<RenderImage>, Failure> {
 }
 
 pub(super) fn read_local_picture(root: &Path, relative: &str) -> Result<Arc<RenderImage>, Failure> {
+    let file = docket_core::evidence::open_local(root, relative)
+        .map_err(|_unreadable| Failure::LocalMissing(relative.to_owned()))?;
+    decode_local_file(file, relative)
+}
+
+fn decode_local_file(file: fs::File, relative: &str) -> Result<Arc<RenderImage>, Failure> {
     let missing = |_error: std::io::Error| Failure::LocalMissing(relative.to_owned());
-    let file = docket_core::evidence::open_local(root, relative).map_err(missing)?;
     let meta = file.metadata().map_err(missing)?;
     if !meta.is_file() {
         return Err(Failure::LocalMissing(relative.to_owned()));
