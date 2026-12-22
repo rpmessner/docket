@@ -1,7 +1,6 @@
 use std::fs::Metadata;
 
-/// Identity, size and change times from one open file's metadata.
-/// Use on append-only files; growth does not prove a prefix is unchanged on other files.
+/// Identity, size and change times from filesystem metadata.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileStamp {
     identity: (u64, u64),
@@ -33,6 +32,7 @@ impl FileStamp {
         None
     }
 
+    /// Only append-only files may use growth as evidence of an unchanged prefix.
     #[must_use]
     pub fn grew_since(self, old: Self) -> bool {
         self.identity == old.identity && self.len > old.len
