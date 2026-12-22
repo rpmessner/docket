@@ -12,7 +12,7 @@ use docket_core::{
         collision::{PullPin, PullRoster, Settlement, Target},
         reading::Standing,
     },
-    stalled::{Accounted, Evidence},
+    stalled::{Accounted, Evidence, Slotted},
     steps::Steps,
 };
 use docket_platform::checkout;
@@ -177,7 +177,26 @@ struct SlotWait<'a> {
     job: JobKind,
 }
 
-#[derive(Serialize)]
+fn slot_waits<'a>(
+    repo: &'a Repository,
+    slots: &Slotted,
+    owns: &dyn Fn(&str) -> bool,
+) -> Vec<SlotWait<'a>> {
+    slots
+        .iter()
+        .filter_map(|(id, standing)| {
+            let Standing::Waiting { job, .. } = standing else {
+                return None;
+            };
+            repo.get(id).filter(|_| owns(id)).map(|ticket| SlotWait {
+                ticket: &ticket.id,
+                job: *job,
+            })
+        })
+        .collect()
+}
+
+#[derive(Default, Serialize)]
 struct Report<'a> {
     #[serde(flatten)]
     board: Board<'a>,
@@ -188,6 +207,13 @@ struct Report<'a> {
 }
 
 impl Report<'_> {
+    fn parked() -> Self {
+        Self {
+            board: Board::parked(),
+            ..Self::default()
+        }
+    }
+
     fn human(&self, mut out: impl Write) -> io::Result<()> {
         for note in &self.skipped {
             writeln!(out, "{note}")?;
@@ -230,19 +256,11 @@ impl Report<'_> {
 }
 
 pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result<(), CliError> {
-    let mut skipped = Vec::new();
     let config = Config::read()?;
     if config.is_parked(&repo.root) {
-        return show(
-            &Report {
-                board: Board::parked(),
-                tickets: Vec::new(),
-                skipped,
-                slot_waits: Vec::new(),
-            },
-            json,
-        );
+        return show(&Report::parked(), json);
     }
+    let mut skipped = Vec::new();
     let holds = repo.observed_holds(&config.repos);
     let main = Repository::main_checkout(&repo.root)?;
     // Questions and steps live in the clone store, so a checkout folder says nothing.
@@ -304,19 +322,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
             &slots,
         )?;
         board.observe_parked_holds(&holds, &config, evidence.terminals.is_some(), &owns);
-        let slot_waits = slots
-            .iter()
-            .filter_map(|(id, standing)| match standing {
-                Standing::Waiting { job, .. } if owns(id) && repo.get(id).is_some() => {
-                    Some(SlotWait {
-                        ticket: id,
-                        job: *job,
-                    })
-                }
-                _ => None,
-            })
-            .collect();
-        (states, board, slot_waits)
+        (states, board, slot_waits(repo, &slots, &owns))
     } else {
         (
             docket_core::stalled::account_slotted(repo, &evidence, jiff::Timestamp::now(), &slots),

@@ -2785,6 +2785,17 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
 
     #[test]
     fn stalled_slot_waits_name_a_fix_round_without_listing_occupied_slots() {
+        #[derive(Deserialize)]
+        struct Report {
+            slot_waits: Vec<SlotWait>,
+        }
+        #[derive(Debug, Eq, PartialEq, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct SlotWait {
+            ticket: String,
+            job: String,
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         project(&home, &home, "apple");
@@ -2795,9 +2806,8 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         let occupied = read(&home, &home);
         assert_eq!(occupied.running, Some(1));
         assert_eq!(tickets(&occupied.granted), [granted.as_str()]);
-        let report: serde_json::Value =
-            serde_json::from_slice(&ok(&home, &home, &["stalled", "--json"])).unwrap();
-        assert!(report.get("slot_waits").is_none(), "{report}");
+        let report = String::from_utf8(ok(&home, &home, &["stalled", "--json"])).unwrap();
+        assert!(!report.contains("\"slot_waits\":"), "{report}");
 
         let fix = go(&home, &home, &[]);
         herdr(&home, &[(&running, "working"), (&fix, "done")]);
@@ -2813,11 +2823,14 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             .join(docket_core::slots::history::LOCK);
         std::fs::remove_file(&lock).unwrap();
 
-        let report: serde_json::Value =
+        let report: Report =
             serde_json::from_slice(&ok(&home, &home, &["stalled", "--json"])).unwrap();
         assert_eq!(
-            report["slot_waits"],
-            serde_json::json!([{ "ticket": fix, "job": "fix_round" }])
+            report.slot_waits,
+            [SlotWait {
+                ticket: fix,
+                job: "fix_round".into(),
+            }]
         );
         assert!(!lock.exists(), "stalled must not run capacity ranking");
     }
