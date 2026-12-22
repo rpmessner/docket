@@ -214,6 +214,19 @@ pub enum CollisionVerdict {
     },
 }
 
+impl CollisionVerdict {
+    pub(super) fn permits_start(&self) -> bool {
+        match self {
+            Self::Clear => true,
+            Self::UnknownFootprint {
+                candidate,
+                blockers,
+            } => *candidate && blockers.is_empty(),
+            Self::ExactOverlap { .. } | Self::UnavailableRoster { .. } => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct CollisionObservation {
     pub target: Option<Target>,

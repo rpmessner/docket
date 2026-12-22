@@ -1581,18 +1581,127 @@ fn an_unknown_footprint_serializes() {
     if !exhaustive_enabled() {
         return;
     }
+    const UNKNOWN_FIRST: Ticket = Ticket { id: A.id, ..U };
     let bounds = Bounds {
-        tickets: &[A, U],
+        tickets: &[UNKNOWN_FIRST, B],
         ..PAIR
     };
-    let found = checked(&bounds, &[], 231, 707);
-    // Known gap, reported with the skill: decision 3 lets an unknown candidate
-    // with no other work in flight start, but enforcement grants only a clear
-    // verdict. If this fails the gap is closed: update the known gaps.
-    assert!(
-        !found.reached.contains_key(&Reached::UnknownGranted),
-        "an unknown footprint was granted: update the known gaps"
+    checked(
+        &bounds,
+        &[
+            Reached::UnknownGranted,
+            Reached::GrantAfterLanding,
+            Reached::GrantAfterDiscard,
+        ],
+        8_829,
+        40_379,
     );
+}
+
+#[test]
+fn an_unknown_footprint_can_start_alone() {
+    let bounds = Bounds {
+        tickets: &[U],
+        ..PAIR
+    };
+    let sys = bounds.start();
+    let snapshot = evidence(&sys.world, sys.ticks, &[]);
+    let reading = locked_read(&bounds, &sys, &[], &snapshot, true, None).unwrap();
+    let [grant] = reading.granted.as_slice() else {
+        panic!("expected one grant, got {:?}", reading.granted);
+    };
+    assert_eq!(grant.ticket, U.id);
+    let pin = grant.admission.as_ref().unwrap();
+    assert!(!pin.footprint.complete);
+
+    let redeemed = locked_read(
+        &bounds,
+        &sys,
+        &reading.lines,
+        &snapshot,
+        true,
+        Some(Action::Redeem {
+            ticket: U.id,
+            job: JobKind::New,
+            id: pin.id,
+            as_self: false,
+        }),
+    )
+    .unwrap();
+    let admission = redeemed.admission.unwrap();
+    assert_eq!(admission.action_refusal, None);
+    assert_eq!(admission.launching[0].admission, *pin);
+}
+
+#[test]
+fn an_unknown_footprint_waits_behind_disjoint_work() {
+    const KNOWN: Ticket = Ticket {
+        id: "docket-1",
+        ..C
+    };
+    let bounds = Bounds {
+        tickets: &[KNOWN, U],
+        ..PAIR
+    };
+    let mut sys = bounds.start();
+    change(&mut sys.world, Step::Edit(0));
+    let snapshot = evidence(&sys.world, sys.ticks, &[]);
+    let reading = locked_read(&bounds, &sys, &[], &snapshot, true, None).unwrap();
+    assert!(!reading.granted.iter().any(|grant| grant.ticket == U.id));
+    let admission = reading.admission.unwrap();
+    assert!(matches!(
+        &admission.waits[U.id],
+        collision::CollisionVerdict::UnknownFootprint {
+            candidate: true,
+            blockers,
+        } if blockers.iter().any(|blocker| blocker.source == KNOWN.id)
+    ));
+}
+
+#[test]
+fn an_unblocked_unknown_footprint_queues_when_there_is_no_capacity() {
+    let bounds = Bounds {
+        total: 0,
+        tickets: &[U],
+        ..PAIR
+    };
+    let sys = bounds.start();
+    let snapshot = evidence(&sys.world, sys.ticks, &[]);
+    let reading = locked_read(&bounds, &sys, &[], &snapshot, true, None).unwrap();
+    assert!(reading.granted.is_empty());
+    assert!(
+        reading
+            .admission
+            .is_none_or(|admission| admission.waits.is_empty())
+    );
+    assert_eq!(reading.waiting[0].ticket, U.id);
+}
+
+#[test]
+fn an_unknown_grant_blocks_a_disjoint_candidate_in_the_same_read() {
+    const KNOWN: Ticket = Ticket {
+        id: "docket-4",
+        ..C
+    };
+    let bounds = Bounds {
+        tickets: &[U, KNOWN],
+        ..PAIR
+    };
+    let sys = bounds.start();
+    let snapshot = evidence(&sys.world, sys.ticks, &[]);
+    let reading = locked_read(&bounds, &sys, &[], &snapshot, true, None).unwrap();
+    let [grant] = reading.granted.as_slice() else {
+        panic!("expected one grant, got {:?}", reading.granted);
+    };
+    assert_eq!(grant.ticket, U.id);
+    let admission = reading.admission.unwrap();
+    assert!(matches!(
+        &admission.waits[KNOWN.id],
+        collision::CollisionVerdict::UnknownFootprint {
+            candidate: false,
+            blockers,
+        } if blockers.iter().any(|blocker| blocker.source == U.id)
+    ));
 }
 
 /// `gh pr list` fails and recovers at any point.

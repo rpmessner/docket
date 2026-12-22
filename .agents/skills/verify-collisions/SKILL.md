@@ -37,7 +37,7 @@ Milestones each search must reach, so a pass is not vacuous: the second overlapp
 | `two_tickets_one_shared_path_without_discards` (gate) | 2 tickets on `shared.rs`, total 2 | 2,879, 13,525 |
 | `two_tickets_one_shared_path` | + unmerged closes and discards | 7,265, 33,254 |
 | `a_disjoint_third_ticket_shares_the_machine` | + a third ticket on `other.rs` that only builds | 424,481, 2,795,350 |
-| `an_unknown_footprint_serializes` | a prose-only Touches whose build edits `shared.rs` | 231, 707 |
+| `an_unknown_footprint_serializes` | a prose-only Touches ranks first and claims unknown; a second ticket edits the same file | 8,829, 40,379 |
 | `a_forge_outage_releases_nothing` | `gh pr list` fails and recovers at any step | 39,762, 222,084 |
 | `a_reader_with_older_evidence` | one `docket capacity` reads Git and the forge, then takes the lock any number of steps later | 165,452, 863,626 |
 | `grants_lapse_and_rosters_age` | 5-minute clock steps; grants lapse, rosters age | 91,009, 598,433 |
@@ -47,9 +47,8 @@ A pass says nothing beyond these: one project and target, at most three tickets,
 
 ### Known gaps the check pins
 
-Both hold in today's code and are asserted so a fix is noticed. Do not change the properties to absorb them without the owner's decision.
+The remaining gap is asserted so a fix is noticed. Do not change the properties to absorb it without the owner's decision.
 
-1. **An unknown footprint is never granted.** Decision 3 says "An unknown candidate alone may start with an unknown claim", but `AdmissionGrant::checked` accepts only `CollisionVerdict::Clear`, and `evaluate` returns `UnknownFootprint { candidate: true }` for a candidate without `Paths:` even with nothing else in flight. Under enforcement such a ticket waits forever. Safe, but not live. `an_unknown_footprint_serializes` asserts `UnknownGranted` is never reached.
 2. **A late `launch-failed` plus a stale reader grants an overlap.** Shortest path (from `a_late_launch_failure_needs_fresh_evidence`):
    1. docket-1 is granted; a slow `docket capacity` reads Git and the forge and waits for the lock.
    2. docket-1's launcher redeems, proves no start, runs `launch-failed`; docket-2 is granted and redeemed.
@@ -103,7 +102,7 @@ Sync: `55b1b39a69c76835d2183edd9acc6d1a406de80d`. Diff these paths from sync bef
 
 In disposable scratch edits to `reading.rs`, one at a time, with the same command:
 
-- In `AdmissionRank::offer_checked`, replace `self.claims.push(Claim { .. })` with `drop(Claim { .. })`. Expect every search but `an_unknown_footprint_serializes` to fail with `docket-1 holds a grant while docket-2 holds a grant` after one read.
+- In `AdmissionRank::offer_checked`, replace `self.claims.push(Claim { .. })` with `drop(Claim { .. })`. Expect the searches to stop after the first read (`no merge was audited`), and `an_unknown_grant_blocks_a_disjoint_candidate_in_the_same_read` to report two grants instead of one.
 - In `claims`, change `if active || !transferred` to `if active || transferred`. Expect `docket-2 holds a grant while docket-1 has uncommitted edits` after 7 steps: the stopped build's claim is dropped before its handoff.
 - In `act`, change `.filter(|pin| pin.id == id && record.job == job)` to `.filter(|_pin| record.job == job)`. Expect `a launcher holding grant Some(5) for docket-1 redeemed grant Some(14)` after 8 steps.
 

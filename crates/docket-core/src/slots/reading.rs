@@ -2001,7 +2001,7 @@ fn enforced_waits(
         enforced(admission.projects, &job.project) && !ranked.pins.contains_key(&job.ticket)
     }) {
         if let Some(observation) = admission.score(job, records) {
-            if observation.verdict != CollisionVerdict::Clear {
+            if !observation.verdict.permits_start() {
                 ranked
                     .waits
                     .insert(job.ticket.clone(), observation.verdict.clone());
