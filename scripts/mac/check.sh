@@ -7,6 +7,10 @@ if [[ $# -gt 1 || ( $# -eq 1 && $1 != --full ) ]]; then
 fi
 cd "$(dirname "$0")/../.." || exit 1
 export CARGO_BUILD_WARNINGS=deny
+if [[ $(uname -s) == Darwin ]]; then
+    # Test inherits dev. Shrink __eh_frame for ld64's 24-bit unwind offsets.
+    export CARGO_PROFILE_DEV_OPT_LEVEL=1
+fi
 
 check_tools() {
     rustup update stable --no-self-update || return

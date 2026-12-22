@@ -276,6 +276,12 @@ stable and sets it as default. If Metal is missing, Xcode downloads the Metal
 toolchain. Confirm that setup is permitted before running. Use no owner data
 or credentials.
 
+The Mac check uses optimization level 1 for Cargo's dev and test profiles to
+keep `__eh_frame` below the linker's 16 MiB limit. For direct Mac builds, prefix
+`cargo build` or `cargo test` with `CARGO_PROFILE_DEV_OPT_LEVEL=1`. Line tables
+and panic unwinding stay enabled, but optimized code can be harder to step
+through in a debugger. This does not change the release profile.
+
 Without `--full`, the script checks Rust, Xcode, the SDK and Metal, builds
 both M1 variants, reads docket-lqi with each, compiles workspace tests and
 runs platform tests. A failure skips subsequent default steps. `--full` adds
