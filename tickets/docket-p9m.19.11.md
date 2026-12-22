@@ -2,7 +2,7 @@
 id: docket-p9m.19.11
 title: "Collisions: a late launch-failed after edits cannot free the file"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-22
+close_reason: "Merged as pull request 510: launch-failed refuses after the build has edited its worktree and keeps the file claim; the formal check now requires it, and gap 2 left the known gaps."
+stage: "end"
 ---
 
 ## For you

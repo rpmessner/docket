@@ -2,7 +2,7 @@
 id: docket-nwi.42
 title: "Loop record paths that start with ~/ are expanded when docket reads them"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-22
+close_reason: "Merged as pull request 508: builds recorded with ~/ paths in their loop records now get their notices and collision claims, since docket expands the home path when it reads them."
+stage: "end"
 ---
 
 ## For you

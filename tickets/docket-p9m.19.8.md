@@ -2,7 +2,7 @@
 id: docket-p9m.19.8
 title: "Pull observations drop a row when another process briefly holds their lock"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-22
+close_reason: "Merged as pull request 509: pull observations wait for the records lock instead of failing, and report recording errors."
+stage: "end"
 ---
 
 ## For you
