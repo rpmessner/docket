@@ -5,6 +5,7 @@ use docket_core::{
     coordinator::global::Global,
     herdr::{Build, Snapshot, Turn},
 };
+use docket_platform::Appearance::{Dark, Light};
 use gpui::{MouseMoveEvent, PlatformInput};
 use std::{fs, io::Write, path::Path};
 
@@ -227,6 +228,33 @@ fn epic_footer_names_its_start_action() {
                 "docket: 2 of 3",
             ],
         );
+    }
+}
+
+#[test]
+fn full_stalled_label_fits_inside_button_at_both_footer_widths() {
+    for (width, appearance) in [(1198., Dark), (658., Light)] {
+        let mut s = fixture(width);
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.model.as_mut().unwrap().theme = crate::theme::Theme::default()
+                .resolve(Some(appearance))
+                .pinned();
+            cx.notify();
+        });
+        s.draw();
+        let button = s.bounds("stalled chip");
+        s.app.update(|cx| {
+            let label = &cx.global::<super::TextTargets>().0["stalled label"];
+            assert_eq!(label.text(), "2 stalled");
+            let text = label.bounds();
+            assert!(
+                text.left() >= button.left()
+                    && text.right() <= button.right()
+                    && text.top() >= button.top()
+                    && text.bottom() <= button.bottom(),
+                "{width}px {appearance:?}: label {text:?} outside button {button:?}"
+            );
+        });
     }
 }
 

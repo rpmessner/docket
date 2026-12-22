@@ -151,6 +151,24 @@ fn stalled_lane_filter_and_chip_use_the_same_four_tickets() {
 }
 
 #[test]
+fn stalled_button_disappears_when_live_build_read_becomes_unknown() {
+    for width in [1198., 658.] {
+        let mut s = fixture(width, false);
+        s.bounds("4 stalled");
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.set_builds(Err(std::io::Error::other("Herdr unavailable")));
+            cx.notify();
+        });
+        s.draw();
+        s.bounds("footer panel");
+        assert!(
+            !s.visible("stalled chip"),
+            "{width}px: stalled button still visible after losing the live build read"
+        );
+    }
+}
+
+#[test]
 fn handoff_shelf_names_each_ticket_next_action() {
     let mut s = fixture(658., false);
     s.bounds("Coordinator handoff (6)");
@@ -178,6 +196,17 @@ fn unreadable_hold_and_question_are_blocked_on_board_and_list() {
         s.bounds("List harbor-13 Blocked");
         s.bounds(&format!("List harbor-13 · {warning}"));
     }
+}
+
+#[test]
+fn unreadable_question_does_not_increase_stalled_count() {
+    let mut s = fixture(658., true);
+    s.bounds("Question unreadable harbor-13");
+    assert!(
+        !s.visible("5 stalled"),
+        "expected the unreadable question to stay out of the stalled count, but saw 5 stalled"
+    );
+    s.bounds("4 stalled");
 }
 
 fn rank_claim(s: &mut Session, stopped: bool) {
