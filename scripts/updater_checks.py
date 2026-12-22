@@ -20,7 +20,7 @@ from managed import bind, check_bindings, prepare, rollback_bindings
 import schedule_os
 from updater import RollbackFailed, Target, Updater, Waiting
 from updater_hc import DesktopUnreachable, MalformedReceipt
-from updater_schedule import SchedulePoller
+from updater_schedule import ConsumerComponents, SchedulePoller
 
 
 
@@ -442,6 +442,15 @@ class ScheduleRollout(unittest.TestCase):
         self.source = self.home / 'official-source'
         self.source.mkdir()
         self.git('init', '-q', '-b', 'main')
+        contract_path = Path('crates/docket-core/src/consumer_contract.json')
+        contract = self.source / contract_path
+        contract.parent.mkdir(parents=True)
+        contract.write_bytes((Path(__file__).resolve().parent.parent / contract_path).read_bytes())
+        self.git('add', str(contract_path))
+        self.declarations = self.home / '.config/docket/consumer-contract'
+        self.declarations.mkdir(parents=True)
+        for consumer in ('launcher', 'guard-hook'):
+            (self.declarations / f'{consumer}.json').write_text('{"version":1}')
         self.rev1 = self.commit_on('main', 1)
         self.git('checkout', '-q', '-b', 'integration')
         self.rev2 = self.commit_on('integration', 2)
@@ -846,6 +855,72 @@ sys.exit(2)
         self.assertEqual(run3.returncode, 2)
         self.assertIn('incompatible updater', run3.stderr)
         self.assertEqual(self.installed_target(), Target(1, self.rev1))
+
+    def test_scheduled_contract_waits_name_the_consumer_and_keep_the_running_build(self):
+        cli = os.environ['DOCKET_TEST_CLI']
+        script = Path(__file__).with_name('updater_schedule.py')
+        cmd = [sys.executable, '-c', AS_LINUX, str(script), '--trigger', 'timer',
+               '--cli', cli, '--source', str(self.source), '--hc', str(self.hc)]
+        desktop_data = self.home / 'desktop-data'
+        desktop_data.mkdir(mode=0o700)
+
+        def poll():
+            result = subprocess.run(cmd, text=True, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            status = json.loads((update_root() / 'schedule-status.json').read_text())
+            registry = json.loads(subprocess.check_output(
+                [cli, 'updater', 'check-ins', '--json'],
+                env=dict(os.environ, XDG_DATA_HOME=str(desktop_data))))
+            return result.stderr, status, registry['machines'][0]
+
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        self.git('checkout', '-q', 'integration')
+        path = self.source / 'crates/docket-core/src/consumer_contract.json'
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), version=2)))
+        self.git('add', str(path))
+        rev = self.commit_on('integration', 4)
+        self.set_desktop(receipt=dict(version=1, generation=2, source_sha=rev))
+        state = json.loads(self.hc_state.read_text())
+        state['checkin'] = [cli, str(desktop_data)]
+        self.hc_state.write_text(json.dumps(state))
+
+        (self.declarations / 'guard-hook.json').unlink()
+        for file, name, code, reported in (
+                ('launcher', 'dispatch launcher', 'waiting_fork', 'declares version 1'),
+                ('guard-hook', 'guard hook', 'waiting_hook', 'declares no version')):
+            with self.subTest(consumer=file):
+                stderr, status, report = poll()
+                self.assertIn(f'{name} {reported}', stderr)
+                self.assertIn('contract version 2', stderr)
+                self.assertEqual(status['consumer'], name)
+                self.assertEqual(report['error_code'], code)
+                self.assertEqual(report['running_sha'], self.rev1)
+                self.assertEqual(self.installed_target(), Target(1, self.rev1))
+                (self.declarations / f'{file}.json').write_text('{"version":2}')
+
+        stderr, status, report = poll()
+        self.assertEqual(stderr, '')
+        self.assertEqual((status['status'], report['stage']), ('current', 'current'))
+        self.assertEqual(self.installed_target(), Target(2, rev))
+
+    def test_relaunch_checks_the_declaration_again_after_staging(self):
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        components = ConsumerComponents()
+        poller = SchedulePoller(
+            Path(os.environ['DOCKET_TEST_CLI']), update_root(), self.source, components, self,
+            hc=str(self.hc), integration_refs=('refs/heads/integration',),
+            platform='linux', os_runner=self.os_cmds.append, preflight=components,
+        )
+        self.window = 'Open'
+        self.set_desktop(receipt=dict(version=1, generation=2, source_sha=self.rev2))
+        self.assertEqual(poller.trigger('Timer'), 'Scheduled')
+        self.assertEqual(poller.worker.state, 'Ready')
+        (self.declarations / 'guard-hook.json').unlink()
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(poller.relaunch(), 'Waiting')
+        self.assertIn('guard hook', err.getvalue())
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+        self.assertEqual(self.starts, [])
 
     def test_staged_status_preserves_ready_since_and_relaunch_handoff(self):
         clock = [1_700_000_000]
