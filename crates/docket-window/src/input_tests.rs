@@ -32,6 +32,7 @@ mod menu;
 mod mermaid;
 mod messages;
 mod needs_you;
+mod open_build;
 mod pairing;
 mod pane_pulls;
 mod projects;

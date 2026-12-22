@@ -156,7 +156,7 @@ test ! -f "$TMPDIR/app-down""#,
     fs::rename(bin.join("gh"), bin.join("herdr-app")).expect("app");
 }
 
-fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
+pub(super) fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
     let mut executable = env::current_exe().expect("runner");
     if test == "coordinator_controls" {
         let dir = bin.path().join("running docket");
