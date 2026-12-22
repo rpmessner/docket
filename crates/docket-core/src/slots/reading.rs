@@ -317,9 +317,9 @@ impl Record {
         matches!(self.state, State::Granted | State::Launching) && self.job.finishing()
     }
 
-    /// A running `--self` build holds its slot even without a working terminal.
+    /// A granted `--self` build holds its slot even without a working terminal.
     fn holds_self(&self) -> bool {
-        self.state == State::Running && self.job == JobKind::SelfBuild
+        self.state == State::Running && self.job == JobKind::SelfBuild && !self.ungranted
     }
 
     fn self_finished(&self, ticket_done: bool, report: Option<u64>) -> bool {
@@ -2269,7 +2269,7 @@ pub fn standings(history: &[WaitLine], now: Timestamp) -> BTreeMap<String, Stand
                     }
                 }
                 State::Granted => Standing::Granted(record.job),
-                State::Running if record.job == JobKind::SelfBuild => Standing::SelfBuild,
+                State::Running if record.holds_self() => Standing::SelfBuild,
                 State::NotStartable
                 | State::Launching
                 | State::Starting
