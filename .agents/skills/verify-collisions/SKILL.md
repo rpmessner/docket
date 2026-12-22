@@ -15,7 +15,7 @@ From the repository root, with mise Rust and the locked dependencies cached:
 timeout 900 bash .agents/skills/verify-collisions/verify-collisions.sh
 ```
 
-About 4–5 minutes after the release build, most of it in `a_disjoint_third_ticket_shares_the_machine`. Tested with Rust 1.100. `scripts/gate.sh` runs the smallest search (`two_tickets_one_shared_path_without_discards`, ~6 s in debug) through the normal workspace tests; the rest are `#[ignore]`d and run only here. There is no separate model checker: the search is Rust tests in `crates/docket-core/src/slots/reading/collision_model.rs`.
+About 4–5 minutes after the release build, most of it in `a_disjoint_third_ticket_shares_the_machine`. Tested with Rust 1.100. `scripts/gate.sh` runs the smallest search (`two_tickets_one_shared_path_without_discards`, ~6 s in debug) through the normal workspace tests; the rest return early unless `DOCKET_COLLISION_EXHAUSTIVE=1`, which the script sets. There is no separate model checker: the search is Rust tests in `crates/docket-core/src/slots/reading/collision_model.rs`.
 
 ## What is checked
 

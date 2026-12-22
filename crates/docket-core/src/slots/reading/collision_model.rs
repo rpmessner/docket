@@ -338,7 +338,7 @@ fn pulls(bounds: &Bounds, prs: &[(Tree, Pr)], landed: u8) -> (Vec<RetainedPull>,
     for (index, (_, pr)) in prs.iter().enumerate() {
         let ticket = &bounds.tickets[index];
         let mut pin = PullPin {
-            url: format!("https://github.com/{REPO}/pull/{}", Ticket::number(index)),
+            url: crate::forge::test_pull_url(REPO, Ticket::number(index)),
             number: Ticket::number(index),
             head_ref_name: ticket.branch(),
             head_ref_oid: head(index),
@@ -1512,6 +1512,10 @@ fn checked(bounds: &Bounds, must: &[Reached], states: usize, steps: usize) -> Fo
     found
 }
 
+fn exhaustive_enabled() -> bool {
+    std::env::var("DOCKET_COLLISION_EXHAUSTIVE").is_ok_and(|value| value == "1")
+}
+
 /// The gate's copy: no discards, no clock.
 #[test]
 fn two_tickets_one_shared_path_without_discards() {
@@ -1533,8 +1537,10 @@ fn two_tickets_one_shared_path_without_discards() {
 }
 
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn two_tickets_one_shared_path() {
+    if !exhaustive_enabled() {
+        return;
+    }
     checked(
         &PAIR,
         &[
@@ -1551,8 +1557,10 @@ fn two_tickets_one_shared_path() {
 /// A third ticket on another path may take the remaining slot. It only
 /// builds; its own files and pull request are not modelled.
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn a_disjoint_third_ticket_shares_the_machine() {
+    if !exhaustive_enabled() {
+        return;
+    }
     let bounds = Bounds {
         tickets: &[A, B, C],
         allows: &[Allow::Discard, Allow::Failures],
@@ -1569,8 +1577,10 @@ fn a_disjoint_third_ticket_shares_the_machine() {
 
 /// A prose-only Touches whose build edits the shared file.
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn an_unknown_footprint_serializes() {
+    if !exhaustive_enabled() {
+        return;
+    }
     let bounds = Bounds {
         tickets: &[A, U],
         ..PAIR
@@ -1587,8 +1597,10 @@ fn an_unknown_footprint_serializes() {
 
 /// `gh pr list` fails and recovers at any point.
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn a_forge_outage_releases_nothing() {
+    if !exhaustive_enabled() {
+        return;
+    }
     let bounds = Bounds {
         allows: &[Allow::Discard, Allow::Failures, Allow::Outage],
         ..PAIR
@@ -1599,8 +1611,10 @@ fn a_forge_outage_releases_nothing() {
 /// One coordinator read Git and the forge, then waited for the lock while
 /// everything else moved on.
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn a_reader_with_older_evidence() {
+    if !exhaustive_enabled() {
+        return;
+    }
     let bounds = Bounds {
         allows: &[Allow::Slow, Allow::Discard, Allow::Failures],
         ..PAIR
@@ -1610,8 +1624,10 @@ fn a_reader_with_older_evidence() {
 
 /// Grants lapse and rosters age.
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn grants_lapse_and_rosters_age() {
+    if !exhaustive_enabled() {
+        return;
+    }
     let bounds = Bounds {
         allows: &[Allow::Clock, Allow::Discard, Allow::Failures],
         ..PAIR
@@ -1623,8 +1639,10 @@ fn grants_lapse_and_rosters_age() {
 /// closed with no read in between. Fresh readers still see the worktree; a
 /// reader whose Git evidence predates the edits does not.
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-collisions/verify-collisions.sh"]
 fn a_late_launch_failure_needs_fresh_evidence() {
+    if !exhaustive_enabled() {
+        return;
+    }
     let fresh = Bounds {
         allows: &[Allow::LateFailures],
         ..PAIR
