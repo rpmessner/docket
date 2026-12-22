@@ -2,7 +2,7 @@
 id: docket-c9s.5
 title: "Docket's Herdr reads start a Herdr core when none is running"
 type: bug
-status: open
+status: closed
 priority: 2
 parent: docket-c9s
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-21
+close_reason: "Merged as pull request 482: background Herdr reads never start a server; gate exit 0 at 6dffea2f; Mac check at that head passes except the known macOS-only questions test (docket-vra)."
+stage: "end"
 ---
 
 ## For you

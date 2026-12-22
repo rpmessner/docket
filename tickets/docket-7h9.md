@@ -2,7 +2,7 @@
 id: docket-7h9
 title: "Render Mermaid diagrams in the document reader"
 type: feature
-status: open
+status: closed
 priority: 3
 parent: docket-c9s
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-21
+close_reason: "Merged as pull request 499: the document reader draws Mermaid diagrams natively with the source one click below, per the owner pick Code below diagram; gate exit 0 at d8b86b37."
+stage: "end"
 ---
 
 ## For you

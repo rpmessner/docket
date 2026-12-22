@@ -2,7 +2,7 @@
 id: docket-sux
 title: "Pull requests screen shows project type and what a pull request still needs"
 type: feature
-status: in_progress
+status: closed
 priority: 3
 parent: docket-c9s
 blocked_by: ["docket-bzn","docket-p9m.20"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-21
+close_reason: "Merged as pull request 500: pull request cards name the project type and what is still missing, per the owner pick Chips on the branch row; gate exit 0 at f4161942."
+stage: "end"
 ---
 
 ## For you
