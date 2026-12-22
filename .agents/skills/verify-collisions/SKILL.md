@@ -19,7 +19,7 @@ About 4–5 minutes after the release build, most of it in `a_disjoint_third_tic
 
 ## What is checked
 
-A breadth-first search over every order of steps in a small machine. Every read, `docket slot redeem` and `docket slot launch-failed` is a call to the real `read_with_collisions` with `enforce: true`, and every job state comes from the real `replay`. So admission (`CollisionInput::evaluate`, `AdmissionGrant::checked` and `recheck`), claims (`claims`, `pull_claims`, `retain_unresolved_targets`, `score`, `handoff_head`), revalidation, the ranker's in-read claim (`AdmissionRank::offer_checked`), the lifecycle table and redemption (`act`, `prepare_redemption`, `verify_failed_launch`, `proves_launch`) are the code under test, not a copy.
+A breadth-first search over every order of steps in a small machine. Every read, `docket slot redeem` and `docket slot launch-failed` is a call to the real `read_with_collisions` with `enforce: true`, and every job state comes from the real `replay`. So admission (`CollisionInput::evaluate`, `AdmissionGrant::checked` and `recheck`), claims (`claims`, `pull_claims`, `retain_unresolved_targets`, `score`, `handoff_head`), revalidation, the ranker's in-read claim (`AdmissionRank::offer_checked`), the lifecycle table, redemption (`act`, `prepare_redemption`, `proves_launch`) and launch failure (`verify_failed_launch`, `launch_blocker`) are the code under test, not a copy.
 
 The world is modelled: per ticket, a Herdr terminal (none, working, stopped, labelled `docket.launch=<grant>`), a worktree (none, dirty, committed, abandoned) and a pull request (none, open, merged, landed in the tip, closed unmerged); the forge up or down; the target tip; the clock; launchers that read a grant ID and later redeem it or report `launch-failed`; and readers (the window and `docket capacity`). The harness's `git()` and `pulls()` build the `GitSnapshot` that `collision::snapshot` would read, and `sight()` sorts tickets into `Seen` as `docket-cli`'s `rank` does. Those are hand mirrors; see the maintenance table.
 
@@ -41,22 +41,13 @@ Milestones each search must reach, so a pass is not vacuous: the second overlapp
 | `a_forge_outage_releases_nothing` | `gh pr list` fails and recovers at any step | 39,762, 222,084 |
 | `a_reader_with_older_evidence` | one `docket capacity` reads Git and the forge, then takes the lock any number of steps later | 165,452, 863,626 |
 | `grants_lapse_and_rosters_age` | 5-minute clock steps; grants lapse, rosters age | 91,009, 598,433 |
-| `a_late_launch_failure_needs_fresh_evidence` | launchers may report failure after their terminal ran (see gap 2) | 12,430, 76,840 fresh |
+| `a_late_launch_failure_needs_fresh_evidence` | launchers may report failure after their terminal ran; the search requires refusal after edits | 5,036, 29,422 fresh; 114,549, 758,668 with a slow reader |
 
 A pass says nothing beyond these: one project and target, at most three tickets, two slots, one build per ticket, `New` jobs only (no fix rounds, resumes, step-ups, `--self`, design rounds, or the inactive-sibling finishing exception), no retargets, no cross-repo or external pull requests, no ticket holds, one terminal per ticket. Not run: `collision/git.rs` (worktree and forge reading), `intent` parsing, the CLI lock (`Machine::read_with`), and record-only mode. Those have their own tests in `crates/docket-core/tests/collision.rs` and `crates/docket-cli/tests/slots.rs`.
 
 ### Known gaps the check pins
 
-The remaining gap is asserted so a fix is noticed. Do not change the properties to absorb it without the owner's decision.
-
-2. **A late `launch-failed` plus a stale reader grants an overlap.** Shortest path (from `a_late_launch_failure_needs_fresh_evidence`):
-   1. docket-1 is granted; a slow `docket capacity` reads Git and the forge and waits for the lock.
-   2. docket-1's launcher redeems, proves no start, runs `launch-failed`; docket-2 is granted and redeemed.
-   3. docket-2's terminal opens, the build edits `shared.rs`, the turn ends and the terminal closes, with no read in between, so no `started` line is ever logged.
-   4. docket-2's launcher runs `launch-failed`. `verify_failed_launch` sees no live terminal and accepts. Docket-2 is back to `Waiting` with no claim.
-   5. The slow reader takes the lock. Its Git evidence predates docket-2's edits, so nothing claims `shared.rs`, and docket-1 is granted while docket-2's worktree is dirty.
-
-   With fresh evidence the dirty worktree still blocks (the same test's first half passes). The spec lets a launcher report failure when it "cannot still start"; nothing checks that it never started. `verify_failed_launch` refuses only on Herdr evidence, not on a worktree with edits.
+None remain. Both gaps the check once pinned are fixed and now required: an unknown footprint alone is granted (docket-p9m.19.10), and a late `launch-failed` after edits keeps the claim (docket-p9m.19.11). A new gap goes here, asserted so its fix is noticed; do not change the properties to absorb one without the owner's decision.
 
 If an assertion fails with `update the known gaps`, the gap was closed: confirm with the trace, require the property in that test, and move the entry out of this list.
 
@@ -89,7 +80,7 @@ Sync: `55b1b39a69c76835d2183edd9acc6d1a406de80d`. Diff these paths from sync bef
 | --- | --- |
 | `crates/docket-core/src/slots/reading.rs` | `read_with_collisions` is the entry every collision reader and `slot redeem`/`launch-failed` uses. Exercised, not copied: `revalidate`, `act`, `prepare_redemption`, `verify_failed_launch`, `claims`, `score`, `handoff_head`, `collision_past`, `current_rosters`, `offer_checked`, `replay`, `apply`. `key` reads `Record` fields and `collision_past`; a new field that changes a later read belongs in `key`. |
 | `crates/docket-core/src/slots/admission.rs`, `collision.rs`, `lifecycle.rs` | Exercised. A new verdict, `Missing` kind, state or event needs a place in `in_flight`, `holds_grant`, `verdict_words` or `key`. |
-| `crates/docket-core/src/slots/collision/git.rs` | Mirrored by hand in the harness's `git()` and `pulls()`: `BuildFiles` (footprint, head, `clean`, `handed_off` = clean and published or landed, `abandoned`), `reconcile` (open rows kept; a merge kept until the tip contains it; a confirmed close dropped), pull claims (`owners` from the branch, `active: false`). Compare line by line. |
+| `crates/docket-core/src/slots/collision/git.rs` | Mirrored by hand in the harness's `git()` and `pulls()`: `BuildFiles` (footprint, head, `clean`, `handed_off` = clean and published or landed, `abandoned`, per-checkout clean HEAD and base for `launch-failed`), `reconcile` (open rows kept; a merge kept until the tip contains it; a confirmed close dropped), pull claims (`owners` from the branch, `active: false`). Compare line by line. |
 | `crates/docket-cli/src/slots.rs` | `project_facts` and `read_with` read Git and the forge before the lock and history under it; `a_reader_with_older_evidence` models that gap. `rank` sorts pickups into `Seen`; the harness's `sight()` mirrors it. |
 | `crates/docket-core/src/herdr.rs` | `live_build_turns`, `proves_launch`, `changed_since`: what the `docket.launch` label proves. The harness builds terminals from `hc get` JSON, so these run for real. |
 

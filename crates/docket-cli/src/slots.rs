@@ -501,6 +501,9 @@ impl Machine {
         };
         if let Slots::Ranked(reading) = &slots {
             notify(&reading.lines);
+            if let Some(error) = launch_worktree_error(action, reading, &collision) {
+                return Err(error);
+            }
         }
         Ok((Some(snapshot), reader_facts(projects), slots))
     }
@@ -542,6 +545,34 @@ impl Machine {
             drop(wake.attempt(&route));
         }
     }
+}
+
+fn launch_worktree_error(
+    action: Option<Action<'_>>,
+    reading: &Reading,
+    projects: &BTreeMap<String, CollisionProject>,
+) -> Option<io::Error> {
+    let Action::LaunchFailed { ticket, .. } = action? else {
+        return None;
+    };
+    let admission = reading.admission.as_ref()?;
+    let refusal = admission.action_refusal?;
+    if refusal != Refusal::LaunchWorktreeUnresolved {
+        return None;
+    }
+    let launch = admission
+        .launching
+        .iter()
+        .find(|launch| launch.ticket == ticket)?;
+    let path = projects
+        .get(&launch.project)?
+        .git
+        .launch_blocker(ticket, &launch.admission.tip)?;
+    Some(crate::usage(&format!(
+        "{} Worktree: {}",
+        refusal.message(ticket),
+        path.display()
+    )))
 }
 
 struct Read<'a, Observe, PullSource, Notify> {
