@@ -20,7 +20,7 @@ pub struct BuildFiles {
     pub(crate) launch_checkouts: Vec<LaunchCheckout>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct LaunchCheckout {
     pub root: PathBuf,
     pub clean_head: Option<String>,
