@@ -1578,10 +1578,10 @@ fn a_disjoint_third_ticket_shares_the_machine() {
 /// A prose-only Touches whose build edits the shared file.
 #[test]
 fn an_unknown_footprint_serializes() {
+    const UNKNOWN_FIRST: Ticket = Ticket { id: A.id, ..U };
     if !exhaustive_enabled() {
         return;
     }
-    const UNKNOWN_FIRST: Ticket = Ticket { id: A.id, ..U };
     let bounds = Bounds {
         tickets: &[UNKNOWN_FIRST, B],
         ..PAIR
@@ -1668,7 +1668,7 @@ fn an_unblocked_unknown_footprint_queues_when_there_is_no_capacity() {
     let sys = bounds.start();
     let snapshot = evidence(&sys.world, sys.ticks, &[]);
     let reading = locked_read(&bounds, &sys, &[], &snapshot, true, None).unwrap();
-    assert!(reading.granted.is_empty());
+    assert_eq!(reading.granted.as_slice(), &[]);
     assert!(
         reading
             .admission
