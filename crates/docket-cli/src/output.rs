@@ -1000,7 +1000,11 @@ pub(crate) fn repair(
     let id = &problem.id;
     let gaps = problem.diagnostics();
     if command == "new" {
-        writeln!(out, "docket new: nothing saved. {gaps}")?;
+        if problem.visual_line_error().is_some() {
+            writeln!(out, "docket new: nothing saved. {id}: {gaps}")?;
+        } else {
+            writeln!(out, "docket new: nothing saved. {gaps}")?;
+        }
         writeln!(
             out,
             "Retry the same command with --body containing these headings in order."
