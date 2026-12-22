@@ -699,6 +699,9 @@ impl RankInput {
             for ticket in project.repo.ready_go_with_live(None, None, Some(&none)) {
                 let terminal = project.facts.terminal(ticket);
                 let (into, kind) = match project.facts.base_pickup(ticket) {
+                    Pickup::Unclaimed if project.facts.design_pick_approved(ticket) => {
+                        (&mut startable, JobKind::AfterPick)
+                    }
                     Pickup::Unclaimed => {
                         if ticket.labels.iter().any(|label| label == "design")
                             && matches!(
@@ -711,7 +714,12 @@ impl RankInput {
                         (&mut startable, JobKind::New)
                     }
                     Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => {
-                        (&mut staying, JobKind::New)
+                        let kind = if project.facts.design_pick_approved(ticket) {
+                            JobKind::AfterPick
+                        } else {
+                            JobKind::New
+                        };
+                        (&mut staying, kind)
                     }
                     // Decision 20: a design round joins by itself, not while the owner's pick is pending.
                     Pickup::NeedsDesign if project.facts.design_round(ticket) => {

@@ -655,14 +655,19 @@ impl<'a> Open<'a> {
             && !(kind == JobKind::DesignRound && self.specified.contains(id))
     }
 
-    /// Whether a job of `kind` that is not startable joins now. A new start
-    /// or design round joins by itself; finishing work rejoins once its
-    /// ticket can wait again.
-    fn joins(&self, id: &str, kind: JobKind) -> bool {
-        if kind.finishing() {
-            self.job(id, kind).is_some()
-        } else {
-            self.joins.contains(id)
+    /// A first job joins by itself; finishing work rejoins if already asked.
+    fn joining_kind(&self, id: &str, prior: JobKind, built: bool) -> Option<JobKind> {
+        let open = self.job(id, prior)?;
+        if prior.finishing() {
+            return Some(prior);
+        }
+        if !self.joins.contains(id) {
+            return None;
+        }
+        match open.kind {
+            JobKind::AfterPick if built || prior == JobKind::DesignRound => None,
+            JobKind::AfterPick => Some(JobKind::New),
+            kind => Some(kind),
         }
     }
 }
@@ -742,7 +747,7 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
         records,
         starts,
         pauses,
-        ..
+        built,
     } = replayed;
     let tickets: BTreeSet<String> = records
         .keys()
@@ -768,6 +773,7 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
             .flatten()
             .is_some_and(|job| job.kind == JobKind::DesignRound);
         let done = seen.done.contains(id) || redesign;
+        let has_build = built.contains(id) || seen.built.contains(id);
         // A freed build may be done in the same read, so step until quiet.
         // Each step moves forward (running, stopped, not startable, waiting).
         for _ in 0..3 {
@@ -784,19 +790,18 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
                     ..Record::new(id)
                 };
             }
-            let joins = record.state == State::NotStartable && open.joins(id, record.job);
-            if joins && !record.job.finishing() {
-                // A new start or design round joins as what its ticket needs now.
-                if let Some(job) = open.jobs.get(id.as_str()) {
-                    record.job = job.kind;
-                }
+            let joining = (record.state == State::NotStartable)
+                .then(|| open.joining_kind(id, record.job, has_build))
+                .flatten();
+            if let Some(kind) = joining {
+                record.job = kind;
             }
             let turn = turn_evidence(&record, seen, id, working);
             let fired = event(
                 record.state,
                 Now {
                     turn,
-                    access: if joins {
+                    access: if joining.is_some() {
                         Access::Joins
                     } else if open.stays(id, record.job) {
                         Access::Stays
@@ -833,6 +838,33 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
         records.insert(id.clone(), record);
     }
     lines
+}
+
+/// A design round can report and get its pick between reads. Refresh its
+/// waiting record after grant observation and revalidation, never an active job.
+fn refresh_design_waits(
+    records: &mut Records,
+    open: &Open<'_>,
+    now: Timestamp,
+    lines: &mut Vec<WaitLine>,
+) {
+    for (id, record) in records {
+        if record.state != State::Waiting
+            || record.job != JobKind::DesignRound
+            || !open
+                .job(id, record.job)
+                .is_some_and(|job| job.kind == JobKind::AfterPick)
+        {
+            continue;
+        }
+        record.job = JobKind::AfterPick;
+        record.lapsed = None;
+        for mark in [Line::Startable, Line::Waiting] {
+            let mut line = WaitLine::new(now, mark, &record.project, id, record.job);
+            line.go_at = record.go_at;
+            lines.push(line);
+        }
+    }
 }
 
 /// Apply a coordinator's action to the jobs as this read left them.
@@ -1234,7 +1266,8 @@ pub fn report_tickets<'a>(history: &'a [WaitLine], action: Option<Action<'_>>) -
 #[must_use]
 pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
     let open = Open::new(seen);
-    let (replayed, lines) = observed(history, seen, &open);
+    let (mut replayed, mut lines) = observed(history, seen, &open);
+    refresh_design_waits(&mut replayed.records, &open, seen.now, &mut lines);
     rank_and_report(
         replayed,
         lines,
@@ -1281,6 +1314,7 @@ pub fn read_with_collisions(
     let (mut replayed, mut lines) = observed(history, seen, &open);
     let read = CollisionRead { projects, history };
     let checked = revalidate(&read, seen, &mut replayed, &mut lines);
+    refresh_design_waits(&mut replayed.records, &open, seen.now, &mut lines);
     let mut refused = None;
     if let Some(action) = action {
         match act(&mut replayed, seen, &open, action, &checked, projects) {
