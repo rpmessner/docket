@@ -241,9 +241,18 @@ impl Shell {
         let label = model::name(&repo.root);
         let active = index == self.repo && !self.all_projects();
         let n = self.needs_you(index);
-        let tip = self
-            .connection_text(&repo.root, true)
-            .map_or_else(|| label.clone(), |text| format!("{label}\n{text}"));
+        let warning = self.window_warning(&repo.root);
+        let mut tip = label.clone();
+        if let Some(line) = self.connection_text(&repo.root, true) {
+            tip.push('\n');
+            tip.push_str(&line);
+        }
+        if let Some(message) = &warning
+            && !tip.ends_with(message)
+        {
+            tip.push_str("\n\n");
+            tip.push_str(message);
+        }
         let text = gpui::StyledText::new(label.clone());
         let cell = div()
             .min_w_0()
@@ -284,22 +293,18 @@ impl Shell {
         .map(crate::hit!(format!("repo frame {label}")))
         .map(crate::hit!(label.clone()))
         .child(cell.child(text))
-        .when(
-            !repo.lists_pulls()
-                || (!repo.watched() && self.coordinator_warning(&repo.root).is_some()),
-            |button| {
-                button.child(
-                    div()
-                        .relative()
-                        .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
-                        .flex_none()
-                        .px_0p5()
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(rgb(t.needs_you))
-                        .child("!"),
-                )
-            },
-        );
+        .when(!repo.lists_pulls() || warning.is_some(), |button| {
+            button.child(
+                div()
+                    .relative()
+                    .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
+                    .flex_none()
+                    .px_0p5()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(t.needs_you))
+                    .child("!"),
+            )
+        });
         let button = button.when_some(count_label(n), |b, count| {
             let dot = t
                 .dot(count)
@@ -452,7 +457,7 @@ impl Shell {
             Some(line)
         } else {
             let root = self.checkout_root()?;
-            if self.fit_offline_footer(root) || self.coordinator_warning(root).is_some() {
+            if self.fit_offline_footer(root) || self.window_warning(root).is_some() {
                 return Some(self.local_footer(t, window, cx));
             }
             self.connection_controls(root, FooterFit::LEGACY, t, cx)

@@ -11,24 +11,10 @@ mod cards;
 pub(crate) use cards::Inputs;
 pub(crate) mod design;
 mod feedback;
+mod notice;
+pub(crate) use notice::AnswerDelivery;
+use notice::Notice;
 
-#[derive(Clone)]
-struct Notice {
-    job: QuestionNotice,
-    target: String,
-    revision: usize,
-    result: Option<Result<(), String>>,
-}
-impl Notice {
-    fn new(job: QuestionNotice) -> Self {
-        Self {
-            revision: job.revision,
-            job,
-            target: String::new(),
-            result: None,
-        }
-    }
-}
 #[derive(Default)]
 pub(super) struct Inbox {
     design: Option<design::Review>,
@@ -139,7 +125,7 @@ impl Shell {
     #[cfg(test)]
     pub(crate) fn settle_notice(&mut self, id: &str, result: Result<(), String>) {
         if let Some(notice) = self.inbox.notices.get_mut(id) {
-            notice.result = Some(result);
+            notice.settle(result);
         }
         self.inbox.pending = None;
     }
@@ -337,20 +323,72 @@ impl Shell {
         Ok(())
     }
     pub(super) fn failed_answers(&self, root: &std::path::Path) -> usize {
-        let Some(inbox) = self.question_view(root) else {
-            return 0;
-        };
+        self.answer_deliveries(root)
+            .filter(|(_, delivery)| *delivery != AnswerDelivery::Resending)
+            .count()
+    }
+    pub(crate) fn answer_deliveries<'a>(
+        &'a self,
+        root: &std::path::Path,
+    ) -> impl Iterator<Item = (&'a Question, AnswerDelivery)> {
+        let inbox = self.question_view(root);
         self.model
             .as_ref()
             .and_then(|m| m.questions.get(root))
             .into_iter()
             .flatten()
-            .filter(|q| {
-                inbox.notices.get(&q.header.id).is_some_and(|n| {
-                    n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
-                })
+            .filter_map(move |q| {
+                let notice = inbox?.notices.get(&q.header.id)?;
+                if notice.revision != q.history.len() {
+                    return None;
+                }
+                Some((q, notice.handoff()?))
             })
-            .count()
+    }
+    fn prepare_resend_answer(
+        &mut self,
+        root: &std::path::Path,
+        id: &str,
+    ) -> Result<Notice, String> {
+        let q = self
+            .model
+            .as_ref()
+            .and_then(|m| m.questions.get(root)?.iter().find(|q| q.header.id == id))
+            .ok_or("question removed")?;
+        if !Questions::open(root)
+            .and_then(|store| store.show(id))
+            .is_ok_and(|latest| &latest == q)
+        {
+            return Err("The question changed. Check the latest answer before resending.".into());
+        }
+        let revision = q.history.len();
+        let (inbox, _) = self.question_view_mut(root).ok_or("no question notices")?;
+        let notice = inbox
+            .notices
+            .get_mut(id)
+            .filter(|n| n.revision == revision && matches!(n.result, Some(Err(_))))
+            .ok_or("no failed notification to resend")?;
+        if !notice.resend() {
+            return Err("no failed notification to resend".into());
+        }
+        inbox.error = None;
+        Ok(notice.clone())
+    }
+    pub(crate) fn resend_desk_answer(
+        &mut self,
+        root: &std::path::Path,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        match self.prepare_resend_answer(root, id) {
+            Ok(notice) => self.send_answer_notice(id.to_owned(), notice, cx, delivery::answer),
+            Err(reason) => {
+                if let Some((inbox, _)) = self.question_view_mut(root) {
+                    inbox.error = Some((id.to_owned(), reason));
+                }
+            }
+        }
+        cx.notify();
     }
     fn response_card(&self, id: &str, response: &Response) -> Result<&Question, String> {
         let q = self.question(id).ok_or("question removed")?;
@@ -377,22 +415,8 @@ impl Shell {
                 return Ok(());
             }
             Response::Resend => {
-                let root = self.inbox_root().ok_or("no repo")?;
-                if !Questions::open(root)
-                    .and_then(|store| store.show(id))
-                    .is_ok_and(|latest| &latest == q)
-                {
-                    return Err(
-                        "The question changed. Check the latest answer before resending.".into(),
-                    );
-                }
-                let notice = self
-                    .inbox
-                    .notices
-                    .get_mut(id)
-                    .filter(|n| n.revision == revision && matches!(n.result, Some(Err(_))))
-                    .ok_or("no failed notification to resend")?;
-                notice.result = None;
+                let root = self.inbox_root().ok_or("no repo")?.to_owned();
+                self.prepare_resend_answer(&root, id)?;
                 self.inbox.pending = Some(id.to_owned());
                 return Ok(());
             }
@@ -473,6 +497,24 @@ impl Shell {
         let Some(job) = self.inbox.notices.get(&id).cloned() else {
             return;
         };
+        self.send_answer_notice(id, job, cx, send);
+    }
+
+    fn send_answer_notice(
+        &self,
+        id: String,
+        job: Notice,
+        cx: &Context<Self>,
+        send: impl FnOnce(
+            Option<&Asker>,
+            Option<&docket_core::coordinator::Route>,
+            &str,
+            Status,
+            &str,
+        ) -> (String, Result<(), String>)
+        + Send
+        + 'static,
+    ) {
         let revision = job.revision;
         let root = job.job.root.clone();
         let repo = Some(crate::model::name(&root));
@@ -504,7 +546,7 @@ impl Shell {
                         .filter(|n| n.revision == revision)
                 {
                     notice.target = target;
-                    notice.result = Some(delivered);
+                    notice.settle(delivered);
                     cx.notify();
                 }
             }));

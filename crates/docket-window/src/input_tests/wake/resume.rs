@@ -167,9 +167,7 @@ fn repo_conflict() {
         &["pi", "pi"],
     );
     reload(&mut session, None);
-    session.bounds(
-        "Two agent sessions are running for alpha (t42, t43). Choose one in Work approvals.",
-    );
+    session.bounds("A coordinator has not been chosen for alpha.");
     assert!(!session.visible("Focus"));
     assert!(!session.visible("Coordinator: stopped"));
 }
@@ -358,7 +356,7 @@ fn repo_resume_refuses_a_shell_that_started_a_foreground_job() {
     session.hit("Resume");
     session.draw();
     session.bounds("Sessions changed. No start command ran.");
-    session.bounds("An agent session is running for alpha (t42). Choose it in Work approvals.");
+    session.bounds("A coordinator has not been chosen for alpha.");
     assert!(!session.visible("Retry"));
     assert!(!bin.join("resume-calls").exists());
 }

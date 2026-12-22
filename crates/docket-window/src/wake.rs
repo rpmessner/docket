@@ -114,6 +114,34 @@ impl Receipts {
         false
     }
 
+    fn may_offer_ready(
+        &mut self,
+        ticket: &docket_core::Ticket,
+        pickup: Pickup,
+        may_wake: bool,
+        building: bool,
+    ) -> bool {
+        let id = &ticket.id;
+        if pickup != Pickup::Unclaimed {
+            self.withdraw(id, building);
+            return false;
+        }
+        if self.claimed(id, ticket.status()) {
+            return false;
+        }
+        if may_wake {
+            return true;
+        }
+        if !self
+            .ids
+            .get(id)
+            .is_some_and(|entry| entry.state == Receipt::Uncertain)
+        {
+            self.withdraw(id, building);
+        }
+        false
+    }
+
     fn changed(&mut self, id: &str, address: Option<&str>) -> bool {
         let Some(target) = address else { return false };
         if self.destinations.get(id).is_some_and(|a| a == target)
@@ -252,6 +280,13 @@ fn overdue(since: jiff::Timestamp, now: jiff::Timestamp, minutes: Option<u64>) -
     minutes == 0 || i128::from(elapsed) > i128::from(minutes.saturating_mul(60_000))
 }
 
+pub(crate) struct GoDelivery<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub target: Option<&'a str>,
+    pub state: Receipt,
+}
+
 fn unclaimed_since(repo: &docket_core::Repository, id: &str, startup: bool) -> jiff::Timestamp {
     if startup
         && let Some(mark) = repo.go_source(id).and_then(docket_core::Ticket::own_go)
@@ -280,11 +315,96 @@ impl Shell {
         Some(match entry.state {
             Receipt::Baseline => "No delivery receipt since the window opened".into(),
             Receipt::Uncertain => "Delivery to the coordinator is uncertain".into(),
-            Receipt::Retrying | Receipt::Sending => "Contacting the coordinator…".into(),
+            Receipt::Retrying | Receipt::Sending | Receipt::Resending => {
+                "Contacting the coordinator…".into()
+            }
             Receipt::Waiting | Receipt::Delivered | Receipt::Failed | Receipt::Retired => {
                 "No coordinator was reachable".into()
             }
         })
+    }
+
+    pub(crate) fn go_deliveries<'a>(
+        &'a self,
+        repo: &'a docket_core::Repository,
+    ) -> impl Iterator<Item = GoDelivery<'a>> {
+        self.wakes
+            .get(&repo.root)
+            .into_iter()
+            .flat_map(move |receipts| {
+                receipts.ids.iter().filter_map(move |(id, entry)| {
+                    if !matches!(
+                        entry.state,
+                        Receipt::Failed | Receipt::Uncertain | Receipt::Resending
+                    ) || repo.go_source(id).is_none()
+                    {
+                        return None;
+                    }
+                    Some(GoDelivery {
+                        id,
+                        title: &repo.get(id)?.title,
+                        target: receipts.destinations.get(id).map(String::as_str),
+                        state: entry.state,
+                    })
+                })
+            })
+    }
+
+    pub(crate) fn resend_desk_go(&mut self, root: &Path, id: &str, cx: &mut Context<Self>) {
+        let Some(model) = &self.model else { return };
+        if self.silent(model, root)
+            || self.ranked_slots().is_some()
+            || model.incomplete_steps(root)
+            || model.incomplete_questions(root)
+            || !self.pulls.settled(root)
+            || !model
+                .queue
+                .get(root)
+                .is_some_and(|queue| queue.contains(id))
+        {
+            return;
+        }
+        let Some(repo) = model
+            .repos
+            .iter()
+            .find(|r| r.root == root)
+            .and_then(model::Checkout::readable)
+        else {
+            return;
+        };
+        let Some(address) = model.ready_coordinator(repo, id) else {
+            return;
+        };
+        let Some(receipts) = self.wakes.get_mut(root) else {
+            return;
+        };
+        if receipts
+            .destinations
+            .get(id)
+            .is_none_or(|target| target != address)
+        {
+            return;
+        }
+        let Some(entry) = receipts.ids.get_mut(id) else {
+            return;
+        };
+        if entry.apply(Response::Resend) != Some(Action::Send) {
+            return;
+        }
+        let batch = Arc::new(());
+        entry.batch = Arc::clone(&batch);
+        if receipts.save(repo) {
+            Self::dispatch(
+                root,
+                Some(address),
+                Wake::Ready(vec![id.to_owned()]),
+                None,
+                batch,
+                &[],
+                cx,
+            );
+        }
+        cx.notify();
     }
 
     fn failed_wake(&self, root: &Path) -> Option<&Entry> {
@@ -296,20 +416,109 @@ impl Shell {
     }
 
     pub(super) fn delivery_trouble(&self, root: &Path) -> bool {
-        self.failed_wake(root).is_some() || self.failed_answers(root) > 0
-    }
-
-    // Preserve the wording in WindowState.coordinator_warnings for control clients.
-    pub(super) fn coordinator_warning(&self, root: &Path) -> Option<String> {
-        self.warning_text(root, false)
+        self.failed_wake(root).is_some() || self.answer_deliveries(root).next().is_some()
     }
 
     pub(super) fn window_warning(&self, root: &Path) -> Option<String> {
-        self.warning_text(root, true)
+        let model = self.model.as_ref()?;
+        let mut warnings = Vec::new();
+        let receipts = self.wakes.get(root);
+        let name = model::name(root);
+        let answers = self.answer_deliveries(root).count();
+        if answers != 0 {
+            warnings.push(if answers == 1 {
+                "1 answer was not delivered.\nChoose Resend on the Review desk.".to_owned()
+            } else {
+                format!("{answers} answers were not delivered.\nChoose Resend on the Review desk.")
+            });
+        }
+        if let Some(checkout) = model.repos.iter().find(|r| r.root == root) {
+            if self.approval_deliveries(checkout).next().is_some() {
+                let desk = if checkout.watched() {
+                    "the All projects Review desk"
+                } else {
+                    "the Review desk"
+                };
+                warnings.push(format!(
+                    "An approval notice was not confirmed.\nChoose Resend on {desk}."
+                ));
+            }
+            if let Some(repo) = checkout.readable() {
+                let states: Vec<_> = self
+                    .go_deliveries(repo)
+                    .map(|notice| notice.state)
+                    .collect();
+                if states
+                    .iter()
+                    .any(|state| matches!(state, Receipt::Failed | Receipt::Resending))
+                {
+                    warnings.push(
+                        "A Go notice was not delivered.\nChoose Resend on the Review desk.".into(),
+                    );
+                }
+                if states.contains(&Receipt::Uncertain) {
+                    warnings.push("A Go notice may not have reached the coordinator.\nChoose Open decision on the Review desk.".into());
+                }
+            }
+        }
+        let pending = receipts.map_or(0, Receipts::waiting_count);
+        if let Some(reason) = receipts.and_then(|r| r.problem.as_ref()) {
+            warnings.push(format!("Could not save notices for {name}: {reason}"));
+        } else if pending > 0 {
+            warnings.push(format!(
+                "Notices waiting to be sent to the coordinator for {name}: {pending}."
+            ));
+        } else if warnings.is_empty()
+            && let Some(link) = model.routes.get(root)
+        {
+            if link.route.address().is_some() {
+                if receipts.is_some_and(|r| {
+                    r.unclaimed
+                        .keys()
+                        .any(|id| self.pickup_warning(root, id).is_some())
+                }) {
+                    warnings.push(format!("Approved work in {name} is unclaimed. Open Other decisions in Review desk History."));
+                }
+            } else if let Some(waiting) =
+                docket_core::coordinator::Route::waiting(self.waiting_marks(root), 0)
+            {
+                if link.state(false) == docket_core::coordinator::link::State::Choose {
+                    warnings.push(self.window_coordinator_choice(root));
+                } else {
+                    let route = &link.route;
+                    let waiting = waiting
+                        .replace("Go marks waiting:", "Approvals waiting:")
+                        .replace(" Go mark", " approval");
+                    warnings.push(format!("{route} for {name}. {waiting}."));
+                }
+            }
+        }
+        (!warnings.is_empty()).then(|| warnings.join("\n\n"))
     }
 
-    fn warning_text(&self, root: &Path, window: bool) -> Option<String> {
-        let tab = if window { "Work approvals" } else { "Go" };
+    pub(super) fn window_coordinator_choice(&self, root: &Path) -> String {
+        let name = model::name(root);
+        let mut message = format!("A coordinator has not been chosen for {name}.");
+        if self.has_other_decision(root) {
+            message.push_str(" In Review desk History, open an approved item under Other decisions and choose a coordinator.");
+        }
+        message
+    }
+
+    fn waiting_marks(&self, root: &Path) -> usize {
+        self.wakes.get(root).map_or(0, |r| {
+            r.ids
+                .iter()
+                .filter(|(id, entry)| {
+                    entry.state != Receipt::Retired
+                        && !self.live.as_ref().is_some_and(|live| live.contains(*id))
+                })
+                .count()
+        })
+    }
+
+    // Preserve the diagnostic wording in WindowState.coordinator_warnings for control clients.
+    pub(super) fn coordinator_warning(&self, root: &Path) -> Option<String> {
         let model = self.model.as_ref()?;
         if let Some(reason) = self.wakes.get(root).and_then(|r| r.problem.as_ref()) {
             return Some(format!(
@@ -331,14 +540,12 @@ impl Shell {
             if let Some(entry) = self.failed_wake(root) {
                 let reason = entry.reason.as_deref().unwrap_or("no reply");
                 return Some(if entry.state == Receipt::Uncertain {
-                    let subject = if window { "Approvals" } else { "Go marks" };
                     format!(
-                        "{subject} for {name} may not have reached the coordinator ({reason}). Check for an unsent draft, then run docket capacity."
+                        "Go marks for {name} may not have reached the coordinator ({reason}). Check for an unsent draft, then run docket capacity."
                     )
                 } else {
-                    let object = if window { "approvals" } else { "Go marks" };
                     format!(
-                        "Could not send {object} for {name}: {reason}. Run docket capacity in the coordinator terminal."
+                        "Could not send Go marks for {name}: {reason}. Run docket capacity in the coordinator terminal."
                     )
                 });
             }
@@ -347,34 +554,16 @@ impl Shell {
                     .keys()
                     .any(|id| self.pickup_warning(root, id).is_some())
             }) {
-                return Some(format!(
-                    "Approved work in {name} is unclaimed. Check {tab}."
-                ));
+                return Some(format!("Approved work in {name} is unclaimed. Check Go."));
             }
             return (answers > 0).then(|| {
                 format!("Answers waiting for {name}: {answers}. Choose Resend in Questions.")
             });
         }
-        let marks = self.wakes.get(root).map_or(0, |r| {
-            r.ids
-                .iter()
-                .filter(|(id, entry)| {
-                    entry.state != Receipt::Retired
-                        && !self.live.as_ref().is_some_and(|live| live.contains(*id))
-                })
-                .count()
-        });
-        let waiting = docket_core::coordinator::Route::waiting(marks, answers)?;
+        let waiting = docket_core::coordinator::Route::waiting(self.waiting_marks(root), answers)?;
         if link.state(false) == docket_core::coordinator::link::State::Choose {
-            return Some(crate::connection::choice(&name, link, tab));
+            return Some(crate::connection::choice(&name, link, "Go"));
         }
-        let waiting = if window {
-            waiting
-                .replace("Go marks waiting:", "Approvals waiting:")
-                .replace(" Go mark", " approval")
-        } else {
-            waiting
-        };
         Some(format!("{route} for {name}. {waiting}."))
     }
 
@@ -468,12 +657,7 @@ impl Shell {
                 // With slot ranking, only a newly recorded grant may wake the
                 // coordinator. Don't paste Ready while the slot read is pending or paused.
                 let may_wake = waits.as_ref().is_some_and(|waits| !waits.contains_key(id));
-                if !may_wake || row.state != Pickup::Unclaimed {
-                    receipts.withdraw(id, building);
-                    continue;
-                }
-                // Check a new claim before a redirect can replace its original status.
-                if receipts.claimed(id, ticket.status()) {
+                if !receipts.may_offer_ready(ticket, row.state, may_wake, building) {
                     continue;
                 }
                 receipts
@@ -634,10 +818,10 @@ impl Shell {
             Wake::Ready(ids) => {
                 let first = routes.ticket(Some(ids.first()?));
                 if address.is_some()
-                    && first.address() == address
-                    && !snapshot
-                        .as_ref()
-                        .is_ok_and(|live| store::confirmed(checkout, ids, live))
+                    && (first.address() != address
+                        || !snapshot
+                            .as_ref()
+                            .is_ok_and(|live| store::confirmed(checkout, ids, live)))
                 {
                     return Some(Err(DeliveryError::Refused(
                         "Ready tickets changed or unavailable".into(),

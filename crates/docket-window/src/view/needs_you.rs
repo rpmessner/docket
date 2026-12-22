@@ -1,5 +1,6 @@
 //! The local decision ledger. Readers delegate writes to the owning queue.
 mod chrome;
+mod delivery;
 mod navigation;
 mod rows;
 
@@ -439,6 +440,25 @@ impl Shell {
         })
     }
 
+    pub(crate) fn has_other_decision(&self, root: &std::path::Path) -> bool {
+        self.model
+            .as_ref()
+            .and_then(|model| {
+                model
+                    .repos
+                    .iter()
+                    .find(|repo| repo.root == root)?
+                    .readable()
+            })
+            .is_some_and(|repo| {
+                self.work_evidence(repo).is_some()
+                    && repo
+                        .list(None, None)
+                        .iter()
+                        .any(|ticket| rows::listed_go(repo, &ticket.id))
+            })
+    }
+
     fn ledger_open(&mut self, target: &Target, w: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self
             .ledger_checkouts()
@@ -762,17 +782,25 @@ impl Shell {
         let ledger = &self.desk.needs_you;
         entries.sort_by_key(|entry| (entry.at, entry.root, entry.id));
         let notices = self.ledger_health(t);
+        let deliveries = self.delivery_rows(t, cx);
         let has_notices = !notices.is_empty();
+        let has_deliveries = !deliveries.is_empty();
         if entries.is_empty()
             && !has_notices
+            && !has_deliveries
             && ledger.filter == Filter::Open
             && ledger.kind.is_none()
         {
             return Self::review_desk_empty(t, cx);
         }
-        let mut list = stack().gap_0().p_3().flex_none().children(notices);
+        let mut list = stack()
+            .gap_0()
+            .p_3()
+            .flex_none()
+            .children(deliveries)
+            .children(notices);
         if entries.is_empty() {
-            list = list.when(!has_notices, |list| {
+            list = list.when(!has_notices && !has_deliveries, |list| {
                 list.child(match ledger.filter {
                     Filter::Open => match ledger.kind {
                         Some(Kind::Mail) => "No messages yet.",

@@ -154,7 +154,7 @@ impl Shell {
         };
         let total = [questions, steps, pulls, go]
             .into_iter()
-            .fold(0usize, usize::saturating_add);
+            .fold(self.delivery_count(), usize::saturating_add);
         let unread = self.unread_messages();
         let counts = [questions, steps, pulls, go];
         let heading = stack()
@@ -325,7 +325,12 @@ impl Shell {
         }
     }
 
-    fn review_desk_history(&mut self, filter: Filter, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn review_desk_history(
+        &mut self,
+        filter: Filter,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.begin_visit();
         let panel = &mut self.desk.needs_you;
         let kind = (filter == Filter::SetAside).then_some(Kind::Question);

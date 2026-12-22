@@ -343,7 +343,7 @@ impl Shell {
                 }
                 summary
             }
-            State::Choose => choice(&crate::model::name(root), link, "Work approvals"),
+            State::Choose => warning.unwrap_or_else(|| self.window_coordinator_choice(root)),
             State::Offline => warning.unwrap_or_else(|| "Cannot verify sessions in Herdr.".into()),
             State::Uncovered => warning.unwrap_or_else(|| absent(root)),
         };
@@ -437,7 +437,7 @@ impl Shell {
             return Some(group.child(message("progress", text)));
         }
         let focus = state.can_focus();
-        let warning = self.coordinator_warning(root).is_some();
+        let warning = self.window_warning(root).is_some();
         let launcher = self.model.as_ref()?.routing.launcher(root);
         if state == State::Offline && !compact_layout {
             group = group.gap(px(10.)).min_w_0();

@@ -3115,7 +3115,7 @@ fn choose_live_session() {
     };
     assert_eq!(observe().state(false), State::Choose);
     s.shell.update(&mut s.app, |shell,_| {
-        assert_eq!(shell.connection_text(&root,false).as_deref(),Some("Two agent sessions are running for alpha (t42, t43). Choose one in Work approvals. · Configured address unavailable: t999"));
+        assert_eq!(shell.connection_text(&root,false).as_deref(),Some("A coordinator has not been chosen for alpha. · Configured address unavailable: t999"));
     });
     assert_eq!(observe().stale, ["t999"]);
     s.hit("Decisions");
@@ -3437,6 +3437,52 @@ fn unlisted_repo_has_no_wake_target() {
 }
 
 #[test]
+fn failed_answer_is_a_priority_decision() {
+    use docket_wire::{Action, Reply, Request, Response};
+    let mut s = Session::sized(658., 689.);
+    let root = s.dir.path().join("alpha");
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model.as_mut().unwrap().repos[0] =
+            docket_core::Repository::load(&root).unwrap().into();
+        crate::pulls::tests::seed_empty_ledger_pulls(&mut shell.pulls, &root);
+    });
+    let (_, id) = s.ask_named(None, "test-1.1", "Keep the CSV export?", "test-1.1", "Yes");
+    s.hit("Decisions");
+    s.shell.update(&mut s.app, |shell, cx| {
+        for action in [
+            Action::Question(id.clone()),
+            Action::Answer(id, Response::Accept),
+        ] {
+            let reply = shell.request(Request::Send(action)).0;
+            assert!(matches!(reply, Reply::State(_)), "{reply:?}");
+        }
+        let model = shell.model.as_mut().unwrap();
+        model.routing.repos = vec![root.clone()];
+        model.routes = model
+            .routing
+            .links(&Ok(docket_core::herdr::Snapshot::default()));
+        shell.deliver_using(cx, |_, _, _, _, _| {
+            ("coordinator".into(), Err("terminal status changed".into()))
+        });
+    });
+    s.app.run_until_parked();
+    assert_eq!(s.state().undelivered_answers.get(&root), Some(&1));
+    s.choose_desk_queue("All decisions");
+    s.bounds("Answer not delivered");
+    s.bounds("Resend");
+    assert!(!s.visible("Open History"));
+    s.assert_desk_count(1);
+
+    drop(s.ask_named(None, "test-1.1", "Use UTC?", "test-1.1", "Yes"));
+    s.assert_desk_count(2);
+    assert!(s.bounds("Answer not delivered").top() < s.bounds("Questions 1").top());
+}
+
+#[test]
 fn resend_uses_new_coordinator() {
     use docket_wire::{Action, Reply, Request, Response};
     if !isolated("resend_uses_new_coordinator") {
@@ -3475,6 +3521,56 @@ fn resend_uses_new_coordinator() {
         format!(
             "send --json t42 [docket question {id}] answered. Run: docket question show {id}\n"
         )
+    );
+}
+
+#[test]
+fn review_desk_resends_a_saved_answer() {
+    use docket_wire::{Action, Reply, Request, Response};
+    if !isolated("review_desk_resends_a_saved_answer") {
+        return;
+    }
+    let mut s = Session::sized(1198., 689.);
+    stub(s.dir.path(), "echo '[]'");
+    let root = s.dir.path().join("alpha");
+    let (_, id) = s.ask(None);
+    coordinator_at(&root);
+    reload_override(&mut s);
+    if !s.visible("Switch queue") {
+        s.hit("Decisions");
+    }
+    s.shell.update(&mut s.app, |shell, cx| {
+        for action in [
+            Action::Question(id.clone()),
+            Action::Answer(id.clone(), Response::Accept),
+        ] {
+            let reply = shell.request(Request::Send(action)).0;
+            assert!(matches!(reply, Reply::State(_)), "{reply:?}");
+        }
+        shell.deliver_using(cx, |_, _, _, _, _| {
+            ("t42".into(), Err("terminal status changed".into()))
+        });
+    });
+    s.app.run_until_parked();
+    assert_eq!(s.state().undelivered_answers.get(&root), Some(&1));
+    let warning = s.bounds("warning alpha");
+    s.dispatch(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position: warning.center(),
+        ..Default::default()
+    }));
+    s.wait(900);
+    s.bounds("Tooltip alpha\nCoordinator: t42 · t42 (role=coordinator) · Configured address unavailable: t99, t11\n\n1 answer was not delivered.\nChoose Resend on the Review desk.");
+    s.choose_desk_queue("All decisions");
+    s.click_target("Resend");
+    s.draw();
+    assert!(s.state().undelivered_answers.is_empty());
+    assert!(!s.visible("Answer not delivered"));
+    assert!(!s.visible("warning alpha"));
+    assert_eq!(
+        messages()
+            .matches(&format!("[docket question {id}] answered."))
+            .count(),
+        1
     );
 }
 
@@ -4931,6 +5027,34 @@ fn ambiguous_until_claimed() {
             .values()
             .any(|warning| warning.contains("may not have reached") && warning.contains("draft"))
     );
+    s.hit("alpha");
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.slots = Some(crate::SlotReading::Loading);
+        shell.refresh_ready(false, cx);
+    });
+    s.draw();
+    if !s.visible("Switch queue") {
+        s.hit("Decisions");
+    }
+    s.choose_desk_queue("All decisions");
+    s.bounds("Go mark delivery not confirmed");
+    s.assert_desk_count(1);
+    assert_eq!(
+        docket_core::owner_ops::notice_book::load(&root)
+            .unwrap()
+            .ready["test-1.1"]
+            .outcome,
+        docket_core::owner_ops::notice_book::Outcome::Uncertain,
+    );
+    assert!(!s.visible("Resend"));
+    s.click_target("Open decision");
+    s.bounds("Other decisions");
+    s.bounds("Approved 1");
+    assert!(
+        s.shell
+            .update(&mut s.app, |shell, _| shell.desk_go_reader("test-1.1"))
+    );
+    assert_eq!(messages().lines().count(), 2);
     docket_core::Repository::write(&s.dir.path().join("alpha"), |repo| {
         let mut ticket = repo.get("test-1.1").expect("ticket").clone();
         ticket.transition(docket_core::status::Event::Start, "");
@@ -4942,6 +5066,42 @@ fn ambiguous_until_claimed() {
     s.hit("alpha");
     assert!(s.state().coordinator_warnings.is_empty());
     assert_eq!(messages().lines().count(), 2);
+}
+
+#[test]
+fn review_desk_resends_only_the_failed_ready_notice() {
+    if !isolated("review_desk_resends_only_the_failed_ready_notice") {
+        return;
+    }
+    let mut s = busy_queue();
+    for delay in [1000, 2000, 4000] {
+        s.wait(delay);
+    }
+    assert_eq!(messages(), "refused\n".repeat(4));
+    s.hit("Close");
+    s.choose_desk_queue("All decisions");
+    s.bounds("Go mark not delivered");
+    s.assert_desk_count(1);
+    let root = s.dir.path().join("alpha");
+    assert_eq!(
+        s.shell
+            .update(&mut s.app, |shell, _| shell.window_warning(&root))
+            .as_deref(),
+        Some("A Go notice was not delivered.\nChoose Resend on the Review desk.")
+    );
+    fs::remove_file(env::temp_dir().join("busy")).expect("free");
+    let build = env::temp_dir().join("build");
+    fs::File::create_new(&build).expect("build started without a refresh");
+    s.click_target("Resend");
+    s.draw();
+    assert_eq!(messages(), "refused\n".repeat(4));
+    s.bounds("Go mark not delivered");
+    fs::remove_file(build).expect("build ended");
+    s.click_target("Resend");
+    s.draw();
+    assert!(!s.visible("Go mark not delivered"));
+    assert!(messages().ends_with("ready: test-1.1 This repo has no coordinator.\n"));
+    assert!(s.state().coordinator_warnings.is_empty());
 }
 
 #[test]
