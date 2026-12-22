@@ -449,15 +449,16 @@ impl Machine {
         }
         // Reconciliation may require a fresh forge read. The unlocked history is
         // only a hint; the actual rank and observation check use the locked read.
-        let previous = history.as_ref().map_or_else(
-            |_| Cow::default(),
+        let (previous, history_len) = history.as_ref().map_or_else(
+            |_| (Cow::default(), None),
             |history| match poll.as_deref_mut() {
-                Some(poll) => poll
-                    .rosters(history)
-                    .map_or_else(|_| Cow::default(), Cow::Borrowed),
+                Some(poll) => poll.before_git(history).map_or_else(
+                    |_| (Cow::default(), None),
+                    |(rosters, len)| (Cow::Borrowed(rosters), Some(len)),
+                ),
                 None => history.read().map_or_else(
-                    |_| Cow::default(),
-                    |lines| Cow::Owned(collision::rosters(&lines)),
+                    |_| (Cow::default(), None),
+                    |lines| (Cow::Owned(collision::rosters(&lines)), Some(lines.len())),
                 ),
             },
         );
@@ -465,10 +466,10 @@ impl Machine {
         let collision: BTreeMap<String, CollisionProject> = projects
             .iter_mut()
             .filter_map(|project| {
-                Some((
-                    project.repo.prefix()?.to_owned(),
-                    std::mem::take(&mut project.collision),
-                ))
+                let prefix = project.repo.prefix()?.to_owned();
+                let mut evidence = std::mem::take(&mut project.collision);
+                evidence.git.pin_retirements(history_len);
+                Some((prefix, evidence))
             })
             .collect();
         // The snapshot is taken under the lock, so readers see builds in order.

@@ -154,8 +154,20 @@ struct Evidence {
     landed: u8,
     forge: bool,
     ticks: u32,
-    /// The roster watermark the reader saw in its unlocked history read.
+    /// The roster watermark and journal length from before the Git read.
     previous: Option<RosterMark>,
+    history_len: usize,
+}
+
+impl Evidence {
+    fn can_retire(&self, index: usize) -> bool {
+        self.forge
+            && self.tickets.get(index).is_some_and(|(tree, pr)| {
+                // Abandoned records a retire; Landed and Closed close the ticket.
+                matches!(tree, Tree::None | Tree::Abandoned)
+                    && (*tree == Tree::Abandoned || matches!(pr, Pr::Landed | Pr::Closed))
+            })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -392,10 +404,10 @@ fn git(bounds: &Bounds, evidence: &Evidence) -> GitSnapshot {
     for (index, (tree, pr)) in evidence.tickets.iter().enumerate() {
         let ticket = &bounds.tickets[index];
         let build = match tree {
-            Tree::None => continue,
-            Tree::Abandoned => {
-                let build = git.builds.entry(ticket.id.to_owned()).or_default();
-                build.abandoned = true;
+            Tree::None | Tree::Abandoned => {
+                if evidence.can_retire(index) {
+                    git.retirements.insert(ticket.id.to_owned());
+                }
                 continue;
             }
             Tree::Dirty | Tree::Committed => git.builds.entry(ticket.id.to_owned()).or_default(),
@@ -416,6 +428,7 @@ fn git(bounds: &Bounds, evidence: &Evidence) -> GitSnapshot {
         build.handed_off =
             build.clean && ((evidence.forge && *pr == Pr::Open) || *pr == Pr::Landed);
     }
+    git.pin_retirements(Some(evidence.history_len));
     git
 }
 
@@ -427,6 +440,7 @@ fn evidence(world: &World, ticks: u32, lines: &[WaitLine]) -> Evidence {
         forge: world.forge,
         ticks,
         previous: collision::rosters(lines).remove(&target()),
+        history_len: lines.len(),
     }
 }
 
@@ -874,7 +888,7 @@ fn world_key(world: &World, at: Timestamp, ids: &[usize]) -> String {
 /// The projection: what of a state can change a later step. Left out:
 /// absolute times (ages are kept up to where they stop mattering), lines a
 /// later line replaced, and grant IDs, renamed by order.
-fn key(sys: &Sys, lines: &[WaitLine]) -> String {
+fn key(bounds: &Bounds, sys: &Sys, lines: &[WaitLine]) -> String {
     let at = now(sys.ticks);
     let replayed = replay(lines);
     let jobs = jobs(lines);
@@ -920,13 +934,23 @@ fn key(sys: &Sys, lines: &[WaitLine]) -> String {
     )
     .unwrap();
     for (ticket, past) in collision_past(lines, &[]) {
+        let newer_start = sys.world.prepared.as_ref().is_some_and(|prepared| {
+            past.last_start_index
+                .is_some_and(|index| index >= prepared.history_len)
+                && bounds
+                    .tickets
+                    .iter()
+                    .position(|tk| tk.id == ticket)
+                    .is_some_and(|index| prepared.can_retire(index))
+        });
         write!(
             key,
-            "|past {ticket}:{:?},{:?},{:?},{},{:?}",
+            "|past {ticket}:{:?},{:?},{:?},{},{},{:?}",
             past.latest.map(observation_key),
             past.before_round.map(observation_key),
             past.finishing_job,
-            past.started,
+            past.last_start_index.is_some(),
+            newer_start,
             past.handoff.map(|o| &o.handed_off_head),
         )
         .unwrap();
@@ -1337,7 +1361,7 @@ fn audit(bounds: &Bounds, merged: &Sys, kept: &Sys) -> Option<String> {
             let (a, taken_a) = take(bounds, merged, &merged_lines, step);
             let (b, taken_b) = take(bounds, kept, &kept_lines, step);
             let (out_a, out_b) = (outcome(&merged_ids, &taken_a), outcome(&kept_ids, &taken_b));
-            (out_a != out_b || key(&a, &a.lines()) != key(&b, &b.lines()))
+            (out_a != out_b || key(bounds, &a, &a.lines()) != key(bounds, &b, &b.lines()))
                 .then(|| format!("after \"{}\": {out_a} | {out_b}", words(bounds, step)))
         })
 }
@@ -1372,7 +1396,7 @@ fn asked(sys: &Sys, step: Step) -> Option<usize> {
 fn search(bounds: &Bounds) -> Found {
     let mut found = Found::default();
     let start = bounds.start();
-    let mut seen: HashMap<String, usize> = HashMap::from([(key(&start, &[]), 0)]);
+    let mut seen: HashMap<String, usize> = HashMap::from([(key(bounds, &start, &[]), 0)]);
     let mut kept = vec![start];
     let mut from: Vec<Option<(usize, Step)>> = vec![None];
     let mut queue = VecDeque::from([0_usize]);
@@ -1416,7 +1440,7 @@ fn search(bounds: &Bounds) -> Found {
                     .entry(milestone)
                     .or_insert_with(|| told(format!("{milestone:?}")));
             }
-            let next_key = key(&next, &next_lines);
+            let next_key = key(bounds, &next, &next_lines);
             if let Some(same) = seen.get(&next_key) {
                 merges = merges.saturating_add(1);
                 if merges.is_multiple_of(bounds.audit_every) {
@@ -1535,8 +1559,8 @@ fn two_tickets_one_shared_path_without_discards() {
             Reached::SecondRedeemRefused,
             Reached::LaunchFailedAccepted,
         ],
-        2_879,
-        13_525,
+        2_642,
+        12_547,
     );
 }
 
@@ -1553,8 +1577,8 @@ fn two_tickets_one_shared_path() {
             Reached::SecondRedeemRefused,
             Reached::LaunchFailedAccepted,
         ],
-        7_265,
-        33_254,
+        7_145,
+        32_841,
     );
 }
 
@@ -1574,8 +1598,8 @@ fn a_disjoint_third_ticket_shares_the_machine() {
     checked(
         &bounds,
         &[Reached::DisjointTogether, Reached::GrantAfterLanding],
-        424_481,
-        2_795_350,
+        414_018,
+        2_741_431,
     );
 }
 
@@ -1597,8 +1621,8 @@ fn an_unknown_footprint_serializes() {
             Reached::GrantAfterLanding,
             Reached::GrantAfterDiscard,
         ],
-        8_829,
-        40_379,
+        8_775,
+        40_203,
     );
 }
 
@@ -1718,7 +1742,7 @@ fn a_forge_outage_releases_nothing() {
         allows: &[Allow::Discard, Allow::Failures, Allow::Outage],
         ..PAIR
     };
-    checked(&bounds, &[Reached::GrantAfterLanding], 39_762, 222_084);
+    checked(&bounds, &[Reached::GrantAfterLanding], 39_912, 223_426);
 }
 
 /// One coordinator read Git and the forge, then waited for the lock while
@@ -1732,7 +1756,42 @@ fn a_reader_with_older_evidence() {
         allows: &[Allow::Slow, Allow::Discard, Allow::Failures],
         ..PAIR
     };
-    checked(&bounds, &[Reached::GrantAfterLanding], 165_452, 863_626);
+    checked(&bounds, &[Reached::GrantAfterLanding], 164_696, 862_158);
+}
+
+/// A reader sees an old retire, but a later round starts, edits, and loses its terminal
+/// before that reader ranks. The old absence must not release the new started claim.
+#[test]
+fn an_old_retire_cannot_release_a_newer_start() {
+    let mut sys = PAIR.start();
+    sys.world.tickets[0].tree = Tree::Abandoned;
+    (sys, _) = take(&PAIR, &sys, &[], Step::Read(Reader::Coordinator));
+    let old = evidence(&sys.world, sys.ticks, &sys.lines());
+    sys.world.tickets[0].tree = Tree::None;
+    for step in [
+        Step::Learn(0),
+        Step::Redeem(0),
+        Step::Open(0),
+        Step::Edit(0),
+        Step::Read(Reader::Coordinator),
+        Step::TurnEnds(0),
+        Step::Close(0),
+    ] {
+        (sys, _) = take(&PAIR, &sys, &sys.lines(), step);
+    }
+    let lines = sys.lines();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.ticket == A.id && line.event == Line::Started)
+    );
+    let reading = locked_read(&PAIR, &sys, &lines, &old, true, None).unwrap();
+    assert!(!reading.granted.iter().any(|grant| grant.ticket == B.id));
+    let admission = reading.admission.unwrap();
+    assert!(matches!(
+        &admission.waits[B.id],
+        collision::CollisionVerdict::ExactOverlap { blockers, .. } if blockers.iter().any(|blocker| blocker.source == A.id)
+    ));
 }
 
 /// Grants lapse and rosters age.
@@ -1745,7 +1804,7 @@ fn grants_lapse_and_rosters_age() {
         allows: &[Allow::Clock, Allow::Discard, Allow::Failures],
         ..PAIR
     };
-    checked(&bounds, &[Reached::GrantAfterLanding], 91_009, 598_433);
+    checked(&bounds, &[Reached::GrantAfterLanding], 89_559, 590_587);
 }
 
 /// A launcher reports `launch-failed` after its terminal ran, edited and
@@ -1764,10 +1823,10 @@ fn a_late_launch_failure_needs_fresh_evidence() {
         Reached::LaunchFailedAccepted,
         Reached::LateLaunchFailedRefused,
     ];
-    checked(&fresh, &reached, 5_036, 29_422);
+    checked(&fresh, &reached, 4_737, 27_719);
     let slow = Bounds {
         allows: &[Allow::Slow, Allow::LateFailures],
         ..PAIR
     };
-    checked(&slow, &reached, 114_549, 758_668);
+    checked(&slow, &reached, 109_935, 729_552);
 }

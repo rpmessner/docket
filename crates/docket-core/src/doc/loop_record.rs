@@ -266,20 +266,24 @@ impl LoopRecord {
         ))
     }
 
-    pub(crate) fn abandoned(&self) -> bool {
-        self.stage_log
-            .iter()
-            .rev()
-            .find(|entry| entry.to.is_some())
-            .is_some_and(|entry| {
-                // Dispatch's unchanged retire writes this after removing the worktree and branch.
-                entry.to.as_deref() == Some("end")
-                    && entry.reason.as_deref() == Some("retired without a pull request")
-                    && entry
-                        .evidence
-                        .as_deref()
-                        .is_some_and(|evidence| evidence.starts_with("retire --"))
-            })
+    /// Dispatch records design retirement intent before it removes the checkout.
+    /// Neither marker proves the build is gone; the collision reader checks that separately.
+    pub(crate) fn retiring(&self) -> bool {
+        self.retiring_design_tip
+            .as_deref()
+            .is_some_and(crate::pull::valid_head)
+            || self
+                .stage_log
+                .iter()
+                .rfind(|entry| entry.kind == "stage")
+                .is_some_and(|entry| {
+                    entry.to.as_deref() == Some("end")
+                        && entry
+                            .evidence
+                            .as_deref()
+                            .and_then(|evidence| evidence.split_ascii_whitespace().next())
+                            == Some("retire")
+                })
     }
 
     /// The destination and off-graph flag of the last stage move. Events do not move a build.
