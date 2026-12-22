@@ -374,6 +374,16 @@ mod tests {
 
     #[test]
     fn check_refuses_visual_yes_with_same_line_prose() {
+        #[derive(serde::Deserialize)]
+        struct Finding {
+            file: String,
+            reason: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Report {
+            valid: bool,
+            errors: [Finding; 1],
+        }
         let dir = scratch();
         let root = dir.path();
         seed(
@@ -382,14 +392,13 @@ mod tests {
         );
         let out = run(root, &["check", "--json"]);
         assert_eq!(out.status.code(), Some(2), "{out:?}");
-        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(report["valid"], false);
+        let report: Report = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(!report.valid);
+        let [error] = report.errors;
+        assert_eq!(error.file, "tickets/test-1.md");
         assert_eq!(
-            report["errors"],
-            serde_json::json!([{
-                "file": "tickets/test-1.md",
-                "reason": "Invalid ## Visual change. Write Yes alone on its line."
-            }])
+            error.reason,
+            "Invalid ## Visual change. Write Yes alone on its line."
         );
     }
 
@@ -439,7 +448,7 @@ mod tests {
             &["new", "Fix search", "--parent", "test-1", "--body", &body],
         );
         assert_eq!(out.status.code(), Some(2), "{out:?}");
-        assert!(out.stdout.is_empty());
+        assert_eq!(out.stdout, Vec::<u8>::new());
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert!(
             stderr.starts_with("docket new: nothing saved. test-1.1: Invalid ## Visual change. Write No alone on its line.\n"),
