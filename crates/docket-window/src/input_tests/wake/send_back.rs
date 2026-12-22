@@ -5,6 +5,15 @@ use std::io::Write;
 const URL: &str = "https://github.com/demo/alpha/pull/7";
 const BUTTON: &str = "Send back for a fix";
 
+pub(super) const HC_ROSTER: &str = r#"if test -f "$TMPDIR/fix-roster"; then
+  case "$*" in
+    'ls --json') exec /bin/cat "$TMPDIR/fix-roster" ;;
+    'get t1 --json') /bin/mv "$TMPDIR/fix-next-roster" "$TMPDIR/fix-roster"; exit 3 ;;
+    'get '*) exec /bin/cat "$TMPDIR/fix-$2" ;;
+  esac
+fi
+"#;
+
 fn open(width: f32, listing: &str) -> Session {
     let mut s = Session::sized(width, 720.);
     s.app
@@ -316,14 +325,14 @@ fn watched() {
 }
 
 fn fix_terminal(address: &str, name: &str, cwd: &std::path::Path) {
-    let terminal = serde_json::json!({
-        "address": address, "name": name, "cwd": cwd, "state": "live",
-        "labels": {"role": "coordinator"},
-        "foreground": {"name": "pi"}, "status": {"app": "pi", "state": "working"},
-    });
-    std::fs::write(
-        std::env::temp_dir().join(format!("fix-{}", address.rsplit('/').next().unwrap())),
-        terminal.to_string(),
+    let cwd = serde_json::to_string(cwd).expect("cwd");
+    let mut file = std::fs::File::create(std::env::temp_dir().join(format!("fix-{address}")))
+        .expect("terminal file");
+    writeln!(
+        file,
+        r#"{{"address":{address:?},"name":{name:?},"cwd":{cwd},"state":"live",
+        "labels":{{"role":"coordinator"}},"foreground":{{"name":"pi"}},
+        "status":{{"app":"pi","state":"working"}}}}"#
     )
     .expect("terminal");
 }
@@ -331,13 +340,10 @@ fn fix_terminal(address: &str, name: &str, cwd: &std::path::Path) {
 fn fix_roster(filename: &str, addresses: &[&str]) {
     let terminals: Vec<_> = addresses
         .iter()
-        .map(|address| serde_json::json!({"address": address, "state": "live"}))
+        .map(|address| format!(r#"{{"address":{address:?},"state":"live"}}"#))
         .collect();
-    std::fs::write(
-        std::env::temp_dir().join(filename),
-        serde_json::json!({"terminals": terminals}).to_string(),
-    )
-    .expect("roster");
+    let mut file = std::fs::File::create(std::env::temp_dir().join(filename)).expect("roster file");
+    writeln!(file, r#"{{"terminals":[{}]}}"#, terminals.join(",")).expect("roster");
 }
 
 fn open_without_address_hint() -> Session {
@@ -391,7 +397,7 @@ fn send_back_names_conflict_when_two_remote_coordinators_match() {
     s.hit(BUTTON);
     s.draw();
     assert!(s.visible("Sent back · coordinator conflict: north/t31, south/t32"));
-    assert!(messages().is_empty());
+    assert_eq!(messages(), "");
     assert_eq!(
         list(Some(URL)).expect("history")[0].delivery,
         Delivery::Local

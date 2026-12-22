@@ -105,7 +105,13 @@ impl Contact {
             Route::Covered { .. } | Route::Unreachable { .. } if peers.len() > 1 => {
                 ContactChoice::Conflict(peers.into_iter().collect())
             }
-            _ => name.map_or(ContactChoice::Missing, |name| {
+            Route::Parked
+            | Route::NotConfigured
+            | Route::Label { .. }
+            | Route::Repo { .. }
+            | Route::Covered { .. }
+            | Route::Conflict { .. }
+            | Route::Unreachable { .. } => name.map_or(ContactChoice::Missing, |name| {
                 ContactChoice::Ready(Self {
                     route: NoticeRoute::Fix(route),
                     name,
@@ -132,6 +138,7 @@ struct FixOutcome {
     record: docket_core::pull::sent_back::Record,
     saved: bool,
     conflict: Option<Vec<String>>,
+    deferred: bool,
 }
 
 struct PullNoticeOutcome {
@@ -143,7 +150,6 @@ struct PullNoticeOutcome {
     failure: Option<String>,
     // A failed approval stays queued; the window retries it on the next refresh.
     retry: bool,
-    deferred_fix: bool,
 }
 
 #[derive(Clone)]
@@ -1026,7 +1032,6 @@ impl Shell {
             copy_failure: outcome.copy_failure,
             failure: outcome.failure,
             retry: outcome.retry,
-            deferred_fix: false,
         }
     }
 
@@ -1115,12 +1120,12 @@ impl Shell {
                         record,
                         saved,
                         conflict,
+                        deferred: deferred_fix,
                     }),
                     key: None,
                     copy_failure: None,
                     failure,
                     retry: false,
-                    deferred_fix,
                 }
             }
         }
@@ -1180,36 +1185,14 @@ impl Shell {
                 copy_failure,
                 failure,
                 retry,
-                deferred_fix,
             } = cx
                 .background_spawn(async move {
                     Self::deliver_pull_notice(&config, &defer_root, ticket, target, notice)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
-                if let Some(FixOutcome {
-                    record,
-                    saved,
-                    conflict,
-                }) = fix
-                {
-                    if let Some(model) = &mut shell.model
-                        && let Some(holds) = model.holds.get_mut(&root)
-                    {
-                        holds.retain(|_, h| !h.waits_on.eq_ignore_ascii_case(&record.pull));
-                    }
-                    let key = (record.pull.clone(), record.head.clone());
-                    shell.pulls.finish_fix(record, saved);
-                    if saved && let Some(addresses) = conflict {
-                        shell.pulls.fix_errors.insert(
-                            key,
-                            format!("Sent back · coordinator conflict: {}", addresses.join(", ")),
-                        );
-                    }
-                    if deferred_fix {
-                        shell.resume_sent_back(&root, cx);
-                    }
-                    cx.notify();
+                if let Some(fix) = fix {
+                    shell.complete_send_back(&root, fix, cx);
                     return;
                 }
                 if let Some(reason) = copy_failure {

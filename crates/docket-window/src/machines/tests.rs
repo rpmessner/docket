@@ -86,13 +86,19 @@ impl Machines {
         };
         let mut data = snapshot(vec![]);
         let project = data.projects.first_mut().unwrap();
-        project.coordinator = Some(
-            serde_json::from_value(serde_json::json!({
-                "version": "1", "group": "", "launch_enabled": false,
-                "status": "live", "address": address, "candidates": [],
-            }))
-            .unwrap(),
-        );
+        project.coordinator = Some(remote::Coordinator {
+            version: "1".into(),
+            group: String::new(),
+            launch_enabled: false,
+            presence: remote::Presence::Live {
+                address: address.into(),
+            },
+            chat: None,
+            issue_chats: None,
+            covered: None,
+            warning: None,
+            candidates: vec![],
+        });
         project.sections.pulls.rows.as_mut().unwrap()[0].url = url.into();
         let mut session = super::Session::new(super::Preferences::default());
         assert!(session.apply(Event::Refresh, None));

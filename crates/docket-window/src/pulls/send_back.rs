@@ -1,4 +1,4 @@
-use super::{Pull, Receipt, Shell, decision};
+use super::{FixOutcome, Pull, Receipt, Shell, decision};
 use docket_core::owner_ops::pull_notice::ApprovalNotice;
 use docket_core::pull::sent_back::{Attempt, Record};
 use gpui::{AppContext, Context};
@@ -90,6 +90,33 @@ impl super::Feed {
 }
 
 impl Shell {
+    pub(super) fn complete_send_back(
+        &mut self,
+        root: &Path,
+        fix: FixOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(model) = &mut self.model
+            && let Some(holds) = model.holds.get_mut(root)
+        {
+            holds.retain(|_, h| !h.waits_on.eq_ignore_ascii_case(&fix.record.pull));
+        }
+        let key = (fix.record.pull.clone(), fix.record.head.clone());
+        self.pulls.finish_fix(fix.record, fix.saved);
+        if fix.saved
+            && let Some(addresses) = fix.conflict
+        {
+            self.pulls.fix_errors.insert(
+                key,
+                format!("Sent back · coordinator conflict: {}", addresses.join(", ")),
+            );
+        }
+        if fix.deferred {
+            self.resume_sent_back(root, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn send_back(
         &mut self,
         root: &Path,

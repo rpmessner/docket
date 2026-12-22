@@ -51,15 +51,8 @@ pub(crate) fn isolated_case(test: &str, case: &str) -> bool {
 fn recording_herdr(bin: &Path) {
     executable::install_hc(
         &bin.join("hc"),
-        r#"if test "$*" = 'ls --json' && test -f "$TMPDIR/listings"; then echo ls >> "$TMPDIR/listings"; fi
+        &[send_back::HC_ROSTER, r#"if test "$*" = 'ls --json' && test -f "$TMPDIR/listings"; then echo ls >> "$TMPDIR/listings"; fi
 if test "$1 $2" = 'get t99' && test -f "$TMPDIR/unreachable"; then exit 1; fi
-if test -f "$TMPDIR/fix-roster"; then
-  case "$*" in
-    'ls --json') exec /bin/cat "$TMPDIR/fix-roster" ;;
-    'get t1 --json') /bin/mv "$TMPDIR/fix-next-roster" "$TMPDIR/fix-roster"; exit 3 ;;
-    'get '*) exec /bin/cat "$TMPDIR/fix-${2##*/}" ;;
-  esac
-fi
 if test -f "$TMPDIR/scoped"; then
   if test "$1" = ls && test -f "$TMPDIR/slow-list"; then
     /bin/mv "$TMPDIR/slow-list" "$TMPDIR/delayed" || exit 1
@@ -148,7 +141,7 @@ send) if test -f "$TMPDIR/resume" && test -f "$TMPDIR/idle"; then
   fi
 fi
 if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi; echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
-esac"#,
+esac"#].concat(),
         0o700,
     );
 }
