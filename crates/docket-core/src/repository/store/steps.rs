@@ -706,15 +706,16 @@ mod tests {
 
     #[test]
     fn legacy_step_with_update_precondition_can_still_be_withdrawn() {
+        use std::io::Write;
         let (temp, store) = scratch_store();
         let dir = temp.path().join(".git/docket/steps");
         fs::create_dir_all(&dir).unwrap();
         let id = "app-s-123";
-        fs::write(
-            dir.join(format!("{id}.json")),
-            r#"{"id":"app-s-123","repo":"app","ticket":null,"instruction":"With docket updated, check the top bar","then":"Publish","copy":null,"evidence":[],"result":null,"asked_by":"t8","created":"2026-01-01T00:00:00Z","state":"open","reason":null,"resolved":null}"#,
-        )
-        .unwrap();
+        let old = br#"{"id":"app-s-123","repo":"app","ticket":null,"instruction":"With docket updated, check the top bar","then":"Publish","copy":null,"evidence":[],"result":null,"asked_by":"t8","created":"2026-01-01T00:00:00Z","state":"open","reason":null,"resolved":null}"#;
+        fs::File::create_new(dir.join(format!("{id}.json")))
+            .unwrap()
+            .write_all(old)
+            .unwrap();
         assert_eq!(store.show(id).unwrap().state, State::Open);
         let receipt = store.change(id, Action::Withdraw("t8"), None).unwrap();
         assert_eq!(receipt.record.state, State::Withdrawn);
