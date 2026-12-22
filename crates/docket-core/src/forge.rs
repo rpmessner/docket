@@ -375,6 +375,12 @@ impl Repo {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn test_pull_url(slug: &str, number: u64) -> String {
+    assert!(valid_slug(slug));
+    Repo(slug.into()).pull(number)
+}
+
 fn valid_slug(repo: &str) -> bool {
     let Some((owner, name)) = repo.split_once('/') else {
         return false;
