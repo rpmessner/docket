@@ -469,10 +469,13 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
         self.assertFalse(self.active.is_symlink())
         with metadata.open('w') as file:
             fcntl.flock(file, fcntl.LOCK_EX)
-            with self.assertRaises(BlockingIOError):
-                self.up.poll()
-        self.assertFalse(self.builds)
+            self.assertEqual(self.up.poll(), 'Retry')
+            self.assertEqual(str(self.up.failure[1]), 'waiting for the install lock')
+            self.assertEqual(self.up.retry_seconds, 1)
+            self.assertFalse(self.builds)
         self.assertEqual(self.up.poll(), 'Current')
+        self.assertIsNone(self.up.failure)
+        self.assertEqual(self.up.retry_seconds, 0)
 
     def test_retry_offline_and_repair_drift(self):
         self.assertEqual(self.up.poll(), 'Current')
@@ -489,9 +492,6 @@ echo '{"version":1,"window":true,"revision":null,"build":null}'
         self.verify(self.active, self.target)
 
     def test_prerequisite_and_binding_fail_closed(self):
-        with install_lock(self.cli.parent):
-            with self.assertRaises(BlockingIOError):
-                self.up.poll()
         for blocker in ('Hook', 'Fork'):
             with patch.object(self, 'verify', side_effect=Waiting(blocker)):
                 self.assertEqual(self.up.poll(), 'Waiting')
@@ -721,6 +721,29 @@ sys.exit(2)
 
     def installed_target(self):
         return Target(**json.loads((self.active.resolve() / 'receipt.json').read_text())['target'])
+
+    def test_busy_install_lock_preserves_the_ready_build_for_the_next_poll(self):
+        self.assertEqual(self.poller.trigger('Timer'), 'Scheduled')
+        self.window = 'Open'
+        self.set_desktop(receipt=dict(version=1, generation=2, source_sha=self.rev2))
+        self.assertEqual(self.poller.trigger('Wake'), 'Scheduled')
+        path = update_root() / 'schedule-status.json'
+        ready = json.loads(path.read_text())
+        self.assertEqual(ready['status'], 'ready')
+        log_before = self.hc_log.read_text()
+
+        with install_lock(self.cli.parent):
+            self.assertEqual(self.make_poller().trigger('Wake'), 'Scheduled')
+        waiting = json.loads(path.read_text())
+        self.assertEqual(waiting, dict(ready, last_error='waiting for the install lock'))
+        self.assertNotIn('check-in', self.hc_log.read_text()[len(log_before):])
+        self.assertEqual(self.installed_target(), Target(1, self.rev1))
+
+        self.window = 'Closed'
+        self.assertEqual(self.make_poller().trigger('Timer'), 'Scheduled')
+        self.assertEqual(self.installed_target(), Target(2, self.rev2))
+        self.assertEqual(len(self.builds), 2)
+        self.assertEqual(json.loads(path.read_text())['status'], 'current')
 
     def test_triggers_and_same_receipt_without_window_relaunch(self):
         self.assertEqual(self.poller.trigger('Login'), 'Scheduled')
@@ -970,8 +993,22 @@ sys.exit(2)
                                     env=dict(os.environ, PATH='/usr/bin:/bin:/usr/sbin:/sbin',
                                              DOCKET_UPDATER_CLI=os.environ['DOCKET_TEST_CLI'], **extra_env),
                                     timeout=20)
-        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 0, Path(plist['StandardErrorPath']).read_text())
         return json.loads((update_root() / 'schedule-status.json').read_text())
+
+    def test_launch_agent_retries_when_hand_install_holds_the_lock(self):
+        plist, desktop_data = self.enroll_mac_job()
+        with install_lock(self.cli.parent):
+            status = self.run_mac_job(plist)
+        self.assertEqual(status['status'], 'waiting for the install lock')
+        self.assertNotIn('failure_stage', status)
+        self.assertNotIn('Traceback', Path(plist['StandardErrorPath']).read_text())
+        self.assertNotIn('check-in', self.hc_log.read_text())
+        registry = json.loads(subprocess.check_output(
+            [os.environ['DOCKET_TEST_CLI'], 'updater', 'check-ins', '--json'],
+            env=dict(os.environ, XDG_DATA_HOME=str(desktop_data))))
+        self.assertEqual(registry['machines'], [])
+        self.assertFalse((update_root() / 'pending-reports.json').exists())
 
     def test_launch_agent_reaches_cargo_under_default_path(self):
         cargo = self.tools / 'cargo'
