@@ -81,7 +81,7 @@ fn ticket_text(
     let reason = (!is_epic && matches!(row.display, Display::Stalled(_) | Display::Unreadable(_)))
         .then(|| row.display.reason())
         .flatten();
-    let full = if let Some(reason) = reason {
+    let full = if let Some(reason) = reason.as_deref() {
         format!("{} · {reason}", row.id)
     } else if waiting && !is_epic {
         format!("{} · Waiting on you · {epic}", row.id)
@@ -150,7 +150,7 @@ fn ticket_text(
                     .child(cell(1, status_label.to_owned())),
             )
             .children(approval)
-            .child(ticket_meta(row, meta, reason, parent, t, cx)),
+            .child(ticket_meta(row, meta, reason.as_deref(), parent, t, cx)),
     )
 }
 

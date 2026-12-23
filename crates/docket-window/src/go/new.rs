@@ -358,6 +358,7 @@ impl Shell {
                     .text_size(px(23.))
                     .line_height(px(29.)),
             )
+            .children(self.defect_pictures(ticket, proposal.visual.as_ref(), Some(repo), t, cx))
             .child(card::answers(proposal, true, t, cx))
             .children(note)
             .child(
@@ -411,7 +412,10 @@ impl Shell {
             .children(note)
             .when(open, |d| d.bg(rgb(t.wash(t.accent, 7))))
             .when(open || !complete, |d| {
-                d.child(card::answers(proposal, open, t, cx).when(open, |a| a.mt(px(4.))))
+                d.when(matches!(source, super::Source::Far(_)), |d| {
+                    d.children(self.defect_pictures(ticket, proposal.visual.as_ref(), None, t, cx))
+                })
+                .child(card::answers(proposal, open, t, cx).when(open, |a| a.mt(px(4.))))
             })
     }
 }

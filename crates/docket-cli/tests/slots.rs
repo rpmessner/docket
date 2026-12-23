@@ -815,6 +815,81 @@ mod tests {
         rebuilt_ticket("resume", false);
     }
 
+    #[test]
+    fn a_build_prepared_with_two_saved_worktrees_gets_a_new_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let (ticket, _, old_tree) = started_collision_build(&home, &root, &base, false);
+        write_fixture(&old_tree.join("shared.rs"), "saved work");
+        git(&old_tree, &["add", "shared.rs"]);
+        git(&old_tree, &["commit", "-qm", "saved work"]);
+        launch_turn(&home, &ticket, "done", 42, 1, None);
+        read(&home, &root);
+        ok(&home, &root, &["slot", "ask", &ticket, "resume"]);
+        let grant = grant_id(&home, &root, &ticket);
+        ok(&home, &root, &["slot", "redeem", &ticket, "resume", &grant]);
+        launch_turn(&home, &ticket, "working", 42, 1, Some(&grant));
+        assert_eq!(read(&home, &root).running, Some(1));
+        launch_turn(&home, &ticket, "done", 42, 2, Some(&grant));
+        read(&home, &root);
+        herdr(&home, &[]);
+        let events = lines(&home);
+        assert!(
+            events.iter().any(|line| {
+                line.ticket == ticket && line.event == "freed" && line.job == "resume"
+            }),
+            "{events:?}"
+        );
+        age_wait_history(&home, "2026-01-01T00:00:00Z".parse().unwrap());
+        ok(
+            &home,
+            &root,
+            &["update", &ticket, "--body", super::fixtures::proposal()],
+        );
+
+        let branch = format!("test/{ticket}-replacement");
+        let replacement = home.join("replacement");
+        for (branch, tree) in [
+            (format!("wip/{ticket}-saved"), home.join("saved")),
+            (branch.clone(), replacement.clone()),
+        ] {
+            git(
+                &root,
+                &[
+                    "worktree",
+                    "add",
+                    "-qb",
+                    &branch,
+                    tree.to_str().unwrap(),
+                    &base,
+                ],
+            );
+        }
+        build_loop(
+            &root,
+            &ticket,
+            &branch,
+            &replacement,
+            &base,
+            "- Stage log: {\"at\":\"2026-01-02T00:00:00Z\",\"kind\":\"stage\",\"from\":\"select\",\"to\":\"prepare\",\"graph\":\"allowed\"}\n",
+        );
+        let shown = read(&home, &root);
+        assert_eq!(tickets(&shown.granted), [ticket.as_str()], "{shown:?}");
+        assert_eq!(shown.granted[0].job, "new", "{shown:?}");
+        let pin = shown.granted[0].admission.as_ref().unwrap();
+        assert!(!pin.footprint.complete, "prose intent is still unknown");
+        assert!(pin.footprint.paths.contains("shared.rs"), "{pin:?}");
+        ok(
+            &home,
+            &root,
+            &["slot", "redeem", &ticket, "new", &pin.id.to_string()],
+        );
+    }
+
     fn rebuilt_ticket(old_job: &str, retired: bool) {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
@@ -1640,6 +1715,41 @@ mod tests {
         let rival = collision_ticket(&home, &root, "shared.rs", "1");
         ok(&home, &root, &["slot", "launch-failed", &ticket, &id]);
         assert_eq!(read(&home, &root).next, [rival]);
+    }
+
+    #[test]
+    fn grant_lapse_launcher_reason_is_saved_only_on_accepted_failure() {
+        let (dir, ticket, id) = unobserved_launch();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let history = CollisionHistory::new(&home.join(".local/share/docket"));
+        let reason = "expected an unclaimed ticket";
+        ok(
+            &home,
+            &root,
+            &["slot", "launch-failed", &ticket, &id, "--reason", reason],
+        );
+        refused(
+            &home,
+            &root,
+            &[
+                "slot",
+                "launch-failed",
+                &ticket,
+                &id,
+                "--reason",
+                "late refusal",
+            ],
+        );
+        let entries = history.read().unwrap();
+        let mut failures = entries
+            .iter()
+            .filter(|line| line.event == HistoryEvent::LaunchFailed);
+        assert_eq!(
+            failures.next().unwrap().launch_failure_reason.as_deref(),
+            Some(reason)
+        );
+        assert_eq!(failures.next(), None);
     }
 
     fn unobserved_launch() -> (tempfile::TempDir, String, String) {
@@ -3203,6 +3313,83 @@ esac
     }
 
     #[test]
+    fn grant_lapse_report_keeps_ticket_and_project_counts_separate() {
+        #[derive(Deserialize)]
+        struct Report {
+            tickets: Vec<StallRow>,
+            project_grant_lapses: Lapses,
+            slot_waits: Vec<SlotWait>,
+        }
+        #[derive(Deserialize)]
+        struct SlotWait {
+            ticket: String,
+            job: String,
+        }
+        #[derive(Deserialize)]
+        struct StallRow {
+            id: String,
+            accounted: Accounted,
+            grant_lapses: Lapses,
+        }
+        #[derive(Deserialize)]
+        struct Accounted {
+            kind: String,
+            why: String,
+        }
+        #[derive(Deserialize)]
+        struct Lapses {
+            count: usize,
+            launch_failure_reason: Option<String>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 4\n");
+        herdr(&home, &[]);
+        let ticket = go(&home, &home, &[]);
+        let other = go(&home, &home, &[]);
+        let data = home.join(".local/share/docket");
+        std::fs::create_dir_all(&data).unwrap();
+        let mut history = File::create(data.join("wait-history.jsonl")).unwrap();
+        for (id, event, reason) in [
+            (
+                &ticket,
+                "launch_failed",
+                r#", "launch_failure_reason":"expected an unclaimed ticket""#,
+            ),
+            (&ticket, "lapsed", ""),
+            (&other, "lapsed", ""),
+            (&ticket, "lapsed", ""),
+        ] {
+            writeln!(history, r#"{{"at":"2026-12-19T14:22:00Z","event":"{event}","project":"apple","ticket":"{id}","job":"new"{reason}}}"#).unwrap();
+        }
+        let report: Report =
+            serde_json::from_slice(&ok(&home, &home, &["stalled", "--json"])).unwrap();
+        let row = report.tickets.iter().find(|row| row.id == ticket).unwrap();
+        assert_eq!(row.accounted.kind, "stalled");
+        assert!(
+            report
+                .slot_waits
+                .iter()
+                .any(|wait| wait.ticket == ticket && wait.job == "new")
+        );
+        assert_eq!(row.accounted.why, "Grant ran out unused · 2 times");
+        assert_eq!(row.grant_lapses.count, 2);
+        assert_eq!(
+            row.grant_lapses.launch_failure_reason.as_deref(),
+            Some("expected an unclaimed ticket")
+        );
+        assert_eq!(report.project_grant_lapses.count, 3);
+        assert_eq!(
+            report.project_grant_lapses.launch_failure_reason.as_deref(),
+            Some("expected an unclaimed ticket")
+        );
+        let other = report.tickets.iter().find(|row| row.id == other).unwrap();
+        assert_eq!(other.grant_lapses.count, 1);
+        assert_eq!(other.grant_lapses.launch_failure_reason, None);
+    }
+
+    #[test]
     fn a_held_grant_cannot_launch_after_its_slot_is_reassigned() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
@@ -3441,42 +3628,137 @@ esac
         );
     }
 
+    type DispatchFields = std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>>;
+
+    fn check_dispatch_fields(
+        contract: &docket_core::consumer_contract::Contract,
+        path: &str,
+        row: &DispatchFields,
+    ) -> Result<(), String> {
+        let fields = contract
+            .launcher_fields
+            .get(path)
+            .ok_or_else(|| format!("launcher contract does not list {path}"))?;
+        for key in fields {
+            if !row.contains_key(key) {
+                return Err(format!("{path} no longer reports {key}"));
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn capacity_and_slot_ask_keep_the_fields_dispatch_reads() {
-        type Fields = std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>>;
         #[derive(Deserialize)]
-        struct CapacityFields {
-            granted: Vec<Fields>,
-            #[serde(flatten)]
-            rest: Fields,
+        struct Capacity {
+            waiting: Vec<DispatchFields>,
         }
+
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         let fix = go(&home, &home, &[]);
         herdr(&home, &[(&fix, "done")]);
-        let asked: Fields = serde_json::from_slice(&ok(
+        let asked: DispatchFields = serde_json::from_slice(&ok(
             &home,
             &home,
             &["slot", "ask", &fix, "fix_round", "--json"],
         ))
         .unwrap();
-        let mut capacity: CapacityFields =
+        go(&home, &home, &[]);
+        let capacity: Capacity =
             serde_json::from_slice(&ok(&home, &home, &["capacity", "--json"])).unwrap();
-        capacity
-            .rest
-            .insert("granted".into(), Some(serde::de::IgnoredAny));
         let contract: docket_core::consumer_contract::Contract =
             serde_json::from_slice(&ok(&home, &home, &["contract", "--json"])).unwrap();
-        for (command, row) in [
-            ("slot ask", &asked),
-            ("capacity", &capacity.rest),
-            ("capacity.granted[]", capacity.granted.first().unwrap()),
-        ] {
-            for key in contract.launcher_fields.get(command).unwrap() {
-                assert!(row.contains_key(key), "{command} no longer reports {key}");
+        let waiting = capacity.waiting.first().unwrap();
+        for (path, row) in [("slot ask", &asked), ("capacity.waiting[]", waiting)] {
+            assert_eq!(check_dispatch_fields(&contract, path, row), Ok(()));
+        }
+
+        let mut missing_job = waiting.clone();
+        missing_job.remove("job");
+        assert_eq!(
+            check_dispatch_fields(&contract, "capacity.waiting[]", &missing_job),
+            Err("capacity.waiting[] no longer reports job".into())
+        );
+    }
+
+    #[test]
+    fn enforced_capacity_and_redeem_keep_the_fields_dispatch_reads() {
+        #[derive(Deserialize)]
+        struct WithAdmission {
+            admission: DispatchFields,
+            #[serde(flatten)]
+            fields: DispatchFields,
+        }
+        impl WithAdmission {
+            fn split(mut self) -> (DispatchFields, DispatchFields) {
+                self.fields
+                    .insert("admission".into(), Some(serde::de::IgnoredAny));
+                (self.fields, self.admission)
             }
+        }
+        #[derive(Deserialize)]
+        struct Grants {
+            granted: Vec<WithAdmission>,
+        }
+        #[derive(Deserialize)]
+        struct Launches {
+            launching: Vec<WithAdmission>,
+        }
+        #[derive(Deserialize)]
+        struct Redeemed {
+            launch: WithAdmission,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let regular = collision_ticket(&home, &root, "shared.rs", "0");
+        let self_start = collision_ticket(&home, &root, "other.rs", "0");
+        let json = |args: &[&str]| ok(&home, &root, args);
+        let contract = serde_json::from_slice(&json(&["contract", "--json"])).unwrap();
+        let grants: Grants = serde_json::from_slice(&json(&["capacity", "--json"])).unwrap();
+        let (grant, grant_pin) = grants.granted.into_iter().next().unwrap().split();
+        let regular_id = grant_id(&home, &root, &regular);
+        let self_id = grant_id(&home, &root, &self_start);
+        let redeemed = json(&["slot", "redeem", &regular, "new", &regular_id, "--json"]);
+        let (launch, launch_pin) = serde_json::from_slice::<Redeemed>(&redeemed)
+            .unwrap()
+            .launch
+            .split();
+        let capacity = json(&["capacity", "--json"]);
+        let launches: Launches = serde_json::from_slice(&capacity).unwrap();
+        let (launching, launching_pin) = launches.launching.into_iter().next().unwrap().split();
+        let redeemed_self = json(&[
+            "slot",
+            "redeem",
+            &self_start,
+            "new",
+            &self_id,
+            "--self",
+            "--json",
+        ]);
+        let (redeemed_self, self_pin) = serde_json::from_slice::<WithAdmission>(&redeemed_self)
+            .unwrap()
+            .split();
+        for (path, row) in [
+            ("capacity", serde_json::from_slice(&capacity).unwrap()),
+            ("capacity.granted[]", grant),
+            ("capacity.granted[].admission", grant_pin),
+            ("capacity.launching[]", launching),
+            ("capacity.launching[].admission", launching_pin),
+            ("slot redeem", serde_json::from_slice(&redeemed).unwrap()),
+            ("slot redeem.launch", launch),
+            ("slot redeem.launch.admission", launch_pin),
+            ("slot redeem --self", redeemed_self),
+            ("slot redeem --self.admission", self_pin),
+        ] {
+            assert_eq!(check_dispatch_fields(&contract, path, &row), Ok(()));
         }
     }
 
@@ -4013,7 +4295,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         );
     }
 
-    fn approve_design_pick(home: &Path, id: &str) {
+    fn design_origin(home: &Path) {
         git(
             home,
             &[
@@ -4023,6 +4305,10 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
                 "https://github.com/test/apple.git",
             ],
         );
+    }
+
+    fn approve_design_pick(home: &Path, id: &str) {
+        design_origin(home);
         let image = format!(
             "https://github.com/test/apple/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/{id}/badge/blue.png?raw=true"
         );
@@ -4161,6 +4447,133 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         .unwrap();
         assert_eq!(asked.state, "granted");
         assert_eq!(asked.job, "after_pick");
+    }
+
+    #[test]
+    fn a_choice_keeps_a_waiting_design_round_in_place() {
+        ordinary_question_keeps_design_place("choice");
+    }
+
+    #[test]
+    fn a_confirmation_keeps_a_waiting_design_round_in_place() {
+        ordinary_question_keeps_design_place("confirm");
+    }
+
+    fn ordinary_question_keeps_design_place(kind: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[("other-1", "working")]);
+        design_origin(&home);
+        go_design(&home);
+        go_design(&home);
+        let queue = || {
+            read(&home, &home)
+                .waiting
+                .into_iter()
+                .map(|row| (row.ticket, row.place))
+                .collect::<Vec<_>>()
+        };
+        let before = queue();
+        assert_eq!(before.len(), 2);
+        let id = &before[0].0;
+        assert_eq!(pickup(&home, &home, id), "waiting_for_slot");
+        let image = format!(
+            "https://github.com/test/apple/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/{id}/demo/a.png?raw=true"
+        );
+        let second = image.replace("a.png", "b.png");
+        let mut args = vec![
+            "question",
+            "new",
+            "--ticket",
+            id,
+            "--kind",
+            kind,
+            "--title",
+            "Verify fixture",
+            "--ask",
+            "Which fixture should we use for the check?",
+        ];
+        if kind == "choice" {
+            args.extend([
+                "--option",
+                "First",
+                "--option",
+                "Second",
+                "--evidence",
+                &image,
+                "--evidence",
+                &second,
+            ]);
+        }
+        ok(&home, &home, &args);
+        assert_eq!(queue(), before, "an open {kind} changed the queue");
+        assert_eq!(pickup(&home, &home, id), "waiting_for_slot", "{kind}");
+    }
+
+    #[test]
+    fn a_waiting_design_round_leaves_only_until_its_pick_is_withdrawn() {
+        #[derive(Deserialize)]
+        struct Proposal {
+            id: String,
+        }
+        #[derive(Deserialize)]
+        struct Ready {
+            id: String,
+            pickup: String,
+            why: String,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[("other-1", "working")]);
+        design_origin(&home);
+        let id = go_design(&home);
+        let before = read(&home, &home);
+        assert_eq!(before.waiting[0].ticket, id);
+        let image = format!(
+            "https://github.com/test/apple/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/{id}/badge/a.png?raw=true"
+        );
+        let options = format!(r#"{{"Blue":{{"badge":{{"after":"{image}"}}}},"Neither":{{}}}}"#);
+        let proposal: Proposal = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &[
+                "question",
+                "new",
+                "--ticket",
+                &id,
+                "--kind",
+                "design",
+                "--title",
+                "Pick a badge",
+                "--ask",
+                "Which badge should we show?",
+                "--option",
+                "Blue",
+                "--option",
+                "Neither",
+                "--evidence",
+                &image,
+                "--design-options",
+                &options,
+                "--json",
+            ],
+        ))
+        .unwrap();
+        assert_eq!(read(&home, &home).waiting, Vec::<Waiting>::new());
+        let rows: Vec<Ready> =
+            serde_json::from_slice(&ok(&home, &home, &["ready", "--go", "--json"])).unwrap();
+        let row = rows.iter().find(|row| row.id == id).unwrap();
+        assert_eq!(row.pickup, "needs_design");
+        assert_eq!(row.why, "pending");
+
+        ok(&home, &home, &["question", "withdraw", &proposal.id]);
+        assert_eq!(read(&home, &home).waiting[0].ticket, id);
+        assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
     }
 
     fn specify_with_legacy_label(home: &Path, id: &str) {

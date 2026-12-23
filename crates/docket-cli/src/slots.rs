@@ -120,16 +120,8 @@ impl Slots {
     }
 }
 
-/// Where jobs stand in the machine's wait history, read with no lock and no
-/// ranking, for pickup data and `stalled`. Empty with no total set (nothing
-/// is ranked) or an unreadable history, which leaves the old per-repo pass.
-pub(super) fn standings(limits: &Limits) -> docket_core::stalled::Slotted {
-    match pickup_history(limits) {
-        Ok(lines) => reading::standings(&lines, Timestamp::now()),
-        Err(_unreadable) => BTreeMap::new(),
-    }
-}
-
+/// Read the machine's wait history without locking or ranking. With no
+/// total set, nothing is ranked and the history is treated as empty.
 pub(super) fn pickup_history(limits: &Limits) -> io::Result<Vec<WaitLine>> {
     if limits.global.is_none() {
         return Ok(Vec::new());

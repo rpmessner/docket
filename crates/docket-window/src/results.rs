@@ -235,23 +235,30 @@ impl Shell {
             .map_or_default(|r| vec![r.root.as_path()])
     }
 
+    fn waiting_reviews_at(&self, root: &Path) -> impl Iterator<Item = &Question> {
+        self.checkout_questions(root).iter().filter(|q| {
+            q.header.kind == docket_core::question::Kind::Review
+                && matches!(
+                    q.header.status,
+                    Status::Open | Status::SetAside | Status::NeedsEvidence
+                )
+        })
+    }
+
+    pub(crate) fn project_review_count(&self, index: usize) -> usize {
+        self.model
+            .as_ref()
+            .and_then(|m| m.repos.get(index))
+            .filter(|r| r.readable().is_some())
+            .map_or(0, |r| self.waiting_reviews_at(&r.root).count())
+    }
+
     /// Reviews waiting for the owner, oldest first.
     fn waiting_reviews(&self) -> Vec<(&Path, &Question)> {
         let mut rows: Vec<_> = self
             .result_roots()
             .into_iter()
-            .flat_map(|root| {
-                self.checkout_questions(root)
-                    .iter()
-                    .filter(|q| {
-                        q.header.kind == docket_core::question::Kind::Review
-                            && matches!(
-                                q.header.status,
-                                Status::Open | Status::SetAside | Status::NeedsEvidence
-                            )
-                    })
-                    .map(move |q| (root, q))
-            })
+            .flat_map(|root| self.waiting_reviews_at(root).map(move |q| (root, q)))
             .collect();
         rows.sort_by(|a, b| a.1.header.created.cmp(&b.1.header.created));
         rows

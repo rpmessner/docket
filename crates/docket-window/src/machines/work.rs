@@ -527,6 +527,6 @@ impl Shell {
             .h_auto()
             .min_h(px(44.))
             .children(status);
-        Some(self.finish_footer(panel, false, ledger, t, cx))
+        Some(self.finish_footer(panel, ledger, t, cx))
     }
 }

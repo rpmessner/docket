@@ -156,16 +156,15 @@ pub fn snapshot(
         && let Some(common_dir) = git_common_dir(code)
     {
         result.builds_read = true;
-        result.builds = build_roster(
+        build_roster(
             project,
             &trees,
             &common_dir,
             prefix,
             &loop_records.valid,
-            result.tip.as_deref(),
             roster,
+            &mut result,
         );
-        result.preparations = preparations(loop_records, &result.builds);
         if let Some(roster) = roster
             && loop_read.is_some()
         {
@@ -205,36 +204,15 @@ fn loop_records(project: &Repository) -> Option<LoopRecords<'_>> {
     Some(read)
 }
 
-fn preparations(
-    records: &LoopRecords<'_>,
-    builds: &BTreeMap<String, BuildFiles>,
-) -> BTreeMap<String, Timestamp> {
-    records
-        .valid
-        .iter()
-        .filter_map(|(&id, record)| {
-            let at = record.prepared_at()?;
-            let (path, _, _) = record.build_checkout()?;
-            let build = builds.get(id)?;
-            let [checkout] = build.launch_checkouts.as_slice() else {
-                return None;
-            };
-            (checkout.root == path && checkout.base.is_some() && build.head.is_some())
-                .then(|| (id.to_owned(), at))
-        })
-        .collect()
-}
-
 fn build_roster(
     project: &Repository,
     trees: &[Worktree],
     common_dir: &[u8],
     prefix: &str,
     loop_records: &BTreeMap<&str, crate::doc::LoopRecord>,
-    tip: Option<&str>,
     roster: Option<&PullRoster>,
-) -> BTreeMap<String, BuildFiles> {
-    let mut builds = BTreeMap::<String, BuildFiles>::new();
+    snapshot: &mut GitSnapshot,
+) {
     for tree in trees {
         let mut ids: BTreeSet<_> = tree
             .branch
@@ -254,19 +232,25 @@ fn build_roster(
         );
         for id in ids.into_iter().filter(|id| project.get(id).is_some()) {
             let record = loop_records.get(id.as_str());
-            let mut build = build_files(tree, common_dir, tip, record, roster);
+            let mut build = build_files(tree, common_dir, snapshot.tip.as_deref(), record, roster);
             let base = record
                 .and_then(crate::doc::LoopRecord::build_checkout)
                 .filter(|(path, branch, _)| {
                     *path == tree.root && tree.branch.as_deref() == Some(*branch)
                 })
                 .map(|(_, _, base)| base.to_owned());
+            if base.is_some()
+                && build.head.is_some()
+                && let Some(at) = record.and_then(crate::doc::LoopRecord::prepared_at)
+            {
+                snapshot.preparations.insert(id.clone(), at);
+            }
             build.launch_checkouts.push(LaunchCheckout {
                 root: tree.root.clone(),
                 clean_head: build.head.clone().filter(|_| build.clean),
                 base,
             });
-            match builds.entry(id) {
+            match snapshot.builds.entry(id) {
                 std::collections::btree_map::Entry::Occupied(mut entry) => {
                     let prior = entry.get_mut();
                     prior.footprint.add(&build.footprint);
@@ -281,7 +265,6 @@ fn build_roster(
             }
         }
     }
-    builds
 }
 
 fn retirements(

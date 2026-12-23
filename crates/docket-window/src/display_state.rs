@@ -5,8 +5,9 @@ use docket_core::{
     graph::{self, State, dashboard::Unreadable},
     herdr::Turn,
     pickup::Pickup,
+    slots::history::{LapseSummary, lapse_label},
 };
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Handoff {
@@ -73,17 +74,19 @@ pub(crate) enum Stall {
     Attention,
     UsageLimit,
     GateStalled,
+    GrantLapsed(usize),
 }
 
 impl Stall {
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
+    fn label(self) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
             Self::NoBuild => "No build running",
             Self::NoHandoff => "No coordinator handoff recorded",
             Self::Attention => "Attention in Herdr",
             Self::UsageLimit => "Usage limit reached",
             Self::GateStalled => "Gate not responding",
-        }
+            Self::GrantLapsed(count) => return Cow::Owned(lapse_label(count)),
+        })
     }
 }
 
@@ -103,6 +106,7 @@ struct Facts {
     build: Build,
     claimed: bool,
     handoff: Option<Handoff>,
+    grant_lapses: usize,
 }
 
 fn project(facts: Facts) -> Display {
@@ -114,6 +118,11 @@ fn project(facts: Facts) -> Display {
     }
     match (facts.build, facts.registered, facts.handoff) {
         (Build::GateStalled, _, _) => Display::Stalled(Stall::GateStalled),
+        (Build::Ended | Build::Absent | Build::Unknown, None, None)
+            if facts.grant_lapses > 0 && facts.fallback != State::Blocked =>
+        {
+            Display::Stalled(Stall::GrantLapsed(facts.grant_lapses))
+        }
         (_, Some(state), _) => Display::Ticket(state),
         (Build::Running, _, _) => Display::Ticket(State::Building),
         (Build::Attention, _, _) => Display::Stalled(Stall::Attention),
@@ -135,12 +144,12 @@ impl Display {
         }
     }
 
-    pub(crate) const fn reason(self) -> Option<&'static str> {
+    pub(crate) fn reason(self) -> Option<Cow<'static, str>> {
         match self {
             Self::Ticket(_) => None,
-            Self::Unreadable(record) => Some(record.label()),
+            Self::Unreadable(record) => Some(Cow::Borrowed(record.label())),
             Self::Stalled(reason) => Some(reason.label()),
-            Self::Handoff(reason) => Some(reason.label()),
+            Self::Handoff(reason) => Some(Cow::Borrowed(reason.label())),
         }
     }
 }
@@ -170,6 +179,7 @@ impl Shell {
             (Some(false), None) => Build::Absent,
         };
         let claimed = ticket.status() == Status::InProgress;
+        let grant_lapses = self.ticket_grant_lapses(repo, id);
         let handoff = self
             .model
             .as_ref()
@@ -179,7 +189,7 @@ impl Shell {
         let registered = if crate::results::waiting_for_review(questions, ticket) {
             Some(State::Blocked)
         } else if unreadable.is_none()
-            && (claimed || terminal.is_some())
+            && (claimed || terminal.is_some() || grant_lapses > 0)
             && !matches!(build, Build::Unknown | Build::Running)
         {
             if self
@@ -189,7 +199,7 @@ impl Shell {
             {
                 Some(fallback)
             } else {
-                self.registered_wait(repo, ticket)
+                self.registered_wait(repo, ticket, grant_lapses == 0)
                     .or((fallback == State::Blocked).then_some(State::Blocked))
             }
         } else {
@@ -202,10 +212,39 @@ impl Shell {
             build,
             claimed,
             handoff,
+            grant_lapses,
         })
     }
 
-    fn registered_wait(&self, repo: &Repository, ticket: &Ticket) -> Option<State> {
+    fn lapse_history(
+        &self,
+        repo: &Repository,
+    ) -> Option<&docket_core::slots::history::GrantLapses> {
+        let crate::SlotReading::Ranked(reading) = self.ranked_slots()? else {
+            return None;
+        };
+        if self.parked(&repo.root) || self.machines.selected.is_some() {
+            return None;
+        }
+        reading.grant_lapses.as_deref()
+    }
+
+    fn ticket_grant_lapses(&self, repo: &Repository, id: &str) -> usize {
+        self.lapse_history(repo)
+            .and_then(|history| history.ticket(repo.prefix()?, id))
+            .map_or(0, |lapse| lapse.count)
+    }
+
+    pub(super) fn project_grant_lapses(&self, repo: &Repository) -> Option<&LapseSummary> {
+        self.lapse_history(repo)?.project(repo.prefix()?)
+    }
+
+    fn registered_wait(
+        &self,
+        repo: &Repository,
+        ticket: &Ticket,
+        include_slot_wait: bool,
+    ) -> Option<State> {
         let model = self.model.as_ref()?;
         if model
             .holds
@@ -214,7 +253,8 @@ impl Shell {
         {
             return Some(State::Blocked);
         }
-        if let Some(crate::SlotReading::Ranked(reading)) = self.ranked_slots()
+        if include_slot_wait
+            && let Some(crate::SlotReading::Ranked(reading)) = self.ranked_slots()
             && (reading.waiting.iter().any(|job| job.ticket == ticket.id)
                 || reading.granted.iter().any(|job| job.ticket == ticket.id))
         {
