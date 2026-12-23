@@ -1717,6 +1717,41 @@ mod tests {
         assert_eq!(read(&home, &root).next, [rival]);
     }
 
+    #[test]
+    fn grant_lapse_launcher_reason_is_saved_only_on_accepted_failure() {
+        let (dir, ticket, id) = unobserved_launch();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let history = CollisionHistory::new(&home.join(".local/share/docket"));
+        let reason = "expected an unclaimed ticket";
+        ok(
+            &home,
+            &root,
+            &["slot", "launch-failed", &ticket, &id, "--reason", reason],
+        );
+        refused(
+            &home,
+            &root,
+            &[
+                "slot",
+                "launch-failed",
+                &ticket,
+                &id,
+                "--reason",
+                "late refusal",
+            ],
+        );
+        let entries = history.read().unwrap();
+        let mut failures = entries
+            .iter()
+            .filter(|line| line.event == HistoryEvent::LaunchFailed);
+        assert_eq!(
+            failures.next().unwrap().launch_failure_reason.as_deref(),
+            Some(reason)
+        );
+        assert_eq!(failures.next(), None);
+    }
+
     fn unobserved_launch() -> (tempfile::TempDir, String, String) {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
@@ -3275,6 +3310,83 @@ esac
             .filter(|line| line.event == "seen")
             .count();
         assert_eq!(seen, 1, "seen once per pause");
+    }
+
+    #[test]
+    fn grant_lapse_report_keeps_ticket_and_project_counts_separate() {
+        #[derive(Deserialize)]
+        struct Report {
+            tickets: Vec<StallRow>,
+            project_grant_lapses: Lapses,
+            slot_waits: Vec<SlotWait>,
+        }
+        #[derive(Deserialize)]
+        struct SlotWait {
+            ticket: String,
+            job: String,
+        }
+        #[derive(Deserialize)]
+        struct StallRow {
+            id: String,
+            accounted: Accounted,
+            grant_lapses: Lapses,
+        }
+        #[derive(Deserialize)]
+        struct Accounted {
+            kind: String,
+            why: String,
+        }
+        #[derive(Deserialize)]
+        struct Lapses {
+            count: usize,
+            launch_failure_reason: Option<String>,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 4\n");
+        herdr(&home, &[]);
+        let ticket = go(&home, &home, &[]);
+        let other = go(&home, &home, &[]);
+        let data = home.join(".local/share/docket");
+        std::fs::create_dir_all(&data).unwrap();
+        let mut history = File::create(data.join("wait-history.jsonl")).unwrap();
+        for (id, event, reason) in [
+            (
+                &ticket,
+                "launch_failed",
+                r#", "launch_failure_reason":"expected an unclaimed ticket""#,
+            ),
+            (&ticket, "lapsed", ""),
+            (&other, "lapsed", ""),
+            (&ticket, "lapsed", ""),
+        ] {
+            writeln!(history, r#"{{"at":"2026-12-19T14:22:00Z","event":"{event}","project":"apple","ticket":"{id}","job":"new"{reason}}}"#).unwrap();
+        }
+        let report: Report =
+            serde_json::from_slice(&ok(&home, &home, &["stalled", "--json"])).unwrap();
+        let row = report.tickets.iter().find(|row| row.id == ticket).unwrap();
+        assert_eq!(row.accounted.kind, "stalled");
+        assert!(
+            report
+                .slot_waits
+                .iter()
+                .any(|wait| wait.ticket == ticket && wait.job == "new")
+        );
+        assert_eq!(row.accounted.why, "Grant ran out unused · 2 times");
+        assert_eq!(row.grant_lapses.count, 2);
+        assert_eq!(
+            row.grant_lapses.launch_failure_reason.as_deref(),
+            Some("expected an unclaimed ticket")
+        );
+        assert_eq!(report.project_grant_lapses.count, 3);
+        assert_eq!(
+            report.project_grant_lapses.launch_failure_reason.as_deref(),
+            Some("expected an unclaimed ticket")
+        );
+        let other = report.tickets.iter().find(|row| row.id == other).unwrap();
+        assert_eq!(other.grant_lapses.count, 1);
+        assert_eq!(other.grant_lapses.launch_failure_reason, None);
     }
 
     #[test]
