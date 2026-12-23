@@ -10,8 +10,8 @@
 //! when. `.agents/skills/verify-collisions/SKILL.md` states the bounds and how
 //! to read a failure.
 use super::{
-    Action, CollisionProject, Reading, Refusal, Seen, collision_past, expiry, read_with_collisions,
-    replay,
+    Action, CollisionProject, Reading, Refusal, Seen, collision_past, collision_waits, expiry,
+    read_with_collisions, replay,
 };
 use crate::{
     capacity::Limits,
@@ -932,7 +932,7 @@ fn key(bounds: &Bounds, sys: &Sys, lines: &[WaitLine]) -> String {
         replayed.built
     )
     .unwrap();
-    for (ticket, past) in collision_past(lines, &[]) {
+    for (ticket, past) in collision_past(lines, &[], &BTreeMap::new()) {
         let newer_start = sys.world.prepared.as_ref().is_some_and(|prepared| {
             past.last_start_index
                 .is_some_and(|index| index >= prepared.history_len)
@@ -954,6 +954,7 @@ fn key(bounds: &Bounds, sys: &Sys, lines: &[WaitLine]) -> String {
         )
         .unwrap();
     }
+    write!(key, "|held {:?}", collision_waits(lines)).unwrap();
     for (target, mark) in collision::rosters(lines) {
         write!(
             key,
@@ -982,6 +983,7 @@ fn outcome(ids: &[usize], taken: &Taken) -> String {
                     .as_ref()
                     .map(|pin| (renamed(ids, pin.id), &pin.tip, &pin.footprint)),
                 line.collision.as_ref().map(observation_key),
+                line.collision_hold.as_ref(),
                 line.collision_roster.as_ref().map(|mark| &mark.pulls),
             )
         })
@@ -1676,8 +1678,9 @@ fn an_unknown_footprint_waits_behind_disjoint_work() {
     let reading = locked_read(&bounds, &sys, &[], &snapshot, true, None).unwrap();
     assert!(!reading.granted.iter().any(|grant| grant.ticket == U.id));
     let admission = reading.admission.unwrap();
+    assert_eq!(admission.waits[0].ticket, U.id);
     assert!(matches!(
-        &admission.waits[U.id],
+        &admission.waits[0].held_by,
         collision::CollisionVerdict::UnknownFootprint {
             candidate: true,
             blockers,
@@ -1722,8 +1725,9 @@ fn an_unknown_grant_blocks_a_disjoint_candidate_in_the_same_read() {
     };
     assert_eq!(grant.ticket, U.id);
     let admission = reading.admission.unwrap();
+    assert_eq!(admission.waits[0].ticket, KNOWN.id);
     assert!(matches!(
-        &admission.waits[KNOWN.id],
+        &admission.waits[0].held_by,
         collision::CollisionVerdict::UnknownFootprint {
             candidate: false,
             blockers,
@@ -1787,8 +1791,9 @@ fn an_old_retire_cannot_release_a_newer_start() {
     let reading = locked_read(&PAIR, &sys, &lines, &old, true, None).unwrap();
     assert!(!reading.granted.iter().any(|grant| grant.ticket == B.id));
     let admission = reading.admission.unwrap();
+    assert_eq!(admission.waits[0].ticket, B.id);
     assert!(matches!(
-        &admission.waits[B.id],
+        &admission.waits[0].held_by,
         collision::CollisionVerdict::ExactOverlap { blockers, .. } if blockers.iter().any(|blocker| blocker.source == A.id)
     ));
 }
