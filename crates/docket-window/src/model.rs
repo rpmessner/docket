@@ -259,17 +259,21 @@ impl StageFeed {
                 let Ok(record) = docket_core::doc::read_loop_in(main, id) else {
                     continue;
                 };
-                let observed = record.current_stage();
-                if let Some((stage, off_graph)) = observed {
+                let observed = record.last_stage_move();
+                if let Some(stage) = &observed {
                     stages.insert(
                         id.clone(),
-                        crate::graph::stages::Stage::new(stage, off_graph),
+                        crate::graph::stages::Stage::new(
+                            stage.destination,
+                            stage.off_graph,
+                            stage.origin,
+                        ),
                     );
                 }
                 if let Some(evidence) = crate::display_state::QueueEvidence::read(
                     main,
                     id,
-                    observed.map(|(stage, _)| stage),
+                    observed.map(|stage| stage.destination),
                 ) {
                     handoffs.insert(id.clone(), evidence);
                 }
@@ -309,6 +313,7 @@ pub(super) struct Model {
     pub queue: BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
     pub timelines: BTreeMap<PathBuf, crate::timeline::Timeline>,
     pub stages: StagesByRoot,
+    pub factory: Option<docket_core::factory::Blueprint>,
     pub handoffs: HandoffsByRoot,
     pub stage_feed: StageFeed,
     pub notices: Vec<String>,
@@ -572,6 +577,32 @@ impl Model {
             .insert(repo.root.clone(), (main.to_owned(), targets));
     }
 
+    fn read_factory(&mut self) {
+        let mut paths = self
+            .remotes
+            .iter()
+            .filter_map(|(root, remote)| {
+                remote
+                    .repo()
+                    .filter(|repo| repo.slug().eq_ignore_ascii_case("rpmessner/skills"))?;
+                let Ok(main) = docket_core::Repository::main_checkout(root) else {
+                    return None;
+                };
+                Some(main.join("factory/factory.yaml"))
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        if paths.len() == 1
+            && let Some(path) = paths.pop_first()
+        {
+            if let Some(parent) = path.parent().filter(|parent| parent.is_dir()) {
+                self.observe(parent);
+            }
+            if let Ok(blueprint) = docket_core::factory::Blueprint::read(&path) {
+                self.factory = Some(blueprint);
+            }
+        }
+    }
+
     fn read_requests(&mut self, data: &Config) {
         let requests = docket_platform::data_dir()
             .and_then(|dir| docket_core::onboarding::pending(&dir, &data.routing));
@@ -716,6 +747,7 @@ impl Model {
                 .push(format!("Could not read {}: {e}.", config.display())),
         }
         model.refresh_parking();
+        model.read_factory();
         (model.stages, model.handoffs) = model.stage_feed.read();
         let snapshot = model.feed.read();
         model.set_questions(snapshot);
@@ -828,7 +860,7 @@ mod tests {
         );
         assert_eq!(
             model.stage_feed.read().0[root]["test-1"],
-            crate::graph::stages::Stage::new("review", true)
+            crate::graph::stages::Stage::new("review", true, None)
         );
     }
 

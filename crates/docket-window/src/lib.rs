@@ -141,6 +141,7 @@ struct Shell {
     desk_focus: Option<gpui::FocusHandle>,
     divider_focus: Option<gpui::FocusHandle>,
     live: Option<BTreeSet<String>>,
+    factory_builds: Option<BTreeSet<String>>,
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
     gate_stalled: std::collections::BTreeMap<String, i64>,
     builds: Option<Vec<String>>,
@@ -341,6 +342,7 @@ impl Shell {
             desk: desk::Desk::default(),
             strip: view::Strip::default(),
             live: None,
+            factory_builds: None,
             terminals: std::collections::BTreeMap::new(),
             gate_stalled: std::collections::BTreeMap::new(),
             builds: None,
@@ -583,6 +585,10 @@ impl Shell {
 
     fn set_builds(&mut self, snapshot: io::Result<docket_core::herdr::Snapshot>) -> bool {
         let chat_changed = self.chats.observe(snapshot.iter().next());
+        let factory_builds = snapshot
+            .iter()
+            .next()
+            .map(docket_core::herdr::Snapshot::live_build_ids);
         let (terminals, live, labels) = match snapshot {
             Ok(observed) => (
                 observed.ticket_terminals(),
@@ -600,7 +606,12 @@ impl Shell {
             .collect();
         let builds_changed = self.live != live || self.builds != labels;
         let gate_changed = self.gate_stalled != gate_stalled;
-        let changed = chat_changed || self.terminals != terminals || builds_changed || gate_changed;
+        let changed = chat_changed
+            || self.terminals != terminals
+            || builds_changed
+            || gate_changed
+            || self.factory_builds != factory_builds;
+        self.factory_builds = factory_builds;
         self.terminals = terminals;
         self.gate_stalled = gate_stalled;
         self.live = live;

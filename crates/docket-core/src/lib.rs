@@ -11,6 +11,7 @@ pub mod coordinator;
 pub mod design_review;
 pub mod doc;
 pub mod evidence;
+pub mod factory;
 pub mod forge;
 pub mod graph;
 pub mod herdr;

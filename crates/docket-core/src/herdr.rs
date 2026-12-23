@@ -564,6 +564,22 @@ impl Snapshot {
         result
     }
 
+    /// Primary tickets of unretired builds, including builds waiting in live terminals.
+    /// A multi-ticket launch has one loop and therefore one entry on the flow map.
+    #[must_use]
+    pub fn live_build_ids(&self) -> BTreeSet<String> {
+        self.terminals
+            .values()
+            .filter_map(|terminal| ticket_ids(terminal.build()?.0).next().map(str::to_owned))
+            .chain(
+                self.self_builds
+                    .iter()
+                    .filter(|(_, address)| self.terminals.get(*address).is_some_and(Terminal::live))
+                    .map(|(id, _)| id.clone()),
+            )
+            .collect()
+    }
+
     fn building_ids_with(&self, terminals: BTreeMap<String, Build>) -> BTreeSet<String> {
         let mut ids = building_ids(&self.builds);
         for (id, build) in terminals {
@@ -1494,6 +1510,43 @@ printf true
             })
         );
         assert!(observed.building_ids().contains("ex-1"));
+    }
+
+    #[test]
+    fn factory_inventory_keeps_one_primary_per_live_build_including_waits() {
+        let mut snap = super::Snapshot::default();
+        for (address, terminal) in [
+            (
+                "t1",
+                r#"{"state":"live","labels":{"ticket":"ex-1,ex-2"},"status":{"state":"done"}}"#,
+            ),
+            (
+                "t2",
+                r#"{"state":"live","labels":{"ticket":"ex-1"},"status":{"state":"working"}}"#,
+            ),
+            (
+                "t3",
+                r#"{"state":"live","labels":{"ticket":"other-1"},"status":{"state":"blocked"}}"#,
+            ),
+            (
+                "t4",
+                r#"{"state":"live","labels":{"ticket":"ex-3","scratch":"1"}}"#,
+            ),
+            ("t5", r#"{"state":"finished","labels":{"ticket":"ex-4"}}"#),
+            (
+                "t6",
+                r#"{"state":"live","labels":{"ticket":"ex-5","role":"issue-chat"}}"#,
+            ),
+            ("t7", r#"{"state":"live","labels":{"role":"coordinator"}}"#),
+        ] {
+            snap.terminals
+                .insert(address.into(), serde_json::from_str(terminal).unwrap());
+        }
+        snap.self_builds.insert("ex-6".into(), "t7".into());
+        assert_eq!(
+            snap.live_build_ids(),
+            ["ex-1".into(), "other-1".into(), "ex-6".into()].into()
+        );
     }
 
     #[test]
