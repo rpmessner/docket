@@ -815,6 +815,81 @@ mod tests {
         rebuilt_ticket("resume", false);
     }
 
+    #[test]
+    fn a_build_prepared_with_two_saved_worktrees_gets_a_new_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let (ticket, _, old_tree) = started_collision_build(&home, &root, &base, false);
+        write_fixture(&old_tree.join("shared.rs"), "saved work");
+        git(&old_tree, &["add", "shared.rs"]);
+        git(&old_tree, &["commit", "-qm", "saved work"]);
+        launch_turn(&home, &ticket, "done", 42, 1, None);
+        read(&home, &root);
+        ok(&home, &root, &["slot", "ask", &ticket, "resume"]);
+        let grant = grant_id(&home, &root, &ticket);
+        ok(&home, &root, &["slot", "redeem", &ticket, "resume", &grant]);
+        launch_turn(&home, &ticket, "working", 42, 1, Some(&grant));
+        assert_eq!(read(&home, &root).running, Some(1));
+        launch_turn(&home, &ticket, "done", 42, 2, Some(&grant));
+        read(&home, &root);
+        herdr(&home, &[]);
+        let events = lines(&home);
+        assert!(
+            events.iter().any(|line| {
+                line.ticket == ticket && line.event == "freed" && line.job == "resume"
+            }),
+            "{events:?}"
+        );
+        age_wait_history(&home, "2026-01-01T00:00:00Z".parse().unwrap());
+        ok(
+            &home,
+            &root,
+            &["update", &ticket, "--body", super::fixtures::proposal()],
+        );
+
+        let branch = format!("test/{ticket}-replacement");
+        let replacement = home.join("replacement");
+        for (branch, tree) in [
+            (format!("wip/{ticket}-saved"), home.join("saved")),
+            (branch.clone(), replacement.clone()),
+        ] {
+            git(
+                &root,
+                &[
+                    "worktree",
+                    "add",
+                    "-qb",
+                    &branch,
+                    tree.to_str().unwrap(),
+                    &base,
+                ],
+            );
+        }
+        build_loop(
+            &root,
+            &ticket,
+            &branch,
+            &replacement,
+            &base,
+            "- Stage log: {\"at\":\"2026-01-02T00:00:00Z\",\"kind\":\"stage\",\"from\":\"select\",\"to\":\"prepare\",\"graph\":\"allowed\"}\n",
+        );
+        let shown = read(&home, &root);
+        assert_eq!(tickets(&shown.granted), [ticket.as_str()], "{shown:?}");
+        assert_eq!(shown.granted[0].job, "new", "{shown:?}");
+        let pin = shown.granted[0].admission.as_ref().unwrap();
+        assert!(!pin.footprint.complete, "prose intent is still unknown");
+        assert!(pin.footprint.paths.contains("shared.rs"), "{pin:?}");
+        ok(
+            &home,
+            &root,
+            &["slot", "redeem", &ticket, "new", &pin.id.to_string()],
+        );
+    }
+
     fn rebuilt_ticket(old_job: &str, retired: bool) {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
