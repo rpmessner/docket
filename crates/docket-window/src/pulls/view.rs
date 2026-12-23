@@ -9,6 +9,7 @@ use crate::{kit, model::Checkout};
 use std::collections::BTreeMap;
 mod actions;
 mod header;
+mod ledger;
 mod project_type;
 use gpui::{Div, div, prelude::*, rgb};
 

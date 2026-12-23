@@ -228,7 +228,7 @@ impl Shell {
             .border_color(rgb(t.border))
     }
 
-    fn desk_pulls_incomplete(&self) -> bool {
+    pub(super) fn desk_pulls_incomplete(&self) -> bool {
         self.model.as_ref().is_some_and(|model| {
             self.ledger_checkouts().any(|(_, repo)| {
                 model
@@ -403,7 +403,12 @@ impl Shell {
             })
     }
 
-    pub(super) fn review_desk_queue_tools(&self, t: Theme, cx: &Context<Self>) -> Div {
+    pub(super) fn review_desk_queue_tools(
+        &self,
+        pull_summary: Option<String>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let panel = &self.desk.needs_you;
         let mut tools = row()
             .px_3()
@@ -413,10 +418,23 @@ impl Shell {
             .flex_wrap()
             .justify_between()
             .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_sm()
-                    .child(panel.queue_label()),
+                stack()
+                    .gap_0()
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_sm()
+                            .child(panel.queue_label()),
+                    )
+                    .when_some(pull_summary, |heading, summary| {
+                        heading.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(t.muted))
+                                .map(crate::hit!(summary.clone()))
+                                .child(summary),
+                        )
+                    }),
             );
         if panel.filter == Filter::Open && panel.kind.is_none() {
             let items = stack()
