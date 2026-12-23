@@ -7,6 +7,7 @@ const CLAIM: Facts = Facts {
     build: Build::Absent,
     claimed: true,
     handoff: None,
+    grant_lapses: 0,
 };
 
 #[test]
@@ -67,6 +68,18 @@ fn a_registered_slot_wait_is_not_a_stall_even_if_nothing_is_running() {
             ..CLAIM
         }),
         Display::Ticket(State::Ready)
+    ));
+}
+
+#[test]
+fn a_grant_lapse_does_not_replace_an_owner_wait() {
+    assert!(matches!(
+        project(Facts {
+            registered: Some(State::Blocked),
+            grant_lapses: 3,
+            ..CLAIM
+        }),
+        Display::Ticket(State::Blocked)
     ));
 }
 
