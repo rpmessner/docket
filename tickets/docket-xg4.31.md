@@ -2,7 +2,7 @@
 id: docket-xg4.31
 title: "Pull request cards end with an empty band below the actions"
 type: bug
-status: open
+status: closed
 priority: 3
 parent: docket-xg4
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-19
+close_reason: "Duplicate of docket-xg4.35, whose design question (docket-q-681db17f21d1a7b4) pictures the same fix."
 ---
 
 ## For you
