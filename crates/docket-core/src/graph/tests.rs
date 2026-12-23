@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Write;
 
 fn fixture() -> (tempfile::TempDir, Repository) {
     let dir = tempfile::tempdir().unwrap();
@@ -34,7 +35,10 @@ fn write_ticket(tickets: &Path, id: &str, parent: Option<&str>, blockers: &str, 
     } else {
         text
     };
-    fs::write(tickets.join(format!("{id}.md")), text).unwrap();
+    fs::File::create(tickets.join(format!("{id}.md")))
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
 }
 
 fn label(repo: &Repository, id: &str) -> &'static str {
@@ -104,7 +108,10 @@ fn unreadable_hold_stays_blocked_in_the_diagram() {
     );
     let holds = dir.path().join(".git/docket/hold");
     fs::create_dir_all(&holds).unwrap();
-    fs::write(holds.join("test-1.1"), "unreadable hold").unwrap();
+    fs::File::create_new(holds.join("test-1.1"))
+        .unwrap()
+        .write_all(b"unreadable hold")
+        .unwrap();
     let repo = Repository::load(dir.path()).unwrap();
     assert!(repo.unreadable_hold("test-1.1"));
     assert_eq!(
@@ -115,6 +122,11 @@ fn unreadable_hold_stays_blocked_in_the_diagram() {
 
 #[test]
 fn the_diagram_does_not_change_shared_or_serialized_state() {
+    #[derive(serde::Deserialize)]
+    struct CliNode {
+        state: String,
+    }
+
     let (_dir, repo) = fixture();
     let ticket = repo.get("test-1.1").unwrap();
     assert_eq!(diagram_state(&repo, ticket, None), DiagramState::Backlog);
@@ -135,9 +147,7 @@ fn the_diagram_does_not_change_shared_or_serialized_state() {
         .flat_map(|e| &e.nodes)
         .find(|n| n.ticket.id == ticket.id)
         .unwrap();
-    let json = serde_json::to_value(node).unwrap();
-    assert_eq!(
-        json.get("state").and_then(serde_json::Value::as_str),
-        Some("blocked")
-    );
+    let json = serde_json::to_vec(node).unwrap();
+    let cli_node: CliNode = serde_json::from_slice(&json).unwrap();
+    assert_eq!(cli_node.state, "blocked");
 }
