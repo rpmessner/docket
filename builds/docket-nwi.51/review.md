@@ -7,3 +7,16 @@ Accepted with the target missed: 22% for the admitted gate, against the 30% targ
 ## Fix round
 
 Coordinator t5cg, 2026-12-23. `report-r2.md`, head `5b3af4af37b36358468140e3a5f642986f6340b7`. Accepted: the test now requires both the slot line and the total line, exactly once each and in order; no production code changed.
+
+## Fix round
+
+Coordinator t5cg, 2026-12-23. `FIFO`, head `admission`. Accepted: the merge keeps mains
+## Fix round
+
+Coordinator t5cg, 2026-12-23. `protocol`, head `and`. Accepted: the merge keeps mains
+## Fix round
+
+Coordinator t5cg, 2026-12-23. `nwi.51s total-time line; all 15 gate-slot tests pass.\n`, head `report-r3.md`. Accepted: the merge keeps mains
+## Fix round
+
+Coordinator t5cg, 2026-12-23. `3902396ab7797e08e51906643265944128daf657`, head ``. Accepted: the merge keeps mains
