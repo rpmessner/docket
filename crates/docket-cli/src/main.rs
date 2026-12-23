@@ -11,6 +11,7 @@ mod guard;
 mod help;
 mod inbox;
 mod install_receipt;
+mod instruction;
 mod message;
 mod output;
 mod parked_hold;
@@ -100,6 +101,13 @@ fn warns_about_window(path: &str) -> bool {
     !matches!(path, "ui" | "inbox" | "repo review-routing" | "contract") && !path.starts_with("ui ")
 }
 
+fn needs_window(args: &Args<'_>) -> bool {
+    matches!(
+        args.cmd.path,
+        "question new" | "step create" | "instruction abandon"
+    ) || (args.cmd.path == "hold" && !args.options.contains_key("--list"))
+}
+
 fn run() -> Result<ExitCode, CliError> {
     let mut input = env::args_os()
         .skip(1)
@@ -152,8 +160,7 @@ fn run() -> Result<ExitCode, CliError> {
         Request::Version => output::version(),
         Request::Run(args) => {
             let cmd = args.cmd;
-            let needs_window = matches!(cmd.path, "question new" | "step create")
-                || (cmd.path == "hold" && !args.options.contains_key("--list"));
+            let needs_window = needs_window(&args);
             let needs_setup = matches!(cmd.job, Job::Questions | Job::Documents)
                 || matches!(cmd.path, "repo request" | "new")
                 || cmd.path.starts_with("step ")
@@ -236,6 +243,9 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             inbox::run()?;
         }
         Job::Window => ui::run(&args)?,
+        Job::Read | Job::Write if args.cmd.path.starts_with("instruction ") => {
+            instruction::run(&checkout()?, &args)?;
+        }
         Job::Write if args.cmd.path.starts_with("message ") => message::run(&args)?,
         Job::Write if args.cmd.path.starts_with("step ") => steps::run(&args)?,
         Job::Write if args.cmd.path == "registry adopt" => registry::adopt(json)?,

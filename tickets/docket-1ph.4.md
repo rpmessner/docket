@@ -42,3 +42,12 @@ Interfaces: reads through the shared owner operations (docket-1ph.3); produces t
 
 ## Notes
 - 2026-12-20 user: 2026-12-21 coordinator: gated and ready at 0777e384 (base b6c30477), pictures and manifest in place (before: new), but publish refuses at push: docket's PR check demands a Before for every change, even a new screen. Blocked on docket-xg4.46; publish right after it merges.
+- 2026-12-21 user: [instruction 5543d15976c6 stop round 3 terminal t574] Owner (2026-12-21 21:02 UTC, owner-chat): pause all build sessions, "Stop everything". Interrupt this build where it stands; do not continue, send back, relaunch or launch anything new in this repo until the owner says to resume. Desktop load average is 48 and the Omarchy menus have stopped responding.
+- 2026-12-21 user: [instruction 5543d15976c6 acting] checking t574
+- 2026-12-21 user: [instruction 5543d15976c6 paused] t574 state=live status=None held: stop not confirmed
+- 2026-12-22 user: [instruction 5543d15976c6 done] lookup 2026-12-22: build , not running a gate; held since the stop
+- 2026-12-22 user: [instruction 4805c467bcaa] resume docket-1ph.4
+- 2026-12-22 user: [instruction 4805c467bcaa acting] owner accepted resume question docket-q-488650b091db8ff1
+- 2026-12-22 user: [instruction 4805c467bcaa done] owner accepted docket-q-488650b091db8ff1 on 2026-12-22; stop completed; builds resume one at a time on slot grants
+- 2026-12-22 user: [instruction 70c0208147e8] Owner (2026-12-22, owner-chat): "resume". Lift the hold placed for the 2026-12-21 21:02 "Stop everything" pause and carry on with this build from where it stopped (resume, or relaunch if its session is gone), within the normal build limit and slot order. The owner did not lower the limit. Watch desktop load: the pause was for load 48 and fork failures.
+- 2026-12-22 user: [instruction 70c0208147e8 acting] resuming per owner: no stop hold remains; continuing within slot order

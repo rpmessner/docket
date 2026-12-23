@@ -96,6 +96,7 @@ Approval
   pull                  Check pull request approvals and requests for fixes.
 Builds and capacity
   branch, work-branch   Show the target branch or register it as the owner.
+  instruction           Record or read an instruction to abandon a build.
   capacity, build-limit Check available slots or set a limit as the owner.
   stalled, coordinator  Find stalled work or its coordinator.
   hold, release         Record why work is waiting or lift a hold.
