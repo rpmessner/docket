@@ -2,7 +2,7 @@
 id: docket-nwi.36
 title: "An open question on a ticket waiting for its design round silently drops it from the slot line"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #536 as 1670d367bb60058cdca47dccc0ab410d40e703d5"
+stage: "end"
 ---
 
 ## For you

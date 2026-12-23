@@ -2,7 +2,7 @@
 id: docket-xg4.43
 title: "Some Board cards show an empty line between the ticket id and the title"
 type: bug
-status: in_progress
+status: closed
 priority: 3
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #548 as 7d57b3890fa581061349d0f20b9ab908fb50254c"
+stage: "end"
 ---
 
 ## For you

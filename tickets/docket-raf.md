@@ -2,7 +2,7 @@
 id: docket-raf
 title: "Step hid 'update the Mac first' in its sentence -> docket step create refuses a precondition with nothing to run"
 type: chore
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["lesson"]
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #538 as bf16618737decd180711be802463bc52833fccb5"
+stage: "end"
 ---
 
 ## For you

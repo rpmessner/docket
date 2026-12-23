@@ -2,7 +2,7 @@
 id: docket-1ph.12
 title: "Go approval cards show the picture of a visual defect, and visual bugs must be filed with one"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #552 as 48cbad830237637749758d78aaf00fc12147d6c9"
+stage: "end"
 ---
 
 ## For you
