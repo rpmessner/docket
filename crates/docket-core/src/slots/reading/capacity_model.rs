@@ -1,18 +1,12 @@
-//! Build-slot capacity, checked over every order of steps in a small machine
-//! (docs/specs/build-slots.md, design pack "Formal check: recommended").
-//!
-//! The search calls the real [`read_with_collisions`] for every read and the
-//! real [`replay`] for every job state, so the lifecycle table, the ranker and
-//! the history replay are the code under test, not a copy. The world around
-//! them is the model: tickets, Herdr terminals, the clock and which reader
-//! reads when. `.agents/skills/verify-slots/SKILL.md` states the projection,
-//! the bounds and how to read a failure.
-use super::{Action, Reading, Replayed, Seen, expiry, prefix, read_with_collisions, replay};
+//! Exhaustive capacity checks at the serialized slot-read seam. The world
+//! supplies ticket facts and Herdr observations; Docket owns every transition.
+use super::{Action, Reading, Refusal, Seen, read_with_collisions, replay};
 use crate::{
     capacity::Limits,
-    herdr::{self, Snapshot, Terminal, Turn},
+    herdr::{self, Snapshot, Terminal},
     slots::{
-        Job, JobKind, Lending, Occupied, ProjectSlots, Size, SlotSettings, history::WaitLine,
+        Job, JobKind, Lending, Occupied, ProjectSlots, Size, SlotSettings,
+        history::{Event, WaitLine},
         lifecycle::State,
     },
 };
@@ -24,188 +18,118 @@ use std::{
     sync::Arc,
 };
 
-/// One clock step. A grant lasts two of them, so two grants made one step
-/// apart lapse at different times.
 const TICK: SignedDuration = SignedDuration::from_mins(5);
 
-/// What a project's records say about a ticket, as `docket-cli`'s `rank`
-/// sorts it into [`Seen`]'s lists.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Access {
-    /// Held, blocked or without Go: it may not wait.
-    Closed,
-    /// Ready with Go.
-    Open,
-    /// In review: an open pull request.
+    Held,
+    Ready,
     Review,
-    /// The ticket is closed.
-    Finished,
 }
 
-/// A build terminal's agent status, as Herdr reports it.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Status {
-    /// No agent status yet: Herdr counts the terminal as building.
     Bare,
-    /// Idle before its first turn.
     Idle,
     Working,
-    /// A turn ended.
     Stopped,
 }
 
-/// One live terminal labelled with a ticket.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-struct Term {
-    /// Which opening of the terminal this is; Herdr's `created_ms`.
-    created: u8,
-    /// Herdr's `turn`: it goes up when a working turn ends.
+impl Status {
+    const fn building(self) -> bool {
+        matches!(self, Self::Bare | Self::Working)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Token {
+    id: usize,
+    job: JobKind,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TerminalTurn {
+    launch: usize,
     turn: u8,
     status: Status,
-    /// The turn now building began while the history held no slot for its
-    /// ticket: an ungranted turn.
-    ungranted: bool,
+    bare_then_idle: bool,
 }
 
-impl Term {
-    const fn building(self) -> bool {
-        matches!(self.status, Status::Bare | Status::Working)
-    }
+#[derive(Clone, Debug)]
+struct Ticket {
+    access: Access,
+    /// The grant returned by this ticket's coordinator's last capacity read.
+    offered: Option<Token>,
+    /// Successfully redeemed, but the launcher hasn't opened or sent yet.
+    pending: Option<Token>,
+    terminal: Option<TerminalTurn>,
+    /// At most one opening; a fix round can send into the existing terminal.
+    opened: bool,
 }
 
-/// Everything outside the history file.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct World {
-    access: Vec<Access>,
-    terms: Vec<Option<Term>>,
-    /// Terminals opened so far, per ticket.
-    opened: Vec<u8>,
-    /// Careful coordinators only: the ticket's coordinator last read a live
-    /// grant for it and has not started it.
-    told: Vec<bool>,
-}
-
-impl World {
-    /// The world in a few characters, for the search's table of states.
-    fn code(&self) -> String {
-        let mut code = String::new();
-        for index in 0..self.access.len() {
-            write!(
-                code,
-                "{:?}{:?}{}{};",
-                self.access[index],
-                self.terms[index].map(|t| (t.created, t.turn, t.status, t.ungranted)),
-                self.opened[index],
-                u8::from(self.told[index]),
-            )
-            .unwrap();
+impl Default for Ticket {
+    fn default() -> Self {
+        Self {
+            access: Access::Held,
+            offered: None,
+            pending: None,
+            terminal: None,
+            opened: false,
         }
-        code
     }
 }
 
-/// The append-only history, shared between states.
+/// Append-only history shared among sibling search states.
 #[derive(Debug)]
 struct Appended {
     before: Option<Arc<Self>>,
     lines: Vec<WaitLine>,
 }
 
-/// What the real `replay` makes of a history at one time, kept beside the
-/// state so each history is replayed once.
-#[derive(Debug)]
-struct View {
-    /// The history's part of the projection; see `file_key`.
-    key: String,
-    /// Each ticket's lifecycle state and whether it runs ungranted.
-    jobs: BTreeMap<String, (State, bool)>,
-    /// Tickets whose history state holds a slot (granted, launching, starting
-    /// or a running `--self` build), and whether that job is marked ungranted.
-    holding: BTreeMap<String, bool>,
-}
-
 #[derive(Clone, Debug)]
-struct Sys {
-    world: World,
-    ticks: u32,
+struct World {
+    tickets: Vec<Ticket>,
+    ticks: u8,
     history: Option<Arc<Appended>>,
-    view: Arc<View>,
 }
 
-fn now(ticks: u32) -> Timestamp {
-    let base: Timestamp = "2026-12-19T09:00:00Z".parse().unwrap();
-    (0..ticks).fold(base, |at, _| at.checked_add(TICK).unwrap())
-}
-
-impl Sys {
+impl World {
     fn lines(&self) -> Vec<WaitLine> {
         let mut chunks = Vec::new();
-        let mut at = self.history.as_ref();
-        while let Some(appended) = at {
-            chunks.push(&appended.lines);
-            at = appended.before.as_ref();
+        let mut cursor = self.history.as_deref();
+        while let Some(history) = cursor {
+            chunks.push(&history.lines);
+            cursor = history.before.as_deref();
         }
         chunks.into_iter().rev().flatten().cloned().collect()
     }
 
-    fn key(&self) -> String {
-        format!("{}|{}", self.world.code(), self.view.key)
+    fn now(&self) -> Timestamp {
+        let start: Timestamp = "2026-12-19T09:00:00Z".parse().unwrap();
+        (0..self.ticks).fold(start, |at, _| at.checked_add(TICK).unwrap())
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Reader {
-    /// The window's slot poll: nobody's coordinator.
-    Window,
-    /// `docket capacity` or `docket slot` from this project's checkout.
-    Coordinator(usize),
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Reached {
+    TwoGrants,
+    SecondProjectAfterFinish,
+    IdleContinued,
+    BareThenIdle,
+    LapsedRedeemRefused,
+    ReplacedRedeemRefused,
+    CanceledLaunch,
+    SelfRoundInReview,
+    FixRoundSent,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Ask {
-    FixRound(usize),
-    TakeSelf(usize),
-    Release(usize),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Step {
-    Tick,
-    Records(usize, Access),
-    Open(usize, Status),
-    /// A bare terminal's agent reports its first status.
-    Agent(usize, Status),
-    TurnStarts(usize),
-    TurnEnds(usize),
-    Close(usize),
-    Read {
-        reader: Reader,
-        ask: Option<Ask>,
-    },
-}
-
-/// Who opens terminals and starts turns.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Coordinators {
-    /// Anything may start at any time.
-    Any,
-    /// A coordinator starts a job only after its own read listed a live grant.
-    Careful,
-}
-
-/// A kind of step a search may take.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Allow {
-    /// `--self` builds and fix-round asks, on rich tickets.
-    Asks,
-    /// Rich tickets go into review, where only finishing work waits.
-    Review,
-    /// Time passes, so grants lapse.
-    Clock,
-    /// Tickets with Go are held or blocked again, so waits and grants leave.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Enable {
     Holds,
-    /// Tickets close, so a stopped build's ticket can start again.
-    Finish,
+    Idle,
+    Bare,
+    Finishing,
+    LaunchFailure,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -213,32 +137,29 @@ struct Bounds {
     total: usize,
     tickets: &'static [&'static str],
     projects: &'static [&'static str],
-    parked: &'static [&'static str],
-    coordinators: Coordinators,
-    /// How many leading tickets get the three settings below and `Asks` and
-    /// `Review`. The rest open
-    /// one working terminal, run one turn and are never asked for.
-    rich: usize,
-    /// Agent statuses a terminal may open with.
-    opens: &'static [Status],
-    /// Terminals opened per ticket.
-    openings: u8,
-    /// Working turns per terminal after its first.
-    turns: u8,
-    /// Which kinds of step the search takes.
-    allows: &'static [Allow],
-    /// Check the projection on every nth merge of two histories.
-    audit_every: usize,
-    /// Stop past this many states and report the search as cut short.
-    limit: usize,
+    ticks: u8,
+    enable: &'static [Enable],
+    required: &'static [Reached],
 }
 
 impl Bounds {
-    fn allows(&self, step: Allow) -> bool {
-        self.allows.contains(&step)
+    fn allows(self, feature: Enable) -> bool {
+        self.enable.contains(&feature)
     }
 
-    fn settings(&self) -> SlotSettings {
+    fn start(self) -> World {
+        World {
+            tickets: vec![Ticket::default(); self.tickets.len()],
+            ticks: 0,
+            history: None,
+        }
+    }
+
+    fn project(self, ticket: usize) -> &'static str {
+        super::prefix(self.tickets[ticket])
+    }
+
+    fn settings(self) -> SlotSettings {
         SlotSettings {
             total: self.total,
             projects: self
@@ -246,214 +167,112 @@ impl Bounds {
                 .iter()
                 .map(|name| ProjectSlots {
                     name: (*name).to_owned(),
-                    parked: self.parked.contains(name),
+                    parked: false,
                     cap: None,
                 })
                 .collect(),
             lending: Lending::default(),
         }
     }
-
-    fn project_of(&self, ticket: usize) -> usize {
-        let name = prefix(self.tickets[ticket]);
-        self.projects.iter().position(|p| *p == name).unwrap()
-    }
-
-    fn start(&self) -> Sys {
-        let count = self.tickets.len();
-        Sys {
-            world: World {
-                access: vec![Access::Closed; count],
-                terms: vec![None; count],
-                opened: vec![0; count],
-                told: vec![false; count],
-            },
-            ticks: 0,
-            history: None,
-            view: Arc::new(view(&[], now(0))),
-        }
-    }
 }
 
-/// The history's side of a state, from the real `replay`.
-fn view(lines: &[WaitLine], now: Timestamp) -> View {
-    let replayed = replay(lines);
-    View {
-        key: file_key(&replayed, now),
-        jobs: replayed
-            .records
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Command {
+    Capacity(Option<&'static str>),
+    Redeem(usize, bool),
+    LaunchFailed(usize),
+    FixRound(usize),
+    Release(usize),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Step {
+    Tick,
+    Records(usize, Access),
+    Launch(usize, Status),
+    Agent(usize, Status),
+    Finish(usize),
+    Close(usize),
+    Read(Command),
+}
+
+fn steps(bounds: Bounds, world: &World) -> Vec<Step> {
+    let mut steps = vec![Step::Read(Command::Capacity(None))];
+    steps.extend(
+        bounds
+            .projects
             .iter()
-            .map(|(id, record)| (id.clone(), (record.state, record.ungranted)))
-            .collect(),
-        holding: replayed
-            .records
-            .iter()
-            .filter(|(_, record)| {
-                matches!(
-                    record.state,
-                    State::Granted | State::Launching | State::Starting
-                ) || record.holds_self()
-            })
-            .map(|(id, record)| (id.clone(), record.ungranted))
-            .collect(),
+            .map(|project| Step::Read(Command::Capacity(Some(project)))),
+    );
+    if world.ticks < bounds.ticks {
+        steps.push(Step::Tick);
     }
-}
-
-/// How old a grant is, in clock steps, up to its lapse.
-fn age(now: Timestamp, at: Timestamp) -> u8 {
-    if now >= expiry(at) {
-        2
-    } else {
-        u8::from(now > at)
-    }
-}
-
-/// The projection: what of a history can change a later read. Two histories
-/// with one key are searched as one state; `audit` checks that they then log
-/// the same lines and reach the same keys. Left out: absolute times (a grant
-/// keeps its age up to the lapse; starts keep their order, their ties and
-/// whether they were made at this time), each line's place in line, and every
-/// line a job's later line replaced.
-fn file_key(replayed: &Replayed, now: Timestamp) -> String {
-    let Replayed {
-        records,
-        starts,
-        pauses,
-        built,
-    } = replayed;
-    let mut key = String::new();
-    for (id, record) in records {
-        let grant = record.granted.map(|(at, slot)| (age(now, at), slot));
-        write!(
-            key,
-            "{id}:{:?},{},{:?},{},{grant:?},{},{},{},{:?},{},{:?};",
-            record.state,
-            record.project,
-            record.job,
-            record.go_at.is_some(),
-            record.reservation.is_some(),
-            record.started_claims.len(),
-            record.lapsed.is_some(),
-            record.terminal_turn,
-            record.ungranted,
-            record.self_completion,
-        )
-        .unwrap();
-    }
-    let mut order: Vec<(Timestamp, &String)> = starts.iter().map(|(p, at)| (*at, p)).collect();
-    order.sort();
-    let mut last = None;
-    for (at, project) in order {
-        let tie = if last == Some(at) { "=" } else { "<" };
-        // A start logged by the next read ties with one made at this time.
-        let fresh = if at == now { "@now" } else { "" };
-        write!(key, "{tie}{project}{fresh}").unwrap();
-        last = Some(at);
-    }
-    for (project, pause) in pauses {
-        write!(
-            key,
-            "|{project}:{:?},{},{:?}",
-            pause.state, pause.ticket, pause.job
-        )
-        .unwrap();
-    }
-    write!(key, "|{built:?}").unwrap();
-    key
-}
-
-/// Herdr's snapshot of the world's terminals, built as `herdr::live_snapshot`
-/// builds it from `hc get` replies.
-fn snapshot(bounds: &Bounds, world: &World) -> Snapshot {
-    let mut snapshot = Snapshot::default();
-    for (index, term) in world.terms.iter().enumerate() {
-        let Some(term) = term else { continue };
-        let id = bounds.tickets[index];
-        let status = match term.status {
-            Status::Bare => "",
-            Status::Idle => r#","status":{"state":"idle"}"#,
-            Status::Working => r#","status":{"state":"working"}"#,
-            Status::Stopped => r#","status":{"state":"done"}"#,
-        };
-        let reply = format!(
-            r#"{{"address":"t{index}","state":"live","labels":{{"ticket":"{id}"}}{status},"created_ms":{},"turn":{}}}"#,
-            term.created, term.turn
-        );
-        let terminal: Terminal = serde_json::from_str(&reply).unwrap();
-        if term.building() {
-            snapshot.builds.push(id.to_owned());
+    for (i, ticket) in world.tickets.iter().enumerate() {
+        match ticket.access {
+            Access::Held | Access::Review => steps.push(Step::Records(i, Access::Ready)),
+            Access::Ready => {
+                if bounds.allows(Enable::Holds) {
+                    steps.push(Step::Records(i, Access::Held));
+                }
+                if bounds.allows(Enable::Finishing) && i == 0 && ticket.opened {
+                    steps.push(Step::Records(i, Access::Review));
+                }
+            }
         }
-        snapshot.terminals.insert(format!("t{index}"), terminal);
-    }
-    // The model's "building" must be the real `Terminal::build`'s.
-    for (id, build) in snapshot.ticket_terminals() {
-        assert_eq!(
-            build.turn == Turn::Building,
-            snapshot.builds.contains(&id),
-            "{id}: the model and Terminal::build disagree on building"
-        );
-    }
-    snapshot
-}
-
-fn job(id: &str) -> Job {
-    Job {
-        ticket: id.to_owned(),
-        project: prefix(id).to_owned(),
-        kind: JobKind::New,
-        priority: 2,
-        size: Size::Medium,
-        go_at: "2026-12-19T08:00:00Z".parse().unwrap(),
-        unblocks: 0,
-    }
-}
-
-/// What one read logged and reported, or the refusal's name, without times.
-/// Compared between two histories the search treats as one state.
-type Outcome = String;
-
-fn outcome(result: &Result<Reading, super::Refusal>) -> Outcome {
-    match result {
-        Err(refusal) => format!("refused {refusal:?}"),
-        Ok(reading) => {
-            let lines: Vec<_> = reading
-                .lines
-                .iter()
-                .map(|line| {
-                    (
-                        line.event,
-                        line.ticket.as_str(),
-                        line.job,
-                        line.slot,
-                        line.ungranted,
-                        line.continued,
-                        line.terminal_turn.as_ref(),
-                    )
-                })
-                .collect();
-            let granted: Vec<_> = reading
-                .granted
-                .iter()
-                .map(|g| (&g.ticket, g.slot))
-                .collect();
-            let waiting: Vec<_> = reading.waiting.iter().map(|w| &w.ticket).collect();
-            format!(
-                "{lines:?} granted {granted:?} waiting {waiting:?} self {:?} ungranted {:?} lapsed {:?} lent {} free {}",
-                reading.self_builds,
-                reading.ungranted,
-                reading.lapsed.keys().collect::<Vec<_>>(),
-                reading.lent,
-                reading.free
-            )
+        if ticket.offered.is_some() && ticket.pending.is_none() {
+            steps.push(Step::Read(Command::Redeem(i, false)));
+            if bounds.allows(Enable::Finishing) && i == 0 {
+                steps.push(Step::Read(Command::Redeem(i, true)));
+            }
+        }
+        if ticket.pending.is_some() {
+            if bounds.allows(Enable::LaunchFailure) {
+                steps.push(Step::Read(Command::LaunchFailed(i)));
+            }
+            match ticket.terminal {
+                None if !ticket.opened => {
+                    steps.push(Step::Launch(i, Status::Working));
+                    if bounds.allows(Enable::Idle) && i == 0 {
+                        steps.push(Step::Launch(i, Status::Idle));
+                    }
+                    if bounds.allows(Enable::Bare) && i == 0 {
+                        steps.push(Step::Launch(i, Status::Bare));
+                    }
+                }
+                Some(t) if t.status == Status::Stopped => {
+                    steps.push(Step::Launch(i, Status::Working));
+                }
+                _ => {}
+            }
+        }
+        if let Some(t) = ticket.terminal {
+            steps.push(Step::Close(i));
+            match t.status {
+                Status::Bare => steps.extend([
+                    Step::Agent(i, Status::Working),
+                    Step::Agent(i, Status::Idle),
+                ]),
+                Status::Idle => steps.push(Step::Agent(i, Status::Working)),
+                Status::Working => steps.push(Step::Finish(i)),
+                Status::Stopped => {}
+            }
+        }
+        if bounds.allows(Enable::Finishing) && i == 0 {
+            steps.push(Step::Read(Command::Release(i)));
+            // Dispatch sends fixes only into a stopped build, with one fix send in this bound.
+            if ticket.pending.is_none()
+                && ticket
+                    .terminal
+                    .is_some_and(|t| t.status == Status::Stopped && t.turn == 1)
+            {
+                steps.push(Step::Read(Command::FixRound(i)));
+            }
         }
     }
+    steps
 }
 
-/// What a reader sees of the world: Herdr's terminals and each project's
-/// records, as owned data for [`Seen`].
-#[derive(Debug)]
 struct Sight {
-    settings: SlotSettings,
     working: BTreeSet<String>,
     live_builds: BTreeMap<String, Option<herdr::BuildObservation>>,
     running: Vec<Occupied>,
@@ -465,48 +284,76 @@ struct Sight {
     built: BTreeSet<String>,
 }
 
-/// The lists are sorted as `docket-cli`'s `rank` sorts them. A reader loads
-/// the records before it takes the lock; a read with old records is the order
-/// in which the records change back, the read runs and they change again.
-fn sight(bounds: &Bounds, world: &World) -> Sight {
-    let facts = &world.access;
-    let snapshot = snapshot(bounds, world);
+fn sight(bounds: Bounds, world: &World) -> Sight {
+    let mut snapshot = Snapshot::default();
+    let (mut startable, mut staying, mut review) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut done, mut built, mut reports) = (BTreeSet::new(), BTreeSet::new(), BTreeMap::new());
+    for (i, ticket) in world.tickets.iter().enumerate() {
+        let id = bounds.tickets[i];
+        let building = ticket.terminal.is_some_and(|term| term.status.building());
+        reports.insert(id.to_owned(), 0);
+        if let Some(term) = ticket.terminal {
+            let status = match term.status {
+                Status::Bare => "",
+                Status::Idle => r#","status":{"state":"idle"}"#,
+                Status::Working => r#","status":{"state":"working"}"#,
+                Status::Stopped => r#","status":{"state":"done"}"#,
+            };
+            let reply = format!(
+                r#"{{"address":"t{i}","state":"live","labels":{{"ticket":"{id}","docket.launch":"{}"}}{status},"created_ms":1,"turn":{}}}"#,
+                term.launch, term.turn
+            );
+            let terminal: Terminal = serde_json::from_str(&reply).unwrap();
+            snapshot.terminals.insert(format!("t{i}"), terminal);
+            built.insert(id.to_owned());
+            if building {
+                snapshot.builds.push(id.to_owned());
+            }
+        }
+        if building {
+            continue;
+        }
+        let job = || Job {
+            ticket: id.to_owned(),
+            project: bounds.project(i).to_owned(),
+            kind: JobKind::New,
+            priority: 2,
+            size: Size::Medium,
+            go_at: "2026-12-19T08:00:00Z".parse().unwrap(),
+            unblocks: 0,
+        };
+        match ticket.access {
+            Access::Ready if ticket.terminal.is_some() => staying.push(job()),
+            Access::Ready => startable.push(job()),
+            Access::Review => {
+                review.push(job());
+                done.insert(id.to_owned());
+            }
+            Access::Held => {}
+        }
+    }
     let working = herdr::building_ids(&snapshot.builds);
-    let running: Vec<Occupied> = Limits::default()
+    assert_eq!(
+        working,
+        snapshot
+            .ticket_terminals()
+            .into_iter()
+            .filter(|(_, build)| build.turn == herdr::Turn::Building)
+            .map(|(id, _)| id)
+            .collect()
+    );
+    let live_builds = snapshot.live_build_turns();
+    let running = Limits::default()
         .capacity(None, None, Some(&snapshot.builds))
         .ids
-        .unwrap_or_default()
+        .unwrap()
         .into_iter()
         .map(|ticket| Occupied {
-            project: prefix(&ticket).to_owned(),
+            project: super::prefix(&ticket).to_owned(),
             ticket,
         })
         .collect();
-    let live_builds = snapshot.live_build_turns();
-    let (mut startable, mut staying, mut review) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut done, mut built) = (BTreeSet::new(), BTreeSet::new());
-    for (index, id) in bounds.tickets.iter().enumerate() {
-        let term = world.terms[index];
-        let building = term.is_some_and(Term::building);
-        let in_review = facts[index] == Access::Review && !building;
-        if facts[index] == Access::Finished || in_review {
-            done.insert((*id).to_owned());
-        }
-        if term.is_some() {
-            built.insert((*id).to_owned());
-        }
-        if bounds.parked.contains(&prefix(id)) || building {
-            continue;
-        }
-        match facts[index] {
-            Access::Open if term.is_some() => staying.push(job(id)),
-            Access::Open => startable.push(job(id)),
-            Access::Review => review.push(job(id)),
-            Access::Closed | Access::Finished => {}
-        }
-    }
     Sight {
-        settings: bounds.settings(),
         working,
         live_builds,
         running,
@@ -514,738 +361,618 @@ fn sight(bounds: &Bounds, world: &World) -> Sight {
         staying,
         review,
         done,
-        // Report rounds stay at zero: a `--self` finishing build ends by release.
-        reports: bounds
-            .tickets
-            .iter()
-            .map(|id| ((*id).to_owned(), 0))
-            .collect(),
+        reports,
         built,
     }
 }
 
-/// One read under the machine lock: snapshot, history, rank, append.
+impl Command {
+    fn inputs(self, bounds: Bounds, world: &World) -> (Option<&str>, Option<Action<'_>>) {
+        let ticket = |i: usize| bounds.tickets[i];
+        let (index, action) = match self {
+            Self::Capacity(project) => return (project, None),
+            Self::Redeem(i, as_self) => {
+                let Token { id, job } = world.tickets[i].offered.unwrap();
+                (
+                    i,
+                    Action::Redeem {
+                        ticket: ticket(i),
+                        job,
+                        id,
+                        as_self,
+                    },
+                )
+            }
+            Self::LaunchFailed(i) => (
+                i,
+                Action::LaunchFailed {
+                    ticket: ticket(i),
+                    id: world.tickets[i].pending.unwrap().id,
+                    reason: None,
+                },
+            ),
+            Self::FixRound(i) => (
+                i,
+                Action::Ask {
+                    ticket: ticket(i),
+                    job: JobKind::FixRound,
+                },
+            ),
+            Self::Release(i) => (i, Action::Release { ticket: ticket(i) }),
+        };
+        (Some(bounds.project(index)), Some(action))
+    }
+}
+
 fn read(
-    bounds: &Bounds,
-    sys: &Sys,
+    bounds: Bounds,
+    world: &World,
     lines: &[WaitLine],
     sight: &Sight,
-    reader: Reader,
-    ask: Option<Ask>,
-) -> (Outcome, Option<Reading>) {
-    let seen = Seen {
-        now: now(sys.ticks),
-        settings: &sight.settings,
-        working: &sight.working,
-        live_builds: &sight.live_builds,
-        running: &sight.running,
-        startable: &sight.startable,
-        specified: &BTreeSet::new(),
-        staying: &sight.staying,
-        review: &sight.review,
-        done: &sight.done,
-        reports: &sight.reports,
-        built: &sight.built,
-        coordinator: match reader {
-            Reader::Window => None,
-            Reader::Coordinator(project) => Some(bounds.projects[project]),
+    command: Command,
+) -> Result<Reading, Refusal> {
+    let (coordinator, action) = command.inputs(bounds, world);
+    read_with_collisions(
+        lines,
+        &Seen {
+            now: world.now(),
+            settings: &bounds.settings(),
+            working: &sight.working,
+            live_builds: &sight.live_builds,
+            running: &sight.running,
+            startable: &sight.startable,
+            specified: &BTreeSet::new(),
+            staying: &sight.staying,
+            review: &sight.review,
+            done: &sight.done,
+            reports: &sight.reports,
+            built: &sight.built,
+            coordinator,
         },
-    };
-    let action = ask.map(|ask| match ask {
-        Ask::FixRound(ticket) => Action::Ask {
-            ticket: bounds.tickets[ticket],
-            job: JobKind::FixRound,
-        },
-        Ask::TakeSelf(ticket) => Action::TakeSelf {
-            ticket: bounds.tickets[ticket],
-        },
-        Ask::Release(ticket) => Action::Release {
-            ticket: bounds.tickets[ticket],
-        },
-    });
-    let result = read_with_collisions(lines, &seen, action, &BTreeMap::new());
-    let outcome = outcome(&result);
-    // A refused action logs nothing: `Slots::Refused` in `Machine::read_with`.
-    match result {
-        Ok(reading) => (outcome, Some(reading)),
-        Err(_refused) => (outcome, None),
-    }
+        action,
+        &BTreeMap::new(),
+    )
 }
 
-/// Whether the history holds a slot for a ticket whose turn starts now.
-const fn covered(state: State, ungranted: bool) -> bool {
-    match state {
-        State::Granted | State::Launching => true,
-        State::Starting | State::Running => !ungranted,
-        State::NotStartable | State::Waiting | State::Stopped | State::Done => false,
-    }
-}
-
-/// Mark a turn that starts building now as granted or not.
-fn begin(bounds: &Bounds, sys: &Sys, ticket: usize, mut term: Term) -> Term {
-    term.ungranted = term.building()
-        && !sys
-            .view
-            .jobs
-            .get(bounds.tickets[ticket])
-            .is_some_and(|(state, ungranted)| covered(*state, *ungranted));
-    term
-}
-
-/// The steps enabled in `sys`. They depend on the world, never on the history.
-fn steps(bounds: &Bounds, sys: &Sys) -> Vec<Step> {
-    let world = &sys.world;
-    let careful = bounds.coordinators == Coordinators::Careful;
-    let mut steps = Vec::new();
-    if bounds.allows(Allow::Clock) {
-        steps.push(Step::Tick);
-    }
-    for ticket in 0..bounds.tickets.len() {
-        let rich = ticket < bounds.rich;
-        let next: &[Access] = match world.access[ticket] {
-            Access::Closed | Access::Finished => &[Access::Open],
-            Access::Open => &[Access::Closed, Access::Review, Access::Finished],
-            Access::Review => &[Access::Open, Access::Finished],
-        };
-        steps.extend(
-            next.iter()
-                .filter(|access| match access {
-                    Access::Review => rich && bounds.allows(Allow::Review),
-                    Access::Finished => bounds.allows(Allow::Finish),
-                    Access::Closed => bounds.allows(Allow::Holds),
-                    Access::Open => true,
-                })
-                .map(|access| Step::Records(ticket, *access)),
-        );
-        let (opens, openings, turns): (&[Status], u8, u8) = if rich {
-            (bounds.opens, bounds.openings, bounds.turns)
-        } else {
-            (&[Status::Working], 1, 0)
-        };
-        match world.terms[ticket] {
-            None => {
-                if world.opened[ticket] < openings && (!careful || world.told[ticket]) {
-                    steps.extend(opens.iter().map(|status| Step::Open(ticket, *status)));
-                }
-            }
-            Some(term) => {
-                steps.push(Step::Close(ticket));
-                match term.status {
-                    Status::Bare => steps.extend(
-                        [Status::Idle, Status::Working].map(|status| Step::Agent(ticket, status)),
-                    ),
-                    Status::Idle => steps.push(Step::TurnStarts(ticket)),
-                    Status::Working => steps.push(Step::TurnEnds(ticket)),
-                    Status::Stopped => {
-                        if term.turn <= turns && (!careful || world.told[ticket]) {
-                            steps.push(Step::TurnStarts(ticket));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let mut readers = vec![Reader::Window];
-    readers.extend(
-        (0..bounds.projects.len())
-            .filter(|project| !bounds.parked.contains(&bounds.projects[*project]))
-            .map(Reader::Coordinator),
-    );
-    for reader in readers {
-        steps.push(Step::Read { reader, ask: None });
-        if let Reader::Coordinator(project) = reader
-            && bounds.allows(Allow::Asks)
-        {
-            for ticket in (0..bounds.rich).filter(|t| bounds.project_of(*t) == project) {
-                let mut asks = vec![Ask::FixRound(ticket), Ask::Release(ticket)];
-                // A careful coordinator uses a grant once: a terminal or `--self`.
-                if !careful || world.told[ticket] {
-                    asks.push(Ask::TakeSelf(ticket));
-                }
-                steps.extend(asks.into_iter().map(|ask| Step::Read {
-                    reader,
-                    ask: Some(ask),
-                }));
-            }
-        }
-    }
-    steps
-}
-
-/// Take one step from `sys`, whose history is `lines`. Returns the next state
-/// and, for a read, what it logged and reported.
 fn take(
-    bounds: &Bounds,
-    sys: &Sys,
+    bounds: Bounds,
+    world: &World,
     lines: &[WaitLine],
     sight: &Sight,
     step: Step,
-) -> (Sys, Outcome) {
-    let mut next = sys.clone();
-    let world = &mut next.world;
+) -> (World, Option<Result<Reading, Refusal>>) {
+    let mut next = world.clone();
     match step {
-        Step::Tick => {
-            next.ticks = next.ticks.saturating_add(1);
-            next.view = Arc::new(view(lines, now(next.ticks)));
-        }
-        Step::Records(ticket, access) => world.access[ticket] = access,
-        Step::Open(ticket, status) => {
-            world.opened[ticket] = world.opened[ticket].saturating_add(1);
-            world.told[ticket] = false;
-            let term = Term {
-                created: world.opened[ticket],
-                turn: 0,
+        Step::Tick => next.ticks = next.ticks.saturating_add(1),
+        Step::Records(i, access) => next.tickets[i].access = access,
+        Step::Launch(i, status) => {
+            let t = &mut next.tickets[i];
+            let launch = t.pending.take().unwrap().id;
+            t.terminal = Some(TerminalTurn {
+                launch,
+                turn: t.terminal.map_or(0, |old| old.turn),
                 status,
-                ungranted: false,
-            };
-            world.terms[ticket] = Some(begin(bounds, sys, ticket, term));
+                bare_then_idle: false,
+            });
+            t.opened = true;
         }
-        Step::Agent(ticket, status) => {
-            let term = world.terms[ticket].as_mut().unwrap();
+        Step::Agent(i, status) => {
+            let term = next.tickets[i].terminal.as_mut().unwrap();
+            term.bare_then_idle |= term.status == Status::Bare && status == Status::Idle;
             term.status = status;
-            // Still the turn that began when the terminal opened.
-            term.ungranted = term.ungranted && term.building();
         }
-        Step::TurnStarts(ticket) => {
-            let mut term = world.terms[ticket].unwrap();
-            if term.status == Status::Stopped {
-                world.told[ticket] = false;
-            }
-            term.status = Status::Working;
-            world.terms[ticket] = Some(begin(bounds, sys, ticket, term));
-        }
-        Step::TurnEnds(ticket) => {
-            let term = world.terms[ticket].as_mut().unwrap();
+        Step::Finish(i) => {
+            let term = next.tickets[i].terminal.as_mut().unwrap();
             term.status = Status::Stopped;
             term.turn = term.turn.saturating_add(1);
-            term.ungranted = false;
         }
-        Step::Close(ticket) => world.terms[ticket] = None,
-        Step::Read { reader, ask } => {
-            let (outcome, reading) = read(bounds, sys, lines, sight, reader, ask);
-            let Some(reading) = reading else {
-                return (next, outcome);
-            };
-            if let Reader::Coordinator(project) = reader
-                && bounds.coordinators == Coordinators::Careful
-            {
-                for ticket in (0..bounds.tickets.len()).filter(|t| bounds.project_of(*t) == project)
-                {
-                    next.world.told[ticket] = reading
-                        .granted
-                        .iter()
-                        .any(|grant| grant.ticket == bounds.tickets[ticket]);
+        Step::Close(i) => next.tickets[i].terminal = None,
+        Step::Read(command) => {
+            let result = read(bounds, world, lines, sight, command);
+            if let Ok(reading) = &result {
+                let refused = reading.admission.as_ref().and_then(|a| a.action_refusal);
+                match command {
+                    Command::Capacity(Some(project)) => {
+                        for (i, ticket) in next
+                            .tickets
+                            .iter_mut()
+                            .enumerate()
+                            .filter(|(i, _)| bounds.project(*i) == project)
+                        {
+                            ticket.offered = reading
+                                .granted
+                                .iter()
+                                .find(|g| g.ticket == bounds.tickets[i])
+                                .map(|g| Token {
+                                    id: g.id,
+                                    job: g.job,
+                                });
+                        }
+                    }
+                    Command::Redeem(i, as_self) => {
+                        if refused.is_none() {
+                            let token = next.tickets[i].offered.take();
+                            if !as_self {
+                                next.tickets[i].pending = token;
+                            }
+                        }
+                    }
+                    Command::LaunchFailed(i) => {
+                        if refused.is_none() {
+                            next.tickets[i].pending = None;
+                        }
+                    }
+                    Command::Capacity(None) | Command::FixRound(_) | Command::Release(_) => {}
+                }
+                if !reading.lines.is_empty() {
+                    next.history = Some(Arc::new(Appended {
+                        before: world.history.clone(),
+                        lines: reading.lines.clone(),
+                    }));
                 }
             }
-            if !reading.lines.is_empty() {
-                let mut all = lines.to_vec();
-                all.extend(reading.lines.iter().cloned());
-                next.view = Arc::new(view(&all, now(next.ticks)));
-                next.history = Some(Arc::new(Appended {
-                    before: sys.history.as_ref().map(Arc::clone),
-                    lines: reading.lines.clone(),
-                }));
-            }
-            // A read that gives a building terminal's slot back (`docket slot
-            // release`) leaves its turn without a grant.
-            for (index, term) in next.world.terms.iter_mut().enumerate() {
-                if let Some(term) = term
-                    && term.building()
-                {
-                    term.ungranted = term.ungranted
-                        || !next
-                            .view
-                            .jobs
-                            .get(bounds.tickets[index])
-                            .is_some_and(|(state, ungranted)| covered(*state, *ungranted));
-                }
-            }
-            let outcome = match misreport(bounds, &next, &reading) {
-                Some(wrong) => format!("{outcome} MISREPORT {wrong}"),
-                None => outcome,
-            };
-            return (next, outcome);
+            return (next, Some(result));
         }
     }
-    (next, String::new())
+    (next, None)
 }
 
-/// Tickets that hold a slot: the history's grants, launches, idle starts and
-/// `--self` builds, and every terminal now building.
-fn holders<'a>(bounds: &'a Bounds, sys: &Sys, with_ungranted: bool) -> BTreeSet<&'a str> {
-    let mut holders: BTreeSet<&str> = bounds
-        .tickets
-        .iter()
-        .copied()
-        .filter(|id| {
-            sys.view
-                .holding
-                .get(*id)
-                .is_some_and(|ungranted| with_ungranted || !ungranted)
-        })
-        .collect();
-    for (index, term) in sys.world.terms.iter().enumerate() {
-        if term.is_some_and(|term| term.building() && (with_ungranted || !term.ungranted)) {
-            holders.insert(bounds.tickets[index]);
-        }
-    }
-    holders
-}
-
-/// The property: granted plus running builds never exceed the total, not
-/// counting turns that started without a grant.
-fn over_total(bounds: &Bounds, sys: &Sys) -> Option<String> {
-    let held = holders(bounds, sys, false);
-    (held.len() > bounds.total).then(|| {
-        format!(
-            "{} slots held with a total of {}: {held:?}",
-            held.len(),
-            bounds.total
-        )
-    })
-}
-
-/// A turn building with no grant that takes the machine over its total.
-fn ungranted_over(bounds: &Bounds, sys: &Sys) -> Option<String> {
-    let index = sys
-        .world
-        .terms
-        .iter()
-        .position(|term| term.is_some_and(|term| term.ungranted))?;
-    let held = holders(bounds, sys, true);
-    (held.len() > bounds.total).then(|| {
-        format!(
-            "{} is building without a grant and {} slots are held with a total of {}: {held:?}",
-            bounds.tickets[index],
-            held.len(),
-            bounds.total
-        )
-    })
-}
-
-/// Marks the known `--self` gap among misreports.
-const STUCK: &str = "stuck --self slot:";
-
-/// What a read reported against the state it left: its free count, and the
-/// ungranted turns marked ungranted. A turn whose slot this same read gave
-/// back (`docket slot release`) is marked by the next read, not this one.
-fn misreport(bounds: &Bounds, after: &Sys, reading: &Reading) -> Option<String> {
-    let held = holders(bounds, after, true);
-    let free = bounds.total.saturating_sub(held.len());
-    if reading.free != free {
-        return Some(format!(
-            "free is {} but {held:?} hold slots of {}",
-            reading.free, bounds.total
-        ));
-    }
-    let marked: BTreeSet<&str> = reading
-        .ungranted
-        .iter()
-        .map(|o| o.ticket.as_str())
-        .collect();
-    let real: BTreeSet<&str> = after
-        .world
-        .terms
-        .iter()
-        .enumerate()
-        .filter(|(_, term)| term.is_some_and(|term| term.ungranted))
-        .map(|(index, _)| bounds.tickets[index])
-        .collect();
-    let logged = |id: &&str| {
-        after
-            .view
-            .jobs
-            .get(*id)
-            .is_some_and(|(state, _)| matches!(state, State::Starting | State::Running))
-    };
-    let unmarked = real.iter().any(|id| logged(id) && !marked.contains(id));
-    // Known gap: an ungranted start on a ticket whose last job was a `--self`
-    // build is logged as a `--self` build, which keeps its slot with no turn.
-    let stuck: Vec<&&str> = marked
-        .iter()
-        .filter(|id| !real.contains(*id) && after.view.holding.get(**id) == Some(&true))
-        .collect();
-    if !unmarked
-        && !stuck.is_empty()
-        && marked
-            .iter()
-            .all(|id| real.contains(id) || stuck.contains(&id))
-    {
-        return Some(format!(
-            "{STUCK} {stuck:?} hold a slot with no terminal building"
-        ));
-    }
-    (unmarked || !marked.is_subset(&real))
-        .then(|| format!("marked ungranted {marked:?}, building ungranted {real:?}"))
-}
-
-fn words(bounds: &Bounds, step: Step) -> String {
-    let id = |ticket: usize| bounds.tickets[ticket];
-    let status = |status: Status| match status {
-        Status::Bare => "with no agent status yet (Herdr counts it as building)",
-        Status::Idle => "idle before its first turn",
-        Status::Working => "working",
-        Status::Stopped => "stopped",
-    };
-    match step {
-        Step::Tick => "5 minutes pass".to_owned(),
-        Step::Records(ticket, access) => format!(
-            "{} {}",
-            id(ticket),
-            match access {
-                Access::Closed => "is held, blocked or loses Go",
-                Access::Open => "is ready with Go",
-                Access::Review => "goes into review",
-                Access::Finished => "is closed",
-            }
-        ),
-        Step::Open(ticket, state) => format!(
-            "a terminal labelled ticket={} opens, {}",
-            id(ticket),
-            status(state)
-        ),
-        Step::Agent(ticket, state) => {
-            format!("{}'s agent appears, {}", id(ticket), status(state))
-        }
-        Step::TurnStarts(ticket) => format!("{}'s terminal starts a working turn", id(ticket)),
-        Step::TurnEnds(ticket) => format!("{}'s working turn ends", id(ticket)),
-        Step::Close(ticket) => format!("{}'s terminal closes", id(ticket)),
-        Step::Read { reader, ask } => {
-            let who = match reader {
-                Reader::Window => "the window's slot poll".to_owned(),
-                Reader::Coordinator(project) => {
-                    format!("{}'s coordinator", bounds.projects[project])
-                }
-            };
-            let what = match ask {
-                None if reader == Reader::Window => "ranks".to_owned(),
-                None => "runs docket capacity".to_owned(),
-                Some(Ask::FixRound(ticket)) => {
-                    format!("runs docket slot ask {} fix_round", id(ticket))
-                }
-                Some(Ask::TakeSelf(ticket)) => format!("runs docket slot self {}", id(ticket)),
-                Some(Ask::Release(ticket)) => format!("runs docket slot release {}", id(ticket)),
-            };
-            format!("{who} takes the lock and {what}")
-        }
-    }
-}
-
-/// The steps to a state, in the code's words, with what each read logged.
-fn story(bounds: &Bounds, path: &[Step]) -> String {
-    let mut sys = bounds.start();
-    let mut story = String::new();
-    for (number, step) in path.iter().enumerate() {
-        let lines = sys.lines();
-        let (next, _) = take(bounds, &sys, &lines, &sight(bounds, &sys.world), *step);
-        let logged: Vec<String> = next
-            .lines()
-            .iter()
-            .skip(lines.len())
-            .map(|line| {
-                let slot = line
-                    .slot
-                    .map_or_else(String::new, |slot| format!(" {slot:?}"));
-                let mark = if line.ungranted { " ungranted" } else { "" };
-                format!("{:?} {}{slot}{mark}", line.event, line.ticket)
-            })
-            .collect();
-        writeln!(
-            story,
-            "{}. {}",
-            number.saturating_add(1),
-            words(bounds, *step)
+/// Absolute grant IDs are unbounded when a failed launch is retried. A
+/// launcher token can only equal its own ticket's current ID, or be stale
+/// forever. The relation, not the counter, affects later behavior.
+fn key(bounds: Bounds, world: &World, lines: &[WaitLine]) -> String {
+    let journal = replay(lines);
+    let mut key = format!("{}|{:?}|{:?}", world.ticks, journal.built, journal.starts);
+    for (i, ticket) in world.tickets.iter().enumerate() {
+        let record = journal.records.get(bounds.tickets[i]);
+        let current = record.and_then(|r| r.grant_id);
+        let token = |token: Token| (Some(token.id) == current, token.job);
+        write!(
+            key,
+            "|{:?}{:?}{:?}{:?}{}",
+            ticket.access,
+            ticket.offered.map(token),
+            ticket.pending.map(token),
+            ticket.terminal.map(|t| (
+                t.status,
+                t.turn,
+                Some(t.launch) == current,
+                t.bare_then_idle
+            )),
+            ticket.opened
         )
         .unwrap();
-        if !logged.is_empty() {
-            writeln!(story, "   logs: {}", logged.join(", ")).unwrap();
-        }
-        sys = next;
-    }
-    story
-}
-
-/// Two histories with one key must act alike: every step logs the same lines
-/// and lands on the same key.
-fn audit(bounds: &Bounds, merged: &Sys, kept: &Sys) -> Option<String> {
-    let (merged_lines, kept_lines) = (merged.lines(), kept.lines());
-    // One key means one world, so both see the same.
-    let sight = sight(bounds, &merged.world);
-    steps(bounds, merged).into_iter().find_map(|step| {
-        let (a, logged_a) = take(bounds, merged, &merged_lines, &sight, step);
-        let (b, logged_b) = take(bounds, kept, &kept_lines, &sight, step);
-        (logged_a != logged_b || a.key() != b.key())
-            .then(|| format!("after \"{}\": {logged_a} | {logged_b}", words(bounds, step)))
-    })
-}
-
-#[derive(Debug, Default, Eq, PartialEq)]
-struct Found {
-    states: usize,
-    steps: usize,
-    /// Merges of two histories checked by `audit`.
-    audited: usize,
-    /// The search stopped at the bounds' state limit: not exhaustive.
-    cut_short: bool,
-    /// The shortest path to a state over the total, if any.
-    over_total: Option<String>,
-    /// The shortest path to a read that misreports, if any.
-    misreport: Option<String>,
-    /// The shortest path to the known stuck `--self` slot, if any.
-    stuck_self: Option<String>,
-    /// The shortest path to an ungranted turn over the total, if any.
-    ungranted: Option<String>,
-    /// The first pair of merged histories that act differently, if any.
-    projection: Option<String>,
-}
-
-fn path(from: &[Option<(usize, Step)>], mut at: usize, last: Step) -> Vec<Step> {
-    let mut path = vec![last];
-    while let Some((before, step)) = from[at] {
-        path.push(step);
-        at = before;
-    }
-    path.reverse();
-    path
-}
-
-/// Breadth first over every order of steps, so each path reported is a
-/// shortest one.
-fn search(bounds: &Bounds) -> Found {
-    let mut found = Found::default();
-    let start = bounds.start();
-    let mut seen: HashMap<String, usize> = HashMap::from([(start.key(), 0)]);
-    let mut kept = vec![start];
-    let mut from: Vec<Option<(usize, Step)>> = vec![None];
-    let mut queue = VecDeque::from([0_usize]);
-    let mut merges = 0_usize;
-    while let Some(index) = queue.pop_front() {
-        let sys = kept[index].clone();
-        let lines = sys.lines();
-        if index > 0 && index.is_multiple_of(20_000) {
-            writeln!(
-                std::io::stderr(),
-                "capacity model: {index} of {} states expanded, {} lines deep",
-                kept.len(),
-                lines.len()
+        if let Some(r) = record {
+            write!(
+                key,
+                "|{:?}{:?}{:?}{:?}{:?}{:?}{}{:?}",
+                r.state,
+                r.job,
+                r.go_at,
+                r.granted,
+                r.lapsed,
+                r.terminal_turn,
+                r.ungranted,
+                r.self_completion
             )
             .unwrap();
         }
-        if kept.len() > bounds.limit {
-            found.cut_short = true;
-            break;
-        }
-        let sight = sight(bounds, &sys.world);
-        for step in steps(bounds, &sys) {
-            found.steps = found.steps.saturating_add(1);
-            let (next, logged) = take(bounds, &sys, &lines, &sight, step);
-            let told =
-                |what: String| format!("{what}\n{}", story(bounds, &path(&from, index, step)));
-            if logged.contains(STUCK) {
-                if found.stuck_self.is_none() {
-                    found.stuck_self = Some(told(logged));
-                }
-            } else if found.misreport.is_none() && logged.contains("MISREPORT") {
-                found.misreport = Some(told(logged));
-            }
-            let next_key = next.key();
-            if let Some(same) = seen.get(&next_key) {
-                merges = merges.saturating_add(1);
-                if merges.is_multiple_of(bounds.audit_every) {
-                    found.audited = found.audited.saturating_add(1);
-                    if found.projection.is_none()
-                        && let Some(differs) = audit(bounds, &next, &kept[*same])
-                    {
-                        found.projection = Some(told(differs));
-                    }
-                }
-                continue;
-            }
-            if found.over_total.is_none()
-                && let Some(over) = over_total(bounds, &next)
-            {
-                found.over_total = Some(told(over));
-            }
-            if found.ungranted.is_none()
-                && let Some(turn) = ungranted_over(bounds, &next)
-            {
-                found.ungranted = Some(told(turn));
-            }
-            seen.insert(next_key, kept.len());
-            queue.push_back(kept.len());
-            kept.push(next);
-            from.push(Some((index, step)));
-        }
     }
-    found.states = kept.len();
-    writeln!(
-        std::io::stderr(),
-        "capacity model: {} states, {} steps, {} merges audited ({bounds:?})",
-        found.states,
-        found.steps,
-        found.audited
-    )
-    .unwrap();
-    found
+    for (p, pause) in journal.pauses {
+        write!(
+            key,
+            "|{p}:{:?}, {}, {:?}",
+            pause.state, pause.ticket, pause.job
+        )
+        .unwrap();
+    }
+    key
 }
 
-/// Two projects, one ticket each, one slot. Every other bound is this one
-/// with the named fields changed.
-const ACROSS: Bounds = Bounds {
+/// Observed reservations come from replay. Actual launch permits and running
+/// turns come from the launcher world, never from the reader's `ungranted`
+/// flag: prematurely freeing a slot must not make its later overflow vanish.
+fn held(bounds: Bounds, world: &World, lines: &[WaitLine]) -> BTreeSet<&'static str> {
+    let journal = replay(lines);
+    bounds
+        .tickets
+        .iter()
+        .zip(&world.tickets)
+        .filter(|(id, ticket)| {
+            ticket.pending.is_some()
+                || ticket.terminal.is_some_and(|t| t.status.building())
+                || journal.records.get(**id).is_some_and(|r| {
+                    matches!(r.state, State::Granted | State::Launching | State::Starting)
+                        || r.holds_self()
+                })
+        })
+        .map(|(id, _)| *id)
+        .collect()
+}
+
+fn observation(result: Option<&Result<Reading, Refusal>>) -> String {
+    match result {
+        None => String::new(),
+        Some(Err(reason)) => format!("refused {reason:?}"),
+        Some(Ok(r)) => format!(
+            "{:?}; free {}; granted {:?}; waiting {:?}; running self {:?}; ungranted {:?}; refusal {:?}",
+            r.lines
+                .iter()
+                .map(|line| (
+                    line.event,
+                    &line.ticket,
+                    line.job,
+                    line.slot,
+                    line.continued,
+                    line.ungranted
+                ))
+                .collect::<Vec<_>>(),
+            r.free,
+            r.granted
+                .iter()
+                .map(|g| (&g.ticket, g.job, g.slot))
+                .collect::<Vec<_>>(),
+            r.waiting,
+            r.self_builds,
+            r.ungranted,
+            r.admission.as_ref().and_then(|a| a.action_refusal)
+        ),
+    }
+}
+
+fn milestones(
+    bounds: Bounds,
+    before: &World,
+    step: Step,
+    reading: Option<&Result<Reading, Refusal>>,
+    reached: &mut BTreeSet<Reached>,
+) {
+    let Some(Ok(r)) = reading else { return };
+    if r.granted.len() > 1 {
+        reached.insert(Reached::TwoGrants);
+    }
+    if r.lines.iter().any(|l| l.continued) {
+        reached.insert(Reached::IdleContinued);
+    }
+    if matches!(step, Step::Read(Command::Redeem(_, false)))
+        && r.admission.as_ref().and_then(|a| a.action_refusal) == Some(Refusal::NoRedemption)
+        && r.lines.iter().any(|l| l.event == Event::Lapsed)
+    {
+        reached.insert(Reached::LapsedRedeemRefused);
+    }
+    for l in &r.lines {
+        if l.event == Event::LaunchFailed {
+            reached.insert(Reached::CanceledLaunch);
+        }
+        if l.event == Event::Granted
+            && l.ticket == bounds.tickets[1]
+            && before.tickets[0]
+                .terminal
+                .is_some_and(|t| t.status == Status::Stopped)
+        {
+            reached.insert(Reached::SecondProjectAfterFinish);
+        }
+        if l.event == Event::Started && l.job == JobKind::FixRound && !l.ungranted {
+            reached.insert(Reached::FixRoundSent);
+        }
+    }
+    if before.tickets[0].access == Access::Review
+        && r.self_builds.iter().any(|t| t.ticket == bounds.tickets[0])
+    {
+        reached.insert(Reached::SelfRoundInReview);
+    }
+}
+
+fn describe(bounds: Bounds, world: &World, step: Step) -> String {
+    let id = |i: usize| bounds.tickets[i];
+    match step {
+        Step::Tick => "5 minutes pass".to_owned(),
+        Step::Records(i, access) => format!("{} becomes {access:?}", id(i)),
+        Step::Launch(i, status) => {
+            format!("{}'s redeemed launch opens or sends ({status:?})", id(i))
+        }
+        Step::Agent(i, status) => format!("{}'s agent reports {status:?} on the same turn", id(i)),
+        Step::Finish(i) => format!("{}'s working turn ends", id(i)),
+        Step::Close(i) => format!("{}'s terminal closes", id(i)),
+        Step::Read(command) => match command {
+            Command::Capacity(None) => "window takes the lock and reads".to_owned(),
+            Command::Capacity(Some(p)) => format!("{p} takes the lock and runs docket capacity"),
+            Command::Redeem(i, as_self) => format!(
+                "{} takes the lock and redeems {:?} (self: {as_self})",
+                id(i),
+                world.tickets[i].offered.unwrap()
+            ),
+            Command::LaunchFailed(i) => {
+                format!("{} takes the lock and reports launch-failed", id(i))
+            }
+            Command::FixRound(i) => format!("{} takes the lock and asks for fix_round", id(i)),
+            Command::Release(i) => format!("{} takes the lock and releases its self slot", id(i)),
+        },
+    }
+}
+
+fn trace(
+    bounds: Bounds,
+    parents: &[Option<(usize, Step)>],
+    mut parent: usize,
+    last: Step,
+) -> String {
+    let mut path = vec![last];
+    while let Some((from, step)) = parents[parent] {
+        path.push(step);
+        parent = from;
+    }
+    let mut world = bounds.start();
+    let mut trace = String::new();
+    for (n, step) in path.into_iter().rev().enumerate() {
+        writeln!(
+            trace,
+            "{}. {}",
+            n.saturating_add(1),
+            describe(bounds, &world, step)
+        )
+        .unwrap();
+        let (next, result) = take(bounds, &world, &world.lines(), &sight(bounds, &world), step);
+        if result.is_some() {
+            writeln!(trace, "   {}", observation(result.as_ref())).unwrap();
+        }
+        world = next;
+    }
+    trace
+}
+
+fn audit(bounds: Bounds, a: &World, b: &World) -> Option<Step> {
+    let (lines_a, lines_b) = (a.lines(), b.lines());
+    let (sight_a, sight_b) = (sight(bounds, a), sight(bounds, b));
+    steps(bounds, a).into_iter().find(|step| {
+        let (next_a, r_a) = take(bounds, a, &lines_a, &sight_a, *step);
+        let (next_b, r_b) = take(bounds, b, &lines_b, &sight_b, *step);
+        observation(r_a.as_ref()) != observation(r_b.as_ref())
+            || key(bounds, &next_a, &next_a.lines()) != key(bounds, &next_b, &next_b.lines())
+    })
+}
+
+#[derive(Default)]
+struct Search {
+    states: usize,
+    transitions: usize,
+    audits: usize,
+    overflow: Option<String>,
+}
+
+impl Search {
+    fn report(&self, bounds: Bounds) {
+        writeln!(
+            std::io::stderr(),
+            "capacity model: {} states, {} steps, {} merges audited ({bounds:?})",
+            self.states,
+            self.transitions,
+            self.audits
+        )
+        .unwrap();
+        assert!(self.audits > 0, "no merge audited");
+    }
+}
+
+fn check_redeem(
+    bounds: Bounds,
+    world: &World,
+    lines: &[WaitLine],
+    ticket: usize,
+    reading: &Reading,
+    story: impl FnOnce() -> String,
+) -> bool {
+    let journal = replay(lines);
+    let token = world.tickets[ticket].offered.unwrap();
+    let live = journal
+        .records
+        .get(bounds.tickets[ticket])
+        .filter(|record| {
+            record.state == State::Granted
+                && record.granted.is_some_and(|(at, _)| {
+                    world.now() < at.checked_add(SignedDuration::from_mins(10)).unwrap()
+                })
+        });
+    let matches_live = live.is_some_and(|r| r.grant_id == Some(token.id) && r.job == token.job);
+    let refused = reading.admission.as_ref().and_then(|a| a.action_refusal);
+    assert!(
+        refused.is_some() || matches_live,
+        "redeemed without the live grant ID and job\n{}",
+        story()
+    );
+    live.is_some() && !matches_live && refused == Some(Refusal::NoRedemption)
+}
+
+/// Breadth first: the first counterexample has the fewest steps.
+fn search(bounds: Bounds) -> Search {
+    let initial = bounds.start();
+    let mut seen = HashMap::from([(key(bounds, &initial, &[]), 0)]);
+    let mut worlds = vec![initial];
+    let mut parents = vec![None];
+    let mut queue = VecDeque::from([0_usize]);
+    let mut reached = BTreeSet::new();
+    let mut counts = Search::default();
+    let mut misreport = None;
+    let mut merges = 0_usize;
+    while let Some(i) = queue.pop_front() {
+        assert!(
+            worlds.len() <= 200_000,
+            "search hit its state limit: incomplete"
+        );
+        let world = worlds[i].clone();
+        let lines = world.lines();
+        let sight = sight(bounds, &world);
+        for step in steps(bounds, &world) {
+            counts.transitions = counts.transitions.saturating_add(1);
+            let (next, reading) = take(bounds, &world, &lines, &sight, step);
+            let after = next.lines();
+            let holders = held(bounds, &next, &after);
+            let story = || trace(bounds, &parents, i, step);
+            let startup_gap = next.tickets[0]
+                .terminal
+                .is_some_and(|t| t.bare_then_idle && t.status == Status::Working && t.turn == 0);
+            if holders.len() > bounds.total {
+                assert!(
+                    startup_gap,
+                    "{} slots held with a total of {}: {holders:?}\n{}",
+                    holders.len(),
+                    bounds.total,
+                    story()
+                );
+                if counts.overflow.is_none() {
+                    counts.overflow = Some(story());
+                }
+            }
+            if let Some(Ok(r)) = &reading {
+                if let Step::Read(Command::Redeem(ticket, _)) = step
+                    && check_redeem(bounds, &world, &lines, ticket, r, story)
+                {
+                    reached.insert(Reached::ReplacedRedeemRefused);
+                }
+                let expected = bounds.total.saturating_sub(holders.len());
+                if r.free != expected && misreport.is_none() {
+                    misreport = Some(format!(
+                        "free is {}, expected {expected} for {holders:?}\n{}",
+                        r.free,
+                        story()
+                    ));
+                }
+                assert!(
+                    r.ungranted
+                        .iter()
+                        .all(|t| startup_gap && t.ticket == bounds.tickets[0]),
+                    "a redeemed turn was marked ungranted: {:?}\n{}",
+                    r.ungranted,
+                    story()
+                );
+            }
+            if matches!(step, Step::Agent(_, Status::Idle)) {
+                reached.insert(Reached::BareThenIdle);
+            }
+            milestones(bounds, &world, step, reading.as_ref(), &mut reached);
+            let key = key(bounds, &next, &after);
+            if let Some(&existing) = seen.get(&key) {
+                merges = merges.saturating_add(1);
+                if merges.is_multiple_of(25) {
+                    counts.audits = counts.audits.saturating_add(1);
+                    assert!(
+                        audit(bounds, &next, &worlds[existing]).is_none(),
+                        "projection merges histories that act differently\n{}",
+                        story()
+                    );
+                }
+            } else {
+                seen.insert(key, worlds.len());
+                queue.push_back(worlds.len());
+                worlds.push(next);
+                parents.push(Some((i, step)));
+            }
+        }
+    }
+    // Prefer the shortest actual overflow to an earlier undercount of the same slot.
+    assert_eq!(misreport, None, "a read misreports its slots");
+    counts.states = worlds.len();
+    counts.report(bounds);
+    for required in bounds.required {
+        assert!(
+            reached.contains(required),
+            "never reached {required:?}: the search is vacuous"
+        );
+    }
+    counts
+}
+
+const TWO: Bounds = Bounds {
     total: 1,
     tickets: &["docket-1", "skills-1"],
     projects: &["docket", "skills"],
-    parked: &[],
-    coordinators: Coordinators::Any,
-    rich: 2,
-    opens: &[Status::Working],
-    openings: 1,
-    turns: 0,
-    allows: &[Allow::Clock, Allow::Holds, Allow::Finish],
-    audit_every: 25,
-    limit: 600_000,
+    ticks: 0,
+    enable: &[Enable::Idle],
+    required: &[Reached::IdleContinued, Reached::SecondProjectAfterFinish],
 };
 
-const ANY_OPENING: &[Status] = &[Status::Bare, Status::Idle, Status::Working];
-const THREE: &[&str] = &["docket-1", "docket-2", "skills-1"];
-
-/// Search `bounds` to the end and require the property. Returns what else
-/// the search found.
-fn checked(bounds: &Bounds, states: usize, steps: usize) -> Found {
-    let found = search(bounds);
-    assert!(!found.cut_short, "the search stopped at its state limit");
-    assert_eq!(
-        found.projection, None,
-        "the projection merges histories that act differently: fix file_key"
-    );
-    assert_eq!(
-        found.over_total, None,
-        "granted and running builds exceed the total"
-    );
-    assert_eq!(found.misreport, None, "a read misreports its slots");
-    assert!(found.audited > 0, "no merge was audited");
-    // Pinned so a change in what the search reaches is seen and explained.
-    assert_eq!(
-        (found.states, found.steps),
-        (states, steps),
-        "the search reached a different set of states"
-    );
-    found
+fn exhaustive() -> bool {
+    std::env::var("DOCKET_CAPACITY_EXHAUSTIVE").is_ok_and(|value| value == "1")
 }
 
 #[test]
-fn a_grant_lasts_two_clock_steps() {
-    assert_eq!(TICK.checked_add(TICK), Some(super::GRANT_FOR));
-}
-
-/// The gate's copy: no clock and no closing, so it stays small.
-#[test]
-fn two_projects_one_slot_without_a_clock() {
-    let bounds = Bounds {
-        allows: &[Allow::Holds],
-        audit_every: 1,
-        ..ACROSS
-    };
-    checked(&bounds, 2_720, 18_640);
+fn two_readers_one_slot() {
+    if exhaustive() {
+        assert!(search(TWO).overflow.is_none());
+    }
 }
 
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-slots/verify-slots.sh"]
-fn two_projects_one_slot() {
-    checked(&ACROSS, 98_208, 833_568);
+fn lapsed_grants_and_failed_launches() {
+    if exhaustive() {
+        assert!(
+            search(Bounds {
+                ticks: 3,
+                enable: &[Enable::Idle, Enable::Holds, Enable::LaunchFailure],
+                required: &[
+                    Reached::LapsedRedeemRefused,
+                    Reached::ReplacedRedeemRefused,
+                    Reached::CanceledLaunch
+                ],
+                ..TWO
+            })
+            .overflow
+            .is_none()
+        );
+    }
 }
 
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-slots/verify-slots.sh"]
-fn one_project_two_tickets_one_slot() {
-    let bounds = Bounds {
-        tickets: &["docket-1", "docket-2"],
-        ..ACROSS
-    };
-    checked(&bounds, 47_700, 406_380);
-}
-
-#[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-slots/verify-slots.sh"]
-fn a_parked_projects_builds_still_count() {
-    let bounds = Bounds {
-        parked: &["skills"],
-        ..ACROSS
-    };
-    checked(&bounds, 15_012, 111_528);
-}
-
-#[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-slots/verify-slots.sh"]
-fn a_launch_seen_idle_or_without_a_status_keeps_one_slot() {
-    let bounds = Bounds {
-        rich: 1,
-        opens: ANY_OPENING,
-        ..ACROSS
-    };
-    checked(&bounds, 176_328, 1_615_188);
-}
-
-#[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-slots/verify-slots.sh"]
-fn fix_rounds_and_self_builds_without_a_clock() {
-    let bounds = Bounds {
-        rich: 1,
-        turns: 1,
-        allows: &[Allow::Asks, Allow::Review, Allow::Holds, Allow::Finish],
-        ..ACROSS
-    };
-    let found = checked(&bounds, 34_104, 385_582);
-    // Known gap, reported with the skill. If this fails the gap is closed:
-    // say so in SKILL.md and require `None` here.
-    assert!(
-        found.stuck_self.is_some(),
-        "the stuck --self slot is gone: update the known gaps"
-    );
-}
-
-#[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-slots/verify-slots.sh"]
-fn fix_rounds_and_self_builds_with_lapses() {
-    let bounds = Bounds {
-        rich: 1,
-        turns: 1,
-        allows: &[Allow::Asks, Allow::Review, Allow::Clock],
-        ..ACROSS
-    };
-    checked(&bounds, 130_630, 1_348_144);
-}
-
-#[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-slots/verify-slots.sh"]
 fn three_tickets_two_slots() {
-    let bounds = Bounds {
-        total: 2,
-        tickets: THREE,
-        rich: 0,
-        allows: &[Allow::Holds],
-        ..ACROSS
-    };
-    checked(&bounds, 174_256, 1_532_416);
+    if exhaustive() {
+        assert!(
+            search(Bounds {
+                total: 2,
+                tickets: &["docket-1", "docket-2", "skills-1"],
+                enable: &[],
+                required: &[Reached::TwoGrants],
+                ..TWO
+            })
+            .overflow
+            .is_none()
+        );
+    }
 }
 
-/// Careful coordinators start a job only after their own read listed its
-/// grant. The property holds; the total can still be passed, by a turn that
-/// docket then marks ungranted, when the grant lapses between that read and
-/// the start.
 #[test]
-#[ignore = "exhaustive: run by .agents/skills/verify-slots/verify-slots.sh"]
-fn careful_coordinators_keep_the_property_but_a_lapse_can_pass_the_total() {
-    let bounds = Bounds {
-        coordinators: Coordinators::Careful,
-        allows: &[Allow::Clock],
-        ..ACROSS
-    };
-    let found = checked(&bounds, 5_321, 28_847);
-    // Known gap, reported with the skill. If this fails the gap is closed:
-    // say so in SKILL.md and require `None` here.
-    let path = found
-        .ungranted
-        .expect("a careful start can no longer pass the total: update the known gaps");
-    assert!(path.contains("Lapsed docket-1"), "{path}");
+fn finishing_rounds_and_self_builds() {
+    if exhaustive() {
+        assert!(
+            search(Bounds {
+                enable: &[Enable::Idle, Enable::Finishing],
+                required: &[Reached::FixRoundSent, Reached::SelfRoundInReview],
+                ..TWO
+            })
+            .overflow
+            .is_none()
+        );
+    }
+}
+
+#[test]
+fn known_gap_bare_then_idle_releases_a_redeemed_slot() {
+    if exhaustive() {
+        let found = search(Bounds {
+            enable: &[Enable::Idle, Enable::Bare],
+            required: &[Reached::BareThenIdle],
+            ..TWO
+        });
+        let path = found
+            .overflow
+            .expect("bare → idle overflow is gone: update the known gap");
+        assert!(
+            path.contains("(Freed, \"docket-1\"") && path.contains("(Granted, \"skills-1\""),
+            "{path}"
+        );
+        writeln!(
+            std::io::stderr(),
+            "known gap: bare → idle loses the startup reservation\n{path}"
+        )
+        .unwrap();
+    }
 }

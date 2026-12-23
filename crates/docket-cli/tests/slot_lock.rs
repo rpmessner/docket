@@ -23,6 +23,21 @@ mod tests {
     struct Read {
         next: Vec<String>,
         free: Option<usize>,
+        running: Option<usize>,
+        granted: Vec<Grant>,
+        #[serde(default)]
+        ungranted: Vec<Ungranted>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Ungranted {
+        ticket: String,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Grant {
+        ticket: String,
+        id: usize,
     }
 
     #[derive(Debug, Deserialize)]
@@ -92,9 +107,8 @@ mod tests {
         id
     }
 
-    /// A Herdr with `WORKING` builds whose every scan call takes 0.3 s and
-    /// whose listing leaves a line in `scans` as it starts.
-    fn slow_herdr(home: &Path) {
+    /// Hold the first scan at a handshake; later scans do not wait.
+    fn paused_herdr(home: &Path) {
         let list: Vec<String> = (0..WORKING)
             .map(|i| format!(r#"{{"address":"t{i}","state":"live"}}"#))
             .collect();
@@ -106,7 +120,7 @@ mod tests {
             })
             .collect();
         let script = format!(
-            "#!/bin/sh\ncase \"$1\" in\nls) echo scan >> \"$HOME/scans\"; sleep 0.3; echo '{{\"terminals\":[{}]}}' ;;\nget) sleep 0.3; case \"$2\" in\n{}\n*) exit 1 ;;\nesac ;;\n*) exit 1 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1\" in\nls) if mkdir \"$HOME/scanning\" 2>/dev/null; then\n  while [ ! -e \"$HOME/scanned\" ]; do sleep 0.01; done\nfi\necho '{{\"terminals\":[{}]}}' ;;\nget) case \"$2\" in\n{}\n*) exit 1 ;;\nesac ;;\n*) exit 1 ;;\nesac\n",
             list.join(","),
             replies.join("\n")
         );
@@ -175,26 +189,30 @@ mod tests {
         let (a, b) = (home.join("a"), home.join("b"));
         project(&home, &a, "apple");
         project(&home, &b, "pear");
+        configure(&home, &a, &b, TOTAL);
+        paused_herdr(&home);
+        (home, a, b)
+    }
+
+    fn configure(home: &Path, a: &Path, b: &Path, total: usize) {
         std::fs::create_dir_all(home.join("docket")).unwrap();
         File::create(home.join("docket/config.toml"))
             .unwrap()
             .write_all(
                 format!(
-                    "repos = [{:?}, {:?}]\n[builds]\nglobal = {TOTAL}\n",
+                    "repos = [{:?}, {:?}]\n[builds]\nglobal = {total}\n",
                     a.display().to_string(),
                     b.display().to_string()
                 )
                 .as_bytes(),
             )
             .unwrap();
-        slow_herdr(&home);
-        (home, a, b)
     }
 
     /// Wait until the first reader's Herdr scan has started.
     fn scanning(home: &Path) {
         let end = Instant::now().checked_add(Duration::from_secs(20)).unwrap();
-        while !home.join("scans").exists() {
+        while !home.join("scanning").exists() {
             assert!(Instant::now() < end, "no Herdr scan started in 20 s");
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -211,6 +229,7 @@ mod tests {
         scanning(&home);
         let lock = History::new(&home.join(".local/share/docket")).lock(Duration::ZERO);
         let written = granted(&home);
+        File::create(home.join("scanned")).unwrap();
         assert!(
             lock.is_err(),
             "the machine lock was free while a read scanned Herdr"
@@ -236,6 +255,7 @@ mod tests {
         scanning(&home);
         let second = capacity(&home, &b);
         let seen = window(&home);
+        File::create(home.join("scanned")).unwrap();
         assert_eq!(
             seen.allocation.and_then(|allocation| allocation.usage),
             None,
@@ -246,5 +266,72 @@ mod tests {
         assert!(second.next.is_empty(), "{second:?}");
         assert_eq!(second.free, Some(0), "{second:?}");
         assert_eq!(granted(&home), first.next);
+    }
+
+    fn startup_terminal(home: &Path, ticket: &str, grant: usize) {
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\nls) if [ -f \"$HOME/turn\" ]; then echo '{{\"terminals\":[{{\"address\":\"t0\",\"state\":\"live\"}}]}}'; else echo '{{\"terminals\":[]}}'; fi ;;\nget) printf '{{\"address\":\"t0\",\"state\":\"live\",\"labels\":{{\"ticket\":\"{ticket}\",\"docket.launch\":\"{grant}\"}},\"created_ms\":42,\"turn\":0%s}}\\n' \"$(/usr/bin/cat \"$HOME/turn\")\" ;;\n*) exit 1 ;;\nesac\n"
+        );
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        crate::executable::install(&home.join("bin/hc"), &script, 0o700);
+    }
+
+    fn turn(home: &Path, suffix: &str) {
+        File::create(home.join("turn"))
+            .unwrap()
+            .write_all(suffix.as_bytes())
+            .unwrap();
+    }
+
+    /// A no-status terminal consumes the launch as running; its first Idle
+    /// status frees the slot even though that same turn can still start.
+    #[test]
+    fn known_gap_a_bare_terminal_then_idle_can_pass_the_total() {
+        if !std::env::var("DOCKET_CAPACITY_EXHAUSTIVE").is_ok_and(|value| value == "1") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let (a, b) = (home.join("a"), home.join("b"));
+        let apple = project(&home, &a, "apple");
+        let pear = project(&home, &b, "pear");
+        configure(&home, &a, &b, 1);
+        startup_terminal(&home, &apple, 0);
+        let first = finish(capacity(&home, &a));
+        assert_eq!(first.next, [apple.as_str()]);
+        let id = first.granted[0].id;
+        startup_terminal(&home, &apple, id);
+        ok(
+            &home,
+            &a,
+            &["slot", "redeem", &apple, "new", &id.to_string()],
+        );
+
+        turn(&home, "");
+        let bare = finish(capacity(&home, &b));
+        assert_eq!(bare.running, Some(1));
+        assert!(bare.granted.is_empty());
+
+        turn(&home, r#", "status":{"state":"idle"}"#);
+        let idle = finish(capacity(&home, &b));
+        assert_eq!(idle.running, Some(0));
+        assert_eq!(
+            idle.next,
+            [pear.as_str()],
+            "startup now keeps its slot: update the known gap"
+        );
+
+        turn(&home, r#", "status":{"state":"working"}"#);
+        let apple_reader = capacity(&home, &a);
+        let pear_reader = capacity(&home, &b);
+        let (apple_read, pear_read) = (finish(apple_reader), finish(pear_reader));
+        for read in [&apple_read, &pear_read] {
+            assert_eq!(read.running, Some(1), "{read:?}");
+            assert_eq!(read.free, Some(0), "{read:?}");
+            assert_eq!(read.ungranted.len(), 1, "{read:?}");
+            assert_eq!(read.ungranted[0].ticket, apple);
+        }
+        assert_eq!(pear_read.granted.len(), 1, "{pear_read:?}");
+        assert_eq!(pear_read.granted[0].ticket, pear);
     }
 }
