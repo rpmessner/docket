@@ -83,6 +83,7 @@ fn into_pull(
         is_cross_repository,
         collision_files,
         screenshots: super::images::screenshot_count(&body),
+        picture_source: docket_core::evidence::Source::PrAssets,
         body: body.into(),
         sources: super::Sources { ordered, added }.into(),
         evidence: super::design::Evidence::Unmarked,

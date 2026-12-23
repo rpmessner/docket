@@ -402,6 +402,7 @@ impl Description {
                 && card.url == p.url
                 && card.head == p.head_ref_oid
                 && self.source == p.body
+                && self.local_root.is_some() == p.picture_source.is_local()
         })
     }
 
@@ -641,7 +642,12 @@ impl Shell {
             match effect {
                 Effect::Fetch => {
                     if let Some(p) = self.resting_pull(root, url) {
-                        self.load_description(Arc::clone(&p.body), Some(Card::new(root, p)), cx);
+                        self.load_description(
+                            Arc::clone(&p.body),
+                            p.picture_source,
+                            Some(Card::new(root, p)),
+                            cx,
+                        );
                     }
                 }
                 Effect::Show => {
@@ -669,31 +675,40 @@ impl Shell {
         if self.current_card() {
             return;
         }
-        let source = self
+        let (body, picture_source) = self
             .desk
             .pull
             .as_deref()
             .and_then(|url| self.pull(url))
-            .map_or_else(Arc::default, |p| Arc::clone(&p.body));
-        if self.pulls.description.card.is_none() && self.pulls.description.source == source {
+            .map_or_else(Default::default, |p| {
+                (Arc::clone(&p.body), p.picture_source)
+            });
+        let d = &self.pulls.description;
+        if d.card.is_none()
+            && d.source == body
+            && d.local_root.is_some() == picture_source.is_local()
+        {
             return;
         }
-        self.load_description(source, None, cx);
+        self.load_description(body, picture_source, None, cx);
     }
 
-    fn load_description(&mut self, source: Arc<str>, card: Option<Card>, cx: &Context<Self>) {
+    fn load_description(
+        &mut self,
+        source: Arc<str>,
+        picture_source: docket_core::evidence::Source,
+        card: Option<Card>,
+        cx: &Context<Self>,
+    ) {
         let blocks: Arc<[Block]> = pr_blocks(&source).into();
         let root = card
             .as_ref()
             .map(|c| &*c.root)
             .or_else(|| self.decision_root());
-        let evidence_source = root.map_or(docket_core::evidence::Source::PrAssets, |r| {
-            self.evidence_source(r)
-        });
         let local_root = root
-            .filter(|_| evidence_source.is_local())
+            .filter(|_| picture_source.is_local())
             .map(Path::to_owned);
-        let mut urls = screenshot_urls_for(&blocks, evidence_source);
+        let mut urls = screenshot_urls_for(&blocks, picture_source);
         urls.truncate(PRELOAD);
         self.pulls.description = Description {
             source,

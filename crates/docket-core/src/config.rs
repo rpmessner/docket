@@ -419,6 +419,32 @@ impl Repository {
     }
 }
 
+impl Repository {
+    pub(crate) fn committed_project_config(root: &Path) -> Option<(PathBuf, toml::Table)> {
+        let main = if root.join(".git").is_file() {
+            let Ok(main) = Self::main_checkout(root) else {
+                return None;
+            };
+            main
+        } else {
+            root.to_path_buf()
+        };
+        let Ok(output) = Self::checkout_git(&main)
+            .args(["cat-file", "blob", "HEAD:docket.toml"])
+            .output()
+        else {
+            return None;
+        };
+        if !output.status.success() {
+            return None;
+        }
+        let Ok(config) = toml::from_slice(&output.stdout) else {
+            return None;
+        };
+        Some((main, config))
+    }
+}
+
 fn cached_config(
     root: &Path,
     default_branch: &str,

@@ -290,6 +290,7 @@ pub(super) struct Model {
     pub repos: Vec<Checkout>,
     pub remotes: BTreeMap<PathBuf, docket_core::forge::Remote>,
     pub links: BTreeMap<PathBuf, docket_core::CodeLink>,
+    pub design_sources: BTreeMap<PathBuf, docket_core::evidence::Source>,
     pub config_path: PathBuf,
     pub parked: std::collections::BTreeSet<PathBuf>,
     pub requests: Vec<docket_core::onboarding::Request>,
@@ -482,6 +483,10 @@ impl Model {
     }
 
     fn read_remote(&mut self, root: &Path) {
+        self.design_sources.insert(
+            root.to_owned(),
+            docket_core::evidence::Source::for_repo(root),
+        );
         let remote = if let Some(link) = docket_core::Repository::code_link(root) {
             let remote = link.remote.clone().unwrap_or_default();
             self.links.insert(root.to_owned(), link);

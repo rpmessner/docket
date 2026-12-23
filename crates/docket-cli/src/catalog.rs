@@ -102,7 +102,7 @@ const ASK: &[Flag] = &[
     (
         "--design-options",
         "JSON",
-        "Design only. Map options to changes with an after URL. Give before once per change, before its after in evidence. Legacy URL arrays still work.",
+        "Design only. Map options to changes with an after picture. Give before once per change, before its after in evidence. Use pr-assets URLs unless the project is linked or committed docket.toml sets local_design_pictures = true; then use relative PNG paths in the ticket checkout. Turn on the setting before the first design question. Legacy picture arrays still work.",
     ),
     (
         "--supersedes",

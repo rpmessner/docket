@@ -497,8 +497,10 @@ docket question new --ticket app-1 --kind design --title 'How should the forecas
 docket question show ID --json   # design_approved, proposal, approved_option
 ```
 
-Image links must be pinned to a commit, at most 16 per proposal, and the repo needs one
-GitHub origin. Designs live only in the shared store. To change a proposal, file a new
+By default, use PNG links pinned to full commits on `pr-assets` in the project's one
+GitHub origin. Linked projects and projects that [keep design pictures local](#keep-design-pictures-local)
+use relative PNG paths instead. Either way, a proposal can have up to 16 pictures.
+Design questions live only in the shared store. To change a proposal, file a new
 one with `--supersedes ID`. Every reader of the store must be a docket that knows this
 kind: install before creating the first one. The window card for reviewing and picking,
 the launch gate and the pull request check are described in
@@ -994,6 +996,19 @@ global = 3
 Notices go through Herdr's `hc`; without it docket still records everything
 and sends nothing. Host integrations sit behind one crate: `docs/platform.md` lists them and what
 a macOS port needs.
+
+### Keep design pictures local
+
+Before filing the project's first design question, add `local_design_pictures = true`
+to the main ticket checkout's `docket.toml` and commit it. Docket ignores uncommitted
+edits and settings in a worktree's branch. Linked projects already use local pictures.
+
+Save PNGs under `builds/<ticket>/evidence/` in the ticket checkout and keep the
+files out of Git. Use relative paths for design questions and for the evidence of
+pull requests that require design review. Docket reads the files on this machine
+instead of fetching them from `pr-assets`. Ordinary pull request galleries in an
+unlinked project still show GitHub images. The setting does not migrate saved
+questions that already use `pr-assets` URLs.
 
 ## Watch a window
 

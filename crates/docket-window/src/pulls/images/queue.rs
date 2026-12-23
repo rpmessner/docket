@@ -136,16 +136,12 @@ pub(crate) struct Loader {
     local_root: Option<PathBuf>,
 }
 impl Shell {
-    pub(crate) fn evidence_source(&self, root: &Path) -> docket_core::evidence::Source {
-        if self
-            .model
+    pub(crate) fn design_source(&self, root: &Path) -> docket_core::evidence::Source {
+        self.model
             .as_ref()
-            .is_some_and(|m| m.links.contains_key(root))
-        {
-            docket_core::evidence::Source::Local
-        } else {
-            docket_core::evidence::Source::PrAssets
-        }
+            .and_then(|model| model.design_sources.get(root))
+            .copied()
+            .unwrap_or_default()
     }
 
     pub(crate) fn picture_loader_for(&self, local_root: Option<PathBuf>) -> Arc<Loader> {
