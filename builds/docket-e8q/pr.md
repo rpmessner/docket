@@ -24,13 +24,13 @@ On the Mac, docket gets the standard menu bar, built from the shared shortcut ta
 
 ## Evidence
 
-Captured: 6ee38e4a65850acb191ccfe78d667acd3f6b8841 22a33d9dfe59f10d644f1dc1b60de91bcacea443
+Captured: 3357f7ebe29c6ac73166ee125180968cb61484cd 7729493c6b211c9fae8ae12f08909287d399be2d
 
-Native macOS, dark theme, made-up data, taken by the Mac checks session with `scripts/mac/capture-menu-prototype.py` at the head above. No Before exists: the Mac had no menu bar. The Window menu's Fill, Center, Full Screen, Move & Resize and window list are rows macOS adds itself.
+Native macOS, dark theme, made-up data, retaken by the Mac checks session with `scripts/mac/capture-menu-prototype.py` at the merged head above. No Before exists: the Mac had no menu bar. The Window menu's Fill, Center, Full Screen, Move & Resize and window list are rows macOS adds itself.
 
 - **Before:** after Hide and unhide without clicking the window, Minimize and Close Window did nothing. In the headless test with no active window, Close Window failed ("Close Window left the window open").
 - **After:** the same test passes, and Minimize reaches the window exactly once. `menu_bar::tests` (5) and `desktop::shortcuts::tests` (3, Linux Control mappings unchanged) pass. The gate passed at the head.
-- **Mac, at the head:**
+- **Mac, at 22a33d9d (before main was merged):**
   - The Hide-then-unhide case passes: Minimize restored in 581 ms; Close Window took 117 ms, then exit.
   - Plain Close, Minimize and Quit pass.
   - The three menu captures pass.
