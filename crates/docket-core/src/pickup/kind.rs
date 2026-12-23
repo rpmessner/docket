@@ -1,4 +1,4 @@
-//! Hold kind ownership and condition-recheck state machine.
+//! Hold kind ownership and timed recheck state machine.
 //! Every hold kind declares its ownership, claim fallback and recheck policy here.
 
 docket_fsm::machine! {
@@ -11,6 +11,7 @@ docket_fsm::machine! {
         Ticket,
         Pull,
         Condition,
+        Until,
         ParkedRepo,
         ResetPassed,
         ResetPending,
@@ -32,6 +33,7 @@ docket_fsm::machine! {
         Unheld + Ticket => CoordinatorHeld / [CoordinatorWait, PreservesClaim];
         Unheld + Pull => CoordinatorHeld / [CoordinatorWait, PreservesClaim];
         Unheld + Condition => ConditionHeld / [CoordinatorWait, RequireRecheck];
+        Unheld + Until => ConditionHeld / [CoordinatorWait, RequireRecheck];
         Unheld + ParkedRepo => CoordinatorHeld / [CoordinatorWait, PreservesClaim];
 
         ConditionHeld + ResetPassed => ConditionClearable / [CoordinatorWait, ReportClearable];
@@ -49,6 +51,7 @@ docket_fsm::machine! {
         CoordinatorHeld | ConditionHeld | ConditionClearable | OwnerHeld + Ticket => AlreadyHeld;
         CoordinatorHeld | ConditionHeld | ConditionClearable | OwnerHeld + Pull => AlreadyHeld;
         CoordinatorHeld | ConditionHeld | ConditionClearable | OwnerHeld + Condition => AlreadyHeld;
+        CoordinatorHeld | ConditionHeld | ConditionClearable | OwnerHeld + Until => AlreadyHeld;
         CoordinatorHeld | ConditionHeld | ConditionClearable | OwnerHeld + ParkedRepo => AlreadyHeld;
 
         Unheld | CoordinatorHeld | OwnerHeld + ResetPassed => NotCondition;
@@ -61,7 +64,7 @@ mod tests {
     use super::{Effect, Event, State, TABLE, step};
 
     #[test]
-    fn every_hold_kind_transition_is_declared_and_only_conditions_recheck() {
+    fn every_hold_kind_transition_is_declared_and_only_recheck_holds_become_clearable() {
         for row in TABLE {
             for &from in row.from {
                 assert_eq!(step(from, row.event), row.result);
@@ -73,8 +76,8 @@ mod tests {
                         assert!(!next.effects.contains(&Effect::CoordinatorWait));
                         assert!(!next.effects.contains(&Effect::RequireRecheck));
                     }
-                    (State::Unheld, Event::Condition) => {
-                        let next = row.result.expect("condition hold");
+                    (State::Unheld, Event::Condition | Event::Until) => {
+                        let next = row.result.expect("recheck hold");
                         assert_eq!(next.to, State::ConditionHeld);
                         assert!(next.effects.contains(&Effect::CoordinatorWait));
                         assert!(next.effects.contains(&Effect::RequireRecheck));

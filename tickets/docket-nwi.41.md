@@ -2,7 +2,7 @@
 id: docket-nwi.41
 title: "docket stalled --json names the job kind of each ticket waiting for a slot"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-22
+close_reason: "Merged in #514: docket stalled --json reports which slot job each ticket waits for (slot_waits)"
+stage: "end"
 ---
 
 ## For you
@@ -47,3 +47,4 @@ No
 - 2026-12-22 user: [instruction 54ee861a9c83 done] owner accepted docket-q-488650b091db8ff1 on 2026-12-22; stop completed; builds resume one at a time on slot grants
 - 2026-12-22 user: [instruction 8468a2190227] Owner (2026-12-22, owner-chat): "resume". Lift the hold placed for the 2026-12-21 21:02 "Stop everything" pause and carry on with this build from where it stopped (resume, or relaunch if its session is gone), within the normal build limit and slot order. The owner did not lower the limit. Watch desktop load: the pause was for load 48 and fork failures.
 - 2026-12-22 user: [instruction 8468a2190227 acting] resuming per owner: no stop hold remains; continuing within slot order
+- 2026-12-22 user: [instruction 8468a2190227 done] merged in #514 on owner Approve; ticket closed

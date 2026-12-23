@@ -29,7 +29,7 @@ impl AdmissionGrant {
             tip: score.tip.clone()?,
             roster_at: score.roster_at?,
             footprint: score.footprint.clone(),
-            intent,
+            intent: intent.without_records(),
         })
     }
 
@@ -38,8 +38,8 @@ impl AdmissionGrant {
     pub(super) fn recheck(&self, score: &CollisionObservation, intent: Footprint) -> Option<Self> {
         let checked = Self::checked(self.id, score, intent)?;
         (self.target == checked.target
-            && self.intent == checked.intent
-            && self.footprint == checked.footprint)
-            .then_some(checked)
+            && self.intent.same_scope(&checked.intent)
+            && self.footprint.same_scope(&checked.footprint))
+        .then_some(checked)
     }
 }

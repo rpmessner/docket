@@ -723,7 +723,9 @@ esac
                         account.pop('place', None)
                         self.assertEqual(account, dict(kind='waiting_for_slot', why=why))
                 if slots is not None:
-                    self.assertEqual(cap['excluded']['waiting_for_slot'], len(ids) - slots)
+                    ranked = limit != '--clear'
+                    self.assertEqual(cap['excluded']['waiting_for_slot'], len(ids) - slots if ranked else 0)
+                    self.assertEqual(cap['excluded']['unclaimed'], 0 if ranked else len(ids))
 
     def test_stopped_turn_outranks_slot_wait_and_wait_accounts_for_dependants(self):
         self.capacity_fixture()
@@ -740,7 +742,7 @@ esac
         self.assertEqual({r['id']: r['accounted']['kind'] for r in self.read('stalled', '--json')['tickets']},
                          {'test-1': 'turn_ended', 'test-2': 'waiting_for_slot', 'test-3': 'blocked_by'})
         counts = self.fresh_capacity()['excluded']
-        self.assertEqual((counts['turn_ended'], counts['waiting_for_slot']), (1, 1))
+        self.assertEqual((counts['turn_ended'], counts['waiting_for_slot'], counts['unclaimed']), (1, 0, 1))
 
     @unittest.skipUnless(os.name == 'posix', 'PTY requires POSIX')
     def test_plain_design_omission_and_go_hold_precedence(self):
@@ -806,7 +808,7 @@ esac
                 cap = self.fresh_capacity(cwd=cwd)
                 self.assertEqual(cap['next'], [marked if joins else plain])
                 self.assertEqual(cap['excluded'], dict(building=0, held=0, in_review=0, waiting_on_you=0,
-                                 needs_design=int(not joins), waiting_for_slot=int(joins)))
+                                 needs_design=int(not joins), waiting_for_slot=int(joins), unclaimed=0))
                 after = {r['id']: r['pickup'] for r in self.read('ready', '--go', '--json', cwd=cwd)}
                 self.assertEqual(after, {marked: 'granted' if joins else 'needs_design',
                                          plain: 'waiting_for_slot' if joins else 'granted'})
@@ -866,7 +868,7 @@ esac
             result = self.fresh_capacity()
             self.assertEqual(result['next'], expected)
             self.assertEqual(result['excluded'], dict(held=1, in_review=0, waiting_on_you=2, building=1, needs_design=0,
-                                                      waiting_for_slot=2 - slots))
+                                                      waiting_for_slot=2 - slots, unclaimed=0))
 
     def test_capacity_respects_foreign_blocker(self):
         self.capacity_fixture()

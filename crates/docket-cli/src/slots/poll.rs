@@ -1,6 +1,6 @@
 use super::{
-    BTreeMap, History, Project, RankInput, RankRequest, Reading, Refusal, RosterMark, Target,
-    Timestamp, WaitLine, collision, io, reading, report_rounds, whole_second,
+    BTreeMap, History, Project, RankInput, RankRequest, Reading, Refusal, ReportNeed, RosterMark,
+    Target, Timestamp, WaitLine, collision, io, reading, report_rounds, whole_second,
 };
 use docket_core::slots::history::{Cursor, Revision};
 
@@ -22,7 +22,7 @@ struct Journal {
 struct Derived {
     revision: Option<Revision>,
     rosters: BTreeMap<Target, RosterMark>,
-    reports: Vec<String>,
+    reports: Vec<(String, ReportNeed)>,
 }
 
 impl Journal {
@@ -34,7 +34,7 @@ impl Journal {
                 rosters: collision::rosters(lines),
                 reports: reading::report_tickets(lines, None)
                     .into_iter()
-                    .map(str::to_owned)
+                    .map(|(id, need)| (id.to_owned(), need))
                     .collect(),
             };
         }
@@ -59,7 +59,14 @@ impl Poll {
         input: RankInput,
     ) -> io::Result<Result<Reading, Refusal>> {
         let (derived, lines) = self.journal.read(history)?;
-        let reports = report_rounds(derived.reports.iter().map(String::as_str), projects);
+        let reports = report_rounds(
+            derived
+                .reports
+                .iter()
+                .map(|(id, need)| (id.as_str(), *need)),
+            projects,
+            &input.startable,
+        );
         Ok(reuse_or_rank(
             &mut self.last,
             derived.revision,
