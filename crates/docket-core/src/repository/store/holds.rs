@@ -27,7 +27,11 @@ impl Hold {
         let Some(target) = HoldKind::parse(&self.waits_on) else {
             return false;
         };
-        let recheck_ok = if target.requires_recheck() {
+        let recheck_ok = if let HoldKind::Until(at) = target {
+            self.recheck.as_ref().is_some_and(|r| {
+                r.command.is_none() && r.reset_at.as_deref() == Some(at.to_string().as_str())
+            })
+        } else if target.requires_recheck() {
             self.recheck.as_ref().is_some_and(Recheck::valid)
         } else {
             self.recheck.is_none()
@@ -168,6 +172,7 @@ impl Repository {
             | HoldKind::Rescope
             | HoldKind::Pull
             | HoldKind::Condition(_)
+            | HoldKind::Until(_)
             | HoldKind::ParkedRepo(_) => return None,
             HoldKind::Ask => {}
         }
@@ -230,7 +235,14 @@ impl Repository {
         target: HoldKind<'_>,
         recheck: Option<&Recheck>,
     ) -> Result<(), RepositoryError> {
-        if target.requires_recheck() {
+        if matches!(target, HoldKind::Until(_)) {
+            if recheck.is_some() {
+                return Err(invalid(
+                    &self.root,
+                    "give the deadline in --waits-on until:<timestamp> without --recheck or --reset-at",
+                ));
+            }
+        } else if target.requires_recheck() {
             if !recheck.is_some_and(Recheck::valid) {
                 return Err(invalid(
                     &self.root,
@@ -251,6 +263,8 @@ impl Repository {
         let target = HoldKind::parse(waits_on).ok_or_else(|| {
             let message = if waits_on.starts_with("parked-repo:") {
                 parked_repo_key
+            } else if waits_on.starts_with("until:") {
+                "use a UTC RFC 3339 timestamp for until:, such as 2099-01-01T00:00:00Z"
             } else {
                 "expected a valid wait target"
             };
@@ -270,6 +284,24 @@ impl Repository {
             }
         }
         Ok(target)
+    }
+
+    fn deadline_recheck(
+        dir: &Path,
+        target: HoldKind<'_>,
+        now: jiff::Timestamp,
+        recheck: Option<Recheck>,
+    ) -> Result<Option<Recheck>, RepositoryError> {
+        let HoldKind::Until(at) = target else {
+            return Ok(recheck);
+        };
+        if at <= now {
+            return Err(invalid(dir, "the until: deadline must be in the future"));
+        }
+        Ok(Some(Recheck {
+            command: None,
+            reset_at: Some(at.to_string()),
+        }))
     }
 
     /// # Errors
@@ -311,6 +343,7 @@ impl Repository {
             | HoldKind::Rescope
             | HoldKind::Pull
             | HoldKind::Condition(_)
+            | HoldKind::Until(_)
             | HoldKind::ParkedRepo(_) => None,
             HoldKind::Ask => {
                 let root = Self::configured_ask_root(waits_on, roots).ok_or_else(ask_error)?;
@@ -350,6 +383,7 @@ impl Repository {
                 ask_text = Some(text);
             }
             let now = jiff::Timestamp::now();
+            let recheck = Self::deadline_recheck(dir, target, now, recheck)?;
             let mut hold = Hold {
                 reason: reason.trim().into(),
                 waits_on: waits_on.into(),
