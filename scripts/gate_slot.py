@@ -92,10 +92,13 @@ def main(argv):
     except ValueError as error:
         print(f"gate: {error}", file=sys.stderr)
         return 2
+    start = time.monotonic()
     slot, handle = acquire(lock_dir(os.environ.get("DOCKET_GATE_LOCK_DIR")), slots, cpus,
                            say=lambda line: print(line, file=sys.stderr, flush=True))
     with handle:
         code = run(argv[1:], slot)
+    print(f"gate: total {time.monotonic() - start:.0f}s (including slot wait)",
+          file=sys.stderr, flush=True)
     return 128 - code if code < 0 else code
 
 
