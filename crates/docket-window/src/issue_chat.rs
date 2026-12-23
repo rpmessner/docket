@@ -13,7 +13,6 @@ use std::{
     ffi::OsStr,
     io::ErrorKind,
     path::{Path, PathBuf},
-    process::Command,
     thread,
     time::{Duration, Instant},
 };
@@ -144,19 +143,13 @@ enum Attempt {
     Failed,
 }
 
-pub(crate) fn focus_command(address: &str) -> Command {
-    let mut command = Command::new("herdr-app");
-    command.args(["do", "agent.focus", "--terminal", address]);
-    command
-}
-
 fn focus_once(address: &str, path: Option<&OsStr>) -> Attempt {
     match docket_platform::checkout::run(
         Path::new("."),
         path,
         Duration::from_secs(5),
         65_536,
-        focus_command(address),
+        docket_platform::herdr::focus_command(address),
     ) {
         Ok(o) if o.status.success() => Attempt::Focused,
         Ok(o) if o.status.code() == Some(1) => Attempt::NotAdopted,
@@ -399,6 +392,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]

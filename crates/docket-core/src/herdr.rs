@@ -10,6 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod build_shortcut;
+pub use build_shortcut::{BuildShortcut, LocalBuild};
+
 #[derive(Deserialize)]
 struct Listing {
     terminals: Vec<Summary>,
@@ -196,6 +199,7 @@ impl Terminal {
 #[derive(Debug, Default)]
 pub struct Snapshot {
     pub builds: Vec<String>,
+    remote_shortcut_candidates: Vec<String>,
     pub(crate) terminals: BTreeMap<String, Terminal>,
     pub(crate) finished: BTreeMap<String, Terminal>,
     self_builds: BTreeMap<String, String>,
@@ -872,7 +876,15 @@ pub(crate) fn send_back_snapshot() -> io::Result<Snapshot> {
 fn live_snapshot(hc: &Client) -> io::Result<Snapshot> {
     let deadline = scan_deadline(Duration::from_secs(5))?;
     let listing: Listing = snapshot_query(hc, &["ls", "--json"], deadline)?;
-    let mut result = Snapshot::default();
+    let mut result = Snapshot {
+        remote_shortcut_candidates: listing
+            .terminals
+            .iter()
+            .filter(|entry| !local_address(&entry.address) && matches!(entry.state, State::Live))
+            .map(|entry| entry.address.clone())
+            .collect(),
+        ..Snapshot::default()
+    };
     // `ls` omits labels. Query per live terminal, not per ticket; recheck
     // state because a build may have finished since listing.
     for entry in listing.local_terminals() {

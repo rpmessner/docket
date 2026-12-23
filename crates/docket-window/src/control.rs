@@ -333,12 +333,14 @@ impl Shell {
         else {
             return;
         };
+        let card_live = self.open_build.card_live(self.live.as_ref());
         if self.finder() == State::Dashboard {
-            self.graph.prepare_board(repo, self.live.as_ref());
+            self.graph.prepare_board(repo, card_live.as_deref());
         } else if self.screen.graph()
             && let Some(cancelled) = self.graph.prepare(
                 repo,
                 self.live.as_ref(),
+                card_live.as_deref(),
                 &mut self.selected,
                 model.stages.get(&repo.root),
             )

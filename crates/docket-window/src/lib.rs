@@ -51,6 +51,7 @@ mod mermaid;
 mod model;
 mod navigation;
 mod number;
+mod open_build;
 mod overview;
 mod paired;
 mod pairing;
@@ -143,6 +144,7 @@ struct Shell {
     live: Option<BTreeSet<String>>,
     factory_builds: Option<BTreeSet<String>>,
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
+    open_build: open_build::Builds,
     gate_stalled: std::collections::BTreeMap<String, i64>,
     builds: Option<Vec<String>>,
     slots: Option<SlotReading>,
@@ -184,7 +186,7 @@ impl Shell {
                 let (mut model, builds) = cx
                     .background_spawn(async move {
                         let mut model = Model::read(&config);
-                        let builds = model.refresh_routes();
+                        let builds = open_build::Observation::read(model.refresh_routes());
                         (model, builds)
                     })
                     .await;
@@ -192,7 +194,7 @@ impl Shell {
                 let feed = std::mem::take(&mut model.feed);
                 let stage_feed = model.stage_feed.take_reader();
                 match this.update(cx, |shell, cx| {
-                    shell.set_builds(builds);
+                    shell.set_build_observation(builds);
                     let installed = shell.install(model, reload, cx);
                     shell.slow("reload", reload);
                     installed
@@ -346,6 +348,7 @@ impl Shell {
             terminals: std::collections::BTreeMap::new(),
             gate_stalled: std::collections::BTreeMap::new(),
             builds: None,
+            open_build: open_build::Builds::default(),
             slots: None,
             allocation: None,
             chats: issue_chat::Chats::for_empty_shell(),
@@ -583,6 +586,19 @@ impl Shell {
         })
     }
 
+    fn set_build_observation(&mut self, observed: open_build::Observation) -> bool {
+        let shortcuts_changed = self.set_build_shortcuts(observed.shortcuts);
+        self.set_builds(observed.local) || shortcuts_changed
+    }
+
+    fn set_build_shortcuts(&mut self, shortcuts: open_build::Shortcuts) -> bool {
+        let changed = self.open_build.observe(shortcuts);
+        if changed {
+            self.graph.invalidate();
+        }
+        changed
+    }
+
     fn set_builds(&mut self, snapshot: io::Result<docket_core::herdr::Snapshot>) -> bool {
         let chat_changed = self.chats.observe(snapshot.iter().next());
         let factory_builds = snapshot
@@ -667,7 +683,7 @@ impl Shell {
                             ids.observe(&config, &snapshot),
                             config.notice_scopes(&snapshot),
                             config.watched_contacts(&snapshot),
-                            snapshot,
+                            open_build::Observation::read(snapshot),
                             observed_update,
                             slots,
                             read_slots,
@@ -690,7 +706,7 @@ impl Shell {
                         }
                         let cleared = shell.connections.observe(&routes);
                         let slots_changed = shell.set_slots(slots);
-                        let changed = shell.set_builds(builds) || slots_changed;
+                        let changed = shell.set_build_observation(builds) || slots_changed;
                         if let Some(model) = &mut shell.model
                             && (changed
                                 || update_changed

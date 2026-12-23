@@ -10,6 +10,14 @@ use std::{
 mod client;
 pub use client::Client;
 
+/// Bring an existing terminal forward in the desktop app.
+#[must_use]
+pub fn focus_command(address: &str) -> Command {
+    let mut command = Command::new("herdr-app");
+    command.args(["do", "agent.focus", "--terminal", address]);
+    command
+}
+
 /// Search path for the macOS desktop app probes and launchers.
 /// # Errors
 /// Returns an error if a search directory cannot be encoded in PATH.
