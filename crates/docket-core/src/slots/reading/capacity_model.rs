@@ -52,7 +52,6 @@ struct TerminalTurn {
     launch: usize,
     turn: u8,
     status: Status,
-    bare_then_idle: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -452,13 +451,11 @@ fn take(
                 launch,
                 turn: t.terminal.map_or(0, |old| old.turn),
                 status,
-                bare_then_idle: false,
             });
             t.opened = true;
         }
         Step::Agent(i, status) => {
             let term = next.tickets[i].terminal.as_mut().unwrap();
-            term.bare_then_idle |= term.status == Status::Bare && status == Status::Idle;
             term.status = status;
         }
         Step::Finish(i) => {
@@ -533,12 +530,9 @@ fn key(bounds: Bounds, world: &World, lines: &[WaitLine]) -> String {
             ticket.access,
             ticket.offered.map(token),
             ticket.pending.map(token),
-            ticket.terminal.map(|t| (
-                t.status,
-                t.turn,
-                Some(t.launch) == current,
-                t.bare_then_idle
-            )),
+            ticket
+                .terminal
+                .map(|t| (t.status, t.turn, Some(t.launch) == current)),
             ticket.opened
         )
         .unwrap();
@@ -569,9 +563,8 @@ fn key(bounds: Bounds, world: &World, lines: &[WaitLine]) -> String {
     key
 }
 
-/// Observed reservations come from replay. Actual launch permits and running
-/// turns come from the launcher world, never from the reader's `ungranted`
-/// flag: prematurely freeing a slot must not make its later overflow vanish.
+/// Observed reservations come from replay. Actual launch permits and terminal
+/// occupancy (including startup idle) come from the launcher world.
 fn held(bounds: Bounds, world: &World, lines: &[WaitLine]) -> BTreeSet<&'static str> {
     let journal = replay(lines);
     bounds
@@ -580,7 +573,7 @@ fn held(bounds: Bounds, world: &World, lines: &[WaitLine]) -> BTreeSet<&'static 
         .zip(&world.tickets)
         .filter(|(id, ticket)| {
             ticket.pending.is_some()
-                || ticket.terminal.is_some_and(|t| t.status.building())
+                || ticket.terminal.is_some_and(|t| t.status != Status::Stopped)
                 || journal.records.get(**id).is_some_and(|r| {
                     matches!(r.state, State::Granted | State::Launching | State::Starting)
                         || r.holds_self()
@@ -737,7 +730,6 @@ struct Search {
     states: usize,
     transitions: usize,
     audits: usize,
-    overflow: Option<String>,
 }
 
 impl Search {
@@ -784,7 +776,7 @@ fn check_redeem(
 }
 
 /// Breadth first: the first counterexample has the fewest steps.
-fn search(bounds: Bounds) -> Search {
+fn search(bounds: Bounds) {
     let initial = bounds.start();
     let mut seen = HashMap::from([(key(bounds, &initial, &[]), 0)]);
     let mut worlds = vec![initial];
@@ -808,21 +800,13 @@ fn search(bounds: Bounds) -> Search {
             let after = next.lines();
             let holders = held(bounds, &next, &after);
             let story = || trace(bounds, &parents, i, step);
-            let startup_gap = next.tickets[0]
-                .terminal
-                .is_some_and(|t| t.bare_then_idle && t.status == Status::Working && t.turn == 0);
-            if holders.len() > bounds.total {
-                assert!(
-                    startup_gap,
-                    "{} slots held with a total of {}: {holders:?}\n{}",
-                    holders.len(),
-                    bounds.total,
-                    story()
-                );
-                if counts.overflow.is_none() {
-                    counts.overflow = Some(story());
-                }
-            }
+            assert!(
+                holders.len() <= bounds.total,
+                "{} slots held with a total of {}: {holders:?}\n{}",
+                holders.len(),
+                bounds.total,
+                story()
+            );
             if let Some(Ok(r)) = &reading {
                 if let Step::Read(Command::Redeem(ticket, _)) = step
                     && check_redeem(bounds, &world, &lines, ticket, r, story)
@@ -838,9 +822,7 @@ fn search(bounds: Bounds) -> Search {
                     ));
                 }
                 assert!(
-                    r.ungranted
-                        .iter()
-                        .all(|t| startup_gap && t.ticket == bounds.tickets[0]),
+                    r.ungranted.is_empty(),
                     "a redeemed turn was marked ungranted: {:?}\n{}",
                     r.ungranted,
                     story()
@@ -879,7 +861,6 @@ fn search(bounds: Bounds) -> Search {
             "never reached {required:?}: the search is vacuous"
         );
     }
-    counts
 }
 
 const TWO: Bounds = Bounds {
@@ -898,81 +879,61 @@ fn exhaustive() -> bool {
 #[test]
 fn two_readers_one_slot() {
     if exhaustive() {
-        assert!(search(TWO).overflow.is_none());
+        search(TWO);
     }
 }
 
 #[test]
 fn lapsed_grants_and_failed_launches() {
     if exhaustive() {
-        assert!(
-            search(Bounds {
-                ticks: 3,
-                enable: &[Enable::Idle, Enable::Holds, Enable::LaunchFailure],
-                required: &[
-                    Reached::LapsedRedeemRefused,
-                    Reached::ReplacedRedeemRefused,
-                    Reached::CanceledLaunch
-                ],
-                ..TWO
-            })
-            .overflow
-            .is_none()
-        );
+        search(Bounds {
+            ticks: 3,
+            enable: &[Enable::Idle, Enable::Holds, Enable::LaunchFailure],
+            required: &[
+                Reached::LapsedRedeemRefused,
+                Reached::ReplacedRedeemRefused,
+                Reached::CanceledLaunch,
+            ],
+            ..TWO
+        });
     }
 }
 
 #[test]
 fn three_tickets_two_slots() {
     if exhaustive() {
-        assert!(
-            search(Bounds {
-                total: 2,
-                tickets: &["docket-1", "docket-2", "skills-1"],
-                enable: &[],
-                required: &[Reached::TwoGrants],
-                ..TWO
-            })
-            .overflow
-            .is_none()
-        );
+        search(Bounds {
+            total: 2,
+            tickets: &["docket-1", "docket-2", "skills-1"],
+            enable: &[Enable::Bare],
+            required: &[Reached::TwoGrants, Reached::BareThenIdle],
+            ..TWO
+        });
     }
 }
 
 #[test]
 fn finishing_rounds_and_self_builds() {
     if exhaustive() {
-        assert!(
-            search(Bounds {
-                enable: &[Enable::Idle, Enable::Finishing],
-                required: &[Reached::FixRoundSent, Reached::SelfRoundInReview],
-                ..TWO
-            })
-            .overflow
-            .is_none()
-        );
+        search(Bounds {
+            enable: &[Enable::Idle, Enable::Finishing],
+            required: &[Reached::FixRoundSent, Reached::SelfRoundInReview],
+            ..TWO
+        });
     }
 }
 
 #[test]
-fn known_gap_bare_then_idle_releases_a_redeemed_slot() {
+fn bare_then_idle_keeps_a_redeemed_slot() {
     if exhaustive() {
-        let found = search(Bounds {
+        search(Bounds {
             enable: &[Enable::Idle, Enable::Bare],
-            required: &[Reached::BareThenIdle],
+            required: &[
+                Reached::BareThenIdle,
+                Reached::IdleContinued,
+                Reached::SecondProjectAfterFinish,
+            ],
             ..TWO
         });
-        let path = found
-            .overflow
-            .expect("bare → idle overflow is gone: update the known gap");
-        assert!(
-            path.contains("(Freed, \"docket-1\"") && path.contains("(Granted, \"skills-1\""),
-            "{path}"
-        );
-        writeln!(
-            std::io::stderr(),
-            "known gap: bare → idle loses the startup reservation\n{path}"
-        )
-        .unwrap();
     }
 }

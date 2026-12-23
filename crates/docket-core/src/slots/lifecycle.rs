@@ -34,11 +34,11 @@ docket_fsm::machine! {
         Left,
         // The Herdr snapshot shows the job's turn working.
         TurnWorking,
-        // A grant's new build is first seen idle on turn zero.
+        // A grant's launch is seen idle or without status on turn zero.
         StartSeenIdle,
         // A grant's start is observed with a stopped turn.
         StartSeenStopped,
-        // A new launch first seen idle now works its first turn.
+        // A launch in startup now works its first turn.
         LaunchTurnWorking,
         // Ten minutes pass with the grant unused.
         Lapsed,

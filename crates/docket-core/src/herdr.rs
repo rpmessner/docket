@@ -287,6 +287,7 @@ pub struct BuildObservation {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ObservedStatus {
+    Unreported,
     Idle,
     Working,
     Other,
@@ -310,6 +311,11 @@ impl BuildObservation {
         (self.status == ObservedStatus::Idle && self.identity.turn == 0).then_some(&self.identity)
     }
 
+    pub(crate) fn initial_unreported_turn(&self) -> Option<&BuildTurn> {
+        (self.status == ObservedStatus::Unreported && self.identity.turn == 0)
+            .then_some(&self.identity)
+    }
+
     pub(crate) fn is_working_turn(&self, turn: &BuildTurn) -> bool {
         self.status == ObservedStatus::Working && self.identity == *turn
     }
@@ -328,7 +334,8 @@ impl Snapshot {
             let status = match terminal.status.as_ref().map(|s| s.state.as_str()) {
                 Some("idle") => ObservedStatus::Idle,
                 Some("working") => ObservedStatus::Working,
-                _ => ObservedStatus::Other,
+                Some(_) => ObservedStatus::Other,
+                None => ObservedStatus::Unreported,
             };
             let observation = terminal
                 .created_ms
@@ -1522,6 +1529,31 @@ printf true
             })
         );
         assert!(observed.building_ids().contains("ex-1"));
+    }
+
+    #[test]
+    fn only_turn_zero_without_status_is_initial_unreported_evidence() {
+        for (turn, status, expected) in [
+            (0, "", true),
+            (1, "", false),
+            (0, r#", "status":{"state":"idle"}"#, false),
+            (0, r#", "status":{"state":"working"}"#, false),
+            (0, r#", "status":{"state":"unknown"}"#, false),
+        ] {
+            let mut snap = super::Snapshot::default();
+            let reply = format!(
+                r#"{{"state":"live","labels":{{"ticket":"ex-1"}},"created_ms":42,"turn":{turn}{status}}}"#
+            );
+            snap.terminals
+                .insert("t1".into(), serde_json::from_str(&reply).unwrap());
+            let builds = snap.live_build_turns();
+            let evidence = builds["ex-1"].as_ref().unwrap();
+            assert_eq!(
+                evidence.initial_unreported_turn().is_some(),
+                expected,
+                "{reply}"
+            );
+        }
     }
 
     #[test]

@@ -601,10 +601,10 @@ enum Access {
 #[derive(Clone, Copy)]
 enum TurnEvidence<'a> {
     Working,
-    /// The first working turn of a launch already logged while idle.
+    /// The first working turn of a launch already logged during startup.
     LaunchContinues,
-    InitialIdle(&'a BuildTurn),
-    StillIdle,
+    Startup(&'a BuildTurn),
+    StillStarting,
     /// A stopped terminal proves the grant was used.
     StartedStopped,
     Stopped,
@@ -631,7 +631,7 @@ struct Now<'a> {
 fn event(state: State, now: Now<'_>) -> Option<Event> {
     match now.turn {
         TurnEvidence::LaunchContinues => return Some(Event::LaunchTurnWorking),
-        TurnEvidence::InitialIdle(_) if state == State::Granted && now.must_redeem => {
+        TurnEvidence::Startup(_) if state == State::Granted && now.must_redeem => {
             return Some(Event::UnredeemedIdle);
         }
         TurnEvidence::Working | TurnEvidence::StartedStopped
@@ -640,14 +640,14 @@ fn event(state: State, now: Now<'_>) -> Option<Event> {
             return Some(Event::UnredeemedWorking);
         }
         TurnEvidence::Working => return (state != State::Running).then_some(Event::TurnWorking),
-        TurnEvidence::InitialIdle(_) if matches!(state, State::Granted | State::Launching) => {
+        TurnEvidence::Startup(_) if matches!(state, State::Granted | State::Launching) => {
             return Some(Event::StartSeenIdle);
         }
         TurnEvidence::StartedStopped if matches!(state, State::Granted | State::Launching) => {
             return Some(Event::StartSeenStopped);
         }
-        TurnEvidence::StillIdle => return None,
-        TurnEvidence::Stopped | TurnEvidence::StartedStopped | TurnEvidence::InitialIdle(_) => {}
+        TurnEvidence::StillStarting => return None,
+        TurnEvidence::Stopped | TurnEvidence::StartedStopped | TurnEvidence::Startup(_) => {}
     }
     match state {
         State::Running if now.held => None,
@@ -728,7 +728,7 @@ fn apply(
     id: &str,
     step: &lifecycle::Step,
     now: Timestamp,
-    idle_launch: Option<&BuildTurn>,
+    startup_turn: Option<&BuildTurn>,
     starts: &mut Starts,
     pauses: &mut Pauses,
 ) -> Vec<WaitLine> {
@@ -757,7 +757,7 @@ fn apply(
             }
         }
         if *effect == Effect::LogIdleStart {
-            line.terminal_turn = idle_launch.cloned();
+            line.terminal_turn = startup_turn.cloned();
         } else if *effect == Effect::LogRedeemed {
             line.terminal_turn.clone_from(&record.terminal_turn);
         }
@@ -785,7 +785,7 @@ fn apply(
         record.reservation = None;
     }
     if !step.effects.contains(&Effect::LogRedeemed) {
-        record.terminal_turn = idle_launch
+        record.terminal_turn = startup_turn
             .filter(|_| step.effects.contains(&Effect::LogIdleStart))
             .cloned();
     }
@@ -878,7 +878,7 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
             else {
                 break;
             };
-            let idle_launch = if let TurnEvidence::InitialIdle(turn) = turn {
+            let startup_turn = if let TurnEvidence::Startup(turn) = turn {
                 Some(turn)
             } else {
                 None
@@ -888,7 +888,7 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
                 id,
                 &step,
                 seen.now,
-                idle_launch,
+                startup_turn,
                 starts,
                 pauses,
             ));
@@ -1113,21 +1113,31 @@ fn turn_evidence<'a>(
 ) -> TurnEvidence<'a> {
     let build = observation(seen, ticket);
     let tracked = build.zip(record.terminal_turn.as_ref());
+    let startup = build.and_then(|build| {
+        build
+            .initial_idle_turn()
+            .or_else(|| build.initial_unreported_turn())
+    });
     if record.state == State::Launching {
-        let Some(build) = build.filter(|build| {
+        if !build.is_some_and(|build| {
             record
                 .grant_id
                 .is_some_and(|id| build.proves_launch(id, record.terminal_turn.as_ref()))
-        }) else {
+        }) {
             return TurnEvidence::Stopped;
-        };
-        return if working {
+        }
+        return if let Some(turn) = startup {
+            TurnEvidence::Startup(turn)
+        } else if working {
             TurnEvidence::Working
-        } else if let Some(turn) = build.initial_idle_turn() {
-            TurnEvidence::InitialIdle(turn)
         } else {
             TurnEvidence::StartedStopped
         };
+    }
+    if record.state == State::Starting
+        && startup.is_some_and(|turn| record.terminal_turn.as_ref() == Some(turn))
+    {
+        return TurnEvidence::StillStarting;
     }
     if working {
         if matches!(record.state, State::Starting | State::Stopped)
@@ -1140,10 +1150,7 @@ fn turn_evidence<'a>(
     if (record.job == JobKind::New || record.state == State::Starting)
         && let Some(turn) = build.and_then(BuildObservation::initial_idle_turn)
     {
-        if record.state == State::Starting && record.terminal_turn.as_ref() == Some(turn) {
-            return TurnEvidence::StillIdle;
-        }
-        return TurnEvidence::InitialIdle(turn);
+        return TurnEvidence::Startup(turn);
     }
     let started = match record.job {
         JobKind::New | JobKind::DesignRound => seen.live_builds.contains_key(ticket),
@@ -2048,14 +2055,17 @@ fn slot_use(records: &Records, seen: &Seen<'_>) -> SlotUse {
     occupied.extend(
         records
             .iter()
-            .filter(|(id, record)| record.state == State::Launching && !seen.working.contains(*id))
+            .filter(|(id, record)| {
+                matches!(record.state, State::Launching | State::Starting)
+                    && !seen.working.contains(*id)
+            })
             .map(occupant),
     );
     occupied.extend(self_builds.iter().cloned());
     occupied.extend(
         records
             .iter()
-            .filter(|(_, record)| matches!(record.state, State::Granted | State::Starting))
+            .filter(|(_, record)| record.state == State::Granted)
             .map(occupant),
     );
     SlotUse {
