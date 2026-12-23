@@ -2,7 +2,7 @@
 id: docket-xg4.48
 title: "Graph shows Backlog tickets as red Blocked"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #565 as 5f2d345faf8759fa1824e13ae9b5e8b0cd48c7c8"
+stage: "end"
 ---
 
 ## For you

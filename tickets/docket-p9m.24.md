@@ -2,7 +2,7 @@
 id: docket-p9m.24
 title: "Send-back receipt says who sent it back and why"
 type: feature
-status: in_progress
+status: closed
 priority: 3
 parent: docket-p9m
 blocked_by: ["docket-p9m.23"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-p9m.23
 labels: ["design"]
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #567 as bf2304a68a14ca22a3dc3abc47baa87c57f82672"
+stage: "end"
 ---
 
 ## For you

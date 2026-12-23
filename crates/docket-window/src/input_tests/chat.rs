@@ -106,20 +106,24 @@ fn fixture(page: &str, width: u16, height: f32) -> Session {
 #[test]
 fn unsupported_launcher_hides_chat_on_the_review_cards() {
     let home = tempfile::tempdir().unwrap();
-    let declaration = LauncherDeclaration::path_in(home.path()).unwrap();
-    fs::create_dir_all(declaration.parent().unwrap()).unwrap();
-    save(declaration, r#"{"version":1}"#).unwrap();
+    stub(home.path(), "echo '  --global  start a coordinator'");
+    let launcher = home.path().join("coordinator-start");
+    fs::rename(home.path().join("gh"), &launcher).unwrap();
 
     for page in ["pull-1198", "question-1198", "step-1198"] {
         let mut s = fixture(page, 1198, 900.);
         s.bounds("Chat about this");
-        s.shell.update(&mut s.app, |shell, _| {
+        s.shell.update(&mut s.app, |shell, cx| {
+            let model = shell.model.as_mut().unwrap();
+            model.routing.coordinator_start = Some(launcher.clone());
             shell.chats = crate::issue_chat::Chats::startup(home.path());
+            shell.chats.configure(model, cx);
         });
+        s.app.run_until_parked();
         s.draw();
         assert!(!s.visible("Chat about this"), "{page}");
         s.bounds("Issue chat unavailable.");
-        s.bounds("Update Skills to install a newer coordinator-start, then reopen Docket.");
+        s.bounds("Install coordinator-start with --issue support, then reopen Docket.");
         s.shell.update(&mut s.app, |shell, _| {
             shell.chat_fixture(ID, "failed-658");
         });
@@ -131,6 +135,35 @@ fn unsupported_launcher_hides_chat_on_the_review_cards() {
         s.draw();
         s.bounds("Open chat");
     }
+}
+
+#[test]
+fn hanging_launcher_does_not_hold_up_the_frame_or_show_a_pending_notice() {
+    let home = tempfile::tempdir().unwrap();
+    stub(
+        home.path(),
+        "test \"$*\" = --help || exit 2\necho '  --issue TICKET'\nexec /bin/sleep 8",
+    );
+    let mut s = fixture("step-1198", 1198, 900.);
+    s.shell.update(&mut s.app, |shell, cx| {
+        let model = shell.model.as_mut().unwrap();
+        model.routing.coordinator_start = Some(home.path().join("gh"));
+        shell.chats = crate::issue_chat::Chats::startup(home.path());
+        shell.chats.configure(model, cx);
+    });
+    // Draw before draining tasks: GPUI's headless test dispatcher runs its
+    // background executor on the calling thread, unlike the desktop window.
+    s.app.update(|cx| cx.set_global(super::Targets::default()));
+    s.app
+        .update_window(s.handle.into(), |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+    assert!(!s.visible("Issue chat unavailable."));
+    assert!(!s.visible("Chat about this"));
+
+    s.app.run_until_parked();
+    s.draw();
+    s.bounds("Issue chat unavailable.");
+    assert!(!s.visible("Chat about this"));
 }
 
 fn install_chat_declaration(s: &mut Session, bin: &std::path::Path) -> tempfile::TempDir {
@@ -155,7 +188,7 @@ fn install_chat_declaration(s: &mut Session, bin: &std::path::Path) -> tempfile:
     )
     .unwrap();
     let root = s.dir.path().join("alpha");
-    s.shell.update(&mut s.app, |shell, _| {
+    s.shell.update(&mut s.app, |shell, cx| {
         let model = shell.model.as_mut().unwrap();
         model.routing.coordinator_start = Some(launcher);
         model
@@ -163,16 +196,16 @@ fn install_chat_declaration(s: &mut Session, bin: &std::path::Path) -> tempfile:
             .coordinator_starts
             .insert(root.clone(), bin.join("herdr-app"));
         shell.chats = crate::issue_chat::Chats::startup(home.path());
-        shell.chats.configure(model);
+        shell.chats.configure(model, cx);
     });
     s.draw();
     assert!(!s.visible("Chat about this"));
     s.bounds("Issue chat unavailable.");
-    s.shell.update(&mut s.app, |shell, _| {
+    s.shell.update(&mut s.app, |shell, cx| {
         let model = shell.model.as_mut().unwrap();
         model.routing.coordinator_start = None;
         model.routing.coordinator_starts.remove(&root);
-        shell.chats.configure(model);
+        shell.chats.configure(model, cx);
     });
     save(declaration, r#"{"version":1}"#).unwrap();
     home
@@ -180,13 +213,22 @@ fn install_chat_declaration(s: &mut Session, bin: &std::path::Path) -> tempfile:
 
 #[test]
 fn issue_chat() {
-    if !super::wake::isolated_case("issue_chat", "input_tests::chat::issue_chat") {
-        return;
+    if super::wake::isolated_case("issue_chat", "input_tests::chat::issue_chat") {
+        start_and_focus_chat(true);
     }
-    let bin = std::env::temp_dir();
-    let mut s = fixture("reader-658", 658, 1200.);
-    let root = s.dir.path().join("alpha");
-    save(bin.join("root"), root.to_str().unwrap()).unwrap();
+}
+
+#[test]
+fn issue_chat_without_declaration() {
+    if super::wake::isolated_case(
+        "issue_chat_without_declaration",
+        "input_tests::chat::issue_chat_without_declaration",
+    ) {
+        start_and_focus_chat(false);
+    }
+}
+
+fn install_chat_stubs(bin: &std::path::Path) {
     for (name, body) in [
         // The isolated PATH includes /usr/bin but not macOS's /bin/cat or /bin/rm.
         ("cat", "exit 127"),
@@ -202,7 +244,12 @@ case "$1 $2" in
         ),
         (
             "coordinator-start",
-            r#"cd "$TMPDIR"
+            r#"if test "$*" = '--help'; then
+    echo help >> "$TMPDIR/help-calls"
+    echo '  --issue TICKET'
+    exit 0
+fi
+cd "$TMPDIR"
 test "$1" = "$(/bin/cat root)" && test "$*" = "$1 --issue docket-dnc.37.17 --headless --json" || exit 2
 echo start >> calls
 touch chat
@@ -215,11 +262,45 @@ echo '{"chat":{"address":"t7","role":"issue-chat","ticket":"docket-dnc.37.17"}}'
 if test -f "$TMPDIR/pending"; then /bin/rm -f "$TMPDIR/pending"; exit 1; fi"#,
         ),
     ] {
-        stub(&bin, body);
+        stub(bin, body);
         fs::rename(bin.join("gh"), bin.join(name)).unwrap();
     }
-    let home = install_chat_declaration(&mut s, &bin);
+}
+
+fn start_and_focus_chat(declared: bool) {
+    let bin = std::env::temp_dir();
+    let mut s = fixture("reader-658", 658, 1200.);
+    let root = s.dir.path().join("alpha");
+    save(bin.join("root"), root.to_str().unwrap()).unwrap();
+    install_chat_stubs(&bin);
+    let home = if declared {
+        install_chat_declaration(&mut s, &bin)
+    } else {
+        let home = tempfile::tempdir().unwrap();
+        s.shell.update(&mut s.app, |shell, cx| {
+            let model = shell.model.as_mut().unwrap();
+            shell.chats = crate::issue_chat::Chats::startup(home.path());
+            shell.chats.configure(model, cx);
+            model.routing.coordinator_start = Some(bin.join("coordinator-start"));
+            shell.chats.configure(model, cx);
+        });
+        s.app.run_until_parked();
+        s.shell.update(&mut s.app, |shell, cx| {
+            let model = shell.model.as_mut().unwrap();
+            model.routing.coordinator_start = None;
+            shell.chats.configure(model, cx);
+        });
+        home
+    };
     s.draw();
+    if declared {
+        assert!(!bin.join("help-calls").exists());
+    } else {
+        assert_eq!(
+            fs::read_to_string(bin.join("help-calls")).unwrap(),
+            "help\n"
+        );
+    }
     assert!(!s.visible("Issue chat unavailable."));
     save(bin.join("offline"), "").unwrap();
     s.bounds("Chat about this");
@@ -249,6 +330,11 @@ if test -f "$TMPDIR/pending"; then /bin/rm -f "$TMPDIR/pending"; exit 1; fi"#,
     s.bounds("Open chat");
     s.hit("Open chat");
     s.draw();
+    if !declared {
+        let path = LauncherDeclaration::path_in(home.path()).unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        save(path, r#"{"version":1}"#).unwrap();
+    }
     s.shell.update(&mut s.app, |shell, _| {
         shell.chats = crate::issue_chat::Chats::startup(home.path());
         shell.chat_fixture(ID, "step-1198");

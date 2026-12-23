@@ -417,7 +417,7 @@ impl Shell {
             self.save_view();
         }
         self.connections.observe(&model.routes);
-        self.chats.configure(&model);
+        self.chats.configure(&model, cx);
         self.model = Some(model);
         self.refresh_scope();
         self.start_pulls(cx);

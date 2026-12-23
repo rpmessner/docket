@@ -5,7 +5,7 @@ use crate::{
 };
 use docket_core::{
     herdr,
-    issue_chat::{self, Chat, LaunchSupport},
+    issue_chat::{self, Chat, LaunchSupport, LauncherCheck},
 };
 use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 use std::{
@@ -35,12 +35,30 @@ docket_fsm::machine! {
 }
 
 type Key = (PathBuf, String);
+
+#[derive(Clone)]
+enum Launcher {
+    Checking,
+    Unsupported,
+    Supported(PathBuf),
+}
+
+impl Launcher {
+    fn executable(self) -> Option<PathBuf> {
+        match self {
+            Self::Supported(path) => Some(path),
+            Self::Checking | Self::Unsupported => None,
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Chats {
     live: BTreeMap<Key, Chat>,
     requests: BTreeMap<Key, Request>,
     support: Option<LaunchSupport>,
     executables: BTreeMap<PathBuf, Option<PathBuf>>,
+    launcher_checks: BTreeMap<PathBuf, Launcher>,
     #[cfg(test)]
     assume_supported: bool,
 }
@@ -58,12 +76,14 @@ impl Chats {
             requests: BTreeMap::new(),
             support: None,
             executables: BTreeMap::new(),
+            launcher_checks: BTreeMap::new(),
             #[cfg(test)]
             assume_supported: true,
         }
     }
 
-    pub(super) fn configure(&mut self, model: &Model) {
+    pub(super) fn configure(&mut self, model: &Model, cx: &mut Context<Shell>) {
+        use std::collections::btree_map::Entry::Vacant;
         let Some(support) = &self.support else {
             return;
         };
@@ -72,19 +92,61 @@ impl Chats {
             .iter()
             .filter_map(|repo| model.routing.launcher(&repo.root))
         {
-            self.executables
-                .entry(program)
-                .or_insert_with_key(|program| support.matching_executable(program));
+            let Vacant(route) = self.executables.entry(program) else {
+                continue;
+            };
+            let check = support.resolve(route.key());
+            route.insert(check.as_ref().map(|check| check.executable().to_owned()));
+            let Some(check) = check else {
+                continue;
+            };
+            let path = check.executable().to_owned();
+            let Vacant(cached) = self.launcher_checks.entry(path.clone()) else {
+                continue;
+            };
+            match check {
+                LauncherCheck::Declared(executable) => {
+                    cached.insert(Launcher::Supported(executable));
+                }
+                LauncherCheck::Probe(probe) => {
+                    cached.insert(Launcher::Checking);
+                    cx.spawn(async move |this, cx| {
+                        let supported = cx
+                            .background_spawn(async move { probe.supports_issue_chat() })
+                            .await;
+                        drop(this.update(cx, |shell, cx| {
+                            let checks = &mut shell.chats.launcher_checks;
+                            if matches!(checks.get(&path), Some(Launcher::Checking)) {
+                                let result = if supported {
+                                    Launcher::Supported(path.clone())
+                                } else {
+                                    Launcher::Unsupported
+                                };
+                                checks.insert(path, result);
+                                cx.notify();
+                            }
+                        }));
+                    })
+                    .detach();
+                }
+            }
         }
     }
 
-    fn launcher(&self, model: &Model, root: &Path) -> Option<PathBuf> {
-        let program = model.routing.launcher(root)?;
+    fn launcher(&self, model: &Model, root: &Path) -> Launcher {
+        let Some(program) = model.routing.launcher(root) else {
+            return Launcher::Unsupported;
+        };
         #[cfg(test)]
         if self.assume_supported {
-            return Some(program);
+            return Launcher::Supported(program);
         }
-        self.executables.get(&program)?.clone()
+        self.executables
+            .get(&program)
+            .and_then(Option::as_ref)
+            .and_then(|path| self.launcher_checks.get(path))
+            .cloned()
+            .unwrap_or(Launcher::Unsupported)
     }
 
     pub(super) fn observe(&mut self, snapshot: Option<&herdr::Snapshot>) -> bool {
@@ -191,7 +253,7 @@ impl Shell {
         let launcher = self
             .model
             .as_ref()
-            .and_then(|m| self.chats.launcher(m, &key.0));
+            .and_then(|m| self.chats.launcher(m, &key.0).executable());
         if (launcher.is_none() && !self.chats.live.contains_key(&key))
             || !self.chats.advance(&key, Event::Press, None)
         {
@@ -255,7 +317,10 @@ impl Shell {
         repo.get(id)
             .filter(|ticket| ticket.status() != docket_core::Status::Closed)?;
         let key = (repo.root.clone(), id.to_owned());
-        let can_start = self.chats.launcher(self.model.as_ref()?, &key.0).is_some();
+        let can_start = matches!(
+            self.chats.launcher(self.model.as_ref()?, &key.0),
+            Launcher::Supported(_)
+        );
         let live = self.chats.live.get(&key);
         if !can_start && live.is_none() {
             return None;
@@ -272,10 +337,9 @@ impl Shell {
 
     pub(super) fn issue_chat_notice(&self, t: Theme) -> Option<Div> {
         const TITLE: &str = "Issue chat unavailable.";
-        const ACTION: &str =
-            "Update Skills to install a newer coordinator-start, then reopen Docket.";
+        const ACTION: &str = "Install coordinator-start with --issue support, then reopen Docket.";
         let model = self.model.as_ref()?;
-        let unavailable = |root| self.chats.launcher(model, root).is_none();
+        let unavailable = |root| matches!(self.chats.launcher(model, root), Launcher::Unsupported);
         let show = if self.all_projects() {
             model
                 .active_projects()

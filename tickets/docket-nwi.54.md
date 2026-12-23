@@ -2,7 +2,7 @@
 id: docket-nwi.54
 title: "Consumer contract: list the grant ids and skipped stalled notes dispatch reads"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #568 as 512a43e7116fbec3f00d1ac7f6adbb02523f3e43"
+stage: "end"
 ---
 
 ## For you
