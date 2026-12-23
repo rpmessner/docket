@@ -148,7 +148,13 @@ impl Questions {
                 "questions require docket.toml in the main checkout with the ticket prefix, e.g. prefix = \"app\"",
             ));
         }
-        let prefix = match loaded.filter(|repo| repo.root == root) {
+        let prefix = match loaded.filter(|repo| {
+            repo.root == root
+                || repo
+                    .root
+                    .canonicalize()
+                    .is_ok_and(|checkout| root.canonicalize().is_ok_and(|main| checkout == main))
+        }) {
             Some(repo) => repo.prefix().map(str::to_owned),
             None => Repository::load(&root)?.prefix().map(str::to_owned),
         }

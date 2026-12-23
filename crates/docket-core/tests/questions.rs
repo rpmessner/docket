@@ -17,7 +17,11 @@ mod tests {
 
     fn fixture() -> (TempDir, Questions) {
         let dir = tempfile::tempdir().expect("checkout");
-        let root = dir.path();
+        let store = init_checkout(dir.path());
+        (dir, store)
+    }
+
+    fn init_checkout(root: &Path) -> Questions {
         assert!(
             Command::new("git")
                 .current_dir(root)
@@ -31,8 +35,7 @@ mod tests {
             &root.join("tickets/test-1.md"),
             include_str!("fixtures/canonical.ticket"),
         );
-        let store = Questions::open(root).expect("questions");
-        (dir, store)
+        Questions::open(root).expect("questions")
     }
 
     fn draft() -> Draft {
@@ -56,6 +59,29 @@ mod tests {
         let question = store.create(draft()).unwrap();
         put(&dir.path().join("tickets/test-1.md"), "partial edit");
         assert!(Questions::open(dir.path()).is_err());
+        assert_eq!(Questions::list_for(&repo).unwrap(), [question]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn question_list_uses_the_validated_ticket_snapshot_under_a_symlinked_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_parent = dir.path().join("real");
+        let alias = dir.path().join("alias");
+        fs::create_dir(&real_parent).unwrap();
+        std::os::unix::fs::symlink(&real_parent, &alias).unwrap();
+        let real_root = real_parent.join("checkout");
+        fs::create_dir(&real_root).unwrap();
+        let store = init_checkout(&real_root);
+        let question = store.create(draft()).unwrap();
+        let alias_root = alias.join("checkout");
+        let repo = Repository::load(&alias_root).unwrap();
+
+        put(&real_root.join("tickets/test-1.md"), "partial edit");
+        assert!(matches!(
+            Questions::open(&alias_root),
+            Err(RepositoryError::Parse { .. })
+        ));
         assert_eq!(Questions::list_for(&repo).unwrap(), [question]);
     }
 

@@ -4,7 +4,10 @@ use crate::{
     valid_id,
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[cfg(test)]
 mod tests;
@@ -135,7 +138,9 @@ fn read_loop_at(path: &Path, ticket: &str) -> Result<LoopRecord, RepositoryError
         ));
     }
     let text = fs::read_to_string(path).map_err(|e| io(path, e))?;
-    parse(ticket, &text).map_err(|reason| invalid(path, reason))
+    let mut record = parse(ticket, &text).map_err(|reason| invalid(path, reason))?;
+    record.expand_paths(docket_platform::expand_home);
+    Ok(record)
 }
 
 fn parse(ticket: &str, text: &str) -> Result<LoopRecord, String> {
@@ -282,15 +287,22 @@ impl LoopRecord {
         })
     }
 
-    /// The checked-out work named by the launcher, excluding detached journals.
-    pub(crate) fn build_checkout(&self) -> Option<(&Path, &str, &str)> {
-        Some((
-            Path::new(self.worktree.as_deref()?),
-            self.branch.as_deref()?,
-            self.base_sha.as_deref()?,
-        ))
+    fn expand_paths(&mut self, expand_home: impl Fn(PathBuf) -> PathBuf) {
+        for value in [&mut self.worktree, &mut self.brief, &mut self.report]
+            .into_iter()
+            .flatten()
+            .filter(|value| value.as_str() == "~" || value.starts_with("~/"))
+        {
+            let expanded = expand_home(PathBuf::from(value.as_str()));
+            if expanded.is_absolute()
+                && let Ok(expanded) = expanded.into_os_string().into_string()
+            {
+                *value = expanded;
+            }
+        }
     }
 
+    /// Retired without a pull request: an abandonment has nothing left to stop.
     pub(crate) fn abandoned(&self) -> bool {
         self.stage_log
             .iter()
@@ -305,6 +317,46 @@ impl LoopRecord {
                         .as_deref()
                         .is_some_and(|evidence| evidence.starts_with("retire --"))
             })
+    }
+
+    /// The checked-out work named by the launcher, excluding detached journals.
+    pub(crate) fn build_checkout(&self) -> Option<(&Path, &str, &str)> {
+        Some((
+            Path::new(self.worktree.as_deref()?),
+            self.branch.as_deref()?,
+            self.base_sha.as_deref()?,
+        ))
+    }
+
+    /// Dispatch records design retirement intent before it removes the checkout.
+    /// Neither marker proves the build is gone; the collision reader checks that separately.
+    pub(crate) fn retiring(&self) -> bool {
+        self.retiring_design_tip
+            .as_deref()
+            .is_some_and(crate::pull::valid_head)
+            || self
+                .stage_log
+                .iter()
+                .rfind(|entry| entry.kind == "stage")
+                .is_some_and(|entry| {
+                    entry.to.as_deref() == Some("end")
+                        && entry
+                            .evidence
+                            .as_deref()
+                            .and_then(|evidence| evidence.split_ascii_whitespace().next())
+                            == Some("retire")
+                })
+    }
+
+    /// Dispatch's most recent first-build preparation, not a round or repin.
+    pub(crate) fn prepared_at(&self) -> Option<jiff::Timestamp> {
+        let entry = self.stage_log.iter().rfind(|entry| {
+            entry.kind == "stage"
+                && entry.from.as_deref() == Some("select")
+                && entry.to.as_deref() == Some("prepare")
+                && entry.graph.as_deref() == Some("allowed")
+        })?;
+        entry.at.parse().into_iter().next()
     }
 
     /// The destination and off-graph flag of the last stage move. Events do not move a build.

@@ -1,8 +1,11 @@
 //! Path collision evidence and the pure verdict shared by rank and redemption.
 mod git;
+#[cfg(test)]
+pub(crate) use git::LaunchCheckout;
 pub use git::{GitSnapshot, snapshot};
 
 use super::JobKind;
+use crate::pull::records::is_record;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +36,48 @@ impl Footprint {
     pub fn add(&mut self, other: &Self) {
         self.complete &= other.complete;
         self.paths.extend(other.paths.iter().cloned());
+    }
+
+    pub(super) fn without_records(mut self) -> Self {
+        self.paths.retain(|path| !is_record(path));
+        self
+    }
+
+    fn non_records(&self) -> impl Iterator<Item = &String> {
+        self.paths.iter().filter(|path| !is_record(path))
+    }
+
+    fn known_record_only_or_empty(&self) -> bool {
+        self.complete && self.non_records().next().is_none()
+    }
+
+    pub(super) fn same_scope(&self, other: &Self) -> bool {
+        self.complete == other.complete && self.non_records().eq(other.non_records())
+    }
+
+    /// `gh pr list` returns at most 100 files and omits the old name of a rename.
+    /// Only an explicit, complete list with both sides accounted for is evidence.
+    #[must_use]
+    pub fn from_forge<'a>(
+        count: Option<u64>,
+        files: impl ExactSizeIterator<Item = (&'a str, &'a str)>,
+    ) -> Option<Self> {
+        let Ok(length) = u64::try_from(files.len()) else {
+            return None;
+        };
+        if length != count? {
+            return None;
+        }
+        let mut paths = BTreeSet::new();
+        for (path, change) in files {
+            if !matches!(change, "ADDED" | "MODIFIED" | "DELETED")
+                || !git_path(path)
+                || !paths.insert(path.to_owned())
+            {
+                return None;
+            }
+        }
+        Some(Self::known(paths))
     }
 }
 
@@ -83,6 +128,7 @@ pub fn intent(body: &str) -> Footprint {
         complete: complete && !paths.is_empty(),
         paths,
     }
+    .without_records()
 }
 
 /// One row of a complete open-PR listing. An unreadable pin is not an empty diff.
@@ -107,6 +153,8 @@ pub struct PullRoster {
     pub repo: String,
     pub at: Timestamp,
     pub open: Vec<PullPin>,
+    /// Complete file lists keyed by pull number, from the same read as `open`.
+    pub files: BTreeMap<u64, Footprint>,
 }
 
 /// Confirmation obtained for a pull absent from a newer open listing.
@@ -153,11 +201,14 @@ pub fn rosters(lines: &[super::history::WaitLine]) -> BTreeMap<Target, RosterMar
     latest
 }
 
+/// Maximum age of pull evidence in a slot read.
+pub const ROSTER_FOR: SignedDuration = SignedDuration::from_mins(5);
+
 impl PullRoster {
     #[must_use]
     pub fn current(&self, target: &Target, now: Timestamp) -> bool {
         self.repo == target.repo
-            && now.duration_since(self.at) <= SignedDuration::from_mins(5)
+            && now.duration_since(self.at) <= ROSTER_FOR
             && self.open.len() < crate::forge::MAX_ROWS
             && self.open.iter().all(|p| {
                 !p.base_ref_name.is_empty()
@@ -214,6 +265,19 @@ pub enum CollisionVerdict {
     },
 }
 
+impl CollisionVerdict {
+    pub(super) fn permits_start(&self) -> bool {
+        match self {
+            Self::Clear => true,
+            Self::UnknownFootprint {
+                candidate,
+                blockers,
+            } => *candidate && blockers.is_empty(),
+            Self::ExactOverlap { .. } | Self::UnavailableRoster { .. } => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct CollisionObservation {
     pub target: Option<Target>,
@@ -264,7 +328,7 @@ impl CollisionInput<'_> {
             target: self.target.cloned(),
             tip: self.tip.map(str::to_owned),
             roster_at: self.roster_at,
-            footprint: self.footprint.clone(),
+            footprint: self.footprint.clone().without_records(),
             handed_off_head: None,
             confirmed_overlaps,
             verdict,
@@ -290,7 +354,7 @@ impl CollisionInput<'_> {
                 missing: self.missing.clone(),
             };
         }
-        if self.footprint.complete && self.footprint.paths.is_empty() {
+        if self.footprint.known_record_only_or_empty() {
             return CollisionVerdict::Clear;
         }
         let mut exact = Vec::new();
@@ -300,7 +364,7 @@ impl CollisionInput<'_> {
             .iter()
             .filter(|claim| &claim.target == target && !claim.owners.contains(self.ticket))
         {
-            if claim.footprint.complete && claim.footprint.paths.is_empty() {
+            if claim.footprint.known_record_only_or_empty() {
                 continue;
             }
             let block = |paths| Blocker {
@@ -318,7 +382,11 @@ impl CollisionInput<'_> {
                         .get(&claim.source)
                         .is_some_and(|before| before.contains(path))
             };
-            let shared = self.footprint.paths.intersection(&claim.footprint.paths);
+            let shared = self
+                .footprint
+                .paths
+                .intersection(&claim.footprint.paths)
+                .filter(|path| !is_record(path));
             if self.footprint.complete && claim.footprint.complete {
                 let known: BTreeSet<_> = shared.clone().cloned().collect();
                 if !known.is_empty() {

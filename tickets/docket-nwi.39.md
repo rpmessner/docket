@@ -2,7 +2,7 @@
 id: docket-nwi.39
 title: "A hold can wait on a parked project, without hourly stall flags, and signals when the project returns"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-21
+close_reason: "Merged as pull request 503: a hold can wait on a parked project and signals when it returns; gate exit 0 at ab960327."
+stage: "end"
 ---
 
 ## For you

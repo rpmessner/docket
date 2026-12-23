@@ -231,6 +231,36 @@ pub(crate) fn sent_back(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ready_json_keeps_the_fields_dispatch_reads() {
+        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+        let mut ticket = docket_core::parse(text).unwrap();
+        ticket.labels.push("wayfinder:map".into());
+        let hold = serde_json::from_str(
+            r#"{"reason":"Waiting","waits_on":"owner","by":"test","at":"","approved_at":""}"#,
+        )
+        .unwrap();
+        let bytes = serde_json::to_vec(&super::Ready {
+            ticket: &ticket,
+            stale_claim: true,
+            pickup: Some(docket_core::pickup::Pickup::Held),
+            why: Some(super::Why::Design("missing")),
+            held_by: None,
+            hold: Some(&hold),
+            unreadable_hold: false,
+            pulls_checked: None,
+            send_back: None,
+        })
+        .unwrap();
+        let row: std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>> =
+            serde_json::from_slice(&bytes).unwrap();
+        let contract: docket_core::consumer_contract::Contract =
+            serde_json::from_str(docket_core::consumer_contract::JSON).unwrap();
+        for key in contract.launcher_fields.get("ready --go").unwrap() {
+            assert!(row.contains_key(key), "ready --go no longer reports {key}");
+        }
+    }
+
     /// Decision 20: a design round joins when the design is missing,
     /// incomplete or not approved; never while the owner's pick is pending.
     #[test]
@@ -364,6 +394,7 @@ pub(crate) enum List {
 enum Why {
     Slot(docket_core::capacity::SlotWait),
     Design(&'static str),
+    Collision(String),
 }
 
 #[derive(Serialize)]
@@ -376,6 +407,8 @@ struct Ready<'a> {
     pickup: Option<docket_core::pickup::Pickup>,
     #[serde(skip_serializing_if = "Option::is_none")]
     why: Option<Why>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held_by: Option<&'a docket_core::slots::collision::CollisionVerdict>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hold: Option<&'a docket_core::pickup::Hold>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -439,6 +472,8 @@ pub(super) struct Facts {
     steps: std::collections::BTreeSet<String>,
     /// Where jobs stand in the machine's wait history, read without ranking.
     standings: std::collections::BTreeMap<String, docket_core::slots::reading::Standing>,
+    collision_waits:
+        std::collections::BTreeMap<String, docket_core::slots::collision::CollisionVerdict>,
 }
 impl Facts {
     pub(super) fn read(
@@ -486,6 +521,7 @@ impl Facts {
             questions,
             steps,
             standings: std::collections::BTreeMap::new(),
+            collision_waits: std::collections::BTreeMap::new(),
         };
         // A pull can only change an unclaimed pickup. Keep fully held queues offline.
         if repo
@@ -598,6 +634,7 @@ impl Facts {
                 .collect(),
             waits: std::collections::BTreeMap::new(),
             standings: std::collections::BTreeMap::new(),
+            collision_waits: std::collections::BTreeMap::new(),
         };
         if let Some(capacity) = &evidence.capacity {
             facts = facts.with_slots(repo, capacity);
@@ -624,6 +661,9 @@ impl Facts {
         // A wait in the history keeps the per-repo pass's reason when it has one.
         match self.standing(ticket) {
             Some(docket_core::pickup::Pickup::WaitingForSlot) => {
+                if let Some(why) = self.collision_why(ticket) {
+                    return Some(Why::Collision(why));
+                }
                 return Some(Why::Slot(
                     self.waits
                         .get(&ticket.id)
@@ -641,6 +681,42 @@ impl Facts {
         (self.pickup(ticket) == docket_core::pickup::Pickup::NeedsDesign)
             .then_some(Why::Design(reason))
     }
+    fn collision_hold(
+        &self,
+        ticket: &Ticket,
+    ) -> Option<&docket_core::slots::collision::CollisionVerdict> {
+        let verdict = self.collision_waits.get(&ticket.id)?;
+        (self.standing(ticket) == Some(docket_core::pickup::Pickup::WaitingForSlot))
+            .then_some(verdict)
+    }
+    fn collision_why(&self, ticket: &Ticket) -> Option<String> {
+        use docket_core::slots::collision::{CollisionVerdict, Missing};
+        let verdict = self.collision_hold(ticket)?;
+        match verdict {
+            CollisionVerdict::Clear => None,
+            CollisionVerdict::ExactOverlap { .. } => Some(format!(
+                "Overlapping edits: {}",
+                crate::capacity::collision_reason(verdict)
+            )),
+            CollisionVerdict::UnknownFootprint { .. } => Some(format!(
+                "Unknown footprint: {}",
+                crate::capacity::collision_reason(verdict)
+            )),
+            CollisionVerdict::UnavailableRoster { missing } => {
+                let inputs = missing
+                    .iter()
+                    .map(|source| match source {
+                        Missing::Target => "the target branch",
+                        Missing::TargetTip => "the target tip",
+                        Missing::PullRoster => "the forge PR roster",
+                        Missing::BuildRoster => "the build roster",
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Some(format!("Could not read {inputs}"))
+            }
+        }
+    }
     fn queue(
         repo: &Repository,
         snapshot: Option<&docket_core::herdr::Snapshot>,
@@ -648,7 +724,14 @@ impl Facts {
         let mut facts = Self::read(repo, snapshot)?;
         let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
         // Capacity reads rank into the wait history; pickups read where jobs stand there.
-        facts.standings = crate::slots::standings(&limits);
+        if let Ok(lines) = crate::slots::pickup_history(&limits) {
+            facts.standings =
+                docket_core::slots::reading::standings(&lines, jiff::Timestamp::now());
+            facts.collision_waits = docket_core::slots::reading::collision_waits(&lines)
+                .into_iter()
+                .map(|(id, verdict)| (id.to_owned(), verdict.clone()))
+                .collect();
+        }
         let Some(observed) = snapshot else {
             return Ok(facts);
         };
@@ -838,6 +921,9 @@ fn write_ticket_status(
     } else if docket_core::graph::stale_claim(ticket, live) {
         writeln!(out, "  claimed, nothing running")?;
     }
+    if let Some(why) = facts.collision_why(ticket) {
+        writeln!(out, "  held by collision: {why}")?;
+    }
     if let Some(send_back) = SendBack::for_ticket(&facts.questions, &ticket.id) {
         send_back.human(out, "  ")?;
     }
@@ -922,6 +1008,7 @@ pub(crate) fn tickets(
                         && !repo.unreadable_hold(&ticket.id),
                     pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
                     why: facts.why(ticket),
+                    held_by: facts.collision_hold(ticket),
                     hold: facts.holds.get(&ticket.id),
                     unreadable_hold: repo.unreadable_hold(&ticket.id),
                     pulls_checked: matches!(list, List::Go { .. })
@@ -1000,7 +1087,11 @@ pub(crate) fn repair(
     let id = &problem.id;
     let gaps = problem.diagnostics();
     if command == "new" {
-        writeln!(out, "docket new: nothing saved. {gaps}")?;
+        if problem.visual_line_error().is_some() {
+            writeln!(out, "docket new: nothing saved. {id}: {gaps}")?;
+        } else {
+            writeln!(out, "docket new: nothing saved. {gaps}")?;
+        }
         writeln!(
             out,
             "Retry the same command with --body containing these headings in order."

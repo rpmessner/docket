@@ -4,6 +4,7 @@ mod capacity;
 mod catalog;
 mod check;
 mod checkins;
+mod consumer_contract;
 mod doc;
 mod graph;
 mod guard;
@@ -96,7 +97,7 @@ fn require_config() -> io::Result<()> {
 /// reach the window skip the probe: a second request is not a free check.
 /// The review-routing lookup also skips it so dispatch can run it offline.
 fn warns_about_window(path: &str) -> bool {
-    !matches!(path, "ui" | "repo review-routing") && !path.starts_with("ui ")
+    !matches!(path, "ui" | "repo review-routing" | "contract") && !path.starts_with("ui ")
 }
 
 fn needs_window(args: &Args<'_>) -> bool {
@@ -213,7 +214,11 @@ fn dispatch(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
     let scores = matches!(args.cmd.path, "go" | "update" | "new" | "triage" | "check")
         && !args.options.contains_key("--migrate")
         && !args.options.contains_key("--clear");
+    let go_queue = args.cmd.path == "ready" && args.options.contains_key("--go");
     let code = command(args, input)?;
+    if go_queue && code == ExitCode::SUCCESS {
+        consumer_contract::warn_once();
+    }
     if scores && let Ok(root) = Repository::discover(&env::current_dir()?) {
         docket_core::jev::after_write(&root);
     }
@@ -293,6 +298,12 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         }
         Job::Read if args.cmd.path == "repo review-routing" => review_routing(json)?,
         Job::Read if args.cmd.path == "coordinator" => coordinator(json)?,
+        Job::Read if args.cmd.path == "contract" => {
+            if !json {
+                return Err(usage("use docket contract --json").into());
+            }
+            consumer_contract::print().map_err(CliError::Stdout)?;
+        }
         // Reads the machine's history only, so it works outside any repository.
         Job::Read if args.cmd.path == "capacity report" => {
             return wait_report::read(args.json).map(|()| ExitCode::SUCCESS);

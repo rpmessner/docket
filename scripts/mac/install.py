@@ -1,4 +1,5 @@
 """Install a single locked build. Keep both destinations here, not in PATH lookup."""
+import argparse
 from contextlib import contextmanager
 import fcntl
 import os
@@ -9,13 +10,18 @@ import subprocess
 import sys
 import tempfile
 
+if not __package__:
+    # The paired installer also runs as a script beside the standalone launch check.
+    sys.path.append(str(Path(__file__).resolve().parents[1]))
+from consumer_contract import ROOT, add_override, check_manual
+
 APP = Path.home() / 'Applications/Docket.app'
 CARGO_ROOT = Path.home() / '.cargo'
 IDENTIFIER = 'org.docketapp.Docket'
 
 
 def command(*args):
-    return subprocess.check_output(args, text=True).strip()
+    return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
 
 def check_destination(app):
@@ -71,7 +77,13 @@ def revision(run):
     return run('git', 'rev-parse', 'HEAD')
 
 
-def install(app, cargo_root, run=command, icon=Path(__file__).with_name('Docket.icns')):
+def install(app, cargo_root, run=command, *, accept_behind=()):
+    check_manual(accept_behind)
+    return stage_bundle(app, cargo_root, run, Path(__file__).with_name('Docket.icns'))
+
+
+def stage_bundle(app, cargo_root, run, icon):
+    """Build a pair at the supplied destinations; the updater passes private staging paths."""
     check_destination(app)
     cli = cargo_root / 'bin/docket'
     commit = revision(run)
@@ -118,4 +130,10 @@ def install(app, cargo_root, run=command, icon=Path(__file__).with_name('Docket.
 if __name__ == '__main__':
     if sys.platform != 'darwin':
         sys.exit('Docket.app requires macOS')
-    print(install(APP, CARGO_ROOT))
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_override(parser)
+    args = parser.parse_args()
+    try:
+        print(install(APP, CARGO_ROOT, accept_behind=args.accept_behind))
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))

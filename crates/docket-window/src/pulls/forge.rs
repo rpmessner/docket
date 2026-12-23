@@ -11,7 +11,10 @@ use docket_core::{
 use docket_platform::checkout;
 pub(super) use image::{fetch_image, immutable};
 pub(super) use row::Pull;
-use std::ffi::OsStr;
+use std::{
+    ffi::OsStr,
+    io::{self, Write as _},
+};
 
 pub(super) const HOST: &str = "GitHub";
 const INVALID: &str = "Invalid gh response";
@@ -40,8 +43,15 @@ fn into_pull(
         is_cross_repository,
         body,
         files,
+        changed_files,
     }: OpenPull,
 ) -> Pull {
+    let collision_files = docket_core::slots::collision::Footprint::from_forge(
+        changed_files,
+        files
+            .iter()
+            .map(|f| (f.path.as_str(), f.change_type.as_str())),
+    );
     let mut added = std::collections::BTreeSet::new();
     let files = files
         .iter()
@@ -71,6 +81,7 @@ fn into_pull(
     Pull {
         metadata,
         is_cross_repository,
+        collision_files,
         screenshots: super::images::screenshot_count(&body),
         body: body.into(),
         sources: super::Sources { ordered, added }.into(),
@@ -164,12 +175,18 @@ pub(super) fn list(
 }
 
 pub(super) fn record_observed_pins(repo: &Repo, root: &Path, rows: &[Pull]) {
-    drop(docket_core::pull::observations::record(
+    if let Err(error) = docket_core::pull::observations::record(
         root,
         repo,
         jiff::Timestamp::now(),
         rows.iter().filter_map(Pull::collision_pin),
-    ));
+    ) {
+        drop(writeln!(
+            io::stderr(),
+            "docket pull observations for {}: {error}",
+            repo.slug()
+        ));
+    }
 }
 
 fn run(
@@ -319,4 +336,59 @@ pub(super) fn outcome(
     serde_json::from_slice::<View>(&bytes)
         .map(|v| v.state)
         .map_err(|_e| INVALID)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{env, fs, process::Command};
+
+    #[test]
+    fn reports_an_observation_recording_failure_to_stderr() {
+        const CHILD: &str = "DOCKET_OBSERVATION_FAILURE_TEST";
+        if env::var_os(CHILD).is_some() {
+            let remote = Remote::parse("https://github.com/demo/alpha");
+            let sample = super::super::tests::SAMPLE.replace(
+                r#""baseRefName":"main""#,
+                r#""baseRefName":"main","baseRefOid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","isCrossRepository":false"#,
+            );
+            record_observed_pins(
+                remote.repo().unwrap(),
+                Path::new("."),
+                &parse(sample.as_bytes()).unwrap(),
+            );
+            return;
+        }
+
+        let scratch = tempfile::tempdir().unwrap();
+        let checkout = scratch.path().join("checkout");
+        fs::create_dir(&checkout).unwrap();
+        let dir = scratch.path().join("docket/pull-observations/demo/alpha");
+        fs::create_dir_all(&dir).unwrap();
+        let row = dir.join("7.jsonl");
+        fs::File::create(&row).unwrap().write_all(&[0xff]).unwrap();
+        let failure = fs::read_to_string(&row).unwrap_err();
+        let child = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "pulls::forge::tests::reports_an_observation_recording_failure_to_stderr",
+            ])
+            .env(CHILD, "1")
+            .env("XDG_DATA_HOME", scratch.path())
+            .current_dir(checkout)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(child.stderr).unwrap();
+        assert!(
+            child.status.success(),
+            "{stderr}\n{}",
+            String::from_utf8(child.stdout).unwrap()
+        );
+        assert!(
+            stderr.contains(&format!(
+                "docket pull observations for demo/alpha: {failure}"
+            )),
+            "{stderr:?}"
+        );
+    }
 }

@@ -11,6 +11,7 @@ const URL: &str = "https://github.com/demo/alpha/pull/158";
 const BASE: &str = "1111111111111111111111111111111111111111";
 const FIX: &str = "Send back for a fix";
 mod many_pictures;
+mod new_screen;
 mod summary;
 const READY: &str = "Design evidence ready · 2 changes · 4 pictures";
 const MISSING: &str = "test-1.1/warning-colours: missing Before";
