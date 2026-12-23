@@ -242,6 +242,44 @@ fn footer_diagnostic<'a>(text: &'a str, link: &Link, density: FooterDensity) -> 
     }
 }
 
+fn footer_coordinator_label(
+    link: &Link,
+    fit: FooterFit,
+    state: State,
+    compact: bool,
+    warning: bool,
+    text: &str,
+    root: &Path,
+) -> String {
+    let measuring = fit.measuring && matches!(fit.density, FooterDensity::Legacy);
+    // The displayed name and stale-address detail can ellipsize before the controls do.
+    if measuring
+        && state.can_focus()
+        && !warning
+        && let Some(address) = link.route.address()
+    {
+        return if compact {
+            address.to_owned()
+        } else {
+            format!("Coordinator: {address}")
+        };
+    }
+    let no_coordinator = state == State::Uncovered && {
+        let absent = absent(root);
+        text == absent || (measuring && text.starts_with(&absent))
+    };
+    let summary = if state == State::Offline && text == "Cannot verify sessions in Herdr." {
+        "Herdr offline"
+    } else if no_coordinator {
+        "No coordinator"
+    } else if compact && state.can_focus() && !warning {
+        text.strip_prefix("Coordinator: ").unwrap_or(text)
+    } else {
+        footer_diagnostic(text, link, fit.density)
+    };
+    summary.to_owned()
+}
+
 fn connection_action(state: State) -> Option<(&'static str, &'static str, Event)> {
     if state.can_focus() {
         Some(("focus-coordinator", "Focus", Event::Focus))
@@ -444,17 +482,9 @@ impl Shell {
         if state == State::Offline && !compact_layout {
             group = group.gap(px(10.)).min_w_0();
         }
-        let summary = if state == State::Offline && text == "Cannot verify sessions in Herdr." {
-            "Herdr offline"
-        } else if state == State::Uncovered && text == absent(root) {
-            "No coordinator"
-        } else if compact && focus && !warning {
-            text.strip_prefix("Coordinator: ").unwrap_or(&text)
-        } else {
-            footer_diagnostic(&text, link, fit.density)
-        };
+        let summary = footer_coordinator_label(link, fit, state, compact, warning, &text, root);
         group = group.child(
-            summary_label("connection", summary.to_owned(), fit, cx)
+            summary_label("connection", summary, fit, cx)
                 .map(crate::hit!("coordinator status"))
                 .when(warning, |d| d.map(crate::hit!("coordinator warning")))
                 .when(warning || state == State::Offline, |d| {
