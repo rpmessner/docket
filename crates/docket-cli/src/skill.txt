@@ -176,7 +176,10 @@ inspect status:
 ## Ticket design proposals
 
 Upgrade all readers before creating a design: older versions reject the entire
-question list. Design questions require exactly one GitHub URL for `origin`, even in a scratch repo.
+question list. Remote design pictures require exactly one GitHub URL for `origin`,
+even in a scratch repo. Linked projects use local pictures. An unlinked project can
+also use local pictures: commit `local_design_pictures = true` in the main ticket
+checkout's `docket.toml` before the first design question.
 Use question new --ticket ID --kind design with --title, --ask,
 one --option per choice and --design-options JSON, for example:
 
@@ -189,7 +192,9 @@ options as mockups. Legacy URL arrays still work; do not mix the two forms.
 
 Name each change in the ask. Replace URL with a same-origin image:
 https://github.com/OWNER/REPO/blob/FULL_COMMIT/TICKET/NAME/FILE.png?raw=true
-Use 40 lowercase hex digits. Repeat --evidence URL in option and change order.
+Use 40 lowercase hex digits. For local pictures use a relative PNG path such as
+`builds/ID/evidence/badge.png` instead. Use the same picture references in repeated
+--evidence flags in option and change order.
 To revise, withdraw an unanswered proposal first; pass --supersedes QUESTION
 on the new one. Only a current owner pick of a pictured option counts.
 Check question show QUESTION --json for design_approved, proposal and

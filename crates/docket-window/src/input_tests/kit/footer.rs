@@ -100,11 +100,8 @@ fn direct_footer() {
             ("3 running", "Limit: 8")
         };
         for (state, labels) in [
-            ("well", ["Coordinator: t42", "Focus", count, limit]),
-            (
-                "none",
-                ["No coordinator", "Start coordinator", count, limit],
-            ),
+            ("well", ["Focus repo coordinator + chat", "", count, limit]),
+            ("none", ["Start repo coordinator + chat", "", count, limit]),
             (
                 "attention",
                 [
@@ -123,27 +120,27 @@ fn direct_footer() {
             assert!(!s.visible("stalled chip"));
             if width == 240 {
                 let panel = s.bounds("footer panel");
-                let second = if state == "none" { "Start" } else { labels[1] };
-                let mut left = panel.left();
-                for label in [
-                    "coordinator status",
-                    second,
-                    "running status",
-                    "build indicator",
-                ]
-                .into_iter()
-                .filter(|label| !label.is_empty())
-                {
+                let status = if state == "attention" {
+                    "coordinator status"
+                } else {
+                    labels[0]
+                };
+                let mut previous: Option<gpui::Bounds<gpui::Pixels>> = None;
+                for label in [status, "running status", "build indicator"] {
                     let cell = s.bounds(label);
                     assert!(
-                        cell.left() >= left
+                        cell.left() >= panel.left()
                             && cell.right() <= panel.right()
                             && cell.top() >= panel.top()
                             && cell.bottom() <= panel.bottom()
                             && cell.size.width >= gpui::px(13.),
                         "{state} {label} {cell:?}"
                     );
-                    left = cell.right();
+                    assert!(
+                        previous
+                            .is_none_or(|p| p.right() <= cell.left() || p.bottom() <= cell.top())
+                    );
+                    previous = Some(cell);
                 }
                 continue;
             }
@@ -366,21 +363,18 @@ fn footer_ended_and_full() {
         model.routes = model.routing.links(&snapshot);
     });
     s.draw();
-    assert_unclipped(&mut s, "running status", 11.8);
     let theme = s.window_theme();
     let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
     for (label, color) in [
         ("Resume coordinator", theme.foreground),
-        ("3 running", theme.muted),
+        (
+            "3 running · Approved work waits: limit reached",
+            theme.muted,
+        ),
         ("Limit: 3", theme.foreground),
     ] {
         assert_ink(&frame, s.bounds(label), color);
     }
-    assert_tooltip(
-        &mut s,
-        "3 running",
-        "3 running in all projects · Approved work waits: limit reached",
-    );
     s.hit("Project picker");
     s.hit("All projects");
     let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();

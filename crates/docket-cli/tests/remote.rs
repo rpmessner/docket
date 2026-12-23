@@ -886,6 +886,104 @@ mod tests {
     }
 
     #[test]
+    fn far_defect_picture_reads_only_current_attachments_from_the_host() {
+        use std::fmt::Write as _;
+        let tmp = sample();
+        let root = tmp.path();
+        let checkout = root.join("sample project");
+        let ticket = checkout.join("tickets/app-1.md");
+        let reference = "builds/app-1/evidence/attached.png";
+        let prose = "builds/app-1/evidence/mentioned.png";
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(&checkout)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        let put = |path, bytes: &[u8]| {
+            File::create(checkout.join(path))
+                .unwrap()
+                .write_all(bytes)
+                .unwrap();
+        };
+        put(
+            "docket.toml",
+            b"prefix = 'app'\ncode_repo = '.'\nwork_branch = 'main'\n",
+        );
+        put(".gitignore", b"builds/*/evidence/\n");
+        git(&["add", "docket.toml", ".gitignore"]);
+        git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.test",
+            "commit",
+            "-qm",
+            "Setup",
+        ]);
+        fs::create_dir_all(checkout.join("builds/app-1/evidence")).unwrap();
+        let png = include_bytes!("../../docket-platform/icons/docket-16.png");
+        for path in [reference, prose] {
+            put(path, png);
+        }
+        let mut saved = docket_core::parse(&fs::read_to_string(&ticket).unwrap()).unwrap();
+        writeln!(
+            saved.body,
+            "\n\n## Details\nPicture: {prose}\n\n## Pictures\n- {reference}"
+        )
+        .unwrap();
+        put(
+            "tickets/app-1.md",
+            docket_core::print(&saved).unwrap().as_bytes(),
+        );
+        let data = read(root, &[]);
+        let project = data.projects.first().unwrap();
+        let work = project
+            .sections
+            .go
+            .rows
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|row| row.id == "app-1")
+            .unwrap();
+        let version = work
+            .image_version
+            .clone()
+            .expect("the host versions attached pictures");
+        let mut request = remote::ImageRequest {
+            v: 1,
+            read: "detail".into(),
+            store: data.store,
+            project: project.key.clone(),
+            target: work.id.clone(),
+            image: reference.into(),
+            version,
+        };
+        let fetch = |req: &remote::ImageRequest| {
+            let reply: remote::ImageReply =
+                serde_json::from_slice(&run(root, "snapshot", &serde_json::to_vec(req).unwrap()))
+                    .unwrap();
+            reply.detail.bytes
+        };
+        assert!(
+            fetch(&request).is_some_and(|encoded| encoded.starts_with("iVBORw0KGgo")),
+            "the paired read must return PNG bytes"
+        );
+        request.image = prose.into();
+        assert!(fetch(&request).is_none());
+        request.image = reference.into();
+        saved.body = saved.body.replace("## Pictures", "## Unattached");
+        put(
+            "tickets/app-1.md",
+            docket_core::print(&saved).unwrap().as_bytes(),
+        );
+        assert!(fetch(&request).is_none());
+    }
+
+    #[test]
     fn overview_and_owner_actions() {
         let tmp = sample();
         let root = tmp.path();

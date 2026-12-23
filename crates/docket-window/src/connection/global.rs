@@ -121,12 +121,7 @@ impl Shell {
         .detach();
     }
 
-    pub(crate) fn global_control(
-        &self,
-        fit: crate::view::FooterFit,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
+    pub(crate) fn global_control(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
         let model = self.model.as_ref()?;
         let global = &model.global;
         let state = self.global_coordinator_state(global);
@@ -161,25 +156,28 @@ impl Shell {
         } else {
             text.clone()
         };
-        let condensed = fit.condensed();
-        let compact = self.narrow_window() || condensed;
-        let mut row = super::coordinator_row(t, compact)
-            .when(condensed, Styled::min_w_0)
-            .child(
-                super::message_with_detail("global-status", text, detail, fit, t, cx).text_color(
-                    rgb(match state {
-                        State::Offline | State::Several => t.colors[0],
-                        State::Stopped
-                        | State::Resuming
-                        | State::ResumeFailed
-                        | State::Starting
-                        | State::Focusing
-                        | State::Present
-                        | State::Missing
-                        | State::Ended => t.foreground,
-                    }),
-                ),
-            );
+        let compact = self.narrow_window();
+        let mut row = super::coordinator_row(t, compact).child(
+            super::message_with_detail(
+                "global-status",
+                text,
+                detail,
+                crate::view::FooterFit::LEGACY,
+                t,
+                cx,
+            )
+            .text_color(rgb(match state {
+                State::Offline | State::Several => t.colors[0],
+                State::Stopped
+                | State::Resuming
+                | State::ResumeFailed
+                | State::Starting
+                | State::Focusing
+                | State::Present
+                | State::Missing
+                | State::Ended => t.foreground,
+            })),
+        );
         for (id, label, event) in [
             ("global-start", "Start global coordinator", Event::Start),
             ("global-focus", "Focus", Event::Focus),
@@ -192,7 +190,6 @@ impl Shell {
             row = row.child(
                 crate::kit::secondary(t, id, label.into(), crate::kit::State::Rest)
                     .when(compact, |b| b.px(px(5.)))
-                    .when(condensed, Styled::flex_none)
                     .map(crate::hit!(id))
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.global_action(&observed, event, cx);
@@ -201,15 +198,7 @@ impl Shell {
         }
         if let Some(reason) = &self.connections.global_error {
             row = row.child(
-                super::message_with_detail(
-                    "global-error",
-                    reason.clone(),
-                    reason.clone(),
-                    fit,
-                    t,
-                    cx,
-                )
-                .text_color(rgb(t.colors[2])),
+                super::message("global-error", reason.clone(), t, cx).text_color(rgb(t.colors[2])),
             );
         }
         Some(row)

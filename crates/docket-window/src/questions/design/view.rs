@@ -407,7 +407,7 @@ impl Shell {
                 || (source.is_none()
                     && self
                         .inbox_root()
-                        .is_some_and(|r| self.evidence_source(r).is_local()));
+                        .is_some_and(|r| self.design_source(r).is_local()));
             header = header.child(Self::review_trigger(
                 key, source, count, failed, local, t, cx,
             ));

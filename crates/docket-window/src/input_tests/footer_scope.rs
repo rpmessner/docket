@@ -5,7 +5,7 @@ use docket_core::{
     coordinator::global::Global,
     herdr::{Build, Snapshot, Turn},
 };
-use docket_platform::Appearance;
+use docket_platform::Appearance::{Dark, Light};
 use gpui::{MouseMoveEvent, PlatformInput};
 use std::{fs, io::Write, path::Path};
 
@@ -13,7 +13,11 @@ const EPIC: &str = "docket-map";
 const RUNNING: &str = "7 running in all projects";
 const LIMIT: &str = "Limit for all projects: 10";
 
-fn repo(root: &Path, prefix: &str, stalled: bool) -> Repository {
+fn repo(root: &Path, prefix: &str) -> Repository {
+    repo_with_title(root, prefix, "Atlas release")
+}
+
+fn repo_with_title(root: &Path, prefix: &str, title: &str) -> Repository {
     let tickets = root.join("tickets");
     fs::create_dir_all(&tickets).unwrap();
     assert!(
@@ -30,7 +34,7 @@ fn repo(root: &Path, prefix: &str, stalled: bool) -> Repository {
     )
     .unwrap();
     for (suffix, title, kind, status) in [
-        ("map", "Harbour desk rollout", "epic", "open"),
+        ("map", title, "epic", "open"),
         ("map.1", "Restore chart bookmarks", "task", "in_progress"),
         (
             "map.2",
@@ -43,17 +47,12 @@ fn repo(root: &Path, prefix: &str, stalled: bool) -> Repository {
         ("map.5", "Export the weekly tide log", "task", "open"),
     ] {
         let id = format!("{prefix}-{suffix}");
-        let status = if !stalled && matches!(suffix, "map.1" | "map.2") {
-            "open"
-        } else {
-            status
-        };
         let mut text = COMPLETE
             .replace("test-1", &id)
             .replace("Read me", title)
             .replace("type: task", &format!("type: {kind}"))
             .replace("status: open", &format!("status: {status}"));
-        if kind != "epic" {
+        if kind != "epic" && suffix != "map.5" {
             text = text.replace("parent: null", &format!("parent: {prefix}-map"));
         }
         fs::File::create_new(tickets.join(format!("{id}.md")))
@@ -65,17 +64,15 @@ fn repo(root: &Path, prefix: &str, stalled: bool) -> Repository {
 }
 
 fn fixture(width: f32) -> Session {
-    fixture_with_stalled(width, true)
+    fixture_with_title(width, "Atlas release")
 }
 
-fn fixture_with_stalled(width: f32, stalled: bool) -> Session {
+fn fixture_with_title(width: f32, title: &str) -> Session {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("docket");
-    let mut repo = repo(&root, "docket", stalled);
-    if stalled {
-        for id in ["docket-map.1", "docket-map.2"] {
-            repo.edit_go(id, true, Some(Role::Owner)).unwrap();
-        }
+    let mut repo = repo_with_title(&root, "docket", title);
+    for id in ["docket-map.1", "docket-map.2"] {
+        repo.edit_go(id, true, Some(Role::Owner)).unwrap();
     }
     repo.repo_limit = Some(3);
     let mut model = Model::default();
@@ -110,18 +107,16 @@ fn fixture_with_stalled(width: f32, stalled: bool) -> Session {
     .into();
     shell.set_builds(Ok(snapshot));
     shell.live = Some(["docket-map.3".into(), "docket-map.4".into()].into());
-    if stalled {
-        for (id, terminal) in [("docket-map.1", "t12"), ("docket-map.2", "t13")] {
-            shell.terminals.insert(
-                id.into(),
-                Build {
-                    terminal: terminal.into(),
-                    turn: Turn::Ended,
-                    gate: None,
-                    usage_limit: None,
-                },
-            );
-        }
+    for (id, terminal) in [("docket-map.1", "t12"), ("docket-map.2", "t13")] {
+        shell.terminals.insert(
+            id.into(),
+            Build {
+                terminal: terminal.into(),
+                turn: Turn::Ended,
+                gate: None,
+                usage_limit: None,
+            },
+        );
     }
     Session::with_shell(shell, dir, width, 684.)
 }
@@ -170,7 +165,7 @@ fn one_row(s: &mut Session, labels: &[&str]) {
 fn stalled_button_opens_only_the_counted_repos_stalled_filter() {
     for all in [false, true] {
         let mut s = fixture(1198.);
-        let other = repo(&s.dir.path().join("atlas"), "atlas", true);
+        let other = repo(&s.dir.path().join("atlas"), "atlas");
         s.shell.update(&mut s.app, |shell, cx| {
             shell.model.as_mut().unwrap().add_repo(other);
             shell.view_all(None, docket_core::graph::State::Ready, cx);
@@ -205,210 +200,260 @@ fn stalled_button_opens_only_the_counted_repos_stalled_filter() {
 }
 
 #[test]
-fn epic_footer_names_its_start_action() {
-    for (width, running, limit) in [(1198., RUNNING, LIMIT), (658., "7 running", "Limit: 10")] {
+fn live_coordinators_are_named_side_by_side() {
+    if !isolated("live_coordinators_are_named_side_by_side") {
+        return;
+    }
+    let mut s = coordinator_fixture(1198., true, true, "docket-map.1");
+    one_row(
+        &mut s,
+        &[
+            "Focus repo coordinator + chat",
+            "Focus Atlas release coordinator",
+            "1 stalled",
+        ],
+    );
+}
+
+fn isolated(case: &str) -> bool {
+    super::wake::isolated_case(case, &format!("input_tests::footer_scope::{case}"))
+}
+
+fn coordinator_fixture(width: f32, repo_live: bool, scope_live: bool, ticket: &str) -> Session {
+    configured(fixture(width), repo_live, scope_live, ticket)
+}
+
+fn configured(mut s: Session, repo_live: bool, scope_live: bool, ticket: &str) -> Session {
+    let root = s.dir.path().join("docket");
+    let bin = std::env::temp_dir();
+    let repo_row = if repo_live {
+        r#",{"address":"t42","state":"live"},{"address":"t44","state":"live"}"#
+    } else {
+        ""
+    };
+    let scope_row = if scope_live {
+        r#",{"address":"t43","state":"live"}"#
+    } else {
+        ""
+    };
+    crate::pulls::tests::stub(
+        &bin,
+        &format!(
+            r#"
+case "$1 $2" in
+    'ls --json') echo '{{"terminals":[{{"address":"t99","state":"live"}}{repo_row}{scope_row}]}}' ;;
+    'get t42'|'get t43'|'get t44')
+        labels='"role":"coordinator"'
+        case "$2" in
+            t43) labels="$labels,"'"scope":"docket-map"' ;;
+            t44) labels='"role":"owner-chat"' ;;
+        esac
+        echo '{{"address":"'"$2"'","state":"live","cwd":"{repo}","labels":{{'"$labels"'}},"foreground":{{"name":"pi","cwd":"{repo}"}},"status":{{"app":"pi","state":"idle"}}}}' ;;
+    'get t99') echo '{{"address":"t99","state":"live","labels":{{}}}}' ;;
+    *) exit 1 ;;
+esac"#,
+            repo = root.display()
+        ),
+    );
+    fs::rename(bin.join("gh"), bin.join("hc")).unwrap();
+    crate::pulls::tests::stub(
+        &bin,
+        "echo \"$*\" > \"$TMPDIR/launch\"; echo 'Fixture launch stopped.' >&2; exit 1",
+    );
+    let launcher = bin.join("fixture-launcher");
+    fs::rename(bin.join("gh"), &launcher).unwrap();
+    s.shell.update(&mut s.app, |shell, cx| {
+        let model = shell.model.as_mut().unwrap();
+        model.routing.coordinator_start = Some(launcher);
+        let snapshot = Ok(docket_core::herdr::window_snapshot().expect("fixture snapshot"));
+        model.routes = model.routing.links(&snapshot);
+        model.initiatives.insert(
+            root.clone(),
+            model
+                .routing
+                .initiative_links(&root, vec![EPIC.into()], &snapshot),
+        );
+        assert_eq!(
+            model.routes[&root].route.own_address(),
+            repo_live.then_some("t42")
+        );
+        assert_eq!(
+            model.initiatives[&root][EPIC].route.own_address(),
+            scope_live.then_some("t43")
+        );
+        // Atlas fixture has only the all-projects limit.
+        let mut repo = Repository::load(&root).unwrap();
+        repo.repo_limit = None;
+        model.repos.clear();
+        model.add_repo(repo);
+        model.limits.global = Some(1);
+        shell.builds = Some(vec!["docket-map.3".into()]);
+        shell.live.as_mut().unwrap().insert("docket-map.2".into());
+        shell.navigate(crate::Event::ShowList, cx);
+        shell.selected = Some(ticket.into());
+        cx.notify();
+    });
+    s.draw();
+    s
+}
+
+#[test]
+fn absent_coordinators_have_distinct_start_actions() {
+    if !isolated("absent_coordinators_have_distinct_start_actions") {
+        return;
+    }
+    let mut s = coordinator_fixture(1198., false, false, EPIC);
+    one_row(
+        &mut s,
+        &[
+            "Start repo coordinator + chat",
+            "Start Atlas release coordinator",
+            "1 stalled",
+        ],
+    );
+}
+
+#[test]
+fn repo_absent_condenses_to_one_row_at_658() {
+    if !isolated("repo_absent_condenses_to_one_row_at_658") {
+        return;
+    }
+    let mut s = coordinator_fixture(658., false, true, EPIC);
+    one_row(
+        &mut s,
+        &[
+            "Start repo coordinator + chat",
+            "Focus Atlas release coordinator",
+            "1 stalled",
+            "checkins trigger",
+            "build indicator",
+        ],
+    );
+    let root = s.dir.path().join("docket");
+    s.hit("Start repo coordinator + chat");
+    assert_eq!(
+        fs::read_to_string(std::env::temp_dir().join("launch")).unwrap(),
+        format!("--pair --focus {}\n", root.display())
+    );
+    s.bounds("Focus Atlas release coordinator");
+}
+
+#[test]
+fn initiative_start_does_not_overlap_stalled() {
+    if !isolated("initiative_start_does_not_overlap_stalled") {
+        return;
+    }
+    let mut s = coordinator_fixture(658., true, false, EPIC);
+    one_row(
+        &mut s,
+        &[
+            "Focus repo coordinator + chat",
+            "Start Atlas release coordinator",
+            "1 stalled",
+        ],
+    );
+    let root = s.dir.path().join("docket");
+    s.hit("Start Atlas release coordinator");
+    assert_eq!(
+        fs::read_to_string(std::env::temp_dir().join("launch")).unwrap(),
+        format!("{} --scope docket-map --focus\n", root.display())
+    );
+    s.bounds("Focus repo coordinator + chat");
+}
+
+#[test]
+fn standalone_ticket_omits_initiative_action_without_moving_repo_action() {
+    if !isolated("standalone_ticket_omits_initiative_action_without_moving_repo_action") {
+        return;
+    }
+    let mut s = coordinator_fixture(658., true, false, EPIC);
+    let label = "Focus repo coordinator + chat";
+    let scoped = s.bounds(label);
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.selected = Some("docket-map.5".into());
+        cx.notify();
+    });
+    s.draw();
+    assert_eq!(s.bounds(label).left(), scoped.left());
+    assert!(!s.visible("scope action"));
+    one_row(&mut s, &[label, "1 stalled", "build indicator"]);
+}
+
+#[test]
+fn long_initiative_title_wraps_at_658_without_moving_repo_action() {
+    if !isolated("long_initiative_title_wraps_at_658_without_moving_repo_action") {
+        return;
+    }
+    let title = "Keep keyboard focus on the last active project when switching workspaces";
+    let mut s = configured(fixture_with_title(658., title), true, true, EPIC);
+    let panel = s.bounds("footer panel");
+    let repo = s.bounds("Focus repo coordinator + chat");
+    let initiative = s.bounds(&format!("Focus {title} coordinator"));
+    let capacity = s.bounds("build indicator");
+    for bounds in [
+        repo,
+        initiative,
+        capacity,
+        s.bounds("1 stalled"),
+        s.bounds("checkins trigger"),
+    ] {
+        assert!(
+            bounds.left() >= panel.left() && bounds.right() <= panel.right(),
+            "{bounds:?} outside {panel:?}"
+        );
+        assert!(
+            bounds.top() >= panel.top() && bounds.bottom() <= panel.bottom(),
+            "{bounds:?} outside {panel:?}"
+        );
+    }
+    assert!(repo.right() <= initiative.left() || repo.bottom() <= initiative.top());
+    assert!(initiative.bottom() <= capacity.top());
+    assert!(repo.left() < panel.left() + gpui::px(12.));
+}
+
+#[test]
+fn highlighted_epic_keeps_capacity_available() {
+    for width in [1198., 658.] {
         let mut s = fixture(width);
-        let root = s.dir.path().join("docket");
         s.shell.update(&mut s.app, |shell, cx| {
-            shell
-                .model
-                .as_mut()
-                .unwrap()
-                .routes
-                .get_mut(&root)
-                .unwrap()
-                .route = docket_core::coordinator::Route::Label {
-                address: "t42".into(),
-            };
             shell.navigate(crate::Event::ShowList, cx);
             shell.selected = Some(EPIC.into());
             cx.notify();
         });
         s.draw();
-        footer_text(&mut s, "Harbour desk rollout");
-        s.bounds(if width < 700. {
-            "shown Covered"
-        } else {
-            "shown Covered by the repo coordinator"
+        let action = s.bounds("Start Atlas release coordinator");
+        let stalled = s.bounds("2 stalled");
+        assert!(action.right() <= stalled.left() || action.bottom() <= stalled.top());
+        hover(&mut s, "running status", RUNNING);
+        hover(&mut s, "build indicator", LIMIT);
+        s.bounds("docket: 2 of 3");
+    }
+}
+
+#[test]
+fn full_stalled_label_fits_inside_button_at_both_footer_widths() {
+    for (width, appearance) in [(1198., Dark), (658., Light)] {
+        let mut s = fixture(width);
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.model.as_mut().unwrap().theme = crate::theme::Theme::default()
+                .resolve(Some(appearance))
+                .pinned();
+            cx.notify();
         });
-        one_row(
-            &mut s,
-            &[
-                "Start epic coordinator",
-                "2 stalled",
-                running,
-                limit,
-                "docket: 2 of 3",
-            ],
-        );
-    }
-}
-
-fn focus_epic(s: &mut Session, snapshot: &std::io::Result<Snapshot>) {
-    let root = s.dir.path().join("docket");
-    s.shell.update(&mut s.app, |shell, cx| {
-        let model = shell.model.as_mut().unwrap();
-        model.initiatives.insert(
-            root.clone(),
-            model
-                .routing
-                .initiative_links(&root, vec![EPIC.into()], snapshot),
-        );
-        shell.navigate(crate::Event::ShowList, cx);
-        shell.selected = Some(EPIC.into());
-        cx.notify();
-    });
-    s.draw();
-}
-
-fn live_epic_snapshot(s: &Session) -> std::io::Result<Snapshot> {
-    let dir = std::env::temp_dir();
-    writeln!(
-        fs::File::create(dir.join("scoped"))?,
-        "{}",
-        s.dir.path().join("docket").display()
-    )?;
-    writeln!(fs::File::create(dir.join("scope-id"))?, "{EPIC}")?;
-    docket_core::herdr::snapshot()
-}
-
-#[test]
-fn stalled_chip_leaves_epic_focus_clear_at_900() {
-    if !super::wake::isolated_case(
-        "footer-epic-focus",
-        "input_tests::footer_scope::stalled_chip_leaves_epic_focus_clear_at_900",
-    ) {
-        return;
-    }
-    let mut s = fixture(900.);
-    let snapshot = live_epic_snapshot(&s);
-    s.shell.update(&mut s.app, |shell, _| {
-        shell.model.as_mut().unwrap().limits.global = Some(1);
-        shell.builds = Some(vec!["docket-map.3".into()]);
-    });
-    focus_epic(&mut s, &snapshot);
-    one_row(
-        &mut s,
-        &["Focus", "2 stalled", "checkins trigger", "build indicator"],
-    );
-}
-
-fn full_capacity(s: &mut Session, appearance: Appearance) {
-    s.shell.update(&mut s.app, |shell, cx| {
-        let model = shell.model.as_mut().unwrap();
-        model.theme = crate::theme::Theme::default()
-            .resolve(Some(appearance))
-            .pinned();
-        model.limits.global = Some(1);
-        let crate::model::Health::Readable(repo) = &mut model.repos[0].health else {
-            panic!("expected a readable fixture");
-        };
-        repo.repo_limit = None;
-        shell.builds = Some(vec!["docket-map.3".into()]);
-        cx.notify();
-    });
-    s.draw();
-}
-
-fn resize(s: &mut Session, width: u16) {
-    s.app
-        .update_window(s.handle.into(), |_, w, _| {
-            w.resize(gpui::size(gpui::px(f32::from(width)), gpui::px(684.)));
-        })
-        .unwrap();
-    s.app
-        .simulate_window_scale_factor_change(s.handle.into(), 1.);
-    s.draw();
-    assert_eq!(
-        s.app
-            .update_window(s.handle.into(), |_, w, _| w.viewport_size().width)
-            .unwrap(),
-        gpui::px(f32::from(width))
-    );
-}
-
-const ALL_RUNNING_FULL: &str = "1 running in all projects · Approved work waits: limit reached";
-const RUNNING_FULL: &str = "1 running · Approved work waits: limit reached";
-
-fn has_checkins_text(s: &mut Session) -> bool {
-    s.visible("Check-ins: 0 enrolled") || s.visible("0 enrolled")
-}
-
-#[test]
-fn footer_condenses_both_labels_when_the_full_row_stops_fitting() {
-    let mut s = fixture(1198.);
-    full_capacity(&mut s, Appearance::Dark);
-    assert!(has_checkins_text(&mut s) && s.visible(ALL_RUNNING_FULL));
-    let first_condensed = (658..1198)
-        .rev()
-        .find(|&width| {
-            resize(&mut s, width);
-            !has_checkins_text(&mut s)
-        })
-        .expect("a full coordinator row must condense by 658 px");
-    assert!(s.visible("1 running"));
-    assert!(!s.visible(ALL_RUNNING_FULL) && !s.visible(RUNNING_FULL));
-    hover(&mut s, "running status", ALL_RUNNING_FULL);
-    hover(&mut s, "checkins trigger", "Check-ins: 0 enrolled");
-    s.hit("build indicator");
-    super::kit::key(&mut s, "escape");
-    super::kit::key(&mut s, "shift-tab");
-    super::kit::key(&mut s, "enter");
-    assert!(s.visible("checkins popover"));
-    super::kit::key(&mut s, "escape");
-    resize(&mut s, first_condensed.saturating_add(1));
-    assert!(has_checkins_text(&mut s));
-    assert!(s.visible(ALL_RUNNING_FULL) || s.visible(RUNNING_FULL));
-    let mut s = fixture_with_stalled(f32::from(first_condensed), false);
-    full_capacity(&mut s, Appearance::Dark);
-    assert!(!s.visible("stalled chip"));
-    assert!(
-        has_checkins_text(&mut s),
-        "without the chip there is room at {first_condensed}px"
-    );
-    assert!(s.visible(ALL_RUNNING_FULL) || s.visible(RUNNING_FULL));
-}
-
-#[test]
-fn local_footer_controls_fit_at_every_supported_width() {
-    if !super::wake::isolated_case(
-        "footer-width-sweep",
-        "input_tests::footer_scope::local_footer_controls_fit_at_every_supported_width",
-    ) {
-        return;
-    }
-    for appearance in [Appearance::Dark, Appearance::Light] {
-        for stalled in [false, true] {
-            for coordinator in [None, Some("Start coordinator"), Some("Focus")] {
-                let mut s = fixture_with_stalled(1198., stalled);
-                full_capacity(&mut s, appearance);
-                if coordinator == Some("Focus") {
-                    let snapshot = live_epic_snapshot(&s);
-                    focus_epic(&mut s, &snapshot);
-                } else if coordinator.is_none() {
-                    s.shell.update(&mut s.app, |shell, cx| {
-                        shell.model.as_mut().unwrap().routes.clear();
-                        cx.notify();
-                    });
-                }
-                for width in (658..=1198).rev() {
-                    resize(&mut s, width);
-                    let order = coordinator
-                        .into_iter()
-                        .chain(stalled.then_some("2 stalled"))
-                        .chain(["checkins trigger", "running status", "build indicator"])
-                        .collect::<Vec<_>>();
-                    one_row(&mut s, &order);
-                    assert_eq!(s.visible("stalled chip"), stalled);
-                    if coordinator == Some("Focus") {
-                        footer_text(&mut s, "Harbour desk rollout");
-                        s.bounds("shown Own coordinator · Live");
-                    } else if coordinator.is_some() {
-                        assert!(s.bounds("No coordinator").size.width >= gpui::px(81.));
-                    }
-                }
-            }
-        }
+        s.draw();
+        let button = s.bounds("stalled chip");
+        s.app.update(|cx| {
+            let label = &cx.global::<super::TextTargets>().0["stalled label"];
+            assert_eq!(label.text(), "2 stalled");
+            let text = label.bounds();
+            assert!(
+                text.left() >= button.left()
+                    && text.right() <= button.right()
+                    && text.top() >= button.top()
+                    && text.bottom() <= button.bottom(),
+                "{width}px {appearance:?}: label {text:?} outside button {button:?}"
+            );
+        });
     }
 }
 
@@ -419,7 +464,7 @@ fn capacity_has_scope_at_both_footer_widths() {
         one_row(
             &mut s,
             &[
-                "Start coordinator",
+                "Start repo coordinator + chat",
                 "2 stalled",
                 running,
                 limit,
