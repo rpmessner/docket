@@ -40,14 +40,40 @@ mod tests {
             .unwrap()
     }
 
+    fn matches_release(contract: &Contract, mut snapshot: Contract) -> bool {
+        if contract.version == 1
+            && snapshot.launcher_fields.iter().all(|(path, fields)| {
+                contract
+                    .launcher_fields
+                    .get(path)
+                    .is_some_and(|current| fields.iter().all(|field| current.contains(field)))
+            })
+        {
+            snapshot
+                .launcher_fields
+                .clone_from(&contract.launcher_fields);
+        }
+        contract == &snapshot
+    }
+
+    #[test]
+    fn v1_does_not_allow_removing_a_released_launcher_field() {
+        let mut contract = release(1);
+        contract
+            .launcher_fields
+            .get_mut("capacity")
+            .unwrap()
+            .retain(|key| key != "running");
+        assert!(!matches_release(&contract, release(1)));
+    }
+
     #[test]
     fn changed_contract_requires_a_new_release_snapshot() {
         let contract: Contract = serde_json::from_str(JSON).unwrap();
         let version = contract.version;
-        assert_eq!(
-            contract,
-            release(version),
-            "bump the version; don't edit its released snapshot"
+        assert!(
+            matches_release(&contract, release(version)),
+            "only additive launcher fields are allowed in v1; for other changes, bump the version and add a new snapshot"
         );
         for (name, &retired) in &contract.retired_pickup_values {
             assert!(contract.pickup_values.contains(name));

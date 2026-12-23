@@ -51,7 +51,9 @@ For the first rollout, put both declarations in place before installing a build 
 checkout that runs each enrolled scheduler to include the new preflight before publishing a
 version-1 install receipt; older scheduler scripts do not check the contract.
 
-When changing the contract, raise its version and add a new test snapshot. Before removing a
+Adding optional fields to `launcher_fields` keeps contract version 1 and leaves its test snapshot
+unchanged (owner decision `docket-q-659d19e4b869019b`). Removing or changing a listed field, or
+making any other contract change, requires a new version and a new test snapshot. Before removing a
 pickup value, list it in `retired_pickup_values` with the retirement version. Keep the old spelling
 working and listed for that release. Remove it only in a later version.
 
