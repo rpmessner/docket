@@ -9,7 +9,7 @@ mod tests {
     use docket_core::slots::{
         admission::AdmissionGrant,
         collision::{Blocker, CollisionVerdict, Missing, PullPin},
-        history::{Event as HistoryEvent, History as CollisionHistory},
+        history::{Event as HistoryEvent, History as CollisionHistory, WaitLine},
     };
     use serde::{Deserialize, Serialize};
     use std::{
@@ -752,6 +752,189 @@ mod tests {
              - Branch: {branch}\n- Base SHA: {base}\n- Coordinator: t1\n- Author: coordinator\n{ending}",
                 tree.display()
             ),
+        );
+    }
+
+    #[test]
+    fn a_build_prepared_after_retire_keep_gets_a_new_grant() {
+        rebuilt_ticket("fix_round", true);
+    }
+
+    #[test]
+    fn a_build_prepared_after_abandon_does_not_inherit_old_paths() {
+        rebuilt_ticket("resume", false);
+    }
+
+    fn rebuilt_ticket(old_job: &str, retired: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let (ticket, branch, tree) = started_collision_build(&home, &root, &base, false);
+        write_fixture(&tree.join("shared.rs"), "old work");
+        git(&tree, &["add", "shared.rs"]);
+        git(&tree, &["commit", "-qm", "old work"]);
+        herdr_turn(&home, &ticket, "done", 42, 1);
+        read(&home, &root);
+        ok(&home, &root, &["slot", "ask", &ticket, old_job]);
+        assert_eq!(read(&home, &root).granted[0].job, old_job);
+        herdr(&home, &[]);
+        git(&root, &["worktree", "remove", tree.to_str().unwrap()]);
+        let old_stage = if retired {
+            git(
+                &root,
+                &["branch", "-m", &branch, &format!("archive/{branch}")],
+            );
+            "retire --keep follow-up"
+        } else {
+            git(&root, &["branch", &format!("wip/{ticket}-old"), &branch]);
+            "abandoned attempt"
+        };
+        ok(
+            &home,
+            &root,
+            &["update", &ticket, "--body", super::fixtures::proposal()],
+        );
+        let now = jiff::Timestamp::now();
+        age_wait_history(
+            &home,
+            now.checked_sub(jiff::Span::new().seconds(30)).unwrap(),
+        );
+        let ended_at = now.checked_sub(jiff::Span::new().seconds(20)).unwrap();
+        let prepared_at = now.checked_sub(jiff::Span::new().seconds(10)).unwrap();
+        let new_branch = format!("feat/{ticket}-new");
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-qb",
+                &new_branch,
+                tree.to_str().unwrap(),
+                &base,
+            ],
+        );
+        let stages = format!(
+            "- Stage log: {{\"at\":\"{ended_at}\",\"kind\":\"stage\",\"to\":\"end\",\"evidence\":\"{old_stage}\"}}\n\
+             - Stage log: {{\"at\":\"{prepared_at}\",\"kind\":\"stage\",\"from\":\"select\",\"to\":\"prepare\",\"graph\":\"allowed\"}}\n"
+        );
+        if !retired {
+            build_loop(&root, &ticket, &branch, &tree, &base, &stages);
+            let unverified = read(&home, &root);
+            assert!(unverified.granted.iter().all(|grant| grant.job == old_job));
+            assert!(
+                lines(&home)
+                    .iter()
+                    .any(|line| line.event == "revoked" && line.job == old_job)
+            );
+        }
+        build_loop(&root, &ticket, &new_branch, &tree, &base, &stages);
+        let shown = read(&home, &root);
+        assert_eq!(tickets(&shown.granted), [ticket.as_str()], "{shown:?}");
+        let grant = &shown.granted[0];
+        assert_eq!(grant.job, "new", "{shown:?}");
+        let pin = grant.admission.as_ref().unwrap();
+        assert!(
+            !pin.footprint.complete,
+            "prose intent is still unknown: {pin:?}"
+        );
+        assert!(pin.footprint.paths.is_empty(), "{pin:?}");
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Granted, &ticket),
+            Some(CollisionVerdict::UnknownFootprint {
+                candidate: true,
+                blockers: vec![]
+            }),
+        );
+        let grant_id = if retired {
+            assert_eq!(read(&home, &root).granted[0].job, "new");
+            pin.id.to_string()
+        } else {
+            grant_with_fresh_paths(&home, &root, &ticket, &tree)
+        };
+        ok(&home, &root, &["slot", "redeem", &ticket, "new", &grant_id]);
+        launch_turn(&home, &ticket, "working", 43, 0, Some(&grant_id));
+        assert_eq!(read(&home, &root).running, Some(1));
+        launch_turn(&home, &ticket, "done", 43, 1, Some(&grant_id));
+        read(&home, &root);
+        ok(&home, &root, &["slot", "ask", &ticket, "fix_round"]);
+        assert_eq!(read(&home, &root).granted[0].job, "fix_round");
+    }
+
+    fn grant_with_fresh_paths(home: &Path, root: &Path, ticket: &str, tree: &Path) -> String {
+        let body = super::fixtures::proposal()
+            .replace("## Touches\n", "## Touches\nPaths:\n- planned.rs\n\n");
+        ok(home, root, &["update", ticket, "--body", &body]);
+        write_fixture(&tree.join("fresh.rs"), "new work");
+        git(tree, &["add", "fresh.rs"]);
+        git(tree, &["commit", "-qm", "new work"]);
+        assert!(
+            read(home, root).granted.is_empty(),
+            "the old scope must be revoked"
+        );
+        let shown = read(home, root);
+        assert_eq!(tickets(&shown.granted), [ticket], "{shown:?}");
+        let grant = &shown.granted[0];
+        assert_eq!(grant.job, "new");
+        let pin = grant.admission.as_ref().unwrap();
+        assert!(pin.footprint.complete, "{pin:?}");
+        assert_eq!(
+            pin.footprint.paths,
+            ["fresh.rs".to_owned(), "planned.rs".to_owned()].into()
+        );
+        pin.id.to_string()
+    }
+
+    fn age_wait_history(home: &Path, at: jiff::Timestamp) {
+        let history = home.join(".local/share/docket/wait-history.jsonl");
+        let prior = std::fs::read_to_string(&history).unwrap();
+        let prior = prior
+            .lines()
+            .map(|line| {
+                let mut line: WaitLine = serde_json::from_str(line).unwrap();
+                line.at = at;
+                serde_json::to_string(&line).unwrap()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        write_fixture(&history, format!("{prior}\n"));
+    }
+
+    #[test]
+    fn unknown_candidates_serialize_on_the_same_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let ticket = go(&home, &root, &[]);
+        assert_eq!(read(&home, &root).next, [ticket.as_str()]);
+        let other = go(&home, &root, &[]);
+        let shown = read(&home, &root);
+        assert_eq!(shown.next, [ticket.as_str()]);
+        let CollisionVerdict::UnknownFootprint {
+            candidate: true,
+            blockers,
+        } = &shown.collision_waits[&other]
+        else {
+            panic!("{shown:?}")
+        };
+        assert_eq!(
+            blockers
+                .iter()
+                .map(|blocker| blocker.source.as_str())
+                .collect::<Vec<_>>(),
+            [ticket.as_str()]
+        );
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Granted, &ticket),
+            Some(CollisionVerdict::UnknownFootprint {
+                candidate: true,
+                blockers: vec![]
+            }),
         );
     }
 
