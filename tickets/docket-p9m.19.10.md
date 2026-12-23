@@ -2,7 +2,7 @@
 id: docket-p9m.19.10
 title: "Collisions: an unknown footprint may start alone"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "publish"
+closed: 2026-12-22
+close_reason: "Merged as pull request 512: with collision enforcement on, a ticket with no Paths list may start alone on an idle target with an unknown claim, which blocks every other ticket until it finishes; the formal check requires it."
+stage: "end"
 ---
 
 ## For you

@@ -111,6 +111,7 @@ struct Excluded {
     in_review: usize,
     waiting_on_you: usize,
     waiting_for_slot: usize,
+    unclaimed: usize,
     building: usize,
     #[serde(flatten)]
     stopped: BTreeMap<&'static str, usize>,
@@ -346,6 +347,8 @@ fn write_slot_result(
             #[serde(skip_serializing_if = "Option::is_none")]
             launch: Option<&'a Launch>,
             #[serde(skip_serializing_if = "Option::is_none")]
+            id: Option<usize>,
+            #[serde(skip_serializing_if = "Option::is_none")]
             admission: Option<&'a AdmissionGrant>,
         }
         let state = match action {
@@ -355,7 +358,15 @@ fn write_slot_result(
             Action::Redeem { .. } => "launching",
             Action::Release { .. } => "freed",
         };
-        let admission = if matches!(action, Action::Redeem { as_self: true, .. }) {
+        let id = if let Action::Redeem {
+            id, as_self: true, ..
+        } = action
+        {
+            Some(id)
+        } else {
+            None
+        };
+        let admission = if id.is_some() {
             reading
                 .lines
                 .iter()
@@ -374,6 +385,7 @@ fn write_slot_result(
             granted,
             waiting,
             launch,
+            id,
             admission,
         })
     } else {
@@ -462,13 +474,12 @@ fn said(
         } => format!(
             "{ticket}: --self build running. It holds its slot until slot release, review or close."
         ),
-        Action::Redeem { ticket, id, .. } => match launch {
-            Some(launch) => format!(
-                "{ticket}: launch {id} reserved at {}.",
-                launch.admission.tip
-            ),
-            None => format!("{ticket}: launch {id} reserved."),
-        },
+        Action::Redeem { ticket, id, .. } => {
+            match launch.and_then(|launch| launch.admission.as_ref()) {
+                Some(pin) => format!("{ticket}: launch {id} reserved at {}.", pin.tip),
+                None => format!("{ticket}: launch {id} reserved."),
+            }
+        }
         Action::LaunchFailed { ticket, id } => {
             format!("{ticket}: launch {id} released; waiting for a slot.")
         }
@@ -524,9 +535,12 @@ fn queue<'a>(
                 next.push(ticket.id.as_str());
                 continue;
             }
-            Pickup::Unclaimed | Pickup::WaitingForSlot | Pickup::Granted => {
+            Pickup::Unclaimed | Pickup::WaitingForSlot | Pickup::Granted
+                if waiting.contains(ticket.id.as_str()) =>
+            {
                 &mut counts.waiting_for_slot
             }
+            Pickup::Unclaimed | Pickup::WaitingForSlot | Pickup::Granted => &mut counts.unclaimed,
             Pickup::Map => continue,
         };
         *count = count.saturating_add(1);
@@ -608,7 +622,7 @@ fn text(
         writeln!(
             out,
             "{}: launch {} awaiting start confirmation.",
-            launch.ticket, launch.admission.id
+            launch.ticket, launch.id
         )?;
     }
     for (ticket, verdict) in notes.collision_waits {
@@ -814,6 +828,7 @@ mod tests {
             slot: Slot::Guaranteed,
             at,
             expires: at,
+            id: 1,
             admission: None,
         };
         let runs = [Ungranted {

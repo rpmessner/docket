@@ -2,7 +2,7 @@
 id: docket-1ph.13
 title: "Mac: Ask about this opens the chat but says it could not focus it"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-22
+close_reason: "Merged as pull request 511: on the Mac, Ask about this finds Herdr when docket is opened from the Dock, where launchd's PATH lacks Homebrew."
+stage: "end"
 ---
 
 ## For you
