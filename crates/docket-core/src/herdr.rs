@@ -834,6 +834,25 @@ pub fn snapshot() -> io::Result<Snapshot> {
     live_snapshot(&snapshot_client()?)
 }
 
+pub(crate) fn send_back_snapshot() -> io::Result<Snapshot> {
+    let hc = snapshot_client()?;
+    live_snapshot(&hc).or_else(|error| {
+        // A terminal can disappear between ls and get. Start over once so
+        // a notice still requires a complete observation, not a partial roster.
+        if error
+            .get_ref()
+            .and_then(|cause| cause.downcast_ref::<Refused>())
+            .is_some_and(|Refused(reason)| {
+                matches!(*reason, "terminal not found" | "terminal finished")
+            })
+        {
+            live_snapshot(&hc)
+        } else {
+            Err(error)
+        }
+    })
+}
+
 fn live_snapshot(hc: &Client) -> io::Result<Snapshot> {
     let deadline = scan_deadline(Duration::from_secs(5))?;
     let listing: Listing = snapshot_query(hc, &["ls", "--json"], deadline)?;
