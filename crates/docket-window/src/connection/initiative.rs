@@ -1,5 +1,5 @@
 use crate::{
-    Shell,
+    Shell, kit,
     theme::{Icon, Theme},
     view::FooterFit,
 };
@@ -12,6 +12,39 @@ use docket_core::{
 };
 use gpui::{Div, div, prelude::*, px, rgb};
 use std::path::Path;
+
+fn initiative_button(
+    t: Theme,
+    fit: FooterFit,
+    narrow: bool,
+    verb: &str,
+    title: &str,
+    suffix: &str,
+    state: kit::State,
+) -> gpui::Stateful<Div> {
+    let label = format!("{verb} {title} {suffix}");
+    #[cfg(test)]
+    let target = label.clone();
+    let id = "initiative-action";
+    let button = if fit.short_title() {
+        let title = if fit.measuring_action_floor() {
+            ""
+        } else {
+            title
+        };
+        kit::secondary_with_fitted_title(t, id, verb, title, suffix, state)
+            .when(narrow, |b| b.px(px(4.)))
+    } else {
+        super::footer_button(t, id, label, state, narrow, fit.stacked)
+    };
+    button.when(state == kit::State::Disabled, |b| {
+        b.opacity(1.)
+            .text_color(rgb(t.colors[0]))
+            .bg(rgb(t.wash(t.colors[0], 10)))
+            .border_color(rgb(t.wash(t.colors[0], 35)))
+            .map(crate::hit!(target))
+    })
+}
 
 struct Coverage {
     label: &'static str,
@@ -216,11 +249,9 @@ impl Shell {
     pub(crate) fn initiative_line(
         &self,
         fit: FooterFit,
-        wrap: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        use crate::kit;
         let id = self.selected_initiative()?;
         let root = self.checkout_root()?;
         let link = self.scoped_link(root, id)?;
@@ -228,33 +259,18 @@ impl Shell {
         let title = &self.repo()?.get(id)?.title;
         let key = (link.main.clone(), id.to_owned());
         let narrow = self.narrow_window();
-        let row = super::footer_action_row(narrow, wrap);
+        let row = super::footer_action_row(narrow, fit.stacked);
         let message =
             |id, text: String| super::message_with_detail(id, text.clone(), text, fit, t, cx);
-        let button = |label: String, state| {
-            #[cfg(test)]
-            let target = label.clone();
-            super::footer_button(t, "initiative-action", label, state, narrow, wrap).when(
-                state == kit::State::Disabled,
-                |b| {
-                    b.opacity(1.)
-                        .text_color(rgb(t.colors[0]))
-                        .bg(rgb(t.wash(t.colors[0], 10)))
-                        .border_color(rgb(t.wash(t.colors[0], 35)))
-                        .map(crate::hit!(target))
-                },
-            )
-        };
+        let button =
+            |verb, suffix, state| initiative_button(t, fit, narrow, verb, title, suffix, state);
         let pending = match self.connections.scoped_pending.get(&key) {
             Some(State::Starting) => Some("Starting"),
             Some(State::Focusing) => Some("Focusing"),
             _ => None,
         };
         if let Some(verb) = pending {
-            return Some(row.child(button(
-                format!("{verb} {title} coordinator…"),
-                kit::State::Disabled,
-            )));
+            return Some(row.child(button(verb, "coordinator…", kit::State::Disabled)));
         }
         let mut summary = coverage.detail(link);
         let verb = match coverage.action {
@@ -294,10 +310,15 @@ impl Shell {
         let root = root.to_owned();
         let id = id.to_owned();
         let original = link.clone();
+        let detail = if fit.short_title() {
+            format!("{verb} {title} coordinator · {summary}")
+        } else {
+            summary
+        };
         Some(
             row.child(
-                button(format!("{verb} {title} coordinator"), kit::State::Rest)
-                    .tooltip(move |_, cx| cx.new(|_| super::Tip(summary.clone(), t)).into())
+                button(verb, "coordinator", kit::State::Rest)
+                    .tooltip(move |_, cx| cx.new(|_| super::Tip(detail.clone(), t)).into())
                     .map(crate::hit!("scope action"))
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         if shell.checkout_root() == Some(&root)
