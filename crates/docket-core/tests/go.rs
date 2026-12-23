@@ -1300,6 +1300,78 @@ mod tests {
     }
 
     #[test]
+    fn date_hold_is_clearable_at_its_deadline_without_releasing() {
+        use docket_core::{
+            Role::Owner,
+            stalled::{Accounted, Evidence, board_account_at},
+        };
+        #[derive(serde::Deserialize)]
+        struct DateDiagnostic {
+            id: String,
+            clearable: bool,
+            waits_on: String,
+            reset_at: String,
+            condition: Option<String>,
+        }
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).expect("load");
+        load().edit_go("test-1", true, Some(Owner)).expect("go");
+        let deadline = "2099-01-01T00:00:00Z";
+        let target = "until:2099-01-01T00:00:00Z";
+        load()
+            .hold("test-1", "Wait for measurement", target, "t1", &[])
+            .expect("date hold");
+
+        let repo = load();
+        let holds = repo.observed_holds(&[]);
+        let evidence = Evidence {
+            holds: Some(&holds),
+            ..Evidence::default()
+        };
+        let before = "2098-12-31T23:59:59.999999999Z".parse().unwrap();
+        let (states, stale) = board_account_at(&repo, &evidence, before);
+        assert!(stale.is_empty());
+        assert!(states["test-1"].problem("test-1").is_none());
+
+        let (states, stale) = board_account_at(&repo, &evidence, deadline.parse().unwrap());
+        assert_eq!(stale.len(), 1);
+        let row: DateDiagnostic =
+            serde_json::from_str(&serde_json::to_string(&stale[0]).unwrap()).unwrap();
+        assert_eq!(row.id, "test-1");
+        assert!(row.clearable);
+        assert_eq!(row.waits_on, target);
+        assert_eq!(row.reset_at, deadline);
+        assert_eq!(row.condition, None);
+        assert!(matches!(
+            states["test-1"],
+            Accounted::Held {
+                clearable: Some(true),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_date_hold_with_conflicting_deadlines_is_unreadable() {
+        use docket_core::{Role::Owner, pickup::Hold};
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).expect("load");
+        load().edit_go("test-1", true, Some(Owner)).expect("go");
+        load()
+            .hold("test-1", "Wait", "until:2099-01-01T00:00:00Z", "t1", &[])
+            .expect("date hold");
+        let path = root.join(".git/docket/hold/test-1");
+        let mut record: Hold = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        record.recheck.as_mut().unwrap().reset_at = Some("2000-01-01T00:00:00Z".into());
+        serde_json::to_writer(fs::File::create(&path).unwrap(), &record).unwrap();
+        let repo = load();
+        assert!(repo.unreadable_hold("test-1"));
+        assert!(repo.observed_holds(&[]).is_empty());
+    }
+
+    #[test]
     fn a_condition_hold_cannot_assert_its_own_clearability_on_disk() {
         use docket_core::{
             Role::Owner,

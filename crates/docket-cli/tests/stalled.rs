@@ -143,7 +143,7 @@ esac
 body=docket-dnc.37.3
 branch=docket-dnc.380
 if [ -s pull ]; then body=docket-dnc.380; branch=docket-dnc.37.3; fi
-echo '[{"number":7,"body":"Tickets: '"$body"'.","files":[],"title":"Rebuild index","headRefName":"feat/'"$branch"'-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'"#,
+echo '[{"number":7,"body":"See '"$body"'.","files":[],"title":"Rebuild index","headRefName":"feat/'"$branch"'-index","headRefOid":"abcdef1234567890abcdef1234567890abcdef12","baseRefName":"main","url":"https://github.com/demo/alpha/pull/7","createdAt":"2026-12-13T11:24:38Z","isDraft":false,"mergeable":"MERGEABLE","statusCheckRollup":[]}]'"#,
             ),
         ] {
             let path = root.join(name);
@@ -1801,7 +1801,7 @@ esac"#,
     }
 
     #[test]
-    fn pull_reviews_a_ticket_only_through_branch_title_or_its_file() {
+    fn pull_reviews_a_ticket_only_through_branch_or_tickets_line() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture(root);
@@ -1820,7 +1820,7 @@ cat listing.json"#,
         for (listing, kind) in [
             (
                 pull("feat/other", "Unrelated", "Tickets: docket-dnc.37.3.", ""),
-                "stalled",
+                "in_review",
             ),
             (
                 pull("feat/other", "Unrelated", "See docket-dnc.37.3.", ""),
@@ -1828,7 +1828,7 @@ cat listing.json"#,
             ),
             (
                 pull("feat/other", "Ship docket-dnc.37.3", "", ""),
-                "in_review",
+                "stalled",
             ),
             (
                 pull(
@@ -1837,7 +1837,7 @@ cat listing.json"#,
                     "",
                     r#"{"path":"tickets/docket-dnc.37.3.md"}"#,
                 ),
-                "in_review",
+                "stalled",
             ),
             (pull("feat/docket-dnc.37.31-index", "", "", ""), "stalled"),
         ] {
