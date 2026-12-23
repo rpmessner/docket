@@ -207,6 +207,8 @@ mod tests {
         free: Option<usize>,
         #[serde(default)]
         ungranted: Vec<Ungranted>,
+        #[serde(default)]
+        launching: Vec<Launched>,
         ids: Option<Vec<String>>,
         excluded: Option<Excluded>,
     }
@@ -230,6 +232,14 @@ mod tests {
         slot: String,
         at: String,
         expires: String,
+        id: usize,
+        admission: Option<AdmissionGrant>,
+    }
+
+    #[derive(Debug, Deserialize, Eq, PartialEq)]
+    struct Launched {
+        ticket: String,
+        id: usize,
         admission: Option<AdmissionGrant>,
     }
 
@@ -1147,6 +1157,53 @@ mod tests {
         ok(&home, &root, &["slot", "launch-failed", &a, &id]);
         assert_eq!(read(&home, &root).next, [b]);
         assert!(!on(&home, &root, &args).output().unwrap().status.success());
+    }
+
+    #[test]
+    fn an_expired_enforced_grant_cannot_launch_after_its_slot_is_reassigned() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        configure(
+            &home,
+            &[&root],
+            "collision_enforce = [\"docket\"]\n[builds]\nglobal = 1\n",
+        );
+        pull_roster(&home, &[]);
+        let first = collision_ticket(&home, &root, "shared.rs", "1");
+        let original = read(&home, &root);
+        assert_eq!(tickets(&original.granted), [&first]);
+        let grant = &original.granted[0];
+        let pin = grant.admission.as_ref().unwrap();
+        let second = collision_ticket(&home, &root, "shared.rs", "0");
+
+        // Age the grant in the fixture instead of waiting ten minutes.
+        let history = CollisionHistory::new(&home.join(".local/share/docket"));
+        let mut rows = history.read().unwrap();
+        for row in &mut rows {
+            if row.event == HistoryEvent::Granted && row.ticket == first {
+                row.at = "2000-01-01T00:00:00Z".parse().unwrap();
+            }
+        }
+        File::create(history.path()).unwrap();
+        history.append(&rows).unwrap();
+        assert_eq!(read(&home, &root).next, Vec::<String>::new());
+        assert!(
+            lines(&home)
+                .iter()
+                .any(|line| line.ticket == first && line.event == "lapsed")
+        );
+        assert_eq!(read(&home, &root).next, [second.as_str()]);
+
+        let id = grant.id.to_string();
+        let err = refused(&home, &root, &["slot", "redeem", &first, &grant.job, &id]);
+        assert!(err.contains("no matching unused grant"), "{err}");
+        assert_eq!(read(&home, &root).next, [second.as_str()]);
+        assert_eq!(
+            grant.id, pin.id,
+            "both modes expose the same grant ID field"
+        );
     }
 
     #[test]
@@ -2519,6 +2576,93 @@ esac
             .filter(|line| line.event == "seen")
             .count();
         assert_eq!(seen, 1, "seen once per pause");
+    }
+
+    #[test]
+    fn a_held_grant_cannot_launch_after_its_slot_is_reassigned() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        project(&home, &root, "apple");
+        configure(&home, &[&root], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let first = go(&home, &root, &[]);
+        let original = read(&home, &root);
+        assert_eq!(tickets(&original.granted), [&first]);
+        let grant = &original.granted[0];
+        assert!(grant.admission.is_none());
+
+        let second = go(&home, &root, &[]);
+        ok(&home, &root, &["hold", &first, "--reason", "Wait"]);
+        assert_eq!(read(&home, &root).next, [second.as_str()]);
+
+        let err = refused(
+            &home,
+            &root,
+            &["slot", "redeem", &first, &grant.job, &grant.id.to_string()],
+        );
+        assert!(err.contains("no matching unused grant"), "{err}");
+        let after = read(&home, &root);
+        assert_eq!(tickets(&after.granted), [&second]);
+        assert_eq!(after.running, Some(0));
+    }
+
+    #[test]
+    fn a_plain_redeemed_slot_survives_replay_until_returned_or_started() {
+        #[derive(Deserialize)]
+        struct Receipt {
+            state: String,
+            launch: Launched,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        project(&home, &root, "apple");
+        configure(&home, &[&root], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let ticket = go(&home, &root, &[]);
+        let first = read(&home, &root).granted.remove(0);
+        let id = first.id.to_string();
+        let redeem = ["slot", "redeem", &ticket, &first.job, &id, "--json"];
+        let receipt: Receipt = serde_json::from_slice(&ok(&home, &root, &redeem)).unwrap();
+        assert_eq!(receipt.state, "launching");
+        assert_eq!(
+            receipt.launch,
+            Launched {
+                ticket: ticket.clone(),
+                id: first.id,
+                admission: None
+            }
+        );
+        let in_flight = read(&home, &root);
+        assert_eq!(in_flight.launching, [receipt.launch]);
+        assert_eq!(in_flight.free, Some(0));
+        assert!(in_flight.granted.is_empty());
+        assert!(refused(&home, &root, &redeem).contains("no matching unused grant"));
+
+        ok(&home, &root, &["slot", "launch-failed", &ticket, &id]);
+        let replacement = read(&home, &root);
+        assert_eq!(replacement.launching, []);
+        let next = &replacement.granted[0];
+        assert_ne!(next.id, first.id);
+        assert!(refused(&home, &root, &redeem).contains("no matching unused grant"));
+        let next_id = next.id.to_string();
+        ok(
+            &home,
+            &root,
+            &["slot", "redeem", &ticket, &next.job, &next_id],
+        );
+        launch_turn(&home, &ticket, "working", 42, 1, Some(&next_id));
+        let running = read(&home, &root);
+        assert_eq!(running.running, Some(1));
+        assert_eq!(running.free, Some(0));
+        assert_eq!(running.launching, []);
+        assert!(running.ungranted.is_empty());
+        assert!(
+            refused(&home, &root, &["slot", "launch-failed", &ticket, &next_id])
+                .contains("no matching launch")
+        );
     }
 
     // Counting everything (docket-nwi.13): finishing asks, design rounds,
