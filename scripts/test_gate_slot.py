@@ -131,7 +131,7 @@ runpy.run_path(script, run_name="__main__")
             self.assertEqual(self.read_line(reader), b"check-started\n")
             self.assertEqual(waiter.wait(timeout=10), 0)
             self.assertEqual(reader.read(), b"")
-            self.assertEqual(waiter.stderr.read(), b"")
+            self.assertRegex(waiter.stderr.read(), rb"\Agate: total \d+s \(including slot wait\)\n\Z")
 
     def test_check_does_not_inherit_admission_fd(self):
         read_fd, write_fd = os.pipe()
@@ -169,7 +169,9 @@ else:
         holder.wait(timeout=10)
         self.assertEqual(waiter.wait(timeout=10), 3)
         self.assertEqual(waiter.stdout.read(), b"check-started\n")
-        self.assertRegex(waiter.stderr.read(), rb"^gate: slot 1 of 1 after \d+s wait\n\Z")
+        self.assertRegex(waiter.stderr.read(),
+                         rb"\Agate: slot 1 of 1 after \d+s wait\n"
+                         rb"gate: total \d+s \(including slot wait\)\n\Z")
 
     def test_waiters_run_in_arrival_order(self):
         holder = self.start("sh", "-c", "echo ready; read _")
@@ -210,7 +212,11 @@ else:
         holder.stdin.close()
         holder.wait(timeout=10)
         self.assertEqual(third.wait(timeout=10), 0)
-        self.assertRegex(third.stderr.read().decode(), r"^gate: slot 1 of 1 after \d+s wait\n$")
+        self.assertRegex(
+            third.stderr.read().decode(),
+            r"\Agate: slot 1 of 1 after \d+s wait\n"
+            r"gate: total \d+s \(including slot wait\)\n\Z",
+        )
 
     def start_queued(self, place):
         waiter = self.start("true")
@@ -254,7 +260,8 @@ else:
                                'echo "$DOCKET_GATE_SLOT"; echo check-stderr >&2; exit 3'],
                               env=self.env, capture_output=True, timeout=10)
         self.assertEqual((done.returncode, done.stdout), (3, b"0\n"))
-        self.assertRegex(done.stderr, rb"^gate: slot 1 of 1 after \d+s wait\ncheck-stderr\n\Z")
+        self.assertRegex(done.stderr, rb"\Agate: slot 1 of 1 after \d+s wait\ncheck-stderr\n"
+                                      rb"gate: total \d+s \(including slot wait\)\n\Z")
 
     def test_refuses_without_a_command(self):
         done = subprocess.run([sys.executable, str(SCRIPT)], env=self.env, capture_output=True, check=False)

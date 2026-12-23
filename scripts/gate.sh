@@ -8,10 +8,11 @@ if [ -z "${DOCKET_GATE_SLOT:-}" ]; then
 fi
 
 step() {
-	local name=$1 start=$SECONDS
+	local name=$1 start=$SECONDS status=0
 	shift
-	"$@"
+	"$@" || status=$?
 	echo "gate: $name $((SECONDS - start))s" >&2
+	return "$status"
 }
 
 step fmt command /usr/sbin/mise exec -- cargo fmt --all --check
