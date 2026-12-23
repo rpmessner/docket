@@ -21,6 +21,7 @@ mod dock_badge;
 mod docket_web_shots;
 mod finished;
 mod footer_menus;
+mod graph_backlog;
 mod graph_factory;
 mod graph_fit;
 mod graph_input;
