@@ -6,6 +6,7 @@ use docket_core::{
 use std::{collections::BTreeSet, env};
 
 const ACTION: &str = "Open build in Herdr test-1.1";
+const TIP: &str = "Tooltip Open build in Herdr";
 
 #[test]
 fn remote_build_joins_the_building_lane_without_changing_slot_or_capacity_counts() {
@@ -68,8 +69,8 @@ esac"#,
     bin
 }
 
-fn approved_work() -> Session {
-    let mut s = Session::sized(1198., 960.);
+fn approved_work(width: f32) -> Session {
+    let mut s = Session::sized(width, 960.);
     let root = s.dir.path().join("alpha");
     let proposal = COMPLETE
         .replace("test-1", "test-1.2")
@@ -100,7 +101,7 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
     }
 
     let bin = env::temp_dir();
-    let mut s = approved_work();
+    let mut s = approved_work(1198.);
     assert!(
         !s.visible(ACTION),
         "unknown presence should reserve no action"
@@ -183,6 +184,184 @@ fn build_shortcut_focuses_from_cards_and_reports_a_stale_press_without_launching
         !bin.join("unexpected").exists(),
         "shortcut must only read or focus"
     );
+}
+
+#[test]
+fn build_shortcut_enter_focuses_herdr_once() {
+    if env::var_os("DOCKET_WAKE_TEST").is_none() {
+        wake::run_isolated(
+            "open_build_enter",
+            "input_tests::open_build::build_shortcut_enter_focuses_herdr_once",
+            &recording_build(),
+        );
+        return;
+    }
+
+    let focused = env::temp_dir().join("focused");
+    for pane in ["Board", "Graph"] {
+        let mut s = approved_work(1198.);
+        refresh(&mut s);
+        if pane == "Graph" {
+            s.graph();
+        }
+        tab_to_shortcut(&mut s, pane);
+        assert!(!focused.exists(), "{pane}: focus must not activate");
+        s.list_key("enter");
+        s.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        }));
+        assert_eq!(
+            fs::read_to_string(&focused).unwrap_or_default(),
+            "do agent.focus --terminal t7\n",
+            "{pane}: one Enter"
+        );
+        assert_eq!(s.state().selection, None, "{pane}: no card activation");
+        fs::remove_file(&focused).unwrap();
+    }
+}
+
+#[test]
+fn board_tabs_between_cards_via_the_local_build_shortcut() {
+    if env::var_os("DOCKET_WAKE_TEST").is_none() {
+        wake::run_isolated(
+            "open_build_board_order",
+            "input_tests::open_build::board_tabs_between_cards_via_the_local_build_shortcut",
+            &recording_build(),
+        );
+        return;
+    }
+
+    for width in [1198., 658.] {
+        let mut s = approved_work(width);
+        let mut observation = crate::open_build::Observation::read(docket_core::herdr::snapshot());
+        observation
+            .shortcuts
+            .insert("test-1.2".into(), BuildShortcut::Remote("studio".into()));
+        s.shell.update(&mut s.app, |shell, _| {
+            shell.set_build_observation(observation);
+        });
+        s.draw();
+        assert!(s.visible("Runs on studio"));
+        let next = focus_target(&mut s, "test-1.2");
+        let card = focus_target(&mut s, "test-1.1");
+        assert_ne!(card, next);
+        s.list_key("tab");
+        assert!(s.visible(TIP), "{width}: card to shortcut");
+        let shortcut = focused(&mut s);
+        s.list_key("tab");
+        assert_eq!(focused(&mut s), next, "{width}: shortcut to next card");
+        s.list_key("shift-tab");
+        assert_eq!(focused(&mut s), shortcut, "{width}: back to shortcut");
+        s.list_key("shift-tab");
+        assert_eq!(focused(&mut s), card, "{width}: back to first card");
+    }
+}
+
+#[test]
+fn graph_tabs_through_the_toolbar_after_dismissing_batch_preview() {
+    if env::var_os("DOCKET_WAKE_TEST").is_none() {
+        wake::run_isolated(
+            "open_build_graph_order",
+            "input_tests::open_build::graph_tabs_through_the_toolbar_after_dismissing_batch_preview",
+            &recording_build(),
+        );
+        return;
+    }
+
+    for (width, following) in [(1198., "Switch queue"), (658., "Pairing")] {
+        let mut s = approved_work(width);
+        refresh(&mut s);
+        s.graph();
+        let next = focus_target(&mut s, following);
+        let toolbar = ["Epic map", "1 of 1", "Zoom out", "Zoom in", "Fit"]
+            .map(|label| (label, focus_target(&mut s, label)));
+        focus_target(&mut s, "This epic · Approve 1");
+        assert!(
+            !s.visible(ACTION),
+            "{width}: batch preview hides the shortcut"
+        );
+        for (label, stop) in toolbar {
+            s.list_key("tab");
+            assert_eq!(focused(&mut s), stop, "{width}: {label}");
+            assert!(s.visible(ACTION), "{width}: batch preview should be gone");
+            assert!(!s.visible(TIP), "{width}: still in toolbar");
+        }
+        s.list_key("tab");
+        s.list_key("enter");
+        assert_eq!(
+            s.clipboard().as_deref(),
+            Some("test-1"),
+            "{width}: Copy epic id"
+        );
+        s.list_key("tab");
+        assert!(s.visible(TIP), "{width}: toolbar to shortcut");
+        let shortcut = focused(&mut s);
+        s.list_key("tab");
+        assert_eq!(focused(&mut s), next, "{width}: shortcut to {following}");
+        assert!(!s.visible(TIP));
+        s.list_key("shift-tab");
+        assert_eq!(focused(&mut s), shortcut, "{width}: back to shortcut");
+    }
+}
+
+#[test]
+fn build_shortcut_focus_tooltip_is_one_line() {
+    if env::var_os("DOCKET_WAKE_TEST").is_none() {
+        wake::run_isolated(
+            "open_build_tooltip",
+            "input_tests::open_build::build_shortcut_focus_tooltip_is_one_line",
+            &recording_build(),
+        );
+        return;
+    }
+
+    for width in [1198., 658.] {
+        for pane in ["Board", "Graph"] {
+            let mut s = approved_work(width);
+            refresh(&mut s);
+            if pane == "Graph" {
+                s.graph();
+            }
+            tab_to_shortcut(&mut s, pane);
+            let tip = s.bounds(TIP);
+            assert!(tip.size.height <= px(38.), "{pane}, {width}: {tip:?}");
+        }
+    }
+}
+
+fn tab_to_shortcut(s: &mut Session, pane: &str) {
+    if pane == "Board" {
+        focus_target(s, "test-1.1");
+        s.list_key("tab");
+    } else {
+        focus_target(s, "Fit");
+        for _ in 0..32 {
+            s.list_key("tab");
+            if s.visible(TIP) {
+                return;
+            }
+        }
+    }
+    assert!(s.visible(TIP), "{pane}: keyboard must reach shortcut");
+}
+
+fn focus_target(s: &mut Session, label: &str) -> gpui::FocusHandle {
+    let button = s.bounds(label).center();
+    s.press(button.x.into(), button.y.into());
+    let outside = point(px(1.), px(1.));
+    s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+        position: outside,
+        ..Default::default()
+    }));
+    s.draw();
+    s.release(1., 1.);
+    focused(s)
+}
+
+fn focused(s: &mut Session) -> gpui::FocusHandle {
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| w.focused(cx).unwrap())
+        .unwrap()
 }
 
 fn refresh(s: &mut Session) {
