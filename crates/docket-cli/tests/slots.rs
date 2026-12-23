@@ -207,7 +207,16 @@ mod tests {
         free: Option<usize>,
         #[serde(default)]
         ungranted: Vec<Ungranted>,
+        #[serde(default)]
+        launching: Vec<Launched>,
         ids: Option<Vec<String>>,
+        excluded: Option<Excluded>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Excluded {
+        waiting_for_slot: usize,
+        unclaimed: usize,
     }
 
     #[derive(Debug, Deserialize)]
@@ -223,6 +232,14 @@ mod tests {
         slot: String,
         at: String,
         expires: String,
+        id: usize,
+        admission: Option<AdmissionGrant>,
+    }
+
+    #[derive(Debug, Deserialize, Eq, PartialEq)]
+    struct Launched {
+        ticket: String,
+        id: usize,
         admission: Option<AdmissionGrant>,
     }
 
@@ -1134,6 +1151,53 @@ mod tests {
     }
 
     #[test]
+    fn an_expired_enforced_grant_cannot_launch_after_its_slot_is_reassigned() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        configure(
+            &home,
+            &[&root],
+            "collision_enforce = [\"docket\"]\n[builds]\nglobal = 1\n",
+        );
+        pull_roster(&home, &[]);
+        let first = collision_ticket(&home, &root, "shared.rs", "1");
+        let original = read(&home, &root);
+        assert_eq!(tickets(&original.granted), [&first]);
+        let grant = &original.granted[0];
+        let pin = grant.admission.as_ref().unwrap();
+        let second = collision_ticket(&home, &root, "shared.rs", "0");
+
+        // Age the grant in the fixture instead of waiting ten minutes.
+        let history = CollisionHistory::new(&home.join(".local/share/docket"));
+        let mut rows = history.read().unwrap();
+        for row in &mut rows {
+            if row.event == HistoryEvent::Granted && row.ticket == first {
+                row.at = "2000-01-01T00:00:00Z".parse().unwrap();
+            }
+        }
+        File::create(history.path()).unwrap();
+        history.append(&rows).unwrap();
+        assert_eq!(read(&home, &root).next, Vec::<String>::new());
+        assert!(
+            lines(&home)
+                .iter()
+                .any(|line| line.ticket == first && line.event == "lapsed")
+        );
+        assert_eq!(read(&home, &root).next, [second.as_str()]);
+
+        let id = grant.id.to_string();
+        let err = refused(&home, &root, &["slot", "redeem", &first, &grant.job, &id]);
+        assert!(err.contains("no matching unused grant"), "{err}");
+        assert_eq!(read(&home, &root).next, [second.as_str()]);
+        assert_eq!(
+            grant.id, pin.id,
+            "both modes expose the same grant ID field"
+        );
+    }
+
+    #[test]
     fn launch_failed_refuses_edited_worktrees_even_without_an_observed_start() {
         for commit in [false, true] {
             let (dir, ticket, id) = unobserved_launch();
@@ -1433,6 +1497,15 @@ mod tests {
             exact(&home, HistoryEvent::Collision, &rival)[0].source,
             ticket
         );
+        herdr(&home, &[]);
+        let retry = read(&home, &root);
+        assert_eq!(retry.next, std::slice::from_ref(&ticket));
+        assert_ne!(
+            retry.granted[0].admission.as_ref().unwrap().id.to_string(),
+            id
+        );
+        assert!(retry.collision_waits.contains_key(&rival), "{retry:?}");
+
         git(&tree, &["add", "shared.rs"]);
         git(&tree, &["commit", "-qm", "published"]);
         let head = git(&tree, &["rev-parse", "HEAD"]);
@@ -2496,6 +2569,93 @@ esac
         assert_eq!(seen, 1, "seen once per pause");
     }
 
+    #[test]
+    fn a_held_grant_cannot_launch_after_its_slot_is_reassigned() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        project(&home, &root, "apple");
+        configure(&home, &[&root], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let first = go(&home, &root, &[]);
+        let original = read(&home, &root);
+        assert_eq!(tickets(&original.granted), [&first]);
+        let grant = &original.granted[0];
+        assert!(grant.admission.is_none());
+
+        let second = go(&home, &root, &[]);
+        ok(&home, &root, &["hold", &first, "--reason", "Wait"]);
+        assert_eq!(read(&home, &root).next, [second.as_str()]);
+
+        let err = refused(
+            &home,
+            &root,
+            &["slot", "redeem", &first, &grant.job, &grant.id.to_string()],
+        );
+        assert!(err.contains("no matching unused grant"), "{err}");
+        let after = read(&home, &root);
+        assert_eq!(tickets(&after.granted), [&second]);
+        assert_eq!(after.running, Some(0));
+    }
+
+    #[test]
+    fn a_plain_redeemed_slot_survives_replay_until_returned_or_started() {
+        #[derive(Deserialize)]
+        struct Receipt {
+            state: String,
+            launch: Launched,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        project(&home, &root, "apple");
+        configure(&home, &[&root], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let ticket = go(&home, &root, &[]);
+        let first = read(&home, &root).granted.remove(0);
+        let id = first.id.to_string();
+        let redeem = ["slot", "redeem", &ticket, &first.job, &id, "--json"];
+        let receipt: Receipt = serde_json::from_slice(&ok(&home, &root, &redeem)).unwrap();
+        assert_eq!(receipt.state, "launching");
+        assert_eq!(
+            receipt.launch,
+            Launched {
+                ticket: ticket.clone(),
+                id: first.id,
+                admission: None
+            }
+        );
+        let in_flight = read(&home, &root);
+        assert_eq!(in_flight.launching, [receipt.launch]);
+        assert_eq!(in_flight.free, Some(0));
+        assert!(in_flight.granted.is_empty());
+        assert!(refused(&home, &root, &redeem).contains("no matching unused grant"));
+
+        ok(&home, &root, &["slot", "launch-failed", &ticket, &id]);
+        let replacement = read(&home, &root);
+        assert_eq!(replacement.launching, []);
+        let next = &replacement.granted[0];
+        assert_ne!(next.id, first.id);
+        assert!(refused(&home, &root, &redeem).contains("no matching unused grant"));
+        let next_id = next.id.to_string();
+        ok(
+            &home,
+            &root,
+            &["slot", "redeem", &ticket, &next.job, &next_id],
+        );
+        launch_turn(&home, &ticket, "working", 42, 1, Some(&next_id));
+        let running = read(&home, &root);
+        assert_eq!(running.running, Some(1));
+        assert_eq!(running.free, Some(0));
+        assert_eq!(running.launching, []);
+        assert!(running.ungranted.is_empty());
+        assert!(
+            refused(&home, &root, &["slot", "launch-failed", &ticket, &next_id])
+                .contains("no matching launch")
+        );
+    }
+
     // Counting everything (docket-nwi.13): finishing asks, design rounds,
     // `--self` builds, ungranted turns and slot waits in `stalled`.
 
@@ -2962,6 +3122,183 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         .unwrap();
         ok(home, home, &["go", &created.id, "--owner"]);
         created.id
+    }
+
+    fn stopped_start(home: &Path, id: &str, kind: &str) {
+        assert_eq!(read(home, home).granted[0].job, kind);
+        ok(home, home, &["update", id, "--status", "in_progress"]);
+        herdr(home, &[(id, "working")]);
+        assert_eq!(read(home, home).running, Some(1));
+        herdr(home, &[(id, "done")]);
+        assert!(read(home, home).granted.is_empty());
+        let events: Vec<String> = lines(home)
+            .into_iter()
+            .filter(|line| line.ticket == id)
+            .map(|line| line.event)
+            .collect();
+        assert_eq!(
+            events,
+            ["startable", "waiting", "granted", "started", "freed"]
+        );
+    }
+
+    #[test]
+    fn a_start_with_no_terminal_or_report_rejoins_as_its_original_kind() {
+        for kind in ["new", "design_round"] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            project(&home, &home, "apple");
+            configure(&home, &[&home], "[builds]\nglobal = 1\n");
+            herdr(&home, &[]);
+            let id = if kind == "new" {
+                go(&home, &home, &[])
+            } else {
+                go_design(&home)
+            };
+            stopped_start(&home, &id, kind);
+
+            herdr(&home, &[("other-1", "working")]);
+            let waiting = read(&home, &home);
+            assert!(waiting.granted.is_empty(), "{waiting:?}");
+            assert_eq!(
+                waiting.waiting.first().map(|w| w.ticket.as_str()),
+                Some(id.as_str()),
+                "{kind}: {waiting:?}"
+            );
+            assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+
+            herdr(&home, &[]);
+            let granted = read(&home, &home);
+            assert_eq!(granted.next, [id]);
+            assert_eq!(granted.granted[0].job, kind);
+        }
+    }
+
+    #[test]
+    fn a_stopped_build_with_a_report_stays_out_of_the_line() {
+        for kind in ["design_round", "new"] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            project(&home, &home, "apple");
+            configure(&home, &[&home], "[builds]\nglobal = 1\n");
+            herdr(&home, &[]);
+            let id = if kind == "new" {
+                go(&home, &home, &[])
+            } else {
+                go_design(&home)
+            };
+            stopped_start(&home, &id, kind);
+            let folder = home.join("builds").join(&id);
+            std::fs::create_dir_all(&folder).unwrap();
+            File::create(folder.join("report.md")).unwrap();
+            herdr(&home, &[]);
+
+            let shown = read(&home, &home);
+            assert!(
+                shown.waiting.is_empty() && shown.granted.is_empty(),
+                "{kind}: {shown:?}"
+            );
+            assert!(shown.next.is_empty(), "{shown:?}");
+        }
+    }
+
+    #[test]
+    fn a_reported_design_round_stays_out_until_the_owner_rejects_the_design() {
+        #[derive(Deserialize)]
+        struct DesignQuestion {
+            id: String,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        git(
+            &home,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/demo/alpha.git",
+            ],
+        );
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go_design(&home);
+        stopped_start(&home, &id, "design_round");
+        let folder = home.join("builds").join(&id);
+        std::fs::create_dir_all(&folder).unwrap();
+        File::create(folder.join("report.md")).unwrap();
+        let image = format!(
+            "https://github.com/demo/alpha/blob/{}/{id}/badge/a.png?raw=true",
+            "a".repeat(40)
+        );
+        let options = format!(r#"{{"Blue":{{"badge":["{image}"]}},"Neither":{{}}}}"#);
+        let question: DesignQuestion = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &[
+                "question",
+                "new",
+                "--ticket",
+                &id,
+                "--kind",
+                "design",
+                "--title",
+                "Badge",
+                "--ask",
+                "Which badge?",
+                "--option",
+                "Blue",
+                "--option",
+                "Neither",
+                "--evidence",
+                &image,
+                "--design-options",
+                &options,
+            ],
+        ))
+        .unwrap();
+        herdr(&home, &[]);
+        let pending = read(&home, &home);
+        assert!(
+            pending.waiting.is_empty() && pending.granted.is_empty(),
+            "{pending:?}"
+        );
+
+        ok(
+            &home,
+            &home,
+            &[
+                "question",
+                "answer",
+                &question.id,
+                "--owner",
+                "--pick",
+                "Neither",
+            ],
+        );
+        let rejected = read(&home, &home);
+        assert_eq!(rejected.next, [id]);
+        assert_eq!(rejected.granted[0].job, "design_round");
+    }
+
+    #[test]
+    fn excluded_waiting_for_slot_counts_only_tickets_in_the_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        herdr(&home, &[("other-1", "working")]);
+        let id = go(&home, &home, &[]);
+        configure(&home, &[&home], "");
+        let unranked = read(&home, &home);
+        assert!(unranked.waiting.is_empty(), "{unranked:?}");
+        let excluded = unranked.excluded.unwrap();
+        assert_eq!((excluded.waiting_for_slot, excluded.unclaimed), (0, 1));
+
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let queued = read(&home, &home);
+        assert_eq!(queued.waiting[0].ticket, id);
+        let excluded = queued.excluded.unwrap();
+        assert_eq!((excluded.waiting_for_slot, excluded.unclaimed), (1, 0));
     }
 
     #[test]
