@@ -43,8 +43,15 @@ fn into_pull(
         is_cross_repository,
         body,
         files,
+        changed_files,
     }: OpenPull,
 ) -> Pull {
+    let collision_files = docket_core::slots::collision::Footprint::from_forge(
+        changed_files,
+        files
+            .iter()
+            .map(|f| (f.path.as_str(), f.change_type.as_str())),
+    );
     let mut added = std::collections::BTreeSet::new();
     let files = files
         .iter()
@@ -74,6 +81,7 @@ fn into_pull(
     Pull {
         metadata,
         is_cross_repository,
+        collision_files,
         screenshots: super::images::screenshot_count(&body),
         picture_source: docket_core::evidence::Source::PrAssets,
         body: body.into(),

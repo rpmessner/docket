@@ -30,9 +30,9 @@ reopen, a hand-written ticket, a check warning and a repair that preserves Notes
 ## Risk or cost
 Old scripts that file only a title will fail. Update callers and fixtures before enabling the rule.
 ## Visual change
-No (command line and check text only; the card is slice 3. The spec says Yes here: slice 1 should correct that line or explain it.)
-
-Spec: docs/specs/work-approval.md (pull request https://github.com/rpmessner/docket/pull/173).
+No
 
 ## Notes
 - 2026-12-14 docket: Backlog: Deferred by request
+- 2026-12-21 user: 2026-12-21 coordinator t5cg: moved from the Visual change line so docket reads it as No: command line and check text only; the card is slice 3. The spec says Yes here: slice 1 should correct that line or explain it.
+- 2026-12-21 user: 2026-12-21 coordinator t5cg: moved from the Visual change section: Spec: docs/specs/work-approval.md (pull request https://github.com/rpmessner/docket/pull/173).
