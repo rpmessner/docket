@@ -2524,6 +2524,7 @@ fn session_between_render_and_click() {
     install(&mut s, Model::read(config.path()));
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
+    s.reveal_work_target("Approve");
     s.hit("Approve");
     install(&mut s, Model::read(config.path()));
     coordinator_at(&root);
@@ -3055,6 +3056,7 @@ echo 'alpha-chat: started at t44'"#,
     });
     fs::remove_file(bin.join("offline")).expect("online");
     install(&mut s, load());
+    s.reveal_work_target("Approve");
     s.hit("Approve");
     install(&mut s, load());
     s.bounds("Runs launch probe");
