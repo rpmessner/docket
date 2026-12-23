@@ -2,7 +2,7 @@
 id: docket-p9m.19.13
 title: "A build held back by a file collision is invisible: capacity shows nothing waiting and the ticket reads unclaimed"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in #521: a build held by a file collision shows why (waiting_for_slot with held_by) instead of reading as unclaimed"
+stage: "end"
 ---
 
 ## For you
