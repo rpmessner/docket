@@ -373,6 +373,91 @@ mod tests {
     }
 
     #[test]
+    fn check_refuses_visual_yes_with_same_line_prose() {
+        #[derive(serde::Deserialize)]
+        struct Finding {
+            file: String,
+            reason: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Report {
+            valid: bool,
+            errors: [Finding; 1],
+        }
+        let dir = scratch();
+        let root = dir.path();
+        seed(
+            root,
+            &COMPLETE.replace("\nNo\n", "\nYes: the card shows a badge\n"),
+        );
+        let out = run(root, &["check", "--json"]);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let report: Report = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(!report.valid);
+        let [error] = report.errors;
+        assert_eq!(error.file, "tickets/test-1.md");
+        assert_eq!(
+            error.reason,
+            "Invalid ## Visual change. Write Yes alone on its line."
+        );
+    }
+
+    #[test]
+    fn check_leaves_other_legacy_visual_gaps_advisory() {
+        for answer in ["Yesterday", "Nobody", "Yes\nExtra paragraph.", "Yes or No"] {
+            let dir = scratch();
+            let root = dir.path();
+            seed(root, &COMPLETE.replace("\nNo\n", &format!("\n{answer}\n")));
+            let report = ok(root, &["check", "--json"]);
+            assert!(report.contains("test-1:"), "{answer}: {report}");
+            assert!(!report.contains("alone on its line"), "{answer}: {report}");
+        }
+    }
+
+    #[test]
+    fn update_refuses_visual_yes_with_same_line_prose_on_approved_ticket() {
+        let dir = scratch();
+        let root = dir.path();
+        seed(root, COMPLETE);
+        ok(root, &["go", "test-1", "--owner"]);
+        let body = COMPLETE
+            .split_once("\n---\n")
+            .unwrap()
+            .1
+            .replace("\nNo\n", "\nYes: the card shows a badge\n");
+        refuse(
+            root,
+            &["update", "test-1", "--body", &body],
+            "Invalid ## Visual change. Write Yes alone on its line.",
+        );
+    }
+
+    #[test]
+    fn new_refuses_visual_no_with_same_line_prose() {
+        let dir = scratch();
+        let root = dir.path();
+        let body = COMPLETE
+            .split_once("\n---\n")
+            .unwrap()
+            .1
+            .replace("\nNo\n", "\nNo, because only the index changes\n");
+        seed(root, &COMPLETE.replace("type: task", "type: epic"));
+        let before = snapshot(root);
+        let out = run(
+            root,
+            &["new", "Fix search", "--parent", "test-1", "--body", &body],
+        );
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(out.stdout, Vec::<u8>::new());
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.starts_with("docket new: nothing saved. test-1.1: Invalid ## Visual change. Write No alone on its line.\n"),
+            "{stderr}"
+        );
+        assert_eq!(snapshot(root), before);
+    }
+
+    #[test]
     fn short_form_repair_and_visual_pickup() {
         #[derive(serde::Deserialize)]
         struct Created {
@@ -409,6 +494,7 @@ mod tests {
             }
             let created: Created = serde_json::from_str(&ok(root, &args)).unwrap();
             let id = created.id.as_str();
+            ok(root, &["check", "--json"]);
             let shown: Shown = serde_json::from_str(&ok(root, &["show", id, "--json"])).unwrap();
             assert!(shown.proposal_complete);
             assert_eq!(shown.visual, visual);
