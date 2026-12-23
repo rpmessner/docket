@@ -2,7 +2,7 @@
 id: docket-nwi.43
 title: "docket check accepts a Visual change answer of 'Yes: words' that docket reads as unanswered"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged as #517 (58aa75d7): docket check refuses a Visual change answer of 'Yes: words' that docket would read as unanswered"
+stage: "end"
 ---
 
 ## For you
