@@ -139,7 +139,11 @@ runpy.run_path(script, run_name="__main__")
         holder.stdin.close()
         holder.wait(timeout=10)
         self.assertEqual(third.wait(timeout=10), 0)
-        self.assertRegex(third.stderr.read().decode(), r"^gate: slot 1 of 1 after \d+s wait\n$")
+        self.assertRegex(
+            third.stderr.read().decode(),
+            r"\Agate: slot 1 of 1 after \d+s wait\n"
+            r"gate: total \d+s \(including slot wait\)\n\Z",
+        )
 
     def start_queued(self, place):
         waiter = self.start("true")
