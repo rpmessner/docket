@@ -13,6 +13,7 @@ labels: ["design"]
 created: 2026-12-19
 closed: null
 close_reason: null
+stage: "correct"
 ---
 
 ## For you
@@ -31,3 +32,4 @@ Small; double counting if a review is also counted as a question.
 Yes
 ## Notes
 - 2026-12-19 docket: Backlog: Created without an approved epic
+- 2026-12-20 user: 2026-12-21 coordinator: gated and ready at afc48271 (base b6c30477), but publish refused at push: 20 pictures over the 16-picture limit. docket-xg4.38 (Change list) lifts that limit; publish 2tn right after xg4.38 merges, recapturing against the then tip.
