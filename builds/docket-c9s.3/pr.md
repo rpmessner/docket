@@ -28,7 +28,7 @@ After installing, open Review desk → Work approvals and expand a ticket that h
 
 ## Evidence
 
-Captured: 679b574191c8939b34a607dca786712578865c73 c42c452cd42721b4c7faac9fcb2a75947217876e
+Captured: d1d3a1c422bf105c9dd77117cd6b3c0012752c4c e56e2dc0847393e29c14b9796592499a2001fe77
 
 Captured in a private headless Sway with a made-up "relay" project, at 1198 dark and 658 light. The extra states cover a standalone row and long values at both widths.
 

@@ -7,3 +7,15 @@ Accepted after one wording round. The rows match "Compact lines". Origin now lea
 ## Recapture round
 
 Coordinator t5cg, 2026-12-23. `report-r4.md`, head `c42c452cd42721b4c7faac9fcb2a75947217876e`. Accepted: main merged cleanly, and the new pictures differ from the accepted ones only where the report explains.
+
+## Fix round (tip merge)
+
+Coordinator t5cg, 2026-12-23. `report-r5.md`, head `f781e274`. Accepted: conflicts resolved keeping main's picture guards and ledger precedence; pictures refreshed. The gate fails only on main's two known tests, so this waits for docket-p9m.25.
+
+## Recapture round
+
+Coordinator t5cg, 2026-12-23. `report-r6.md`, head `dedbcbabbf638c9a4e0a2f5b0001be7b81671594`. Accepted: main merged cleanly, and the new pictures differ from the accepted ones only where the report explains.
+
+## Recapture round
+
+Coordinator t5cg, 2026-12-23. `report-r7.md`, head `e56e2dc0847393e29c14b9796592499a2001fe77`. Accepted: main merged cleanly, and the new pictures differ from the accepted ones only where the report explains.
