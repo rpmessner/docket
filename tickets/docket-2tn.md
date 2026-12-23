@@ -2,7 +2,7 @@
 id: docket-2tn
 title: "Results tab: count waiting reviews in the project badge and Decisions total"
 type: task
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-u0h
 labels: ["design"]
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #555 as 70b2c104b9fd0499078314fcd721cf402162e3c4"
+stage: "end"
 ---
 
 ## For you
