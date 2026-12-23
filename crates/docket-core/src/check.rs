@@ -239,12 +239,19 @@ pub fn finished_notice(id: &str, count: usize) -> String {
     format!("epic {id}: {work} closed; close it or add work")
 }
 
-fn warn_waiting(repo: &Repository, warnings: &mut Vec<String>) {
+fn check_proposals(repo: &Repository, errors: &mut Vec<Finding>, warnings: &mut Vec<String>) {
     for ticket in repo.list(None, None) {
-        if repo.waiting_for_approval(ticket)
-            && let Some(problem) = crate::work_approval::incomplete(ticket)
-        {
-            warnings.push(problem.to_string());
+        if let Some(mut problem) = crate::work_approval::incomplete(ticket) {
+            if let Some(reason) = problem.take_visual_line_error() {
+                errors.push(Finding {
+                    file: format!("tickets/{}.md", ticket.id),
+                    reason: reason.into(),
+                    command: None,
+                });
+            }
+            if !problem.gaps.is_empty() && repo.waiting_for_approval(ticket) {
+                warnings.push(problem.to_string());
+            }
         }
         if ticket.unmarked() {
             warnings.push(format!(
@@ -421,7 +428,7 @@ fn validate(root: &Path, all: bool, claims: bool) -> Report {
             }
             warn_unpublished(root, &mut warnings);
             warn_finished(&repo, &mut warnings);
-            warn_waiting(&repo, &mut warnings);
+            check_proposals(&repo, &mut errors, &mut warnings);
             warn_closed_parents(&repo, &mut warnings);
             for (closed, blocker) in repo.review_edges() {
                 warnings.push(format!("closed ticket {closed} has open blocker {blocker}"));
