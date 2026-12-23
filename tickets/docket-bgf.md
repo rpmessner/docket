@@ -2,7 +2,7 @@
 id: docket-bgf
 title: "Other crates' test helpers write fake programs the racy way (Text file busy)"
 type: bug
-status: in_progress
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-1xt
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #559 as 34fa92e0465761b91acd31264538f92f0a23f224"
+stage: "end"
 ---
 
 ## For you
