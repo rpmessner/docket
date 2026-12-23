@@ -2,7 +2,7 @@
 id: docket-p9m.19.12
 title: "Collision claims never release after a design round is retired or its ticket closes"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in #516 (f8e36412): a finished build's claim releases once its build is gone"
+stage: "end"
 ---
 
 ## For you
