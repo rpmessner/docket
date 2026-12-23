@@ -84,9 +84,12 @@ pub struct WaitLine {
     pub collision_hold: Option<super::collision::CollisionVerdict>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collision_roster: Option<super::collision::RosterMark>,
-    /// Input pin on an enforced grant and the same identity on launch facts.
+    /// Input pin and identity on an enforced grant or its launch facts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admission: Option<super::admission::AdmissionGrant>,
+    /// Identity on a grant or launch fact without an admission pin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_id: Option<usize>,
 }
 
 impl WaitLine {
@@ -112,6 +115,7 @@ impl WaitLine {
             collision_hold: None,
             collision_roster: None,
             admission: None,
+            grant_id: None,
         }
     }
 }

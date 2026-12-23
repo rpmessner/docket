@@ -1659,7 +1659,7 @@ fn an_unknown_footprint_can_start_alone() {
     .unwrap();
     let admission = redeemed.admission.unwrap();
     assert_eq!(admission.action_refusal, None);
-    assert_eq!(admission.launching[0].admission, *pin);
+    assert_eq!(admission.launching[0].admission.as_ref(), Some(pin));
 }
 
 #[test]

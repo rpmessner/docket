@@ -588,10 +588,11 @@ fn launch_worktree_error(
         .launching
         .iter()
         .find(|launch| launch.ticket == ticket)?;
+    let pin = launch.admission.as_ref()?;
     let path = projects
         .get(&launch.project)?
         .git
-        .launch_blocker(ticket, &launch.admission.tip)?;
+        .launch_blocker(ticket, &pin.tip)?;
     Some(crate::usage(&format!(
         "{} Worktree: {}",
         refusal.message(ticket),
