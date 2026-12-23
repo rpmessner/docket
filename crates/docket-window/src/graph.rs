@@ -2,6 +2,7 @@
 pub(super) mod batch;
 mod breadcrumb;
 mod diagram;
+mod factory;
 mod map;
 pub(super) use map::MapPosition;
 mod motion;
@@ -207,6 +208,7 @@ pub(super) struct Viewport {
     current: usize,
     parked_epic: Option<String>,
     board_only: bool,
+    factory: factory::View,
     origin: Pos,
     frame: Pos,
     pub(super) framing: Framing,
@@ -232,6 +234,7 @@ impl Default for Viewport {
             current: 0,
             parked_epic: None,
             board_only: false,
+            factory: factory::View::default(),
             origin: Pos::default(),
             frame: Pos::default(),
             framing: Framing::Opening,
@@ -525,7 +528,10 @@ impl Viewport {
     }
     pub(super) fn render(&self, t: Theme, shell: &Shell, cx: &Context<Shell>) -> Div {
         if shell.all_projects() && self.on_map() {
-            return shell.grouped_graph(t, cx);
+            return match self.factory.mode {
+                factory::State::Flow => factory::render(shell, t, cx),
+                factory::State::EpicMap => shell.grouped_graph(t, cx),
+            };
         }
         if let Some(Err(error)) = &self.diagrams {
             return div().p_4().child(format!(
