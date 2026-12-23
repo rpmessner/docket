@@ -431,6 +431,10 @@ fn replayed_grant_id(line: &WaitLine, index: usize) -> Option<usize> {
 }
 
 fn replay(history: &[WaitLine]) -> Replayed {
+    replay_attempts(history, &BuildAttempts::new())
+}
+
+fn replay_attempts(history: &[WaitLine], attempts: &BuildAttempts<'_>) -> Replayed {
     let mut records: BTreeMap<String, Record> = BTreeMap::new();
     let mut last_start: BTreeMap<String, Timestamp> = BTreeMap::new();
     let mut pauses = Pauses::new();
@@ -471,28 +475,21 @@ fn replay(history: &[WaitLine]) -> Replayed {
         if line.event == Line::Lapsed {
             lapse(&mut pauses, &line.project, &line.ticket, line.job);
         }
+        if line.event == Line::Started && !line.continued {
+            let last = last_start.entry(line.project.clone()).or_insert(line.at);
+            *last = (*last).max(line.at);
+        }
+        if let Some(attempt) = previous_attempt(attempts, &line.ticket, index) {
+            retain_other_target_start(&mut records, line, attempt.target);
+            continue;
+        }
         if line.event == Line::Started {
             built.insert(line.ticket.clone());
-            if !line.continued {
-                let last = last_start.entry(line.project.clone()).or_insert(line.at);
-                *last = (*last).max(line.at);
-            }
         }
         let lapsed = (line.event == Line::Lapsed)
             .then(|| records.get(&line.ticket)?.granted.map(|(at, _)| expiry(at)))
             .flatten();
-        let self_completion = if line.event == Line::Started && line.job == JobKind::SelfBuild {
-            let finishing = records
-                .get(&line.ticket)
-                .is_some_and(Record::finishing_grant);
-            match line.report_before_start {
-                Some(round) => SelfCompletion::ReportAfter(round),
-                None if finishing => SelfCompletion::ReleaseOnly,
-                None => SelfCompletion::TicketDone,
-            }
-        } else {
-            SelfCompletion::TicketDone
-        };
+        let self_completion = replay_self_completion(line, records.get(&line.ticket));
         let mut started_claims = records
             .get_mut(&line.ticket)
             .map_or_else(BTreeMap::new, |record| {
@@ -531,6 +528,31 @@ fn replay(history: &[WaitLine]) -> Replayed {
         pauses,
         built,
     }
+}
+
+/// The replacement is proved on its current target only.
+fn retain_other_target_start(records: &mut Records, line: &WaitLine, target: &Target) {
+    if line.event == Line::Started
+        && let Some(pin) = line.admission.as_ref().filter(|pin| &pin.target != target)
+    {
+        let record = records
+            .entry(line.ticket.clone())
+            .or_insert_with(|| Record::new(&line.ticket));
+        retain_started(&mut record.started_claims, pin);
+    }
+}
+
+fn replay_self_completion(line: &WaitLine, prior: Option<&Record>) -> SelfCompletion {
+    if line.event == Line::Started && line.job == JobKind::SelfBuild {
+        match line.report_before_start {
+            Some(round) => return SelfCompletion::ReportAfter(round),
+            None if prior.is_some_and(Record::finishing_grant) => {
+                return SelfCompletion::ReleaseOnly;
+            }
+            None => {}
+        }
+    }
+    SelfCompletion::TicketDone
 }
 
 /// Waiting jobs in the order free slots would go to them: the guarantee pass,
@@ -1309,7 +1331,7 @@ pub fn report_tickets<'a>(
 #[must_use]
 pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
     let open = Open::new(seen);
-    let (replayed, lines) = observed(history, seen, &open);
+    let (replayed, lines) = observed(replay(history), seen, &open);
     rank_and_report(
         replayed,
         lines,
@@ -1318,6 +1340,7 @@ pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
         CollisionRead {
             projects: &BTreeMap::new(),
             history,
+            attempts: &BuildAttempts::new(),
         },
     )
 }
@@ -1353,8 +1376,13 @@ pub fn read_with_collisions(
     projects: &BTreeMap<String, CollisionProject>,
 ) -> Result<Reading, Refusal> {
     let open = Open::new(seen);
-    let (mut replayed, mut lines) = observed(history, seen, &open);
-    let read = CollisionRead { projects, history };
+    let attempts = build_attempts(history, seen, projects);
+    let (mut replayed, mut lines) = observed(replay_attempts(history, &attempts), seen, &open);
+    let read = CollisionRead {
+        projects,
+        history,
+        attempts: &attempts,
+    };
     let checked = revalidate(&read, seen, &mut replayed, &mut lines);
     let mut refused = None;
     if let Some(action) = action {
@@ -1654,17 +1682,106 @@ fn retain_unresolved_targets(
 
 /// The history replayed, the reading coordinator's pause lifted and what is
 /// seen now applied, with the lines that logs.
-fn observed(history: &[WaitLine], seen: &Seen<'_>, open: &Open<'_>) -> (Replayed, Vec<WaitLine>) {
-    let mut replayed = replay(history);
+fn observed(mut replayed: Replayed, seen: &Seen<'_>, open: &Open<'_>) -> (Replayed, Vec<WaitLine>) {
     let mut lines: Vec<WaitLine> = lift(&mut replayed.pauses, seen).into_iter().collect();
     lines.extend(observe(&mut replayed, seen, open));
     (replayed, lines)
+}
+
+type BuildAttempts<'a> = BTreeMap<&'a str, BuildAttempt<'a>>;
+
+struct BuildAttempt<'a> {
+    first_line: usize,
+    target: &'a Target,
+}
+
+#[derive(Default)]
+struct AttemptHistory<'a> {
+    prior: Option<&'a WaitLine>,
+    previous_build: bool,
+    current_first: Option<usize>,
+    current_start: bool,
+}
+
+/// A newer preparation replaces an earlier build, not an ordinary unused
+/// first-start grant. A redeemed launch and an after-pick grant can both
+/// intentionally precede creation of the checkout, so preserve them.
+fn build_attempts<'a>(
+    history: &[WaitLine],
+    seen: &Seen<'_>,
+    projects: &'a BTreeMap<String, CollisionProject>,
+) -> BuildAttempts<'a> {
+    let preparations: BTreeMap<_, _> = projects
+        .values()
+        .filter_map(|project| Some((project.git.target.as_ref()?, &project.git.preparations)))
+        .flat_map(|(target, prepared)| {
+            prepared
+                .iter()
+                .map(move |(id, at)| (id.as_str(), (*at, target)))
+        })
+        .collect();
+    let mut journals = BTreeMap::<&str, AttemptHistory<'_>>::new();
+    for (index, line) in history.iter().enumerate() {
+        if matches!(line.event, Line::Collision | Line::Seen) {
+            continue;
+        }
+        if let Some((at, _)) = preparations.get(line.ticket.as_str()) {
+            let journal = journals.entry(line.ticket.as_str()).or_default();
+            // A waiting or revoked line written by a reader after prepare can
+            // still belong to the old job. Use the next first-start boundary.
+            if line.at >= *at
+                && !line.job.finishing()
+                && matches!(line.event, Line::Startable | Line::Started)
+            {
+                journal.current_first.get_or_insert(index);
+            }
+            if journal.current_first.is_none() {
+                journal.prior = Some(line);
+                journal.previous_build |= line.at < *at
+                    && (line.event == Line::Started
+                        || (line.job.finishing() && line.event == Line::Startable));
+            } else {
+                journal.current_start |= matches!(line.event, Line::Started | Line::Redeemed);
+            }
+        }
+    }
+    preparations
+        .into_iter()
+        .filter_map(|(id, (_, target))| {
+            let journal = journals.get(id)?;
+            let prior = journal.prior?;
+            let has_live = seen.live_builds.contains_key(id) || seen.working.contains(id);
+            (journal.previous_build
+                && (!has_live || journal.current_start)
+                && !matches!(prior.event, Line::Redeemed | Line::Started)
+                && (prior.job != JobKind::AfterPick
+                    || matches!(prior.event, Line::Freed | Line::Left)))
+            .then_some((
+                id,
+                BuildAttempt {
+                    first_line: journal.current_first.unwrap_or(history.len()),
+                    target,
+                },
+            ))
+        })
+        .collect()
+}
+
+fn previous_attempt<'a>(
+    attempts: &'a BuildAttempts<'_>,
+    ticket: &str,
+    index: usize,
+) -> Option<&'a BuildAttempt<'a>> {
+    attempts
+        .get(ticket)
+        .filter(|attempt| index < attempt.first_line)
 }
 
 #[derive(Clone, Copy)]
 struct CollisionRead<'a> {
     projects: &'a BTreeMap<String, CollisionProject>,
     history: &'a [WaitLine],
+    attempts: &'a BuildAttempts<'a>,
 }
 
 #[derive(Default)]
@@ -1697,9 +1814,13 @@ fn handoff_head(
 fn collision_past<'a>(
     history: &'a [WaitLine],
     lines: &'a [WaitLine],
+    attempts: &BuildAttempts<'_>,
 ) -> BTreeMap<&'a str, CollisionPast<'a>> {
     let mut past: BTreeMap<&str, CollisionPast<'_>> = BTreeMap::new();
     for (index, line) in history.iter().chain(lines.iter()).enumerate() {
+        if previous_attempt(attempts, &line.ticket, index).is_some() {
+            continue;
+        }
         let journal = past.entry(line.ticket.as_str()).or_default();
         if line.event == Line::Startable {
             journal.finishing_job = line.job.finishing().then_some(line.job);
@@ -1951,7 +2072,7 @@ impl<'a> AdmissionRank<'a> {
         lines: &'a [WaitLine],
         rosters: &'a BTreeMap<Target, &'a RosterMark>,
     ) -> Self {
-        let past = collision_past(read.history, lines);
+        let past = collision_past(read.history, lines, read.attempts);
         let released = released_claims(read.projects, seen, rosters, &past, read.history.len());
         Self {
             projects: read.projects,
