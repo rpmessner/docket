@@ -115,7 +115,7 @@ mod tests {
             .unwrap();
         let legacy = root.join(".local/share/docket/consumer-contract-warnings/guard-hook-1");
         std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
-        std::fs::write(legacy, b"").unwrap();
+        std::fs::File::create_new(legacy).unwrap();
         let first = run(root, READY);
         assert!(first.status.success(), "{first:?}");
         let warning = String::from_utf8(first.stderr).unwrap();

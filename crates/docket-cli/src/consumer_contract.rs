@@ -133,12 +133,18 @@ mod tests {
             .find(|c| c.id == "launcher")
             .unwrap();
         let declaration = home.join(&consumer.declaration);
-        fs::create_dir_all(declaration.parent().unwrap()).unwrap();
+        let config = declaration.parent().unwrap();
+        fs::create_dir_all(config).unwrap();
         // A synthetic requirement lets positive, behind declarations exercise this branch.
         let warn = || warning(home, &state, consumer, 3, "2026-12-22");
         assert!(warn().unwrap().contains("declares no version"));
         for version in [1, 2] {
-            fs::write(&declaration, format!("{{\"version\":{version}}}")).unwrap();
+            docket_platform::write_private_atomic(
+                config,
+                &declaration,
+                format!("{{\"version\":{version}}}").as_bytes(),
+            )
+            .unwrap();
             let message = warn().expect("an unseen version should warn immediately");
             assert!(
                 message.contains(&format!("declares version {version}")),
