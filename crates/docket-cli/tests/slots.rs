@@ -4144,7 +4144,7 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             ],
         ))
         .unwrap();
-        assert!(read(&home, &home).waiting.is_empty());
+        assert_eq!(read(&home, &home).waiting, Vec::<Waiting>::new());
         let rows: Vec<Ready> =
             serde_json::from_slice(&ok(&home, &home, &["ready", "--go", "--json"])).unwrap();
         let row = rows.iter().find(|row| row.id == id).unwrap();
