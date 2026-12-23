@@ -34,6 +34,8 @@ pub struct Seen<'a> {
     pub live_builds: &'a BTreeMap<String, Option<BuildObservation>>,
     /// One entry per working build terminal: the slots running builds hold.
     pub running: &'a [Occupied],
+    /// Instruction holds with no terminal still running.
+    pub owner_stopped: &'a BTreeSet<String>,
     /// New starts that may join the line now: Go, ready, not held, not
     /// waiting on the owner, no build terminal, project unparked.
     pub startable: &'a [Job],
@@ -121,6 +123,8 @@ pub struct Reading {
     pub admission: Option<Box<AdmissionReading>>,
     /// `--self` builds holding a slot with no working terminal: they count as running.
     pub self_builds: Vec<Occupied>,
+    /// Tickets held on owner stop, with no work still occupying a slot.
+    pub paused: Box<[String]>,
     /// Running jobs that started without a grant: they count, with a warning.
     pub ungranted: Vec<Occupied>,
     /// Otherwise empty guarantees currently held by shared work.
@@ -458,6 +462,7 @@ fn replay_attempts(history: &[WaitLine], attempts: &BuildAttempts<'_>) -> Replay
             Line::Started if line.terminal_turn.is_some() => State::Starting,
             Line::Started => State::Running,
             Line::Freed => State::Stopped,
+            Line::OwnerPaused => State::Paused,
             Line::Left => State::NotStartable,
             Line::Seen => {
                 if let Some(pause) = pauses.get_mut(&line.project)
@@ -479,7 +484,7 @@ fn replay_attempts(history: &[WaitLine], attempts: &BuildAttempts<'_>) -> Replay
             retain_other_target_start(&mut records, line, attempt.target);
             continue;
         }
-        if line.event == Line::Started {
+        if matches!(line.event, Line::Started | Line::OwnerPaused) {
             built.insert(line.ticket.clone());
         }
         let lapsed = (line.event == Line::Lapsed)
@@ -666,6 +671,7 @@ fn event(state: State, now: Now<'_>) -> Option<Event> {
         | State::Granted
         | State::Launching
         | State::Stopped
+        | State::Paused
         | State::Done => None,
     }
 }
@@ -708,6 +714,16 @@ impl<'a> Open<'a> {
     fn stays(&self, id: &str, kind: JobKind) -> bool {
         self.job(id, kind).is_some()
             && !(kind == JobKind::DesignRound && self.specified.contains(id))
+    }
+
+    fn access(&self, id: &str, kind: JobKind, joins_now: bool) -> Access {
+        if joins_now {
+            Access::Joins
+        } else if self.stays(id, kind) {
+            Access::Stays
+        } else {
+            Access::Closed
+        }
     }
 
     /// A first job joins by itself; finishing work rejoins if already asked.
@@ -797,9 +813,44 @@ fn apply(
     lines
 }
 
+fn owner_stop_event(
+    record: &mut Record,
+    id: &str,
+    open: &Open<'_>,
+    asked: Option<&str>,
+    held: bool,
+) -> Option<Event> {
+    if held {
+        return (record.state != State::Paused).then_some(Event::OwnerPaused);
+    }
+    if record.state == State::Paused && asked != Some(id) && open.job(id, JobKind::Resume).is_some()
+    {
+        record.job = JobKind::Resume;
+        return Some(Event::FinishingAsked);
+    }
+    None
+}
+
+fn retryable_start(prior: JobKind, open_kind: Option<JobKind>) -> bool {
+    match prior {
+        JobKind::New => true,
+        JobKind::DesignRound => open_kind != Some(JobKind::AfterPick),
+        JobKind::FixRound
+        | JobKind::Resume
+        | JobKind::StepUp
+        | JobKind::AfterPick
+        | JobKind::SelfBuild => false,
+    }
+}
+
 /// Fire each job's event from what is seen now and log the step's effects.
 /// A lapse pauses its project.
-fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<WaitLine> {
+fn observe(
+    replayed: &mut Replayed,
+    seen: &Seen<'_>,
+    open: &Open<'_>,
+    asked: Option<&str>,
+) -> Vec<WaitLine> {
     let Replayed {
         records,
         starts,
@@ -809,12 +860,14 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
     let tickets: BTreeSet<String> = records
         .keys()
         .chain(seen.working)
+        .chain(seen.owner_stopped)
         .cloned()
         .chain(open.joins.iter().map(|id| (*id).to_owned()))
         .collect();
     let mut lines = Vec::new();
     for id in &tickets {
         let working = seen.working.contains(id);
+        let owner_stopped = seen.owner_stopped.contains(id);
         let mut record = records.get(id).cloned().unwrap_or_else(|| Record::new(id));
         if let Some(job) = open.job(id, record.job) {
             record.project.clone_from(&job.project);
@@ -822,30 +875,21 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
         }
         let no_build = !seen.live_builds.contains_key(id) && seen.reports.get(id) == Some(&0);
         let open_kind = open.jobs.get(id.as_str()).map(|job| job.kind);
-        let retryable = match record.job {
-            JobKind::New => true,
-            JobKind::DesignRound => open_kind != Some(JobKind::AfterPick),
-            JobKind::FixRound
-            | JobKind::Resume
-            | JobKind::StepUp
-            | JobKind::AfterPick
-            | JobKind::SelfBuild => false,
-        };
         // Missing design can require a different first job, but does not
         // by itself send a reported design back for another round.
         let needs_design =
             record.job == JobKind::New && no_build && open_kind == Some(JobKind::DesignRound);
-        let done = seen.done.contains(id) || needs_design;
         let has_build = built.contains(id) || seen.built.contains(id);
         // Retry on the read after freeing, so an already waiting job can use
         // the slot on the read that frees it.
         let rejoin = record.state == State::Stopped
-            && retryable
+            && retryable_start(record.job, open_kind)
             && no_build
             && open.joins.contains(id.as_str())
             && open.stays(id, record.job);
-        // A freed build may be done in the same read.
+        // A freed build may be done or owner-paused in the same read.
         for _ in 0..3 {
+            let done = seen.done.contains(id) || (needs_design && record.state != State::Paused);
             if !working
                 && done
                 && lifecycle::step(record.state, Event::Finished).is_ok_and(|s| s.to == State::Done)
@@ -868,20 +912,19 @@ fn observe(replayed: &mut Replayed, seen: &Seen<'_>, open: &Open<'_>) -> Vec<Wai
                 record.state,
                 Now {
                     turn,
-                    access: if first_join.is_some() || rejoin {
-                        Access::Joins
-                    } else if open.stays(id, record.job) {
-                        Access::Stays
-                    } else {
-                        Access::Closed
-                    },
+                    access: open.access(id, record.job, first_join.is_some() || rejoin),
                     held: record.holds_self()
+                        && !owner_stopped
                         && !record.self_finished(done, seen.reports.get(id).copied()),
                     must_redeem: record.reservation.is_some(),
                     expires: record.granted.map(|(at, _)| expiry(at)),
                     at: seen.now,
                 },
             );
+            let fired = fired.or_else(|| {
+                (!working && !done).then_some(())?;
+                owner_stop_event(&mut record, id, open, asked, owner_stopped)
+            });
             let Some(step) =
                 fired.and_then(|event| lifecycle::step(record.state, event).into_iter().next())
             else {
@@ -1126,6 +1169,7 @@ const fn logged(effect: Effect) -> Option<Line> {
         Effect::LogRedeemed => Some(Line::Redeemed),
         Effect::LogRevoked => Some(Line::Revoked),
         Effect::LogLaunchFailed => Some(Line::LaunchFailed),
+        Effect::LogOwnerPaused => Some(Line::OwnerPaused),
         Effect::LogUngranted
         | Effect::Notify
         | Effect::Warn
@@ -1159,7 +1203,10 @@ fn turn_evidence<'a>(
         };
         return if working {
             TurnEvidence::Working
-        } else if let Some(turn) = build.initial_idle_turn() {
+        } else if let Some(turn) = build
+            .initial_idle_turn()
+            .filter(|_| !seen.owner_stopped.contains(ticket))
+        {
             TurnEvidence::InitialIdle(turn)
         } else {
             TurnEvidence::StartedStopped
@@ -1175,6 +1222,7 @@ fn turn_evidence<'a>(
     }
     if (record.job == JobKind::New || record.state == State::Starting)
         && let Some(turn) = build.and_then(BuildObservation::initial_idle_turn)
+        && !seen.owner_stopped.contains(ticket)
     {
         if record.state == State::Starting && record.terminal_turn.as_ref() == Some(turn) {
             return TurnEvidence::StillIdle;
@@ -1363,7 +1411,7 @@ pub fn report_tickets<'a>(
 #[must_use]
 pub fn read(history: &[WaitLine], seen: &Seen<'_>) -> Reading {
     let open = Open::new(seen);
-    let (mut replayed, mut lines) = observed(replay(history), seen, &open);
+    let (mut replayed, mut lines) = observed(replay(history), seen, &open, None);
     refresh_design_waits(&mut replayed.records, &open, seen.now, &mut lines);
     let mut reading = rank_and_report(
         replayed,
@@ -1418,8 +1466,13 @@ pub fn read_with_collisions(
     projects: &BTreeMap<String, CollisionProject>,
 ) -> Result<Reading, Refusal> {
     let open = Open::new(seen);
+    let asked = match action {
+        Some(Action::Ask { ticket, .. }) => Some(ticket),
+        _ => None,
+    };
     let attempts = build_attempts(history, seen, projects);
-    let (mut replayed, mut lines) = observed(replay_attempts(history, &attempts), seen, &open);
+    let (mut replayed, mut lines) =
+        observed(replay_attempts(history, &attempts), seen, &open, asked);
     let read = CollisionRead {
         projects,
         history,
@@ -1650,7 +1703,7 @@ fn claims(
                 retired || handoff_head(git, id, history, rosters.contains_key(target)).is_some();
             let has_build = !retired
                 && (seen.live_builds.contains_key(id)
-                    || state == Some(State::Stopped)
+                    || matches!(state, Some(State::Stopped | State::Paused))
                     || record.is_some_and(|r| !r.started_claims.is_empty())
                     || history.is_some_and(|past| {
                         past.last_start_index.is_some()
@@ -1742,9 +1795,14 @@ fn retain_unresolved_targets(
 
 /// The history replayed, the reading coordinator's pause lifted and what is
 /// seen now applied, with the lines that logs.
-fn observed(mut replayed: Replayed, seen: &Seen<'_>, open: &Open<'_>) -> (Replayed, Vec<WaitLine>) {
+fn observed(
+    mut replayed: Replayed,
+    seen: &Seen<'_>,
+    open: &Open<'_>,
+    asked: Option<&str>,
+) -> (Replayed, Vec<WaitLine>) {
     let mut lines: Vec<WaitLine> = lift(&mut replayed.pauses, seen).into_iter().collect();
-    lines.extend(observe(&mut replayed, seen, open));
+    lines.extend(observe(&mut replayed, seen, open, asked));
     (replayed, lines)
 }
 
@@ -1798,7 +1856,7 @@ fn build_attempts<'a>(
             if journal.current_first.is_none() {
                 journal.prior = Some(line);
                 journal.previous_build |= line.at < *at
-                    && (line.event == Line::Started
+                    && (matches!(line.event, Line::Started | Line::OwnerPaused)
                         || (line.job.finishing() && line.event == Line::Startable));
             } else {
                 journal.current_start |= matches!(line.event, Line::Started | Line::Redeemed);
@@ -1815,7 +1873,7 @@ fn build_attempts<'a>(
                 && (!has_live || journal.current_start)
                 && !matches!(prior.event, Line::Redeemed | Line::Started)
                 && (prior.job != JobKind::AfterPick
-                    || matches!(prior.event, Line::Freed | Line::Left)))
+                    || matches!(prior.event, Line::Freed | Line::Left | Line::OwnerPaused)))
             .then_some((
                 id,
                 BuildAttempt {
@@ -2379,7 +2437,8 @@ fn write_rank(
             | Line::Collision
             | Line::Redeemed
             | Line::Revoked
-            | Line::LaunchFailed => {}
+            | Line::LaunchFailed
+            | Line::OwnerPaused => {}
         }
     }
     let mut granted = grant(records, occupied, ranked, &places, seen);
@@ -2392,6 +2451,26 @@ fn write_rank(
     lines.extend(granted);
 }
 
+fn paused_tickets(seen: &Seen<'_>, occupied: &[Occupied]) -> Box<[String]> {
+    seen.owner_stopped
+        .iter()
+        .filter(|id| !occupied.iter().any(|slot| &slot.ticket == *id))
+        .cloned()
+        .collect()
+}
+
+fn waiting_jobs(records: &BTreeMap<String, Record>, open: &Open<'_>) -> Vec<Job> {
+    records
+        .iter()
+        .filter(|(_, record)| record.state == State::Waiting)
+        .filter_map(|(id, record)| {
+            let mut job = open.job(id, record.job)?.clone();
+            job.kind = record.job;
+            Some(job)
+        })
+        .collect()
+}
+
 /// Rank the waiting jobs into free slots and report the read.
 fn rank_and_report(
     replayed: Replayed,
@@ -2400,16 +2479,7 @@ fn rank_and_report(
     open: &Open<'_>,
     read: CollisionRead<'_>,
 ) -> Reading {
-    let waiting: Vec<_> = replayed
-        .records
-        .iter()
-        .filter(|(_, record)| record.state == State::Waiting)
-        .filter_map(|(id, record)| {
-            let mut job = open.job(id, record.job)?.clone();
-            job.kind = record.job;
-            Some(job)
-        })
-        .collect();
+    let waiting = waiting_jobs(&replayed.records, open);
     let SlotUse {
         mut occupied,
         self_builds,
@@ -2480,6 +2550,7 @@ fn rank_and_report(
         lent: lent(&occupied, seen.settings),
         free: seen.settings.total.saturating_sub(occupied.len()),
         self_builds,
+        paused: paused_tickets(seen, &occupied),
         ungranted,
         admission: (!collision_waits.is_empty() || !launching.is_empty()).then(|| {
             Box::new(AdmissionReading {
@@ -2643,6 +2714,7 @@ pub fn standings(history: &[WaitLine], now: Timestamp) -> BTreeMap<String, Stand
                 | State::Starting
                 | State::Running
                 | State::Stopped
+                | State::Paused
                 | State::Done => {
                     return None;
                 }

@@ -158,7 +158,7 @@ pub fn report(history: &[WaitLine]) -> Report {
                 waiting.remove(ticket);
                 occupied.remove(ticket);
             }
-            Event::Seen | Event::Collision | Event::Redeemed => {}
+            Event::Seen | Event::Collision | Event::Redeemed | Event::OwnerPaused => {}
         }
     }
 

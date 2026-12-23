@@ -107,7 +107,7 @@ pub(super) enum Slots {
     Paused(io::Error),
     /// A coordinator's action was refused: nothing was logged.
     Refused(Refusal),
-    Ranked(Reading),
+    Ranked(Box<Reading>),
 }
 
 impl Slots {
@@ -506,7 +506,7 @@ impl Machine {
                                 // Never turn a successful grant into a refusal for telemetry.
                                 drop(history.append_capacity(&lock, &evidence));
                             }
-                            Slots::Ranked(reading)
+                            Slots::Ranked(Box::new(reading))
                         }
                         Err(error) => Slots::Paused(error),
                     },
@@ -656,6 +656,7 @@ struct RankInput {
     working: BTreeSet<String>,
     live_builds: BTreeMap<String, Option<BuildObservation>>,
     running: Vec<Occupied>,
+    owner_stopped: BTreeSet<String>,
     startable: Vec<Job>,
     specified: BTreeSet<String>,
     staying: Vec<Job>,
@@ -682,7 +683,9 @@ impl RankInput {
         let mut review = Vec::new();
         let mut done = BTreeSet::new();
         let mut built = built.clone();
+        let mut owner_stopped = BTreeSet::new();
         for project in projects {
+            owner_stopped.extend(project.facts.confirmed_owner_stops().cloned());
             let sizes = sizes(&project.repo.root);
             for ticket in project.repo.list(None, None) {
                 let pickup = project.facts.base_pickup(ticket);
@@ -759,13 +762,12 @@ impl RankInput {
                 }
             }
         }
-        let working = herdr::building_ids(&snapshot.builds);
-        let running = running_slots(snapshot);
         Self {
             settings: settings.clone(),
-            working,
+            working: herdr::building_ids(&snapshot.builds),
             live_builds: snapshot.live_build_turns(),
-            running,
+            running: running_slots(snapshot),
+            owner_stopped,
             startable,
             specified,
             staying,
@@ -789,6 +791,7 @@ impl RankInput {
             working: &self.working,
             live_builds: &self.live_builds,
             running: &self.running,
+            owner_stopped: &self.owner_stopped,
             startable: &self.startable,
             specified: &self.specified,
             staying: &self.staying,

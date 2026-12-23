@@ -82,7 +82,9 @@ pub fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
         };
         p.details.fix_version = None;
         p.details.sent_back = None;
+        p.details.sent_back_receipt = None;
         if let Ok(previous) = sent_back::read(&p.url, &p.oid) {
+            p.details.sent_back_receipt = previous.as_ref().and_then(sent_back::read_receipt);
             p.details.sent_back = previous;
             p.details.fix_version =
                 Some(digest(&(kind, &p)).map_err(|_error| "Cannot version pull")?);
@@ -211,6 +213,11 @@ pub(super) fn execute(config: &Config, r: &Request) -> Outcome {
         return refuse("Send back is not available for this head");
     }
     let mut record = p.fix();
+    if let Some(previous) = &p.details.sent_back
+        && p.details.sent_back_receipt.is_some()
+    {
+        record.at.clone_from(&previous.at);
+    }
     let Ok(attempt) = Attempt::publish(root, &record, p.details.sent_back.as_ref()) else {
         return Outcome::Pending;
     };

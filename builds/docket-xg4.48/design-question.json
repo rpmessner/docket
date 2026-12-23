@@ -1,0 +1,6 @@
+{
+  "title": "Backlog cards in the Graph",
+  "ask": "Use the muted Backlog mockup? In backlog-and-blocked-1198-dark and backlog-and-blocked-658-light, compare the three cards marked Backlog with the Ready and Done cards. Publish the workspace stays red because it has an open blocker. In blocker-wins-1198-dark and blocker-wins-658-light, compare the two deferred tickets: Draft welcome notes says Backlog, while Schedule invitation emails stays red and says Blocked until its prerequisite closes.",
+  "options": ["Muted Backlog (mockup)"],
+  "recommendation": "Muted Backlog (mockup)"
+}

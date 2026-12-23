@@ -13,8 +13,16 @@ use std::collections::BTreeSet;
 use crate::selection::Pane::Go as GoText;
 use docket_core::work_approval::Verdict;
 pub(crate) fn epic<'a>(repo: &'a Repository, ticket: &'a Ticket) -> Option<&'a Ticket> {
+    ancestor_epic(ticket, |id| repo.get(id))
+}
+pub(super) fn ancestor_epic<'a>(
+    ticket: &'a Ticket,
+    find: impl Fn(&str) -> Option<&'a Ticket>,
+) -> Option<&'a Ticket> {
+    let mut visited = BTreeSet::new();
     let mut parent = ticket.parent.as_deref();
-    while let Some(t) = parent.and_then(|id| repo.get(id)) {
+    while let Some(id) = parent.filter(|&id| visited.insert(id)) {
+        let t = find(id)?;
         if t.ticket_type == TicketType::Epic {
             return Some(t);
         }
@@ -284,7 +292,7 @@ impl Shell {
     pub(super) fn go_row(
         &self,
         source: crate::go::Source<'_>,
-        (ticket, proposal): (&Ticket, Verdict),
+        (ticket, proposal, facts): (&Ticket, Verdict, Option<Div>),
         age: &str,
         t: Theme,
         cx: &Context<Self>,
@@ -315,7 +323,7 @@ impl Shell {
         let eligible = go.label.is_none() && proposal.gaps.is_empty();
         let actions = self.approval_buttons(repo, ticket, eligible, t, cx);
         self.approval_card(
-            (ticket, proposal),
+            (ticket, proposal, facts),
             age,
             (repo, state, wait, live),
             actions,
@@ -336,7 +344,7 @@ impl Shell {
         let eligible = crate::go::wording(ticket).label.is_none() && proposal.gaps.is_empty();
         let actions = self.approval_buttons(Some(repo), ticket, eligible, t, cx);
         let header = self.approval_card(
-            (ticket, proposal),
+            (ticket, proposal, None),
             "",
             (Some(repo), state, wait, self.live.as_ref()),
             div(),
@@ -414,7 +422,7 @@ impl Shell {
     }
     fn approval_card(
         &self,
-        (ticket, proposal): (&Ticket, Verdict),
+        (ticket, proposal, facts): (&Ticket, Verdict, Option<Div>),
         age: &str,
         (repo, state, wait, live): (
             Option<&Repository>,
@@ -449,6 +457,7 @@ impl Shell {
                         .child(GoText.plain(cx, "Stale claim")),
                 )
             });
+        let has_facts = facts.is_some();
         let detail = column()
             .gap(px(6.))
             .child(if ticket.own_go().is_some() {
@@ -497,10 +506,14 @@ impl Shell {
                     None => c.child(parent_title),
                 }
             })
+            .children(facts)
             .when(repo.is_none() || self.desk_go_reader(id), |detail| {
                 detail.children(self.defect_pictures(ticket, proposal.visual.as_ref(), repo, t, cx))
             })
-            .child(card::answers(proposal, self.desk_go_reader(id), t, cx));
+            .child(
+                card::answers(proposal, self.desk_go_reader(id), t, cx)
+                    .when(has_facts, |d| d.mt(px(6.))),
+            );
         let row = column()
             .map(crate::hit!(format!("approval row {id}")))
             .px(px(8.))

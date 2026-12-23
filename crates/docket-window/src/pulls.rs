@@ -135,7 +135,7 @@ struct RowDetails {
 }
 
 struct FixOutcome {
-    record: docket_core::pull::sent_back::Record,
+    request: send_back::SavedFix,
     saved: bool,
     conflict: Option<Vec<String>>,
     deferred: bool,
@@ -182,7 +182,7 @@ pub(super) struct Feed {
     subjects: BTreeMap<String, PullSubject>,
     sending: BTreeMap<(String, String), Receipt>,
     fix_errors: BTreeMap<(String, String), String>,
-    fixes: BTreeMap<(String, String), docket_core::pull::sent_back::Record>,
+    fixes: BTreeMap<(String, String), send_back::SavedFix>,
     recording: std::collections::BTreeSet<String>,
     record_errors: BTreeMap<String, String>,
     // Preserve the matching holder if the merge check beats the approval paste.
@@ -1118,7 +1118,7 @@ impl Shell {
                 PullNoticeOutcome {
                     receipt,
                     fix: Some(FixOutcome {
-                        record,
+                        request: send_back::SavedFix::read(record),
                         saved,
                         conflict,
                         deferred: deferred_fix,

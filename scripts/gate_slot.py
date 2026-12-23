@@ -154,12 +154,15 @@ def main(argv):
         if line is not None:
             print(line, file=sys.stderr, flush=True)
 
+    start = time.monotonic()
     report("waiting")
     slot, handle = acquire(lock_dir(os.environ.get("DOCKET_GATE_LOCK_DIR")), slots, cpus,
                            say=lambda line: report("progress", line))
     with handle:
         report("acquired")
         code = run(argv[1:], slot)
+    print(f"gate: total {time.monotonic() - start:.0f}s (including slot wait)",
+          file=sys.stderr, flush=True)
     return 128 - code if code < 0 else code
 
 
