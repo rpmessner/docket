@@ -1,3 +1,4 @@
+pub mod abandonment;
 mod design;
 use super::{Action, Draft, Effect, Question, State};
 use crate::{
@@ -147,7 +148,13 @@ impl Questions {
                 "questions require docket.toml in the main checkout with the ticket prefix, e.g. prefix = \"app\"",
             ));
         }
-        let prefix = match loaded.filter(|repo| repo.root == root) {
+        let prefix = match loaded.filter(|repo| {
+            repo.root == root
+                || repo
+                    .root
+                    .canonicalize()
+                    .is_ok_and(|checkout| root.canonicalize().is_ok_and(|main| checkout == main))
+        }) {
             Some(repo) => repo.prefix().map(str::to_owned),
             None => Repository::load(&root)?.prefix().map(str::to_owned),
         }
@@ -371,6 +378,16 @@ impl Questions {
         head: Option<&str>,
         design: Option<(super::DesignOptions, Option<String>)>,
     ) -> Result<Question, RepositoryError> {
+        let q = self.prepare_draft(draft, head, design)?;
+        self.save(&q, None)?;
+        Ok(q)
+    }
+    fn prepare_draft(
+        &self,
+        draft: Draft,
+        head: Option<&str>,
+        design: Option<(super::DesignOptions, Option<String>)>,
+    ) -> Result<Question, RepositoryError> {
         if let Some(id) = &draft.ticket {
             let repo = Repository::load(&self.root)?;
             let Some(ticket) = repo
@@ -398,7 +415,6 @@ impl Questions {
                 .map_err(|e| io(&dir, e))?;
             q.bind_head(head).map_err(|e| io(&dir, e))?;
         }
-        self.save(&q, None)?;
         Ok(q)
     }
     /// A research ticket's results are the owner's question: no second question
@@ -599,6 +615,9 @@ impl Questions {
                 &self.root,
                 "question changed; read it again before responding",
             ));
+        }
+        if action == Action::Accept && role == Some(crate::Role::Owner) {
+            self.check_abandonment_accept(&question, expected.is_some() && head.is_none())?;
         }
         let mut change = self.prepare(question, action, role, always)?;
         if let Some(head) = head {

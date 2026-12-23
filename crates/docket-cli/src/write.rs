@@ -23,7 +23,9 @@ pub(super) fn checkout(args: &Args<'_>, input: &[String]) -> Result<std::path::P
     let needs_main = match args.cmd.path {
         "go" | "triage" => owner,
         "check" => owner && args.options.contains_key("--clean-go"),
-        "park-unmarked" => true,
+        "park-unmarked" | "instruction abandon" | "instruction list" | "instruction outcome" => {
+            true
+        }
         _ => false,
     };
     if needs_main {

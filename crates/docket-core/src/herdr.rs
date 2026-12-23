@@ -1033,10 +1033,29 @@ pub(crate) fn require_notice_fixture() {
 /// # Panics
 /// In a test, a send without a recording client is a test setup error.
 pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Result<T> {
+    query_with_caller(args, deadline, Caller::Inherit)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Caller {
+    Inherit,
+    Omit,
+}
+
+pub(crate) fn query_with_caller<T: DeserializeOwned>(
+    args: &[&str],
+    deadline: Instant,
+    caller: Caller,
+) -> io::Result<T> {
     if args.first() == Some(&"send") {
         require_notice_fixture();
     }
-    run(client(deadline)?.args(args), deadline, None)
+    let mut command = client(deadline)?;
+    if matches!(caller, Caller::Omit) {
+        // hc uses this variable to wrap a send in <hc from="…">.
+        command.env_remove("HC_TERMINAL_ID");
+    }
+    run(command.args(args), deadline, None)
 }
 
 #[derive(Clone, Copy, Debug)]
