@@ -1,13 +1,14 @@
 use super::{Model, Session, fs};
-use crate::pulls::tests::{SAMPLE, stub};
+use crate::{
+    executable,
+    pulls::tests::{SAMPLE, stub},
+};
 use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
 mod approval_retry;
 mod backlog;
 mod chrome;
-#[path = "../../../test-support/executable.rs"]
-mod executable;
 mod marked_pull;
 mod onboarding;
 mod reflow;

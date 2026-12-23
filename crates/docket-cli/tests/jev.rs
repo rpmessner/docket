@@ -1,12 +1,12 @@
 //! Jev scoring through the CLI. A recording `curl` stands in for the network;
 //! nothing reaches `TypeSafe`.
+mod executable;
 mod support;
 #[cfg(test)]
 mod tests {
     use std::{
         fs,
         io::Write,
-        os::unix::fs::PermissionsExt,
         path::{Path, PathBuf},
         process::{Command, Output},
         time::{Duration, Instant},
@@ -48,16 +48,14 @@ mod tests {
                 &root.join("docket/config.toml"),
                 &settings.replace("KEY_FILE", &root.join("secret/key").display().to_string()),
             );
-            let curl = root.join("bin/curl");
-            put(
-                &curl,
+            executable(
+                &root.join("bin/curl"),
                 &format!(
-                    "#!/bin/sh\nn=$(ls {calls} | wc -l)\nprintf '%s\\n' \"$@\" > {calls}/$n.argv\ncat > {calls}/$n.config\n{then}\n",
+                    "n=$(ls {calls} | wc -l)\nprintf '%s\\n' \"$@\" > {calls}/$n.argv\ncat > {calls}/$n.config\n{then}",
                     calls = root.join("calls").display()
                 ),
             );
             fs::create_dir(root.join("calls")).expect("calls");
-            fs::set_permissions(&curl, fs::Permissions::from_mode(0o700)).expect("chmod");
             // Existing fixture tests must neither read nor write the real keyring.
             executable(&root.join("bin/keyctl"), "exit 1");
             Self(dir)
@@ -263,8 +261,8 @@ mod tests {
         "docket:jev:73505142f139df99071dd78b89e8293129a20398f117fe1de8e740598265db59";
 
     fn executable(path: &Path, body: &str) {
-        put(path, &format!("#!/bin/sh\n{body}\n"));
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).expect("chmod");
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        crate::executable::install(path, &format!("#!/bin/sh\n{body}\n"), 0o700);
     }
 
     #[cfg(target_os = "linux")]
@@ -540,15 +538,13 @@ mod tests {
     /// A fake `op` on the scratch PATH. It records its arguments in `opcalls/`
     /// and then runs `then`.
     fn fake_op(repo: &Repo, then: &str) {
-        let op = repo.root().join("bin/op");
-        put(
-            &op,
+        executable(
+            &repo.root().join("bin/op"),
             &format!(
-                "#!/bin/sh\nmkdir -p {calls}\nprintf '%s\\n' \"$@\" > {calls}/argv\n{then}\n",
+                "mkdir -p {calls}\nprintf '%s\\n' \"$@\" > {calls}/argv\n{then}",
                 calls = repo.root().join("opcalls").display()
             ),
         );
-        fs::set_permissions(&op, fs::Permissions::from_mode(0o700)).expect("chmod");
     }
 
     /// Whether the key appears anywhere in `bytes`, byte for byte.
