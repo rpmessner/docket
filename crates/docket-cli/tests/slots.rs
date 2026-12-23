@@ -4296,19 +4296,157 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
     }
 
     fn design_origin(home: &Path) {
-        assert!(
-            Command::new("git")
-                .current_dir(home)
-                .args([
-                    "remote",
-                    "add",
-                    "origin",
-                    "https://github.com/test/apple.git"
-                ])
-                .status()
-                .unwrap()
-                .success()
+        git(
+            home,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/test/apple.git",
+            ],
         );
+    }
+
+    fn approve_design_pick(home: &Path, id: &str) {
+        design_origin(home);
+        let image = format!(
+            "https://github.com/test/apple/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/{id}/badge/blue.png?raw=true"
+        );
+        let options = format!(r#"{{"Blue":{{"badge":{{"after":"{image}"}}}},"Neither":{{}}}}"#);
+        let question: docket_core::question::Question = serde_json::from_slice(&ok(
+            home,
+            home,
+            &[
+                "question",
+                "new",
+                "--ticket",
+                id,
+                "--kind",
+                "design",
+                "--title",
+                "Badge",
+                "--ask",
+                "Which badge?",
+                "--option",
+                "Blue",
+                "--option",
+                "Neither",
+                "--evidence",
+                &image,
+                "--design-options",
+                &options,
+                "--json",
+            ],
+        ))
+        .unwrap();
+        assert_eq!(pickup(home, home, id), "needs_design");
+        ok(
+            home,
+            home,
+            &[
+                "question",
+                "answer",
+                &question.header.id,
+                "--owner",
+                "--pick",
+                "Blue",
+            ],
+        );
+    }
+
+    #[test]
+    fn a_waiting_design_round_changes_to_the_build_after_its_pick() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[("other-1", "working")]);
+        let id = go_design(&home);
+        assert_eq!(read(&home, &home).waiting[0].job, "design_round");
+        assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+
+        // The design reports and the owner picks between slot reads. The
+        // machine still has the old waiting record, not a finished turn.
+        let folder = home.join("builds").join(&id);
+        std::fs::create_dir_all(&folder).unwrap();
+        File::create(folder.join("report.md")).unwrap();
+        approve_design_pick(&home, &id);
+
+        let after = read(&home, &home);
+        assert!(after.granted.is_empty());
+        assert_eq!(after.waiting[0].ticket, id);
+        assert_eq!(after.waiting[0].job, "after_pick");
+        let history = lines(&home);
+        let latest = history.iter().rfind(|line| line.ticket == id).unwrap();
+        assert_eq!(latest.event, "waiting");
+        assert_eq!(latest.job, "after_pick");
+        assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+        assert_eq!(read(&home, &home).waiting[0].job, "after_pick");
+        assert_eq!(lines(&home).len(), history.len());
+
+        herdr(&home, &[]);
+        let after = read(&home, &home);
+        assert_eq!(tickets(&after.granted), [id.as_str()]);
+        assert_eq!(after.granted[0].job, "after_pick");
+        assert_eq!(pickup(&home, &home, &id), "granted");
+    }
+
+    #[test]
+    fn an_approved_pick_with_no_earlier_job_joins_as_new_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go_design(&home);
+        approve_design_pick(&home, &id);
+        assert_eq!(pickup(&home, &home, &id), "unclaimed");
+        let shown = read(&home, &home);
+        assert_eq!(tickets(&shown.granted), [id.as_str()]);
+        assert_eq!(shown.granted[0].job, "new");
+    }
+
+    #[test]
+    fn an_approved_pick_does_not_rekind_a_live_design_grant_or_autojoin_after_it_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go_design(&home);
+        let before = read(&home, &home);
+        approve_design_pick(&home, &id);
+
+        let approved = read(&home, &home);
+        assert_eq!(approved.granted[0].job, "design_round");
+        assert_eq!(approved.granted[0].at, before.granted[0].at);
+        herdr(&home, &[(&id, "working")]);
+        assert_eq!(read(&home, &home).running, Some(1));
+        let history = lines(&home);
+        let started = history.iter().rfind(|line| line.ticket == id).unwrap();
+        assert_eq!(started.event, "started");
+        assert_eq!(started.job, "design_round");
+        assert!(!started.ungranted);
+        assert_eq!(read(&home, &home).running, Some(1));
+        assert_eq!(lines(&home).len(), history.len());
+
+        herdr(&home, &[(&id, "done")]);
+        let stopped = read(&home, &home);
+        assert!(stopped.granted.is_empty() && stopped.waiting.is_empty());
+        herdr(&home, &[]);
+        let closed = read(&home, &home);
+        assert!(
+            closed.granted.is_empty() && closed.waiting.is_empty(),
+            "{closed:?}"
+        );
+        let asked: Asked = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &["slot", "ask", &id, "after_pick", "--json"],
+        ))
+        .unwrap();
+        assert_eq!(asked.state, "granted");
+        assert_eq!(asked.job, "after_pick");
     }
 
     #[test]
