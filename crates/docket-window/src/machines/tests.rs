@@ -401,6 +401,10 @@ impl Machines {
         assert!(self.reconcile(&key).is_empty());
     }
     pub(crate) fn strip_fixture(&mut self, names: &[&str]) {
+        self.strip_fixture_with_state(names, "connected");
+    }
+
+    pub(crate) fn strip_fixture_with_state(&mut self, names: &[&str], state: &str) {
         self.observe(Some(
             names
                 .iter()
@@ -410,7 +414,7 @@ impl Machines {
                         id: (*name).into(),
                         session: None,
                     },
-                    state: "connected".into(),
+                    state: state.into(),
                     since_ms: None,
                 })
                 .collect(),
