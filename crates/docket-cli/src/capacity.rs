@@ -10,7 +10,7 @@ use docket_core::{
         JobKind,
         admission::AdmissionGrant,
         collision::{Blocker, CollisionVerdict},
-        reading::{Action, Launch, Live, Queued, Reading, UNGRANTED},
+        reading::{Action, CollisionWait, Launch, Live, Queued, Reading, UNGRANTED},
     },
 };
 use serde::Serialize;
@@ -44,8 +44,8 @@ struct Report<'a> {
     next: Vec<&'a str>,
     /// This project's live grants, with job, slot and expiry.
     granted: Vec<&'a Live>,
-    /// This project's waiting jobs, with their place in the machine's line and who is ahead.
-    waiting: Vec<&'a Queued>,
+    /// This project's slot line, followed by the jobs held outside it by collision checks.
+    waiting: Vec<Waiting<'a>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     collision_waits: BTreeMap<&'a str, &'a CollisionVerdict>,
     #[serde(skip_serializing_if = "<[Launch]>::is_empty")]
@@ -66,6 +66,13 @@ struct Report<'a> {
     /// and launch with. A ticket without one ranks medium on the default builder.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     scores: BTreeMap<String, Scored>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Waiting<'a> {
+    InLine(&'a Queued),
+    Collision(&'a CollisionWait),
 }
 
 #[derive(Serialize)]
@@ -114,6 +121,9 @@ struct Excluded {
     in_review: usize,
     waiting_on_you: usize,
     waiting_for_slot: usize,
+    unclaimed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held_by_collision: Option<usize>,
     building: usize,
     #[serde(flatten)]
     stopped: BTreeMap<&'static str, usize>,
@@ -166,19 +176,19 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         .iter()
         .filter(|grant| Some(grant.project.as_str()) == prefix)
         .collect();
-    let waiting: Vec<&Queued> = reading
+    let waiting = slot_line(reading, prefix);
+    let held = collision_holds(reading, prefix);
+    let waits = held
         .iter()
-        .flat_map(|r| &r.waiting)
-        .filter(|queued| Some(queued.project.as_str()) == prefix)
-        .collect();
-    let waits = collision_waits(reading, prefix);
+        .map(|wait| (wait.ticket.as_str(), &wait.held_by))
+        .collect::<BTreeMap<_, _>>();
     let launching = reading
         .and_then(|read| read.admission.as_deref())
         .map_or(&[][..], |admission| admission.launching.as_slice());
     let free = reading.map(|reading| reading.free);
     let ungranted = ungranted(reading);
     let (next, excluded) = if snapshot.is_some() && !parked {
-        let (next, counts) = queue(repo, &facts, &granted, &waiting);
+        let (next, counts) = queue(repo, &facts, &granted, &waiting, &waits);
         (next, Some(counts))
     } else {
         (Vec::new(), None)
@@ -193,7 +203,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             status,
             next,
             granted,
-            waiting,
+            waiting: waiting_rows(waiting, held),
             collision_waits: waits,
             launching,
             free,
@@ -222,16 +232,30 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     .map_err(CliError::Stdout)
 }
 
-fn collision_waits<'a>(
+fn waiting_rows<'a>(line: Vec<&'a Queued>, held: Vec<&'a CollisionWait>) -> Vec<Waiting<'a>> {
+    line.into_iter()
+        .map(Waiting::InLine)
+        .chain(held.into_iter().map(Waiting::Collision))
+        .collect()
+}
+
+fn slot_line<'a>(reading: Option<&'a Reading>, prefix: Option<&str>) -> Vec<&'a Queued> {
+    reading
+        .into_iter()
+        .flat_map(|read| &read.waiting)
+        .filter(|queued| Some(queued.project.as_str()) == prefix)
+        .collect()
+}
+
+fn collision_holds<'a>(
     reading: Option<&'a Reading>,
     prefix: Option<&str>,
-) -> BTreeMap<&'a str, &'a CollisionVerdict> {
+) -> Vec<&'a CollisionWait> {
     reading
         .and_then(|read| read.admission.as_deref())
         .into_iter()
         .flat_map(|admission| &admission.waits)
-        .filter(|(id, _)| id.split_once('-').map(|(prefix, _)| prefix) == prefix)
-        .map(|(id, verdict)| (id.as_str(), verdict))
+        .filter(|wait| Some(wait.project.as_str()) == prefix)
         .collect()
 }
 
@@ -348,6 +372,8 @@ fn write_slot_result(
             #[serde(skip_serializing_if = "Option::is_none")]
             launch: Option<&'a Launch>,
             #[serde(skip_serializing_if = "Option::is_none")]
+            id: Option<usize>,
+            #[serde(skip_serializing_if = "Option::is_none")]
             admission: Option<&'a AdmissionGrant>,
         }
         let state = match action {
@@ -357,7 +383,15 @@ fn write_slot_result(
             Action::Redeem { .. } => "launching",
             Action::Release { .. } => "freed",
         };
-        let admission = if matches!(action, Action::Redeem { as_self: true, .. }) {
+        let id = if let Action::Redeem {
+            id, as_self: true, ..
+        } = action
+        {
+            Some(id)
+        } else {
+            None
+        };
+        let admission = if id.is_some() {
             reading
                 .lines
                 .iter()
@@ -376,6 +410,7 @@ fn write_slot_result(
             granted,
             waiting,
             launch,
+            id,
             admission,
         })
     } else {
@@ -464,13 +499,12 @@ fn said(
         } => format!(
             "{ticket}: --self build running. It holds its slot until slot release, review or close."
         ),
-        Action::Redeem { ticket, id, .. } => match launch {
-            Some(launch) => format!(
-                "{ticket}: launch {id} reserved at {}.",
-                launch.admission.tip
-            ),
-            None => format!("{ticket}: launch {id} reserved."),
-        },
+        Action::Redeem { ticket, id, .. } => {
+            match launch.and_then(|launch| launch.admission.as_ref()) {
+                Some(pin) => format!("{ticket}: launch {id} reserved at {}.", pin.tip),
+                None => format!("{ticket}: launch {id} reserved."),
+            }
+        }
         Action::LaunchFailed { ticket, id } => {
             format!("{ticket}: launch {id} released; waiting for a slot.")
         }
@@ -495,19 +529,25 @@ const fn job_words(job: JobKind) -> &'static str {
 fn queue<'a>(
     repo: &'a Repository,
     facts: &output::Facts,
-    granted: &[&Live],
-    waiting: &[&Queued],
+    grants: &[&Live],
+    line: &[&Queued],
+    collision_waits: &BTreeMap<&str, &CollisionVerdict>,
 ) -> (Vec<&'a str>, Excluded) {
-    let granted: BTreeSet<_> = granted
+    let granted: BTreeSet<_> = grants
         .iter()
         .filter(|grant| !grant.job.finishing())
         .map(|grant| grant.ticket.as_str())
         .collect();
-    let waiting: BTreeSet<_> = waiting.iter().map(|job| job.ticket.as_str()).collect();
+    let waiting: BTreeSet<_> = line.iter().map(|w| w.ticket.as_str()).collect();
     let mut next = Vec::new();
     let mut counts = Excluded::default();
     // Apply liveness at pickup, not readiness, so otherwise ready builds get counted.
     for ticket in repo.ready_go_with_live(None, None, Some(&BTreeSet::new())) {
+        if collision_waits.contains_key(ticket.id.as_str()) {
+            let count = counts.held_by_collision.get_or_insert(0);
+            *count = count.saturating_add(1);
+            continue;
+        }
         let count = match facts.base_pickup(ticket) {
             stopped @ (Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError) => {
                 counts.stopped.entry(stopped.key()).or_default()
@@ -532,9 +572,12 @@ fn queue<'a>(
                 next.push(ticket.id.as_str());
                 continue;
             }
-            Pickup::Unclaimed | Pickup::WaitingForSlot | Pickup::Granted => {
+            Pickup::Unclaimed | Pickup::WaitingForSlot | Pickup::Granted
+                if waiting.contains(ticket.id.as_str()) =>
+            {
                 &mut counts.waiting_for_slot
             }
+            Pickup::Unclaimed | Pickup::WaitingForSlot | Pickup::Granted => &mut counts.unclaimed,
             Pickup::Map => continue,
         };
         *count = count.saturating_add(1);
@@ -616,7 +659,7 @@ fn text(
         writeln!(
             out,
             "{}: launch {} awaiting start confirmation.",
-            launch.ticket, launch.admission.id
+            launch.ticket, launch.id
         )?;
     }
     for (ticket, verdict) in notes.collision_waits {
@@ -636,7 +679,7 @@ fn text(
     }
 }
 
-fn collision_reason(verdict: &CollisionVerdict) -> String {
+pub(super) fn collision_reason(verdict: &CollisionVerdict) -> String {
     let sources = |blockers: &[Blocker]| {
         blockers
             .iter()
@@ -822,6 +865,7 @@ mod tests {
             slot: Slot::Guaranteed,
             at,
             expires: at,
+            id: 1,
             admission: None,
         };
         let runs = [Ungranted {

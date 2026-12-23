@@ -14,7 +14,9 @@ use docket_core::{
         collision::{self, PullRoster, RosterMark, Target},
         history::{History, WaitLine},
         inputs, notice,
-        reading::{self, Action, Allocation, CollisionProject, Reading, Refusal, Seen, Usage},
+        reading::{
+            self, Action, Allocation, CollisionProject, Reading, Refusal, ReportNeed, Seen, Usage,
+        },
     },
     work_approval::{self, Visual},
 };
@@ -122,13 +124,17 @@ impl Slots {
 /// ranking, for pickup data and `stalled`. Empty with no total set (nothing
 /// is ranked) or an unreadable history, which leaves the old per-repo pass.
 pub(super) fn standings(limits: &Limits) -> docket_core::stalled::Slotted {
-    if limits.global.is_none() {
-        return BTreeMap::new();
-    }
-    match docket_platform::data_dir().and_then(|dir| History::new(&dir).read()) {
+    match pickup_history(limits) {
         Ok(lines) => reading::standings(&lines, Timestamp::now()),
         Err(_unreadable) => BTreeMap::new(),
     }
+}
+
+pub(super) fn pickup_history(limits: &Limits) -> io::Result<Vec<WaitLine>> {
+    if limits.global.is_none() {
+        return Ok(Vec::new());
+    }
+    machine_history()?.read()
 }
 
 /// One project as the rank sees it.
@@ -491,8 +497,11 @@ impl Machine {
                 let ranked = match poll {
                     Some(poll) => poll.rank(&history, &projects, input),
                     None => history.read().map(|lines| {
-                        let reports =
-                            report_rounds(reading::report_tickets(&lines, action), &projects);
+                        let reports = report_rounds(
+                            reading::report_tickets(&lines, action),
+                            &projects,
+                            &input.startable,
+                        );
                         input.rank(&lines, &reports, request, whole_second(Timestamp::now()))
                     }),
                 };
@@ -579,10 +588,11 @@ fn launch_worktree_error(
         .launching
         .iter()
         .find(|launch| launch.ticket == ticket)?;
+    let pin = launch.admission.as_ref()?;
     let path = projects
         .get(&launch.project)?
         .git
-        .launch_blocker(ticket, &launch.admission.tip)?;
+        .launch_blocker(ticket, &pin.tip)?;
     Some(crate::usage(&format!(
         "{} Worktree: {}",
         refusal.message(ticket),
@@ -610,12 +620,15 @@ fn report_round(repo: &Repository, ticket: &str) -> io::Result<u64> {
 
 /// Round evidence to read under the history lock. Unreadable reports do not free a slot.
 fn report_rounds<'a>(
-    tickets: impl IntoIterator<Item = &'a str>,
+    tickets: impl IntoIterator<Item = (&'a str, ReportNeed)>,
     projects: &[Project<'_>],
+    startable: &[Job],
 ) -> BTreeMap<String, u64> {
+    let startable: BTreeSet<_> = startable.iter().map(|job| job.ticket.as_str()).collect();
     tickets
         .into_iter()
-        .filter_map(|id| {
+        .filter(|(id, need)| *need == ReportNeed::SelfBuild || startable.contains(id))
+        .filter_map(|(id, _need)| {
             let (prefix, _) = id.split_once('-')?;
             let repo = projects
                 .iter()
@@ -682,10 +695,11 @@ impl RankInput {
             let sizes = sizes(&project.repo.root);
             for ticket in project.repo.list(None, None) {
                 let pickup = project.facts.base_pickup(ticket);
-                // A design round whose owner pick is pending has reported.
+                let design = project.facts.design(ticket);
+                // A pending or rejected design pick ends the previous round.
                 if ticket.status() == Status::Closed
                     || pickup == Pickup::InReview
-                    || project.facts.design(ticket) == Some(PICK_PENDING)
+                    || matches!(design, Some(PICK_PENDING | "not_approved"))
                 {
                     done.insert(ticket.id.clone());
                 }

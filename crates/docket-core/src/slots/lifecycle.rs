@@ -9,7 +9,8 @@
 docket_fsm::machine! {
     states { NotStartable, Waiting, Granted, Launching, Starting, Running, Stopped, Paused, Done }
     events {
-        // Go, ready, not held, not owner-waiting, unparked.
+        // Go, ready, not held, not owner-waiting, unparked. A stopped new
+        // start or design round also needs no terminal and no report.
         BecomesStartable,
         // The coordinator asks for a fix round, resume, step-up or the build after a pick.
         FinishingAsked,
@@ -57,11 +58,11 @@ docket_fsm::machine! {
         LogOwnerPaused,
     }
     refusals {
-        OneGrantPerJob, NoPreemption, AlreadyQueued, NeedsAsk, NotWaiting, NotQueued,
+        OneGrantPerJob, NoPreemption, NeedsAsk, AlreadyQueued, NotWaiting, NotQueued,
         NotGranted, NotRunning, NotStopped, NotLaunch, AlreadyRunning, HoldsNoSlot, Ended,
     }
     transitions {
-        NotStartable + BecomesStartable => Waiting / [LogStartable, LogWaiting];
+        NotStartable | Stopped + BecomesStartable => Waiting / [LogStartable, LogWaiting];
         NotStartable | Stopped | Paused + FinishingAsked => Waiting / [LogStartable, LogWaiting];
         Waiting + Ranked => Granted / [LogGranted, Notify];
         Waiting + CollisionBlocked => Waiting;
@@ -144,7 +145,6 @@ docket_fsm::machine! {
         Starting | Running + Left => NoPreemption;
         Waiting | Granted | Starting | Running + BecomesStartable => AlreadyQueued;
         Waiting | Granted | Starting | Running + FinishingAsked => AlreadyQueued;
-        Stopped + BecomesStartable => NeedsAsk;
         NotStartable | Stopped + Ranked => NotWaiting;
         NotStartable | Stopped + Left => NotQueued;
         NotStartable | Waiting | Starting | Running | Stopped + Lapsed => NotGranted;

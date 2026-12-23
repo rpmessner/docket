@@ -108,7 +108,11 @@ mod tests {
     fn spec() -> Vec<Row> {
         let wait = &[LogStartable, LogWaiting][..];
         let mut rows: Vec<Row> = vec![
-            (&[NotStartable], BecomesStartable, Ok(to(Waiting, wait))),
+            (
+                &[NotStartable, Stopped],
+                BecomesStartable,
+                Ok(to(Waiting, wait)),
+            ),
             (&[NotStartable], FinishingAsked, Ok(to(Waiting, wait))),
             (&[Waiting], Ranked, Ok(to(Granted, &[LogGranted, Notify]))),
             (&[Waiting], Left, Ok(to(NotStartable, &[LogLeft]))),

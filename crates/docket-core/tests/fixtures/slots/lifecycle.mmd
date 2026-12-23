@@ -1,5 +1,6 @@
 stateDiagram-v2
     NotStartable --> Waiting: BecomesStartable / LogStartable, LogWaiting
+    Stopped --> Waiting: BecomesStartable / LogStartable, LogWaiting
     NotStartable --> Waiting: FinishingAsked / LogStartable, LogWaiting
     Stopped --> Waiting: FinishingAsked / LogStartable, LogWaiting
     Paused --> Waiting: FinishingAsked / LogStartable, LogWaiting
