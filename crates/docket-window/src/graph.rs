@@ -571,6 +571,10 @@ impl Viewport {
             .flex()
             .flex_col()
             .size_full()
+            // The toolbar is a stop between the batch preview and the shortcuts it hides.
+            .when(!self.on_map(), |pane| {
+                pane.tab_group().tab_index(0).tab_stop(false)
+            })
             .child(bar)
             .map(|el| self.map_keys(el, cx))
             .children(self.back_link(t, cx))
@@ -644,6 +648,9 @@ impl Viewport {
         .size_full();
         div()
             .map(crate::hit!("Graph surface"))
+            .tab_group()
+            .tab_index(2)
+            .tab_stop(false)
             .relative()
             .flex_1()
             .min_h_0()
