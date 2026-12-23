@@ -274,7 +274,7 @@ impl BuildTurn {
 }
 
 /// A uniquely identifiable live build's status and turn evidence.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BuildObservation {
     pub(crate) identity: BuildTurn,
     status: ObservedStatus,
