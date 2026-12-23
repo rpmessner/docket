@@ -20,9 +20,10 @@ import time
 
 from consumer_contract import CONTRACT, behind
 from enrollment import (
-    SOURCE, canonical_build_source, consent_lock, grant, read, registration,
+    MISSING_CARGO_RECORD, SOURCE, canonical_build_source, consent_lock, grant, read, registration,
     update_root, valid_desktop, validate, write,
 )
+from managed import HandInstall, LegacyHistoryError
 from removal import closed_window
 import schedule_os
 import signal
@@ -202,11 +203,28 @@ def save_high_water(root, desktop, target):
                          generation=target.generation, revision=target.revision))
 
 
+def read_schedule_status(root):
+    path = root / 'schedule-status.json'
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        data = read(path)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def write_schedule_status(root, payload):
+    """While holding the consent lock, preserve the enrollment's notice across status changes."""
     validate(root)
     path = root / 'schedule-status.json'
-    if not path.is_symlink():
-        write(path, payload)
+    if path.is_symlink():
+        return False
+    previous = read_schedule_status(root) or {}
+    if 'hand_install_notice' in previous:
+        payload.setdefault('hand_install_notice', previous['hand_install_notice'])
+    write(path, payload)
+    return True
 
 
 def classify_target(high_water, candidate):
@@ -311,54 +329,58 @@ class SchedulePoller:
         save_high_water(self.root, reg['desktop'], candidate)
         return candidate
 
-    def _read_status(self):
-        path = self.root / 'schedule-status.json'
-        if path.is_symlink() or not path.is_file():
-            return None
-        try:
-            data = read(path)
-        except (OSError, ValueError):
-            return None
-        return data if isinstance(data, dict) else None
-
     def _write_status(self):
         if not self.root.exists():
             return
         try:
-            payload = dict(version=1, state=self.state, status=self.status)
-            if isinstance(self.last_error, MalformedReceipt):
-                payload['last_error'] = str(self.last_error)
-                print(f'desktop receipt rejected: {self.last_error}', file=sys.stderr)
-            previous = self._read_status()
-            if (self.status == 'offline'
-                    and previous
-                    and previous.get('status') == 'ready'
-                    and isinstance(previous.get('candidate'), str)
-                    and (self.root / previous['candidate'] / 'receipt.json').is_file()):
+            with consent_lock(self.root):
+                self._record_status()
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    def _record_status(self):
+        payload = dict(version=1, state=self.state, status=self.status)
+        if isinstance(self.last_error, MalformedReceipt):
+            payload['last_error'] = str(self.last_error)
+            print(f'desktop receipt rejected: {self.last_error}', file=sys.stderr)
+        previous = read_schedule_status(self.root) or {}
+        diagnostic = None
+        if self.status == 'hand install' and isinstance(self.last_error, HandInstall):
+            if grant(self.root) != self.token:
                 return
-            if self.worker is not None:
-                if self.worker.state == 'Ready' and self.worker.candidate is not None:
-                    receipt = read(self.worker.candidate / 'receipt.json')
-                    target = receipt['target']
-                    if (previous
-                            and previous.get('status') == 'ready'
-                            and previous.get('revision') == target['revision']
-                            and type(previous.get('ready_since')) is int):
-                        ready_since = previous['ready_since']
-                    else:
-                        ready_since = int(self.now())
-                    payload.update(
-                        candidate=self.worker.candidate.name,
-                        generation=target['generation'],
-                        revision=target['revision'],
-                        ready_since=ready_since,
-                    )
-                elif self.worker.state == 'Waiting' and self.worker.blocker in ('Fork', 'Hook'):
-                    payload['blocker'] = self.worker.blocker.lower()
-                    if self.worker.blocking_consumer is not None:
-                        payload['consumer'] = self.worker.blocking_consumer
-                elif self.worker.state == 'Retry' and self.worker.failure is not None:
-                    stage = self.worker.failure[0]
+            key = enrollment_id(self.token)
+            payload['hand_install_notice'] = key
+            payload['last_error'] = str(self.last_error)
+            if previous.get('hand_install_notice') != key:
+                diagnostic = payload['last_error']
+        if (self.status == 'offline'
+                and previous.get('status') == 'ready'
+                and isinstance(previous.get('candidate'), str)
+                and (self.root / previous['candidate'] / 'receipt.json').is_file()):
+            return
+        if self.worker is not None:
+            if self.worker.state == 'Ready' and self.worker.candidate is not None:
+                receipt = read(self.worker.candidate / 'receipt.json')
+                target = receipt['target']
+                if (previous.get('status') == 'ready'
+                        and previous.get('revision') == target['revision']
+                        and type(previous.get('ready_since')) is int):
+                    ready_since = previous['ready_since']
+                else:
+                    ready_since = int(self.now())
+                payload.update(
+                    candidate=self.worker.candidate.name,
+                    generation=target['generation'],
+                    revision=target['revision'],
+                    ready_since=ready_since,
+                )
+            elif self.worker.state == 'Waiting' and self.worker.blocker in ('Fork', 'Hook'):
+                payload['blocker'] = self.worker.blocker.lower()
+                if self.worker.blocking_consumer is not None:
+                    payload['consumer'] = self.worker.blocking_consumer
+            elif self.worker.state == 'Retry' and self.worker.failure is not None:
+                stage, error = self.worker.failure
+                if not isinstance(error, HandInstall):
                     stage_map = {
                         'Building': 'build',
                         'Checking': 'check',
@@ -366,9 +388,18 @@ class SchedulePoller:
                         'Ready': 'relaunch',
                     }
                     payload['failure_stage'] = stage_map.get(stage, stage.lower())
-            write_schedule_status(self.root, payload)
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
+                if isinstance(error, LegacyHistoryError) and self.status == 'retry':
+                    payload['last_error'] = str(error)
+                    if previous.get('last_error') != payload['last_error']:
+                        diagnostic = payload['last_error']
+        if write_schedule_status(self.root, payload) and diagnostic is not None:
+            print(diagnostic, file=sys.stderr)
+
+    def _set_worker_status(self, worker_state):
+        self.status = worker_state.lower()
+        if self.worker.failure and isinstance(self.worker.failure[1], HandInstall):
+            self.status = 'hand install'
+            self.last_error = self.worker.failure[1]
 
     def sync(self):
         self.last_error = None
@@ -440,7 +471,7 @@ class SchedulePoller:
             effects = self.step(outcome)
             if 'HandOff' in effects:
                 if self.worker.candidate is None:
-                    previous = self._read_status()
+                    previous = read_schedule_status(self.root)
                     if previous and previous.get('status') == 'ready':
                         self.worker.load_staged(previous.get('candidate'))
                 self._pending_target = candidate
@@ -457,7 +488,7 @@ class SchedulePoller:
                     self.step('Revoke')
                     self.status = 'not enrolled'
                 else:
-                    self.status = worker_state.lower()
+                    self._set_worker_status(worker_state)
                     if self.worker.failure and isinstance(self.worker.failure[1], MalformedReceipt):
                         self.last_error = self.worker.failure[1]
                 self._report_checkin(reg, candidate, worker_state)
@@ -469,7 +500,7 @@ class SchedulePoller:
         desktop = reg.get('desktop')
         if not alias or desktop is None:
             return
-        if worker_state == 'NotEnrolled':
+        if worker_state == 'NotEnrolled' or self.status == 'hand install':
             return
         active = _active_target(self.root)
         running_sha = active.revision if active is not None else candidate.revision
@@ -516,7 +547,7 @@ class SchedulePoller:
             self.token = reg['token']
             self.step('TokenChanged')
         if self.worker.candidate is None:
-            previous = self._read_status()
+            previous = read_schedule_status(self.root)
             candidate_name = previous.get('candidate') if previous and previous.get('status') == 'ready' else None
             if not self.worker.load_staged(candidate_name):
                 if self.worker.state == 'NotEnrolled':
@@ -533,7 +564,7 @@ class SchedulePoller:
             self.step('Revoke')
             self.status = 'not enrolled'
         else:
-            self.status = worker_state.lower()
+            self._set_worker_status(worker_state)
         self._write_status()
         return worker_state
 
@@ -710,6 +741,8 @@ def configuration_issue(record, hc, source):
         return 'missing machine alias', f'Enrollment has no alias for this machine. {reenroll}'
     if shutil.which(hc) is None:
         return 'missing hc', f'Herdr executable not found. Install Herdr or fix PATH. {reenroll}'
+    if sys.platform == 'darwin' and 'cargo' not in record:
+        return 'missing cargo path', MISSING_CARGO_RECORD
     path = Path(source)
     if not path.is_dir() or path.is_symlink():
         return 'missing updater source', f'Updater source is absent or redirected. {reenroll}'
@@ -748,7 +781,8 @@ def main(argv=None):
     if issue:
         status, reason = issue
         print(reason, file=sys.stderr)
-        write_schedule_status(root, dict(version=1, state='Scheduled', status=status, last_error=reason))
+        with consent_lock(root):
+            write_schedule_status(root, dict(version=1, state='Scheduled', status=status, last_error=reason))
         return 1 if args.sync or args.relaunch else 0
     if args.sync:
         schedule_os.install(root)
