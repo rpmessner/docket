@@ -467,6 +467,93 @@ mod tests {
     }
 
     #[test]
+    fn date_hold_is_listed_and_accounts_for_the_ticket_before_its_deadline() {
+        use docket_core::pickup::{Hold, HoldOwner};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_repo(root);
+        let id = create(root);
+        run(root, &["go", &id, "--owner"]);
+        let deadline = "2099-01-01T00:00:00.25Z";
+        let target = "until:2099-01-01T00:00:00.25+00:00";
+        let reason = "Wait for the measurement week to end";
+        let created: Hold = serde_json::from_slice(&run(
+            root,
+            &["hold", &id, "--reason", reason, "--waits-on", target],
+        ))
+        .unwrap();
+        let listed: std::collections::BTreeMap<String, Hold> =
+            serde_json::from_slice(&run(root, &["hold", "--list"])).unwrap();
+        for hold in [&created, &listed[&id]] {
+            assert_eq!(hold.waits_on, target);
+            assert_eq!(
+                hold.recheck.as_ref().unwrap().reset_at.as_deref(),
+                Some(deadline)
+            );
+            assert_eq!(hold.owner, Some(HoldOwner::Coordinator));
+            assert_eq!(hold.clearable, Some(false));
+        }
+
+        run(root, &["update", &id, "--status", "in_progress"]);
+        let ready: Vec<ReadyFull> = serde_json::from_slice(&run(root, &["ready", "--go"])).unwrap();
+        let row = ready.iter().find(|r| r.id == id).unwrap();
+        assert_eq!(row.pickup, "held");
+        assert!(!row.stale_claim);
+        assert_eq!(row.hold.as_ref().unwrap().clearable, Some(false));
+        let stalled: StalledReport = serde_json::from_slice(&run(root, &["stalled"])).unwrap();
+        assert!(stalled.stale_holds.is_empty());
+        assert!(stalled.tickets.iter().any(|t| {
+            t.id == id && t.accounted.kind == "held" && t.accounted.clearable.is_none()
+        }));
+    }
+
+    #[test]
+    fn date_hold_refuses_invalid_or_past_deadlines_without_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_repo(root);
+        let id = create(root);
+        run(root, &["go", &id, "--owner"]);
+        let format_error = "use a UTC RFC 3339 timestamp for until:";
+        for (target, message, extra) in [
+            ("until:tomorrow", format_error, &[][..]),
+            ("until:2099-02-30T00:00:00Z", format_error, &[]),
+            ("until:2099-01-01T00:00Z", format_error, &[]),
+            ("until:2099-01-01T00:00:00+01:00", format_error, &[]),
+            (
+                "until:2000-01-01T00:00:00Z",
+                "the until: deadline must be in the future",
+                &[],
+            ),
+            (
+                "until:2099-01-01T00:00:00Z",
+                "without --recheck or --reset-at",
+                &["--reset-at", "2099-02-01T00:00:00Z"],
+            ),
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_docket"))
+                .current_dir(root)
+                .envs(super::support::sandbox(root))
+                .env("HC_TERMINAL_ID", "t42")
+                .args([
+                    "hold",
+                    &id,
+                    "--reason",
+                    "Check the date",
+                    "--waits-on",
+                    target,
+                ])
+                .args(extra)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(out.status.code(), Some(2), "{target}: {stderr}");
+            assert!(stderr.contains(message), "{target}: {stderr}");
+        }
+        assert!(!root.join(".git/docket/hold").join(id).exists());
+    }
+
+    #[test]
     fn machine_condition_hold_validates_recheck_and_belongs_to_coordinator() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
