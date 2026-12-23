@@ -2,7 +2,7 @@
 id: docket-nwi.44
 title: "Holds can wait until a date"
 type: feature
-status: in_progress
+status: closed
 priority: 3
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in #528: a hold can wait until a date without going stale"
+stage: "end"
 ---
 
 ## For you

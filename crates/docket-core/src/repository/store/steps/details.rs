@@ -47,6 +47,40 @@ pub(super) fn label(value: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn opens_with_update_precondition(instruction: &str) -> bool {
+    let opening = instruction
+        .split([',', '.', ':', ';', '!', '?'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mut words = opening.split_whitespace();
+    let mut lead = words.next();
+    if lead == Some("on") {
+        lead = words.nth(1).filter(|word| *word == "with");
+    }
+    let ends_in_update = matches!(
+        words.clone().next_back(),
+        Some("updated" | "installed" | "upgraded")
+    );
+    match lead {
+        Some("with") => ends_in_update,
+        Some("after" | "once") => {
+            let verb = match words.next() {
+                Some("you") => words.next(),
+                first => first,
+            };
+            ends_in_update
+                || matches!(
+                    verb,
+                    Some(
+                        "update" | "install" | "upgrade" | "updating" | "installing" | "upgrading"
+                    )
+                )
+        }
+        _ => false,
+    }
+}
+
 impl Details {
     pub fn images(&self) -> impl Iterator<Item = &String> {
         self.context

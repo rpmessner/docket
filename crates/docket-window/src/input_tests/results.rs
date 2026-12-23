@@ -1,4 +1,4 @@
-//! docket-u0h: the Results tab at the window seam, and the captures for review.
+//! docket-u0h: Results at the window seam, and the captures for review.
 //! Captures run only when `U0H_SHOTS` names a directory.
 use super::*;
 use docket_core::question::review::{Comment, Decision, Drafts, Next, State as Stage, Verdict};
@@ -106,7 +106,7 @@ const TICKETS: [Seed; 8] = [
     ),
 ];
 
-fn seed_tickets(root: &std::path::Path, readable: bool) {
+fn seed_tickets(root: &std::path::Path, readable: bool, tickets: &[Seed]) {
     for args in [
         vec!["init", "-q"],
         vec!["remote", "add", "origin", "git@github.com:demo/harbour.git"],
@@ -121,7 +121,7 @@ fn seed_tickets(root: &std::path::Path, readable: bool) {
         );
     }
     put(&root.join("docket.toml"), "prefix='harbour'\n");
-    for (id, title, typ, status, parent, labels) in TICKETS {
+    for &(id, title, typ, status, parent, labels) in tickets {
         let mut text = COMPLETE
             .replace("test-1", id)
             .replace("Read me", title)
@@ -175,10 +175,15 @@ fn two_comments() -> [Comment; 2] {
 }
 
 /// The other open question, and the research build's report.
-fn seed_questions(root: &std::path::Path, drafts: &[Comment]) -> (Vec<Question>, String) {
+fn seed_questions(
+    root: &std::path::Path,
+    drafts: &[Comment],
+    with_question: bool,
+) -> (Vec<Question>, String) {
     let store = Questions::open(root).unwrap();
-    let other = store
-        .create(Draft {
+    let mut questions = Vec::new();
+    if with_question {
+        questions.push(store.create(Draft {
             ticket: Some("harbour-1.1".into()),
             pull: None,
             kind: Kind::Choice,
@@ -192,8 +197,8 @@ fn seed_questions(root: &std::path::Path, drafts: &[Comment]) -> (Vec<Question>,
             ],
             evidence: vec!["harbour-1.1".into()],
             asked_by: None,
-        })
-        .unwrap();
+        }).unwrap());
+    }
     let review = store
         .report(
             RESEARCH,
@@ -208,7 +213,8 @@ fn seed_questions(root: &std::path::Path, drafts: &[Comment]) -> (Vec<Question>,
         .unwrap();
     let id = review.header.id.clone();
     Drafts::open(root).unwrap().save(&id, drafts).unwrap();
-    (vec![other, review], id)
+    questions.push(review);
+    (questions, id)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -228,16 +234,26 @@ struct Scene {
 }
 
 fn scene(width: f32, appearance: Appearance, view: View) -> Scene {
+    scene_with(width, appearance, view, &TICKETS, true)
+}
+
+fn scene_with(
+    width: f32,
+    appearance: Appearance,
+    view: View,
+    tickets: &[Seed],
+    with_question: bool,
+) -> Scene {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("harbour");
     fs::create_dir_all(&root).unwrap();
-    seed_tickets(&root, view != View::Unreadable);
+    seed_tickets(&root, view != View::Unreadable, tickets);
     let drafts = if view == View::Unreadable {
         Vec::new()
     } else {
         two_comments().to_vec()
     };
-    let (questions, review) = seed_questions(&root, &drafts);
+    let (questions, review) = seed_questions(&root, &drafts, with_question);
     let mut model = Model::default();
     model.add_repo(docket_core::Repository::load(&root).unwrap());
     model.questions.insert(root.clone(), questions);
@@ -319,6 +335,99 @@ fn stage(root: &std::path::Path) -> Stage {
     docket_core::question::review::stage(&rows, RESEARCH)
 }
 
+fn count_scene(width: f32, appearance: Appearance, with_question: bool) -> Scene {
+    scene_with(
+        width,
+        appearance,
+        View::Review,
+        &[TICKETS[0], TICKETS[1], TICKETS[4]],
+        with_question,
+    )
+}
+
+#[test]
+fn waiting_review_counts_in_the_project_and_decisions_badges() {
+    let mut c = count_scene(658., Dark, true);
+    c.s.click_target("Back to list");
+    c.s.draw();
+    assert_eq!(
+        (
+            c.s.visible("repo 0 needs you 2"),
+            c.s.visible("decision total 2"),
+            c.s.visible("Questions 1"),
+        ),
+        (true, true, true),
+        "rendered badges: {:?}",
+        c.s.app.read_global::<Targets, _>(|targets, _| targets
+            .0
+            .keys()
+            .filter(|label| {
+                label.contains("needs you")
+                    || label.starts_with("decision total")
+                    || label.starts_with("Questions")
+            })
+            .cloned()
+            .collect::<Vec<_>>()),
+    );
+}
+
+#[test]
+fn project_badge_opens_results_when_only_a_review_waits() {
+    for width in [658., 1198.] {
+        let mut c = count_scene(width, Dark, false);
+        c.s.click_target("Back to list");
+        c.s.draw();
+        assert!(!c.s.visible("Results header"));
+        c.s.hit("repo 0 needs you 1");
+        c.s.draw();
+        assert!(c.s.visible("Results header"), "width {width}");
+    }
+}
+
+#[test]
+fn project_badge_opens_the_question_when_both_a_question_and_a_review_wait() {
+    for width in [658., 1198.] {
+        let mut c = count_scene(width, Dark, true);
+        c.s.hit("repo 0 needs you 2");
+        c.s.draw();
+        assert!(!c.s.visible("Results header"));
+        assert_eq!(c.s.state().decisions, "Questions");
+    }
+}
+
+#[test]
+fn accepting_a_review_leaves_only_the_question_in_the_badges() {
+    for (width, appearance) in [(658_u16, Dark), (658, Light), (1198, Dark), (1198, Light)] {
+        let mut c = count_scene(f32::from(width), appearance, true);
+        let s = &mut c.s;
+        assert!(s.visible("Results header"));
+        assert!(s.visible("repo 0 needs you 2"));
+        if width == 1198 {
+            assert!(!s.visible("decision total 2"));
+            s.hit("Hide decisions");
+            s.draw();
+            assert!(
+                s.bounds("Show decisions")
+                    .contains(&s.bounds("decision total 2").center())
+            );
+            s.hit("Show decisions");
+            s.draw();
+        }
+        s.hit("Accept");
+        s.draw();
+        assert!(s.visible("Review receipt"));
+        s.click_target("Back to list");
+        s.draw();
+        assert!(!s.visible("Research results"));
+        assert!(s.visible("Questions 1"));
+        assert!(s.visible("repo 0 needs you 1"));
+        if width == 658 {
+            assert!(s.visible("decision total 1"));
+        }
+        assert_eq!(stage(&c.root), Stage::Accepted);
+    }
+}
+
 #[test]
 fn results_button_shows_in_the_queue_while_a_review_waits() {
     let mut c = scene(1198., Dark, View::Review);
@@ -333,7 +442,7 @@ fn results_button_shows_in_the_queue_while_a_review_waits() {
     let (mut shell, dir) = Session::fixture_shell();
     let root = dir.path().join("harbour");
     fs::create_dir_all(&root).unwrap();
-    seed_tickets(&root, true);
+    seed_tickets(&root, true, &TICKETS);
     let mut model = Model::default();
     model.add_repo(docket_core::Repository::load(&root).unwrap());
     shell.model = Some(model);

@@ -4,11 +4,14 @@ use std::collections::BTreeMap;
 
 const IMAGE: &str = "https://github.com/demo/alpha/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/test-1/badge/a.png?raw=true";
 fn proposal() -> Vec<String> {
+    proposal_with(IMAGE)
+}
+fn proposal_with(image: &str) -> Vec<String> {
     let mut args: Vec<_> = "new --ticket test-1 --kind design --title Design --ask badge --option Blue --option Neither --evidence".split_whitespace().map(str::to_owned).collect();
     args.extend([
-        IMAGE.into(),
+        image.into(),
         "--design-options".into(),
-        format!(r#"{{"Blue":{{"badge":["{IMAGE}"]}},"Neither":{{}}}}"#),
+        format!(r#"{{"Blue":{{"badge":["{image}"]}},"Neither":{{}}}}"#),
     ]);
     args
 }
@@ -20,6 +23,100 @@ fn setup() -> Repo {
 }
 mod launcher;
 mod verification;
+
+fn enable_local_pictures(repo: &Repo) {
+    let staged = repo.cwd.join("docket.toml.tmp");
+    super::seed(&staged, "prefix = 'test'\nlocal_design_pictures = true\n");
+    std::fs::rename(staged, repo.cwd.join("docket.toml")).expect("local config");
+    repo.git(&["add", "docket.toml"]);
+    repo.git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "Keep pictures local",
+    ]);
+}
+
+fn local_design_repo() -> Repo {
+    let repo = setup();
+    enable_local_pictures(&repo);
+    repo
+}
+
+#[test]
+fn local_design_setting_names_a_saved_question_using_pr_assets() {
+    let repo = setup();
+    let args = proposal();
+    let saved = repo.ok(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    enable_local_pictures(&repo);
+
+    let out = repo.cmd(&["ls"]).output().expect("list");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let error = std::str::from_utf8(&out.stderr).expect("error");
+    assert!(
+        error.contains(&format!(
+            "Saved design question {} uses pr-assets URLs",
+            saved.header.id
+        )) && error.contains(
+            "Turn on local_design_pictures only before a project's first design question"
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn local_design_pick_is_approved_when_read_from_a_worktree() {
+    let repo = local_design_repo();
+    let image = "builds/test-1/evidence/blue.png";
+    std::fs::create_dir_all(repo.cwd.join("builds/test-1/evidence")).expect("evidence dir");
+    super::seed(&repo.cwd.join(image), "picture fixture");
+    let args = proposal_with(image);
+    let q = repo.ok(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let id = &q.header.id;
+    assert_eq!(q.evidence, [image]);
+    assert!(!show(&repo, id).design_approved);
+    repo.ok(&["answer", id, "--owner", "--pick", "Blue"]);
+    let verdict = show(&repo, id);
+    assert!(verdict.design_approved);
+    assert_eq!(verdict.approved_option.as_deref(), Some("Blue"));
+}
+
+#[test]
+fn local_design_question_refuses_a_valid_pr_assets_url() {
+    let repo = local_design_repo();
+    let args = proposal_with(IMAGE);
+    let output = repo
+        .cmd(&args.iter().map(String::as_str).collect::<Vec<_>>())
+        .output()
+        .expect("new");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error = std::str::from_utf8(&output.stderr).expect("error");
+    assert!(
+        error.contains("design images must be local paths"),
+        "{error}"
+    );
+}
+
+#[test]
+fn local_design_question_refuses_an_escape_or_non_png_path() {
+    let repo = local_design_repo();
+    for image in ["../outside.png", "builds/test-1/evidence/blue.jpg"] {
+        let args = proposal_with(image);
+        let output = repo
+            .cmd(&args.iter().map(String::as_str).collect::<Vec<_>>())
+            .output()
+            .expect("new");
+        assert_eq!(output.status.code(), Some(2), "{image}: {output:?}");
+        let error = std::str::from_utf8(&output.stderr).expect("error");
+        assert!(
+            error.contains("design images must be local paths to PNGs inside the ticket checkout"),
+            "{image}: {error}"
+        );
+    }
+}
 
 fn mark_design(repo: &Repo) {
     let ticket = repo.cwd.join("tickets/test-1.md");
