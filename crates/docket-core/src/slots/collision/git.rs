@@ -41,6 +41,8 @@ pub struct GitSnapshot {
     pub pulls: Vec<Claim>,
     pub builds: BTreeMap<String, BuildFiles>,
     pub builds_read: bool,
+    /// First-build preparations backed by the recorded Git checkout.
+    pub(crate) preparations: BTreeMap<String, Timestamp>,
     /// Closed or retiring tickets with no checkout, local build branch, or open pull.
     /// The slot reader checks retained pulls and live terminals under its lock.
     pub(crate) retirements: BTreeSet<String>,
@@ -140,8 +142,7 @@ pub fn snapshot(
                 },
                 target: target.clone(),
                 active: false,
-                footprint: committed(code, &pin.base_ref_oid, &pin.head_ref_oid)
-                    .unwrap_or_default(),
+                footprint: pull_footprint(code, pull, roster).without_records(),
                 head: crate::pull::valid_head(&pin.head_ref_oid).then(|| pin.head_ref_oid.clone()),
             }
         }));
@@ -164,6 +165,7 @@ pub fn snapshot(
             result.tip.as_deref(),
             roster,
         );
+        result.preparations = preparations(loop_records, &result.builds);
         if let Some(roster) = roster
             && loop_read.is_some()
         {
@@ -201,6 +203,26 @@ fn loop_records(project: &Repository) -> Option<LoopRecords<'_>> {
         read.unreadable.insert(id);
     }
     Some(read)
+}
+
+fn preparations(
+    records: &LoopRecords<'_>,
+    builds: &BTreeMap<String, BuildFiles>,
+) -> BTreeMap<String, Timestamp> {
+    records
+        .valid
+        .iter()
+        .filter_map(|(&id, record)| {
+            let at = record.prepared_at()?;
+            let (path, _, _) = record.build_checkout()?;
+            let build = builds.get(id)?;
+            let [checkout] = build.launch_checkouts.as_slice() else {
+                return None;
+            };
+            (checkout.root == path && checkout.base.is_some() && build.head.is_some())
+                .then(|| (id.to_owned(), at))
+        })
+        .collect()
 }
 
 fn build_roster(
@@ -497,7 +519,7 @@ fn build_files(
         return BuildFiles::default();
     }
     BuildFiles {
-        footprint,
+        footprint: footprint.without_records(),
         head: Some(head),
         handed_off: clean && (published || landed),
         clean,
@@ -533,6 +555,20 @@ fn oid(root: &Path, args: &[&str]) -> Option<String> {
     };
     let value = value.strip_suffix('\n')?;
     crate::pull::valid_head(value).then(|| value.to_owned())
+}
+
+fn pull_footprint(code: &Path, pull: &RetainedPull, roster: &PullRoster) -> Footprint {
+    let pin = &pull.pin;
+    if let Some(local) = committed(code, &pin.base_ref_oid, &pin.head_ref_oid) {
+        return local;
+    }
+    if pull.settlement.is_some()
+        || !crate::pull::valid_head(&pin.base_ref_oid)
+        || !crate::pull::valid_head(&pin.head_ref_oid)
+    {
+        return Footprint::default();
+    }
+    roster.files.get(&pin.number).cloned().unwrap_or_default()
 }
 
 fn committed(root: &Path, base: &str, head: &str) -> Option<Footprint> {

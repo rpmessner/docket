@@ -4,7 +4,7 @@ title: "Factory view in Graph: builds sitting in their stages"
 type: feature
 status: open
 priority: 3
-parent: null
+parent: docket-c9s
 blocked_by: ["docket-elz"]
 related: []
 supersedes: []
@@ -13,6 +13,7 @@ labels: ["design"]
 created: 2026-12-19
 closed: null
 close_reason: null
+stage: "design"
 ---
 
 ## For you
@@ -38,3 +39,4 @@ Yes
 
 ## Notes
 - 2026-12-19 docket: Backlog: Created without an approved epic
+- 2026-12-21 user: 2026-12-21 coordinator t5cg, for docket-q-4681e37a19ca16d5: the build recommends Flow map if the key question is how work moves through the factory, and Stage board if scanning titles matters more. I recommended Stage board: the arrows add little once each stage lists where it can go next, and Flow map hides titles and puts the extra routes in one long line. builds/docket-gi0/report-r2.md.
