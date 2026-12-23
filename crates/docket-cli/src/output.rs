@@ -231,6 +231,35 @@ pub(crate) fn sent_back(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ready_json_keeps_the_fields_dispatch_reads() {
+        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+        let mut ticket = docket_core::parse(text).unwrap();
+        ticket.labels.push("wayfinder:map".into());
+        let hold = serde_json::from_str(
+            r#"{"reason":"Waiting","waits_on":"owner","by":"test","at":"","approved_at":""}"#,
+        )
+        .unwrap();
+        let bytes = serde_json::to_vec(&super::Ready {
+            ticket: &ticket,
+            stale_claim: true,
+            pickup: Some(docket_core::pickup::Pickup::Held),
+            why: Some(super::Why::Design("missing")),
+            hold: Some(&hold),
+            unreadable_hold: false,
+            pulls_checked: None,
+            send_back: None,
+        })
+        .unwrap();
+        let row: std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>> =
+            serde_json::from_slice(&bytes).unwrap();
+        let contract: docket_core::consumer_contract::Contract =
+            serde_json::from_str(docket_core::consumer_contract::JSON).unwrap();
+        for key in contract.launcher_fields.get("ready --go").unwrap() {
+            assert!(row.contains_key(key), "ready --go no longer reports {key}");
+        }
+    }
+
     /// Decision 20: a design round joins when the design is missing,
     /// incomplete or not approved; never while the owner's pick is pending.
     #[test]
@@ -1000,7 +1029,11 @@ pub(crate) fn repair(
     let id = &problem.id;
     let gaps = problem.diagnostics();
     if command == "new" {
-        writeln!(out, "docket new: nothing saved. {gaps}")?;
+        if problem.visual_line_error().is_some() {
+            writeln!(out, "docket new: nothing saved. {id}: {gaps}")?;
+        } else {
+            writeln!(out, "docket new: nothing saved. {gaps}")?;
+        }
         writeln!(
             out,
             "Retry the same command with --body containing these headings in order."
