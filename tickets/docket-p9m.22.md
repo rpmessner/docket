@@ -2,7 +2,7 @@
 id: docket-p9m.22
 title: "Open pull requests docket cannot approve are missing from the Pull requests screen"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-p9m
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #551 as 12a3e884b5b9b9441368d36cc25cfe5bd1bb49d2"
+stage: "end"
 ---
 
 ## For you

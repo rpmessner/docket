@@ -2,7 +2,7 @@
 id: docket-c9s.9
 title: "Board and Graph: Tab can't reach a card's build shortcut"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-c9s
 blocked_by: ["docket-c9s.4"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-c9s.4
 labels: ["design"]
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #566 as ce473358130474da23f96bb27e6c5c201f9660b7"
+stage: "end"
 ---
 
 ## For you

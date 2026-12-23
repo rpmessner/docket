@@ -2,7 +2,7 @@
 id: docket-nwi.51
 title: "Gate checks take up to 15 minutes of tests per run, and builds spend that time waiting"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #562 as 02aa47801a195ba42a616a0d5cf1fee4c2318020"
+stage: "end"
 ---
 
 ## For you
