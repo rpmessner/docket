@@ -366,18 +366,21 @@ fn footer_ended_and_full() {
         model.routes = model.routing.links(&snapshot);
     });
     s.draw();
+    assert_unclipped(&mut s, "running status", 11.8);
     let theme = s.window_theme();
     let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();
     for (label, color) in [
         ("Resume coordinator", theme.foreground),
-        (
-            "3 running · Approved work waits: limit reached",
-            theme.muted,
-        ),
+        ("3 running", theme.muted),
         ("Limit: 3", theme.foreground),
     ] {
         assert_ink(&frame, s.bounds(label), color);
     }
+    assert_tooltip(
+        &mut s,
+        "3 running",
+        "3 running in all projects · Approved work waits: limit reached",
+    );
     s.hit("Project picker");
     s.hit("All projects");
     let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();

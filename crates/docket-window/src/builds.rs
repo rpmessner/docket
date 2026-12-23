@@ -189,6 +189,7 @@ fn breakdown(project_names: &[String], total: u32, t: Theme) -> Div {
 }
 
 struct BuildStatus {
+    running: Option<usize>,
     counts: String,
     note: String,
     waiting: bool,
@@ -201,6 +202,7 @@ impl BuildStatus {
             .and_then(|a| Some((a.total, a.usage.as_ref()?)));
         let Some((total, usage)) = usage else {
             return Self {
+                running: capacity.running,
                 counts: label(capacity, local),
                 note: String::new(),
                 waiting: capacity.running.is_none() || capacity.remaining == Some(0),
@@ -223,6 +225,7 @@ impl BuildStatus {
             };
         }
         Self {
+            running: Some(usage.running),
             counts,
             note,
             waiting: full,
@@ -246,6 +249,17 @@ impl BuildStatus {
         cx: &Context<Shell>,
     ) -> Div {
         let detail = self.text();
+        if fit.condensed() {
+            return running_text(
+                running_label(self.running, false),
+                detail,
+                self.waiting,
+                fit,
+                t,
+                cx,
+            )
+            .text_color(rgb(t.muted));
+        }
         let visible = |text: &str| {
             if compact && local {
                 text.replacen(ALL_PROJECTS, "", 1)

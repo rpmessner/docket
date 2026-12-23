@@ -64,7 +64,8 @@ if test -f "$TMPDIR/scoped"; then
     get) labels='"role":"coordinator"'; state=live
       case "$2" in
         t88) state=finished ;;
-        t41) labels="$labels,"'"scope":"test-1"'; test ! -f "$TMPDIR/ended-a" || state=finished ;;
+        t41) scope=test-1; if test -f "$TMPDIR/scope-id"; then read -r scope < "$TMPDIR/scope-id"; fi
+             labels="$labels,\"scope\":\"$scope\""; test ! -f "$TMPDIR/ended-a" || state=finished ;;
         t42) labels="$labels,"'"scope":"test-2"' ;;
         t55) labels='"ticket":"test-1.1"'; test -f "$TMPDIR/build" || state=finished ;;
       esac

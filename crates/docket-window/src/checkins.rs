@@ -550,6 +550,7 @@ impl Shell {
             pad_x,
         )
         .map(crate::hit!("checkins trigger"))
+        .when(fit.condensed(), |b| b.aria_label("Check-ins"))
         .when(!icon_only, |b| b.map(crate::hit!(label)))
         .child(bounds_probe)
         .on_click(cx.listener(|shell, _, window, cx| {

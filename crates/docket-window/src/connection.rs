@@ -236,7 +236,8 @@ fn footer_diagnostic<'a>(text: &'a str, link: &Link, density: FooterDensity) -> 
         FooterDensity::ShortHerdr
         | FooterDensity::ShortCapacity
         | FooterDensity::CheckinsIcon
-        | FooterDensity::ShortSlots => "Herdr: hc not found",
+        | FooterDensity::ShortSlots
+        | FooterDensity::Condensed => "Herdr: hc not found",
         FooterDensity::WholeWords => "hc not found",
     }
 }
@@ -425,7 +426,8 @@ impl Shell {
             )));
         }
         let compact_layout = self.narrow_window() || fit.short_capacity();
-        let mut group = coordinator_row(t, compact_layout);
+        let condensed = fit.condensed();
+        let mut group = coordinator_row(t, compact_layout).when(condensed, Styled::min_w_0);
         if let Some((_, LaunchNotice::InlineError(reason))) =
             self.connections.launch_notices.get(root)
         {
@@ -490,6 +492,7 @@ impl Shell {
         };
         let button = crate::kit::secondary(t, id, short.into(), crate::kit::State::Rest)
             .aria_label(label)
+            .when(condensed, Styled::flex_none)
             .when(compact_layout && !compact, |b| b.px(px(8.)))
             .when(compact, |b| {
                 b.px(px(3.))

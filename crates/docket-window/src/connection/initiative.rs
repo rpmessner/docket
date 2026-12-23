@@ -1,6 +1,7 @@
 use crate::{
     Shell,
     theme::{Icon, Theme},
+    view::FooterFit,
 };
 use docket_core::{
     Repository,
@@ -193,12 +194,17 @@ impl Shell {
         repo.initiative(ticket)
     }
 
-    pub(super) fn has_scoped_footer(&self, root: &Path) -> bool {
+    pub(crate) fn has_scoped_footer(&self, root: &Path) -> bool {
         self.selected_initiative()
             .is_some_and(|id| self.scoped_link(root, id).is_some())
     }
 
-    pub(crate) fn initiative_line(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+    pub(crate) fn initiative_line(
+        &self,
+        fit: FooterFit,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let id = self.selected_initiative()?;
         let root = self.checkout_root()?;
         let link = self.scoped_link(root, id)?;
@@ -207,10 +213,10 @@ impl Shell {
         let key = (link.main.clone(), id.to_owned());
         let mut action = coverage.action;
         let mut summary = coverage.label.to_owned();
-        let mut fit = true;
+        let mut fit_summary = true;
         if let Some(pending) = self.connections.scoped_pending.get(&key) {
             action = None;
-            fit = false;
+            fit_summary = false;
             summary = if *pending == State::Starting {
                 "Starting coordinator…"
             } else {
@@ -222,7 +228,7 @@ impl Shell {
         } else if let Some((route, error)) = self.connections.scoped_errors.get(&key)
             && route == &link.route
         {
-            fit = false;
+            fit_summary = false;
             summary.clone_from(error);
         } else if let Some(ended) = &link.ended {
             summary = summary.replacen(
@@ -235,10 +241,10 @@ impl Shell {
             action = None;
             summary.push_str(" · Launcher needed. Set coordinator_start.");
         }
-        let summary = if fit {
+        let summary = if fit_summary {
             fitted("scope-summary", summary, coverage.short(), t)
         } else {
-            super::message("scope-summary", summary, t, cx)
+            super::message_with_detail("scope-summary", summary.clone(), summary, fit, t, cx)
         };
         let root = root.to_owned();
         let id = id.to_owned();
@@ -260,8 +266,15 @@ impl Shell {
                         .min_w_0()
                         .line_height(px(18.))
                         .child(
-                            super::message("scope-name", title, t, cx)
-                                .map(crate::hit!("scope name")),
+                            super::message_with_detail(
+                                "scope-name",
+                                title.clone(),
+                                title,
+                                fit,
+                                t,
+                                cx,
+                            )
+                            .map(crate::hit!("scope name")),
                         )
                         .child(
                             summary
@@ -278,6 +291,7 @@ impl Shell {
                             crate::kit::State::Rest,
                         )
                         .when(compact, |button| button.px(px(8.)))
+                        .when(fit.condensed(), Styled::flex_none)
                         .map(crate::hit!("scope action"))
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             if shell.checkout_root() == Some(&root)
