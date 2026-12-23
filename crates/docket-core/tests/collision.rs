@@ -36,11 +36,7 @@ mod tests {
         );
         assert_eq!(
             declared,
-            Footprint::known(paths(&[
-                "src/File.rs",
-                "a filename.rs",
-                "tickets/docket-a.md"
-            ]))
+            Footprint::known(paths(&["src/File.rs", "a filename.rs"]))
         );
         for unsupported in [
             "Paths: src/a.rs",
@@ -55,6 +51,14 @@ mod tests {
                 "{unsupported}"
             );
         }
+    }
+
+    #[test]
+    fn declared_records_do_not_turn_a_known_scope_into_unknown_intent() {
+        assert_eq!(
+            intent("## Touches\nPaths:\n- tickets/docket-a.md\n- builds/docket-a/report.md\n"),
+            Footprint::known(BTreeSet::new())
+        );
     }
 
     #[test]

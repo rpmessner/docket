@@ -9,7 +9,7 @@ use docket_core::{
     question::Questions,
     slots::{
         JobKind,
-        collision::{PullPin, PullRoster, Settlement, Target},
+        collision::{Footprint, PullPin, PullRoster, Settlement, Target},
         reading::Standing,
     },
     stalled::{Accounted, Evidence, Slotted},
@@ -34,6 +34,18 @@ struct Pull {
     head_ref_oid: String,
     #[serde(default)]
     body: String,
+    #[serde(default)]
+    files: Option<Vec<ChangedFile>>,
+    #[serde(default, deserialize_with = "forge::optional_evidence")]
+    changed_files: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChangedFile {
+    path: String,
+    #[serde(default, deserialize_with = "forge::optional_evidence")]
+    change_type: Option<String>,
 }
 
 pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
@@ -65,6 +77,7 @@ pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
     };
     let mut seen = BTreeSet::new();
     let mut reviews = BTreeMap::new();
+    let mut files = BTreeMap::new();
     let mut branches = (pulls.len() < forge::MAX_ROWS).then(BTreeSet::new);
     for p in pulls {
         if pull_identity(&p.url)?.1 != p.number || !seen.insert(p.number) {
@@ -75,6 +88,19 @@ pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
                 docket_core::pull::sent_back::read(&p.url, &p.head_ref_oid),
                 Ok(Some(_))
             );
+        if let Some(paths) = &p.files
+            && let Some(footprint) = Footprint::from_forge(
+                p.changed_files,
+                paths.iter().map(|f| {
+                    (
+                        f.path.as_str(),
+                        f.change_type.as_deref().unwrap_or_default(),
+                    )
+                }),
+            )
+        {
+            files.insert(p.number, footprint);
+        }
         if !sent_back {
             for id in forge::review_tickets(&p.head_ref_name, &p.body) {
                 reviews.insert(id, p.number);
@@ -95,6 +121,7 @@ pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
                 repo: repo.slug().to_ascii_lowercase(),
                 at,
                 open,
+                files,
             })
     });
     Some(PullIndex {
