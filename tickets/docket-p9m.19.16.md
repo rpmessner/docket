@@ -2,7 +2,7 @@
 id: docket-p9m.19.16
 title: "A ticket rebuilt after an earlier build is ranked as a finishing job with that build's footprint, so its new start is never granted"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-22
+close_reason: "Merged in #523: a ticket rebuilt after an earlier build is ranked as a new start, so it is granted like any new build"
+stage: "end"
 ---
 
 ## For you

@@ -146,25 +146,13 @@ pub struct OpenPull {
     #[serde(
         default,
         rename = "isCrossRepository",
-        deserialize_with = "collision_origin"
+        deserialize_with = "forge::optional_evidence"
     )]
     pub is_cross_repository: Option<bool>,
     pub body: String,
     pub files: Vec<ChangedPath>,
-}
-
-// A malformed collision-only field must not make the pull disappear from review.
-fn collision_origin<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<bool>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Origin {
-        Flag(bool),
-        Other(serde::de::IgnoredAny),
-    }
-    Ok(match Origin::deserialize(value)? {
-        Origin::Flag(cross) => Some(cross),
-        Origin::Other(_) => None,
-    })
+    #[serde(default, deserialize_with = "forge::optional_evidence")]
+    pub changed_files: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]

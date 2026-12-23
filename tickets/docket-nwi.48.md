@@ -2,7 +2,7 @@
 id: docket-nwi.48
 title: "The consumer-contract warning prints on every docket call until dispatch declares a version"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in #525: the consumer-contract warning prints at most once a day"
+stage: "end"
 ---
 
 ## For you

@@ -5,6 +5,7 @@ Builds from many checkouts gate on one machine. Each gate already limits itself
 (nice, CARGO_BUILD_JOBS, RUST_TEST_THREADS); the slots cap how many run at once.
 Slot 0 is always usable. Higher slots are taken only while the one-minute load
 average is below the CPU count, so extra gates never pile onto a busy machine.
+Gates sharing a lock folder take slots in queue order.
 
 Usage: python3 scripts/gate_slot.py -- COMMAND [ARGS...]
 Environment: DOCKET_GATE_SLOTS overrides the slot count, DOCKET_GATE_LOCK_DIR the
@@ -55,20 +56,58 @@ def try_slots(folder, slots, load, cpus):
     return None
 
 
+def waiter_number(path):
+    return int(path.stem.removeprefix("waiter-"))
+
+
+def queued_paths(folder):
+    return sorted(folder.glob("waiter-*.lock"), key=waiter_number)
+
+
+def queue_place(folder, own):
+    """Count locked entries before ours, discarding entries left by dead waiters."""
+    place = 1
+    for path in queued_paths(folder):
+        if path == own:
+            break
+        with path.open("a") as entry:
+            try:
+                fcntl.flock(entry, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                place += 1
+            else:
+                path.unlink()
+    return place
+
+
 def acquire(folder, slots, cpus, *, poll=POLL_SECONDS, load=os.getloadavg, say=print):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     start = time.monotonic()
-    announced = False
-    while True:
-        held = try_slots(folder, slots, load()[0], cpus)
-        if held:
-            waited = time.monotonic() - start
-            say(f"gate: slot {held[0] + 1} of {slots} after {waited:.0f}s wait")
-            return held
-        if not announced:
-            say(f"gate: waiting for one of {slots} gate slots")
-            announced = True
-        time.sleep(poll)
+    previous_place = None
+    # The mutex serializes registration and admission; it is never held while
+    # sleeping or running a gate. Only a waiter's own open file keeps its place.
+    with (folder / "queue.lock").open("a") as mutex:
+        fcntl.flock(mutex, fcntl.LOCK_EX)
+        queued = queued_paths(folder)
+        number = waiter_number(queued[-1]) + 1 if queued else 1
+        own = folder / f"waiter-{number}.lock"
+        with own.open("a") as entry:
+            fcntl.flock(entry, fcntl.LOCK_EX)
+            while True:
+                place = queue_place(folder, own)
+                held = try_slots(folder, slots, load()[0], cpus) if place == 1 else None
+                if held:
+                    own.unlink()
+                fcntl.flock(mutex, fcntl.LOCK_UN)
+                if held:
+                    waited = time.monotonic() - start
+                    say(f"gate: slot {held[0] + 1} of {slots} after {waited:.0f}s wait")
+                    return held
+                if place != previous_place:
+                    say(f"gate: waiting for one of {slots} gate slots (queue position {place})")
+                    previous_place = place
+                time.sleep(poll)
+                fcntl.flock(mutex, fcntl.LOCK_EX)
 
 
 def run(command, slot):
