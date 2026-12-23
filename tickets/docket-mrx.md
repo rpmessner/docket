@@ -2,7 +2,7 @@
 id: docket-mrx
 title: "The coordinator button in the footer changes what it starts depending on the selected ticket"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #544 as 7e38348bd586cdf228821aea4585bb7a35a193ea"
+stage: "end"
 ---
 
 ## For you

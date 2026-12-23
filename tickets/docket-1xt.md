@@ -2,7 +2,7 @@
 id: docket-1xt
 title: "docket-platform op tests flake with Text file busy on their fake op script"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #558 as 7a422b75ccd0770afece2a6110f3cbfde73ea1b8"
+stage: "end"
 ---
 
 ## For you

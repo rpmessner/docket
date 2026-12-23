@@ -430,15 +430,22 @@ fn send_back_reaches_local_coordinator_when_an_unrelated_terminal_exits() {
     s.hit(BUTTON);
     s.draw();
     let records = list(Some(URL)).expect("history");
+    assert_eq!(records.len(), 1);
     assert_eq!(records[0].delivery, Delivery::Sent("River lead".into()));
-    assert!(messages().contains("send --json --if working t42 [docket]"));
+    let sent = messages();
+    assert_eq!(sent.lines().count(), 1);
+    assert!(sent.contains("send --json --if working t42 [docket]"));
     let when = records[0]
         .at
         .parse::<jiff::Timestamp>()
         .expect("recorded time")
         .to_zoned(jiff::tz::TimeZone::system())
         .strftime("%b %d, %H:%M");
-    assert!(s.visible(&format!("{when} · sent to River lead")));
+    assert!(s.visible("send-back receipt"));
+    assert!(s.visible(&format!("send-back time {when}")));
+    assert!(s.visible("Conflicts with main"));
+    assert!(s.visible("Already sent back") && s.visible("Needs new commit"));
+    assert!(!s.visible(BUTTON) && !s.visible("Send again"));
 }
 
 #[test]
