@@ -2138,14 +2138,17 @@ mod tests {
             .unwrap();
         assert_eq!(granted.go_at, Some(format!("{}T00:00:00Z", child.created)));
     }
-    /// A fake Herdr with one coordinator terminal in `root` and a `sends` log.
+    /// A fake Herdr with a recipient in `root` that records sends and caller IDs.
     fn coordinator_herdr(home: &Path, root: &Path) {
         let script = format!(
             r#"#!/bin/sh
 case "$1" in
 ls) echo '{{"terminals":[{{"address":"t42","state":"live"}}]}}' ;;
 get) echo '{{"address":"t42","state":"live","cwd":"{root}","labels":{{"role":"coordinator"}},"foreground":{{"name":"pi"}},"status":{{"app":"pi","state":"working"}}}}' ;;
-send) echo "$*" >> "$HOME/sends"; echo '{{}}' ;;
+send)
+    printf '%s\n' "${{HC_TERMINAL_ID:-no terminal}}" >> "$HOME/senders"
+    echo "$*" >> "$HOME/sends"
+    echo '{{}}' ;;
 *) exit 1 ;;
 esac
 "#,
@@ -2158,18 +2161,36 @@ esac
     /// A grant is noticed to the project's coordinator once, however many
     /// reads see it (docs/specs/build-slots.md, decision 22).
     #[test]
-    fn a_grant_is_noticed_to_the_coordinator_once_across_reads() {
+    fn a_grant_notice_from_another_projects_read_comes_from_docket_once() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
-        let a = home.join("a");
+        let (a, b) = (home.join("a"), home.join("b"));
         project(&home, &a, "apple");
-        configure(&home, &[&a], "[builds]\nglobal = 3\n");
+        project(&home, &b, "pear");
+        configure(&home, &[&a, &b], "[builds]\nglobal = 3\n");
         go(&home, &a, &[]);
         coordinator_herdr(&home, &a);
 
-        let first = read(&home, &a);
-        let [grant] = first.granted.as_slice() else {
-            panic!("one grant expected: {first:?}");
+        let out = on(&home, &b, &["capacity", "--json"])
+            .env("HC_TERMINAL_ID", "t43")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let sends = std::fs::read_to_string(home.join("sends")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(home.join("senders")).unwrap(),
+            "no terminal\n",
+            "[docket] must be the only sender label"
+        );
+
+        // Apple's own read sees the grant but does not send it again.
+        let shown = read(&home, &a);
+        let [grant] = shown.granted.as_slice() else {
+            panic!("one grant expected: {shown:?}");
         };
         // TZ=UTC in `on`, so the expiry's clock time is the notice's.
         let start_by = grant.expires.get(11..16).expect("a clock time");
@@ -2177,12 +2198,7 @@ esac
             "send --json --if working t42 [docket] Slot granted: {}, build. Start it by {start_by}.\n",
             grant.ticket
         );
-        let sends = std::fs::read_to_string(home.join("sends")).unwrap();
         assert_eq!(sends, expected);
-
-        // Another read sees the same grant: it is not noticed again.
-        let second = read(&home, &a);
-        assert_eq!(second.granted.len(), 1);
         assert_eq!(
             std::fs::read_to_string(home.join("sends")).unwrap(),
             expected
