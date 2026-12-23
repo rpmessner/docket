@@ -204,27 +204,38 @@ pub fn mentions(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Tickets a pull request works on. Its branch and its `Tickets:` line decide; a
-/// prose mention never does. Pulls that name neither fall back to mentions in
-/// the title and body, as before.
+/// Tickets a pull request works on. For display, fall back to title and body
+/// mentions when the branch names no ticket and there is no `Tickets:` line.
 #[must_use]
 pub fn pull_tickets(branch: &str, title: &str, body: &str) -> Vec<String> {
-    let named: Vec<&str> = body
+    pull_ticket_ids(branch, body, Some(title))
+}
+
+/// Tickets whose builds are in review: IDs in the branch or a `Tickets:` line.
+/// Changed files, titles and prose mentions don't establish review.
+#[must_use]
+pub fn review_tickets(branch: &str, body: &str) -> Vec<String> {
+    pull_ticket_ids(branch, body, None)
+}
+
+fn pull_ticket_ids(branch: &str, body: &str, legacy_title: Option<&str>) -> Vec<String> {
+    let mut named = body
         .lines()
         .filter_map(|line| {
             line.trim()
                 .trim_start_matches(['-', '*', '>', ' '])
                 .strip_prefix("Tickets:")
         })
-        .collect();
+        .peekable();
     let mut ids = mentions(branch);
-    for value in &named {
-        ids.extend(mentions(value));
-    }
-    if ids.is_empty() && named.is_empty() {
+    if ids.is_empty()
+        && named.peek().is_none()
+        && let Some(title) = legacy_title
+    {
         ids.extend(mentions(title));
         ids.extend(mentions(body));
     }
+    ids.extend(named.flat_map(mentions));
     let mut unique = Vec::new();
     for id in ids {
         if !unique.contains(&id) {
@@ -232,33 +243,6 @@ pub fn pull_tickets(branch: &str, title: &str, body: &str) -> Vec<String> {
         }
     }
     unique
-}
-
-/// Tickets a pull request is for. Its branch or title names the ID as a whole
-/// token, or it changes `tickets/<id>.md`. The body never decides, so a prose
-/// mention or a `Tickets:` line does not put a ticket in review.
-#[must_use]
-pub fn review_tickets<'a>(
-    branch: &str,
-    title: &str,
-    paths: impl IntoIterator<Item = &'a str>,
-) -> Vec<String> {
-    let mut ids = mentions(branch);
-    ids.extend(mentions(title));
-    ids.extend(paths.into_iter().filter_map(ticket_file));
-    let mut unique = Vec::new();
-    for id in ids {
-        if !unique.contains(&id) {
-            unique.push(id);
-        }
-    }
-    unique
-}
-
-/// The ticket a changed path names, when it is `tickets/<id>.md` itself.
-fn ticket_file(path: &str) -> Option<String> {
-    let id = path.strip_prefix("tickets/")?.strip_suffix(".md")?;
-    crate::valid_id(id).then(|| id.to_owned())
 }
 
 /// Legacy confirmations must also flag noncanonical pull references.
@@ -655,33 +639,6 @@ mod tests {
         assert_eq!(
             pull_tickets("feat/misc", "Ship demo-c3", "See demo-d4."),
             ["demo-c3", "demo-d4"]
-        );
-    }
-    #[test]
-    fn review_tickets_ignore_the_body_and_match_whole_ids() {
-        assert_eq!(
-            review_tickets("feat/docket-5tz-pr-mention", "Title", []),
-            ["docket-5tz"]
-        );
-        assert_eq!(
-            review_tickets("feat/misc", "Fix docket-nwi.11 and docket-nwi.1", []),
-            ["docket-nwi.11", "docket-nwi.1"]
-        );
-        assert_eq!(
-            review_tickets("feat/docket-nwi.1-index", "", []),
-            ["docket-nwi.1"]
-        );
-        assert_eq!(
-            review_tickets("feat/docket-nwi.11-index", "", []),
-            ["docket-nwi.11"]
-        );
-        assert_eq!(
-            review_tickets("feat/misc", "Title", ["tickets/docket-a1.md", "src/x.rs"]),
-            ["docket-a1"]
-        );
-        assert_eq!(
-            review_tickets("feat/misc", "", ["tickets/docket-a1.md/nested.md"]),
-            Vec::<String>::new()
         );
     }
     #[test]

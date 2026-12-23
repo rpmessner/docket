@@ -2,7 +2,7 @@
 id: docket-vra
 title: "A docket-core question test fails on macOS every run: the validated ticket snapshot is missed under /private/var"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in #519: questions reuse the ticket snapshot under a symlinked repo path"
+stage: "end"
 ---
 
 ## For you

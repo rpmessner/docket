@@ -524,11 +524,18 @@ mod tests {
         #[serde(flatten)]
         pin: PullPin,
         title: &'a str,
+        files: Vec<ForgeFile>,
+        body: String,
         is_draft: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         state: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         merge_commit: Option<MergeCommit<'a>>,
+    }
+
+    #[derive(Serialize)]
+    struct ForgeFile {
+        path: String,
     }
 
     #[derive(Serialize)]
@@ -548,6 +555,8 @@ mod tests {
                 cross_repo: false,
             },
             title: "Fixture PR",
+            files: Vec::new(),
+            body: String::new(),
             is_draft: false,
             state: None,
             merge_commit: None,
@@ -3125,6 +3134,58 @@ esac
     /// `ready --go --json` pickup for `id`.
     fn pickup(home: &Path, root: &Path, id: &str) -> String {
         ready_row(home, root, id).pickup
+    }
+
+    #[test]
+    fn a_ticket_carried_by_a_records_pull_is_grantable() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let base = collision_project(&home, &home);
+        let id = go(&home, &home, &[]);
+        pull_roster(
+            &home,
+            &[ForgePull {
+                files: vec![ForgeFile {
+                    path: format!("tickets/{id}.md"),
+                }],
+                ..forge_pull("chore/publish-records", &base, "main", &base)
+            }],
+        );
+
+        assert_eq!(pickup(&home, &home, &id), "unclaimed");
+        assert_eq!(tickets(&read(&home, &home).granted), [id.as_str()]);
+    }
+
+    #[test]
+    fn a_build_pull_reviews_only_its_named_ticket() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let base = collision_project(&home, &home);
+        let own = go(&home, &home, &[]);
+        let carried = go(&home, &home, &[]);
+        for (branch, body) in [
+            (format!("feat/{own}-index"), String::new()),
+            ("feat/index".to_owned(), format!("Tickets: {own}")),
+        ] {
+            pull_roster(
+                &home,
+                &[ForgePull {
+                    body,
+                    files: vec![
+                        ForgeFile {
+                            path: "src/index.rs".to_owned(),
+                        },
+                        ForgeFile {
+                            path: format!("tickets/{carried}.md"),
+                        },
+                    ],
+                    ..forge_pull(&branch, &base, "main", &base)
+                }],
+            );
+
+            assert_eq!(pickup(&home, &home, &own), "in_review", "{branch}");
+            assert_eq!(pickup(&home, &home, &carried), "unclaimed", "{branch}");
+        }
     }
 
     /// `slot ask --json`.
