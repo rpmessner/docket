@@ -1024,6 +1024,7 @@ pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Resul
     query_with_caller(args, deadline, Caller::Inherit)
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum Caller {
     Inherit,
     Omit,

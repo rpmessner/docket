@@ -511,11 +511,15 @@ impl Wake {
                 return Err(DeliveryError::Invalid("invalid wake identifier".into()));
             }
         };
-        let caller = match self {
-            Self::Granted { .. } => Caller::Omit,
-            _ => Caller::Inherit,
-        };
-        deliver(address, line, suffix, caller)
+        deliver(address, line, suffix, self.caller())
+    }
+
+    fn caller(&self) -> Caller {
+        if matches!(self, Self::Granted { .. }) {
+            Caller::Omit
+        } else {
+            Caller::Inherit
+        }
     }
 }
 
