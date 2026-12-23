@@ -2,7 +2,7 @@
 id: docket-xg4.39
 title: "Machine tabs: an icon with a tooltip instead of the word Unreachable"
 type: task
-status: in_progress
+status: closed
 priority: 3
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #550 as 194c5a64707cc78c4f5c50874a58696ecc92d5cd"
+stage: "end"
 ---
 
 ## For you
