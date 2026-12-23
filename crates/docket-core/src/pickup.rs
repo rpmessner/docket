@@ -5,7 +5,7 @@ pub(crate) mod slot_wait;
 
 use crate::question::{Question, State};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{path::Path, sync::OnceLock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,7 +52,25 @@ pub enum HoldKind<'a> {
     Ask,
     Pull,
     Condition(ConditionKind),
+    Until(jiff::Timestamp),
     ParkedRepo(&'a Path),
+}
+
+fn utc_deadline(text: &str) -> Option<jiff::Timestamp> {
+    // Jiff also accepts ISO 8601 forms that aren't RFC 3339, such as omitted seconds.
+    static SHAPE: OnceLock<Result<regex::Regex, regex::Error>> = OnceLock::new();
+    let Ok(shape) = SHAPE.get_or_init(|| {
+        regex::Regex::new(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:[Zz]|\+00:00)\z")
+    }) else {
+        return None;
+    };
+    if !shape.is_match(text) {
+        return None;
+    }
+    let Ok(at) = text.parse() else {
+        return None;
+    };
+    Some(at)
 }
 
 impl<'a> HoldKind<'a> {
@@ -69,6 +87,9 @@ impl<'a> HoldKind<'a> {
         }
         if let Some(name) = text.strip_prefix("condition:") {
             return ConditionKind::parse(name).map(Self::Condition);
+        }
+        if let Some(date) = text.strip_prefix("until:") {
+            return utc_deadline(date).map(Self::Until);
         }
         match text {
             "owner" => Some(Self::Owner),
@@ -90,6 +111,7 @@ impl<'a> HoldKind<'a> {
             Self::Ticket => kind::Event::Ticket,
             Self::Pull => kind::Event::Pull,
             Self::Condition(_) => kind::Event::Condition,
+            Self::Until(_) => kind::Event::Until,
             Self::ParkedRepo(_) => kind::Event::ParkedRepo,
         }
     }
@@ -130,6 +152,7 @@ impl<'a> HoldKind<'a> {
             | Self::Ticket
             | Self::Ask
             | Self::Pull
+            | Self::Until(_)
             | Self::ParkedRepo(_) => None,
         }
     }
@@ -193,7 +216,7 @@ pub struct Hold {
     /// Joined on read; never saved in the hold file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<HoldOwner>,
-    /// Joined on read for condition holds; never saved in the hold file.
+    /// Joined on read for timed and condition holds; never saved in the hold file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clearable: Option<bool>,
 }

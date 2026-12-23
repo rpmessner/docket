@@ -599,21 +599,17 @@ impl Facts {
                 .filter(|h| docket_core::pickup::ask_id(&h.waits_on))
         })
     }
-    fn condition_hold<'a>(
-        &'a self,
-        ticket: &Ticket,
-    ) -> Option<(
-        docket_core::pickup::ConditionKind,
-        &'a docket_core::pickup::Hold,
-    )> {
-        let hold = self.holds.get(&ticket.id)?;
-        Some((hold.condition()?, hold))
+    fn recheck_hold(&self, ticket: &Ticket) -> Option<&docket_core::pickup::Hold> {
+        use docket_core::pickup::HoldKind;
+        self.holds
+            .get(&ticket.id)
+            .filter(|hold| hold.kind().is_some_and(HoldKind::requires_recheck))
     }
     pub(super) fn available_offline(&self, repo: &Repository, ticket: &Ticket) -> bool {
         !docket_core::graph::building(ticket, None)
             || self.unreadable_holds.contains(&ticket.id)
             || self.owner_wait(repo, ticket, None).is_some()
-            || self.condition_hold(ticket).is_some()
+            || self.recheck_hold(ticket).is_some()
     }
     pub(super) fn observed(
         repo: &Repository,
@@ -906,7 +902,11 @@ fn write_ticket_status(
         writeln!(out, "  held: {}", docket_core::pickup::HOLD_UNREADABLE)?;
     } else if let Some(hold) = facts.owner_wait(repo, ticket, live) {
         writeln!(out, "  waiting on you: {}", hold.instruction())?;
-    } else if let Some((kind, hold)) = facts.condition_hold(ticket) {
+    } else if let Some(hold) = facts.recheck_hold(ticket) {
+        let label = hold.condition().map_or_else(
+            || hold.waits_on.replacen("until:", "until ", 1),
+            |kind| kind.as_str().to_owned(),
+        );
         let suffix = if hold.clearable == Some(true) {
             ", clearable"
         } else {
@@ -914,8 +914,7 @@ fn write_ticket_status(
         };
         writeln!(
             out,
-            "  held by coordinator ({}{suffix}): {}",
-            kind.as_str(),
+            "  held by coordinator ({label}{suffix}): {}",
             hold.instruction()
         )?;
     } else if docket_core::graph::stale_claim(ticket, live) {
@@ -1004,7 +1003,7 @@ pub(crate) fn tickets(
                     ticket,
                     stale_claim: docket_core::graph::stale_claim(ticket, live)
                         && facts.owner_wait(repo, ticket, live).is_none()
-                        && facts.condition_hold(ticket).is_none()
+                        && facts.recheck_hold(ticket).is_none()
                         && !repo.unreadable_hold(&ticket.id),
                     pickup: matches!(list, List::Go { .. }).then(|| facts.pickup(ticket)),
                     why: facts.why(ticket),
