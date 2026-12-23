@@ -3580,6 +3580,162 @@ esac
         );
     }
 
+    #[test]
+    fn withdraw_removes_a_waiting_fix_round() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let fix = go(&home, &home, &[]);
+        let busy = go(&home, &home, &[]);
+        herdr(&home, &[(&fix, "done"), (&busy, "working")]);
+        ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
+        let waiting = read(&home, &home).waiting;
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(
+            (waiting[0].ticket.as_str(), waiting[0].job.as_str()),
+            (fix.as_str(), "fix_round")
+        );
+
+        ok(&home, &home, &["slot", "withdraw", &fix, "fix_round"]);
+        herdr(&home, &[(&fix, "done"), (&busy, "done")]);
+        let shown = read(&home, &home);
+        assert!(shown.waiting.is_empty(), "{shown:?}");
+        assert!(shown.granted.is_empty(), "{shown:?}");
+    }
+
+    #[test]
+    fn withdraw_returns_an_unused_grant_to_the_next_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let fix = go(&home, &home, &[]);
+        let next = go(&home, &home, &[]);
+        herdr(&home, &[(&fix, "done")]);
+        ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
+        let before = read(&home, &home);
+        assert_eq!(tickets(&before.granted), [&fix]);
+        let old = before.granted[0].id.to_string();
+        assert_eq!(before.waiting[0].ticket, next);
+
+        let withdrawn: Asked = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &["slot", "withdraw", &fix, "fix_round", "--json"],
+        ))
+        .unwrap();
+        assert_eq!(
+            (withdrawn.state.as_str(), withdrawn.job.as_str()),
+            ("withdrawn", "fix_round")
+        );
+        assert!(
+            lines(&home)
+                .iter()
+                .any(|line| line.ticket == next && line.event == "granted")
+        );
+        let error = refused(&home, &home, &["slot", "redeem", &fix, "fix_round", &old]);
+        assert!(error.contains("no matching unused grant"), "{error}");
+        assert_eq!(tickets(&read(&home, &home).granted), [&next]);
+    }
+
+    #[test]
+    fn withdraw_refuses_a_redeemed_fix_round() {
+        for as_self in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            project(&home, &home, "apple");
+            configure(&home, &[&home], "[builds]\nglobal = 1\n");
+            let fix = go(&home, &home, &[]);
+            herdr_turn(&home, &fix, "done", 42, 1);
+            ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
+            let id = read(&home, &home).granted[0].id.to_string();
+            let mut redeem = vec!["slot", "redeem", &fix, "fix_round", &id];
+            if as_self {
+                redeem.push("--self");
+            }
+            ok(&home, &home, &redeem);
+            let error = refused(&home, &home, &["slot", "withdraw", &fix, "fix_round"]);
+            assert!(
+                error.contains("launch-failed") && error.contains("slot release"),
+                "{error}"
+            );
+            assert_eq!(read(&home, &home).free, Some(0));
+        }
+    }
+
+    #[test]
+    fn withdraw_refuses_without_a_matching_ask() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let fix = go(&home, &home, &[]);
+        herdr(&home, &[(&fix, "done")]);
+        for job in ["fix_round", "resume"] {
+            if job == "resume" {
+                ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
+            }
+            let before = lines(&home).len();
+            let error = refused(&home, &home, &["slot", "withdraw", &fix, job]);
+            assert!(error.contains("no matching finishing slot ask"), "{error}");
+            assert_eq!(lines(&home).len(), before);
+        }
+        assert_eq!(tickets(&read(&home, &home).granted), [&fix]);
+    }
+
+    #[test]
+    fn withdraw_replays_once_across_processes() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let fix = go(&home, &home, &[]);
+        herdr(&home, &[(&fix, "done")]);
+        ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
+        let withdraw = ["slot", "withdraw", &fix, "fix_round"];
+        ok(&home, &home, &withdraw);
+
+        let shown = read(&home, &home);
+        assert!(
+            shown.granted.is_empty() && shown.waiting.is_empty(),
+            "{shown:?}"
+        );
+        refused(&home, &home, &withdraw);
+        let history = CollisionHistory::new(&home.join(".local/share/docket"));
+        assert_eq!(
+            history
+                .read()
+                .unwrap()
+                .iter()
+                .filter(|line| line.withdrawn && line.ticket == fix)
+                .count(),
+            1
+        );
+
+        ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
+        assert_eq!(tickets(&read(&home, &home).granted), [&fix]);
+    }
+
+    #[test]
+    fn withdraw_takes_back_an_ask_while_the_ticket_is_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let fix = go(&home, &home, &[]);
+        herdr(&home, &[(&fix, "done")]);
+        ok(&home, &home, &["slot", "ask", &fix, "fix_round"]);
+        ok(&home, &home, &["hold", &fix, "--reason", "Wait"]);
+        ok(&home, &home, &["slot", "withdraw", &fix, "fix_round"]);
+        ok(&home, &home, &["release", &fix]);
+        let shown = read(&home, &home);
+        assert!(
+            shown.granted.is_empty() && shown.waiting.is_empty(),
+            "{shown:?}"
+        );
+    }
+
     /// The pack's flow "A stall frees the slot; the resume ranks as
     /// finishing", with a fix round: it goes before a new start, waits in the
     /// finishing tier, and counts once sent into its live terminal.

@@ -105,6 +105,7 @@ fn cases() -> &'static [(Job, &'static str)] {
 
 const SLOTS: &[(Job, &str)] = &[
     (Job::Write, "slot ask ID fix_round"),
+    (Job::Write, "slot withdraw ID fix_round"),
     (Job::Write, "slot self ID"),
     (Job::Write, "slot redeem ID fix_round 42 --self --json"),
     (Job::Write, "slot launch-failed ID 42"),

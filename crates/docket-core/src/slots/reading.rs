@@ -174,6 +174,8 @@ pub enum Action<'a> {
     /// Ask for a finishing job (fix round, resume, step-up, after pick) on a
     /// ticket whose build exists. It waits in the finishing tier.
     Ask { ticket: &'a str, job: JobKind },
+    /// Take back a finishing ask before it is launched.
+    Withdraw { ticket: &'a str, job: JobKind },
     /// A `--self` build takes its ticket's live grant and holds it as running.
     TakeSelf { ticket: &'a str },
     Redeem {
@@ -200,6 +202,10 @@ pub enum Refusal {
     NoBuild,
     /// The job already waits, holds a grant or runs.
     Queued(State),
+    /// No matching finishing ask can be taken back.
+    NoAsk,
+    /// An active turn or a redeemed launch cannot be withdrawn.
+    CannotWithdrawActive,
     /// The ticket cannot wait now: no Go, not ready, held, waiting on the owner or parked.
     NotOpen,
     /// A `--self` build needs a live grant for its ticket.
@@ -230,6 +236,10 @@ impl Refusal {
                 format!("{ticket} already has a slot granted: start it.")
             }
             Self::Queued(_) => format!("{ticket} is already running."),
+            Self::NoAsk => format!("{ticket} has no matching finishing slot ask to withdraw."),
+            Self::CannotWithdrawActive => format!(
+                "{ticket} already has an active launch or build. Use slot launch-failed only if the launch did not and cannot start, or slot release for a --self build."
+            ),
             Self::NotOpen => format!(
                 "{ticket} can't wait for a slot now: it needs Go and must be ready, not held, not waiting on the owner and not parked."
             ),
@@ -745,6 +755,7 @@ fn apply(
         };
         let mut line = WaitLine::new(now, mark, &record.project, id, record.job);
         line.go_at = record.go_at;
+        line.withdrawn = *effect == Effect::LogWithdrawn;
         if matches!(mark, Line::Redeemed | Line::Revoked | Line::LaunchFailed)
             || (mark == Line::Started && step.effects.contains(&Effect::KeepClaim))
         {
@@ -955,6 +966,7 @@ fn act(
             return Err(Refusal::NoBuild);
         }
         Action::Ask { ticket, .. } => (ticket, Event::FinishingAsked),
+        Action::Withdraw { ticket, .. } => (ticket, Event::Withdrawn),
         Action::TakeSelf { ticket } => (ticket, Event::TurnWorking),
         Action::Redeem {
             ticket, as_self, ..
@@ -1004,6 +1016,9 @@ fn act(
             record.project.clone_from(&inputs.project);
             record.go_at = Some(inputs.go_at);
         }
+        Action::Withdraw { job, .. }
+            if job.finishing() && (record.job == job || record.holds_self()) => {}
+        Action::Withdraw { .. } => return Err(Refusal::NoAsk),
         Action::TakeSelf { .. } if record.state == State::Granted => {
             if record.reservation.is_some() {
                 return Err(Refusal::NeedsRedemption);
@@ -1023,13 +1038,8 @@ fn act(
         Action::Release { .. } if record.holds_self() => {}
         Action::Release { .. } => return Err(Refusal::NotSelf),
     }
-    let step = lifecycle::step(record.state, event).map_err(|_refused| match action {
-        Action::Ask { .. } => Refusal::Queued(record.state),
-        Action::TakeSelf { .. } => Refusal::NoGrant,
-        Action::Redeem { .. } => Refusal::NoRedemption,
-        Action::LaunchFailed { .. } => Refusal::LaunchUnresolved,
-        Action::Release { .. } => Refusal::NotSelf,
-    })?;
+    let step = lifecycle::step(record.state, event)
+        .map_err(|refused| action_refusal(action, record.state, refused))?;
     lines.extend(apply(
         &mut record,
         ticket,
@@ -1041,6 +1051,20 @@ fn act(
     ));
     records.insert(ticket.to_owned(), record);
     Ok(lines)
+}
+
+fn action_refusal(action: Action<'_>, state: State, refused: lifecycle::Refused) -> Refusal {
+    match action {
+        Action::Ask { .. } => Refusal::Queued(state),
+        Action::Withdraw { .. } if refused == lifecycle::Refused::NoPreemption => {
+            Refusal::CannotWithdrawActive
+        }
+        Action::Withdraw { .. } => Refusal::NoAsk,
+        Action::TakeSelf { .. } => Refusal::NoGrant,
+        Action::Redeem { .. } => Refusal::NoRedemption,
+        Action::LaunchFailed { .. } => Refusal::LaunchUnresolved,
+        Action::Release { .. } => Refusal::NotSelf,
+    }
 }
 
 fn prepare_redemption(
@@ -1120,7 +1144,7 @@ const fn logged(effect: Effect) -> Option<Line> {
         Effect::LogWaiting => Some(Line::Waiting),
         Effect::LogLeft => Some(Line::Left),
         Effect::LogStarted | Effect::LogIdleStart | Effect::LogContinued => Some(Line::Started),
-        Effect::LogFreed => Some(Line::Freed),
+        Effect::LogFreed | Effect::LogWithdrawn => Some(Line::Freed),
         Effect::LogLapsed => Some(Line::Lapsed),
         Effect::LogGranted => Some(Line::Granted),
         Effect::LogRedeemed => Some(Line::Redeemed),
