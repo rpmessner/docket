@@ -28,6 +28,9 @@ mod drawer;
 mod editor;
 mod epic_progress;
 mod evidence;
+#[cfg(test)]
+#[path = "../../test-support/executable.rs"]
+mod executable;
 mod go;
 mod graph;
 mod history;
