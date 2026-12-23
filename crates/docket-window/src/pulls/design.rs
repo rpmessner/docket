@@ -54,9 +54,8 @@ impl Evidence {
     pub(super) fn reasons(&self) -> impl Iterator<Item = String> {
         self.pictures().iter().map(|p| {
             format!(
-                "{} {}: {}",
-                p.capture.key,
-                p.capture.side,
+                "{}{}",
+                picture::record_prefix(&p.capture),
                 p.reason.replace(',', "")
             )
         })

@@ -84,14 +84,57 @@ fn grouped(n: u32) -> String {
     result
 }
 
+const EDGE_LIMIT: u32 = 8192;
+const AREA_LIMIT: u32 = 9_000_000;
+
+fn size_reason(label: &str, value: u32, limit: u32) -> String {
+    format!(
+        "{label}: {} pixels. Limit: {}.",
+        grouped(value),
+        grouped(limit)
+    )
+}
+
+pub(super) fn saved_size_reason(side: &str, recorded: &str) -> Option<String> {
+    let line = recorded
+        .strip_suffix(" The coordinator must replace it.")
+        .unwrap_or(recorded);
+    [
+        ("Too wide", EDGE_LIMIT, Some("wide")),
+        ("Too tall", EDGE_LIMIT, Some("tall")),
+        ("Too large", AREA_LIMIT, None),
+    ]
+    .into_iter()
+    .find_map(|(label, limit, adjective)| {
+        let (number, _) = line
+            .strip_prefix(label)?
+            .strip_prefix(": ")?
+            .split_once(" pixels. Limit: ")?;
+        let Ok(value) = number.parse::<u32>() else {
+            return None;
+        };
+        // Only recognize the exact sentence emitted by the picture validator.
+        if value <= limit || line != size_reason(label, value, limit).replace(',', "") {
+            return None;
+        }
+        let value = grouped(value);
+        let limit = grouped(limit);
+        Some(if let Some(adjective) = adjective {
+            format!("{side} picture is {value} px {adjective}. Limit: {limit} px.")
+        } else {
+            format!("{side} picture has {value} pixels. Limit: {limit} pixels.")
+        })
+    })
+}
+
 fn dimensions(w: u32, h: u32) -> Result<(), Failure> {
     let pixels = w.saturating_mul(h);
-    let reason = if w > 8192 {
-        format!("Too wide: {} pixels. Limit: 8,192.", grouped(w))
-    } else if h > 8192 {
-        format!("Too tall: {} pixels. Limit: 8,192.", grouped(h))
-    } else if pixels > 9_000_000 {
-        format!("Too large: {} pixels. Limit: 9,000,000.", grouped(pixels))
+    let reason = if w > EDGE_LIMIT {
+        size_reason("Too wide", w, EDGE_LIMIT)
+    } else if h > EDGE_LIMIT {
+        size_reason("Too tall", h, EDGE_LIMIT)
+    } else if pixels > AREA_LIMIT {
+        size_reason("Too large", pixels, AREA_LIMIT)
     } else if pixels == 0 {
         "Empty picture.".into()
     } else {
@@ -122,8 +165,8 @@ fn decode_picture(bytes: &[u8]) -> Result<Arc<RenderImage>, Failure> {
     }
     let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
+    limits.max_image_width = Some(EDGE_LIMIT);
+    limits.max_image_height = Some(EDGE_LIMIT);
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits.clone());
     let invalid = |message, error| {
@@ -797,6 +840,33 @@ mod tests {
             assert!(matches!(Failure::fetch(msg), Failure::Setup(reason) if reason == msg));
         }
     }
+    #[test]
+    fn receipt_formats_only_recorded_size_diagnostics() {
+        assert_eq!(
+            saved_size_reason("Before", "Too tall: 9509 pixels. Limit: 8192.").as_deref(),
+            Some("Before picture is 9,509 px tall. Limit: 8,192 px.")
+        );
+        assert_eq!(
+            saved_size_reason(
+                "After",
+                "Too wide: 9000 pixels. Limit: 8192. The coordinator must replace it."
+            )
+            .as_deref(),
+            Some("After picture is 9,000 px wide. Limit: 8,192 px.")
+        );
+        assert_eq!(
+            saved_size_reason("Before", "Too large: 9392320 pixels. Limit: 9000000.").as_deref(),
+            Some("Before picture has 9,392,320 pixels. Limit: 9,000,000 pixels.")
+        );
+        for changed in [
+            "Too tall: 9509 pixels. Limit: 9000.",
+            "Too tall: 9509 pixels. Limit: 8192. Check this note.",
+            "Too tall: 1 pixels. Limit: 8192.",
+        ] {
+            assert_eq!(saved_size_reason("Before", changed), None);
+        }
+    }
+
     #[test]
     fn only_available_pictures_open_the_slideshow() {
         use super::{Effect, Event, State, TABLE, step};

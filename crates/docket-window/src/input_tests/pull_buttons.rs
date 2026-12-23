@@ -223,7 +223,6 @@ fn check_labels(s: &mut Session, state: &str) {
     let (send, icon) = match state {
         "sending" | "telling" => ("Sending…", 0.),
         "retry" => ("Send again", 0.),
-        "sent" => ("Sent back", 0.),
         "failed" | "conflict" | "missing" | "error" => ("Send back", 19.),
         _ => ("Send back", 0.),
     };
@@ -275,7 +274,6 @@ fn stationary_actions_and_guarded_approval() {
             "failed",
             "sending",
             "telling",
-            "sent",
             "retry",
             "error",
             "missing",
@@ -360,6 +358,23 @@ fn stationary_actions_and_guarded_approval() {
                 assert_eq!(approvals(&mut s), before, "{state}");
             }
         }
+    }
+}
+
+#[test]
+fn delivered_receipt_sits_above_pictures_and_explains_disabled_approval() {
+    for width in [658, 1198] {
+        let mut s = fixture(width, 900.);
+        show(&mut s, &["sent"], false);
+        assert!(s.bounds("pull metadata").bottom() <= s.bounds("send-back receipt").top());
+        assert!(s.bounds("send-back receipt").bottom() <= s.bounds("evidence panel").top());
+        let approve = s.bounds("approval slot");
+        for label in ["Already sent back", "Needs new commit"] {
+            let note = s.bounds(label);
+            assert!(note.right() < approve.left());
+            assert!(note.top() >= approve.top() && note.bottom() <= approve.bottom());
+        }
+        assert!(!s.visible("send slot") && !s.visible("Approve"));
     }
 }
 
