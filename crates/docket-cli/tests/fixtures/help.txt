@@ -7,8 +7,7 @@ Change tickets
   close, reopen         Close a ticket with a reason or reopen it.
   stage, dep, doc path  Set a stage, manage blockers or find a document path.
 Questions and steps for the owner
-  inbox                 Open the read-only Needs you terminal inbox.
-  message               File or read an agent message in Inbox.
+  inbox, message        Open the Needs you inbox, or file or read a message.
   question, step        Ask for a decision or request an action.
   step create           Group instructions with --action, --run and --expect.
 Approval
