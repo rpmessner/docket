@@ -354,7 +354,7 @@ impl Visual {
     }
 }
 
-mod markdown;
+pub(crate) mod markdown;
 
 #[cfg(test)]
 mod tests;

@@ -13,6 +13,7 @@ mod backlog_layout;
 mod board_lanes;
 mod checkins;
 mod colours;
+mod defect_pictures;
 mod design;
 mod divider;
 mod dock;
