@@ -619,6 +619,63 @@ pub(crate) static COMMANDS: &[Command] = &[
         TICKET
     ),
     command!(
+        Read,
+        "instruction",
+        "Record and read typed build instructions.",
+        "abandon | list | outcome",
+        "An owner can confirm abandonment in Questions. Docket never retires the build.",
+        &[],
+        ["instruction --help", "instruction list --json"],
+        "JSON instruction records."
+    ),
+    command!(
+        Write,
+        "instruction abandon",
+        "Ask the owner whether to abandon the current build.",
+        "TICKET --reason TEXT [--json]",
+        "Run in the main checkout. Only accepting the question authorizes abandonment.",
+        &[(
+            "--reason",
+            "TEXT",
+            "Required. Why you are asking to abandon the build."
+        )],
+        [
+            "instruction abandon app-1 --reason 'Scope changed' --json",
+            "instruction abandon app-2 --reason 'No longer needed'"
+        ],
+        "A JSON object with the question id."
+    ),
+    command!(
+        Read,
+        "instruction list",
+        "Read typed instructions (currently abandon).",
+        "[TICKET] [--json]",
+        "Run in the main checkout. Omit TICKET to read all accepted and handled instructions.",
+        &[],
+        ["instruction list --json", "instruction list app-1 --json"],
+        "A JSON array of instruction records."
+    ),
+    command!(
+        Write,
+        "instruction outcome",
+        "Record that a typed instruction was handled.",
+        "ID --acceptance TOKEN --detail TEXT [--json]",
+        "Run in the main checkout. Record once, after verifying the result. This does not run the instruction.",
+        &[
+            (
+                "--acceptance",
+                "TOKEN",
+                "Required. Copy acceptance from instruction list."
+            ),
+            ("--detail", "TEXT", "Required. What the runner verified.")
+        ],
+        [
+            "instruction outcome --help",
+            "instruction outcome app-q-0123456789abcdef --acceptance '2026-12-21T12:00:00Z#1' --detail 'Retirement confirmed' --json"
+        ],
+        "One JSON instruction record with state handled."
+    ),
+    command!(
         Write,
         "close",
         "Close a ticket with a reason.",
@@ -740,15 +797,15 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Write,
         "slot redeem",
-        "Consume one enforced grant before launching.",
+        "Consume one slot grant before launching.",
         "<id> <job> <grant-id> [--self]",
-        "Use job and admission.id from capacity --json. Start only after success, on the returned target tip. For a terminal launch, carry admission.id as the Herdr docket.launch label. With --self the slot becomes running immediately.",
-        &[("--self", "", "Take the checked grant as a self build.")],
+        "Use job and id from the grant in capacity --json. Start only after success. Carry launch.id as the Herdr docket.launch label. If launch.admission is present, start on its target tip. With --self the slot becomes running immediately.",
+        &[("--self", "", "Take the grant as a self build.")],
         [
             "slot redeem app-1 new 42 --json",
             "slot redeem app-1 fix_round 42 --self --json"
         ],
-        "The launch identity and checked target tip, or the running self build."
+        "The launch identity and, with collision enforcement, the checked target tip; or the running self build."
     ),
     command!(
         Write,
@@ -844,14 +901,14 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "hold",
         "Record why approved work is waiting.",
-        "<id> --reason <text> [--waits-on owner|instruction:<id>|condition:<auth|quota|harness>|parked-repo:<absolute-main-checkout>|<ticket-id>|<question-id>|<step-id>|<pull-request-url>] [--recheck <command>] [--reset-at <timestamp>] | --list",
-        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nFor approval, wait on the open pull request URL, not owner. After merge or close, run docket pull show <url> to clear the hold.\nFor an owner stop, use instruction:<id> (12 lowercase hex digits). This creates no step and has no time limit. Run docket release <ticket-id> on resume.\nFor a machine condition the coordinator clears itself, use condition:auth, condition:quota or condition:harness with --recheck and/or --reset-at (UTC RFC 3339 ending in Z). Docket records the recheck and reports clearable once --reset-at passes.\nFor a parked project, use parked-repo:<absolute-main-checkout> with the exact path from docket coordinator --json. This creates no owner step and does not expire. When a coordinator read confirms the project is back, JSON reports ready_to_resume. Run docket release <ticket-id> to lift the hold.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
+        "<id> --reason <text> [--waits-on owner|instruction:<id>|condition:<auth|quota|harness>|until:<timestamp>|parked-repo:<absolute-main-checkout>|<ticket-id>|<question-id>|<step-id>|<pull-request-url>] [--recheck <command>] [--reset-at <timestamp>] | --list",
+        "Run in a Herdr session. Omit --waits-on for re-scope. A hold never changes approval.\nAn open question or step already accounts for the ticket. Use its ID to record why you wait without adding a step.\nFor approval, wait on the open pull request URL, not owner. After merge or close, run docket pull show <url> to clear the hold.\nFor an owner stop, use instruction:<id> (12 lowercase hex digits). This creates no step and has no time limit. Run docket release <ticket-id> on resume.\nFor a machine condition the coordinator clears itself, use condition:auth, condition:quota or condition:harness with --recheck and/or --reset-at (UTC RFC 3339 ending in Z). Docket records the recheck and reports clearable once --reset-at passes.\nTo wait for a date, use until:<timestamp> with a future UTC RFC 3339 timestamp, such as until:2099-01-01T00:00:00Z. At that time the hold reports as clearable; run docket release <ticket-id> to lift it.\nFor a parked project, use parked-repo:<absolute-main-checkout> with the exact path from docket coordinator --json. This creates no owner step and does not expire. When a coordinator read confirms the project is back, JSON reports ready_to_resume. Run docket release <ticket-id> to lift the hold.\nWith owner, --reason is shown to the owner as an instruction: what to do and what to expect.\nFor a command to copy, use docket step create --copy instead, with no hold.",
         &[
             ("--reason", "TEXT", "What needs to happen."),
             (
                 "--waits-on",
                 "TARGET",
-                "owner, instruction:<id>, condition:<auth|quota|harness>, parked-repo:<absolute-main-checkout>, a ticket, question or step ID, or a GitHub pull request URL."
+                "owner, instruction:<id>, condition:<auth|quota|harness>, until:<UTC RFC 3339 timestamp>, parked-repo:<absolute-main-checkout>, a ticket, question or step ID, or a GitHub pull request URL."
             ),
             (
                 "--recheck",
