@@ -1,7 +1,7 @@
 ---
 id: docket-p9m.19
-title: "Spec: don't run builds that edit the same files side by side"
-type: task
+title: "Don't run builds that edit the same files side by side"
+type: epic
 status: open
 priority: 2
 parent: docket-p9m
@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-19
 closed: null
 close_reason: null
-stage: "build"
+stage: "close-out"
 ---
 
 ## For you
