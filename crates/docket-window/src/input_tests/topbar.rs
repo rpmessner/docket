@@ -276,8 +276,6 @@ fn selected_in_place() {
         assert_eq!(picker.top() > local.bottom(), width == 658);
         let board = s.bounds(if width == 658 { "Tickets" } else { "Board" });
         assert_eq!(board.top(), if width == 658 { px(107.) } else { px(63.) });
-        // At 1198 the Pairing icon leaves form-engine-next and jazz to "+2 more"
-        // (`hidden_tabs_open_from_more`).
         let visible_repos: &[&str] = &["skills", "herdr", "docket"];
         for &name in visible_repos {
             let tab = s.bounds(&format!("repo frame {name}"));
@@ -296,9 +294,66 @@ fn selected_in_place() {
             assert!(s.visible("+2 more need you"));
         }
         assert!(picker.right() <= px(f32::from(width)));
-        s.bounds("Unreachable");
         s.hit("work_mac");
         assert_eq!(s.state().machine, "Local");
+    }
+}
+
+#[test]
+fn offline_machine_tabs_fit_like_reachable_tabs() {
+    let names = ["Ash", "Elm", "Fir"];
+    for width in [658., 1198.] {
+        let mut s = Session::sized(width, 800.);
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.machines.strip_fixture(&names);
+            cx.notify();
+        });
+        s.draw();
+        let reachable = names.map(|name| s.bounds(name));
+        let strip_start = s.bounds("Local machine").right();
+
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell
+                .machines
+                .strip_fixture_with_state(&names, "disconnected");
+            cx.notify();
+        });
+        s.draw();
+        for (name, online_bounds) in names.into_iter().zip(reachable) {
+            let offline_bounds = s.bounds(name);
+            assert!(
+                offline_bounds.right() <= strip_start + px(240.),
+                "{width}: {name} falls outside the 240 px strip"
+            );
+            assert_eq!(
+                offline_bounds, online_bounds,
+                "{width}: {name} moved offline"
+            );
+        }
+        assert!(!s.visible("Unreachable"));
+    }
+}
+
+#[test]
+fn hovering_an_offline_machine_name_shows_why_it_cannot_be_selected() {
+    let mut s = Session::sized(658., 800.);
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.machines.fixture("offline", vec![]);
+        cx.notify();
+    });
+    s.draw();
+    let tip = "Tooltip Unreachable";
+    assert!(!s.visible(tip));
+    for (tab, expected) in [("work_mac", true), ("Local machine", false)] {
+        let position = s.bounds(tab).center();
+        s.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        s.draw();
+        s.wait(1_000);
+        s.draw();
+        assert_eq!(s.visible(tip), expected, "hovering {tab}");
     }
 }
 
@@ -879,7 +934,7 @@ impl crate::pairing::Peer for DesignInbox {
 #[test]
 fn hidden_tabs_open_from_more() {
     for name in ["form-engine-next", "jazz"] {
-        let mut s = sample(1198.);
+        let mut s = sample(1100.);
         s.opens_from_more("+2 more need you", name, true);
     }
     let mut s = one_overflow_fixture();

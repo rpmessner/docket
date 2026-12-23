@@ -10,6 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod build_shortcut;
+pub use build_shortcut::{BuildShortcut, LocalBuild};
+
 #[derive(Deserialize)]
 struct Listing {
     terminals: Vec<Summary>,
@@ -196,6 +199,7 @@ impl Terminal {
 #[derive(Debug, Default)]
 pub struct Snapshot {
     pub builds: Vec<String>,
+    remote_shortcut_candidates: Vec<String>,
     pub(crate) terminals: BTreeMap<String, Terminal>,
     pub(crate) finished: BTreeMap<String, Terminal>,
     self_builds: BTreeMap<String, String>,
@@ -564,6 +568,22 @@ impl Snapshot {
         result
     }
 
+    /// Primary tickets of unretired builds, including builds waiting in live terminals.
+    /// A multi-ticket launch has one loop and therefore one entry on the flow map.
+    #[must_use]
+    pub fn live_build_ids(&self) -> BTreeSet<String> {
+        self.terminals
+            .values()
+            .filter_map(|terminal| ticket_ids(terminal.build()?.0).next().map(str::to_owned))
+            .chain(
+                self.self_builds
+                    .iter()
+                    .filter(|(_, address)| self.terminals.get(*address).is_some_and(Terminal::live))
+                    .map(|(id, _)| id.clone()),
+            )
+            .collect()
+    }
+
     fn building_ids_with(&self, terminals: BTreeMap<String, Build>) -> BTreeSet<String> {
         let mut ids = building_ids(&self.builds);
         for (id, build) in terminals {
@@ -834,10 +854,37 @@ pub fn snapshot() -> io::Result<Snapshot> {
     live_snapshot(&snapshot_client()?)
 }
 
+pub(crate) fn send_back_snapshot() -> io::Result<Snapshot> {
+    let hc = snapshot_client()?;
+    live_snapshot(&hc).or_else(|error| {
+        // A terminal can disappear between ls and get. Start over once so
+        // a notice still requires a complete observation, not a partial roster.
+        if error
+            .get_ref()
+            .and_then(|cause| cause.downcast_ref::<Refused>())
+            .is_some_and(|Refused(reason)| {
+                matches!(*reason, "terminal not found" | "terminal finished")
+            })
+        {
+            live_snapshot(&hc)
+        } else {
+            Err(error)
+        }
+    })
+}
+
 fn live_snapshot(hc: &Client) -> io::Result<Snapshot> {
     let deadline = scan_deadline(Duration::from_secs(5))?;
     let listing: Listing = snapshot_query(hc, &["ls", "--json"], deadline)?;
-    let mut result = Snapshot::default();
+    let mut result = Snapshot {
+        remote_shortcut_candidates: listing
+            .terminals
+            .iter()
+            .filter(|entry| !local_address(&entry.address) && matches!(entry.state, State::Live))
+            .map(|entry| entry.address.clone())
+            .collect(),
+        ..Snapshot::default()
+    };
     // `ls` omits labels. Query per live terminal, not per ticket; recheck
     // state because a build may have finished since listing.
     for entry in listing.local_terminals() {
@@ -1021,10 +1068,29 @@ pub(crate) fn require_notice_fixture() {
 /// # Panics
 /// In a test, a send without a recording client is a test setup error.
 pub fn query<T: DeserializeOwned>(args: &[&str], deadline: Instant) -> io::Result<T> {
+    query_with_caller(args, deadline, Caller::Inherit)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Caller {
+    Inherit,
+    Omit,
+}
+
+pub(crate) fn query_with_caller<T: DeserializeOwned>(
+    args: &[&str],
+    deadline: Instant,
+    caller: Caller,
+) -> io::Result<T> {
     if args.first() == Some(&"send") {
         require_notice_fixture();
     }
-    run(client(deadline)?.args(args), deadline, None)
+    let mut command = client(deadline)?;
+    if matches!(caller, Caller::Omit) {
+        // hc uses this variable to wrap a send in <hc from="…">.
+        command.env_remove("HC_TERMINAL_ID");
+    }
+    run(command.args(args), deadline, None)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1456,6 +1522,43 @@ printf true
             })
         );
         assert!(observed.building_ids().contains("ex-1"));
+    }
+
+    #[test]
+    fn factory_inventory_keeps_one_primary_per_live_build_including_waits() {
+        let mut snap = super::Snapshot::default();
+        for (address, terminal) in [
+            (
+                "t1",
+                r#"{"state":"live","labels":{"ticket":"ex-1,ex-2"},"status":{"state":"done"}}"#,
+            ),
+            (
+                "t2",
+                r#"{"state":"live","labels":{"ticket":"ex-1"},"status":{"state":"working"}}"#,
+            ),
+            (
+                "t3",
+                r#"{"state":"live","labels":{"ticket":"other-1"},"status":{"state":"blocked"}}"#,
+            ),
+            (
+                "t4",
+                r#"{"state":"live","labels":{"ticket":"ex-3","scratch":"1"}}"#,
+            ),
+            ("t5", r#"{"state":"finished","labels":{"ticket":"ex-4"}}"#),
+            (
+                "t6",
+                r#"{"state":"live","labels":{"ticket":"ex-5","role":"issue-chat"}}"#,
+            ),
+            ("t7", r#"{"state":"live","labels":{"role":"coordinator"}}"#),
+        ] {
+            snap.terminals
+                .insert(address.into(), serde_json::from_str(terminal).unwrap());
+        }
+        snap.self_builds.insert("ex-6".into(), "t7".into());
+        assert_eq!(
+            snap.live_build_ids(),
+            ["ex-1".into(), "other-1".into(), "ex-6".into()].into()
+        );
     }
 
     #[test]

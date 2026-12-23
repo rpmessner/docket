@@ -1,6 +1,7 @@
 //! Decisions → Work approvals. The finder owns the actual ticket reader, including documents.
 mod approved;
 mod new;
+pub(crate) mod pictures;
 mod reader;
 use new::Receipt;
 mod pickup;
@@ -114,6 +115,7 @@ pub(crate) enum Preview {
 #[derive(Default)]
 pub(super) struct Panel {
     pub(super) scroll: gpui::ScrollHandle,
+    pictures: Option<pictures::Local>,
     preview: Preview,
     disclosure: approved::Disclosure,
     proposal: Option<String>,

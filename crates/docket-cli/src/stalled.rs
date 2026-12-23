@@ -7,8 +7,13 @@ use docket_core::{
     forge::{self, pull_identity},
     herdr,
     question::Questions,
-    slots::collision::{PullPin, PullRoster, Settlement, Target},
-    stalled::{Accounted, Evidence},
+    slots::{
+        JobKind,
+        collision::{Footprint, PullPin, PullRoster, Settlement, Target},
+        history::{GrantLapses, LapseSummary, lapse_label},
+        reading::{self, Standing},
+    },
+    stalled::{Accounted, Evidence, Slotted},
     steps::Steps,
 };
 use docket_platform::checkout;
@@ -28,14 +33,20 @@ struct Pull {
     head_ref_name: String,
     #[serde(default)]
     head_ref_oid: String,
-    title: String,
     #[serde(default)]
-    files: Vec<ChangedFile>,
+    body: String,
+    #[serde(default)]
+    files: Option<Vec<ChangedFile>>,
+    #[serde(default, deserialize_with = "forge::optional_evidence")]
+    changed_files: Option<u64>,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ChangedFile {
     path: String,
+    #[serde(default, deserialize_with = "forge::optional_evidence")]
+    change_type: Option<String>,
 }
 
 pub(super) fn reviews(root: &Path) -> Option<BTreeMap<String, u64>> {
@@ -67,6 +78,7 @@ pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
     };
     let mut seen = BTreeSet::new();
     let mut reviews = BTreeMap::new();
+    let mut files = BTreeMap::new();
     let mut branches = (pulls.len() < forge::MAX_ROWS).then(BTreeSet::new);
     for p in pulls {
         if pull_identity(&p.url)?.1 != p.number || !seen.insert(p.number) {
@@ -77,9 +89,21 @@ pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
                 docket_core::pull::sent_back::read(&p.url, &p.head_ref_oid),
                 Ok(Some(_))
             );
+        if let Some(paths) = &p.files
+            && let Some(footprint) = Footprint::from_forge(
+                p.changed_files,
+                paths.iter().map(|f| {
+                    (
+                        f.path.as_str(),
+                        f.change_type.as_deref().unwrap_or_default(),
+                    )
+                }),
+            )
+        {
+            files.insert(p.number, footprint);
+        }
         if !sent_back {
-            let paths = p.files.iter().map(|f| f.path.as_str());
-            for id in forge::review_tickets(&p.head_ref_name, &p.title, paths) {
+            for id in forge::review_tickets(&p.head_ref_name, &p.body) {
                 reviews.insert(id, p.number);
             }
         }
@@ -98,6 +122,7 @@ pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
                 repo: repo.slug().to_ascii_lowercase(),
                 at,
                 open,
+                files,
             })
     });
     Some(PullIndex {
@@ -162,20 +187,58 @@ struct Row<'a> {
     id: &'a str,
     title: &'a str,
     accounted: Accounted,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grant_lapses: Option<&'a LapseSummary>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     unreadable_hold: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     send_back: Option<output::SendBack<'a>>,
 }
 #[derive(Serialize)]
+struct SlotWait<'a> {
+    ticket: &'a str,
+    job: JobKind,
+}
+
+fn slot_waits<'a>(
+    repo: &'a Repository,
+    slots: &Slotted,
+    owns: &dyn Fn(&str) -> bool,
+) -> Vec<SlotWait<'a>> {
+    slots
+        .iter()
+        .filter_map(|(id, standing)| {
+            let Standing::Waiting { job, .. } = standing else {
+                return None;
+            };
+            repo.get(id).filter(|_| owns(id)).map(|ticket| SlotWait {
+                ticket: &ticket.id,
+                job: *job,
+            })
+        })
+        .collect()
+}
+
+#[derive(Default, Serialize)]
 struct Report<'a> {
     #[serde(flatten)]
     board: Board<'a>,
     tickets: Vec<Row<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project_grant_lapses: Option<&'a LapseSummary>,
     skipped: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    slot_waits: Vec<SlotWait<'a>>,
 }
 
 impl Report<'_> {
+    fn parked() -> Self {
+        Self {
+            board: Board::parked(),
+            ..Self::default()
+        }
+    }
+
     fn human(&self, mut out: impl Write) -> io::Result<()> {
         for note in &self.skipped {
             writeln!(out, "{note}")?;
@@ -199,6 +262,21 @@ impl Report<'_> {
                 writeln!(out, "{indent}{} {} — {why}", row.id, row.title)?;
             }
         }
+        if let Some(summary) = self.project_grant_lapses {
+            let noun = if summary.count == 1 {
+                "grant"
+            } else {
+                "grants"
+            };
+            writeln!(
+                out,
+                "{} {noun} ran out unused in this project",
+                summary.count
+            )?;
+            if let Some(reason) = &summary.launch_failure_reason {
+                writeln!(out, "Launcher refused: {reason}")?;
+            }
+        }
         for row in &self.tickets {
             if row.unreadable_hold {
                 writeln!(
@@ -218,18 +296,11 @@ impl Report<'_> {
 }
 
 pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result<(), CliError> {
-    let mut skipped = Vec::new();
     let config = Config::read()?;
     if config.is_parked(&repo.root) {
-        return show(
-            &Report {
-                board: Board::parked(),
-                tickets: Vec::new(),
-                skipped,
-            },
-            json,
-        );
+        return show(&Report::parked(), json);
     }
+    let mut skipped = Vec::new();
     let holds = repo.observed_holds(&config.repos);
     let main = Repository::main_checkout(&repo.root)?;
     // Questions and steps live in the clone store, so a checkout folder says nothing.
@@ -277,10 +348,16 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         pulls: pulls.mentions,
     };
     // A job waiting in the wait history waits for a slot, prepared or not.
-    let slots = crate::slots::standings(&docket_core::capacity::Limits::read(
-        &docket_platform::window_config()?,
-    )?);
-    let (states, board) = if json {
+    let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;
+    let (slots, lapses) = match crate::slots::pickup_history(&limits) {
+        Ok(history) => (
+            reading::standings(&history, jiff::Timestamp::now()),
+            GrantLapses::read(&history),
+        ),
+        Err(_unreadable) => (BTreeMap::new(), GrantLapses::default()),
+    };
+    let prefix = repo.prefix().unwrap_or_default();
+    let (states, board, slot_waits) = if json {
         let (states, mut board) = board::observe(
             repo,
             &main,
@@ -291,35 +368,63 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
             &slots,
         )?;
         board.observe_parked_holds(&holds, &config, evidence.terminals.is_some(), &owns);
-        (states, board)
+        (states, board, slot_waits(repo, &slots, &owns))
     } else {
         (
             docket_core::stalled::account_slotted(repo, &evidence, jiff::Timestamp::now(), &slots),
             Board::default(),
+            Vec::new(),
         )
     };
-    let tickets = states
-        .into_iter()
-        .filter(|(id, _)| owns(id))
-        .filter_map(|(id, accounted)| {
-            let ticket = repo.get(&id)?;
-            Some(Row {
-                id: &ticket.id,
-                title: &ticket.title,
-                accounted,
-                unreadable_hold: repo.unreadable_hold(&id),
-                send_back: output::SendBack::for_ticket(&questions, &id),
-            })
-        })
-        .collect();
+    let tickets = ticket_rows(repo, states, &owns, &questions, live.as_ref(), &lapses);
     show(
         &Report {
             board,
             tickets,
+            project_grant_lapses: lapses.project(prefix),
             skipped,
+            slot_waits,
         },
         json,
     )
+}
+
+fn ticket_rows<'a>(
+    repo: &'a Repository,
+    states: BTreeMap<String, Accounted>,
+    owns: &dyn Fn(&str) -> bool,
+    questions: &'a [docket_core::question::Question],
+    live: Option<&BTreeSet<String>>,
+    lapses: &'a GrantLapses,
+) -> Vec<Row<'a>> {
+    let prefix = repo.prefix().unwrap_or_default();
+    states
+        .into_iter()
+        .filter(|(id, _)| owns(id))
+        .filter_map(|(id, mut accounted)| {
+            let ticket = repo.get(&id)?;
+            let grant_lapses = lapses.ticket(prefix, &id).filter(|_| {
+                !ticket.is_backlogged()
+                    && !live.is_some_and(|live| live.contains(&id))
+                    && (matches!(&accounted, Accounted::WaitingForSlot { .. })
+                        || matches!(&accounted, Accounted::Stalled { root, .. } if root == &id))
+            });
+            if let Some(lapse) = grant_lapses {
+                accounted = Accounted::Stalled {
+                    root: id.clone(),
+                    why: lapse_label(lapse.count),
+                };
+            }
+            Some(Row {
+                id: &ticket.id,
+                title: &ticket.title,
+                accounted,
+                grant_lapses,
+                unreadable_hold: repo.unreadable_hold(&id),
+                send_back: output::SendBack::for_ticket(questions, &id),
+            })
+        })
+        .collect()
 }
 
 fn show(report: &Report<'_>, json: bool) -> Result<(), CliError> {
@@ -411,6 +516,7 @@ mod tests {
                     id: &row.id,
                     title: &row.title,
                     accounted,
+                    grant_lapses: None,
                     unreadable_hold: repo.unreadable_hold(&id),
                     send_back: None,
                 })
@@ -419,7 +525,9 @@ mod tests {
         Report {
             board: board_state,
             tickets,
+            project_grant_lapses: None,
             skipped,
+            slot_waits: Vec::new(),
         }
     }
 

@@ -7,6 +7,7 @@ use docket_platform::FileStamp;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -79,11 +80,20 @@ pub struct WaitLine {
     /// Local collision evidence. Distinct from the persisted admission grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collision: Option<super::collision::CollisionObservation>,
+    /// Last enforced wait reason for pickup. This is not admission evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collision_hold: Option<super::collision::CollisionVerdict>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collision_roster: Option<super::collision::RosterMark>,
-    /// Input pin on an enforced grant and the same identity on launch facts.
+    /// Input pin and identity on an enforced grant or its launch facts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admission: Option<super::admission::AdmissionGrant>,
+    /// Identity on a grant or launch fact without an admission pin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_id: Option<usize>,
+    /// A launcher's explanation, only on an accepted `launch_failed` line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_failure_reason: Option<String>,
 }
 
 impl WaitLine {
@@ -106,9 +116,146 @@ impl WaitLine {
             terminal_turn: None,
             continued: false,
             collision: None,
+            collision_hold: None,
             collision_roster: None,
             admission: None,
+            grant_id: None,
+            launch_failure_reason: None,
         }
+    }
+}
+
+/// Unused grants since each project's last build start.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GrantLapses(BTreeMap<String, ProjectLapses>);
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct ProjectLapses {
+    summary: LapseSummary,
+    tickets: BTreeMap<String, LapseSummary>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct LapseSummary {
+    pub count: usize,
+    /// The last recorded refusal for this project or ticket in the same period.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_failure_reason: Option<String>,
+}
+
+/// Short ticket reason, shared by the CLI and window.
+#[must_use]
+pub fn lapse_label(count: usize) -> String {
+    let unit = if count == 1 { "time" } else { "times" };
+    format!("Grant ran out unused · {count} {unit}")
+}
+
+impl GrantLapses {
+    /// Read the journal in append order. A fresh start clears its whole
+    /// project; a continued turn is not a second start.
+    #[must_use]
+    pub fn read<'a>(lines: impl IntoIterator<Item = &'a WaitLine>) -> Self {
+        let mut lapses = Self::default();
+        for line in lines {
+            match line.event {
+                Event::Started if !line.continued => {
+                    lapses.0.remove(&line.project);
+                }
+                Event::Lapsed => {
+                    let project = lapses.0.entry(line.project.clone()).or_default();
+                    let ticket = project.tickets.entry(line.ticket.clone()).or_default();
+                    for summary in [&mut project.summary, ticket] {
+                        summary.count = summary.count.saturating_add(1);
+                    }
+                }
+                Event::LaunchFailed if line.launch_failure_reason.is_some() => {
+                    let project = lapses.0.entry(line.project.clone()).or_default();
+                    let ticket = project.tickets.entry(line.ticket.clone()).or_default();
+                    for summary in [&mut project.summary, ticket] {
+                        summary
+                            .launch_failure_reason
+                            .clone_from(&line.launch_failure_reason);
+                    }
+                }
+                Event::Startable
+                | Event::Waiting
+                | Event::Granted
+                | Event::Started
+                | Event::Freed
+                | Event::Left
+                | Event::Seen
+                | Event::Collision
+                | Event::Redeemed
+                | Event::Revoked
+                | Event::LaunchFailed => {}
+            }
+        }
+        lapses
+    }
+
+    /// Whether there are no unused grants to show.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.values().all(|project| project.summary.count == 0)
+    }
+
+    /// Unused grants for this project since its last start.
+    #[must_use]
+    pub fn project(&self, prefix: &str) -> Option<&LapseSummary> {
+        let summary = &self.0.get(prefix)?.summary;
+        (summary.count != 0).then_some(summary)
+    }
+
+    /// Unused grants for this ticket since its project's last start.
+    #[must_use]
+    pub fn ticket(&self, prefix: &str, id: &str) -> Option<&LapseSummary> {
+        let summary = self.0.get(prefix)?.tickets.get(id)?;
+        (summary.count != 0).then_some(summary)
+    }
+}
+
+#[cfg(test)]
+mod lapse_tests {
+    use super::*;
+
+    #[test]
+    fn grants_that_lapsed_since_each_projects_last_start() {
+        let line = |event, project, ticket| {
+            WaitLine::new(Timestamp::UNIX_EPOCH, event, project, ticket, JobKind::New)
+        };
+        let lines = [
+            line(Event::Lapsed, "harbor", "harbor-1"),
+            line(Event::Lapsed, "quay", "quay-1"),
+            line(Event::Started, "harbor", "harbor-2"),
+            line(Event::Granted, "kiln", "kiln-1"),
+            line(Event::Lapsed, "harbor", "harbor-1"),
+            line(Event::Seen, "harbor", "harbor-1"),
+            line(Event::Lapsed, "harbor", "harbor-1"),
+            line(Event::Started, "kiln", "kiln-1"),
+            line(Event::Lapsed, "harbor", "harbor-3"),
+            WaitLine {
+                continued: true,
+                ..line(Event::Started, "harbor", "harbor-2")
+            },
+        ];
+        let lapses = GrantLapses::read(&lines);
+        assert_eq!(lapses.project("harbor").expect("Harbor stall").count, 3);
+        assert_eq!(
+            lapses
+                .ticket("harbor", "harbor-1")
+                .expect("two lapses")
+                .count,
+            2
+        );
+        assert_eq!(
+            lapses
+                .ticket("harbor", "harbor-3")
+                .expect("one lapse")
+                .count,
+            1
+        );
+        assert_eq!(lapses.project("quay").expect("Quay stall").count, 1);
+        assert_eq!(lapses.project("kiln"), None);
     }
 }
 

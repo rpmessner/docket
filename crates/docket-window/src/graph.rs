@@ -2,6 +2,7 @@
 pub(super) mod batch;
 mod breadcrumb;
 mod diagram;
+mod factory;
 mod map;
 pub(super) use map::MapPosition;
 mod motion;
@@ -207,6 +208,7 @@ pub(super) struct Viewport {
     current: usize,
     parked_epic: Option<String>,
     board_only: bool,
+    factory: factory::View,
     origin: Pos,
     frame: Pos,
     pub(super) framing: Framing,
@@ -232,6 +234,7 @@ impl Default for Viewport {
             current: 0,
             parked_epic: None,
             board_only: false,
+            factory: factory::View::default(),
             origin: Pos::default(),
             frame: Pos::default(),
             framing: Framing::Opening,
@@ -297,6 +300,7 @@ impl Viewport {
         &mut self,
         repo: &Repository,
         live: Option<&BTreeSet<String>>,
+        card_live: Option<&BTreeSet<String>>,
         requested: &mut Option<String>,
         stages: Option<&stages::Stages>,
     ) -> Option<Gesture> {
@@ -304,7 +308,7 @@ impl Viewport {
             return None;
         }
         let mut cancelled = None;
-        self.diagrams = Some(graph::build(repo, None, live).map(|mut graph| {
+        self.diagrams = Some(graph::build(repo, None, card_live).map(|mut graph| {
             graph
                 .epics
                 .sort_by_key(|e| e.nodes.iter().all(|n| matches!(n.state, Status::Closed)));
@@ -334,7 +338,7 @@ impl Viewport {
             let diagrams: Vec<_> = graph
                 .epics
                 .iter()
-                .map(|epic| Diagram::new(epic, repo, &review, live, stages))
+                .map(|epic| Diagram::new(epic, repo, &review, card_live, stages))
                 .collect();
             self.current = prior.unwrap_or_else(|| {
                 crate::overview::first_epic(diagrams.iter().map(|d| d.summary.group))
@@ -525,7 +529,10 @@ impl Viewport {
     }
     pub(super) fn render(&self, t: Theme, shell: &Shell, cx: &Context<Shell>) -> Div {
         if shell.all_projects() && self.on_map() {
-            return shell.grouped_graph(t, cx);
+            return match self.factory.mode {
+                factory::State::Flow => factory::render(shell, t, cx),
+                factory::State::EpicMap => shell.grouped_graph(t, cx),
+            };
         }
         if let Some(Err(error)) = &self.diagrams {
             return div().p_4().child(format!(
@@ -631,7 +638,7 @@ impl Viewport {
         })
         .absolute()
         .size_full();
-        let mut area = div()
+        div()
             .map(crate::hit!("Graph surface"))
             .relative()
             .flex_1()
@@ -679,7 +686,20 @@ impl Viewport {
                     cx.notify();
                 }
             }))
-            .child(edges);
+            .child(edges)
+            .children(self.surface_nodes(t, diagram, selected, view, cx))
+    }
+
+    fn surface_nodes(
+        &self,
+        t: Theme,
+        diagram: &Diagram,
+        selected: Option<&String>,
+        view: &Shell,
+        cx: &Context<Shell>,
+    ) -> Vec<Div> {
+        let camera = self.camera();
+        let mut nodes = Vec::new();
         for card in &diagram.cards {
             let faded = selected.is_some_and(|id| {
                 id != &card.id
@@ -694,19 +714,24 @@ impl Viewport {
                 .repo()
                 .filter(|_| !camera.below_readable())
                 .and_then(|repo| view.badge(repo, &card.id, t, cx));
-            let mut node = if preview {
-                camera.card(t, card, highlighted, !highlighted, badge.is_some())
+            let action = (card.state != Status::Closed
+                && camera.shortcut_fits(preview, badge.is_some()))
+            .then(|| view.build_action(&card.id, crate::open_build::Placement::Graph, t, cx))
+            .flatten();
+            let (chosen, faded) = if preview {
+                (highlighted, !highlighted)
             } else {
-                camera.card(t, card, selected == Some(&card.id), faded, badge.is_some())
+                (selected == Some(&card.id), faded)
             };
+            let mut node = camera.card(t, card, (chosen, faded), badge.is_some(), action);
             if let Some(badge) = badge {
                 #[cfg(test)]
                 let badge = measured_target(format!("badge-{}", card.id), badge, cx);
                 node = node.child(badge.absolute().right_0().top_0());
             }
-            area = area.child(node);
+            nodes.push(node);
         }
-        area
+        nodes
     }
 }
 pub(super) struct Gesture {
@@ -1005,7 +1030,30 @@ impl Camera {
             })
     }
 
-    fn card(self, t: Theme, card: &diagram::Card, chosen: bool, faded: bool, badge: bool) -> Div {
+    fn shortcut_fits(self, preview: bool, badge: bool) -> bool {
+        !preview
+            && !badge
+            && !self.below_readable()
+            && self.length(WIDTH) >= 142
+            && self.length(HEIGHT) >= 42
+    }
+
+    fn card(
+        self,
+        t: Theme,
+        card: &diagram::Card,
+        (chosen, faded): (bool, bool),
+        badge: bool,
+        action: Option<crate::open_build::Action>,
+    ) -> Div {
+        use crate::open_build::Action;
+        let hide_stale_mark =
+            matches!(&action, Some(Action::Ended(_))) && card.state == Status::Building;
+        let (head, tail) = match action {
+            Some(Action::Open(button)) => (Some(button), None),
+            Some(Action::Remote(notice) | Action::Ended(notice)) => (None, Some(notice)),
+            None => (None, None),
+        };
         let color = if card.finished {
             t.closed
         } else if card.state == Status::Ready && card.in_review {
@@ -1067,13 +1115,14 @@ impl Camera {
                 px(9.)
             }))
             .line_height(unit(16).max(px(9.)))
-            .child(mark)
+            .when(!hide_stale_mark, |d| d.child(mark))
             .child(
                 id.text_color(rgb(t.accent))
                     .text_size(unit(11).max(px(10.))),
             )
             .children(self.card_secondary(t, card, closed))
-            .children(self.card_status(t, card));
+            .when(!hide_stale_mark, |d| d.children(self.card_status(t, card)))
+            .children(head.map(Styled::ml_auto));
         node.rounded(unit(6))
             .px(unit(8).max(px(6.)))
             .when(!compact && dimensions.y < px(36.), |s| s.gap(px(2.)))
@@ -1082,16 +1131,30 @@ impl Camera {
             .justify_center()
             .border_1()
             .child(meta)
-            .when(!compact, |s| {
-                s.child(
-                    div()
-                        .text_size(unit(12).max(px(10.)))
-                        .line_height(unit(18).max(px(10.)))
-                        .text_color(rgb(if closed { t.muted } else { t.foreground }))
-                        .truncate()
-                        .map(crate::hit!(format!("node {} title", card.id)))
-                        .child(card.title.clone()),
-                )
-            })
+            .when(!compact, |s| s.child(self.card_title(t, card, tail)))
+    }
+
+    fn card_title(self, t: Theme, card: &diagram::Card, tail: Option<Div>) -> Div {
+        let title = div()
+            .text_size(pixels(self.length(12)).max(px(10.)))
+            .line_height(pixels(self.length(18)).max(px(10.)))
+            .text_color(rgb(if card.state == Status::Closed {
+                t.muted
+            } else {
+                t.foreground
+            }))
+            .truncate()
+            .map(crate::hit!(format!("node {} title", card.id)))
+            .child(card.title.clone());
+        if let Some(tail) = tail {
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(title.min_w_0().flex_1())
+                .child(tail)
+        } else {
+            title
+        }
     }
 }

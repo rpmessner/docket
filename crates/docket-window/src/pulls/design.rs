@@ -54,9 +54,8 @@ impl Evidence {
     pub(super) fn reasons(&self) -> impl Iterator<Item = String> {
         self.pictures().iter().map(|p| {
             format!(
-                "{} {}: {}",
-                p.capture.key,
-                p.capture.side,
+                "{}{}",
+                picture::record_prefix(&p.capture),
                 p.reason.replace(',', "")
             )
         })
@@ -121,18 +120,26 @@ impl Pictures for ApprovalPictures<'_> {
     }
 }
 
-pub(super) fn attach(mut rows: Vec<Pull>, root: &Path, repo: &Repo, watched: bool) -> Vec<Pull> {
+pub(super) fn attach(
+    mut rows: Vec<Pull>,
+    root: &Path,
+    repo: &Repo,
+    watched: bool,
+    linked: bool,
+) -> Vec<Pull> {
     if !watched && !rows.is_empty() {
-        let source = Source::for_repo(root);
         let designs = Designs::load(root);
         for row in &mut rows {
-            if source.is_local() {
-                row.screenshots = images::screenshot_count_for(&row.body, source);
-            }
-            if let Ok(snapshot) = &designs {
+            let local_design = if let Ok(snapshot) = &designs {
                 row.review_design(snapshot, repo);
+                row.evidence != Evidence::Unmarked && snapshot.source().is_local()
             } else {
                 row.evidence = Evidence::Failed("cannot read tickets or design answers".into());
+                false
+            };
+            if linked || local_design {
+                row.picture_source = Source::Local;
+                row.screenshots = images::screenshot_count_for(&row.body, row.picture_source);
             }
         }
     }

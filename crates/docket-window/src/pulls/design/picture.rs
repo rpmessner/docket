@@ -33,6 +33,10 @@ pub(in crate::pulls) struct Picture {
     attempt: Arc<()>,
 }
 
+pub(in crate::pulls) fn record_prefix(capture: &Capture) -> String {
+    format!("{} {}: ", capture.key, capture.side)
+}
+
 impl Picture {
     pub(super) fn check(capture: &Capture, result: Result<(), Failure>) -> Self {
         let mut picture = Self {

@@ -35,6 +35,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "registry adopt"),
         (Write, "init"),
         (Write, "new title"),
+        (Write, "attach ID --picture defect.png"),
         (Write, "update ID"),
         (Write, "note ID text"),
         (Write, "close ID --reason done"),
@@ -110,10 +111,19 @@ const SLOTS: &[(Job, &str)] = &[
     (Job::Write, "slot release ID"),
 ];
 
+const INSTRUCTIONS: &[(Job, &str)] = &[
+    (Job::Write, "instruction abandon ID --reason changed"),
+    (Job::Read, "instruction list --json"),
+    (
+        Job::Write,
+        "instruction outcome ID --acceptance TOKEN --detail verified",
+    ),
+];
+
 #[test]
 fn catalog_routes_keep_their_jobs() {
     let mut covered = std::collections::BTreeSet::new();
-    for &(job, line) in cases().iter().chain(SLOTS) {
+    for &(job, line) in cases().iter().chain(SLOTS).chain(INSTRUCTIONS) {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
         let request = parse(&input).expect(line);
         assert!(matches!(&request, Request::Run(_)), "{line}");
@@ -134,6 +144,7 @@ fn catalog_routes_keep_their_jobs() {
                 | "repo"
                 | "dep"
                 | "doc"
+                | "instruction"
                 | "step"
                 | "question"
                 | "message"

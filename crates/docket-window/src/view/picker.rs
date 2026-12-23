@@ -296,10 +296,17 @@ impl Shell {
         }
         counts
     }
+    pub(super) fn all_needs_you(&self) -> usize {
+        self.model
+            .iter()
+            .flat_map(model::Model::active_projects)
+            .map(|(index, _)| self.needs_you(index))
+            .fold(0, usize::saturating_add)
+    }
     pub(super) fn needs_you(&self, index: usize) -> usize {
         self.project_counts(index)
             .into_iter()
-            .fold(0, usize::saturating_add)
+            .fold(self.project_review_count(index), usize::saturating_add)
     }
     pub(super) fn needs_you_button(
         dot: Div,
@@ -335,11 +342,11 @@ impl Shell {
         let name = choice.label();
         let mut target = None;
         let mut warning = false;
-        let counts = match choice {
+        let total = match choice {
             Choice::All => {
-                return Self::project_badges(&name, self.all_counts(), false, t);
+                return Self::project_count(&name, self.all_needs_you(), false, t, None);
             }
-            Choice::Project(root) if self.parked(root) => [0; 4],
+            Choice::Project(root) if self.parked(root) => 0,
             Choice::Project(root) => {
                 if let Some((i, repo)) = self
                     .model
@@ -349,26 +356,26 @@ impl Shell {
                     warning = !repo.lists_pulls()
                         || (!repo.watched() && self.coordinator_warning(root).is_some());
                     target = cx.map(|cx| (i, cx));
-                    self.project_counts(i)
+                    self.needs_you(i)
                 } else {
-                    [0; 4]
+                    0
                 }
             }
         };
-        let label = Self::project_count(&name, counts, warning, t, target);
+        let label = Self::project_count(&name, total, warning, t, target);
         Self::marked_name(&name, label, t)
     }
     pub(crate) fn project_badges(name: &str, counts: [usize; 4], warning: bool, t: Theme) -> Div {
-        Self::project_count(name, counts, warning, t, None)
+        let n = counts.into_iter().fold(0, usize::saturating_add);
+        Self::project_count(name, n, warning, t, None)
     }
     fn project_count(
         name: &str,
-        counts: [usize; 4],
+        n: usize,
         warning: bool,
         t: Theme,
         target: Option<(usize, &Context<Self>)>,
     ) -> Div {
-        let n = counts.into_iter().fold(0, usize::saturating_add);
         row()
             .min_w_0()
             .gap_1()

@@ -2,7 +2,7 @@ use super::{Checkout, Event, Icon, Pull, Receipt, Shell, State, Theme, decision}
 use crate::kit::{self, State as Face};
 use crate::pulls::{
     design::{Evidence, picture},
-    notice,
+    images, notice,
 };
 use docket_core::pull::sent_back::{Delivery, Record};
 use gpui::{Div, Stateful, div, prelude::*, px, rgb};
@@ -51,15 +51,19 @@ fn pull_note(reason: String, color: u32, carried: bool, cx: &gpui::App) -> Div {
         })
 }
 
-fn sent(t: Theme, record: &Record, parked: bool) -> Note {
-    let when = record.at.parse::<jiff::Timestamp>().map_or_else(
+fn sent_at(record: &Record) -> String {
+    record.at.parse::<jiff::Timestamp>().map_or_else(
         |_| record.at.clone(),
         |at| {
             at.to_zoned(jiff::tz::TimeZone::system())
                 .strftime("%b %d, %H:%M")
                 .to_string()
         },
-    );
+    )
+}
+
+fn sent(t: Theme, record: &Record, parked: bool) -> Note {
+    let when = sent_at(record);
     let suffix = match &record.delivery {
         Delivery::Local if parked => "project parked".into(),
         Delivery::Local => "no coordinator to tell".into(),
@@ -68,6 +72,162 @@ fn sent(t: Theme, record: &Record, parked: bool) -> Note {
         Delivery::Unknown => "delivery unconfirmed".into(),
     };
     (format!("Sent back · {when} · {suffix}"), t.needs_you)
+}
+
+fn receipt_gap(p: &Pull, gap: &str) -> String {
+    for capture in &p.review.images {
+        let Some(reason) = gap.strip_prefix(&picture::record_prefix(capture)) else {
+            continue;
+        };
+        let text = images::saved_size_reason(capture.side, reason).unwrap_or_else(|| {
+            let wording = p
+                .evidence
+                .pictures()
+                .iter()
+                .find(|pic| pic.capture == *capture && pic.reason.replace(',', "") == reason);
+            format!(
+                "{} picture: {}",
+                capture.side,
+                wording.map_or(reason, |pic| &pic.reason)
+            )
+        });
+        if p.review.changes.len() <= 1 {
+            return text;
+        }
+        let (_, name) = capture.key.split_once('/').unwrap_or(("", &capture.key));
+        return format!("{name}: {text}");
+    }
+    gap.to_owned()
+}
+
+pub(super) fn send_back_receipt(p: &Pull, state: State, t: Theme) -> Option<Div> {
+    if state != State::SentBack {
+        return None;
+    }
+    let record = p.delivered_fix()?;
+    let when = sent_at(record);
+    let blockers = record
+        .conflicts_with
+        .iter()
+        .map(|base| format!("Conflicts with {base}"))
+        .chain((!record.checks.is_empty()).then(|| {
+            let names: Vec<_> = record
+                .checks
+                .iter()
+                .map(|check| check.name.as_str())
+                .collect();
+            format!("Checks failed: {}", names.join(", "))
+        }))
+        .chain(record.design_gaps.iter().map(|gap| receipt_gap(p, gap)));
+    Some(
+        div()
+            .flex()
+            .items_start()
+            .gap_2()
+            .border_t_1()
+            .border_color(rgb(t.border))
+            .pt(px(6.))
+            .text_size(px(12.))
+            .line_height(px(17.))
+            .map(crate::hit!("send-back receipt"))
+            .child(Icon::Left.draw(13., t.colors[2]).mt(px(2.)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x_2()
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(t.colors[2]))
+                                    .child("Sent back"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(rgb(t.muted))
+                                    .map(crate::hit!(format!("send-back time {when}")))
+                                    .child(when),
+                            ),
+                    )
+                    .children(blockers.map(|text| {
+                        div()
+                            .whitespace_normal()
+                            .text_color(rgb(t.foreground))
+                            .map(crate::hit!(text.clone()))
+                            .child(text)
+                    })),
+            ),
+    )
+}
+
+fn sent_back_actions(number: u64, row: Div, t: Theme, error: Option<&str>, cx: &gpui::App) -> Div {
+    let approve = kit::primary(
+        t,
+        ("approve", number),
+        "Approve on Local".into(),
+        Face::Disabled,
+    );
+    let row = row.child(
+        div()
+            .id(("pull-actions", number))
+            .map(crate::hit!("sent-back buttons"))
+            .relative()
+            .right_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w(px(278.))
+            .max_w_full()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .text_right()
+                    .line_height(px(15.))
+                    .text_size(px(12.))
+                    .text_color(rgb(t.muted))
+                    .child(
+                        div()
+                            .map(crate::hit!("Already sent back"))
+                            .child("Already sent back"),
+                    )
+                    .child(
+                        div()
+                            .map(crate::hit!("Needs new commit"))
+                            .child("Needs new commit"),
+                    ),
+            )
+            .child(
+                inactive(approve, t)
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .w(px(158.))
+                    .px_0()
+                    .text_size(px(13.))
+                    .map(crate::hit!("approval slot")),
+            )
+            .on_click(|_, _, cx| cx.stop_propagation()),
+    );
+    if let Some(error) = error {
+        div().flex().flex_col().gap_1().child(row).child(pull_note(
+            error.to_owned(),
+            t.colors[2],
+            false,
+            cx,
+        ))
+    } else {
+        row
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -484,6 +644,10 @@ impl Shell {
                         .child(text),
                 )
         };
+        if state == State::SentBack && p.delivered_fix().is_some() {
+            let error = self.pulls.fix_errors.get(&p.key()).map(String::as_str);
+            return sent_back_actions(p.number, row, t, error, cx);
+        }
         let (send, approve, (reason, color)) = match state {
             State::OtherTarget => return muted("You merge and deploy this one yourself."),
             State::Release => return muted("Release branch"),
