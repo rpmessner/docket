@@ -903,6 +903,58 @@ mod tests {
     }
 
     #[test]
+    fn a_reported_build_prepared_before_the_journal_can_still_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let ticket = collision_ticket(&home, &root, "live.rs", "1");
+        let branch = format!("feat/{ticket}-reported");
+        let tree = home.join(&ticket);
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-qb",
+                &branch,
+                tree.to_str().unwrap(),
+                &base,
+            ],
+        );
+        build_loop(
+            &root,
+            &ticket,
+            &branch,
+            &tree,
+            &base,
+            "- Stage log: {\"at\":\"2026-01-03T00:00:00Z\",\"kind\":\"stage\",\"from\":\"select\",\"to\":\"prepare\",\"graph\":\"allowed\"}\n\
+             - Stage log: {\"at\":\"2026-01-03T00:01:00Z\",\"kind\":\"stage\",\"from\":\"prepare\",\"to\":\"build\",\"graph\":\"allowed\"}\n",
+        );
+        write_fixture(
+            &root.join("builds").join(&ticket).join("report.md"),
+            "first report",
+        );
+        ok(&home, &root, &["slot", "ask", &ticket, "resume"]);
+        let history = home.join(".local/share/docket/wait-history.jsonl");
+        let current = std::fs::read_to_string(&history).unwrap();
+        let current = current
+            .lines()
+            .filter(|line| {
+                let entry: WaitLine = serde_json::from_str(line).unwrap();
+                entry.job == docket_core::slots::JobKind::Resume || entry.ticket != ticket
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        write_fixture(&history, format!("{current}\n"));
+        let shown = read(&home, &root);
+        assert_eq!(tickets(&shown.granted), [ticket.as_str()], "{shown:?}");
+        assert_eq!(shown.granted[0].job, "resume");
+    }
+
+    #[test]
     fn unknown_candidates_serialize_on_the_same_target() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);

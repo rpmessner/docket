@@ -1650,7 +1650,7 @@ struct BuildAttempt<'a> {
 #[derive(Default)]
 struct AttemptHistory<'a> {
     prior: Option<&'a WaitLine>,
-    previously_started: bool,
+    previous_build: bool,
     current_first: Option<usize>,
     current_start: bool,
 }
@@ -1689,7 +1689,9 @@ fn build_attempts<'a>(
             }
             if journal.current_first.is_none() {
                 journal.prior = Some(line);
-                journal.previously_started |= line.at < *at && line.event == Line::Started;
+                journal.previous_build |= line.at < *at
+                    && (line.event == Line::Started
+                        || (line.job.finishing() && line.event == Line::Startable));
             } else {
                 journal.current_start |= matches!(line.event, Line::Started | Line::Redeemed);
             }
@@ -1701,7 +1703,7 @@ fn build_attempts<'a>(
             let journal = journals.get(id)?;
             let prior = journal.prior?;
             let has_live = seen.live_builds.contains_key(id) || seen.working.contains(id);
-            ((journal.previously_started || prior.job.finishing())
+            (journal.previous_build
                 && (!has_live || journal.current_start)
                 && !matches!(prior.event, Line::Redeemed | Line::Started)
                 && (prior.job != JobKind::AfterPick
