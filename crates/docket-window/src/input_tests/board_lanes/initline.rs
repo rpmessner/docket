@@ -91,11 +91,12 @@ echo "$3" > "$TMPDIR/started""#,
 
 fn fixture(view: &str, width: f32, selection: usize, before: bool) -> Session {
     let height = match (view, width, before) {
-        ("line", 658., false) => 768.,
+        ("line", 658., false) => 880.,
         ("line", 658., true) => 754.,
-        ("line", _, false) => 809.,
+        ("line", _, false) => 865.,
         ("line", _, true) => 795.,
-        _ => 800.,
+        ("compact" | "lanes", _, _) => 800.,
+        _ => 900.,
     };
     let mut data = DATA;
     data.swap(1, 4);
@@ -210,20 +211,20 @@ fn selection_and_progress() {
     s.hit("tile-docket-v2z");
     s.draw();
     assert_eq!(s.state().epic.as_deref(), Some("docket-v2z"));
-    s.bounds("shown Covered by the repo coordinator");
+    s.bounds(&format!("Start {} coordinator", DATA[3].1));
     s.shell
         .update(&mut s.app, |shell, _| shell.start_in_flight());
     s.draw();
-    s.bounds("Starting coordinator…");
+    s.bounds(&format!("Starting {} coordinator…", DATA[3].1));
+    s.bounds("Focus repo coordinator + chat");
     assert!(!s.visible("scope action"));
     shot(&mut s, "starting-658", 658.);
     s.hit("Epic map");
     s.draw();
-    assert!(!s.visible("scope name"));
+    assert!(!s.visible("scope action"));
     s.hit("tile-docket-dnc.37");
     s.draw();
-    s.bounds("shown Own coordinator · Live");
-    s.bounds("scope action");
+    s.bounds("Focus Search archived projects coordinator");
     fs::File::create_new(env::temp_dir().join("lost")).unwrap();
     s.hit("scope action");
     s.draw();
@@ -275,19 +276,23 @@ fn captures() {
         if view == "lanes" {
             s.bounds("cover docket-m8p");
         } else {
-            let name = s.bounds("scope name");
-            let text = s.bounds("scope summary");
-            assert!(name.bottom() <= text.top() && text.bottom() <= footer.bottom());
+            let repo = s.bounds(if view == "absent" {
+                "Start repo coordinator + chat"
+            } else {
+                "Focus repo coordinator + chat"
+            });
             let chip = s.bounds("4 stalled");
             let indicator = s.bounds("build indicator");
-            assert!(chip.right() <= indicator.left() && indicator.right() <= footer.right());
-            if i == 4 {
+            assert!(chip.right() <= indicator.left() || chip.bottom() <= indicator.top());
+            assert!(indicator.right() <= footer.right());
+            let scope = if i == 4 {
                 assert!(!s.visible("scope action"));
-                assert!(text.right() <= chip.left());
+                s.bounds("scope summary")
             } else {
-                let action = s.bounds("scope action");
-                assert!(text.right() <= action.left() && action.right() <= chip.left());
-            }
+                s.bounds("scope action")
+            };
+            assert!(repo.right() <= scope.left() || repo.bottom() <= scope.top());
+            assert!(scope.right() <= chip.left() || scope.bottom() <= chip.top());
             if view == "line" {
                 let row = s.bounds("approval row docket-dnc.37.17");
                 let badge = s.bounds("cover docket-dnc.37");
@@ -307,13 +312,14 @@ fn captures() {
                             && badge.right() <= tile.right()
                             && tile.top() <= badge.top()
                             && badge.bottom() <= tile.bottom()
-                            && (view == "compact" || tile.bottom() <= footer.top())
+                            && (view == "compact" || tile.bottom() <= footer.top()),
+                        "{view} {width} {key}: tile {tile:?}, badge {badge:?}, footer {footer:?}"
                     );
                 }
             }
         }
         if view == "absent" {
-            s.bounds("shown No coordinator");
+            s.bounds(&format!("Start {} coordinator", DATA[i].1));
         }
         if matches!(view, "line" | "coverage") && i != 4 {
             verify_action(&mut s, i);
@@ -334,7 +340,7 @@ fn verify_action(s: &mut Session, i: usize) {
             DATA[i].0
         )
     );
-    s.bounds("shown Own coordinator · Live");
+    s.bounds(&format!("Focus {} coordinator", DATA[i].1));
     if i != 1 {
         fs::remove_file(env::temp_dir().join("started")).unwrap();
     }

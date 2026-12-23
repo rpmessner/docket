@@ -261,6 +261,11 @@ impl BuildStatus {
                     .strip_suffix(LIMIT_REACHED)
                     .map(|counts| (counts, "Limit reached", "Limit reached"))
             });
+        if matches!(fit.density, FooterDensity::CountsOnly)
+            && let Some(counts) = detail.strip_suffix(LIMIT_REACHED)
+        {
+            return running_text(visible(counts), detail, true, fit, t, cx);
+        }
         if matches!(fit.density, FooterDensity::ShortSlots)
             && let Some((counts, reason, _)) = short
         {
