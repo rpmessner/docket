@@ -7,3 +7,11 @@ Accepted. Matches "Priority row": a counted row above ordinary decisions, one Re
 ## Recapture round
 
 Coordinator t5cg, 2026-12-23. `report-r3.md`, head `9e14ea0197b29abd152b89266b13f3c54660df04`. Accepted: main merged cleanly, and the new pictures differ from the accepted ones only where the report explains.
+
+## Fix round (tip merge)
+
+Coordinator t5cg, 2026-12-23. `report-r4.md`, head `11632ec0`. Accepted: conflicts in connection.rs, view.rs and resume.rs resolved keeping main's Stalled marker, footer and diagnostics; all seven After crops identical to the accepted ones. Main has since moved (#563), so a recapture round follows before publishing.
+
+## Recapture round
+
+Coordinator t5cg, 2026-12-23. `report-r5.md`, head `e00bd758995ce78e64b694474340bb6767e553cf`. Accepted: main merged cleanly, and the new pictures differ from the accepted ones only where the report explains.
