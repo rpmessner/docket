@@ -587,6 +587,10 @@ mod tests {
             "## Touches\n",
             &format!("## Touches\nPaths:\n- `{path}`\n\n"),
         );
+        go_ticket(home, root, &body, priority)
+    }
+
+    fn go_ticket(home: &Path, root: &Path, body: &str, priority: &str) -> String {
         let id = serde_json::from_slice::<Created>(&ok(
             home,
             root,
@@ -594,7 +598,7 @@ mod tests {
                 "new",
                 "Work",
                 "--body",
-                &body,
+                body,
                 "--priority",
                 priority,
                 "--json",
@@ -908,8 +912,53 @@ mod tests {
     }
 
     #[test]
-    fn a_forge_only_pull_blocks_exact_code_and_record_overlaps() {
-        for path in ["shared.rs", "tickets/other.md"] {
+    fn a_forge_only_pull_blocks_exact_code_overlaps() {
+        let path = "shared.rs";
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        let candidate = collision_ticket(&home, &root, path, "0");
+        pull_roster(&home, &[forge_only_pull(&base, path)]);
+        let after = read(&home, &root);
+        assert!(after.granted.is_empty(), "{after:?}");
+        assert_eq!(
+            after.collision_waits[&candidate],
+            CollisionVerdict::ExactOverlap {
+                blockers: vec![Blocker {
+                    source: PULL_URL.into(),
+                    head: Some(FORGE_ONLY_HEAD.into()),
+                    paths: [path.to_owned()].into(),
+                }],
+                unknown: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn a_records_pull_does_not_block_a_new_build_with_unknown_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        let candidate = go_ticket(&home, &root, super::fixtures::proposal(), "0");
+        pull_roster(&home, &[forge_only_pull(&base, "tickets/other.md")]);
+        let after = read(&home, &root);
+        assert_eq!(tickets(&after.granted), [candidate.as_str()], "{after:?}");
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Granted, &candidate),
+            Some(CollisionVerdict::UnknownFootprint {
+                candidate: true,
+                blockers: vec![],
+            })
+        );
+    }
+
+    #[test]
+    fn a_records_pull_does_not_block_exact_overlaps_on_record_paths() {
+        for path in ["tickets/other.md", "builds/other/brief.md"] {
             let dir = tempfile::tempdir().unwrap();
             let home = root_path(&dir);
             let root = home.join("repo");
@@ -918,18 +967,10 @@ mod tests {
             let candidate = collision_ticket(&home, &root, path, "0");
             pull_roster(&home, &[forge_only_pull(&base, path)]);
             let after = read(&home, &root);
-            assert!(after.granted.is_empty(), "{after:?}");
-            assert_eq!(
-                after.collision_waits[&candidate],
-                CollisionVerdict::ExactOverlap {
-                    blockers: vec![Blocker {
-                        source: PULL_URL.into(),
-                        head: Some(FORGE_ONLY_HEAD.into()),
-                        paths: [path.to_owned()].into(),
-                    }],
-                    unknown: vec![],
-                }
-            );
+            assert_eq!(tickets(&after.granted), [candidate.as_str()], "{after:?}");
+            let pin = after.granted.first().unwrap().admission.as_ref().unwrap();
+            assert!(pin.footprint.complete);
+            assert!(pin.footprint.paths.is_empty());
         }
     }
 
@@ -1608,11 +1649,11 @@ mod tests {
         write_fixture(&tree.join("unstaged.rs"), "unstaged\n");
         write_fixture(&tree.join("untracked.rs"), "untracked\n");
         git(&root, &["switch", "-q", "--detach", &base]);
+        let records = collision_ticket(&home, &root, "tickets/docket-record.md", "1");
         let candidates = [
             "old.rs",
             "new.rs",
             "deleted.rs",
-            "tickets/docket-record.md",
             "staged.rs",
             "unstaged.rs",
             "untracked.rs",
@@ -1624,6 +1665,10 @@ mod tests {
         pull_roster(&home, &[]);
         let scored = read(&home, &root);
         assert_eq!(scored.granted.len(), 8);
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Granted, &records),
+            Some(CollisionVerdict::Clear)
+        );
         for (path, id) in candidates {
             let blockers = exact(&home, HistoryEvent::Granted, &id);
             let blocker = blockers.first().unwrap();

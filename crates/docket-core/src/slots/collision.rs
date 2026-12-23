@@ -5,6 +5,7 @@ pub(crate) use git::LaunchCheckout;
 pub use git::{GitSnapshot, snapshot};
 
 use super::JobKind;
+use crate::pull::records::is_record;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,6 +36,23 @@ impl Footprint {
     pub fn add(&mut self, other: &Self) {
         self.complete &= other.complete;
         self.paths.extend(other.paths.iter().cloned());
+    }
+
+    pub(super) fn without_records(mut self) -> Self {
+        self.paths.retain(|path| !is_record(path));
+        self
+    }
+
+    fn non_records(&self) -> impl Iterator<Item = &String> {
+        self.paths.iter().filter(|path| !is_record(path))
+    }
+
+    fn known_record_only_or_empty(&self) -> bool {
+        self.complete && self.non_records().next().is_none()
+    }
+
+    pub(super) fn same_scope(&self, other: &Self) -> bool {
+        self.complete == other.complete && self.non_records().eq(other.non_records())
     }
 
     /// `gh pr list` returns at most 100 files and omits the old name of a rename.
@@ -110,6 +128,7 @@ pub fn intent(body: &str) -> Footprint {
         complete: complete && !paths.is_empty(),
         paths,
     }
+    .without_records()
 }
 
 /// One row of a complete open-PR listing. An unreadable pin is not an empty diff.
@@ -309,7 +328,7 @@ impl CollisionInput<'_> {
             target: self.target.cloned(),
             tip: self.tip.map(str::to_owned),
             roster_at: self.roster_at,
-            footprint: self.footprint.clone(),
+            footprint: self.footprint.clone().without_records(),
             handed_off_head: None,
             confirmed_overlaps,
             verdict,
@@ -335,7 +354,7 @@ impl CollisionInput<'_> {
                 missing: self.missing.clone(),
             };
         }
-        if self.footprint.complete && self.footprint.paths.is_empty() {
+        if self.footprint.known_record_only_or_empty() {
             return CollisionVerdict::Clear;
         }
         let mut exact = Vec::new();
@@ -345,7 +364,7 @@ impl CollisionInput<'_> {
             .iter()
             .filter(|claim| &claim.target == target && !claim.owners.contains(self.ticket))
         {
-            if claim.footprint.complete && claim.footprint.paths.is_empty() {
+            if claim.footprint.known_record_only_or_empty() {
                 continue;
             }
             let block = |paths| Blocker {
@@ -363,7 +382,11 @@ impl CollisionInput<'_> {
                         .get(&claim.source)
                         .is_some_and(|before| before.contains(path))
             };
-            let shared = self.footprint.paths.intersection(&claim.footprint.paths);
+            let shared = self
+                .footprint
+                .paths
+                .intersection(&claim.footprint.paths)
+                .filter(|path| !is_record(path));
             if self.footprint.complete && claim.footprint.complete {
                 let known: BTreeSet<_> = shared.clone().cloned().collect();
                 if !known.is_empty() {

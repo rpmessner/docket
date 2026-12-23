@@ -140,7 +140,7 @@ pub fn snapshot(
                 },
                 target: target.clone(),
                 active: false,
-                footprint: pull_footprint(code, pull, roster),
+                footprint: pull_footprint(code, pull, roster).without_records(),
                 head: crate::pull::valid_head(&pin.head_ref_oid).then(|| pin.head_ref_oid.clone()),
             }
         }));
@@ -496,7 +496,7 @@ fn build_files(
         return BuildFiles::default();
     }
     BuildFiles {
-        footprint,
+        footprint: footprint.without_records(),
         head: Some(head),
         handed_off: clean && (published || landed),
         clean,

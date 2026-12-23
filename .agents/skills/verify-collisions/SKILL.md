@@ -5,7 +5,7 @@ description: Check collision-enforced build slots when changing admission, path 
 
 # Verify collision grants and handoff
 
-With collision enforcement on, docket never lets a ticket hold a grant, a launch or a granted build while another ticket that edits the same file on the same target has work in flight: a grant, a launch, a build, uncommitted edits, unpublished commits, an open pull request, or a merged one the target tip does not contain yet. This holds through the stopped-build → pull request handoff, with no gap. A launcher redeems only the live grant it was given, once. If any of these break, two builds edit one file at once and one of them comes back as a conflict send-back, the thing docs/specs/collision.md exists to prevent. Spec: [collision.md](../../../docs/specs/collision.md) decisions 3, 4 and 6 and its lifecycle table; ticket docket-p9m.19.3.
+With collision enforcement on, docket never lets a ticket hold a grant, a launch or a granted build while another ticket that edits the same non-record file on the same target has work in flight: a grant, a launch, a build, uncommitted edits, unpublished commits, an open pull request, or a merged one the target tip does not contain yet. This holds through the stopped-build → pull request handoff, with no gap. A launcher redeems only the live grant it was given, once. If any of these break, two builds edit one file at once and one of them comes back as a conflict send-back, the thing docs/specs/collision.md exists to prevent. Spec: [collision.md](../../../docs/specs/collision.md) decisions 3, 4 and 6 and its lifecycle table; ticket docket-p9m.19.3.
 
 ## Run
 
@@ -27,10 +27,10 @@ A closed or recorded-retiring build releases its started claim only once its che
 
 After every step:
 
-- **Exclusion** (`shared_path`): no ticket in `Granted`, `Launching`, or granted `Starting`/`Running` while another ticket whose edits share a path is in flight (world truth, `in_flight`). This one property covers both "no two active same-target grants for one path" and "no gap at handoff".
+- **Exclusion** (`shared_path`): no ticket in `Granted`, `Launching`, or granted `Starting`/`Running` while another ticket whose edits share a path outside `tickets/` and `builds/` is in flight (world truth, `in_flight`). This one property covers both "no two active same-target grants for one path" and "no gap at handoff".
 - **Redemption** (`bad_redemption`): a `redeemed` line names the job's live reservation from before the step, matches the grant ID the launcher held, and appears once; no grant ID is issued twice.
 
-Milestones each search must reach, so a pass is not vacuous: the second overlapping ticket granted after the first lands (`GrantAfterLanding`) or is discarded (`GrantAfterDiscard`), a second redeem refused, an accepted `launch-failed`, and two disjoint tickets granted together. The projection that merges states (`key`, `world_key`) is audited: every 25th merge (every 5th in the gate copy) steps both histories through every step and requires the same lines and keys.
+The disjoint-third fixture shares a ticket file with both other builds without sharing a collision path. The directed `a_records_pull_leaves_an_unknown_footprint_eligible` trace checks admission next to an open records-only PR. Milestones each search must reach, so a pass is not vacuous: the second overlapping ticket granted after the first lands (`GrantAfterLanding`) or is discarded (`GrantAfterDiscard`), a second redeem refused, an accepted `launch-failed`, and two disjoint tickets granted together. The projection that merges states (`key`, `world_key`) is audited: every 25th merge (every 5th in the gate copy) steps both histories through every step and requires the same lines and keys.
 
 ### Bounds
 
