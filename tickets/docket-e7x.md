@@ -15,20 +15,42 @@ closed: null
 close_reason: null
 ---
 
-## Why
+## For you
+work_mac runs the current docket, skills and dotfiles setup and keeps following the desktop's installed build, with your work-specific content kept.
+
+## Why now
+Reopened 2026-12-21: you approved docket-e7x.3 minutes after this epic closed. The enrolled Mac rejects every desktop install because installed revisions are on the work branch and not on main, so it stays on an old build while saying it is enrolled.
+
+## Touches
+The updater and enrollment scripts in this repo (scripts/updater*.py, scripts/enrollment.py, scripts/bootstrap) and what the machine tab says about a Mac that cannot follow. The forks on work_mac only through you.
+
+## Leaves alone
+Anything on work_mac itself: no agent from this machine changes it. No work repo names, paths or ticket contents in this public repo.
+
+## How to check
+Every child ticket is closed and on work_mac the installed docket reaches the desktop revision, or the machine tab says plainly why it will not.
+
+## Risk or cost
+Small per child. The updater scripts are protected files, so changes to them need your approval on the pull request.
+
+## Visual change
+No
+
+## Details
+### Why
 Owner, 2026-12-14: he will install and run docket on work_mac from that end, and wants "an adoption session for the work mac to do the same kinds of things we did to retire foreman and import existing work and update the skills and dotfiles repos ... to adopt the changes we have here and keep all the work-specific stuff I have on those".
 
-## Read on 2026-12-14 (through Herdr, nothing changed there)
+### Read on 2026-12-14 (through Herdr, nothing changed there)
 - docket: installed (0.1.0), checkout on the integration branch, clean, set up for docket. The Mac docket config lists no repos.
 - skills and dotfiles: forks with an `upstream` remote, on their default branches, last commits 2026-12-10 and 2026-11-20, 15 and 3 uncommitted files, old-tracker `tickets/` folders (61 and 7 files), no `docket.toml`.
 - The old tracker command is still on PATH. Claude Code is installed; pi is not.
 
-## Rules for this work
+### Rules for this work
 - This repo is public. No work repo names, account names, host names, paths or ticket contents from that machine go into any file, commit or pull request here. Records of the adoption itself live in the forks on that machine.
 - Work-specific content in the forks is kept. Nothing there is overwritten or force-pushed; changes arrive as pull requests on the forks.
 - Other repos on that machine are onboarded one at a time, each with the owner saying so.
 
-## Proposed slices (to confirm with the owner before any ticket is approved)
+### Proposed slices (to confirm with the owner before any ticket is approved)
 1. skills fork: commit or set aside the uncommitted files, merge upstream into a branch, resolve keeping work-specific skills, pull request on the fork, relink the installed skills.
 2. dotfiles fork: the same, then run its setup for hooks and config on that machine.
 3. Old tracker to docket in those two forks: `docket init --adopt` on the existing `tickets/`, `docket check`, list them in the Mac docket config, verify with the remote window from here.
@@ -46,3 +68,8 @@ Owner, 2026-12-14: he will install and run docket on work_mac from that end, and
 - 2026-12-15 user: Owner decision 2026-12-15 (docket-q-954f00582d83671d, accept): foreman and tmux stay in use on work_mac and its foreman repos stay on foreman. Slices 3 to 5 above (old tracker to docket, retiring the old tracker command, how builds run there) are dropped; this replaces the 2026-12-14 decision to move every repo. Docket and Herdr run there separately, driven by the owner; no agent from this machine changes anything there.
 - 2026-12-17 user: 2026-12-17: work_mac routing: mac/t11 retired; send all docket Mac handoffs to work_mac/t7 only, with request IDs and the existing privacy bounds.
 - 2026-12-17 user: 2026-12-17: work_mac routing: t7 retired; send docket Mac checks and relays to work_mac/t28, with request IDs and the existing privacy bounds.
+- 2026-12-20 user: 2026-12-20 issue-chat, from the owner on work_mac (step docket-s-54c70f994dfd6916): bootstrap --check printed "Automatic updates not enabled", so the Mac had never been enrolled. The owner enrolled it (--enroll --desktop desktop) at 84f97df, then moved the checkout to c865008 (pull request 462). After a full interval, desktop `docket updater check-ins --json` still lists no machines (generation 58, 671c40a) and the Mac schedule-status.json reads {"state":"Scheduled","status":"rejected"}; schedule.err.log is empty. Likely cause, read from code and not confirmed on the Mac: the scheduled run verifies the desktop revision against refs/heads/main and refs/heads/integration only (scripts/updater_schedule.py:692, plist passes no --ref), and 671c40a is on feat/docket-dnc.37.3-split-desk but not on origin/main, and origin has no integration branch, so verify_integration_history raises "revision not in published integration history". A rejected receipt returns before any check-in is sent. Other raise sites for the same status (desktop identity mismatch, receipt state) are not ruled out.
+- 2026-12-20 user: 2026-12-20 coordinator: owner marked step docket-s-54c70f994dfd6916 (Mac check-in after #462) done at 19:41Z with no result text. At that time the desktop's 'docket updater check-ins --json' listed no machines, so no check-in from the Mac had landed. Possible causes to check: the Mac's updater still running pre-#462 code until it updates its own source, or its next timer run not yet due. The desktop install receipt still reads generation 58 at 671c40a0 because publishing it is blocked by docket-39o.
+- 2026-12-20 user: 2026-12-20 coordinator: work_mac's updater (LaunchAgent loaded at c865008e) polls every 300 s and rejects every receipt, so it never checks in. Likely cause, from the code: the desktop receipt names 671c40a0, which is on the work branch feat/docket-dnc.37.3-split-desk but not on main, and verify_integration_history only accepts commits in the Mac checkout's refs/heads/main or refs/heads/integration, so it raises 'revision not in published integration history'. The poller doesn't record which check failed (schedule-status says only 'rejected'). It should clear once #416 brings the work branch into main and the receipt is republished (docket-39o).
+- 2026-12-20 user: 2026-12-20 correction (work_mac read-only check): the rejection isn't the work-branch history check. Every poll fails earlier with 'invalid pinned desktop': work_mac's enrollment.json has only cli, source, token and version, with no desktop {name, id} and no alias, so registration() returns desktop=None, and check-ins would also skip without an alias. Second gap behind it: the LaunchAgent runs with launchd's default PATH (/usr/bin:/bin:/usr/sbin:/sbin) and no --hc, while hc 0.1.23 is at ~/.local/bin/hc, so once the desktop is pinned every poll would be 'offline'. Filed as docket-e7x.2. The history check may still bite after that, until #416.
+- 2026-12-21 docket: Backlog: No Go mark or approved epic after editing docket-e7x
