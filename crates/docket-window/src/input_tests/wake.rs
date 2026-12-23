@@ -1,13 +1,14 @@
 use super::{Model, Session, fs};
-use crate::pulls::tests::{SAMPLE, stub};
+use crate::{
+    executable,
+    pulls::tests::{SAMPLE, stub},
+};
 use std::io::Write;
 use std::{env, path::Path, process::Command, time::Instant};
 
 mod approval_retry;
 mod backlog;
 mod chrome;
-#[path = "../../../test-support/executable.rs"]
-mod executable;
 mod marked_pull;
 mod onboarding;
 mod reflow;
@@ -51,7 +52,7 @@ pub(crate) fn isolated_case(test: &str, case: &str) -> bool {
 fn recording_herdr(bin: &Path) {
     executable::install_hc(
         &bin.join("hc"),
-        r#"if test "$*" = 'ls --json' && test -f "$TMPDIR/listings"; then echo ls >> "$TMPDIR/listings"; fi
+        &[send_back::HC_ROSTER, r#"if test "$*" = 'ls --json' && test -f "$TMPDIR/listings"; then echo ls >> "$TMPDIR/listings"; fi
 if test "$1 $2" = 'get t99' && test -f "$TMPDIR/unreachable"; then exit 1; fi
 if test -f "$TMPDIR/scoped"; then
   if test "$1" = ls && test -f "$TMPDIR/slow-list"; then
@@ -141,7 +142,7 @@ send) if test -f "$TMPDIR/resume" && test -f "$TMPDIR/idle"; then
   fi
 fi
 if test -f "$TMPDIR/busy"; then echo refused >> "$TMPDIR/messages"; exit 10; fi; echo "$*" >> "$TMPDIR/messages"; test ! -f "$TMPDIR/fail" || exit 1; echo '{}' ;;
-esac"#,
+esac"#].concat(),
         0o700,
     );
 }
@@ -156,7 +157,7 @@ test ! -f "$TMPDIR/app-down""#,
     fs::rename(bin.join("gh"), bin.join("herdr-app")).expect("app");
 }
 
-fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
+pub(super) fn run_isolated(test: &str, case: &str, bin: &tempfile::TempDir) -> bool {
     let mut executable = env::current_exe().expect("runner");
     if test == "coordinator_controls" {
         let dir = bin.path().join("running docket");
@@ -276,7 +277,7 @@ fn assert_pull_only(s: &mut Session) {
             "Answered",
             "Questions",
             "Work approvals",
-            "Start coordinator",
+            "Start repo coordinator + chat",
             "Use this one",
             "choose t42",
             "choose t43",
@@ -2072,9 +2073,24 @@ fn scrolled_epic_links() {
             ..Default::default()
         }));
         s.draw();
+        let target = "needs-test-2-test-1.1";
+        let viewport = s.bounds("overview viewport");
+        let link = s.bounds(target);
+        if !viewport.contains(&link.center()) {
+            s.dispatch(PlatformInput::Scroll(ScrollEvent {
+                position: viewport.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), viewport.center().y - link.center().y)),
+                ..Default::default()
+            }));
+            s.draw();
+        }
         let offset = s.state().map_scroll.expect("scroll");
         assert!(offset < 0.);
-        s.hit("needs-test-2-test-1.1");
+        assert!(
+            viewport.contains(&s.bounds(target).center()),
+            "{width}: {link:?} outside {viewport:?}"
+        );
+        s.hit(target);
         s.draw();
         assert_eq!(s.state().graph_highlight.as_deref(), Some("test-1"));
         assert!(s.state().map_scroll.expect("revealed") > offset);
@@ -2482,7 +2498,7 @@ fn session_before_start() {
         assert!(
             !cx.global::<super::Targets>()
                 .0
-                .contains_key("Start coordinator")
+                .contains_key("Start repo coordinator + chat")
         );
     });
 }
@@ -2512,7 +2528,7 @@ fn session_between_render_and_click() {
     s.hit("Approve");
     install(&mut s, Model::read(config.path()));
     coordinator_at(&root);
-    s.hit("Start coordinator");
+    s.hit("Start repo coordinator + chat");
     assert!(!bin.join("unexpected").exists());
     assert_eq!(messages(), "send --json t42 [docket] ready: test-1.1\n");
 }
@@ -2557,14 +2573,14 @@ echo 'alpha-chat: started at t44'"#,
         }
         fs::File::create(bin.join("normal")).unwrap();
         reload(&mut s, None);
-        s.bounds("Start coordinator");
+        s.bounds("Start repo coordinator + chat");
         fs::remove_file(bin.join("normal")).unwrap();
         fs::File::create(bin.join("offline")).unwrap();
         reload(&mut s, None);
         fs::remove_file(bin.join("offline")).unwrap();
         coordinator_at(&root);
         reload(&mut s, None);
-        s.bounds("Coordinator: t42");
+        s.bounds("Focus repo coordinator + chat");
         assert!(rx.try_recv().is_err());
         fs::remove_file(bin.join("root")).unwrap();
         reload(&mut s, Some("t99"));
@@ -2583,12 +2599,12 @@ echo 'alpha-chat: started at t44'"#,
         assert!(!s.visible("lead (global)"));
         s.hit("Resume coordinator");
         s.bounds("Coordinator: t42 · Configured address unavailable: t99");
-        s.bounds("Focus");
+        s.bounds("Focus repo coordinator + chat");
         fs::remove_file(bin.join("root")).unwrap();
         reload(&mut s, None);
         watch_shot(&mut s, &format!("ended-{width}"));
         s.hit("Resume coordinator");
-        s.bounds("Coordinator: t42");
+        s.bounds("Focus repo coordinator + chat");
         assert!(rx.try_recv().is_err());
         assert_eq!(
             fs::read_to_string(bin.join("calls")).unwrap(),
@@ -2624,7 +2640,7 @@ fn covered_coordinator_warning() {
     reload(&mut s, Some("t99"));
     watch_shot(&mut s, "dead-label");
     s.bounds("Global coordinator t99 covers alpha · t42 cannot receive notices. Remove its role=coordinator label.");
-    s.bounds("Start coordinator");
+    s.bounds("Start repo coordinator + chat");
     assert!(!s.visible("global-focus"));
 }
 
@@ -2645,7 +2661,7 @@ fn compact_board() {
         assert!(card.size.width > gpui::px(600.));
         s.bounds("Blocked (0)");
         s.bounds("Building (0)");
-        s.bounds("Start coordinator");
+        s.bounds("Start repo coordinator + chat");
         assert!(!s.visible("global-resume"));
     }
 }
@@ -2665,7 +2681,7 @@ fn global_unsupported() {
     s.hit("All projects");
     s.hit("global-start");
     s.bounds("Update coordinator-start to manage the global coordinator.");
-    assert!(!s.visible("Start coordinator"));
+    assert!(!s.visible("Start repo coordinator + chat"));
 }
 
 #[test]
@@ -2696,7 +2712,7 @@ esac"#,
         s.hit("Project picker");
         s.hit("All projects");
         s.bounds("No global coordinator");
-        assert!(!s.visible("Start coordinator"));
+        assert!(!s.visible("Start repo coordinator + chat"));
         s.hit("Start global coordinator");
         s.bounds("Global coordinator · Live");
         assert!(!s.visible("Global coordinator: t99"));
@@ -2798,7 +2814,7 @@ echo 'harbor-inventory: started at t42'"#,
         )
         .unwrap();
         install(&mut s, Model::read(config.path()));
-        s.hit("Start coordinator");
+        s.hit("Start repo coordinator + chat");
         s.draw();
         if let Some(folder) = env::var_os("FK5_SHOTS") {
             let png = s.shell.update(&mut s.app, |shell, cx| {
@@ -2818,7 +2834,7 @@ echo 'harbor-inventory: started at t42'"#,
         fs::remove_file(bin.join("flag")).unwrap();
         if flag == "--focus" {
             s.bounds("coordinator-start: error: unrecognized arguments: --focus");
-            s.bounds("Start coordinator");
+            s.bounds("Start repo coordinator + chat");
             assert_eq!(calls, format!("--pair --focus {}\n", root.display()));
             continue;
         }
@@ -2826,13 +2842,13 @@ echo 'harbor-inventory: started at t42'"#,
             calls,
             format!("--pair --focus {0}\n--focus {0}\n", root.display())
         );
-        s.bounds("Focus");
+        s.bounds("Focus repo coordinator + chat");
         s.bounds(notice);
         fs::remove_file(bin.join("root")).unwrap();
         fs::File::create_new(bin.join("updated")).unwrap();
         install(&mut s, Model::read(config.path()));
-        s.hit("Start coordinator");
-        s.bounds("Focus");
+        s.hit("Start repo coordinator + chat");
+        s.bounds("Focus repo coordinator + chat");
         assert!(!s.visible(notice));
         for file in ["calls", "root", "chat", "updated"] {
             fs::remove_file(bin.join(file)).unwrap();
@@ -2873,7 +2889,7 @@ fi"#,
         stub(s.dir.path(), "echo '[]'");
         reload(&mut s, None);
         watch_shot(&mut s, &format!("none-{width}"));
-        s.hit("Start coordinator");
+        s.hit("Start repo coordinator + chat");
         watch_shot(&mut s, &format!("connected-{width}"));
         fs::remove_file(bin.join("chat")).expect("chat started");
         let mut expected_path = env::var("PATH").unwrap();
@@ -2886,12 +2902,12 @@ fi"#,
             )
             .unwrap();
             fs::File::create(bin.join("app-down")).unwrap();
-            s.hit("Focus");
+            s.hit("Focus repo coordinator + chat");
             s.bounds("Herdr app unavailable. Check the terminal in Herdr.");
             assert!(!bin.join("chat").exists());
             fs::remove_file(bin.join("app-down")).unwrap();
         }
-        s.hit("Focus");
+        s.hit("Focus repo coordinator + chat");
         assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
         let exe = env::current_exe().unwrap();
         assert_eq!(
@@ -2910,9 +2926,9 @@ fi"#,
         s.bounds("Global coordinator t99 covers alpha");
         assert!(!s.visible("global-focus"));
         s.bounds("coordinator is deprecated. Use role=global-coordinator.");
-        s.hit("Start coordinator");
+        s.hit("Start repo coordinator + chat");
         s.bounds("Coordinator: t42 · Configured address unavailable: t99");
-        s.hit("Focus");
+        s.hit("Focus repo coordinator + chat");
         assert_eq!(
             fs::read_to_string(bin.join("calls")).expect("calls"),
             format!(
@@ -2943,7 +2959,7 @@ fn coordinator_failures() {
     )
     .expect("config");
     install(&mut s, Model::read(config.path()));
-    s.hit("Start coordinator");
+    s.hit("Start repo coordinator + chat");
     s.bounds("Launcher not found. Install coordinator-start or set coordinator_start.");
     stub(
         &bin,
@@ -2966,30 +2982,30 @@ exit 1"#,
     coordinator_at(&root);
     install(&mut s, Model::read(config.path()));
     fs::File::create_new(bin.join("old")).expect("old");
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("This launcher cannot focus: update coordinator-start");
     install(&mut s, Model::read(config.path()));
     assert!(!s.visible("This launcher cannot focus: update coordinator-start"));
     fs::remove_file(bin.join("old")).expect("updated");
     fs::File::create_new(bin.join("chat-failed")).unwrap();
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("cannot start chat");
     fs::remove_file(bin.join("chat-failed")).unwrap();
     fs::File::create_new(bin.join("incomplete")).unwrap();
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("This launcher cannot focus: update coordinator-start");
     fs::remove_file(bin.join("incomplete")).unwrap();
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("Terminal t42 is gone.");
-    s.bounds("Start coordinator");
+    s.bounds("Start repo coordinator + chat");
     coordinator_at(&root);
     install(&mut s, Model::read(config.path()));
     assert!(!s.visible("Terminal t42 is gone."));
     fs::remove_file(bin.join("root")).expect("gone");
     fs::File::create_new(bin.join("offline")).expect("offline");
-    s.hit("Focus");
+    s.hit("Focus repo coordinator + chat");
     s.bounds("Herdr is offline.");
-    assert!(!s.visible("Start coordinator"));
+    assert!(!s.visible("Start repo coordinator + chat"));
     assert_eq!(
         fs::read_to_string(bin.join("calls")).expect("calls"),
         format!(
@@ -3035,7 +3051,7 @@ echo 'alpha-chat: started at t44'"#,
         assert!(
             !cx.global::<super::Targets>()
                 .0
-                .contains_key("Start coordinator")
+                .contains_key("Start repo coordinator + chat")
         );
     });
     fs::remove_file(bin.join("offline")).expect("online");
@@ -3054,14 +3070,14 @@ echo 'alpha-chat: started at t44'"#,
         assert!(
             !cx.global::<super::TextTargets>()
                 .0
-                .contains_key("Start coordinator")
+                .contains_key("Start repo coordinator + chat")
         );
     });
     fs::File::create_new(bin.join("fail-start")).expect("fail");
-    s.hit("Start coordinator");
+    s.hit("Start repo coordinator + chat");
     s.bounds("cannot start probe");
     fs::remove_file(bin.join("fail-start")).expect("success");
-    s.hit("Start coordinator");
+    s.hit("Start repo coordinator + chat");
     install(&mut s, load());
     assert_eq!(
         fs::read_to_string(bin.join("launches")).expect("launches"),
@@ -3082,8 +3098,8 @@ fn unlabelled_requires_click() {
     let bin = env::temp_dir();
     fs::File::create_new(bin.join("unlabelled-t42")).unwrap();
     reload(&mut s, None);
-    s.bounds("Start coordinator");
-    assert!(!s.visible("Coordinator: t42"));
+    s.bounds("Start repo coordinator + chat");
+    assert!(!s.visible("Focus repo coordinator + chat"));
     s.hit("Decisions");
     s.hit("Work approvals");
     assert!(!bin.join("labels").exists());
@@ -3092,7 +3108,7 @@ fn unlabelled_requires_click() {
         fs::read_to_string(bin.join("labels")).unwrap(),
         "label t42 role=coordinator --json\n"
     );
-    s.bounds("Coordinator: t42");
+    s.bounds("Focus repo coordinator + chat");
 }
 
 #[test]
@@ -3340,10 +3356,22 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
         assert!(mark.right() <= s.bounds("needs you alpha").origin.x);
         s.hit(repo);
         if repo == "alpha" {
+            let panel = s.bounds("footer panel");
             let warning = s.bounds("coordinator warning");
             let builds = s.bounds("build indicator");
-            assert!(warning.right() < builds.origin.x);
-            assert!(builds.right() <= gpui::px(658.));
+            assert!(
+                warning.right() < builds.left() || warning.bottom() < builds.top(),
+                "warning {warning:?} overlaps Limit {builds:?}"
+            );
+            for cell in [warning, builds] {
+                assert!(
+                    cell.left() >= panel.left()
+                        && cell.right() <= panel.right()
+                        && cell.top() >= panel.top()
+                        && cell.bottom() <= panel.bottom(),
+                    "{cell:?} outside {panel:?}"
+                );
+            }
         } else {
             s.app.update(|cx| {
                 assert!(
@@ -3380,7 +3408,7 @@ fn parked_project_stays_quiet_with_a_live_coordinator() {
         });
     });
     install(&mut s, Model::read(config.path()));
-    assert!(!s.visible("Start coordinator"));
+    assert!(!s.visible("Start repo coordinator + chat"));
     assert!(!s.visible("global-focus"));
     assert!(!s.visible("global-start"));
     s.shell.update(&mut s.app, |shell, cx| {
@@ -4342,8 +4370,8 @@ fn two_tickets_one_build() {
             .unwrap();
     }
     reload(&mut s, Some("t99"));
-    s.bounds("1 running in all projects");
-    s.bounds("Limit for all projects: 8");
+    s.bounds("1 running");
+    s.bounds("Limit: 8");
     assert_eq!(s.bounds("test-1.1").origin.x, s.bounds("test-2").origin.x);
     s.reveal("Work approvals", "›");
     s.hit("Work approvals");
@@ -4374,6 +4402,32 @@ fn check_limit_prompt(s: &mut Session, width: f32) {
     s.hit(label);
 }
 
+fn check_slot_card_copy(s: &mut Session, width: f32) {
+    let copy = s.bounds("Copy number test-1.42");
+    let (id, title) = s.app.update(|cx| {
+        let text = &cx.global::<super::TextTargets>().0;
+        (
+            text["test-1.42"].bounds(),
+            text["Export the weekly report"].bounds(),
+        )
+    });
+    assert!(
+        title.top() > id.top() && u32::from(title.top()) <= u32::from(id.top()).saturating_add(22),
+        "{width}px: title {title:?} should start on the line after the ticket ID {id:?}"
+    );
+    if width < 800. {
+        assert!(
+            copy.top() < id.top() && copy.left() > title.left(),
+            "narrow Copy {copy:?} belongs beside the marks, above the ID {id:?}"
+        );
+    } else {
+        assert!(copy.left() >= id.right() && copy.top() < title.top());
+    }
+    let selection = s.state().ticket_selection;
+    s.copy_number("test-1.42");
+    assert_eq!(s.state().ticket_selection, selection);
+}
+
 fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
     let mut full = Model::read(config);
     full.limits.global = Some(1);
@@ -4388,26 +4442,27 @@ fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
     assert!(blocked.right() < ready.left());
     assert!(ready.right() < slot.left());
     assert!(slot.right() < building.left());
-    assert_eq!(s.bounds("test-4").right(), slot.right());
+    assert_eq!(s.bounds("test-1.42").right(), slot.right());
     assert_eq!(s.bounds("test-2").right(), blocked.right());
     let reason = if width < 800. {
         "Slot wait"
     } else {
         "Waiting for a slot"
     };
-    s.bounds(&format!("board test-4 · {reason}"));
+    s.bounds(&format!("board test-1.42 · {reason}"));
     pickup_shot(s, width, "full");
+    check_slot_card_copy(s, width);
     s.hit("Blocked only");
     s.bounds("test-2");
-    assert!(!s.visible("test-4"));
+    assert!(!s.visible("test-1.42"));
     assert!(!s.visible("Slot wait (1)"));
     s.hit("Blocked only");
     install_with_limits(s, Model::read(config));
     pickup_shot(s, width, "board");
     assert!(!s.visible("Slot wait (0)"));
     assert!(!s.visible("Slot wait (1)"));
-    s.bounds("board test-4 · Builds: set limit");
-    assert_eq!(s.bounds("test-4").origin.x, s.bounds("test-2").origin.x);
+    s.bounds("board test-1.42 · Builds: set limit");
+    assert_eq!(s.bounds("test-1.42").origin.x, s.bounds("test-2").origin.x);
     if width > 1000. {
         s.hit("Show decisions");
     }
@@ -4433,7 +4488,7 @@ fn pickup_rows() {
             ("test-1.1", "Make the ticket list searchable"),
             ("test-2", "Add keyboard navigation"),
             ("test-3", "Group related notes"),
-            ("test-4", "Export the weekly report"),
+            ("test-1.42", "Export the weekly report"),
         ] {
             docket_core::Repository::write(&root, |repo| {
                 let mut ticket = repo.get("test-1.1").unwrap().clone();
@@ -4478,15 +4533,15 @@ fn pickup_rows() {
             "building test-1.1",
             "waiting on you test-2",
             "held test-3",
-            "waiting for a slot test-4",
+            "waiting for a slot test-1.42",
         ] {
             s.bounds(label);
         }
         let state = s.state();
         assert_eq!(state.stalled_by_repo[&root], 0);
-        assert!(state.pickup_by_repo[&root]["test-4"].warning.is_none());
+        assert!(state.pickup_by_repo[&root]["test-1.42"].warning.is_none());
         assert_eq!(
-            state.pickup_by_repo[&root]["test-4"].pickup,
+            state.pickup_by_repo[&root]["test-1.42"].pickup,
             "waiting_for_slot"
         );
         check_limit_prompt(&mut s, width);

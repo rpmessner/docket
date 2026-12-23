@@ -319,18 +319,19 @@ impl Shell {
                     InteractiveElement::track_focus,
                 )
                 .max_w(px(240.))
-                .child(Icon::Server.draw(15., if active { t.accent } else { t.muted }))
+                .child(if online {
+                    Icon::Server.draw(15., if active { t.accent } else { t.muted })
+                } else {
+                    Icon::ServerOff.draw(15., t.needs_you)
+                })
                 .map(crate::hit!(label.clone()))
                 .child(div().min_w_0().truncate().child(name.clone()))
                 .map(crate::hit!(name.clone()))
                 .when(!online, |b| {
-                    b.child(
-                        div()
-                            .flex_none()
-                            .text_color(rgb(t.needs_you))
-                            .map(crate::hit!("Unreachable"))
-                            .child("Unreachable"),
-                    )
+                    b.tooltip(move |_, cx| {
+                        cx.new(|_| crate::connection::Tip("Unreachable".into(), t))
+                            .into()
+                    })
                 })
                 .when_some(session.filter(|s| online || s.data.is_some()), |b, s| {
                     b.child(t.dot(total(s)))

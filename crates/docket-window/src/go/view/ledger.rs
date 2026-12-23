@@ -85,12 +85,19 @@ impl Shell {
             }
             let account = accounts.get(id);
             let base = evidence.ledger_row(ticket, account, self.live.as_ref(), unreadable);
-            if !matches!(base, Row::Owner(Target::Question(_) | Target::Step(_)))
-                && let Some(slot) = self.slot_detail(repo, ticket)
-            {
-                rows.quiet
-                    .push(with_facts(self.slot_row(repo, ticket, slot, t, cx), ticket));
-                continue;
+            if !matches!(base, Row::Owner(Target::Question(_) | Target::Step(_))) {
+                if ticket.status() != docket_core::Status::Closed && self.open_build.remote(id) {
+                    rows.quiet.push(with_facts(
+                        self.quiet_row(repo, ticket, ("Building", None), t, cx),
+                        ticket,
+                    ));
+                    continue;
+                }
+                if let Some(slot) = self.slot_detail(repo, ticket) {
+                    rows.quiet
+                        .push(with_facts(self.slot_row(repo, ticket, slot, t, cx), ticket));
+                    continue;
+                }
             }
             match base {
                 Row::Owner(Target::Pull(number)) if !actionable.contains(&number) => {
@@ -269,7 +276,11 @@ impl Shell {
                 Tone::Supporting | Tone::Error => t.muted,
             }))
             .map(crate::hit!(format!("{state} {id}")))
-            .child(state);
+            .child(if state == "Building" && self.open_build.ended(id) {
+                ""
+            } else {
+                state
+            });
         let detail = div()
             .min_w_0()
             .text_size(px(12.))
@@ -285,6 +296,7 @@ impl Shell {
             .child(GoText.plain(cx, slot.text));
         let header = line().min_w_0().gap(px(6.));
         let number = number(ticket, t, cx).flex_none();
+        let action = self.work_build_action(ticket, t, cx);
         let header = if small {
             header.justify_between().child(status).child(number)
         } else {
@@ -300,6 +312,7 @@ impl Shell {
                 )
                 .child(number)
         };
+        let header = header.children(action);
         let content = column()
             .flex_1()
             .min_w_0()
@@ -322,6 +335,13 @@ impl Shell {
         details: impl FnOnce(Div) -> Div,
     ) -> Div {
         let small = self.compact_work();
+        let state = if ticket.status() != docket_core::Status::Closed
+            && self.open_build.remote(&ticket.id)
+        {
+            "Building"
+        } else {
+            state
+        };
         let label = div()
             .min_w_0()
             .text_size(px(if small { 11.5 } else { 12. }))
@@ -331,7 +351,13 @@ impl Shell {
                 t.muted
             }))
             .map(crate::hit!(format!("{state} {}", ticket.id)))
-            .child(state.to_owned());
+            .child(
+                if state == "Building" && self.open_build.ended(&ticket.id) {
+                    String::new()
+                } else {
+                    state.to_owned()
+                },
+            );
         let content = div()
             .flex()
             .items_center()
@@ -355,8 +381,30 @@ impl Shell {
                 )
             })
             .justify_between()
-            .child(number(ticket, t, cx).flex_none());
+            .child(number(ticket, t, cx).flex_none())
+            .children(self.work_build_action(ticket, t, cx));
         self.work_disclosure(ticket, content, why, t, cx, details)
+    }
+
+    pub(super) fn work_build_action(
+        &self,
+        ticket: &Ticket,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        if ticket.status() == docket_core::Status::Closed {
+            return None;
+        }
+        let action =
+            self.build_action(&ticket.id, crate::open_build::Placement::Approvals, t, cx)?;
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .justify_end()
+                .w(px(116.))
+                .child(action.into_element()),
+        )
     }
 
     fn work_disclosure(
@@ -516,19 +564,29 @@ impl Shell {
                 }
             }));
         let meta = number(ticket, t, cx);
+        let action = self.work_build_action(ticket, t, cx);
         let body = if self.compact_work() {
-            column()
-                .child(title)
-                .child(line().justify_between().child(meta).child(link))
-        } else {
-            line().gap(px(8.)).child(title.flex_1()).child(meta).child(
-                div()
-                    .flex()
-                    .w(px(128.))
-                    .flex_none()
-                    .justify_end()
-                    .child(link),
+            column().child(title).child(
+                line()
+                    .justify_between()
+                    .child(meta)
+                    .child(link)
+                    .children(action),
             )
+        } else {
+            line()
+                .gap(px(8.))
+                .child(title.flex_1())
+                .child(meta)
+                .child(
+                    div()
+                        .flex()
+                        .w(px(128.))
+                        .flex_none()
+                        .justify_end()
+                        .child(link),
+                )
+                .children(action)
         };
         row(t)
             .map(crate::hit!(format!("ledger row {}", ticket.id)))

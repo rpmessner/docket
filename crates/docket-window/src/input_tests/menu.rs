@@ -255,6 +255,45 @@ fn narrow_menu_fits_and_keyboard_inspects_without_answering() {
 }
 
 #[test]
+fn list_menu_survives_subpixel_scroll_at_the_right_click_position() {
+    let mut s = Session::sized(658., 540.);
+    s.hit("List");
+    let row = s.bounds("test-1.1");
+    let position = point(row.right() - px(2.), row.center().y);
+    s.right_at(position);
+    assert!(s.bounds("menu Open ticket").right() < position.x);
+
+    s.dispatch(PlatformInput::Scroll(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.25), px(-0.5))),
+        touch_phase: gpui::TouchPhase::Started,
+        ..Default::default()
+    }));
+    s.draw();
+    assert!(
+        s.visible("menu Open ticket"),
+        "subpixel scroll dismissed the List row menu"
+    );
+}
+
+#[test]
+fn list_menu_dismisses_on_immediate_scroll_outside() {
+    let mut s = Session::sized(658., 540.);
+    s.hit("List");
+    for delta in [
+        ScrollDelta::Pixels(point(px(0.), px(-12.))),
+        ScrollDelta::Pixels(point(px(-1.), px(0.))),
+        ScrollDelta::Lines(point(0., 1.)),
+    ] {
+        s.right("test-1.1");
+        assert!(s.bounds("menu Open ticket").left() > px(5.));
+        s.scroll_delta_at(5., delta);
+        s.draw();
+        assert!(!s.visible("menu Open ticket"), "not dismissed by {delta:?}");
+    }
+}
+
+#[test]
 fn outside_press_and_scroll_dismiss_without_opening() {
     let mut s = Session::open();
     s.right("test-1.1");

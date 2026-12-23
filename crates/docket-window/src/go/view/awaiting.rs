@@ -507,6 +507,9 @@ impl Shell {
                 }
             })
             .children(facts)
+            .when(repo.is_none() || self.desk_go_reader(id), |detail| {
+                detail.children(self.defect_pictures(ticket, proposal.visual.as_ref(), repo, t, cx))
+            })
             .child(
                 card::answers(proposal, self.desk_go_reader(id), t, cx)
                     .when(has_facts, |d| d.mt(px(6.))),
