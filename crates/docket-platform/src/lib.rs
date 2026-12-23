@@ -5,6 +5,8 @@ mod bounded;
 pub mod checkout;
 #[cfg(feature = "window")]
 mod chrome;
+#[cfg(all(test, feature = "client"))]
+mod executable_fixture;
 #[cfg(feature = "client")]
 pub mod gate_locks;
 #[cfg(feature = "client")]

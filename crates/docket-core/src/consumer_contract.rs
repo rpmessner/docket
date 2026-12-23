@@ -2,7 +2,12 @@
 //! publish it as retired for one contract version while it still works.
 
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 /// The same table is read by the installer and staged by the updater.
 pub const JSON: &str = include_str!("consumer_contract.json");
@@ -28,6 +33,69 @@ pub struct Consumer {
     pub must_learn: String,
 }
 
+/// A v1 installer declaration can also contain `"issue_chat": true` and
+/// `"executable": "/absolute/path/to/coordinator-start"`. Only that executable
+/// is declared to accept `--issue TICKET --headless --json`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LauncherDeclaration {
+    pub version: u64,
+    #[serde(default)]
+    issue_chat: bool,
+    executable: Option<PathBuf>,
+}
+
+impl LauncherDeclaration {
+    /// The installer declaration path, relative to the user's home in the shipped contract.
+    #[must_use]
+    pub fn path_in(home: &Path) -> Option<PathBuf> {
+        let Ok(contract) = serde_json::from_str::<Contract>(JSON) else {
+            return None;
+        };
+        let launcher = contract
+            .consumers
+            .iter()
+            .find(|consumer| consumer.id == "launcher")?;
+        Some(home.join(&launcher.declaration))
+    }
+
+    #[must_use]
+    pub fn read(path: &Path) -> Option<Self> {
+        const LIMIT: u16 = 8192;
+        if !path.is_file() {
+            return None;
+        }
+        let Ok(file) = File::open(path) else {
+            return None;
+        };
+        let mut bytes = Vec::new();
+        if file
+            .take(u64::from(LIMIT).saturating_add(1))
+            .read_to_end(&mut bytes)
+            .is_err()
+            || bytes.len() > usize::from(LIMIT)
+            || !bytes.trim_ascii_start().starts_with(b"{")
+        {
+            return None;
+        }
+        let Ok(declaration) = serde_json::from_slice::<Self>(&bytes) else {
+            return None;
+        };
+        (declaration.version > 0).then_some(declaration)
+    }
+
+    pub(crate) fn issue_chat_executable(self) -> Option<PathBuf> {
+        let path = self.executable?;
+        if !self.issue_chat || !path.is_absolute() || !path.is_file() {
+            return None;
+        }
+        let Ok(executable) = path.canonicalize() else {
+            return None;
+        };
+        Some(executable)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Contract, JSON};
@@ -40,14 +108,40 @@ mod tests {
             .unwrap()
     }
 
+    fn matches_release(contract: &Contract, mut snapshot: Contract) -> bool {
+        if contract.version == 1
+            && snapshot.launcher_fields.iter().all(|(path, fields)| {
+                contract
+                    .launcher_fields
+                    .get(path)
+                    .is_some_and(|current| fields.iter().all(|field| current.contains(field)))
+            })
+        {
+            snapshot
+                .launcher_fields
+                .clone_from(&contract.launcher_fields);
+        }
+        contract == &snapshot
+    }
+
+    #[test]
+    fn v1_does_not_allow_removing_a_released_launcher_field() {
+        let mut contract = release(1);
+        contract
+            .launcher_fields
+            .get_mut("capacity")
+            .unwrap()
+            .retain(|key| key != "running");
+        assert!(!matches_release(&contract, release(1)));
+    }
+
     #[test]
     fn changed_contract_requires_a_new_release_snapshot() {
         let contract: Contract = serde_json::from_str(JSON).unwrap();
         let version = contract.version;
-        assert_eq!(
-            contract,
-            release(version),
-            "bump the version; don't edit its released snapshot"
+        assert!(
+            matches_release(&contract, release(version)),
+            "only additive launcher fields are allowed in v1; for other changes, bump the version and add a new snapshot"
         );
         for (name, &retired) in &contract.retired_pickup_values {
             assert!(contract.pickup_values.contains(name));

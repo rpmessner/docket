@@ -28,6 +28,9 @@ mod drawer;
 mod editor;
 mod epic_progress;
 mod evidence;
+#[cfg(test)]
+#[path = "../../test-support/executable.rs"]
+mod executable;
 mod go;
 mod graph;
 mod history;
@@ -51,6 +54,7 @@ mod mermaid;
 mod model;
 mod navigation;
 mod number;
+mod open_build;
 mod overview;
 mod paired;
 mod pairing;
@@ -141,7 +145,9 @@ struct Shell {
     desk_focus: Option<gpui::FocusHandle>,
     divider_focus: Option<gpui::FocusHandle>,
     live: Option<BTreeSet<String>>,
+    factory_builds: Option<BTreeSet<String>>,
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
+    open_build: open_build::Builds,
     gate_stalled: std::collections::BTreeMap<String, i64>,
     builds: Option<Vec<String>>,
     slots: Option<SlotReading>,
@@ -183,7 +189,7 @@ impl Shell {
                 let (mut model, builds) = cx
                     .background_spawn(async move {
                         let mut model = Model::read(&config);
-                        let builds = model.refresh_routes();
+                        let builds = open_build::Observation::read(model.refresh_routes());
                         (model, builds)
                     })
                     .await;
@@ -191,7 +197,7 @@ impl Shell {
                 let feed = std::mem::take(&mut model.feed);
                 let stage_feed = model.stage_feed.take_reader();
                 match this.update(cx, |shell, cx| {
-                    shell.set_builds(builds);
+                    shell.set_build_observation(builds);
                     let installed = shell.install(model, reload, cx);
                     shell.slow("reload", reload);
                     installed
@@ -260,6 +266,10 @@ impl Shell {
         if let Err(e) = server::listen(window, cx) {
             drop(writeln!(io::stderr(), "docket window socket: {e}"));
         }
+        Self::desktop_shell(started, window.is_window_active())
+    }
+
+    fn desktop_shell(started: Instant, active: bool) -> Self {
         let journal = match journal::Journal::open() {
             Ok(j) => Some(j),
             Err(e) => {
@@ -270,7 +280,8 @@ impl Shell {
         Self {
             started,
             alerts: alerts::Alerts::desktop(),
-            active: window.is_window_active(),
+            active,
+            chats: issue_chat::Chats::startup(&docket_platform::expand_home("~".into())),
             ..Self::empty(journal)
         }
     }
@@ -336,12 +347,14 @@ impl Shell {
             desk: desk::Desk::default(),
             strip: view::Strip::default(),
             live: None,
+            factory_builds: None,
             terminals: std::collections::BTreeMap::new(),
             gate_stalled: std::collections::BTreeMap::new(),
             builds: None,
+            open_build: open_build::Builds::default(),
             slots: None,
             allocation: None,
-            chats: issue_chat::Chats::default(),
+            chats: issue_chat::Chats::for_empty_shell(),
             limits: builds::State::Closed,
             limit_error: None,
             limit_edges: builds::Edges::default(),
@@ -404,6 +417,7 @@ impl Shell {
             self.save_view();
         }
         self.connections.observe(&model.routes);
+        self.chats.configure(&model);
         self.model = Some(model);
         self.refresh_scope();
         self.start_pulls(cx);
@@ -575,8 +589,25 @@ impl Shell {
         })
     }
 
+    fn set_build_observation(&mut self, observed: open_build::Observation) -> bool {
+        let shortcuts_changed = self.set_build_shortcuts(observed.shortcuts);
+        self.set_builds(observed.local) || shortcuts_changed
+    }
+
+    fn set_build_shortcuts(&mut self, shortcuts: open_build::Shortcuts) -> bool {
+        let changed = self.open_build.observe(shortcuts);
+        if changed {
+            self.graph.invalidate();
+        }
+        changed
+    }
+
     fn set_builds(&mut self, snapshot: io::Result<docket_core::herdr::Snapshot>) -> bool {
         let chat_changed = self.chats.observe(snapshot.iter().next());
+        let factory_builds = snapshot
+            .iter()
+            .next()
+            .map(docket_core::herdr::Snapshot::live_build_ids);
         let (terminals, live, labels) = match snapshot {
             Ok(observed) => (
                 observed.ticket_terminals(),
@@ -594,7 +625,12 @@ impl Shell {
             .collect();
         let builds_changed = self.live != live || self.builds != labels;
         let gate_changed = self.gate_stalled != gate_stalled;
-        let changed = chat_changed || self.terminals != terminals || builds_changed || gate_changed;
+        let changed = chat_changed
+            || self.terminals != terminals
+            || builds_changed
+            || gate_changed
+            || self.factory_builds != factory_builds;
+        self.factory_builds = factory_builds;
         self.terminals = terminals;
         self.gate_stalled = gate_stalled;
         self.live = live;
@@ -604,9 +640,8 @@ impl Shell {
         }
         changed
     }
-    fn poll(read_slots: Option<SlotReader>, cx: &Context<Self>) -> gpui::Task<()> {
+    fn poll(mut read_slots: Option<SlotReader>, cx: &Context<Self>) -> gpui::Task<()> {
         cx.spawn(async move |this, cx| {
-            let mut history = docket_core::slots::history::Cursor::default();
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let started = Instant::now();
@@ -619,7 +654,7 @@ impl Shell {
                                 m.initiative_ids.clone(),
                                 m.claimed.clone(),
                                 root,
-                                read_slots.zip(shell.slot_input()),
+                                read_slots.as_ref().and_then(|_| shell.slot_input()),
                             )
                         })
                     }) {
@@ -636,10 +671,11 @@ impl Shell {
                     builds,
                     observed_update,
                     slots,
-                    next_history,
+                    next_reader,
                 ) = cx
                     .background_spawn(async move {
-                        let (mut snapshot, slots) = SlotReading::observe(slot_input, &mut history);
+                        let (mut snapshot, slots) =
+                            SlotReading::observe(read_slots.as_mut().zip(slot_input));
                         claimed.observe_window(&mut snapshot);
                         let observed_update = update_root
                             .as_deref()
@@ -650,14 +686,14 @@ impl Shell {
                             ids.observe(&config, &snapshot),
                             config.notice_scopes(&snapshot),
                             config.watched_contacts(&snapshot),
-                            snapshot,
+                            open_build::Observation::read(snapshot),
                             observed_update,
                             slots,
-                            history,
+                            read_slots,
                         )
                     })
                     .await;
-                history = next_history;
+                read_slots = next_reader;
                 if this
                     .update(cx, |shell, cx| {
                         let update_changed = observed_update.is_some_and(|observed| {
@@ -673,7 +709,7 @@ impl Shell {
                         }
                         let cleared = shell.connections.observe(&routes);
                         let slots_changed = shell.set_slots(slots);
-                        let changed = shell.set_builds(builds) || slots_changed;
+                        let changed = shell.set_build_observation(builds) || slots_changed;
                         if let Some(model) = &mut shell.model
                             && (changed
                                 || update_changed
@@ -764,11 +800,12 @@ fn launch(initial: Option<String>, read_slots: Option<SlotReader>) -> io::Result
                 if let Some(set_badge) = docket_platform::DOCK_BADGE {
                     Shell::observe_dock_badge(cx, set_badge);
                 }
+                let ranked = read_slots.is_some();
                 let mut shell = Shell::new(path, read_slots, window, cx);
                 if let Ok(peer) = pairing::live::Live::start(shell.machines.signed_gate(), cx) {
                     shell.pairing.peer = peer;
                 }
-                shell.slots = read_slots.map(|_| SlotReading::Loading);
+                shell.slots = ranked.then_some(SlotReading::Loading);
                 let restored_machine = initial.or_else(|| {
                     shell
                         .pending_session

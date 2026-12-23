@@ -276,6 +276,12 @@ impl Cache {
                                     .iter()
                                     .map(Pull::collision_pin)
                                     .collect::<Option<_>>()?,
+                                files: rows
+                                    .iter()
+                                    .filter_map(|row| {
+                                        Some((row.number, row.collision_files.clone()?))
+                                    })
+                                    .collect(),
                             })
                         },
                     )

@@ -5,10 +5,15 @@ Builds from many checkouts gate on one machine. Each gate already limits itself
 (nice, CARGO_BUILD_JOBS, RUST_TEST_THREADS); the slots cap how many run at once.
 Slot 0 is always usable. Higher slots are taken only while the one-minute load
 average is below the CPU count, so extra gates never pile onto a busy machine.
+Gates sharing a lock folder take slots in queue order.
 
 Usage: python3 scripts/gate_slot.py -- COMMAND [ARGS...]
 Environment: DOCKET_GATE_SLOTS overrides the slot count, DOCKET_GATE_LOCK_DIR the
 lock folder. The command runs with DOCKET_GATE_SLOT set to the slot it holds.
+HOUSE_GATE_ADMISSION_FD is an optional inherited fd (above stderr). It carries
+one waiting, progress <line>, or acquired message per line. If writing fails,
+only the human-readable progress goes to stderr. The check does not inherit
+this fd or the variable.
 """
 import fcntl
 import os
@@ -55,20 +60,58 @@ def try_slots(folder, slots, load, cpus):
     return None
 
 
+def waiter_number(path):
+    return int(path.stem.removeprefix("waiter-"))
+
+
+def queued_paths(folder):
+    return sorted(folder.glob("waiter-*.lock"), key=waiter_number)
+
+
+def queue_place(folder, own):
+    """Count locked entries before ours, discarding entries left by dead waiters."""
+    place = 1
+    for path in queued_paths(folder):
+        if path == own:
+            break
+        with path.open("a") as entry:
+            try:
+                fcntl.flock(entry, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                place += 1
+            else:
+                path.unlink()
+    return place
+
+
 def acquire(folder, slots, cpus, *, poll=POLL_SECONDS, load=os.getloadavg, say=print):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     start = time.monotonic()
-    announced = False
-    while True:
-        held = try_slots(folder, slots, load()[0], cpus)
-        if held:
-            waited = time.monotonic() - start
-            say(f"gate: slot {held[0] + 1} of {slots} after {waited:.0f}s wait")
-            return held
-        if not announced:
-            say(f"gate: waiting for one of {slots} gate slots")
-            announced = True
-        time.sleep(poll)
+    previous_place = None
+    # The mutex serializes registration and admission; it is never held while
+    # sleeping or running a gate. Only a waiter's own open file keeps its place.
+    with (folder / "queue.lock").open("a") as mutex:
+        fcntl.flock(mutex, fcntl.LOCK_EX)
+        queued = queued_paths(folder)
+        number = waiter_number(queued[-1]) + 1 if queued else 1
+        own = folder / f"waiter-{number}.lock"
+        with own.open("a") as entry:
+            fcntl.flock(entry, fcntl.LOCK_EX)
+            while True:
+                place = queue_place(folder, own)
+                held = try_slots(folder, slots, load()[0], cpus) if place == 1 else None
+                if held:
+                    own.unlink()
+                fcntl.flock(mutex, fcntl.LOCK_UN)
+                if held:
+                    waited = time.monotonic() - start
+                    say(f"gate: slot {held[0] + 1} of {slots} after {waited:.0f}s wait")
+                    return held
+                if place != previous_place:
+                    say(f"gate: waiting for one of {slots} gate slots (queue position {place})")
+                    previous_place = place
+                time.sleep(poll)
+                fcntl.flock(mutex, fcntl.LOCK_EX)
 
 
 def run(command, slot):
@@ -92,9 +135,30 @@ def main(argv):
     except ValueError as error:
         print(f"gate: {error}", file=sys.stderr)
         return 2
+    try:
+        admission_fd = int(os.environ.pop("HOUSE_GATE_ADMISSION_FD", "-1"))
+    except ValueError:
+        admission_fd = -1
+
+    def report(event, line=None):
+        nonlocal admission_fd
+        if admission_fd > 2:
+            message = event if line is None else f"{event} {line}"
+            data = f"{message}\n".encode()
+            try:
+                if os.write(admission_fd, data) == len(data):
+                    return
+            except (OSError, OverflowError):
+                pass
+            admission_fd = -1
+        if line is not None:
+            print(line, file=sys.stderr, flush=True)
+
+    report("waiting")
     slot, handle = acquire(lock_dir(os.environ.get("DOCKET_GATE_LOCK_DIR")), slots, cpus,
-                           say=lambda line: print(line, file=sys.stderr, flush=True))
+                           say=lambda line: report("progress", line))
     with handle:
+        report("acquired")
         code = run(argv[1:], slot)
     return 128 - code if code < 0 else code
 

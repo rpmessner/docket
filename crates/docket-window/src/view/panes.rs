@@ -107,7 +107,7 @@ impl Shell {
     }
     fn decision_badge(&self, t: Theme) -> Option<Div> {
         let n = if self.all_projects() {
-            self.all_counts().into_iter().fold(0, usize::saturating_add)
+            self.all_needs_you()
         } else {
             self.needs_you(self.repo)
         };
@@ -575,6 +575,7 @@ impl Shell {
             self.prepare_step_images(cx);
         }
         self.prepare_pull_order(w, cx);
+        self.prepare_defect_pictures(cx);
         let desk = self.desk_frame(t, cx);
         let layout = self.desk.layout;
         let right_active = layout.decisions() || layout.reading();

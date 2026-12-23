@@ -5,6 +5,7 @@ use super::{
     decisions::{Reviewed, Target},
 };
 use docket_core::remote::{self, Overview, Presence};
+use docket_platform::herdr::focus_command;
 use gpui::prelude::*;
 use std::{process::Command, time::Instant};
 
@@ -31,11 +32,6 @@ fn qualified(
         && remote::terminal_id(address)
         && !machine.name.contains('/'))
     .then(|| (address.clone(), format!("{}/{target}", machine.name)))
-}
-fn show(address: &str) -> Command {
-    let mut cmd = Command::new("herdr-app");
-    cmd.args(["do", "agent.focus", "--terminal", address]);
-    cmd
 }
 impl Machines {
     pub(super) fn busy_coordinator(&self, key: &Target, group: &str) -> bool {
@@ -102,9 +98,9 @@ impl Focus {
             && coordinator.launch_enabled
             && let Some(chat) = self.start_chat(send)
         {
-            return Some(show(&format!("{}/{chat}", self.machine.name)));
+            return Some(focus_command(&format!("{}/{chat}", self.machine.name)));
         }
-        Some(show(&address.1))
+        Some(focus_command(&address.1))
     }
 
     // A lost receipt is not permission to retry. Keep the verified coordinator

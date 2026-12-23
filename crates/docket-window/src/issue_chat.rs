@@ -1,16 +1,18 @@
 use crate::{
     Shell, kit,
+    model::Model,
     theme::{Icon, Theme},
 };
 use docket_core::{
     herdr,
-    issue_chat::{self, Chat},
+    issue_chat::{self, Chat, LaunchSupport},
 };
-use gpui::{Div, div, prelude::*, rgb};
+use gpui::{Div, FontWeight, div, prelude::*, px, rgb};
 use std::{
     collections::BTreeMap,
+    ffi::OsStr,
+    io::ErrorKind,
     path::{Path, PathBuf},
-    process::Command,
     thread,
     time::{Duration, Instant},
 };
@@ -37,8 +39,54 @@ type Key = (PathBuf, String);
 pub(super) struct Chats {
     live: BTreeMap<Key, Chat>,
     requests: BTreeMap<Key, Request>,
+    support: Option<LaunchSupport>,
+    executables: BTreeMap<PathBuf, Option<PathBuf>>,
+    #[cfg(test)]
+    assume_supported: bool,
 }
 impl Chats {
+    pub(super) fn startup(home: &Path) -> Self {
+        Self {
+            support: LaunchSupport::read(home),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn for_empty_shell() -> Self {
+        Self {
+            live: BTreeMap::new(),
+            requests: BTreeMap::new(),
+            support: None,
+            executables: BTreeMap::new(),
+            #[cfg(test)]
+            assume_supported: true,
+        }
+    }
+
+    pub(super) fn configure(&mut self, model: &Model) {
+        let Some(support) = &self.support else {
+            return;
+        };
+        for program in model
+            .repos
+            .iter()
+            .filter_map(|repo| model.routing.launcher(&repo.root))
+        {
+            self.executables
+                .entry(program)
+                .or_insert_with_key(|program| support.matching_executable(program));
+        }
+    }
+
+    fn launcher(&self, model: &Model, root: &Path) -> Option<PathBuf> {
+        let program = model.routing.launcher(root)?;
+        #[cfg(test)]
+        if self.assume_supported {
+            return Some(program);
+        }
+        self.executables.get(&program)?.clone()
+    }
+
     pub(super) fn observe(&mut self, snapshot: Option<&herdr::Snapshot>) -> bool {
         let next = snapshot.map_or_else(BTreeMap::new, herdr::Snapshot::issue_chats);
         let changed = next != self.live;
@@ -81,6 +129,7 @@ impl Request {
     }
 }
 const FOCUS_FAILED: &str = "Could not focus the chat. Open Herdr and try again.";
+const APP_NOT_FOUND: &str = "Could not find herdr-app. Check that Herdr is installed.";
 /// Herdr adopts a terminal hc just started a few hundred ms later.
 const FOCUS_WAIT: Duration = Duration::from_secs(5);
 const FOCUS_PAUSE: Duration = Duration::from_millis(200);
@@ -90,15 +139,21 @@ enum Attempt {
     Focused,
     /// Exit 1: Herdr doesn't have the terminal yet.
     NotAdopted,
+    AppNotFound,
     Failed,
 }
 
-fn focus_once(address: &str) -> Attempt {
-    let mut cmd = Command::new("herdr-app");
-    cmd.args(["do", "agent.focus", "--terminal", address]);
-    match docket_platform::checkout::run(Path::new("."), None, Duration::from_secs(5), 65536, cmd) {
+fn focus_once(address: &str, path: Option<&OsStr>) -> Attempt {
+    match docket_platform::checkout::run(
+        Path::new("."),
+        path,
+        Duration::from_secs(5),
+        65_536,
+        docket_platform::herdr::focus_command(address),
+    ) {
         Ok(o) if o.status.success() => Attempt::Focused,
         Ok(o) if o.status.code() == Some(1) => Attempt::NotAdopted,
+        Err(error) if error.kind() == ErrorKind::NotFound => Attempt::AppNotFound,
         _ => Attempt::Failed,
     }
 }
@@ -116,6 +171,7 @@ fn focus_until(
             Attempt::NotAdopted if deadline.is_some_and(|d| Instant::now() < d) => {
                 thread::sleep(pause);
             }
+            Attempt::AppNotFound => return Err(APP_NOT_FOUND.into()),
             Attempt::NotAdopted | Attempt::Failed => return Err(FOCUS_FAILED.into()),
         }
     }
@@ -123,21 +179,34 @@ fn focus_until(
 
 /// Runs on the background thread, never the UI thread.
 pub(crate) fn focus(address: &str) -> Result<(), String> {
-    focus_until(FOCUS_WAIT, FOCUS_PAUSE, || focus_once(address))
+    let path = docket_platform::herdr::desktop_path().map_err(|error| error.to_string())?;
+    focus_with_path(address, path.as_deref())
+}
+
+fn focus_with_path(address: &str, path: Option<&OsStr>) -> Result<(), String> {
+    focus_until(FOCUS_WAIT, FOCUS_PAUSE, || focus_once(address, path))
 }
 impl Shell {
     fn open_chat(&mut self, key: Key, cx: &mut Context<Self>) {
-        if !self.chats.advance(&key, Event::Press, None) {
+        let launcher = self
+            .model
+            .as_ref()
+            .and_then(|m| self.chats.launcher(m, &key.0));
+        if (launcher.is_none() && !self.chats.live.contains_key(&key))
+            || !self.chats.advance(&key, Event::Press, None)
+        {
             return;
         }
-        let launcher = self.model.as_ref().and_then(|m| m.routing.launcher(&key.0));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let (key, result) = cx
                 .background_spawn(async move {
-                    let result = issue_chat::open(&key.0, &key.1, launcher.as_deref())
-                        .map_err(String::from)
-                        .and_then(|chat| focus(&chat.address).map(|()| chat));
+                    let result = match launcher.as_deref() {
+                        Some(program) => issue_chat::open(&key.0, &key.1, Some(program)),
+                        None => issue_chat::reuse(&key.0, &key.1),
+                    }
+                    .map_err(String::from)
+                    .and_then(|chat| focus(&chat.address).map(|()| chat));
                     (key, result)
                 })
                 .await;
@@ -186,13 +255,55 @@ impl Shell {
         repo.get(id)
             .filter(|ticket| ticket.status() != docket_core::Status::Closed)?;
         let key = (repo.root.clone(), id.to_owned());
+        let can_start = self.chats.launcher(self.model.as_ref()?, &key.0).is_some();
+        let live = self.chats.live.get(&key);
+        if !can_start && live.is_none() {
+            return None;
+        }
         Some(control(
             self.chats.requests.get(&key),
-            self.chats.live.get(&key),
+            live,
+            can_start,
             t,
             cx,
             move |s, cx| s.open_chat(key.clone(), cx),
         ))
+    }
+
+    pub(super) fn issue_chat_notice(&self, t: Theme) -> Option<Div> {
+        const TITLE: &str = "Issue chat unavailable.";
+        const ACTION: &str =
+            "Update Skills to install a newer coordinator-start, then reopen Docket.";
+        let model = self.model.as_ref()?;
+        let unavailable = |root| self.chats.launcher(model, root).is_none();
+        let show = if self.all_projects() {
+            model
+                .active_projects()
+                .any(|(_, repo)| unavailable(&repo.root))
+        } else {
+            self.repo().is_some_and(|repo| unavailable(&repo.root))
+        };
+        show.then(|| {
+            div()
+                .mx(Theme::inset())
+                .my_2()
+                .px_3()
+                .py_2()
+                .flex_none()
+                .border_l(px(2.))
+                .border_color(rgb(t.needs_you))
+                .bg(rgb(t.wash(t.needs_you, 9)))
+                .flex()
+                .flex_wrap()
+                .gap_x_2()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .map(crate::hit!(TITLE))
+                        .child(TITLE),
+                )
+                .child(div().map(crate::hit!(ACTION)).child(ACTION))
+        })
     }
 }
 pub(crate) fn inline((button, error): (Div, Option<Div>)) -> Div {
@@ -206,6 +317,7 @@ pub(crate) fn inline((button, error): (Div, Option<Div>)) -> Div {
 pub(crate) fn control(
     request: Option<&Request>,
     live: Option<&Chat>,
+    can_start: bool,
     t: Theme,
     cx: &Context<Shell>,
     open: impl Fn(&mut Shell, &mut Context<Shell>) + 'static,
@@ -224,7 +336,7 @@ pub(crate) fn control(
     }
     let error = request.and_then(|r| r.error.clone());
     let (label, color, badge) = match live {
-        _ if error.is_some() => ("Retry chat", t.accent, None),
+        _ if can_start && error.is_some() => ("Retry chat", t.accent, None),
         Some(chat) if chat.idle => ("Open chat", t.identity, Some("Idle")),
         Some(_) => ("Open chat", t.colors[1], Some("Live")),
         None => ("Chat about this", t.accent, None),
@@ -280,6 +392,65 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn dock_launch_focuses_the_chat_using_the_desktop_path() {
+        const CHILD: &str = "DOCKET_TEST_DOCK_CHAT_FOCUS";
+        if std::env::var_os(CHILD).is_some() {
+            // Linux's desktop path is None; client_path builds the Mac's search path.
+            #[cfg(target_os = "linux")]
+            let result = focus_with_path(
+                "t7",
+                docket_platform::herdr::client_path().unwrap().as_deref(),
+            );
+            #[cfg(target_os = "macos")]
+            let result = focus("t7");
+            assert_eq!(result, Ok(()));
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        crate::pulls::tests::stub(
+            &bin,
+            r#"test "$*" = 'do agent.focus --terminal t7' || exit 2"#,
+        );
+        std::fs::rename(bin.join("gh"), bin.join("herdr-app")).unwrap();
+        let mut path = OsStr::new("/usr/bin:/bin");
+        // Never focus a real terminal if Herdr was installed system-wide.
+        if std::env::split_paths(path).any(|dir| dir.join("herdr-app").exists()) {
+            path = home.path().as_os_str();
+        }
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "issue_chat::tests::dock_launch_focuses_the_chat_using_the_desktop_path",
+            ])
+            .env(CHILD, "1")
+            .env("HOME", home.path())
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        let stdout = std::str::from_utf8(&output.stdout).unwrap();
+        let stderr = std::str::from_utf8(&output.stderr).unwrap();
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{stderr}"
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn focus_reports_a_missing_herdr_executable() {
+        let bin = tempfile::tempdir().unwrap();
+        assert_eq!(
+            focus_with_path("t7", Some(bin.path().as_os_str())),
+            Err("Could not find herdr-app. Check that Herdr is installed.".into())
+        );
+    }
+
     #[test]
     fn focus_waits_for_a_fresh_terminal_to_be_adopted() {
         // Herdr adopts a new terminal a few hundred ms after hc starts it.

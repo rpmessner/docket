@@ -8,8 +8,8 @@ import subprocess
 import sys
 
 from enrollment import (
-    SOURCE, SOURCE_URL, build_source, enroll, registration, review_cli, revoke,
-    update_root, valid_alias, valid_desktop,
+    MISSING_CARGO_RECORD, SOURCE, SOURCE_URL, build_source, enroll, registration, require_distinct_alias,
+    review_cli, revoke, update_root, valid_alias, valid_desktop,
 )
 from removal import remove_install
 import schedule_os
@@ -66,8 +66,15 @@ def main():
         return 0
     record = registration(root)
     if record is not None:
+        if record['desktop'] is not None and record['alias'] == record['desktop']['name']:
+            print('The alias matches the pinned desktop. Run scripts/bootstrap --revoke '
+                  'and enroll again with this machine’s own name.')
+            return 1
         if any(record.get(key) is None for key in ('desktop', 'alias', 'build_source', 'hc')):
             raise ValueError('Enrollment is incomplete; run scripts/bootstrap --revoke and enroll again.')
+        if sys.platform == 'darwin' and 'cargo' not in record:
+            print(MISSING_CARGO_RECORD)
+            return 1
         if args.enroll:
             schedule_os.install(root)
         print('Enrolled for automatic updates')
@@ -78,7 +85,7 @@ def main():
         alias = args.alias
         if alias is None and sys.stdin.isatty():
             try:
-                alias = input('Alias for this machine in desktop check-ins: ')
+                alias = input('Name for this machine (not the pinned desktop): ')
             except EOFError:
                 pass
         if not valid_alias(alias):
@@ -89,6 +96,13 @@ def main():
         # Keep the executable link, not the versioned installation it currently points to.
         hc = Path(hc).absolute()
         desktop = resolve_desktop(args.desktop, args.desktop_id, hc=hc)
+        require_distinct_alias(alias, desktop)
+        cargo = None
+        if sys.platform == 'darwin':
+            cargo = shutil.which('cargo')
+            if cargo is None:
+                raise ValueError('Cannot enroll: cargo not found on PATH. Install Rust or fix PATH and retry.')
+            cargo = Path(cargo).absolute()
         print('Only the local owner may enroll, and only if work policy allows it.\n'
               f'Follow verified desktop installs from {SOURCE}.\n'
               'This automatically fetches, builds and runs new code, activates only declared\n'
@@ -106,7 +120,7 @@ def main():
             if sys.platform == 'darwin':
                 print('Also review ~/Applications/Docket.app before switching the pair.')
         if confirm('enroll'):
-            enroll(root, reviewed, desktop=desktop, alias=alias, hc=hc, provision_source=True)
+            enroll(root, reviewed, desktop=desktop, alias=alias, hc=hc, cargo=cargo, provision_source=True)
             schedule_os.install(root)
             print('Enrolled for automatic updates')
             return 0

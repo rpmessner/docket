@@ -7,6 +7,7 @@ use docket_platform::FileStamp;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -79,11 +80,20 @@ pub struct WaitLine {
     /// Local collision evidence. Distinct from the persisted admission grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collision: Option<super::collision::CollisionObservation>,
+    /// Last enforced wait reason for pickup. This is not admission evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collision_hold: Option<super::collision::CollisionVerdict>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collision_roster: Option<super::collision::RosterMark>,
-    /// Input pin on an enforced grant and the same identity on launch facts.
+    /// Input pin and identity on an enforced grant or its launch facts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admission: Option<super::admission::AdmissionGrant>,
+    /// Identity on a grant or launch fact without an admission pin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_id: Option<usize>,
+    /// A launcher's explanation, only on an accepted `launch_failed` line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_failure_reason: Option<String>,
 }
 
 impl WaitLine {
@@ -106,9 +116,146 @@ impl WaitLine {
             terminal_turn: None,
             continued: false,
             collision: None,
+            collision_hold: None,
             collision_roster: None,
             admission: None,
+            grant_id: None,
+            launch_failure_reason: None,
         }
+    }
+}
+
+/// Unused grants since each project's last build start.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GrantLapses(BTreeMap<String, ProjectLapses>);
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct ProjectLapses {
+    summary: LapseSummary,
+    tickets: BTreeMap<String, LapseSummary>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct LapseSummary {
+    pub count: usize,
+    /// The last recorded refusal for this project or ticket in the same period.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_failure_reason: Option<String>,
+}
+
+/// Short ticket reason, shared by the CLI and window.
+#[must_use]
+pub fn lapse_label(count: usize) -> String {
+    let unit = if count == 1 { "time" } else { "times" };
+    format!("Grant ran out unused · {count} {unit}")
+}
+
+impl GrantLapses {
+    /// Read the journal in append order. A fresh start clears its whole
+    /// project; a continued turn is not a second start.
+    #[must_use]
+    pub fn read<'a>(lines: impl IntoIterator<Item = &'a WaitLine>) -> Self {
+        let mut lapses = Self::default();
+        for line in lines {
+            match line.event {
+                Event::Started if !line.continued => {
+                    lapses.0.remove(&line.project);
+                }
+                Event::Lapsed => {
+                    let project = lapses.0.entry(line.project.clone()).or_default();
+                    let ticket = project.tickets.entry(line.ticket.clone()).or_default();
+                    for summary in [&mut project.summary, ticket] {
+                        summary.count = summary.count.saturating_add(1);
+                    }
+                }
+                Event::LaunchFailed if line.launch_failure_reason.is_some() => {
+                    let project = lapses.0.entry(line.project.clone()).or_default();
+                    let ticket = project.tickets.entry(line.ticket.clone()).or_default();
+                    for summary in [&mut project.summary, ticket] {
+                        summary
+                            .launch_failure_reason
+                            .clone_from(&line.launch_failure_reason);
+                    }
+                }
+                Event::Startable
+                | Event::Waiting
+                | Event::Granted
+                | Event::Started
+                | Event::Freed
+                | Event::Left
+                | Event::Seen
+                | Event::Collision
+                | Event::Redeemed
+                | Event::Revoked
+                | Event::LaunchFailed => {}
+            }
+        }
+        lapses
+    }
+
+    /// Whether there are no unused grants to show.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.values().all(|project| project.summary.count == 0)
+    }
+
+    /// Unused grants for this project since its last start.
+    #[must_use]
+    pub fn project(&self, prefix: &str) -> Option<&LapseSummary> {
+        let summary = &self.0.get(prefix)?.summary;
+        (summary.count != 0).then_some(summary)
+    }
+
+    /// Unused grants for this ticket since its project's last start.
+    #[must_use]
+    pub fn ticket(&self, prefix: &str, id: &str) -> Option<&LapseSummary> {
+        let summary = self.0.get(prefix)?.tickets.get(id)?;
+        (summary.count != 0).then_some(summary)
+    }
+}
+
+#[cfg(test)]
+mod lapse_tests {
+    use super::*;
+
+    #[test]
+    fn grants_that_lapsed_since_each_projects_last_start() {
+        let line = |event, project, ticket| {
+            WaitLine::new(Timestamp::UNIX_EPOCH, event, project, ticket, JobKind::New)
+        };
+        let lines = [
+            line(Event::Lapsed, "harbor", "harbor-1"),
+            line(Event::Lapsed, "quay", "quay-1"),
+            line(Event::Started, "harbor", "harbor-2"),
+            line(Event::Granted, "kiln", "kiln-1"),
+            line(Event::Lapsed, "harbor", "harbor-1"),
+            line(Event::Seen, "harbor", "harbor-1"),
+            line(Event::Lapsed, "harbor", "harbor-1"),
+            line(Event::Started, "kiln", "kiln-1"),
+            line(Event::Lapsed, "harbor", "harbor-3"),
+            WaitLine {
+                continued: true,
+                ..line(Event::Started, "harbor", "harbor-2")
+            },
+        ];
+        let lapses = GrantLapses::read(&lines);
+        assert_eq!(lapses.project("harbor").expect("Harbor stall").count, 3);
+        assert_eq!(
+            lapses
+                .ticket("harbor", "harbor-1")
+                .expect("two lapses")
+                .count,
+            2
+        );
+        assert_eq!(
+            lapses
+                .ticket("harbor", "harbor-3")
+                .expect("one lapse")
+                .count,
+            1
+        );
+        assert_eq!(lapses.project("quay").expect("Quay stall").count, 1);
+        assert_eq!(lapses.project("kiln"), None);
     }
 }
 
@@ -118,11 +265,18 @@ pub struct History {
     dir: PathBuf,
 }
 
+/// A history revision that can safely key work derived from a cursor read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Revision {
+    Missing,
+    Present(FileStamp),
+}
+
 /// A window's derived read cursor for the append-only history. CLI reads and
 /// reports can still read from scratch; this is never a source of slot state.
 #[derive(Debug, Default)]
 pub struct Cursor {
-    stamp: Option<FileStamp>,
+    revision: Option<Revision>,
     complete_bytes: u64,
     complete_lines: usize,
     lines: Vec<WaitLine>,
@@ -137,19 +291,21 @@ impl Cursor {
     pub fn read(&mut self, history: &History) -> io::Result<&[WaitLine]> {
         let mut file = match fs::File::open(history.path()) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                *self = Self::default();
+                *self = Self {
+                    revision: Some(Revision::Missing),
+                    ..Self::default()
+                };
                 return Ok(&self.lines);
             }
             result => result?,
         };
         let meta = file.metadata()?;
-        let stamp = FileStamp::of(&meta);
-        if stamp.is_some() && self.stamp == stamp {
+        let revision = FileStamp::of(&meta).map(Revision::Present);
+        if revision.is_some() && self.revision == revision {
             return Ok(&self.lines);
         }
-        let grew = stamp
-            .zip(self.stamp)
-            .is_some_and(|(stamped, old)| stamped.grew_since(old));
+        let grew = matches!((revision, self.revision),
+            (Some(Revision::Present(stamped)), Some(Revision::Present(old))) if stamped.grew_since(old));
         let (offset, keep) = if grew {
             (self.complete_bytes, self.complete_lines)
         } else {
@@ -179,8 +335,19 @@ impl Cursor {
         self.complete_bytes = meta.len().saturating_sub(tail_bytes);
         self.lines
             .extend(tail.lines().flat_map(serde_json::from_str::<WaitLine>));
-        self.stamp = stamp;
+        self.revision = revision;
         Ok(&self.lines)
+    }
+
+    /// Read and identify the observed revision, if the host provides an identity.
+    /// # Errors
+    /// Fails on the same reads as [`Self::read`].
+    pub fn read_versioned(
+        &mut self,
+        history: &History,
+    ) -> io::Result<(Option<Revision>, &[WaitLine])> {
+        self.read(history)?;
+        Ok((self.revision, &self.lines))
     }
 }
 
