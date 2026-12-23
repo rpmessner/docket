@@ -25,7 +25,7 @@ After installing, pick a project with an open pull request docket didn't open, o
 
 ## Evidence
 
-Captured: 679b574191c8939b34a607dca786712578865c73 65e68d72446a8fab189d9122dbc6f092f6d72f56
+Captured: d1d3a1c422bf105c9dd77117cd6b3c0012752c4c d34b0ce91509d25efae5523aff7682805a53467f
 
 Captured in a private headless Sway, with the design round's made-up "atlas" pull requests and no owner window or real repository. The Before uses the window sources at `7db0b7b1`; main's later changes didn't touch the window or its dependencies.
 
