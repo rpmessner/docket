@@ -2,7 +2,7 @@
 id: docket-el0
 title: "macOS: badge the app icon with the needs-you count in the Dock and Command-Tab"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-18
-closed: null
-close_reason: null
-stage: "correct"
+closed: 2026-12-21
+close_reason: "PR #493 merged at 42df932c and installed; owner marked the work_mac check done (docket-s-e0637aaff6630f16): Dock icon and Command-Tab show the count. Not checked independently: no agent runs on work_mac."
+stage: "end"
 ---
 
 ## For you
@@ -41,3 +41,4 @@ Specified
 
 ## Notes
 - 2026-12-18 docket: Backlog: Created without an approved epic
+- 2026-12-21 user: Merged in #493 and installed here; the Command-Tab badge was never checked on a Mac
