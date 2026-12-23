@@ -15,3 +15,7 @@ Coordinator t5cg, 2026-12-23. `report-r4.md`, head `11632ec0`. Accepted: conflic
 ## Recapture round
 
 Coordinator t5cg, 2026-12-23. `report-r5.md`, head `e00bd758995ce78e64b694474340bb6767e553cf`. Accepted: main merged cleanly, and the new pictures differ from the accepted ones only where the report explains.
+
+## Recapture round
+
+Coordinator t5cg, 2026-12-23. `report-r6.md`, head `777eb31dcaa3ace942123c5ff81a90f7b3dcbacb`. Accepted: main merged cleanly, and the new pictures differ from the accepted ones only where the report explains.

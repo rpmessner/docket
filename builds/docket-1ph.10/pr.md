@@ -32,7 +32,7 @@ After installing, open a project with a failed answer notice. Hover the project 
 
 ## Evidence
 
-Captured: 80a001c7fc96bca99fc5d637671fe9bf0a8140eb e00bd758995ce78e64b694474340bb6767e553cf
+Captured: d1d3a1c422bf105c9dd77117cd6b3c0012752c4c 777eb31dcaa3ace942123c5ff81a90f7b3dcbacb
 
 Captured in a private headless Sway, using a made-up "Atlas" project and a stub transport that refuses the notice, with no owner window or live Herdr.
 
