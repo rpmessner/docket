@@ -105,6 +105,7 @@ pub(super) fn send_back_receipt(p: &Pull, state: State, t: Theme) -> Option<Div>
         return None;
     }
     let record = p.delivered_fix()?;
+    let when = sent_at(record);
     let blockers = record
         .conflicts_with
         .iter()
@@ -152,7 +153,8 @@ pub(super) fn send_back_receipt(p: &Pull, state: State, t: Theme) -> Option<Div>
                                 div()
                                     .text_size(px(11.5))
                                     .text_color(rgb(t.muted))
-                                    .child(sent_at(record)),
+                                    .map(crate::hit!(format!("send-back time {when}")))
+                                    .child(when),
                             ),
                     )
                     .children(blockers.map(|text| {
@@ -176,6 +178,7 @@ fn sent_back_actions(number: u64, row: Div, t: Theme, error: Option<&str>, cx: &
     let row = row.child(
         div()
             .id(("pull-actions", number))
+            .map(crate::hit!("sent-back buttons"))
             .relative()
             .right_1()
             .flex()
