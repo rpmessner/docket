@@ -15,8 +15,6 @@ pub struct BuildFiles {
     /// Clean checkout covered by a pinned open PR, or by the current target.
     pub handed_off: bool,
     pub clean: bool,
-    /// No unpublished checkout remains after a recorded deliberate abandonment.
-    pub abandoned: bool,
     pub(crate) launch_checkouts: Vec<LaunchCheckout>,
 }
 
@@ -43,9 +41,21 @@ pub struct GitSnapshot {
     pub pulls: Vec<Claim>,
     pub builds: BTreeMap<String, BuildFiles>,
     pub builds_read: bool,
+    /// First-build preparations backed by the recorded Git checkout.
+    pub(crate) preparations: BTreeMap<String, Timestamp>,
+    /// Closed or retiring tickets with no checkout, local build branch, or open pull.
+    /// The slot reader checks retained pulls and live terminals under its lock.
+    pub(crate) retirements: BTreeSet<String>,
+    pub(crate) retirement_history_len: Option<usize>,
 }
 
 impl GitSnapshot {
+    /// Bind checkout absence to the journal prefix read before Git. Without
+    /// that prefix, this snapshot cannot release a started claim.
+    pub fn pin_retirements(&mut self, history_len: Option<usize>) {
+        self.retirement_history_len = history_len.filter(|_| !self.retirements.is_empty());
+    }
+
     /// A checkout not proved clean at its recorded base (or the launch tip
     /// when there is no recorded base for that checkout).
     #[must_use]
@@ -102,7 +112,9 @@ pub fn snapshot(
     let Some(prefix) = project.prefix() else {
         return result;
     };
-    let loop_records = loop_records(project);
+    let loop_read = loop_records(project);
+    let empty = LoopRecords::default();
+    let loop_records = loop_read.as_ref().unwrap_or(&empty);
     let branch_ticket = |branch| crate::pull::recorded::branch_ticket_id(branch, prefix);
     if let Some(roster) = roster {
         let retained = reconcile(code, &target, result.tip.as_deref(), roster, prior, settle);
@@ -117,6 +129,7 @@ pub fn snapshot(
                         .into_iter()
                         .chain(
                             loop_records
+                                .valid
                                 .iter()
                                 .filter(|(_, record)| {
                                     record
@@ -129,8 +142,7 @@ pub fn snapshot(
                 },
                 target: target.clone(),
                 active: false,
-                footprint: committed(code, &pin.base_ref_oid, &pin.head_ref_oid)
-                    .unwrap_or_default(),
+                footprint: pull_footprint(code, pull, roster).without_records(),
                 head: crate::pull::valid_head(&pin.head_ref_oid).then(|| pin.head_ref_oid.clone()),
             }
         }));
@@ -149,34 +161,66 @@ pub fn snapshot(
             &trees,
             &common_dir,
             prefix,
-            &loop_records,
+            &loop_records.valid,
             result.tip.as_deref(),
             roster,
         );
+        result.preparations = preparations(loop_records, &result.builds);
+        if let Some(roster) = roster
+            && loop_read.is_some()
+        {
+            result.retirements = retirements(code, project, &trees, prefix, loop_records, roster);
+        }
     }
     result.target = Some(target);
     result
 }
 
-type LoopRecords<'a> = BTreeMap<&'a str, crate::doc::LoopRecord>;
+#[derive(Default)]
+struct LoopRecords<'a> {
+    valid: BTreeMap<&'a str, crate::doc::LoopRecord>,
+    unreadable: BTreeSet<&'a str>,
+}
 
-fn loop_records(project: &Repository) -> LoopRecords<'_> {
+fn loop_records(project: &Repository) -> Option<LoopRecords<'_>> {
     let Ok(main) = Repository::main_checkout(&project.root) else {
-        return BTreeMap::new();
+        return None;
     };
-    project
-        .list(None, None)
-        .into_iter()
-        .filter_map(|ticket| {
-            main.join("builds")
-                .join(&ticket.id)
-                .join("loop.md")
-                .is_file()
-                .then_some(())?;
-            let Ok(record) = crate::doc::read_loop_in(&main, &ticket.id) else {
+    let mut read = LoopRecords::default();
+    for ticket in project.list(None, None) {
+        let id = ticket.id.as_str();
+        let path = main.join("builds").join(id).join("loop.md");
+        match path.symlink_metadata() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Ok(_) => {
+                if let Ok(record) = crate::doc::read_loop_in(&main, id) {
+                    read.valid.insert(id, record);
+                    continue;
+                }
+            }
+            Err(_) => {}
+        }
+        read.unreadable.insert(id);
+    }
+    Some(read)
+}
+
+fn preparations(
+    records: &LoopRecords<'_>,
+    builds: &BTreeMap<String, BuildFiles>,
+) -> BTreeMap<String, Timestamp> {
+    records
+        .valid
+        .iter()
+        .filter_map(|(&id, record)| {
+            let at = record.prepared_at()?;
+            let (path, _, _) = record.build_checkout()?;
+            let build = builds.get(id)?;
+            let [checkout] = build.launch_checkouts.as_slice() else {
                 return None;
             };
-            Some((ticket.id.as_str(), record))
+            (checkout.root == path && checkout.base.is_some() && build.head.is_some())
+                .then(|| (id.to_owned(), at))
         })
         .collect()
 }
@@ -186,7 +230,7 @@ fn build_roster(
     trees: &[Worktree],
     common_dir: &[u8],
     prefix: &str,
-    loop_records: &LoopRecords<'_>,
+    loop_records: &BTreeMap<&str, crate::doc::LoopRecord>,
     tip: Option<&str>,
     roster: Option<&PullRoster>,
 ) -> BTreeMap<String, BuildFiles> {
@@ -237,17 +281,74 @@ fn build_roster(
             }
         }
     }
-    for (id, record) in loop_records {
-        if record.abandoned() {
-            builds
-                .entry((*id).to_owned())
-                .or_insert_with(|| BuildFiles {
-                    abandoned: true,
-                    ..BuildFiles::default()
-                });
+    builds
+}
+
+fn retirements(
+    code: &Path,
+    project: &Repository,
+    trees: &[Worktree],
+    prefix: &str,
+    records: &LoopRecords<'_>,
+    roster: &PullRoster,
+) -> BTreeSet<String> {
+    let mut candidates = project
+        .list(Some("closed"), None)
+        .into_iter()
+        .map(|ticket| ticket.id.as_str())
+        .filter(|id| !records.unreadable.contains(id))
+        .collect::<BTreeSet<_>>();
+    candidates.extend(
+        records
+            .valid
+            .iter()
+            .filter_map(|(id, record)| record.retiring().then_some(*id)),
+    );
+    if candidates.is_empty() {
+        return BTreeSet::new();
+    }
+    let Some(branches) = run(
+        code,
+        &["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"],
+    ) else {
+        return BTreeSet::new();
+    };
+    let Ok(branches) = String::from_utf8(branches) else {
+        return BTreeSet::new();
+    };
+    let occupied_branches = branches
+        .lines()
+        .chain(trees.iter().filter_map(|tree| tree.branch.as_deref()))
+        .chain(
+            roster
+                .open
+                .iter()
+                .filter(|pin| !pin.cross_repo)
+                .map(|pin| pin.head_ref_name.as_str()),
+        )
+        .collect::<BTreeSet<_>>();
+    for branch in &occupied_branches {
+        if let Some(id) = crate::pull::recorded::branch_ticket_id(branch, prefix) {
+            candidates.remove(id.as_str());
         }
     }
-    builds
+    let tree_paths = trees
+        .iter()
+        .map(|tree| tree.root.as_path())
+        .collect::<BTreeSet<_>>();
+    candidates
+        .into_iter()
+        .filter(|id| {
+            records
+                .valid
+                .get(id)
+                .and_then(|record| record.build_checkout())
+                .is_none_or(|(path, branch, _)| {
+                    !tree_paths.contains(path) && !occupied_branches.contains(branch)
+                })
+        })
+        .map(str::to_owned)
+        .collect()
 }
 
 fn reconcile(
@@ -418,7 +519,7 @@ fn build_files(
         return BuildFiles::default();
     }
     BuildFiles {
-        footprint,
+        footprint: footprint.without_records(),
         head: Some(head),
         handed_off: clean && (published || landed),
         clean,
@@ -454,6 +555,20 @@ fn oid(root: &Path, args: &[&str]) -> Option<String> {
     };
     let value = value.strip_suffix('\n')?;
     crate::pull::valid_head(value).then(|| value.to_owned())
+}
+
+fn pull_footprint(code: &Path, pull: &RetainedPull, roster: &PullRoster) -> Footprint {
+    let pin = &pull.pin;
+    if let Some(local) = committed(code, &pin.base_ref_oid, &pin.head_ref_oid) {
+        return local;
+    }
+    if pull.settlement.is_some()
+        || !crate::pull::valid_head(&pin.base_ref_oid)
+        || !crate::pull::valid_head(&pin.head_ref_oid)
+    {
+        return Footprint::default();
+    }
+    roster.files.get(&pin.number).cloned().unwrap_or_default()
 }
 
 fn committed(root: &Path, base: &str, head: &str) -> Option<Footprint> {
