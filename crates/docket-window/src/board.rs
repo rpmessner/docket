@@ -168,8 +168,10 @@ impl Shell {
         repo: &'a docket_core::Repository,
         scope: Scope<'_>,
     ) -> TicketBoard<'a> {
-        let waits = self.board_waits(repo);
-        let mut board = display_board(repo, self.live.as_ref(), scope, &waits);
+        let mut waits = self.board_waits(repo);
+        waits.slots.retain(|id, _| !self.open_build.remote(id));
+        let live = self.open_build.card_live(self.live.as_ref());
+        let mut board = display_board(repo, live.as_deref(), scope, &waits);
         let review: std::collections::BTreeSet<_> = repo.review_edges().map(|(_, id)| id).collect();
         let mut handoffs = Vec::new();
         for row in &mut board.rows {
@@ -180,7 +182,12 @@ impl Shell {
                     continue;
                 }
                 for mut card in std::mem::take(&mut cell.cards) {
-                    let display = self.ticket_display(repo, card.ticket);
+                    let display =
+                        if self.open_build.remote(&card.ticket.id) && card.unreadable.is_none() {
+                            Display::Ticket(State::Building)
+                        } else {
+                            self.ticket_display(repo, card.ticket)
+                        };
                     let next = match display {
                         Display::Handoff(_) => None,
                         Display::Ticket(State::Ready) => {
@@ -201,7 +208,9 @@ impl Shell {
                             card.detail = format!("{} · {label}", card.ticket.id);
                             card.compact = None;
                         }
-                    } else if review.contains(card.ticket.id.as_str()) && card.unreadable.is_none()
+                    } else if review.contains(card.ticket.id.as_str())
+                        && card.unreadable.is_none()
+                        && !self.open_build.remote(&card.ticket.id)
                     {
                         card.detail = format!("{} · in review", card.ticket.id);
                         card.compact = Some("in review".into());
@@ -250,7 +259,7 @@ impl Shell {
         &self,
         repo: &docket_core::Repository,
     ) -> Option<std::collections::BTreeSet<String>> {
-        let mut claims = self.live.clone()?;
+        let mut claims = self.open_build.card_live(self.live.as_ref())?.into_owned();
         for (id, build) in &self.terminals {
             if build.turn != docket_core::herdr::Turn::Building
                 && let Some(ticket) = repo.get(id)
@@ -953,6 +962,11 @@ impl Theme {
         cx: &Context<Shell>,
     ) -> Div {
         let approved = crate::go::wording(card.ticket).label.is_some();
+        let id = &card.ticket.id;
+        let show_copy = card
+            .compact
+            .as_ref()
+            .is_some_and(|label| !label.starts_with(id));
         div()
             .flex()
             .items_center()
@@ -966,16 +980,22 @@ impl Theme {
                     d.child(Icon::Approved.draw(15., self.color(State::Ready)))
                 }))
             })
+            .when(compact && show_copy, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(28.))
+                        .child(crate::number::beside_number(id, self)),
+                )
+            })
             .child(
                 self.ticket_id_style(div().min_w_0(), true, cx)
-                    .child(Board.plain(cx, card.ticket.id.clone())),
+                    .child(Board.plain(cx, id.clone())),
             )
-            .when(
-                card.compact
-                    .as_ref()
-                    .is_some_and(|label| !label.starts_with(&card.ticket.id)),
-                |d| d.child(crate::number::beside_number(&card.ticket.id, self)),
-            )
+            .when(!compact && show_copy, |d| {
+                d.child(crate::number::beside_number(id, self))
+            })
     }
 
     fn card(
@@ -993,9 +1013,25 @@ impl Theme {
         let root = repo.root.clone();
         let key_root = root.clone();
         let key_id = id.clone();
+        let action = (state != Some(State::Closed) && card.unreadable.is_none())
+            .then(|| shell.build_action(&id, crate::open_build::Placement::Board, self, cx))
+            .flatten();
+        let mark = state.filter(|s| *s != State::Building || !shell.open_build.ended(&id));
         let number = self
-            .card_number(card, state, compact, cx)
+            .card_number(card, mark, compact, cx)
             .children(shell.badge(repo, &id, self, cx));
+        let number = if let Some(action) = action {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .justify_between()
+                .child(number)
+                .child(action.into_element())
+        } else {
+            number
+        };
         div()
             .id(SharedString::from(id.clone()))
             .map(crate::hit!(id.clone()))

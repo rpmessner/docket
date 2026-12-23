@@ -194,7 +194,10 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .size_full()
-                .child(map.map_bar(t, cx))
+                .child(
+                    map.map_bar(t, cx)
+                        .child(super::factory::toggle(false, t, cx)),
+                )
                 .child(crate::scroll_cue::wrap(
                     list.when(empty, |d| d.child("No matching epics.")),
                     &map.scroll,

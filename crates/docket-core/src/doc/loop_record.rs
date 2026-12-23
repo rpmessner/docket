@@ -48,6 +48,14 @@ struct Unknown {
     text: String,
 }
 
+/// A stage move as recorded, independent of live terminal status.
+#[derive(Debug)]
+pub struct StageMove<'a> {
+    pub destination: &'a str,
+    pub origin: Option<&'a str>,
+    pub off_graph: bool,
+}
+
 /// A snapshot of the loop file, not the live status of a terminal.
 #[derive(Debug, Default, Serialize)]
 pub struct LoopRecord {
@@ -362,11 +370,19 @@ impl LoopRecord {
     /// The destination and off-graph flag of the last stage move. Events do not move a build.
     #[must_use]
     pub fn current_stage(&self) -> Option<(&str, bool)> {
+        let stage = self.last_stage_move()?;
+        Some((stage.destination, stage.off_graph))
+    }
+
+    /// The last stage move in file order, ignoring events.
+    #[must_use]
+    pub fn last_stage_move(&self) -> Option<StageMove<'_>> {
         let entry = self.stage_log.iter().rfind(|entry| entry.kind == "stage")?;
-        Some((
-            entry.to.as_deref()?,
-            entry.graph.as_deref() == Some("off-graph"),
-        ))
+        Some(StageMove {
+            destination: entry.to.as_deref()?,
+            origin: entry.from.as_deref(),
+            off_graph: entry.graph.as_deref() == Some("off-graph"),
+        })
     }
 
     pub(crate) fn launcher(&self, ticket: &str, terminal: &str, cwd: &Path) -> Option<&str> {

@@ -2,7 +2,7 @@
 id: docket-xg4.45
 title: "Change list range label counts a row that only shows its gutter"
 type: bug
-status: open
+status: in_progress
 priority: 2
 parent: docket-xg4
 blocked_by: []
@@ -13,7 +13,7 @@ labels: ["design"]
 created: 2026-12-20
 closed: null
 close_reason: null
-stage: "design"
+stage: "review"
 ---
 
 ## For you

@@ -4,6 +4,7 @@ from pathlib import Path
 import plistlib
 import pty
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -24,8 +25,11 @@ class Setup(unittest.TestCase):
                            'printf \'{"machines":[{"name":"other","id":"other-1"},'
                            '{"name":"desktop","id":"desk-77","state":"connected"}]}\\n\'\n')
         self.hc.chmod(0o700)
+        self.cargo = fake_bin / 'cargo'
+        self.cargo.write_text('#!/bin/sh\nexit 97\n')  # Enrollment resolves Cargo; it must not run it.
+        self.cargo.chmod(0o700)
 
-    def setup_command(self, action, answer=None, *, extra_args=(), extra_env=None):
+    def setup_command(self, action, answer=None, *, extra_args=(), extra_env=None, as_mac=False):
         master, slave = pty.openpty()
         try:
             if answer is not None:
@@ -38,7 +42,14 @@ class Setup(unittest.TestCase):
                 extra_args = ('--desktop', 'desktop', '--alias', 'viewer-7')
             if extra_env:
                 env.update(extra_env)
-            return subprocess.run([Path(__file__).with_name('bootstrap'), action, *extra_args],
+            bootstrap = Path(__file__).with_name('bootstrap')
+            cmd = [bootstrap]
+            if as_mac:
+                code = ("import os, runpy, sys; sys.platform = 'darwin'; sys.argv = sys.argv[1:]; "
+                        "sys.path.insert(0, os.path.dirname(sys.argv[0])); "
+                        "runpy.run_path(sys.argv[0], run_name='__main__')")
+                cmd = [sys.executable, '-c', code, bootstrap]
+            return subprocess.run([*cmd, action, *extra_args],
                                   stdin=slave if answer is not None else subprocess.DEVNULL,
                                   env=env,
                                   text=True, capture_output=True, timeout=5)
@@ -129,6 +140,47 @@ class Setup(unittest.TestCase):
                 result = self.setup_command('--enroll', 'enroll', extra_args=args)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(error, result.stderr)
+        self.assertFalse(list(self.home.rglob('enrollment.json')))
+
+    def test_enroll_refuses_the_desktop_name_as_this_machine_alias(self):
+        self.prepare_remote()
+        expected = 'The alias names this machine, not the pinned desktop. Choose a different alias.'
+        for args, answer in (
+            (('--desktop', 'desktop', '--alias', 'desktop'), 'enroll'),
+            (('--desktop', 'desktop'), 'desktop\nenroll'),
+        ):
+            with self.subTest(args=args):
+                result = self.setup_command('--enroll', answer, extra_args=args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+                if '--alias' not in args:
+                    self.assertIn('Name for this machine (not the pinned desktop): ', result.stdout)
+        self.assertFalse(list(self.home.rglob('enrollment.json')))
+
+    def test_check_tells_legacy_matching_alias_to_revoke_and_reenroll(self):
+        self.prepare_remote()
+        enrolled = self.setup_command('--enroll', 'enroll')
+        self.assertEqual(enrolled.returncode, 0, enrolled.stderr)
+        record, = self.home.rglob('enrollment.json')
+        data = json.loads(record.read_text())
+        data['alias'] = data['desktop']['name']
+        record.write_text(json.dumps(data))
+        original = record.read_bytes()
+
+        result = self.setup_command('--check')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, 'The alias matches the pinned desktop. Run scripts/bootstrap --revoke '
+                                       'and enroll again with this machine’s own name.\n')
+        self.assertEqual(record.read_bytes(), original)
+
+    def test_mac_enrollment_refuses_when_cargo_is_missing(self):
+        self.prepare_remote()
+        self.cargo.unlink()
+        result = self.setup_command('--enroll', 'enroll', as_mac=True,
+                                    extra_env={'PATH': str(self.hc.parent)})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, 'Cannot enroll: cargo not found on PATH. '
+                                        'Install Rust or fix PATH and retry.\n')
         self.assertFalse(list(self.home.rglob('enrollment.json')))
 
     def prepare_remote(self):

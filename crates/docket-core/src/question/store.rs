@@ -256,7 +256,7 @@ impl Questions {
         for id in Records::Questions.joined(&self.root)? {
             questions.push(self.read_file(&id)?.0);
         }
-        self.validate_chains(&questions)?;
+        self.validate_chains(&questions, None)?;
         sort_questions(&mut questions);
         Ok(questions)
     }
@@ -282,7 +282,7 @@ impl Questions {
             unreadable.push(UnreadableQuestion { id, ticket });
         }
         if unreadable.is_empty() {
-            self.validate_chains(&questions)?;
+            self.validate_chains(&questions, None)?;
         } else {
             questions.retain(|q| {
                 !matches!(q.header.kind, super::Kind::Design | super::Kind::Review)
@@ -406,9 +406,8 @@ impl Questions {
         if let Some((options, supersedes)) = design {
             q.header.design_options = Some(options);
             q.header.supersedes = supersedes;
-            let mut rows = self.list()?;
-            rows.push(q.clone());
-            self.validate_chains(&rows)?;
+            let rows = self.list()?;
+            self.validate_chains(&rows, Some(&q))?;
         }
         if let Some(head) = head {
             q.apply(Action::Accept, Some(crate::Role::Owner))

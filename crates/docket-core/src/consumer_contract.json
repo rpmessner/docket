@@ -27,8 +27,32 @@
   ],
   "launcher_fields": {
     "ready --go": ["hold", "id", "labels", "pickup", "stale_claim", "status", "title", "why"],
-    "capacity": ["granted", "ids", "next", "remaining", "running", "status"],
-    "capacity.granted[]": ["expires", "job", "ticket"],
-    "slot ask": ["state"]
+    "capacity": ["granted", "ids", "launching", "next", "remaining", "running", "status", "waiting"],
+    "capacity.granted[]": ["admission", "expires", "job", "ticket"],
+    "capacity.granted[].admission": ["id", "target", "tip"],
+    "capacity.launching[]": ["admission", "ticket"],
+    "capacity.launching[].admission": ["id"],
+    "capacity.waiting[]": ["job", "ticket"],
+    "slot ask": ["state"],
+    "slot redeem": ["launch", "state", "ticket"],
+    "slot redeem.launch": ["admission", "job", "ticket"],
+    "slot redeem.launch.admission": ["id", "target", "tip"],
+    "slot redeem --self": ["admission", "job", "state", "ticket"],
+    "slot redeem --self.admission": ["id", "target", "tip"],
+    "stalled": [
+      "board", "finished_epics", "go_outside_queue", "needs_attention", "needs_design",
+      "parked_holds", "skipped", "skipped_builds", "stale_holds", "tickets", "unreported",
+      "unreported_reason"
+    ],
+    "stalled.finished_epics[]": ["children", "id"],
+    "stalled.go_outside_queue[]": ["id"],
+    "stalled.needs_attention[]": ["id"],
+    "stalled.needs_design[]": ["id"],
+    "stalled.parked_holds.*": ["parked_repo", "ready_to_resume"],
+    "stalled.skipped_builds[]": ["id"],
+    "stalled.stale_holds[]": ["id", "other_open_ask", "pull_request_is_the_ask", "reason"],
+    "stalled.tickets[]": ["accounted", "id"],
+    "stalled.tickets[].accounted": ["kind", "reason", "root", "terminal", "why"],
+    "stalled.unreported[]": ["id", "report"]
   }
 }
