@@ -22,6 +22,7 @@ pub(in crate::pulls) struct Pull {
     pub(in crate::pulls) body: Arc<str>,
     pub(in crate::pulls) screenshots: usize,
     pub(in crate::pulls) is_cross_repository: Option<bool>,
+    pub(in crate::pulls) collision_files: Option<docket_core::slots::collision::Footprint>,
 }
 
 impl Deref for Pull {
