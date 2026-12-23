@@ -100,17 +100,16 @@ impl UniformListDecoration for Visible {
             .flat_map(ChangeRow::urls)
             .cloned()
             .collect();
-        let gutter = ROW_GUTTER.to_pixels(w.rem_size());
-        let top = -offset.y;
-        let bottom = [top, bounds.size.height].into_iter().sum::<Pixels>();
-        let mut shown = virtual_rows.filter(|i| {
-            let card_top = row_height * *i;
-            let card_bottom = row_height * i.saturating_add(1) - gutter;
-            card_top.max(top) < card_bottom.min(bottom)
-        });
-        let visible = shown.next().map_or(0..0, |first| {
-            first..shown.next_back().unwrap_or(first).saturating_add(1)
-        });
+        // GPUI includes any intersecting virtual row. With padding at the
+        // bottom of each row, only the first can intersect by gutter alone.
+        let remaining = offset.y.to_f64().rem_euclid(row_height.to_f64());
+        let gutter = ROW_GUTTER.to_pixels(w.rem_size()).to_f64();
+        let gutter_only = remaining > 0. && remaining <= gutter;
+        let visible = if bounds.size.height <= Pixels::ZERO || virtual_rows.is_empty() {
+            0..0
+        } else {
+            virtual_rows.start.saturating_add(usize::from(gutter_only))..virtual_rows.end
+        };
         if shell.upgrade().is_some_and(|shell| {
             shell
                 .read(cx)
