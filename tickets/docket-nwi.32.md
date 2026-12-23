@@ -2,7 +2,7 @@
 id: docket-nwi.32
 title: "A released --self slot stays taken after its terminal closes"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "build"
+closed: 2026-12-22
+close_reason: "Merged in #513: a released self slot is free once its terminal closes"
+stage: "end"
 ---
 
 ## For you
@@ -38,3 +38,4 @@ Found by the build-slot formal check (docket-nwi.15, `.agents/skills/verify-slot
 - 2026-12-22 user: [instruction 3c26c5e7646d done] owner accepted docket-q-488650b091db8ff1 on 2026-12-22; stop completed; builds resume one at a time on slot grants
 - 2026-12-22 user: [instruction 5f8e9ec692d7] Owner (2026-12-22, owner-chat): "resume". Lift the hold placed for the 2026-12-21 21:02 "Stop everything" pause and carry on with this build from where it stopped (resume, or relaunch if its session is gone), within the normal build limit and slot order. The owner did not lower the limit. Watch desktop load: the pause was for load 48 and fork failures.
 - 2026-12-22 user: [instruction 5f8e9ec692d7 acting] resuming per owner: no stop hold remains; continuing within slot order
+- 2026-12-22 user: [instruction 5f8e9ec692d7 done] merged in #513 (7db0b7b1) on owner Approve; ticket closed
