@@ -13,7 +13,7 @@ labels: []
 created: 2026-12-20
 closed: null
 close_reason: null
-stage: "build"
+stage: "integrate"
 ---
 
 ## For you
@@ -36,3 +36,8 @@ Low: observation only. It takes a calendar week.
 
 ## Visual change
 No
+
+## Notes
+- 2026-12-20 user: 2026-12-20 coordinator: week runs 2026-12-20 21:27 UTC to 2026-12-27 21:27 UTC for docket and skills; dotfiles from its first scored grant. Keep this ticket open after the PR merges: the coordinator runs the week-end command in builds/docket-p9m.19.4/report.md and closes it with that report.
+- 2026-12-20 user: 2026-12-20 coordinator: merged as #470. Kept open on purpose: the coordinator runs the score-only week-end report for docket and skills (2026-12-20 21:27 UTC to 2026-12-27) and dotfiles from its first scored grant, with the command in report.md, then closes it.
+- 2026-12-22 user: 2026-12-22 coordinator t5cg: once docket-nwi.44 is merged and installed, and before 2026-12-27T21:27Z, re-hold with: docket hold docket-p9m.19.4 --reason 'Wait for the score-only collision measurement week to end' --waits-on until:2026-12-27T21:27:00Z
