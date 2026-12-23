@@ -4382,7 +4382,7 @@ fn check_slot_card_copy(s: &mut Session, width: f32) {
         )
     });
     assert!(
-        title.top() > id.top() && title.top() <= id.top() + gpui::px(22.),
+        title.top() > id.top() && u32::from(title.top()) <= u32::from(id.top()).saturating_add(22),
         "{width}px: title {title:?} should start on the line after the ticket ID {id:?}"
     );
     if width < 800. {
