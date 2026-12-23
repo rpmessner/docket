@@ -9,6 +9,7 @@ points) and must raise on failure. A click
 handler owns preservation and exclusive access to its managed window throughout
 click(). Call launched() on the first launch following an on-disk activation.
 """
+from contextlib import ExitStack
 from dataclasses import dataclass
 import json
 import os
@@ -44,6 +45,10 @@ class Waiting(Exception):
     def __init__(self, kind, *, consumer=None, detail=None):
         super().__init__(kind)
         self.consumer, self.detail = consumer, detail
+
+
+class InstallLockBusy(Exception):
+    pass
 
 
 class RollbackFailed(Exception):
@@ -308,7 +313,15 @@ class Updater:
         if target is None:
             self.step('Revoke')
             return self.state
-        with locked_install():
+        with ExitStack() as locks:
+            try:
+                locks.enter_context(locked_install())
+            except BlockingIOError:
+                self.failure = (self.state, InstallLockBusy('waiting for the install lock'))
+                # Ready + Failed would discard the staged build without the lock.
+                if self.candidate is None:
+                    self.step('Failed')
+                return 'Retry'
             try:
                 if not self.authorized():
                     self.step('Revoke')
