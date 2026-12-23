@@ -2,7 +2,7 @@
 id: docket-p9m.23
 title: "Send back fails with 'Send-back changed' every time on a stale card, and nothing says why Approve is disabled"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-p9m
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #547 as b8a4989cc4726b5425828a5c1d11aab65ba36483"
+stage: "end"
 ---
 
 ## For you
