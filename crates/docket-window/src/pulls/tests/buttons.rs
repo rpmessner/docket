@@ -261,6 +261,16 @@ pub(crate) fn linked_target_branch(
     }
 }
 
+pub(crate) fn fitted_other_target(
+    feed: &mut Feed,
+    root: &std::path::Path,
+    now: crate::pulls::Instant,
+) {
+    linked_target_branch(feed, root, now);
+    let rows = feed.listings.get_mut(root).unwrap().rows.as_mut().unwrap();
+    rows.first_mut().unwrap().sources = pull("ready", 0, "photo-kit.37.17").sources;
+}
+
 /// Fixture for docket-f92: #9 unrecorded, #14 recorded on develop, #15 recorded stacked on #14.
 pub(crate) fn linked_recorded(feed: &mut Feed, root: &std::path::Path, now: crate::pulls::Instant) {
     use jiff::ToSpan;

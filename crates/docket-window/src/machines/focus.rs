@@ -4,8 +4,8 @@ use super::{
     action::{self, Effect, Event, State},
     decisions::{Reviewed, Target},
 };
-use crate::issue_chat::focus_command;
 use docket_core::remote::{self, Overview, Presence};
+use docket_platform::herdr::focus_command;
 use gpui::prelude::*;
 use std::{process::Command, time::Instant};
 

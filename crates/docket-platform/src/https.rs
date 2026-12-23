@@ -140,15 +140,12 @@ fn quoted(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    use crate::executable_fixture;
+    use std::{fs, path::Path};
 
     fn script(dir: &Path, body: &str) -> std::path::PathBuf {
         let path = dir.join("fake-curl");
-        fs::File::create(&path)
-            .unwrap()
-            .write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
-            .unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        executable_fixture::install(&path, body).expect("install fake curl");
         path
     }
 

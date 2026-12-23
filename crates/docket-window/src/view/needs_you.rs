@@ -368,6 +368,27 @@ impl Shell {
         self.desk_reader(Kind::Go, id)
     }
 
+    pub(crate) fn desk_go_picture_ticket(
+        &self,
+    ) -> Option<(&docket_core::Repository, &docket_core::Ticket)> {
+        let target = self.desk.needs_you.target.as_ref()?;
+        if !self.decisions_visible() || !self.desk_go_reader(&target.id) {
+            return None;
+        }
+        let repo = self
+            .model
+            .as_ref()?
+            .repos
+            .get(self.decision_index()?)?
+            .readable()?;
+        let ticket = repo
+            .new_tickets()
+            .into_iter()
+            .chain(repo.waiting_go(self.live.as_ref()))
+            .find(|row| row.id == target.id)?;
+        Some((repo, ticket))
+    }
+
     pub(crate) fn show_reopened_at_desk(&mut self, id: &str) {
         if !self.desk_answer_history() {
             return;

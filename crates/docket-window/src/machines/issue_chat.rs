@@ -114,6 +114,7 @@ impl Machines {
         Some(issue_chat::control(
             request,
             c.issue_chats.as_ref()?.get(id),
+            true,
             t,
             cx,
             move |s, cx| s.open_far_chat(key.clone(), version.clone(), cx),
