@@ -2,7 +2,7 @@
 id: docket-nwi.33
 title: "A build can start on a grant that lapsed after its coordinator read it"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged as #518: a build can no longer start on a slot grant that lapsed after its coordinator read it"
+stage: "end"
 ---
 
 ## For you

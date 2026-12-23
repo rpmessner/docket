@@ -10,7 +10,7 @@ use docket_core::{
         JobKind,
         admission::AdmissionGrant,
         collision::{Blocker, CollisionVerdict},
-        reading::{Action, Launch, Live, Queued, Reading, UNGRANTED},
+        reading::{Action, CollisionWait, Launch, Live, Queued, Reading, UNGRANTED},
     },
 };
 use serde::Serialize;
@@ -44,8 +44,8 @@ struct Report<'a> {
     next: Vec<&'a str>,
     /// This project's live grants, with job, slot and expiry.
     granted: Vec<&'a Live>,
-    /// This project's waiting jobs, with their place in the machine's line and who is ahead.
-    waiting: Vec<&'a Queued>,
+    /// This project's slot line, followed by the jobs held outside it by collision checks.
+    waiting: Vec<Waiting<'a>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     collision_waits: BTreeMap<&'a str, &'a CollisionVerdict>,
     #[serde(skip_serializing_if = "<[Launch]>::is_empty")]
@@ -63,6 +63,13 @@ struct Report<'a> {
     /// and launch with. A ticket without one ranks medium on the default builder.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     scores: BTreeMap<String, Scored>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Waiting<'a> {
+    InLine(&'a Queued),
+    Collision(&'a CollisionWait),
 }
 
 #[derive(Serialize)]
@@ -112,6 +119,8 @@ struct Excluded {
     waiting_on_you: usize,
     waiting_for_slot: usize,
     unclaimed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held_by_collision: Option<usize>,
     building: usize,
     #[serde(flatten)]
     stopped: BTreeMap<&'static str, usize>,
@@ -164,21 +173,19 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         .iter()
         .filter(|grant| Some(grant.project.as_str()) == prefix)
         .collect();
-    let waiting: Vec<&Queued> = reading
+    let waiting = slot_line(reading, prefix);
+    let held = collision_holds(reading, prefix);
+    let waits = held
         .iter()
-        .flat_map(|r| &r.waiting)
-        .filter(|queued| Some(queued.project.as_str()) == prefix)
-        .collect();
-    let waits = collision_waits(reading, prefix);
+        .map(|wait| (wait.ticket.as_str(), &wait.held_by))
+        .collect::<BTreeMap<_, _>>();
     let launching = reading
         .and_then(|read| read.admission.as_deref())
         .map_or(&[][..], |admission| admission.launching.as_slice());
     let free = reading.map(|reading| reading.free);
     let ungranted = ungranted(reading);
-    let granted_ids: BTreeSet<&str> = granted.iter().map(|g| g.ticket.as_str()).collect();
-    let waiting_ids: BTreeSet<&str> = waiting.iter().map(|w| w.ticket.as_str()).collect();
     let (next, excluded) = if snapshot.is_some() && !parked {
-        let (next, counts) = queue(repo, &facts, &granted_ids, &waiting_ids);
+        let (next, counts) = queue(repo, &facts, &granted, &waiting, &waits);
         (next, Some(counts))
     } else {
         (Vec::new(), None)
@@ -193,7 +200,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             status,
             next,
             granted,
-            waiting,
+            waiting: waiting_rows(waiting, held),
             collision_waits: waits,
             launching,
             free,
@@ -221,16 +228,30 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
     .map_err(CliError::Stdout)
 }
 
-fn collision_waits<'a>(
+fn waiting_rows<'a>(line: Vec<&'a Queued>, held: Vec<&'a CollisionWait>) -> Vec<Waiting<'a>> {
+    line.into_iter()
+        .map(Waiting::InLine)
+        .chain(held.into_iter().map(Waiting::Collision))
+        .collect()
+}
+
+fn slot_line<'a>(reading: Option<&'a Reading>, prefix: Option<&str>) -> Vec<&'a Queued> {
+    reading
+        .into_iter()
+        .flat_map(|read| &read.waiting)
+        .filter(|queued| Some(queued.project.as_str()) == prefix)
+        .collect()
+}
+
+fn collision_holds<'a>(
     reading: Option<&'a Reading>,
     prefix: Option<&str>,
-) -> BTreeMap<&'a str, &'a CollisionVerdict> {
+) -> Vec<&'a CollisionWait> {
     reading
         .and_then(|read| read.admission.as_deref())
         .into_iter()
         .flat_map(|admission| &admission.waits)
-        .filter(|(id, _)| id.split_once('-').map(|(prefix, _)| prefix) == prefix)
-        .map(|(id, verdict)| (id.as_str(), verdict))
+        .filter(|wait| Some(wait.project.as_str()) == prefix)
         .collect()
 }
 
@@ -504,13 +525,21 @@ const fn job_words(job: JobKind) -> &'static str {
 fn queue<'a>(
     repo: &'a Repository,
     facts: &output::Facts,
-    granted: &BTreeSet<&str>,
-    waiting: &BTreeSet<&str>,
+    grants: &[&Live],
+    line: &[&Queued],
+    collision_waits: &BTreeMap<&str, &CollisionVerdict>,
 ) -> (Vec<&'a str>, Excluded) {
+    let granted: BTreeSet<_> = grants.iter().map(|g| g.ticket.as_str()).collect();
+    let waiting: BTreeSet<_> = line.iter().map(|w| w.ticket.as_str()).collect();
     let mut next = Vec::new();
     let mut counts = Excluded::default();
     // Apply liveness at pickup, not readiness, so otherwise ready builds get counted.
     for ticket in repo.ready_go_with_live(None, None, Some(&BTreeSet::new())) {
+        if collision_waits.contains_key(ticket.id.as_str()) {
+            let count = counts.held_by_collision.get_or_insert(0);
+            *count = count.saturating_add(1);
+            continue;
+        }
         let count = match facts.base_pickup(ticket) {
             stopped @ (Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError) => {
                 counts.stopped.entry(stopped.key()).or_default()
@@ -642,7 +671,7 @@ fn text(
     }
 }
 
-fn collision_reason(verdict: &CollisionVerdict) -> String {
+pub(super) fn collision_reason(verdict: &CollisionVerdict) -> String {
     let sources = |blockers: &[Blocker]| {
         blockers
             .iter()

@@ -32,7 +32,8 @@ struct Pull {
     head_ref_name: String,
     #[serde(default)]
     head_ref_oid: String,
-    title: String,
+    #[serde(default)]
+    body: String,
     #[serde(default)]
     files: Option<Vec<ChangedFile>>,
     #[serde(default, deserialize_with = "forge::optional_evidence")]
@@ -101,8 +102,7 @@ pub(super) fn pull_index(root: &Path) -> Option<PullIndex> {
             files.insert(p.number, footprint);
         }
         if !sent_back {
-            let paths = p.files.iter().flatten().map(|f| f.path.as_str());
-            for id in forge::review_tickets(&p.head_ref_name, &p.title, paths) {
+            for id in forge::review_tickets(&p.head_ref_name, &p.body) {
                 reviews.insert(id, p.number);
             }
         }
