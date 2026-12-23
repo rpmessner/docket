@@ -210,7 +210,7 @@ impl Shell {
     }
     fn open_repo_badge(&mut self, index: usize, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let [questions, steps, pulls, _] = self.project_counts(index);
+        let [questions, steps, pulls, approvals] = self.project_counts(index);
         // Keep approval two clicks away even when other queues have work.
         let event = if pulls > 0 {
             Event::ShowPulls
@@ -232,7 +232,11 @@ impl Shell {
             self.begin_visit();
             self.desk.pull = None;
         }
-        self.navigate(event, cx);
+        if event == Event::ShowGo && approvals == 0 && self.project_review_count(index) > 0 {
+            self.show_results(cx);
+        } else {
+            self.navigate(event, cx);
+        }
     }
 
     fn repo_button(
