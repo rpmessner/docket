@@ -1,0 +1,5 @@
+# Review: docket-nwi.51 (gate time)
+
+Coordinator t5cg, 2026-12-22. Report `report.md`, head `394651c73048284a9721ca2a7157dd610f519795`.
+
+Accepted with the target missed: 22% for the admitted gate, against the 30% target the builder set itself. Measured honestly, with the same 2,087 tests in every run. The change is small: test-profile optimization of seven dependencies, plus the owner-approved timing lines. A planted failure still stops the gate. The fix-round preflight and the keeping of timing lines from passing gates are skills changes, routed to t5c8. The ETXTBSY race is filed as docket-1xt.
