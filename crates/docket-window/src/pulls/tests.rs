@@ -7,6 +7,7 @@ use std::fs;
 // gh 2.106 pr list, sanitized and reduced to the fields we consume.
 pub(crate) const HEAD: &str = "abcdef1234567890abcdef1234567890abcdef12";
 pub(crate) mod buttons;
+pub(crate) mod open_pulls;
 pub(crate) mod project_type;
 
 pub(crate) fn seed_reviews(feed: &mut super::Feed, root: &Path, ids: &[&str]) {
@@ -550,6 +551,8 @@ fn collision_origin_does_not_change_pull_readiness() {
         assert_eq!(row.collision_pin().map(|pin| pin.cross_repo), expected);
     }
 }
+
+pub(crate) const ATLAS_REMOTE: &str = "https://github.com/example/atlas";
 
 pub(super) fn fixture_url(project: &str, number: u64) -> String {
     format!("https://github.com/demo/{project}/pull/{number}")

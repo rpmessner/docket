@@ -36,6 +36,8 @@ pub enum Event {
     Redeemed,
     Revoked,
     LaunchFailed,
+    /// A stopped build will re-enter the finishing queue once its owner hold ends.
+    OwnerPaused,
 }
 
 /// One history line. Each carries the job kind and the Go time it ranked with,
@@ -182,6 +184,7 @@ impl GrantLapses {
                 | Event::Granted
                 | Event::Started
                 | Event::Freed
+                | Event::OwnerPaused
                 | Event::Left
                 | Event::Seen
                 | Event::Collision
@@ -233,6 +236,7 @@ mod lapse_tests {
             line(Event::Lapsed, "harbor", "harbor-1"),
             line(Event::Started, "kiln", "kiln-1"),
             line(Event::Lapsed, "harbor", "harbor-3"),
+            line(Event::OwnerPaused, "harbor", "harbor-2"),
             WaitLine {
                 continued: true,
                 ..line(Event::Started, "harbor", "harbor-2")

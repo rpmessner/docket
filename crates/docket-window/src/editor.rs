@@ -81,8 +81,7 @@ pub(crate) struct EditorSnapshot {
 
 pub(crate) struct Editor {
     pub(super) focus: FocusHandle,
-    search: bool,
-    reason: bool,
+    mode: Mode,
     pub text: String,
     selection: Range<usize>,
     marked: Option<Range<usize>>,
@@ -91,6 +90,13 @@ pub(crate) struct Editor {
     background: Background,
     snapshot_focused: bool,
     hint: Option<SearchHint>,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Multiline,
+    Search,
+    Reason,
+    PullReason,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SearchHint {
@@ -115,8 +121,7 @@ impl Editor {
     pub(super) fn new(theme: Theme, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),
-            search: false,
-            reason: false,
+            mode: Mode::Multiline,
             text: String::new(),
             selection: 0..0,
             marked: None,
@@ -189,7 +194,7 @@ impl Editor {
     }
     pub(super) fn search(theme: Theme, text: String, cx: &mut Context<Self>) -> Self {
         Self {
-            search: true,
+            mode: Mode::Search,
             selection: text.len()..text.len(),
             text,
             ..Self::new(theme, cx)
@@ -228,9 +233,15 @@ impl Editor {
     }
     pub(super) fn reason_draft(theme: Theme, text: String, cx: &mut Context<Self>) -> Self {
         Self {
-            reason: true,
+            mode: Mode::Reason,
             ..Self::search(theme, text, cx)
         }
+    }
+    pub(super) fn pull_reason(theme: Theme, cx: &mut Context<Self>) -> Self {
+        let mut editor = Self::reason(theme, cx);
+        editor.focus = editor.focus.tab_stop(true);
+        editor.mode = Mode::PullReason;
+        editor
     }
     fn bytes(&self, r: Range<usize>) -> Range<usize> {
         byte(&self.text, r.start)..byte(&self.text, r.end)
@@ -252,7 +263,7 @@ impl Editor {
             .unwrap_or_else(|| self.selection.clone());
         let start = range.start;
         if self.text.get(range.clone()).is_some() {
-            if self.reason && text.contains(['\r', '\n']) {
+            if matches!(self.mode, Mode::Reason | Mode::PullReason) && text.contains(['\r', '\n']) {
                 self.text
                     .replace_range(range, &text.replace(['\r', '\n'], " "));
             } else {
@@ -320,10 +331,15 @@ impl Editor {
         )
     }
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        if self.mode == Mode::PullReason && k.key == "enter" && self.marked.is_none() {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
         if self.marked.is_some() {
             return;
         }
-        let k = &e.keystroke;
         let prev = self
             .text
             .get(..self.selection.start)
@@ -349,7 +365,7 @@ impl Editor {
             (Some(Shortcut::Cut), _) => {
                 self.cut_selection(cx);
             }
-            (_, "enter") if !self.search => {
+            (_, "enter") if self.mode == Mode::Multiline => {
                 self.insert(None, "\n", cx);
             }
             (_, "backspace" | "delete") => {
@@ -463,6 +479,30 @@ impl EntityInputHandler for Editor {
         )
     }
 }
+fn style_pull_reason(field: gpui::Div, t: Theme, focused: bool, empty: bool) -> gpui::Div {
+    field
+        .flex()
+        .items_center()
+        .h(px(32.))
+        .px_2()
+        .py_0()
+        .bg(rgb(t.chrome))
+        .border_color(rgb(if focused { t.accent } else { t.muted }))
+        .text_size(px(13.))
+        .whitespace_nowrap()
+        .when(empty, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left_2()
+                    .right_2()
+                    .truncate()
+                    .text_color(rgb(t.muted))
+                    .child("e.g. Recheck at narrow widths"),
+            )
+        })
+}
+
 impl Render for Editor {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.palette(docket_platform::THEME_SOURCE.appearance(w.appearance()));
@@ -501,8 +541,10 @@ impl Render for Editor {
             )
             .w_full()
             .map(crate::hit!("editor field"))
-            .when(!self.search, |d| d.min_h(px(52.)))
-            .when(self.search, |d| d.max_h(px(80.)).overflow_hidden())
+            .when(self.mode == Mode::Multiline, |d| d.min_h(px(52.)))
+            .when(self.mode != Mode::Multiline, |d| {
+                d.max_h(px(80.)).overflow_hidden()
+            })
             .p_2()
             .rounded_md()
             .border_1()
@@ -513,8 +555,11 @@ impl Render for Editor {
             }))
             .bg(rgb(t.background))
             .cursor_text()
+            .when(self.mode == Mode::PullReason, |d| {
+                style_pull_reason(d, t, focused, self.text.is_empty())
+            })
             .child(text);
-        self.paint_search_hints(field, t, focused, cx).child(
+        let field = self.paint_search_hints(field, t, focused, cx).child(
             canvas(
                 |_, _, _| (),
                 move |bounds, (), w, cx| {
@@ -538,7 +583,16 @@ impl Render for Editor {
             )
             .absolute()
             .inset_0(),
-        )
+        );
+        if self.mode == Mode::PullReason {
+            field
+                .id("pull-reason-field")
+                .role(gpui::Role::TextInput)
+                .aria_label("Reason (optional)")
+                .into_any_element()
+        } else {
+            field.into_any_element()
+        }
     }
 }
 #[cfg(test)]

@@ -139,6 +139,7 @@ struct OpenButton {
     key: SharedString,
     face: Stateful<Div>,
     theme: Theme,
+    placement: Placement,
 }
 
 impl RenderOnce for OpenButton {
@@ -149,13 +150,26 @@ impl RenderOnce for OpenButton {
             .clone();
         let show_tip = focus.is_focused(window) && window.last_input_was_keyboard();
         self.face.track_focus(&focus).when(show_tip, |d| {
-            d.child(gpui::deferred(
-                div()
+            let tip = cx.new(|_| Tip(OPEN.into(), self.theme));
+            let width = px(168.);
+            let overlay = match self.placement {
+                Placement::Board => div()
                     .absolute()
                     .right_0()
-                    .top_full()
-                    .child(cx.new(|_| Tip(OPEN.into(), self.theme))),
-            ))
+                    .bottom_full()
+                    .mb_1()
+                    .w(width)
+                    .child(tip),
+                Placement::Graph => div().absolute().left_0().top_0().child(
+                    gpui::anchored()
+                        .anchor(gpui::Anchor::BottomLeft)
+                        .offset(gpui::point(px(0.), px(-4.)))
+                        .snap_to_window_with_margin(px(8.))
+                        .child(div().w(width).child(tip)),
+                ),
+                Placement::Approvals => div().absolute().right_0().top_full().child(tip),
+            };
+            d.child(gpui::deferred(overlay))
         })
     }
 }
@@ -275,7 +289,8 @@ impl Shell {
                         {
                             w.prevent_default();
                             cx.stop_propagation();
-                            if !e.is_held && !busy {
+                            // Board and Graph use GPUI's keyboard click; don't activate the enclosing card.
+                            if matches!(placement, Placement::Approvals) && !e.is_held && !busy {
                                 s.focus_build(key_id.clone(), key_target.clone(), cx);
                             }
                         }
@@ -296,6 +311,7 @@ impl Shell {
                         key,
                         face,
                         theme: t,
+                        placement,
                     },
                 )))
             }
