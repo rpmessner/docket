@@ -1,3 +1,4 @@
+mod fitted;
 mod header_note;
 mod linked;
 mod order;

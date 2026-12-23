@@ -8,6 +8,7 @@ use crate::theme::Theme;
 use crate::{kit, model::Checkout};
 use std::collections::BTreeMap;
 mod actions;
+mod header;
 mod project_type;
 use gpui::{Div, div, prelude::*, rgb};
 
@@ -35,31 +36,10 @@ fn pull_block(
     t: Theme,
     color: u32,
     source: String,
-    screenshots: Option<Div>,
+    action: Option<header::Action>,
     kind: Option<&'static str>,
+    ticket: Option<&str>,
 ) -> Div {
-    let project = source.rsplit(" · ").next().unwrap_or_default();
-    let label = div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .text_size(gpui::px(11.5))
-        .text_color(rgb(t.muted))
-        .h(gpui::px(20.))
-        .child(t.mark(project))
-        .map(crate::hit!(source.clone()))
-        .child(div().min_w_0().truncate().child(source))
-        .children(kind.map(|name| project_type::label(t, name)));
-    let header = if let Some(button) = screenshots {
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(label.flex_1().min_w_0().truncate())
-            .child(button)
-    } else {
-        label
-    };
     div()
         .flex()
         .flex_col()
@@ -69,7 +49,7 @@ fn pull_block(
         .border_l(gpui::px(3.))
         .border_color(rgb(color))
         .p_3()
-        .child(header)
+        .child(header::render(t, source, kind, ticket, action))
 }
 fn pull_title_line(t: Theme, expanded: bool, title: impl IntoElement) -> Div {
     div()
@@ -200,12 +180,14 @@ fn pull_section(t: Theme, heading: String, compact: bool) -> Div {
 fn combined_pull_header(
     t: Theme,
     name: &str,
-    number: u64,
+    p: &Pull,
     target: &str,
     state: State,
     status: &str,
-    kind: Option<&'static str>,
+    ticket: Option<&str>,
 ) -> Div {
+    let number = p.number;
+    let kind = project_type::name(p);
     let color = pull_color(t, state);
     let icon = match state {
         State::Approved => Some(Icon::Approved),
@@ -236,12 +218,15 @@ fn combined_pull_header(
                 .min_w_0()
                 .text_size(gpui::px(11.5))
                 .text_color(rgb(t.muted))
+                .when(ticket.is_some(), Styled::flex_1)
+                .map(crate::hit!(format!("pull source #{number}")))
                 .child(t.mark(name))
                 .child(div().min_w_0().truncate().child(kind.map_or_else(
                     || format!("Local · {name} · GitHub · #{number}{target}"),
                     |kind| format!("Local · {name} · {kind} · GitHub · #{number}{target}"),
                 ))),
         )
+        .children(ticket.map(|id| crate::number::pull_header_copy(id, t)))
         .child(
             kit::status_receipt(t, status.into(), color, icon)
                 .map(crate::hit!(format!("Pull {name} #{number} {status}")))
@@ -433,9 +418,7 @@ impl Shell {
                 root.display(),
                 p.number
             )))
-            .when_some(repo.readable().and_then(|r| p.ticket_hint(r)), |row, id| {
-                crate::number::reveal(row, id, false, t)
-            })
+            .group("ticket-number")
             .border_l(gpui::px(3.))
             .border_color(rgb(color))
             .p_3()
@@ -447,17 +430,23 @@ impl Shell {
             .child(combined_pull_header(
                 t,
                 &name,
-                p.number,
+                p,
                 &target,
                 state,
                 status,
-                project_type::name(p),
+                repo.readable().and_then(|r| p.ticket_hint(r)),
             ))
             .children(merge_blocker_line(p, t, cx))
             .when(state != State::Release, |row| {
                 row.children(self.check_lines(p, t, false, cx))
             })
-            .child(div().line_clamp(2).text_ellipsis().child(p.title.clone()))
+            .child(
+                div()
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .map(crate::hit!(format!("pull title #{}", p.number)))
+                    .child(p.title.clone()),
+            )
             .children(compact_requirements(t, p))
             .children(self.evidence_panel(p, t, cx))
             .when_some(
@@ -924,9 +913,7 @@ impl Shell {
         };
         self.pull_row(repo, p, t, cx, false)
             .id(id)
-            .when_some(repo.readable().and_then(|r| p.ticket_hint(r)), |row, id| {
-                crate::number::reveal(row, id, false, t)
-            })
+            .group("ticket-number")
             .map(crate::hit!("pull row"))
             .map(crate::hit!(format!(
                 "Pull {} #{}",
@@ -1150,10 +1137,17 @@ impl Shell {
             .child(Pulls.plain(cx, if p.draft { "Draft" } else { "Open" }))
             .child(Pulls.plain(cx, format!("{} → {}", p.head, p.base)));
         let link = Self::github_link(t, format!("far-host-pull-{}", p.url), p.url.clone(), cx);
-        pull_block(t, color, source.to_owned(), Some(link), None)
-            .flex_none()
-            .child(pull_summary(title, meta))
-            .child(Pulls.plain(cx, p.url.clone()))
+        pull_block(
+            t,
+            color,
+            source.to_owned(),
+            Some(header::Action::Link(link)),
+            None,
+            None,
+        )
+        .flex_none()
+        .child(pull_summary(title, meta))
+        .child(Pulls.plain(cx, p.url.clone()))
     }
     fn pull_content(
         cx: &Context<Self>,
@@ -1282,7 +1276,13 @@ impl Shell {
             self.activate(crate::Event::ShowQuestions, Some(id.to_owned()), cx);
         }
     }
-    fn screenshot_button(&self, repo: &Checkout, p: &Pull, t: Theme, cx: &Context<Self>) -> Div {
+    fn screenshot_button(
+        &self,
+        repo: &Checkout,
+        p: &Pull,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> header::Action {
         let (label, failed, loading) = super::images::browser::label(p).map_or_else(
             || self.pulls.description.card_label(&repo.root, p),
             |label| (label, 0, false),
@@ -1294,38 +1294,45 @@ impl Shell {
         } else {
             kit::State::Rest
         };
-        #[cfg(test)]
-        let hit = label.clone();
-        let button = kit::secondary(t, ("screenshots", p.number), label, state)
-            .when(loading, |d| d.map(crate::hit!(hit)))
-            .h(gpui::px(28.))
-            .px(gpui::px(10.))
-            .text_size(gpui::px(12.))
-            .flex_row_reverse()
-            .child(Icon::Layers.draw(14., t.foreground))
+        let button = |id| {
+            kit::secondary(t, (id, p.number), label.clone(), state)
+                .h(gpui::px(28.))
+                .px(gpui::px(10.))
+                .text_size(gpui::px(12.))
+                .flex_row_reverse()
+                .child(Icon::Layers.draw(14., t.foreground))
+        };
+        let surround = |button| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .min_w_0()
+                .max_w(gpui::relative(0.78))
+                .mr_1()
+                // Borrow space from the card padding and gap without moving the title.
+                .my(gpui::px(-4.))
+                .child(button)
+                .when(failed > 0, |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.needs_you))
+                            .truncate()
+                            .child(format!("{failed} unavailable")),
+                    )
+                })
+        };
+        let control = button("screenshots")
+            .when(loading, |d| d.map(crate::hit!(label.clone())))
             .on_click(cx.listener(move |shell, _, w, cx| {
                 cx.stop_propagation();
                 shell.card_screenshots(&root, &url, w, cx);
             }));
-        // Borrow space from the card padding and gap without moving the title.
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .min_w_0()
-            .max_w(gpui::relative(0.78))
-            .mr_1()
-            .my(gpui::px(-4.))
-            .child(button)
-            .when(failed > 0, |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(t.needs_you))
-                        .truncate()
-                        .child(format!("{failed} unavailable")),
-                )
-            })
+        header::Action::Pictures {
+            control: surround(control),
+            probe: div().flex().child(surround(button("pictures-probe"))),
+        }
     }
 
     fn check_info(&self, t: Theme, name: &str, text: &'static str, color: u32) -> Div {
@@ -1477,12 +1484,14 @@ impl Shell {
             |c| c.decision(p),
         );
         let stripe = pull_color(t, state);
+        let ticket = repo.readable().and_then(|r| p.ticket_hint(r));
         let mut block = pull_block(
             t,
             stripe,
             format!("Local · {}", crate::model::name(&repo.root)),
             (!expanded && p.screenshots > 0).then(|| self.screenshot_button(repo, p, t, cx)),
             project_type::name(p),
+            ticket.filter(|_| !expanded),
         )
         .map(crate::hit!("measured pull"))
         .child(Self::pull_content(
@@ -1509,7 +1518,7 @@ impl Shell {
         if let Some(earlier) = cache.and_then(|c| c.stale(p, questions)) {
             block = block.child(earlier_receipt(t, self.pulls.earlier_label(&earlier)));
         }
-        if let Some(id) = repo.readable().and_then(|r| p.ticket_hint(r)) {
+        if let Some(id) = ticket {
             row = row
                 .child(
                     t.ticket_id_style(div().flex().items_center().gap_1(), false, cx)
