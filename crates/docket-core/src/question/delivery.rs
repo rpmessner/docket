@@ -1,5 +1,5 @@
 use super::{Asker, State, store::valid_question_id};
-use crate::herdr::{Terminal, query};
+use crate::herdr::{Caller, Terminal, query, query_with_caller};
 use std::{
     env, io,
     time::{Duration, Instant},
@@ -102,7 +102,7 @@ fn pull_notice_result(route: &crate::coordinator::Route, line: &str) -> Result<(
         return Err(DeliveryError::Invalid("Notice too long".into()));
     }
     let name = get(&address).map_err(DeliveryError::Refused)?.name;
-    guarded(&Asker { name, address }, &line, &line)
+    guarded(&Asker { name, address }, &line, &line, Caller::Inherit)
 }
 
 // Even a done agent can fall back to a shell. Limit forge identifiers to
@@ -284,7 +284,7 @@ fn tell(
         state.as_str()
     };
     let pointer = format!("[docket question {id}] {safe}.{suffix} Run: docket question show {id}");
-    guarded(&Asker { name, address }, &line, &pointer)
+    guarded(&Asker { name, address }, &line, &pointer, Caller::Inherit)
 }
 
 /// Deliver only after publication. Never retry an ambiguous timeout.
@@ -303,7 +303,7 @@ fn send_result(asker: &Asker, id: &str, state: State, message: &str) -> Result<(
         state.as_str()
     };
     let pointer = format!("[docket question {id}] {verb}. Run: docket question show {id}");
-    guarded(asker, message, &pointer)
+    guarded(asker, message, &pointer, Caller::Inherit)
 }
 
 /// The only non-question lines allowed on the unguarded resting-agent path.
@@ -373,6 +373,7 @@ pub(crate) fn pull_outcome(
         },
         &line,
         &line,
+        Caller::Inherit,
     )
 }
 
@@ -510,19 +511,32 @@ impl Wake {
                 return Err(DeliveryError::Invalid("invalid wake identifier".into()));
             }
         };
-        deliver(address, line, suffix)
+        deliver(address, line, suffix, self.caller())
+    }
+
+    fn caller(&self) -> Caller {
+        if matches!(self, Self::Granted { .. }) {
+            Caller::Omit
+        } else {
+            Caller::Inherit
+        }
     }
 }
 
 /// Append the route's suffix, refuse an oversized line, and paste it through the guard.
-fn deliver(address: String, mut line: String, suffix: &str) -> Result<(), DeliveryError> {
+fn deliver(
+    address: String,
+    mut line: String,
+    suffix: &str,
+    caller: Caller,
+) -> Result<(), DeliveryError> {
     line.push_str(suffix);
     // Never truncate an ID into a different valid ticket. The full queue remains on disk.
     if line.len() > 4096 {
         return Err(DeliveryError::Invalid("wake exceeds 4096 bytes".into()));
     }
     let name = get(&address).map_err(DeliveryError::Refused)?.name;
-    guarded(&Asker { name, address }, &line, &line)
+    guarded(&Asker { name, address }, &line, &line, caller)
 }
 
 pub(crate) fn owner_step(
@@ -545,10 +559,20 @@ pub(crate) fn owner_step(
     };
     let pointer = format!("[docket step {id}] {outcome}.{suffix} Run: docket step show {id}");
     let message = result.map(|text| format!("{pointer}\nResult: {text}"));
-    guarded(&asker, message.as_deref().unwrap_or(&pointer), &pointer)
+    guarded(
+        &asker,
+        message.as_deref().unwrap_or(&pointer),
+        &pointer,
+        Caller::Inherit,
+    )
 }
 
-fn guarded(asker: &Asker, message: &str, pointer: &str) -> Result<(), DeliveryError> {
+fn guarded(
+    asker: &Asker,
+    message: &str,
+    pointer: &str,
+    caller: Caller,
+) -> Result<(), DeliveryError> {
     use DeliveryError::{Refused, Uncertain};
     let terminal = get(&asker.address).map_err(Refused)?;
     if terminal.name != asker.name {
@@ -568,7 +592,7 @@ fn guarded(asker: &Asker, message: &str, pointer: &str) -> Result<(), DeliveryEr
     // Even without --wait, hc holds input for a person's draft (default 60s),
     // then can take ~5.2s to acknowledge an idle paste. Leave scheduling margin.
     let until = deadline(Duration::from_secs(75)).map_err(Refused)?;
-    query::<serde::de::IgnoredAny>(&args, until)
+    query_with_caller::<serde::de::IgnoredAny>(&args, until, caller)
         .map(|_| ())
         .map_err(|e| {
             if let Some(cause) = e.get_ref()
