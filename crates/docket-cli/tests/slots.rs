@@ -4183,6 +4183,149 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         );
     }
 
+    fn design_origin(home: &Path) {
+        assert!(
+            Command::new("git")
+                .current_dir(home)
+                .args([
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://github.com/test/apple.git"
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+
+    #[test]
+    fn a_choice_keeps_a_waiting_design_round_in_place() {
+        ordinary_question_keeps_design_place("choice");
+    }
+
+    #[test]
+    fn a_confirmation_keeps_a_waiting_design_round_in_place() {
+        ordinary_question_keeps_design_place("confirm");
+    }
+
+    fn ordinary_question_keeps_design_place(kind: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[("other-1", "working")]);
+        design_origin(&home);
+        go_design(&home);
+        go_design(&home);
+        let queue = || {
+            read(&home, &home)
+                .waiting
+                .into_iter()
+                .map(|row| (row.ticket, row.place))
+                .collect::<Vec<_>>()
+        };
+        let before = queue();
+        assert_eq!(before.len(), 2);
+        let id = &before[0].0;
+        assert_eq!(pickup(&home, &home, id), "waiting_for_slot");
+        let image = format!(
+            "https://github.com/test/apple/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/{id}/demo/a.png?raw=true"
+        );
+        let second = image.replace("a.png", "b.png");
+        let mut args = vec![
+            "question",
+            "new",
+            "--ticket",
+            id,
+            "--kind",
+            kind,
+            "--title",
+            "Verify fixture",
+            "--ask",
+            "Which fixture should we use for the check?",
+        ];
+        if kind == "choice" {
+            args.extend([
+                "--option",
+                "First",
+                "--option",
+                "Second",
+                "--evidence",
+                &image,
+                "--evidence",
+                &second,
+            ]);
+        }
+        ok(&home, &home, &args);
+        assert_eq!(queue(), before, "an open {kind} changed the queue");
+        assert_eq!(pickup(&home, &home, id), "waiting_for_slot", "{kind}");
+    }
+
+    #[test]
+    fn a_waiting_design_round_leaves_only_until_its_pick_is_withdrawn() {
+        #[derive(Deserialize)]
+        struct Proposal {
+            id: String,
+        }
+        #[derive(Deserialize)]
+        struct Ready {
+            id: String,
+            pickup: String,
+            why: String,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[("other-1", "working")]);
+        design_origin(&home);
+        let id = go_design(&home);
+        let before = read(&home, &home);
+        assert_eq!(before.waiting[0].ticket, id);
+        let image = format!(
+            "https://github.com/test/apple/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/{id}/badge/a.png?raw=true"
+        );
+        let options = format!(r#"{{"Blue":{{"badge":{{"after":"{image}"}}}},"Neither":{{}}}}"#);
+        let proposal: Proposal = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &[
+                "question",
+                "new",
+                "--ticket",
+                &id,
+                "--kind",
+                "design",
+                "--title",
+                "Pick a badge",
+                "--ask",
+                "Which badge should we show?",
+                "--option",
+                "Blue",
+                "--option",
+                "Neither",
+                "--evidence",
+                &image,
+                "--design-options",
+                &options,
+                "--json",
+            ],
+        ))
+        .unwrap();
+        assert_eq!(read(&home, &home).waiting, Vec::<Waiting>::new());
+        let rows: Vec<Ready> =
+            serde_json::from_slice(&ok(&home, &home, &["ready", "--go", "--json"])).unwrap();
+        let row = rows.iter().find(|row| row.id == id).unwrap();
+        assert_eq!(row.pickup, "needs_design");
+        assert_eq!(row.why, "pending");
+
+        ok(&home, &home, &["question", "withdraw", &proposal.id]);
+        assert_eq!(read(&home, &home).waiting[0].ticket, id);
+        assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+    }
+
     fn specify_with_legacy_label(home: &Path, id: &str) {
         let path = home.join("tickets").join(format!("{id}.md"));
         let body = std::fs::read_to_string(&path).unwrap().replace(
