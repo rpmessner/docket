@@ -1171,9 +1171,6 @@ esac"#,
             }
             assert_turn(root, "working", "building", None, 1);
         }
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        fixture(root);
         for (states, kind, pickup, running) in [
             ("done", "turn_ended", Some("turn_ended"), 0),
             ("idle", "turn_ended", Some("turn_ended"), 0),
@@ -1189,6 +1186,9 @@ esac"#,
             ("done working", "building", None, 1),
             ("working working", "building", None, 1),
         ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            fixture(root);
             assert_turn(root, states, kind, pickup, running);
         }
     }
@@ -1274,16 +1274,9 @@ esac"#,
                 "{states}"
             );
         }
-        // Since nwi.13 a build that started and stopped waits for its
-        // coordinator's finishing ask: it never comes back as a new start.
-        let history = root.join("docket/wait-history.jsonl");
-        let started = fs::read_to_string(history).is_ok_and(|text| {
-            text.lines()
-                .any(|line| line.contains(r#""event":"started""#) && line.contains(ROOT))
-        });
         assert_eq!(
             capacity.next.iter().any(|id| id == ROOT),
-            matches!(pickup, Some("unclaimed" | "granted")) && !started,
+            matches!(pickup, Some("unclaimed" | "granted")),
             "{states}"
         );
     }
