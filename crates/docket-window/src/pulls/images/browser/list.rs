@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui::{
     AnyElement, App, Bounds, Div, Pixels, Point, UniformListDecoration, WeakEntity, Window, div,
-    img, prelude::*, px, rgb,
+    img, prelude::*, px, rems, rgb,
 };
 use std::{collections::BTreeSet, ops::Range, sync::Arc};
 
@@ -71,6 +71,8 @@ fn scrollbar(scroll: gpui::UniformListScrollHandle, t: Theme) -> impl IntoElemen
     .w(px(4.))
 }
 
+const ROW_GUTTER: gpui::Rems = rems(1.);
+
 struct Visible {
     shell: WeakEntity<Shell>,
     id: Arc<()>,
@@ -80,10 +82,10 @@ struct Visible {
 impl UniformListDecoration for Visible {
     fn compute(
         &self,
-        range: Range<usize>,
-        _: Bounds<Pixels>,
-        _: Point<Pixels>,
-        _: Pixels,
+        virtual_rows: Range<usize>,
+        bounds: Bounds<Pixels>,
+        offset: Point<Pixels>,
+        row_height: Pixels,
         _: usize,
         w: &mut Window,
         cx: &mut App,
@@ -92,22 +94,33 @@ impl UniformListDecoration for Visible {
         let id = Arc::clone(&self.id);
         let wanted: BTreeSet<_> = self
             .rows
-            .get(range.clone())
+            .get(virtual_rows.clone())
             .unwrap_or_default()
             .iter()
             .flat_map(ChangeRow::urls)
             .cloned()
             .collect();
+        let gutter = ROW_GUTTER.to_pixels(w.rem_size());
+        let top = -offset.y;
+        let bottom = [top, bounds.size.height].into_iter().sum::<Pixels>();
+        let mut shown = virtual_rows.filter(|i| {
+            let card_top = row_height * *i;
+            let card_bottom = row_height * i.saturating_add(1) - gutter;
+            card_top.max(top) < card_bottom.min(bottom)
+        });
+        let visible = shown.next().map_or(0..0, |first| {
+            first..shown.next_back().unwrap_or(first).saturating_add(1)
+        });
         if shell.upgrade().is_some_and(|shell| {
             shell
                 .read(cx)
                 .pulls
                 .picture_browser
                 .as_ref()
-                .is_some_and(|browser| browser.visible != range || browser.wanted != wanted)
+                .is_some_and(|browser| browser.visible != visible || browser.wanted != wanted)
         }) {
             w.defer(cx, move |_, cx| {
-                drop(shell.update(cx, |s, cx| s.want_pictures(&id, wanted, Some(range), cx)));
+                drop(shell.update(cx, |s, cx| s.want_pictures(&id, wanted, Some(visible), cx)));
             });
         }
         div().into_any_element()
@@ -234,6 +247,15 @@ impl Shell {
         let failed = visible_states
             .filter(|state| matches!(state, SlotState::Retryable | SlotState::Unavailable))
             .count();
+        let label = if browser.visible.is_empty() {
+            format!("{total} changes")
+        } else {
+            format!(
+                "Showing {}–{} of {total}",
+                browser.visible.start.saturating_add(1),
+                browser.visible.end
+            )
+        };
         div()
             .flex()
             .flex_wrap()
@@ -245,15 +267,8 @@ impl Shell {
             .border_color(rgb(t.border))
             .text_sm()
             .text_color(rgb(t.muted))
-            .child(if browser.visible.is_empty() {
-                format!("{total} changes")
-            } else {
-                format!(
-                    "Showing {}–{} of {total}",
-                    browser.visible.start.saturating_add(1),
-                    browser.visible.end
-                )
-            })
+            .map(crate::hit!(label.clone()))
+            .child(label)
             .when(loading > 0 || failed > 0, |d| {
                 d.child(
                     [
@@ -389,7 +404,7 @@ impl Shell {
             )
             .on_click(cx.listener(move |s, _, w, cx| s.open_pull_comparison(i, w, cx)));
         Some(
-            div().h(row_height).pb_4().child(
+            div().h(row_height).pb(ROW_GUTTER).child(
                 div()
                     .size_full()
                     .rounded(px(9.))
