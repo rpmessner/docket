@@ -932,7 +932,7 @@ fn key(bounds: &Bounds, sys: &Sys, lines: &[WaitLine]) -> String {
         replayed.built
     )
     .unwrap();
-    for (ticket, past) in collision_past(lines, &[]) {
+    for (ticket, past) in collision_past(lines, &[], &BTreeMap::new()) {
         let newer_start = sys.world.prepared.as_ref().is_some_and(|prepared| {
             past.last_start_index
                 .is_some_and(|index| index >= prepared.history_len)

@@ -286,6 +286,17 @@ impl LoopRecord {
                 })
     }
 
+    /// Dispatch's most recent first-build preparation, not a round or repin.
+    pub(crate) fn prepared_at(&self) -> Option<jiff::Timestamp> {
+        let entry = self.stage_log.iter().rfind(|entry| {
+            entry.kind == "stage"
+                && entry.from.as_deref() == Some("select")
+                && entry.to.as_deref() == Some("prepare")
+                && entry.graph.as_deref() == Some("allowed")
+        })?;
+        entry.at.parse().into_iter().next()
+    }
+
     /// The destination and off-graph flag of the last stage move. Events do not move a build.
     #[must_use]
     pub fn current_stage(&self) -> Option<(&str, bool)> {
