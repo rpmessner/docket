@@ -953,6 +953,11 @@ impl Theme {
         cx: &Context<Shell>,
     ) -> Div {
         let approved = crate::go::wording(card.ticket).label.is_some();
+        let id = &card.ticket.id;
+        let show_copy = card
+            .compact
+            .as_ref()
+            .is_some_and(|label| !label.starts_with(id));
         div()
             .flex()
             .items_center()
@@ -966,16 +971,22 @@ impl Theme {
                     d.child(Icon::Approved.draw(15., self.color(State::Ready)))
                 }))
             })
+            .when(compact && show_copy, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(28.))
+                        .child(crate::number::beside_number(id, self)),
+                )
+            })
             .child(
                 self.ticket_id_style(div().min_w_0(), true, cx)
-                    .child(Board.plain(cx, card.ticket.id.clone())),
+                    .child(Board.plain(cx, id.clone())),
             )
-            .when(
-                card.compact
-                    .as_ref()
-                    .is_some_and(|label| !label.starts_with(&card.ticket.id)),
-                |d| d.child(crate::number::beside_number(&card.ticket.id, self)),
-            )
+            .when(!compact && show_copy, |d| {
+                d.child(crate::number::beside_number(id, self))
+            })
     }
 
     fn card(

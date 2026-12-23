@@ -4372,6 +4372,32 @@ fn check_limit_prompt(s: &mut Session, width: f32) {
     s.hit(label);
 }
 
+fn check_slot_card_copy(s: &mut Session, width: f32) {
+    let copy = s.bounds("Copy number test-1.42");
+    let (id, title) = s.app.update(|cx| {
+        let text = &cx.global::<super::TextTargets>().0;
+        (
+            text["test-1.42"].bounds(),
+            text["Export the weekly report"].bounds(),
+        )
+    });
+    assert!(
+        title.top() > id.top() && title.top() <= id.top() + gpui::px(22.),
+        "{width}px: title {title:?} should start on the line after the ticket ID {id:?}"
+    );
+    if width < 800. {
+        assert!(
+            copy.top() < id.top() && copy.left() > title.left(),
+            "narrow Copy {copy:?} belongs beside the marks, above the ID {id:?}"
+        );
+    } else {
+        assert!(copy.left() >= id.right() && copy.top() < title.top());
+    }
+    let selection = s.state().ticket_selection;
+    s.copy_number("test-1.42");
+    assert_eq!(s.state().ticket_selection, selection);
+}
+
 fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
     let mut full = Model::read(config);
     full.limits.global = Some(1);
@@ -4386,26 +4412,27 @@ fn check_slot_rows(s: &mut Session, config: &Path, width: f32) {
     assert!(blocked.right() < ready.left());
     assert!(ready.right() < slot.left());
     assert!(slot.right() < building.left());
-    assert_eq!(s.bounds("test-4").right(), slot.right());
+    assert_eq!(s.bounds("test-1.42").right(), slot.right());
     assert_eq!(s.bounds("test-2").right(), blocked.right());
     let reason = if width < 800. {
         "Slot wait"
     } else {
         "Waiting for a slot"
     };
-    s.bounds(&format!("board test-4 · {reason}"));
+    s.bounds(&format!("board test-1.42 · {reason}"));
     pickup_shot(s, width, "full");
+    check_slot_card_copy(s, width);
     s.hit("Blocked only");
     s.bounds("test-2");
-    assert!(!s.visible("test-4"));
+    assert!(!s.visible("test-1.42"));
     assert!(!s.visible("Slot wait (1)"));
     s.hit("Blocked only");
     install_with_limits(s, Model::read(config));
     pickup_shot(s, width, "board");
     assert!(!s.visible("Slot wait (0)"));
     assert!(!s.visible("Slot wait (1)"));
-    s.bounds("board test-4 · Builds: set limit");
-    assert_eq!(s.bounds("test-4").origin.x, s.bounds("test-2").origin.x);
+    s.bounds("board test-1.42 · Builds: set limit");
+    assert_eq!(s.bounds("test-1.42").origin.x, s.bounds("test-2").origin.x);
     if width > 1000. {
         s.hit("Show decisions");
     }
@@ -4431,7 +4458,7 @@ fn pickup_rows() {
             ("test-1.1", "Make the ticket list searchable"),
             ("test-2", "Add keyboard navigation"),
             ("test-3", "Group related notes"),
-            ("test-4", "Export the weekly report"),
+            ("test-1.42", "Export the weekly report"),
         ] {
             docket_core::Repository::write(&root, |repo| {
                 let mut ticket = repo.get("test-1.1").unwrap().clone();
@@ -4476,15 +4503,15 @@ fn pickup_rows() {
             "building test-1.1",
             "waiting on you test-2",
             "held test-3",
-            "waiting for a slot test-4",
+            "waiting for a slot test-1.42",
         ] {
             s.bounds(label);
         }
         let state = s.state();
         assert_eq!(state.stalled_by_repo[&root], 0);
-        assert!(state.pickup_by_repo[&root]["test-4"].warning.is_none());
+        assert!(state.pickup_by_repo[&root]["test-1.42"].warning.is_none());
         assert_eq!(
-            state.pickup_by_repo[&root]["test-4"].pickup,
+            state.pickup_by_repo[&root]["test-1.42"].pickup,
             "waiting_for_slot"
         );
         check_limit_prompt(&mut s, width);
