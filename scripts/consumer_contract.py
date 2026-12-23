@@ -12,21 +12,40 @@ def valid_version(version):
     return type(version) is int and 0 < version <= MAX_VERSION
 
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('duplicate declaration field')
+    return fields
+
+
 def declaration_version(path):
+    launcher = path.name == 'launcher.json'
+    # The launcher declaration can carry a full executable path; match the Rust reader's limit.
+    limit = 8192 if launcher else 256
     try:
         if not path.is_file():
             return None
         with path.open('rb') as source:
-            raw = source.read(257)
-        if len(raw) <= 256:
-            # Reject ambiguous duplicate version fields, like Rust's declaration reader.
-            pairs = json.loads(raw.decode('utf-8'), object_pairs_hook=tuple)
-            if (isinstance(pairs, tuple) and len(pairs) == 1 and pairs[0][0] == 'version'
-                    and valid_version(pairs[0][1])):
-                return pairs[0][1]
+            raw = source.read(limit + 1)
+        if len(raw) > limit:
+            return None
+        fields = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_fields)
+        if not isinstance(fields, dict) or not valid_version(fields.get('version')):
+            return None
+        if launcher:
+            if fields.keys() - {'version', 'issue_chat', 'executable'}:
+                return None
+            if type(fields.get('issue_chat', False)) is not bool:
+                return None
+            executable = fields.get('executable')
+            if executable is not None and not isinstance(executable, str):
+                return None
+        elif fields.keys() != {'version'}:
+            return None
+        return fields['version']
     except (OSError, ValueError, RecursionError):
-        pass
-    return None
+        return None
 
 
 def behind(contract):
