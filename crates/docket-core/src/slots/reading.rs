@@ -2418,6 +2418,18 @@ fn paused_tickets(seen: &Seen<'_>, occupied: &[Occupied]) -> Vec<String> {
         .collect()
 }
 
+fn waiting_jobs(records: &BTreeMap<String, Record>, open: &Open<'_>) -> Vec<Job> {
+    records
+        .iter()
+        .filter(|(_, record)| record.state == State::Waiting)
+        .filter_map(|(id, record)| {
+            let mut job = open.job(id, record.job)?.clone();
+            job.kind = record.job;
+            Some(job)
+        })
+        .collect()
+}
+
 /// Rank the waiting jobs into free slots and report the read.
 fn rank_and_report(
     replayed: Replayed,
@@ -2426,16 +2438,7 @@ fn rank_and_report(
     open: &Open<'_>,
     read: CollisionRead<'_>,
 ) -> Reading {
-    let waiting: Vec<_> = replayed
-        .records
-        .iter()
-        .filter(|(_, record)| record.state == State::Waiting)
-        .filter_map(|(id, record)| {
-            let mut job = open.job(id, record.job)?.clone();
-            job.kind = record.job;
-            Some(job)
-        })
-        .collect();
+    let waiting = waiting_jobs(&replayed.records, open);
     let SlotUse {
         mut occupied,
         self_builds,
