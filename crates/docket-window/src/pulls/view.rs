@@ -1007,7 +1007,7 @@ impl Shell {
                     } else {
                         Event::SendBack
                     };
-                    self.send_back(root, &pull, event, cx);
+                    self.send_back(root, &pull, event, "", cx);
                 }
             }
             Action::OpenTicket

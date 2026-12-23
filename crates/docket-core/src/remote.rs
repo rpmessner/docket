@@ -303,6 +303,8 @@ pub struct PullDetails {
     pub signed_review: Option<crate::pull::signed::SignedReview>,
     pub fix_version: Option<String>,
     pub sent_back: Option<crate::pull::sent_back::Record>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_back_receipt: Option<crate::pull::sent_back::Receipt>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
