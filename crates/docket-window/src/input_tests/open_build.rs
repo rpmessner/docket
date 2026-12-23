@@ -211,7 +211,7 @@ fn build_shortcut_enter_focuses_herdr_once() {
             keystroke: gpui::Keystroke::parse("enter").unwrap(),
         }));
         assert_eq!(
-            fs::read_to_string(&focused).unwrap_or_default(),
+            fs::read_to_string(&focused).expect("Enter should record a Herdr focus call"),
             "do agent.focus --terminal t7\n",
             "{pane}: one Enter"
         );
