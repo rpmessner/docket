@@ -269,6 +269,8 @@ pub struct StaleHold {
     #[serde(skip_serializing_if = "Option::is_none")]
     condition: Option<crate::pickup::ConditionKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    waits_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     reset_at: Option<String>,
 }
 
@@ -350,6 +352,8 @@ pub fn board_account_slotted(
                 pull_request_is_the_ask: beside_pull.then_some(true),
                 clearable: clearable.then_some(true),
                 condition: clearable.then(|| hold.condition()).flatten(),
+                waits_on: matches!(hold.kind(), Some(crate::pickup::HoldKind::Until(_)))
+                    .then(|| hold.waits_on.clone()),
                 reset_at: clearable
                     .then(|| hold.recheck.as_ref().and_then(|r| r.reset_at.clone()))
                     .flatten(),
