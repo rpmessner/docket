@@ -2178,7 +2178,7 @@ esac
         assert!(
             out.status.success(),
             "{}",
-            String::from_utf8_lossy(&out.stderr)
+            String::from_utf8(out.stderr).unwrap()
         );
         let sends = std::fs::read_to_string(home.join("sends")).unwrap();
         assert_eq!(
