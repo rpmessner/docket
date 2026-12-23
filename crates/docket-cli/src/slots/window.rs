@@ -228,7 +228,7 @@ fn observe(
         .global
         .map(|total| allocation_of(total, settings, usage));
     let slots = match slots {
-        Slots::Ranked(reading) => SlotReading::Ranked(reading),
+        Slots::Ranked(reading) => SlotReading::Ranked(*reading),
         Slots::Paused(error) => SlotReading::paused(&error),
         Slots::Unranked | Slots::Refused(_) => SlotReading::Loading,
     };
@@ -340,7 +340,7 @@ mod tests {
             let Slots::Ranked(reading) = slots else {
                 panic!("expected rank: {slots:?}");
             };
-            reading
+            *reading
         }
 
         fn grant_and_settle(&mut self) {

@@ -248,6 +248,7 @@ fn rank_claim(s: &mut Session, stopped: bool) {
             working: &[String::from("harbor-11")].into(),
             live_builds: &[(String::from("harbor-11"), None)].into(),
             running: &running,
+            owner_stopped: &BTreeSet::new(),
             startable: &[Job {
                 ticket: "harbor-02".into(),
                 project: "harbor".into(),

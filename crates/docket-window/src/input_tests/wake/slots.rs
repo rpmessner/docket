@@ -309,6 +309,7 @@ fn observe(
             working: &working,
             live_builds: &working.iter().map(|id| (id.clone(), None)).collect(),
             running: &running,
+            owner_stopped: &BTreeSet::new(),
             startable: &jobs,
             specified: &BTreeSet::new(),
             staying: &[],

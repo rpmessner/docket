@@ -3,6 +3,7 @@ stateDiagram-v2
     Stopped --> Waiting: BecomesStartable / LogStartable, LogWaiting
     NotStartable --> Waiting: FinishingAsked / LogStartable, LogWaiting
     Stopped --> Waiting: FinishingAsked / LogStartable, LogWaiting
+    Paused --> Waiting: FinishingAsked / LogStartable, LogWaiting
     Waiting --> Granted: Ranked / LogGranted, Notify
     Waiting --> Waiting: CollisionBlocked
     Waiting --> Granted: Admitted / LogGranted, ReserveClaim, Notify
@@ -25,8 +26,12 @@ stateDiagram-v2
     Granted --> Waiting: Lapsed / LogLapsed, PauseProject, ReleaseReservation
     Granted --> NotStartable: Left / LogLeft, ReleaseReservation, Rerank
     Running --> Stopped: Freed / LogFreed, Rerank
+    NotStartable --> Paused: OwnerPaused / LogOwnerPaused
+    Stopped --> Paused: OwnerPaused / LogOwnerPaused
     Stopped --> Done: Finished
+    Paused --> Done: Finished
     Stopped --> Running: LaunchTurnWorking / LogContinued
     NotStartable --> Running: TurnWorking / LogStarted, LogUngranted, Warn
     Waiting --> Running: TurnWorking / LogStarted, LogUngranted, Warn
     Stopped --> Running: TurnWorking / LogStarted, LogUngranted, Warn
+    Paused --> Running: TurnWorking / LogStarted, LogUngranted, Warn
