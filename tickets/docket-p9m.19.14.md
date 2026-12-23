@@ -2,7 +2,7 @@
 id: docket-p9m.19.14
 title: "A records pull request that only carries tickets/ blocks code builds as an unknown footprint"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in #524: records never collide, and open pull requests use the forge's file list for their footprint"
+stage: "end"
 ---
 
 ## For you

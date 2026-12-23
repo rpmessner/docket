@@ -2,7 +2,7 @@
 id: docket-p9m.19.15
 title: "Carrying a ticket's file in a records pull request marks the ticket in review and stalls its next build"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-22
+close_reason: "Merged in #522: a records pull request no longer marks the tickets it carries as in review"
+stage: "end"
 ---
 
 ## For you
