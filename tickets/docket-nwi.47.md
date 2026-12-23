@@ -2,7 +2,7 @@
 id: docket-nwi.47
 title: "Consumer contract v1: list the capacity and stalled fields dispatch reads"
 type: task
-status: in_progress
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: ["docket-nwi.33","docket-nwi.41"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #533 as a78ace7552cc04d0065e6a2dbed4e92b826149fb"
+stage: "end"
 ---
 
 ## For you

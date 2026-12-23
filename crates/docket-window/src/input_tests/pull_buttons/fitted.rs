@@ -13,17 +13,17 @@ fn pull_card_ends_one_padding_below_its_content() {
             if all {
                 select_all(&mut s);
             }
-            for (state, last_line) in [
+            for (state, last_content) in [
                 ("ready", "Send back is available only for blockers"),
-                ("sent", "pull reason"),
+                ("sent", "sent-back buttons"),
             ] {
                 show(&mut s, &[state], false);
                 let card = s.bounds("pull row");
-                let content = s.bounds(last_line);
+                let content = s.bounds(last_content);
                 assert_eq!(
                     card.bottom() - content.bottom(),
                     px(12.),
-                    "{width} all={all} {state}: space below {last_line}"
+                    "{width} all={all} {state}: space below {last_content}"
                 );
             }
         }
