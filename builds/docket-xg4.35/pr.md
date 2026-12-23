@@ -1,58 +1,48 @@
 ## Summary
 
 Tickets: docket-xg4.35
-Design: docket-xg4.35 docket-q-681db17f21d1a7b4 d2200fc7cf1f507bed090d5e0a871a330008810722f1fe53be37cb2b512f6e7f Fitted
-Visual change: docket-xg4.35/per-repo-658-light: in the per-project list, cards end 12 px after their own content, with no empty band under the action row.
-Visual change: docket-xg4.35/per-repo-658-dark: in the per-project list, cards end 12 px after their own content, with no empty band under the action row.
-Visual change: docket-xg4.35/per-repo-1198-light: in the per-project list, cards end 12 px after their own content, with no empty band under the action row.
-Visual change: docket-xg4.35/per-repo-1198-dark: in the per-project list, cards end 12 px after their own content, with no empty band under the action row.
-Visual change: docket-xg4.35/per-repo-658-light-hover: in the per-project list, on hover, Copy number shows in the header without covering the title.
-Visual change: docket-xg4.35/all-projects-658-light: in All projects, cards end 12 px after their own content, with no empty band under the action row.
-Visual change: docket-xg4.35/all-projects-658-dark: in All projects, cards end 12 px after their own content, with no empty band under the action row.
-Visual change: docket-xg4.35/all-projects-1198-light: in All projects, cards end 12 px after their own content, with no empty band under the action row.
-Visual change: docket-xg4.35/all-projects-1198-dark: in All projects, cards end 12 px after their own content, with no empty band under the action row.
-Visual change: docket-xg4.35/all-projects-658-dark-hover: in All projects, on hover, Copy number shows in the header without covering the title.
+Design: docket-xg4.35 docket-q-a70c8b1920956c98 892e737a0eb8e014ddbe700c9d5ba16932680c08621a139de73963c1f6685069 Copy icon
+Visual change: docket-xg4.35/personal-1198-dark: waiting and sent-back cards each lose the 29 px empty band; Copy number sits in the header
+Visual change: docket-xg4.35/personal-658-light: the same at 658; the review chip still wraps below the gate chip
+Visual change: docket-xg4.35/minimum-pane: at the narrowest pane, Copy number becomes an icon just left of Pictures, which keeps its 16 px inset
+Visual change: docket-xg4.35/copy-tooltip: hovering the icon shows "Copy number" without changing the card's height
 
-Pull request cards left an empty band under the action row: the hidden Copy number control still took up layout space. Cards now end after their own content, and Copy number lives in the header.
+Pull request cards left an empty band under the action row, because the hidden Copy number control still took up layout space. Cards now end 12 px after their own content, and Copy number lives in the header.
 
 ```diff
  pull request card
-   header           project · #N title
-+                   Copy number (right side; shows on hover or focus)
+   header           project · #N title · [Pictures]
++                   Copy number: text button when it fits, else an icon left of Pictures
++                   (measured from the header's laid-out width; no window breakpoint)
    action row
--  [hidden Copy number still in layout]   -> 29-41 px empty band
+-  [hidden Copy number still in layout]   -> 29 px empty band
 +  12 px padding, then the card ends
 ```
 
+The icon is a named, focusable button. Enter and Space copy the ticket number without opening the card, and hover shows "Copy number". Cards without Pictures keep their existing Copy number layout.
+
+## Try it
+
+After installing, open Pull requests and narrow the pane with the split. On a ticket-linked card with Pictures, the text "Copy number" turns into an icon once it no longer fits. Hover or Tab to it: Enter copies the ticket number, and the card doesn't get taller.
+
 ## Evidence
 
-Made-up data, native window; 658 and 1198 wide, light and dark.
+Captured: 679b574191c8939b34a607dca786712578865c73 f07b6619b3e86b00d17314a12d3fe8d12168e140
 
-Captured: 9d4c274f6ca2c06c0f2a86c626ce7ad56c5a7cfc 270aa62a8fe949f9f692c04f73e98f243d0c5ce2
+Captured in a private headless Sway with made-up projects and a stub forge, at 1198 dark and 658 light, plus the minimum pane width. All four after crops match the picked pictures exactly (`magick compare -metric AE` 0), and so do the three before crops.
 
-| Change | Before | After |
-| --- | --- | --- |
-| docket-xg4.35/per-repo-658-light | ![before](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/per-repo-658-light/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/per-repo-658-light/after.png?raw=true) |
-| docket-xg4.35/per-repo-658-dark | ![before](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/per-repo-658-dark/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/per-repo-658-dark/after.png?raw=true) |
-| docket-xg4.35/per-repo-1198-light | ![before](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/per-repo-1198-light/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/per-repo-1198-light/after.png?raw=true) |
-| docket-xg4.35/per-repo-1198-dark | ![before](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/per-repo-1198-dark/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/per-repo-1198-dark/after.png?raw=true) |
-| docket-xg4.35/per-repo-658-light-hover | ![before](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/per-repo-658-light-hover/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/per-repo-658-light-hover/after.png?raw=true) |
-| docket-xg4.35/all-projects-658-light | ![before](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/all-projects-658-light/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/all-projects-658-light/after.png?raw=true) |
-| docket-xg4.35/all-projects-658-dark | ![before](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/all-projects-658-dark/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/all-projects-658-dark/after.png?raw=true) |
-| docket-xg4.35/all-projects-1198-light | ![before](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/all-projects-1198-light/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/all-projects-1198-light/after.png?raw=true) |
-| docket-xg4.35/all-projects-1198-dark | ![before](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/all-projects-1198-dark/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/all-projects-1198-dark/after.png?raw=true) |
-| docket-xg4.35/all-projects-658-dark-hover | ![before](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/all-projects-658-dark-hover/before.png?raw=true) | ![after](https://github.com/rpmessner/docket/blob/f5923c54a7f22789ab5d0f3bf146433705b44c0d/docket-xg4.35/all-projects-658-dark-hover/after.png?raw=true) |
-
-- **Before:** the rendered regression measured 41.5 px below the blocker note at 658 and 33.5 px above the header, against 12.
-  **After:** 12 px in both places; the 5 Fitted tests and 31 pull request button tests pass, and keyboard focus still reaches Copy number.
-- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at 270aa62a on base 9d4c274f.
+- **Before:** the Pictures inset regression reproduced at a 90% split (5.5 px, not 16), and the two new render tests failed before the icon existed.
+- **After:**
+  - All 45 pull request button tests pass, including the seven Fitted ones. They cover switching back to text after widening, focus, Enter and Space copying, and clearance beside Pictures.
+  - The gate passed at the head after main was merged.
+- **Not verified:** a live forge, and a macOS window.
 
 ## Merge Danger
 
 **Door:** two-way
 
-**Blast Radius:** pull request cards
+**Blast Radius:** pull-request-cards
 
-Layout only; what each button does is unchanged.
+Cards get shorter, so more fit on screen; the content and actions are unchanged.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
