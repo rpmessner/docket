@@ -154,7 +154,7 @@ mod tests {
     fn dock_finds_gh_outside_the_inherited_path() {
         let dock = tempfile::tempdir().unwrap();
         let brew = tempfile::tempdir().unwrap();
-        executable_fixture::install(&brew.path().join("gh"), "echo '[]'");
+        executable_fixture::install(&brew.path().join("gh"), "echo '[]'").expect("install fake gh");
         let cmd = mac_command(
             "gh",
             Some(dock.path().as_os_str()),
@@ -187,7 +187,8 @@ mod tests {
     'remote get-url -- upstream') echo git@github.com:demo/app.git;;
     *) exit 1;;
 esac"#,
-        );
+        )
+        .expect("install fake git");
         assert_eq!(read().as_deref(), Some("git@github.com:demo/app.git"));
     }
 

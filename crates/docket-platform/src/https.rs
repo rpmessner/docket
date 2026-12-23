@@ -145,7 +145,7 @@ mod tests {
 
     fn script(dir: &Path, body: &str) -> std::path::PathBuf {
         let path = dir.join("fake-curl");
-        executable_fixture::install(&path, body);
+        executable_fixture::install(&path, body).expect("install fake curl");
         path
     }
 
