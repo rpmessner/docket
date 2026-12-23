@@ -598,6 +598,63 @@ pub(crate) static COMMANDS: &[Command] = &[
         TICKET
     ),
     command!(
+        Read,
+        "instruction",
+        "Record and read typed build instructions.",
+        "abandon | list | outcome",
+        "An owner can confirm abandonment in Questions. Docket never retires the build.",
+        &[],
+        ["instruction --help", "instruction list --json"],
+        "JSON instruction records."
+    ),
+    command!(
+        Write,
+        "instruction abandon",
+        "Ask the owner whether to abandon the current build.",
+        "TICKET --reason TEXT [--json]",
+        "Run in the main checkout. Only accepting the question authorizes abandonment.",
+        &[(
+            "--reason",
+            "TEXT",
+            "Required. Why you are asking to abandon the build."
+        )],
+        [
+            "instruction abandon app-1 --reason 'Scope changed' --json",
+            "instruction abandon app-2 --reason 'No longer needed'"
+        ],
+        "A JSON object with the question id."
+    ),
+    command!(
+        Read,
+        "instruction list",
+        "Read typed instructions (currently abandon).",
+        "[TICKET] [--json]",
+        "Run in the main checkout. Omit TICKET to read all accepted and handled instructions.",
+        &[],
+        ["instruction list --json", "instruction list app-1 --json"],
+        "A JSON array of instruction records."
+    ),
+    command!(
+        Write,
+        "instruction outcome",
+        "Record that a typed instruction was handled.",
+        "ID --acceptance TOKEN --detail TEXT [--json]",
+        "Run in the main checkout. Record once, after verifying the result. This does not run the instruction.",
+        &[
+            (
+                "--acceptance",
+                "TOKEN",
+                "Required. Copy acceptance from instruction list."
+            ),
+            ("--detail", "TEXT", "Required. What the runner verified.")
+        ],
+        [
+            "instruction outcome --help",
+            "instruction outcome app-q-0123456789abcdef --acceptance '2026-12-21T12:00:00Z#1' --detail 'Retirement confirmed' --json"
+        ],
+        "One JSON instruction record with state handled."
+    ),
+    command!(
         Write,
         "close",
         "Close a ticket with a reason.",
@@ -719,15 +776,15 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Write,
         "slot redeem",
-        "Consume one enforced grant before launching.",
+        "Consume one slot grant before launching.",
         "<id> <job> <grant-id> [--self]",
-        "Use job and admission.id from capacity --json. Start only after success, on the returned target tip. For a terminal launch, carry admission.id as the Herdr docket.launch label. With --self the slot becomes running immediately.",
-        &[("--self", "", "Take the checked grant as a self build.")],
+        "Use job and id from the grant in capacity --json. Start only after success. Carry launch.id as the Herdr docket.launch label. If launch.admission is present, start on its target tip. With --self the slot becomes running immediately.",
+        &[("--self", "", "Take the grant as a self build.")],
         [
             "slot redeem app-1 new 42 --json",
             "slot redeem app-1 fix_round 42 --self --json"
         ],
-        "The launch identity and checked target tip, or the running self build."
+        "The launch identity and, with collision enforcement, the checked target tip; or the running self build."
     ),
     command!(
         Write,
