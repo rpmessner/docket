@@ -8,6 +8,7 @@ fn required(kind: TicketType, heading: &str) -> bool {
 }
 
 const VISUAL: &str = "## Visual change";
+const LEGACY_VISUAL_PROMPT: &str = "Yes or No";
 pub const PARTS: [(&str, &str); 7] = [
     ("## For you", "What will you see or be able to do?"),
     ("## Why now", "What makes it worth doing now?"),
@@ -55,6 +56,10 @@ pub struct Verdict {
 
 #[must_use]
 pub fn check(ticket: &crate::Ticket) -> Verdict {
+    inspect(ticket).0
+}
+
+fn inspect(ticket: &crate::Ticket) -> (Verdict, Option<&'static str>) {
     let mut parts = PARTS.map(|(heading, prompt)| Part {
         heading,
         prompt,
@@ -67,7 +72,14 @@ pub fn check(ticket: &crate::Ticket) -> Verdict {
     let mut answers = Vec::new();
     let mut visual = None;
     let mut visual_gap = None;
+    let mut visual_line_error = None;
     for part in parts {
+        if part.heading == VISUAL {
+            visual_line_error = part
+                .entries
+                .iter()
+                .find_map(|(_, text)| bad_visual_line(text.trim()));
+        }
         if let [(position, _)] = part.entries.as_slice() {
             unique.push((part.heading, *position));
         } else if part.entries.len() > 1 {
@@ -77,7 +89,7 @@ pub fn check(ticket: &crate::Ticket) -> Verdict {
         for (_, text) in &part.entries {
             let answer = text.trim();
             if !markdown::has_prose(answer, part.prompt)
-                || (part.heading == VISUAL && answer == "Yes or No")
+                || (part.heading == VISUAL && answer == LEGACY_VISUAL_PROMPT)
             {
                 continue;
             }
@@ -120,11 +132,40 @@ pub fn check(ticket: &crate::Ticket) -> Verdict {
         gaps.push(Gap::OutOfOrder(order));
     }
     gaps.extend(visual_gap);
-    Verdict {
-        visual,
-        answers,
-        gaps,
+    (
+        Verdict {
+            visual,
+            answers,
+            gaps,
+        },
+        visual_line_error,
+    )
+}
+
+fn bad_visual_line(answer: &str) -> Option<&'static str> {
+    if answer == LEGACY_VISUAL_PROMPT {
+        return None;
     }
+    let line = answer.lines().next()?.trim_end();
+    for (word, diagnostic) in [
+        (
+            "Yes",
+            "Invalid ## Visual change. Write Yes alone on its line.",
+        ),
+        (
+            "No",
+            "Invalid ## Visual change. Write No alone on its line.",
+        ),
+    ] {
+        if line
+            .strip_prefix(word)
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(|c| !c.is_alphanumeric() && c != '_')
+        {
+            return Some(diagnostic);
+        }
+    }
+    None
 }
 
 /// A failed proposal check, kept typed so the CLI can supply command-specific repair steps.
@@ -134,6 +175,7 @@ pub struct Incomplete {
     stale: bool,
     kind: TicketType,
     pub gaps: Vec<Gap>,
+    visual_line_error: Option<&'static str>,
 }
 
 impl std::error::Error for Incomplete {}
@@ -188,10 +230,23 @@ impl Incomplete {
     }
 
     #[must_use]
+    pub const fn visual_line_error(&self) -> Option<&'static str> {
+        self.visual_line_error
+    }
+
+    pub(crate) fn take_visual_line_error(&mut self) -> Option<&'static str> {
+        let error = self.visual_line_error.take()?;
+        self.gaps.retain(|gap| *gap != Gap::InvalidVisual);
+        Some(error)
+    }
+
+    #[must_use]
     pub fn diagnostics(&self) -> String {
         self.gaps
             .iter()
+            .filter(|gap| self.visual_line_error.is_none() || **gap != Gap::InvalidVisual)
             .map(ToString::to_string)
+            .chain(self.visual_line_error.map(str::to_owned))
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -199,13 +254,28 @@ impl Incomplete {
 
 #[must_use]
 pub fn incomplete(ticket: &crate::Ticket) -> Option<Incomplete> {
-    let gaps = check(ticket).gaps;
-    (!gaps.is_empty()).then(|| Incomplete {
+    let (verdict, visual_line_error) = inspect(ticket);
+    (!verdict.gaps.is_empty()).then(|| Incomplete {
         id: ticket.id.clone(),
         stale: false,
         kind: ticket.ticket_type,
-        gaps,
+        gaps: verdict.gaps,
+        visual_line_error,
     })
+}
+
+/// Body replacements on approved or closed tickets need not repair legacy gaps.
+pub(crate) fn require_visual_line(ticket: &crate::Ticket) -> std::io::Result<()> {
+    if let Some(visual_line_error) = inspect(ticket).1 {
+        return Err(std::io::Error::other(Incomplete {
+            id: ticket.id.clone(),
+            stale: false,
+            kind: ticket.ticket_type,
+            gaps: vec![Gap::InvalidVisual],
+            visual_line_error: Some(visual_line_error),
+        }));
+    }
+    Ok(())
 }
 
 /// Only replace a stale approval refusal when the locked ticket lacks answers.
@@ -237,6 +307,7 @@ pub(crate) fn require_specified(ticket: &crate::Ticket) -> std::io::Result<()> {
             stale: false,
             kind: ticket.ticket_type,
             gaps: vec![problem],
+            visual_line_error: None,
         }));
     }
     Ok(())

@@ -208,6 +208,13 @@ mod tests {
         #[serde(default)]
         ungranted: Vec<Ungranted>,
         ids: Option<Vec<String>>,
+        excluded: Option<Excluded>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Excluded {
+        waiting_for_slot: usize,
+        unclaimed: usize,
     }
 
     #[derive(Debug, Deserialize)]
@@ -585,6 +592,253 @@ mod tests {
         id
     }
 
+    fn started_collision_build(
+        home: &Path,
+        root: &Path,
+        base: &str,
+        design: bool,
+    ) -> (String, String, PathBuf) {
+        let ticket = if design {
+            let body = super::fixtures::proposal()
+                .replace("## Touches\n", "## Touches\nPaths:\n- shared.rs\n\n")
+                .replace("## Visual change\nNo", "## Visual change\nYes");
+            let id = serde_json::from_slice::<Created>(&ok(
+                home,
+                root,
+                &[
+                    "new", "Design", "--body", &body, "--labels", "design", "--json",
+                ],
+            ))
+            .unwrap()
+            .id;
+            ok(home, root, &["go", &id, "--owner"]);
+            id
+        } else {
+            collision_ticket(home, root, "shared.rs", "0")
+        };
+        let grant = grant_id(home, root, &ticket);
+        let kind = if design { "design_round" } else { "new" };
+        ok(home, root, &["slot", "redeem", &ticket, kind, &grant]);
+        let branch = format!("feat/{ticket}-work");
+        let tree = home.join(&ticket);
+        git(
+            root,
+            &[
+                "worktree",
+                "add",
+                "-qb",
+                &branch,
+                tree.to_str().unwrap(),
+                base,
+            ],
+        );
+        launch_turn(home, &ticket, "working", 42, 0, Some(&grant));
+        assert_eq!(read(home, root).running, Some(1));
+        assert!(
+            lines(home)
+                .iter()
+                .any(|line| line.event == "started" && line.ticket == ticket && line.job == kind)
+        );
+        (ticket, branch, tree)
+    }
+
+    #[test]
+    fn a_retired_design_releases_its_claim_when_the_build_is_gone() {
+        a_retired_design_stops_blocking(false);
+    }
+
+    #[test]
+    fn the_build_after_a_design_pick_also_releases_retired_rivals() {
+        a_retired_design_stops_blocking(true);
+    }
+
+    fn a_retired_design_stops_blocking(after_pick: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let (ticket, branch, tree) = started_collision_build(&home, &root, &base, true);
+        ok(
+            &home,
+            &root,
+            &["hold", &ticket, "--reason", "Review the design."],
+        );
+        build_loop(
+            &root,
+            &ticket,
+            &branch,
+            &tree,
+            &base,
+            &format!("- Retiring design tip: {base}\n"),
+        );
+        let candidate = collision_ticket(&home, &root, "shared.rs", "1");
+        if after_pick {
+            herdr_turn(&home, &candidate, "done", 43, 1);
+            ok(&home, &root, &["slot", "ask", &candidate, "after_pick"]);
+        } else {
+            herdr(&home, &[]);
+        }
+        let blocked = read(&home, &root);
+        assert!(
+            blocked.granted.is_empty(),
+            "retire is only intent while the worktree exists"
+        );
+        let CollisionVerdict::ExactOverlap { blockers, unknown } =
+            &blocked.collision_waits[&candidate]
+        else {
+            panic!("expected overlap: {blocked:?}");
+        };
+        assert_eq!(
+            blockers
+                .iter()
+                .map(|blocker| blocker.source.as_str())
+                .collect::<Vec<_>>(),
+            [ticket.as_str()]
+        );
+        assert!(unknown.iter().all(|blocker| blocker.source != candidate));
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Collision, &candidate).as_ref(),
+            Some(&blocked.collision_waits[&candidate])
+        );
+        git(&root, &["worktree", "remove", tree.to_str().unwrap()]);
+        assert!(
+            read(&home, &root).granted.is_empty(),
+            "the unarchived branch still exists"
+        );
+        git(
+            &root,
+            &["branch", "-m", &branch, &format!("archive/{branch}")],
+        );
+        herdr(&home, &[(&ticket, "done"), (&candidate, "done")]);
+        assert!(
+            read(&home, &root).granted.is_empty(),
+            "the retired ticket still has a live terminal"
+        );
+        if after_pick {
+            herdr_turn(&home, &candidate, "done", 43, 1);
+        } else {
+            herdr(&home, &[]);
+        }
+        build_loop(&root, &ticket, &branch, &tree, &base, "");
+        assert!(
+            read(&home, &root).granted.is_empty(),
+            "an open ticket without retire evidence stays claimed"
+        );
+        build_loop(
+            &root,
+            &ticket,
+            &branch,
+            &tree,
+            &base,
+            &format!("- Retiring design tip: {base}\n"),
+        );
+        let after = read(&home, &root);
+        assert_eq!(tickets(&after.granted), [candidate.as_str()], "{after:?}");
+        assert_eq!(
+            observed_verdict(&home, HistoryEvent::Granted, &candidate),
+            Some(CollisionVerdict::Clear)
+        );
+    }
+
+    fn build_loop(root: &Path, ticket: &str, branch: &str, tree: &Path, base: &str, ending: &str) {
+        let folder = root.join("builds").join(ticket);
+        std::fs::create_dir_all(&folder).unwrap();
+        write_fixture(
+            &folder.join("loop.md"),
+            format!(
+                "# Loop: {ticket}\n- Build name: fixture\n- Tickets: {ticket}\n- Worktree: {}\n\
+             - Branch: {branch}\n- Base SHA: {base}\n- Coordinator: t1\n- Author: coordinator\n{ending}",
+                tree.display()
+            ),
+        );
+    }
+
+    #[test]
+    fn a_recorded_retire_keeps_a_detached_build_worktree_claimed() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let (ticket, branch, tree) = started_collision_build(&home, &root, &base, true);
+        ok(
+            &home,
+            &root,
+            &["hold", &ticket, "--reason", "Review the design."],
+        );
+        let stage = |reason| {
+            format!(
+                "- Stage log: {{\"at\":\"2026-12-22T00:00:00Z\",\"kind\":\"stage\",\"to\":\"end\",\
+             \"reason\":\"{reason}\",\"evidence\":\"retire --design-round\"}}\n"
+            )
+        };
+        build_loop(
+            &root,
+            &ticket,
+            &branch,
+            &tree,
+            &base,
+            &stage("retired without a pull request"),
+        );
+        git(&tree, &["switch", "-q", "--detach"]);
+        git(&root, &["branch", "-d", &branch]);
+        herdr(&home, &[]);
+        let candidate = collision_ticket(&home, &root, "shared.rs", "1");
+        let still_there = read(&home, &root);
+        assert!(still_there.granted.is_empty(), "{still_there:?}");
+        git(&root, &["worktree", "remove", tree.to_str().unwrap()]);
+        build_loop(
+            &root,
+            &ticket,
+            &branch,
+            &tree,
+            &base,
+            &stage("design round retired"),
+        );
+        assert_eq!(read(&home, &root).next, [candidate]);
+    }
+
+    #[test]
+    fn a_closed_build_releases_only_after_its_merged_pull_lands() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let (ticket, branch, tree) = started_collision_build(&home, &root, &base, false);
+        write_fixture(&tree.join("shared.rs"), "merged work\n");
+        git(&tree, &["add", "shared.rs"]);
+        git(&tree, &["commit", "-qm", "work"]);
+        let head = git(&tree, &["rev-parse", "HEAD"]);
+        let mut pin = forge_pull(&branch, &head, "main", &base);
+        pull_roster(&home, std::slice::from_ref(&pin));
+        git(&root, &["worktree", "remove", tree.to_str().unwrap()]);
+        git(&root, &["branch", "-D", &branch]);
+        herdr(&home, &[]);
+        ok(&home, &root, &["close", &ticket, "--reason", "Merged"]);
+        let candidate = collision_ticket(&home, &root, "shared.rs", "1");
+        assert!(read(&home, &root).next.is_empty(), "the pull is still open");
+        pin.state = Some("MERGED");
+        pin.merge_commit = Some(MergeCommit { oid: &head });
+        serde_json::to_writer(
+            File::create(home.join("closed-pulls.json")).unwrap(),
+            &[pin],
+        )
+        .unwrap();
+        pull_roster(&home, &[]);
+        assert!(
+            read(&home, &root).next.is_empty(),
+            "the target hasn't seen the merge"
+        );
+        git(&root, &["update-ref", "refs/remotes/origin/main", &head]);
+        let after = read(&home, &root);
+        assert_eq!(after.next, [candidate], "{after:?}");
+    }
+
     fn observed_verdict(
         home: &Path,
         event: HistoryEvent,
@@ -887,6 +1141,64 @@ mod tests {
     }
 
     #[test]
+    fn launch_failed_refuses_edited_worktrees_even_without_an_observed_start() {
+        for commit in [false, true] {
+            let (dir, ticket, id) = unobserved_launch();
+            let home = root_path(&dir);
+            let root = home.join("repo");
+            let tree = home.join("tree");
+            launch_turn(&home, &ticket, "working", 42, 0, Some(&id));
+            write_fixture(&tree.join("shared.rs"), "work in progress\n");
+            if commit {
+                git(&tree, &["add", "shared.rs"]);
+                git(&tree, &["commit", "-qm", "build work"]);
+            }
+            herdr(&home, &[]);
+            let result = on(&home, &root, &["slot", "launch-failed", &ticket, &id])
+                .output()
+                .unwrap();
+            assert!(!result.status.success(), "committed={commit}: {result:?}");
+            let stderr = std::str::from_utf8(&result.stderr).unwrap();
+            assert!(stderr.contains(tree.to_str().unwrap()), "{stderr}");
+            assert_eq!(read(&home, &root).free, Some(1));
+        }
+    }
+
+    #[test]
+    fn launch_failed_frees_a_slot_with_an_untouched_worktree() {
+        let (dir, ticket, id) = unobserved_launch();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let rival = collision_ticket(&home, &root, "shared.rs", "1");
+        ok(&home, &root, &["slot", "launch-failed", &ticket, &id]);
+        assert_eq!(read(&home, &root).next, [rival]);
+    }
+
+    fn unobserved_launch() -> (tempfile::TempDir, String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let ticket = collision_ticket(&home, &root, "shared.rs", "0");
+        let id = grant_id(&home, &root, &ticket);
+        ok(&home, &root, &["slot", "redeem", &ticket, "new", &id]);
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-qb",
+                &format!("feat/{ticket}-work"),
+                home.join("tree").to_str().unwrap(),
+                &base,
+            ],
+        );
+        (dir, ticket, id)
+    }
+
+    #[test]
     fn an_enforced_self_build_must_redeem_and_release_preserves_its_paths() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
@@ -1128,6 +1440,15 @@ mod tests {
             exact(&home, HistoryEvent::Collision, &rival)[0].source,
             ticket
         );
+        herdr(&home, &[]);
+        let retry = read(&home, &root);
+        assert_eq!(retry.next, std::slice::from_ref(&ticket));
+        assert_ne!(
+            retry.granted[0].admission.as_ref().unwrap().id.to_string(),
+            id
+        );
+        assert!(retry.collision_waits.contains_key(&rival), "{retry:?}");
+
         git(&tree, &["add", "shared.rs"]);
         git(&tree, &["commit", "-qm", "published"]);
         let head = git(&tree, &["rev-parse", "HEAD"]);
@@ -2295,6 +2616,45 @@ esac
     }
 
     #[test]
+    fn capacity_and_slot_ask_keep_the_fields_dispatch_reads() {
+        type Fields = std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>>;
+        #[derive(Deserialize)]
+        struct CapacityFields {
+            granted: Vec<Fields>,
+            #[serde(flatten)]
+            rest: Fields,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let fix = go(&home, &home, &[]);
+        herdr(&home, &[(&fix, "done")]);
+        let asked: Fields = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &["slot", "ask", &fix, "fix_round", "--json"],
+        ))
+        .unwrap();
+        let mut capacity: CapacityFields =
+            serde_json::from_slice(&ok(&home, &home, &["capacity", "--json"])).unwrap();
+        capacity
+            .rest
+            .insert("granted".into(), Some(serde::de::IgnoredAny));
+        let contract: docket_core::consumer_contract::Contract =
+            serde_json::from_slice(&ok(&home, &home, &["contract", "--json"])).unwrap();
+        for (command, row) in [
+            ("slot ask", &asked),
+            ("capacity", &capacity.rest),
+            ("capacity.granted[]", capacity.granted.first().unwrap()),
+        ] {
+            for key in contract.launcher_fields.get(command).unwrap() {
+                assert!(row.contains_key(key), "{command} no longer reports {key}");
+            }
+        }
+    }
+
+    #[test]
     fn a_fix_round_ended_between_reads_uses_its_grant() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
@@ -2454,6 +2814,38 @@ esac
         assert!(twice.contains("holds no --self build slot"), "{twice}");
     }
 
+    #[test]
+    fn a_released_self_slot_is_free_after_its_terminal_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let ticket = go(&home, &home, &[]);
+        read(&home, &home);
+        ok(&home, &home, &["slot", "self", &ticket]);
+
+        herdr(&home, &[(&ticket, "working")]);
+        ok(&home, &home, &["slot", "release", &ticket]);
+        let working = read(&home, &home);
+        assert_eq!(
+            (working.running, working.free),
+            (Some(1), Some(0)),
+            "{working:?}"
+        );
+        assert_eq!(working.ungranted.len(), 1, "{working:?}");
+        assert_eq!(working.ungranted[0].ticket, ticket);
+
+        herdr(&home, &[]);
+        let closed = read(&home, &home);
+        assert_eq!(
+            (closed.running, closed.free),
+            (Some(0), Some(1)),
+            "{closed:?}"
+        );
+        assert!(closed.ungranted.is_empty(), "{closed:?}");
+    }
+
     fn install_ordered_self_fix_readers(home: &Path, fix: &str) {
         // Apple reaches the snapshot with the lock before Pear finishes reading
         // repository facts. Neither can append before both reads have begun.
@@ -2586,6 +2978,183 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         .unwrap();
         ok(home, home, &["go", &created.id, "--owner"]);
         created.id
+    }
+
+    fn stopped_start(home: &Path, id: &str, kind: &str) {
+        assert_eq!(read(home, home).granted[0].job, kind);
+        ok(home, home, &["update", id, "--status", "in_progress"]);
+        herdr(home, &[(id, "working")]);
+        assert_eq!(read(home, home).running, Some(1));
+        herdr(home, &[(id, "done")]);
+        assert!(read(home, home).granted.is_empty());
+        let events: Vec<String> = lines(home)
+            .into_iter()
+            .filter(|line| line.ticket == id)
+            .map(|line| line.event)
+            .collect();
+        assert_eq!(
+            events,
+            ["startable", "waiting", "granted", "started", "freed"]
+        );
+    }
+
+    #[test]
+    fn a_start_with_no_terminal_or_report_rejoins_as_its_original_kind() {
+        for kind in ["new", "design_round"] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            project(&home, &home, "apple");
+            configure(&home, &[&home], "[builds]\nglobal = 1\n");
+            herdr(&home, &[]);
+            let id = if kind == "new" {
+                go(&home, &home, &[])
+            } else {
+                go_design(&home)
+            };
+            stopped_start(&home, &id, kind);
+
+            herdr(&home, &[("other-1", "working")]);
+            let waiting = read(&home, &home);
+            assert!(waiting.granted.is_empty(), "{waiting:?}");
+            assert_eq!(
+                waiting.waiting.first().map(|w| w.ticket.as_str()),
+                Some(id.as_str()),
+                "{kind}: {waiting:?}"
+            );
+            assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
+
+            herdr(&home, &[]);
+            let granted = read(&home, &home);
+            assert_eq!(granted.next, [id]);
+            assert_eq!(granted.granted[0].job, kind);
+        }
+    }
+
+    #[test]
+    fn a_stopped_build_with_a_report_stays_out_of_the_line() {
+        for kind in ["design_round", "new"] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = root_path(&dir);
+            project(&home, &home, "apple");
+            configure(&home, &[&home], "[builds]\nglobal = 1\n");
+            herdr(&home, &[]);
+            let id = if kind == "new" {
+                go(&home, &home, &[])
+            } else {
+                go_design(&home)
+            };
+            stopped_start(&home, &id, kind);
+            let folder = home.join("builds").join(&id);
+            std::fs::create_dir_all(&folder).unwrap();
+            File::create(folder.join("report.md")).unwrap();
+            herdr(&home, &[]);
+
+            let shown = read(&home, &home);
+            assert!(
+                shown.waiting.is_empty() && shown.granted.is_empty(),
+                "{kind}: {shown:?}"
+            );
+            assert!(shown.next.is_empty(), "{shown:?}");
+        }
+    }
+
+    #[test]
+    fn a_reported_design_round_stays_out_until_the_owner_rejects_the_design() {
+        #[derive(Deserialize)]
+        struct DesignQuestion {
+            id: String,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        git(
+            &home,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/demo/alpha.git",
+            ],
+        );
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let id = go_design(&home);
+        stopped_start(&home, &id, "design_round");
+        let folder = home.join("builds").join(&id);
+        std::fs::create_dir_all(&folder).unwrap();
+        File::create(folder.join("report.md")).unwrap();
+        let image = format!(
+            "https://github.com/demo/alpha/blob/{}/{id}/badge/a.png?raw=true",
+            "a".repeat(40)
+        );
+        let options = format!(r#"{{"Blue":{{"badge":["{image}"]}},"Neither":{{}}}}"#);
+        let question: DesignQuestion = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &[
+                "question",
+                "new",
+                "--ticket",
+                &id,
+                "--kind",
+                "design",
+                "--title",
+                "Badge",
+                "--ask",
+                "Which badge?",
+                "--option",
+                "Blue",
+                "--option",
+                "Neither",
+                "--evidence",
+                &image,
+                "--design-options",
+                &options,
+            ],
+        ))
+        .unwrap();
+        herdr(&home, &[]);
+        let pending = read(&home, &home);
+        assert!(
+            pending.waiting.is_empty() && pending.granted.is_empty(),
+            "{pending:?}"
+        );
+
+        ok(
+            &home,
+            &home,
+            &[
+                "question",
+                "answer",
+                &question.id,
+                "--owner",
+                "--pick",
+                "Neither",
+            ],
+        );
+        let rejected = read(&home, &home);
+        assert_eq!(rejected.next, [id]);
+        assert_eq!(rejected.granted[0].job, "design_round");
+    }
+
+    #[test]
+    fn excluded_waiting_for_slot_counts_only_tickets_in_the_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        herdr(&home, &[("other-1", "working")]);
+        let id = go(&home, &home, &[]);
+        configure(&home, &[&home], "");
+        let unranked = read(&home, &home);
+        assert!(unranked.waiting.is_empty(), "{unranked:?}");
+        let excluded = unranked.excluded.unwrap();
+        assert_eq!((excluded.waiting_for_slot, excluded.unclaimed), (0, 1));
+
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let queued = read(&home, &home);
+        assert_eq!(queued.waiting[0].ticket, id);
+        let excluded = queued.excluded.unwrap();
+        assert_eq!((excluded.waiting_for_slot, excluded.unclaimed), (1, 0));
     }
 
     #[test]
@@ -2781,6 +3350,58 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
             ("waiting_for_slot", Some(3)),
             "{row:?}"
         );
+    }
+
+    #[test]
+    fn stalled_slot_waits_name_a_fix_round_without_listing_occupied_slots() {
+        #[derive(Deserialize)]
+        struct Report {
+            slot_waits: Vec<SlotWait>,
+        }
+        #[derive(Debug, Eq, PartialEq, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct SlotWait {
+            ticket: String,
+            job: String,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 2\n");
+        let running = go(&home, &home, &[]);
+        let granted = go(&home, &home, &[]);
+        herdr(&home, &[(&running, "working")]);
+        let occupied = read(&home, &home);
+        assert_eq!(occupied.running, Some(1));
+        assert_eq!(tickets(&occupied.granted), [granted.as_str()]);
+        let report = String::from_utf8(ok(&home, &home, &["stalled", "--json"])).unwrap();
+        assert!(!report.contains("\"slot_waits\":"), "{report}");
+
+        let fix = go(&home, &home, &[]);
+        herdr(&home, &[(&running, "working"), (&fix, "done")]);
+        let asked: Asked = serde_json::from_slice(&ok(
+            &home,
+            &home,
+            &["slot", "ask", &fix, "fix_round", "--json"],
+        ))
+        .unwrap();
+        assert_eq!(asked.state, "waiting");
+        let lock = home
+            .join(".local/share/docket")
+            .join(docket_core::slots::history::LOCK);
+        std::fs::remove_file(&lock).unwrap();
+
+        let report: Report =
+            serde_json::from_slice(&ok(&home, &home, &["stalled", "--json"])).unwrap();
+        assert_eq!(
+            report.slot_waits,
+            [SlotWait {
+                ticket: fix,
+                job: "fix_round".into(),
+            }]
+        );
+        assert!(!lock.exists(), "stalled must not run capacity ranking");
     }
 
     #[test]
