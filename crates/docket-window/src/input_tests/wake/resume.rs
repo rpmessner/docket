@@ -150,8 +150,7 @@ fn repo_live() {
     let mut session = Session::sized(1198., 689.);
     listing(&session.dir.path().join("alpha"), "coordinator", &["pi"]);
     reload(&mut session, None);
-    session.bounds("Coordinator: test-coordinator");
-    session.bounds("Focus");
+    session.bounds("Focus repo coordinator + chat");
     assert!(!session.visible("Coordinator: stopped"));
 }
 
@@ -168,7 +167,7 @@ fn repo_conflict() {
     );
     reload(&mut session, None);
     session.bounds("A coordinator has not been chosen for alpha.");
-    assert!(!session.visible("Focus"));
+    assert!(!session.visible("Focus repo coordinator + chat"));
     assert!(!session.visible("Coordinator: stopped"));
 }
 
@@ -180,7 +179,7 @@ fn repo_missing() {
     let mut session = Session::sized(1198., 689.);
     listing(&session.dir.path().join("alpha"), "coordinator", &[]);
     reload(&mut session, None);
-    session.bounds("Start coordinator");
+    session.bounds("Start repo coordinator + chat");
 }
 
 fn global(programs: &[&str]) -> Session {
@@ -406,8 +405,7 @@ fn repo_resume_shows_live_after_herdr_confirms_it() {
     );
     session.hit("Coordinator: stopped");
     session.hit("Resume");
-    session.bounds("Coordinator: resumed-coordinator");
-    session.bounds("Focus");
+    session.bounds("Focus repo coordinator + chat");
     assert!(!session.visible("Resume"));
 }
 

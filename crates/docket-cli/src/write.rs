@@ -63,9 +63,9 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
         && let Some(quote) = args.options.remove("--owner-request")
     {
         let ticket = Repository::file_request(root, quote, |repo| {
-            new::create(repo, &args.words, args.options)
+            new::create(repo, &args.words, args.options, &args.pictures)
         })?;
-        return output::ticket(&ticket, args.json).map_err(CliError::Stdout);
+        return filed(&ticket, args.json);
     }
     if matches!(args.cmd.path, "park" | "unpark") {
         use docket_core::coordinator::parking::{self, Event};
@@ -276,7 +276,12 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
         ("reopen", [id]) => Ok(reopen::edit(existing(repo, id)?)),
         ("stage", [id, name]) => stage::edit(repo, id, Some(name)),
         ("stage", [id]) if options.contains_key("--clear") => stage::edit(repo, id, None),
-        ("new", args) => new::create(repo, args, options),
+        ("new", words) => new::create(repo, words, options, &args.pictures),
+        ("attach", [id]) => {
+            let mut ticket = existing(repo, id)?;
+            docket_core::ticket_pictures::append(root, &mut ticket, &args.pictures)?;
+            Ok(ticket)
+        }
         ("update", [id]) => update::apply(existing(repo, id)?, options),
         _ => Err(usage("invalid write arguments")),
     })?;
@@ -298,7 +303,25 @@ fn change(root: &Path, args: Args<'_>) -> Result<(), CliError> {
     if let Some(notice) = finished {
         writeln!(io::stderr().lock(), "{notice}")?;
     }
-    output::ticket(&ticket, args.json).map_err(CliError::Stdout)
+    if args.cmd.path == "new" {
+        filed(&ticket, args.json)
+    } else {
+        output::ticket(&ticket, args.json).map_err(CliError::Stdout)
+    }
+}
+
+fn filed(ticket: &Ticket, json: bool) -> Result<(), CliError> {
+    use docket_core::{ticket_pictures, work_approval};
+    if ticket_pictures::is_visual_bug(ticket, work_approval::check(ticket).visual.as_ref())
+        && ticket_pictures::references(ticket).is_empty()
+    {
+        writeln!(
+            io::stderr().lock(),
+            "warning: This visual bug has no picture attached. Run docket attach {} --picture REF",
+            ticket.id
+        )?;
+    }
+    output::ticket(ticket, json).map_err(CliError::Stdout)
 }
 
 /// Show a ticket's stored Jev record, or set or clear its override.

@@ -22,6 +22,8 @@ import schedule_os
 SOURCE = 'github.com/rpmessner/docket'
 SOURCE_URL = f'https://{SOURCE}.git'
 SOURCE_REFS = '+refs/heads/*:refs/heads/*'
+MISSING_CARGO_RECORD = ('This enrollment predates the recorded Cargo path. '
+                        'Run scripts/bootstrap --revoke and enroll again.')
 
 
 def valid_desktop(desktop):
@@ -114,6 +116,11 @@ def valid_alias(alias):
             and not alias.startswith('.'))
 
 
+def require_distinct_alias(alias, desktop):
+    if desktop is not None and alias == desktop['name']:
+        raise ValueError('The alias names this machine, not the pinned desktop. Choose a different alias.')
+
+
 def build_source(root):
     return {'path': str(root / 'source.git'), 'remote': 'origin'}
 
@@ -176,10 +183,11 @@ def registration(root):
             expected['alias'] = alias
         if 'build_source' in data:
             expected['build_source'] = build_source(root)
-        if 'hc' in data:
-            if not isinstance(data['hc'], str) or not Path(data['hc']).is_absolute():
-                return None
-            expected['hc'] = data['hc']
+        for tool in ('hc', 'cargo'):
+            if tool in data:
+                if not isinstance(data[tool], str) or not Path(data[tool]).is_absolute():
+                    return None
+                expected[tool] = data[tool]
         if (type(data['version']) is int and data == expected
                 and re.fullmatch('[0-9a-f]{32}', token)):
             return dict(expected, desktop=desktop, alias=alias)
@@ -193,13 +201,18 @@ def grant(root):
     return record['token'] if record else None
 
 
-def enroll(root, reviewed=None, desktop=None, alias=None, *, hc=None, provision_source=False):
+def enroll(root, reviewed=None, desktop=None, alias=None, *, hc=None, cargo=None, provision_source=False):
     if desktop is not None and not valid_desktop(desktop):
         raise ValueError('invalid desktop identity')
     if alias is not None and not valid_alias(alias):
         raise ValueError('invalid machine alias')
-    if hc is not None and not Path(hc).is_absolute():
-        raise ValueError('absolute hc path required')
+    require_distinct_alias(alias, desktop)
+    tools = {}
+    for tool, path in (('hc', hc), ('cargo', cargo)):
+        if path is not None:
+            if not Path(path).is_absolute():
+                raise ValueError(f'absolute {tool} path required')
+            tools[tool] = str(path)
     with consent_lock(root):
         path = root / 'enrollment.json'
         if not grant(root):
@@ -210,8 +223,7 @@ def enroll(root, reviewed=None, desktop=None, alias=None, *, hc=None, provision_
                 record['desktop'] = desktop
             if alias is not None:
                 record['alias'] = alias
-            if hc is not None:
-                record['hc'] = str(hc)
+            record.update(tools)
             if provision_source:
                 prepare_build_source(root)
                 record['build_source'] = build_source(root)

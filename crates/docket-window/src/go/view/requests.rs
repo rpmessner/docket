@@ -116,6 +116,8 @@ impl Shell {
                 "Building · Undo locked"
             }
             .to_owned()
+        } else if self.open_build.remote(&r.id) {
+            "Building".to_owned()
         } else if r.seconds_left(now) > 0 {
             format!("Starts in {} s", r.seconds_left(now))
         } else {
@@ -176,7 +178,8 @@ impl Shell {
                                     .child(GoText.plain(cx, format!("“{}”", r.quote))),
                             ),
                     )
-                    .child(button),
+                    .child(button)
+                    .children(self.work_build_action(ticket, t, cx)),
             )
             .child(
                 line()

@@ -826,10 +826,9 @@ fn pulls_use_secondary_pictures_button_muted_ticket_id_and_status_pills() {
     // PR ticket hint is non-clickable muted mono (not accent).
     s.assert_no_ink("pull ticket", |t| t.accent);
     s.assert_ink("pull ticket", |t| t.muted);
-    // Sent back receipt renders as a Status pill with red wash and does not trigger navigation.
-    s.assert_ink("sent back", |t| t.wash(t.colors[2], 15));
+    s.assert_ink("send-back receipt", |t| t.colors[2]);
     let before = s.state();
-    s.hit("sent back");
+    s.hit("Already sent back");
     assert_eq!(s.state().decisions, before.decisions);
     // All projects combined Pull requests shows explicit Status word pills beside the colour bar.
     go_action(&mut s, Action::AllProjects);

@@ -112,7 +112,7 @@ fn all_projects_shows_oldest_waiting_then_sent_back_by_repo() {
         assert!(!s.visible("Ready"));
         assert!(s.visible("Send back for a fix"));
         assert!(s.visible("Approve"));
-        assert!(s.visible("sent back"));
+        assert!(s.visible("send-back receipt"));
         assert!(s.visible("Repo chip alpha") && s.visible("Repo chip beta"));
         assert!(s.bounds("Pull alpha #4").top() < s.bounds("Sent back in alpha").top());
         assert!(s.bounds("Sent back in alpha").top() < s.bounds("Pull alpha #5").top());

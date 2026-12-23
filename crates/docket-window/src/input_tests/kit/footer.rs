@@ -100,11 +100,8 @@ fn direct_footer() {
             ("3 running", "Limit: 8")
         };
         for (state, labels) in [
-            ("well", ["Coordinator: t42", "Focus", count, limit]),
-            (
-                "none",
-                ["No coordinator", "Start coordinator", count, limit],
-            ),
+            ("well", ["Focus repo coordinator + chat", "", count, limit]),
+            ("none", ["Start repo coordinator + chat", "", count, limit]),
             (
                 "attention",
                 [
@@ -123,27 +120,27 @@ fn direct_footer() {
             assert!(!s.visible("stalled chip"));
             if width == 240 {
                 let panel = s.bounds("footer panel");
-                let second = if state == "none" { "Start" } else { labels[1] };
-                let mut left = panel.left();
-                for label in [
-                    "coordinator status",
-                    second,
-                    "running status",
-                    "build indicator",
-                ]
-                .into_iter()
-                .filter(|label| !label.is_empty())
-                {
+                let status = if state == "attention" {
+                    "coordinator status"
+                } else {
+                    labels[0]
+                };
+                let mut previous: Option<gpui::Bounds<gpui::Pixels>> = None;
+                for label in [status, "running status", "build indicator"] {
                     let cell = s.bounds(label);
                     assert!(
-                        cell.left() >= left
+                        cell.left() >= panel.left()
                             && cell.right() <= panel.right()
                             && cell.top() >= panel.top()
                             && cell.bottom() <= panel.bottom()
                             && cell.size.width >= gpui::px(13.),
                         "{state} {label} {cell:?}"
                     );
-                    left = cell.right();
+                    assert!(
+                        previous
+                            .is_none_or(|p| p.right() <= cell.left() || p.bottom() <= cell.top())
+                    );
+                    previous = Some(cell);
                 }
                 continue;
             }

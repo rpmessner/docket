@@ -14,6 +14,7 @@ pub(super) struct Args<'a> {
     pub cmd: &'static Command,
     pub json: bool,
     pub words: Vec<&'a str>,
+    pub pictures: Vec<&'a str>,
     pub step_evidence: Vec<String>,
     pub step_fields: Vec<(&'a str, &'a str)>,
     pub options: BTreeMap<&'a str, &'a str>,
@@ -148,6 +149,7 @@ fn options<'a>(
             || (!matches!(cmd.job, Job::Documents | Job::Window) && !io::stdout().is_terminal()),
         words: Vec::new(),
         options: BTreeMap::new(),
+        pictures: vec![],
         step_evidence: vec![],
         step_fields: vec![],
     };
@@ -216,6 +218,8 @@ fn options<'a>(
                     }
                 } else if cmd.path == "step create" && grouped_step_field(key) {
                     result.step_fields.push((key, value));
+                } else if key == "--picture" {
+                    result.pictures.push(value);
                 } else if key == "--evidence" {
                     result.step_evidence.push(value.to_owned());
                 } else if result
@@ -263,6 +267,7 @@ impl Args<'_> {
             | "ui state"
             | "ui events" => self.words.is_empty(),
             "ui send" => !self.words.is_empty(),
+            "attach" => self.words.len() == 1 && !self.pictures.is_empty(),
             "pull check-body" => self.words.len() >= 4,
             "tree" | "graph" | "pull sent-back" => self.words.len() <= 1,
             "go" if self.options.contains_key("--migrate") => {

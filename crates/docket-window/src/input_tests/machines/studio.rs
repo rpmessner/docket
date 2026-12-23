@@ -530,7 +530,7 @@ fn studio_layout() {
             if page == "limits" {
                 s.hit("build indicator");
             }
-            assert!(s.visible("Coordinator: docket"));
+            assert!(s.visible("Focus repo coordinator + chat"));
             if width == 1198
                 && matches!(
                     page,

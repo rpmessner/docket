@@ -5,8 +5,8 @@ use crate::{
     theme::{Icon, Theme},
 };
 use gpui::{
-    App, Bounds, Entity, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent,
-    ScrollHandle, Window, anchored, canvas, div, prelude::*, px, rgb,
+    App, Bounds, Entity, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, ScrollHandle, Window, anchored, canvas, div, prelude::*, px, rgb,
 };
 use std::path::PathBuf;
 
@@ -536,7 +536,9 @@ impl Shell {
         if !self.popup.open() {
             return false;
         }
-        if !self.popup.inside(e.position) {
+        let subpixel_scroll = matches!(e.delta, ScrollDelta::Pixels(delta)
+            if delta.x.abs() < px(1.) && delta.y.abs() < px(1.));
+        if !self.popup.inside(e.position) && !subpixel_scroll {
             self.popup.dismiss();
             cx.notify();
         }
