@@ -79,6 +79,35 @@ mod tests {
     }
 
     #[test]
+    fn ready_go_accepts_only_the_named_launcher_additions() {
+        for (body, warns) in [
+            (
+                r#"{"version":1,"executable":"/opt/skills/coordinator-start","issue_chat":true}"#,
+                false,
+            ),
+            (r#"{"version":1,"issue_chat":true,"unknown":false}"#, true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            init(root);
+            let config = root.join(".config/docket/consumer-contract");
+            std::fs::create_dir_all(&config).unwrap();
+            std::fs::File::create_new(config.join("launcher.json"))
+                .unwrap()
+                .write_all(body.as_bytes())
+                .unwrap();
+            let first = run(root, READY);
+            assert!(first.status.success(), "{first:?}");
+            let warning = String::from_utf8(first.stderr).unwrap();
+            assert_eq!(warning.contains("dispatch launcher"), warns, "{warning}");
+            let second = run(root, READY);
+            assert!(second.status.success(), "{second:?}");
+            let warning = String::from_utf8(second.stderr).unwrap();
+            assert!(!warning.contains("dispatch launcher"), "{warning}");
+        }
+    }
+
+    #[test]
     fn ready_go_warns_again_on_the_next_local_day() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
