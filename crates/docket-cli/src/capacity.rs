@@ -209,7 +209,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             free,
             ungranted,
             slots_paused,
-            paused: reading.map_or(&[], |read| read.paused.as_slice()),
+            paused: reading.map_or(&[], |read| read.paused.as_ref()),
             excluded,
             scores: scores(repo),
         })

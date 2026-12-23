@@ -124,7 +124,7 @@ pub struct Reading {
     /// `--self` builds holding a slot with no working terminal: they count as running.
     pub self_builds: Vec<Occupied>,
     /// Tickets held on owner stop, with no work still occupying a slot.
-    pub paused: Vec<String>,
+    pub paused: Box<[String]>,
     /// Running jobs that started without a grant: they count, with a warning.
     pub ungranted: Vec<Occupied>,
     /// Otherwise empty guarantees currently held by shared work.
@@ -2410,7 +2410,7 @@ fn write_rank(
     lines.extend(granted);
 }
 
-fn paused_tickets(seen: &Seen<'_>, occupied: &[Occupied]) -> Vec<String> {
+fn paused_tickets(seen: &Seen<'_>, occupied: &[Occupied]) -> Box<[String]> {
     seen.owner_stopped
         .iter()
         .filter(|id| !occupied.iter().any(|slot| &slot.ticket == *id))
