@@ -2759,42 +2759,137 @@ esac
         );
     }
 
+    type DispatchFields = std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>>;
+
+    fn check_dispatch_fields(
+        contract: &docket_core::consumer_contract::Contract,
+        path: &str,
+        row: &DispatchFields,
+    ) -> Result<(), String> {
+        let fields = contract
+            .launcher_fields
+            .get(path)
+            .ok_or_else(|| format!("launcher contract does not list {path}"))?;
+        for key in fields {
+            if !row.contains_key(key) {
+                return Err(format!("{path} no longer reports {key}"));
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn capacity_and_slot_ask_keep_the_fields_dispatch_reads() {
-        type Fields = std::collections::BTreeMap<String, Option<serde::de::IgnoredAny>>;
         #[derive(Deserialize)]
-        struct CapacityFields {
-            granted: Vec<Fields>,
-            #[serde(flatten)]
-            rest: Fields,
+        struct Capacity {
+            waiting: Vec<DispatchFields>,
         }
+
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
         project(&home, &home, "apple");
         configure(&home, &[&home], "[builds]\nglobal = 1\n");
         let fix = go(&home, &home, &[]);
         herdr(&home, &[(&fix, "done")]);
-        let asked: Fields = serde_json::from_slice(&ok(
+        let asked: DispatchFields = serde_json::from_slice(&ok(
             &home,
             &home,
             &["slot", "ask", &fix, "fix_round", "--json"],
         ))
         .unwrap();
-        let mut capacity: CapacityFields =
+        go(&home, &home, &[]);
+        let capacity: Capacity =
             serde_json::from_slice(&ok(&home, &home, &["capacity", "--json"])).unwrap();
-        capacity
-            .rest
-            .insert("granted".into(), Some(serde::de::IgnoredAny));
         let contract: docket_core::consumer_contract::Contract =
             serde_json::from_slice(&ok(&home, &home, &["contract", "--json"])).unwrap();
-        for (command, row) in [
-            ("slot ask", &asked),
-            ("capacity", &capacity.rest),
-            ("capacity.granted[]", capacity.granted.first().unwrap()),
-        ] {
-            for key in contract.launcher_fields.get(command).unwrap() {
-                assert!(row.contains_key(key), "{command} no longer reports {key}");
+        let waiting = capacity.waiting.first().unwrap();
+        for (path, row) in [("slot ask", &asked), ("capacity.waiting[]", waiting)] {
+            assert_eq!(check_dispatch_fields(&contract, path, row), Ok(()));
+        }
+
+        let mut missing_job = waiting.clone();
+        missing_job.remove("job");
+        assert_eq!(
+            check_dispatch_fields(&contract, "capacity.waiting[]", &missing_job),
+            Err("capacity.waiting[] no longer reports job".into())
+        );
+    }
+
+    #[test]
+    fn enforced_capacity_and_redeem_keep_the_fields_dispatch_reads() {
+        #[derive(Deserialize)]
+        struct WithAdmission {
+            admission: DispatchFields,
+            #[serde(flatten)]
+            fields: DispatchFields,
+        }
+        impl WithAdmission {
+            fn split(mut self) -> (DispatchFields, DispatchFields) {
+                self.fields
+                    .insert("admission".into(), Some(serde::de::IgnoredAny));
+                (self.fields, self.admission)
             }
+        }
+        #[derive(Deserialize)]
+        struct Grants {
+            granted: Vec<WithAdmission>,
+        }
+        #[derive(Deserialize)]
+        struct Launches {
+            launching: Vec<WithAdmission>,
+        }
+        #[derive(Deserialize)]
+        struct Redeemed {
+            launch: WithAdmission,
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let regular = collision_ticket(&home, &root, "shared.rs", "0");
+        let self_start = collision_ticket(&home, &root, "other.rs", "0");
+        let json = |args: &[&str]| ok(&home, &root, args);
+        let contract = serde_json::from_slice(&json(&["contract", "--json"])).unwrap();
+        let grants: Grants = serde_json::from_slice(&json(&["capacity", "--json"])).unwrap();
+        let (grant, grant_pin) = grants.granted.into_iter().next().unwrap().split();
+        let regular_id = grant_id(&home, &root, &regular);
+        let self_id = grant_id(&home, &root, &self_start);
+        let redeemed = json(&["slot", "redeem", &regular, "new", &regular_id, "--json"]);
+        let (launch, launch_pin) = serde_json::from_slice::<Redeemed>(&redeemed)
+            .unwrap()
+            .launch
+            .split();
+        let capacity = json(&["capacity", "--json"]);
+        let launches: Launches = serde_json::from_slice(&capacity).unwrap();
+        let (launching, launching_pin) = launches.launching.into_iter().next().unwrap().split();
+        let redeemed_self = json(&[
+            "slot",
+            "redeem",
+            &self_start,
+            "new",
+            &self_id,
+            "--self",
+            "--json",
+        ]);
+        let (redeemed_self, self_pin) = serde_json::from_slice::<WithAdmission>(&redeemed_self)
+            .unwrap()
+            .split();
+        for (path, row) in [
+            ("capacity", serde_json::from_slice(&capacity).unwrap()),
+            ("capacity.granted[]", grant),
+            ("capacity.granted[].admission", grant_pin),
+            ("capacity.launching[]", launching),
+            ("capacity.launching[].admission", launching_pin),
+            ("slot redeem", serde_json::from_slice(&redeemed).unwrap()),
+            ("slot redeem.launch", launch),
+            ("slot redeem.launch.admission", launch_pin),
+            ("slot redeem --self", redeemed_self),
+            ("slot redeem --self.admission", self_pin),
+        ] {
+            assert_eq!(check_dispatch_fields(&contract, path, &row), Ok(()));
         }
     }
 
