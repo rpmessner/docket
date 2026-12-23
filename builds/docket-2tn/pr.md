@@ -1,52 +1,39 @@
 ## Summary
 
 Tickets: docket-2tn
-Design: docket-2tn docket-q-940d47107e91a3bd 99263fc67e88563be16b053b6ffcbbe50d38180e1341b226e70359131e69d657 Counted
-Visual change: docket-2tn/waiting-658-dark: with one question and one review waiting, the project badge and Decisions total read 2; Needs you stays 1 (658 dark).
-Visual change: docket-2tn/waiting-658-light: the same at 658 light.
-Visual change: docket-2tn/waiting-1198-dark: the split window's project badge reads 2 (1198 dark).
-Visual change: docket-2tn/waiting-1198-light: the same at 1198 light.
-Visual change: docket-2tn/focused-1198-dark: with Decisions hidden, the project badge and the badge beside Show decisions read 2 (1198 dark).
-Visual change: docket-2tn/focused-1198-light: the same at 1198 light.
-Visual change: docket-2tn/accepted-658-dark: after Accept, both totals return to 1, Results loses its badge and the Accepted receipt stays (658 dark).
-Visual change: docket-2tn/accepted-658-light: the same at 658 light.
-Visual change: docket-2tn/accepted-1198-dark: after Accept in the split window (1198 dark).
-Visual change: docket-2tn/accepted-1198-light: the same at 1198 light.
+Design: docket-2tn docket-q-212feb14d3832d0a 2ad41063fa89d21dc7f4427980bd053289f90f131e75a9ce8bb2931e7c8c3f9d Counted
+Visual change: docket-2tn/project-badge-1198-dark: The project badge reads 2 instead of 1 with a review waiting.
+Visual change: docket-2tn/show-decisions-total-1198-dark: The total beside Show decisions reads 2 instead of 1 with the desk hidden.
+Visual change: docket-2tn/project-badge-658-light: The project badge reads 2 instead of 1 with a review waiting.
+Visual change: docket-2tn/decisions-tab-total-658-light: The Decisions tab reads 2 instead of 1 with a review waiting.
 
-A results review waiting for you now counts in the project badge and the Decisions total, so the numbers match what's actually waiting.
+A waiting research review now counts toward the project badge and the Decisions total. With one open question and one waiting review, both read **2**. Accept returns both to **1**. Questions stays at **1**, and the `Results · 1` button above the queue goes away once the last review is accepted. A project badge with only a review waiting opens Results; other badge destinations keep their order.
 
 ```diff
- project badge, Decisions total
--  questions + steps + pull requests + Go approvals
-+  questions + steps + pull requests + Go approvals + results reviews waiting
- Needs you ledger badge
-   unchanged (reviews live under Results, not the ledger)
- click the project badge
-+  only a review waits -> open Results
-   otherwise -> same destination priority as today
+ waiting items counted in the badge and Decisions total
+   open questions
+   owner steps
++  research results waiting for review   (one filter, shared with the Results queue)
 ```
 
 ## Try it
 
-From `~/dev/utils/counted`: `python3 .pi/counted-capture.py after .pi/counted-after-target/debug/docket /tmp/counted-try --only 658 dark` seeds a throwaway Harbour checkout and clicks Accept in a headless window. Compare `/tmp/counted-try/waiting-658-dark/after.png` with `accepted-658-dark/after.png`: Harbour and Decisions go from 2 to 1, Needs you stays 1, Results loses its badge.
+Open docket on a project that has one open question and one research result waiting. The project badge and the Decisions total read 2. Accept the result: both drop to 1, and the Results button above the queue disappears.
 
 ## Evidence
 
-Captured: b6c30477891ab8c4b84c2d69c0cd3ee0dfb21034 afc482715dae4e73e9a75f3fb81095529acb2525
+Captured: 679b574191c8939b34a607dca786712578865c73 e75cae35900e9f1aa00386a05a737811dad89d83
 
-Native captures of a made-up Harbour project in headless Sway, before at the integration tip and after at the merged head, all ten approved states.
-
-- **Before:** both aggregate badges read 1 with a question and a review waiting; clicking the project badge with only a review waiting sent you away from Results; on the current tip the ledger badge wrongly read 2 too.
-- **After:** all 12 Results window tests pass (both widths, both palettes, Accept, the hidden-pane total, the question-first destination).
-- **Differs from the pictures:** the current tip groups local questions under Needs you, so the strip shows Needs you and Results rather than the older separate tabs; Pairing and the footer look different from the older mockups on both sides. The badges, receipt and Accept match the approved size, placement and colours.
-- Gate `nice -n 19 env CARGO_BUILD_JOBS=3 RUST_TEST_THREADS=3 scripts/gate.sh` exit 0 at afc48271 on base b6c30477.
+- **Tests:** the original regression showed 1 instead of 2 while a review waited. All 13 Results tests and 22 Review desk tests now pass. They cover review-only routing, questions first when both wait, the hidden Decisions count, and the Results button going away after Accept.
+- **Pictures:** each After matches the owner's picked picture exactly (`magick compare -metric AE` 0 for all four). They are native captures of made-up data at 1198 dark and 658 light, with no tab bar in frame.
+- **Gate:** `scripts/gate.sh` passes at 8776b1a7.
 
 ## Merge Danger
 
 **Door:** two-way
 
-**Blast Radius:** badge counts
+**Blast Radius:** decision-counts
 
-Counts only: no record, wire or settings change.
+Counting only. No change to persistence, wire formats or the Accept write path.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
