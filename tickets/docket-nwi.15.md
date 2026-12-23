@@ -2,7 +2,7 @@
 id: docket-nwi.15
 title: "Formal check: never over the total under concurrent readers"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: ["docket-nwi.11","docket-nwi.12","docket-nwi.27"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #564 as 178db9e8f56b7ed44f3cf5523db252f2f4bf4dd9"
+stage: "end"
 ---
 
 ## For you
