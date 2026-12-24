@@ -37,13 +37,13 @@ The disjoint-third fixture shares a ticket file with both other builds without s
 | Test | Machine | States, steps |
 | --- | --- | --- |
 | `two_tickets_one_shared_path_without_discards` (gate) | 2 tickets on `shared.rs`, total 2 | 2,642, 12,547 |
-| `two_tickets_one_shared_path` | + unmerged closes and discards | 7,145, 32,841 |
-| `a_disjoint_third_ticket_shares_the_machine` | + a third ticket on `other.rs` that only builds | 414,018, 2,741,431 |
-| `an_unknown_footprint_serializes` | a prose-only Touches ranks first and claims unknown; a second ticket edits the same file | 8,775, 40,203 |
-| `a_forge_outage_releases_nothing` | `gh pr list` fails and recovers at any step | 39,912, 223,426 |
-| `a_reader_with_older_evidence` | one `docket capacity` reads Git and the forge, then takes the lock any number of steps later | 164,696, 862,158 |
-| `grants_lapse_and_rosters_age` | 5-minute clock steps; grants lapse, rosters age | 89,559, 590,587 |
-| `a_late_launch_failure_needs_fresh_evidence` | launchers may report failure after their terminal ran; the search requires refusal after edits | 4,737, 27,719 fresh; 109,935, 729,552 with a slow reader |
+| `two_tickets_one_shared_path` | + unmerged closes and discards | 7,063, 32,515 |
+| `a_disjoint_third_ticket_shares_the_machine` | + a third ticket on `other.rs` that only builds | 410,204, 2,718,835 |
+| `an_unknown_footprint_serializes` | a prose-only Touches ranks first and claims unknown; a second ticket edits the same file | 8,691, 39,861 |
+| `a_forge_outage_releases_nothing` | `gh pr list` fails and recovers at any step | 23,926, 133,788 |
+| `a_reader_with_older_evidence` | one `docket capacity` reads Git and the forge, then takes the lock any number of steps later | 160,283, 842,202 |
+| `grants_lapse_and_rosters_age` | 5-minute clock steps; grants lapse, rosters age | 88,575, 584,707 |
+| `a_late_launch_failure_needs_fresh_evidence` | launchers may report failure after their terminal ran; the search requires refusal after edits | 4,737, 27,719 fresh; 108,397, 719,981 with a slow reader |
 
 A pass says nothing beyond these: one project and target, at most three tickets, two slots, one build per ticket, `New` jobs only (no fix rounds, resumes, step-ups, `--self`, design rounds, or the inactive-sibling finishing exception), no retargets, no cross-repo or external pull requests, no ticket holds, one terminal per ticket. Not run: `collision/git.rs` (worktree and forge reading), `intent` parsing, the CLI lock (`Machine::read_with`), and record-only mode. Those have their own tests in `crates/docket-core/tests/collision.rs` and `crates/docket-cli/tests/slots.rs`.
 
