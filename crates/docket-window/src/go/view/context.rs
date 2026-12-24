@@ -1,6 +1,7 @@
 use super::{GoText, Shell, Theme, awaiting::ancestor_epic, column, epic};
 use docket_core::{
-    Provenance, Repository, SourceKind, Status, Ticket, TicketType, slots::reading::Reading,
+    Provenance, Repository, SourceKind, Status, Ticket, TicketType,
+    slots::reading::{Forecast, Reading},
     work_approval,
 };
 use gpui::{Div, div, prelude::*, px, rgb};
@@ -79,13 +80,14 @@ impl<'a> Local<'a> {
                 (!waits.is_empty())
                     .then(|| fact(ticket, "Waits on", waits.join(", "), None, t, cx)),
                 unblocks.map(|names| fact(ticket, "Unblocks", names.join(", "), None, t, cx)),
-                queue.map(|value| fact(ticket, "Queue", value, None, t, cx)),
+                queue.map(|(value, hint)| fact(ticket, "Queue", value, hint, t, cx)),
                 origin(ticket, source, t, cx),
             ],
         )
     }
 
-    fn queue(&self, ticket: &Ticket) -> Option<String> {
+    /// The Queue counts, and for an unapproved ticket what approving it now would do.
+    fn queue(&self, ticket: &Ticket) -> Option<(String, Option<String>)> {
         let reading = self.queue?;
         let free = reading.free;
         if let Some(queued) = reading
@@ -93,10 +95,24 @@ impl<'a> Local<'a> {
             .iter()
             .find(|row| row.ticket == ticket.id && self.repo.prefix() == Some(row.project.as_str()))
         {
-            return Some(format!("#{} in line · {free} free", queued.place));
+            return Some((format!("#{} in line · {free} free", queued.place), None));
         }
-        (ticket.status() != Status::Closed && self.repo.go_source(&ticket.id).is_none())
-            .then(|| format!("{} waiting · {free} free", reading.waiting.len()))
+        (ticket.status() != Status::Closed && self.repo.go_source(&ticket.id).is_none()).then(
+            || {
+                let hint = reading
+                    .forecast
+                    .get(&ticket.id)
+                    .map(|outcome| match outcome {
+                        Forecast::Starts => "If approved now: slot available".to_owned(),
+                        Forecast::Place(place) => format!("If approved now: #{place} in line"),
+                        Forecast::Blocked => "If approved now: still blocked".to_owned(),
+                    });
+                (
+                    format!("{} waiting · {free} free", reading.waiting.len()),
+                    hint,
+                )
+            },
+        )
     }
 
     fn waits<'b>(&'b self, ticket: &'b Ticket) -> Vec<&'b str> {

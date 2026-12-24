@@ -131,6 +131,9 @@ pub struct Reading {
     pub lent: usize,
     /// Slots still free after counting running builds, starts and grants.
     pub free: usize,
+    /// What approving each unapproved ticket now would do. Filled only for the
+    /// window's read; a forecast is never a grant and never logged.
+    pub forecast: BTreeMap<String, Forecast>,
 }
 
 /// Collision waits and the launch protocol are separate from the slot counts.
@@ -402,6 +405,7 @@ fn paused(pauses: &Pauses) -> BTreeSet<String> {
 }
 
 /// The history replayed: job records, each project's last build start and pauses.
+#[derive(Clone)]
 struct Replayed {
     records: Records,
     starts: Starts,
@@ -1465,18 +1469,33 @@ pub fn read_with_collisions(
     action: Option<Action<'_>>,
     projects: &BTreeMap<String, CollisionProject>,
 ) -> Result<Reading, Refusal> {
+    let attempts = build_attempts(history, seen, projects);
+    let replayed = replay_attempts(history, &attempts);
+    let mut reading = read_prepared(history, seen, action, projects, &attempts, replayed)?;
+    reading.collect_grant_lapses(history);
+    Ok(reading)
+}
+
+/// The read after the history is replayed. `replayed` is consumed, so a caller
+/// reading several hypotheses clones one replay instead of repeating it.
+fn read_prepared(
+    history: &[WaitLine],
+    seen: &Seen<'_>,
+    action: Option<Action<'_>>,
+    projects: &BTreeMap<String, CollisionProject>,
+    attempts: &BuildAttempts<'_>,
+    replayed: Replayed,
+) -> Result<Reading, Refusal> {
     let open = Open::new(seen);
     let asked = match action {
         Some(Action::Ask { ticket, .. }) => Some(ticket),
         _ => None,
     };
-    let attempts = build_attempts(history, seen, projects);
-    let (mut replayed, mut lines) =
-        observed(replay_attempts(history, &attempts), seen, &open, asked);
+    let (mut replayed, mut lines) = observed(replayed, seen, &open, asked);
     let read = CollisionRead {
         projects,
         history,
-        attempts: &attempts,
+        attempts,
     };
     let checked = revalidate(&read, seen, &mut replayed, &mut lines);
     refresh_design_waits(&mut replayed.records, &open, seen.now, &mut lines);
@@ -1503,7 +1522,6 @@ pub fn read_with_collisions(
             .get_or_insert_with(Box::default)
             .action_refusal = Some(reason);
     }
-    reading.collect_grant_lapses(history);
     Ok(reading)
 }
 
@@ -2549,6 +2567,7 @@ fn rank_and_report(
         grant_lapses: None,
         lent: lent(&occupied, seen.settings),
         free: seen.settings.total.saturating_sub(occupied.len()),
+        forecast: BTreeMap::new(),
         self_builds,
         paused: paused_tickets(seen, &occupied),
         ungranted,
@@ -2723,6 +2742,9 @@ pub fn standings(history: &[WaitLine], now: Timestamp) -> BTreeMap<String, Stand
         })
         .collect()
 }
+
+mod forecast;
+pub use forecast::{Forecast, forecast};
 
 #[cfg(test)]
 mod capacity_model;
