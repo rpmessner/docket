@@ -399,7 +399,9 @@ impl Shell {
                 .justify_end()
                 .min_w(px(if compact { 80. } else { 226. }))
                 .when(!tight && !waiting, Styled::flex_none)
-                .gap(px(if tight || compact_global {
+                .gap(px(if compact_global && !tight && !self.narrow_window() {
+                    8.
+                } else if tight || compact_global {
                     3.
                 } else if compact {
                     4.

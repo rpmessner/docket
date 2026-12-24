@@ -727,3 +727,63 @@ fn capacity_has_scope_at_both_footer_widths() {
         );
     }
 }
+
+fn all_projects_session(width: u16) -> Session {
+    let mut s = fixture(f32::from(width));
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.show_all().unwrap();
+        cx.notify();
+    });
+    s.draw();
+    s
+}
+
+#[test]
+fn all_projects_footer_controls_stay_inside_the_footer_from_600_to_1198() {
+    for width in (600..=1198u16).filter(|w| w % 20 == 0 || (840..=1040).contains(w)) {
+        let mut s = all_projects_session(width);
+        let panel = s.bounds("footer panel");
+        for label in ["running status", "build indicator", "docket: 2 of 3"] {
+            let bounds = s.bounds(label);
+            assert!(
+                bounds.left() >= panel.left() && bounds.right() <= panel.right(),
+                "{width}px: {label} {bounds:?} outside the footer {panel:?}"
+            );
+        }
+        let (running, limit, share) = (
+            s.bounds("running status"),
+            s.bounds("build indicator"),
+            s.bounds("docket: 2 of 3"),
+        );
+        assert!(
+            running.right() <= limit.left() && limit.right() <= share.left(),
+            "{width}px: capacity controls overlap"
+        );
+    }
+}
+
+#[test]
+fn all_projects_footer_uses_short_limit_wording_from_860_until_the_full_row_fits() {
+    for (width, running, limit, gap) in [
+        (858u16, "7 running", "Limit: 10", 3.),
+        (860, "7 running", "Limit: 10", 8.),
+        (900, "7 running", "Limit: 10", 8.),
+        (914, "7 running", "Limit: 10", 8.),
+        (1027, "7 running", "Limit: 10", 8.),
+        (960, "7 running", "Limit: 10", 8.),
+        (1028, RUNNING, LIMIT, 10.),
+        (1198, RUNNING, LIMIT, 10.),
+    ] {
+        let mut s = all_projects_session(width);
+        one_row(&mut s, &["2 stalled", running, limit, "docket: 2 of 3"]);
+        // The tooltip always carries the full wording.
+        hover(&mut s, "build indicator", LIMIT);
+        if width < 1028 {
+            let between = s.bounds("build indicator").left() - s.bounds(running).right();
+            assert!(
+                (f32::from(between) - gap).abs() <= 4.,
+                "{width}px: gap {between:?}"
+            );
+        }
+    }
+}
