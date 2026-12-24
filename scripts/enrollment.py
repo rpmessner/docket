@@ -126,6 +126,16 @@ def toolchain_path(cargo, path):
     return f'{os.path.dirname(cargo)}:{path}' if os.path.isabs(cargo) else path
 
 
+def runs(cargo, tool=None):
+    """Whether `tool` (default cargo) starts under the scheduler's PATH with cargo's folder first."""
+    env = dict(os.environ, PATH=toolchain_path(cargo, SCHEDULER_PATH))
+    try:
+        return subprocess.run([str(tool or cargo), '--version'], env=env, capture_output=True,
+                              timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def resolve_toolchain(cargo):
     """Return the real cargo behind a version manager's shim, or refuse if it cannot build unattended.
 
@@ -134,7 +144,7 @@ def resolve_toolchain(cargo):
     """
     cargo = Path(cargo)
     rustc = shutil.which('rustc')
-    if rustc is not None:
+    if rustc is not None and not runs(cargo):
         try:
             sysroot = subprocess.run([rustc, '--print', 'sysroot'], text=True, capture_output=True,
                                      timeout=60).stdout.strip()
@@ -143,15 +153,10 @@ def resolve_toolchain(cargo):
         real = Path(sysroot) / 'bin' / 'cargo'
         if sysroot and real.is_file() and os.access(real, os.X_OK) and (real.parent / 'rustc').is_file():
             cargo = real
-    env = dict(os.environ, PATH=toolchain_path(cargo, SCHEDULER_PATH))
     for tool in (cargo, 'rustc'):
-        try:
-            ok = subprocess.run([str(tool), '--version'], env=env, capture_output=True, timeout=60).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            ok = False
-        if not ok:
-            name = Path(tool).name
-            raise ValueError(f"Cannot enroll: {name} does not run under the scheduler's PATH ({SCHEDULER_PATH}). "
+        if not runs(cargo, tool):
+            raise ValueError(f"Cannot enroll: {Path(tool).name} does not run under the scheduler's PATH "
+                             f'({SCHEDULER_PATH}). '
                              'Install a Rust toolchain that does not depend on a shell-only version manager.')
     return cargo
 
