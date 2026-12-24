@@ -66,6 +66,9 @@ impl Keys {
                 b'\r' | b'\n' if std::mem::take(&mut self.after_paste) => (),
                 b'\r' | b'\n' => return Some(Input::Action(Event::Open)),
                 b'r' => return Some(Input::Action(Event::Refresh)),
+                // Lowercase opens the review; only a deliberate capital confirms it.
+                b'a' => return Some(Input::Action(Event::Prepare)),
+                b'A' => return Some(Input::Action(Event::Confirm)),
                 3 => return Some(Input::Quit),
                 _ => (),
             },
@@ -137,5 +140,35 @@ impl Keys {
                 .filter_map(|b| self.byte(b))
                 .collect()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Event, Input, Keys};
+
+    fn events(keys: &mut Keys, bytes: &[u8]) -> Vec<Event> {
+        bytes
+            .iter()
+            .filter_map(|b| match keys.byte(*b) {
+                Some(Input::Action(event)) => Some(event),
+                Some(Input::Quit) | None => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_lowercase_a_prepares_and_only_capital_a_confirms() {
+        let mut keys = Keys::default();
+        assert_eq!(events(&mut keys, b"a"), [Event::Prepare]);
+        assert_eq!(events(&mut keys, b"A"), [Event::Confirm]);
+        assert_eq!(events(&mut keys, b"\r"), [Event::Open]);
+    }
+
+    #[test]
+    fn composed_text_and_its_enter_never_prepare_or_confirm() {
+        let mut keys = Keys::default();
+        let sent = events(&mut keys, b"\x1b[200~aA text\nA\x1b[201~\r");
+        assert!(sent.is_empty(), "{sent:?}");
     }
 }

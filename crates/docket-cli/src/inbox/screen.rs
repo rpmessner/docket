@@ -172,7 +172,14 @@ fn context(body: &mut Lines, context: &docket_core::steps::Context) {
     body.field("Images", context.images.iter().map(String::as_str));
 }
 
-fn detail(body: &mut Lines, item: &Item) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Refused,
+    Approvable,
+    Reviewing,
+}
+
+fn detail(body: &mut Lines, item: &Item, access: Access) {
     body.line(item.title(), Ink::Bold);
     body.line(&item.identity(), Ink::Muted);
     body.blank();
@@ -219,9 +226,54 @@ fn detail(body: &mut Lines, item: &Item) {
             body.field("Review reference", p.references.iter().map(String::as_str));
         }
     }
-    if !item.desktop_only() {
+    if access == Access::Reviewing {
+        return;
+    }
+    if access == Access::Approvable && matches!(item.record, Record::Pull(_)) {
+        body.line("Approve needs a separate confirmation.", Ink::Plain);
+        body.line("Nothing is merged from here.", Ink::Plain);
+    } else if !item.desktop_only() {
         body.line("Owner access required", Ink::Warn);
         body.line("Open Docket on desktop to act.", Ink::Plain);
+    }
+}
+
+fn detail_page(head: &mut Lines, body: &mut Lines, foot: &mut Lines, view: &View) {
+    if let Some(item) = view.selected_item() {
+        head.line(
+            &format!("{} / Item details", item.key.group.label()),
+            Ink::Plain,
+        );
+        notice(head, view);
+        let access = if view.can_approve {
+            Access::Approvable
+        } else {
+            Access::Refused
+        };
+        detail(body, item, access);
+    }
+    if view.can_approve && view.approvable().is_some() {
+        foot.line("a Review approval   Esc Back   r Refresh", Ink::Plain);
+    } else {
+        foot.line("Esc Back   r Refresh", Ink::Plain);
+    }
+}
+
+fn review(head: &mut Lines, body: &mut Lines, view: &View) {
+    if let Some(item) = view.selected_item() {
+        head.line("Pull requests / Approve this head", Ink::Plain);
+        detail(body, item, Access::Reviewing);
+        body.line("Approve this head?", Ink::Accent);
+        body.line(
+            "Approves only the head shown above. Nothing is merged.",
+            Ink::Plain,
+        );
+    }
+}
+
+fn notice(head: &mut Lines, view: &View) {
+    if let Some((text, warn)) = &view.notice {
+        head.line(text, if *warn { Ink::Warn } else { Ink::Accent });
     }
 }
 
@@ -343,6 +395,7 @@ pub(super) fn draw(
                 };
                 head.line(&format!("Needs you · {n} {count}"), Ink::Plain);
             }
+            notice(&mut head, view);
             selected_end = queue_body(&mut body, view);
             if n == 0 {
                 foot.line("r Refresh", Ink::Plain);
@@ -350,16 +403,12 @@ pub(super) fn draw(
                 foot.line("↑ ↓ Select   Enter Open   r Refresh", Ink::Plain);
             }
         }
-        State::Detail => {
-            if let Some(item) = view.selected_item() {
-                head.line(
-                    &format!("{} / Item details", item.key.group.label()),
-                    Ink::Plain,
-                );
-                detail(&mut body, item);
-            }
-            foot.line("Esc Back   r Refresh", Ink::Plain);
+        State::Detail => detail_page(&mut head, &mut body, &mut foot, view),
+        State::Review => {
+            review(&mut head, &mut body, view);
+            foot.line("A Approve this head   Esc Back", Ink::Plain);
         }
+        State::Saving => body.line("Saving…", Ink::Accent),
     }
     if rows >= 12 {
         head.rule();
@@ -378,7 +427,7 @@ pub(super) fn draw(
         capacity = height.saturating_sub(head.lines.len().saturating_add(footer));
     }
     let offset = match view.state {
-        State::Detail => {
+        State::Detail | State::Review => {
             if body.lines.len() > capacity {
                 let before = foot.lines.len();
                 foot = Lines::new(width);
@@ -391,7 +440,7 @@ pub(super) fn draw(
             view.detail_scroll
         }
         State::Queue => selected_end.saturating_sub(capacity),
-        State::Loading => 0,
+        State::Loading | State::Saving => 0,
     };
     let foot = framed_footer(foot, rows >= 12);
     out.write_all(b"\x1b[2J")?;

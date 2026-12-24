@@ -59,6 +59,7 @@ pub struct Approval<'a> {
     body: &'a str,
     review: &'a Review,
     evidence: DisplayedEvidence,
+    live: bool,
 }
 
 /// The reader's picture I/O. The operation decides which pictures must be readable.
@@ -114,8 +115,27 @@ pub fn design_evidence(
     }
 }
 
+/// The live pull or its design evidence no longer matches what was displayed.
+#[derive(Debug)]
+struct Moved;
+impl std::fmt::Display for Moved {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Pull or design changed. Review it again.")
+    }
+}
+impl std::error::Error for Moved {}
+
 fn changed() -> io::Error {
-    io::Error::other("Pull or design changed. Review it again.")
+    io::Error::other(Moved)
+}
+
+impl ApprovalError {
+    /// Whether the live recheck found the displayed pull or design changed.
+    #[must_use]
+    pub fn moved(&self) -> bool {
+        matches!(self, Self::Save { error: RepositoryError::Io { source, .. }, .. }
+            if source.get_ref().is_some_and(<dyn std::error::Error + Send + Sync>::is::<Moved>))
+    }
 }
 
 impl<'a> Approval<'a> {
@@ -135,7 +155,16 @@ impl<'a> Approval<'a> {
             body,
             review,
             evidence,
+            live: false,
         })
+    }
+
+    /// Always reread the live pull at publication, even for an unmarked project.
+    /// The phone uses this; the window keeps its unmarked shortcut.
+    #[must_use]
+    pub const fn live(mut self) -> Self {
+        self.live = true;
+        self
     }
 
     /// Publish the displayed head under the existing checkout and per-pull locks.
@@ -213,7 +242,7 @@ impl<'a> Approval<'a> {
             }
         }
         // A body edit cannot associate a design when the project has no marked work.
-        if designs.is_empty() && self.evidence == DisplayedEvidence::Unmarked {
+        if !self.live && designs.is_empty() && self.evidence == DisplayedEvidence::Unmarked {
             return Ok(());
         }
         let remote = Repository::code_remote(root).unwrap_or_default();

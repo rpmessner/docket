@@ -208,6 +208,34 @@ class Inbox(unittest.TestCase):
             finally:
                 term.close()
 
+    def test_pull_review_is_refused_where_the_owner_boundary_is_not_proved(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            env, atlas = fixture(root)
+            forge(root, env, atlas, [pull()])
+            receipts = atlas / ".git/docket/approvals"
+            term = Terminal(root, env, 60, 36)
+            try:
+                term.until("Enter Open")
+                term.send(b"\r")
+                detail = term.until("Esc Back")
+                self.assertIn(b"Owner access required", detail)
+                self.assertNotIn(b"Review approval", detail)
+                # Neither the review key nor the confirm key reaches a writer here.
+                term.send(b"a")
+                refused = term.until("Nothing approved")
+                self.assertIn(b"Owner access required", refused)
+                self.assertNotIn(b"Approve this head", refused)
+                term.send(b"A")
+                term.send(b"\x1b[200~A\x1b[201~\r")
+                term.size(61, 36)
+                again = term.until("Esc Back")
+                self.assertNotIn(b"Approve this head", again)
+                self.assertNotIn(b"Saving", again)
+                self.assertEqual(list(receipts.rglob("*.json")) if receipts.exists() else [], [])
+            finally:
+                term.close()
+
     def test_approved_and_unreadable_pull_receipts_are_not_invitations(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
