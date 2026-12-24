@@ -1,0 +1,12 @@
+{
+  "title": "Where does a project's type show, and how do you change it?",
+  "ask": "Pictured changes: current-1198-dark and current-658-light (type button on every picker row, including no-type and unknown), choices-1198-dark and choices-658-light (open list with each type's plain-words rule), confirm-1198-dark and confirm-658-light (confirmation before a switch away from Production), unknown-1198-dark and unknown-658-light (unknown type shown as a warning, not a choice). Each has before.png (the picker today) and picker.png. Do you want the type control as a button beside Park in the project picker, and should the confirmation also cover Personal to Prototyping, or only a switch away from Production?",
+  "options": [
+    {
+      "slug": "picker",
+      "label": "Type button in the project picker, beside Park",
+      "summary": "Each row shows its type; click opens an inline list of Production, Personal, Prototyping with what a pull request needs; a switch away from Production states that agents can then merge without Approve before it applies."
+    }
+  ],
+  "recommendation": "picker. It is the only place that lists projects with no open pull requests, and Park already lives there. Confirm only on a switch away from Production or from an unknown type."
+}
