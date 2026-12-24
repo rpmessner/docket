@@ -2,7 +2,7 @@
 id: docket-1ph.17
 title: "Mac: the chat button starts the chat but still fails to focus it"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #581 as 353650c2291b738b81c518cee7ef0c4ee41b8ee6"
+stage: "end"
 ---
 
 ## For you

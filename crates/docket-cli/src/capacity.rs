@@ -444,7 +444,7 @@ fn write_slot_result(
                     line.ticket == ticket
                         && line.event == docket_core::slots::history::Event::Started
                 })
-                .and_then(|line| line.admission.as_ref())
+                .and_then(|line| line.admission.as_deref())
         } else {
             None
         };

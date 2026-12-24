@@ -2,7 +2,7 @@
 id: docket-nwi.59
 title: "docket capacity spends 2.6 s reading projects before the slot rank"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-nwi.57
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #583 as 22ad90f216f5485bcb58e9b40bb5e07abb076441"
+stage: "end"
 ---
 
 ## For you
