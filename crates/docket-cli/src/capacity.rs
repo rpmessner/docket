@@ -356,38 +356,31 @@ fn redundant_ask(
     let Action::Ask { ticket, .. } = action else {
         return None;
     };
-    let Refusal::Queued(state @ (State::Granted | State::Waiting)) = refusal else {
+    let Refusal::Queued(State::Granted | State::Waiting) = refusal else {
         return None;
     };
-    let (_snapshot, _facts, Slots::Ranked(reading)) =
-        machine.read(repo, config, settings, None).ok()?
+    // The refusal stands as its plain message if this second read can't rank.
+    let Ok((_snapshot, _facts, Slots::Ranked(reading))) =
+        machine.read(repo, config, settings, None)
     else {
         return None;
     };
-    match state {
-        State::Granted => {
-            let grant = reading
-                .granted
-                .iter()
-                .find(|grant| grant.ticket == ticket)?;
-            Some(format!(
-                "{ticket} already has a slot granted for {}. Start it by {}.",
-                job_words(grant.job),
-                grant.expires
-            ))
-        }
-        _ => {
-            let queued = reading
-                .waiting
-                .iter()
-                .find(|queued| queued.ticket == ticket)?;
-            Some(format!(
-                "{ticket} already waits for a slot for {}; place {} in line.",
-                job_words(queued.job),
-                queued.place
-            ))
-        }
+    if let Some(grant) = reading.granted.iter().find(|grant| grant.ticket == ticket) {
+        return Some(format!(
+            "{ticket} already has a slot granted for {}. Start it by {}.",
+            job_words(grant.job),
+            grant.expires
+        ));
     }
+    let queued = reading
+        .waiting
+        .iter()
+        .find(|queued| queued.ticket == ticket)?;
+    Some(format!(
+        "{ticket} already waits for a slot for {}; place {} in line.",
+        job_words(queued.job),
+        queued.place
+    ))
 }
 
 fn write_slot_result(
