@@ -775,10 +775,7 @@ fn all_projects_footer_uses_short_limit_wording_from_860_until_the_full_row_fits
         (1198, RUNNING, LIMIT, 10.),
     ] {
         let mut s = all_projects_session(width);
-        one_row(
-            &mut s,
-            &["2 stalled", running, limit, "docket: 2 of 3"],
-        );
+        one_row(&mut s, &["2 stalled", running, limit, "docket: 2 of 3"]);
         // The tooltip always carries the full wording.
         hover(&mut s, "build indicator", LIMIT);
         if width < 1028 {
