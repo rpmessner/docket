@@ -233,13 +233,26 @@ fn forward_failed(why: String) -> Reason {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct Said {
+    error: String,
+}
+#[derive(serde::Deserialize)]
+struct Terminal {
+    state: String,
+}
+
 /// What `herdr-app` said, from its `{"error": ...}` reply, stderr or exit code.
 fn said(output: &std::process::Output) -> String {
-    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+    let text = |bytes: &[u8]| match std::str::from_utf8(bytes) {
+        Ok(t) => t.trim().to_owned(),
+        Err(_) => String::new(),
+    };
     let (out, err) = (text(&output.stdout), text(&output.stderr));
-    let reported = serde_json::from_str::<serde_json::Value>(&out)
-        .ok()
-        .and_then(|v| v["error"].as_str().map(str::to_owned));
+    let reported = match serde_json::from_str::<Said>(&out) {
+        Ok(said) => Some(said.error),
+        Err(_) => None,
+    };
     let said = reported
         .or_else(|| Some(err).filter(|t| !t.is_empty()))
         .or_else(|| Some(out).filter(|t| !t.is_empty()));
@@ -253,17 +266,20 @@ fn said(output: &std::process::Output) -> String {
 fn terminal_exited(address: &str, path: Option<&OsStr>) -> bool {
     let mut command = std::process::Command::new("hc");
     command.args(["get", address]);
-    docket_platform::checkout::run(
+    let Ok(output) = docket_platform::checkout::run(
         Path::new("."),
         path,
         Duration::from_secs(5),
         65_536,
         command,
-    )
-    .ok()
-    .filter(|o| o.status.success())
-    .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
-    .is_some_and(|v| v["state"] == "finished")
+    ) else {
+        return false;
+    };
+    output.status.success()
+        && matches!(
+            serde_json::from_slice::<Terminal>(&output.stdout),
+            Ok(Terminal { state }) if state == "finished"
+        )
 }
 
 fn focus_once(address: &str, path: Option<&OsStr>) -> Attempt {
@@ -642,12 +658,12 @@ mod tests {
 
     const SHORT: &str = "Could not bring the chat forward.";
     fn gives_up(attempt: impl Fn() -> Attempt) -> (Reason, usize) {
-        let mut tries = 0;
+        let mut tries = Vec::new();
         let result = focus_until(Duration::from_millis(30), Duration::from_millis(1), || {
-            tries += 1;
+            tries.push(());
             attempt()
         });
-        (result.unwrap_err(), tries)
+        (result.unwrap_err(), tries.len())
     }
 
     #[test]
@@ -672,12 +688,12 @@ mod tests {
 
     #[test]
     fn focus_does_not_retry_a_herdr_error_and_quotes_it() {
-        let mut tries = 0;
+        let mut tries = Vec::new();
         let result = focus_until(Duration::from_secs(5), Duration::from_millis(1), || {
-            tries += 1;
+            tries.push(());
             Attempt::Failed("herdr-app exited with code 3: socket closed".into())
         });
-        assert_eq!(tries, 1);
+        assert_eq!(tries.len(), 1);
         assert_eq!(result, Err(Reason {
             line: SHORT.into(),
             why: Some("Herdr said: herdr-app exited with code 3: socket closed. Open Herdr, then press Retry chat.".into()),
@@ -723,7 +739,7 @@ mod tests {
     fn focus_once_reports_what_herdr_said() {
         let hc = "exit 3";
         assert_eq!(
-            attempt(r#"echo 'socket closed' >&2; exit 3"#, hc),
+            attempt("echo 'socket closed' >&2; exit 3", hc),
             Attempt::Failed("socket closed".into())
         );
         assert_eq!(
