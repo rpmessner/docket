@@ -480,6 +480,61 @@ pub(crate) fn inline((button, error): (Div, Option<Div>)) -> Div {
         .child(button)
         .children(error)
 }
+/// The red line; with a reason, an info icon whose tooltip opens above the line.
+#[derive(IntoElement)]
+struct Failure {
+    line: String,
+    why: Option<String>,
+    t: Theme,
+}
+impl RenderOnce for Failure {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let Self { line, why, t } = self;
+        let hovered = window.use_keyed_state("issue-chat-why", cx, |_, _| false);
+        let open = *hovered.read(cx);
+        let text = div()
+            .text_color(rgb(t.colors[2]))
+            .map(crate::hit!(line.clone()))
+            .child(line);
+        div()
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .child(text)
+            .when_some(why, |row, why| {
+                row.child(
+                    div()
+                        .id("issue-chat-why")
+                        .flex()
+                        .items_center()
+                        .p(px(2.))
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(rgb(t.wash(t.foreground, 12))))
+                        .on_hover(move |over, _, cx| {
+                            hovered.update(cx, |shown, cx| {
+                                *shown = *over;
+                                cx.notify();
+                            });
+                        })
+                        .map(crate::hit!("Why this happened"))
+                        .child(Icon::Info.draw(14., t.muted)),
+                )
+                .when(open, |row| {
+                    row.child(gpui::deferred(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .bottom(px(26.))
+                            .child(cx.new(|_| crate::connection::Tip(why, t))),
+                    ))
+                })
+            })
+    }
+}
+
 pub(crate) fn control(
     request: Option<&Request>,
     live: Option<&Chat>,
@@ -521,35 +576,7 @@ pub(crate) fn control(
         .when_some(badge, |r, b| r.child(t.pill(color).child(b)));
     (
         row,
-        error.map(|Reason { line, why }| {
-            let text = div()
-                .text_color(rgb(t.colors[2]))
-                .map(crate::hit!(line.clone()))
-                .child(line);
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1()
-                .child(text)
-                .when_some(why, |row, why| {
-                    row.child(
-                        div()
-                            .id("issue-chat-why")
-                            .flex()
-                            .items_center()
-                            .p(px(2.))
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .hover(|d| d.bg(rgb(t.wash(t.foreground, 12))))
-                            .map(crate::hit!("Why this happened"))
-                            .child(Icon::Info.draw(14., t.muted))
-                            .tooltip(move |_, cx| {
-                                cx.new(|_| crate::connection::Tip(why.clone(), t)).into()
-                            }),
-                    )
-                })
-        }),
+        error.map(|Reason { line, why }| div().child(Failure { line, why, t })),
     )
 }
 impl Shell {

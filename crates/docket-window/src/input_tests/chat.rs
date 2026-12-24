@@ -395,10 +395,16 @@ fn chat_round() {
 
 #[test]
 fn focus_failure_shows_a_short_line_and_the_reason_in_the_info_icon_tooltip() {
-    use crate::issue_chat::{Event, Reason};
     let line = "Could not bring the chat forward.";
     let why = "Herdr said: herdr-app exited with code 3: socket closed. Open Herdr, then press Retry chat.";
-    let mut s = fixture("reader-658", 658, 1200.);
+    for (page, width, height) in [("reader-658", 658, 1200.), ("reader-1198", 1198, 1158.)] {
+        focus_failure_card(page, width, height, line, why);
+    }
+}
+
+fn focus_failure_card(page: &str, width: u16, height: f32, line: &str, why: &str) {
+    use crate::issue_chat::{Event, Reason};
+    let mut s = fixture(page, width, height);
     let fail = |s: &mut Session, reason: Reason| {
         s.shell.update(&mut s.app, |shell, cx| {
             let key = (shell.repo().unwrap().root.clone(), ID.to_owned());
@@ -436,5 +442,12 @@ fn focus_failure_shows_a_short_line_and_the_reason_in_the_info_icon_tooltip() {
     s.app.advance_clock(std::time::Duration::from_secs(1));
     s.draw();
     assert!(s.visible(&format!("Tooltip {why}")));
+    // The open tooltip sits above the line and icon, clear of both.
+    let tip = s.bounds(&format!("Tooltip {why}"));
+    assert!(tip.bottom() <= s.bounds(line).top(), "{tip:?}");
+    assert!(
+        tip.bottom() <= s.bounds("Why this happened").top(),
+        "{tip:?}"
+    );
     s.bounds("Retry chat");
 }
