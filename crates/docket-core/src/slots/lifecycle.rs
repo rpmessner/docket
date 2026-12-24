@@ -7,7 +7,7 @@
 //! Pairs the spec does not list are refusals that leave the job where it is.
 
 docket_fsm::machine! {
-    states { NotStartable, Waiting, Granted, Launching, Starting, Running, Stopped, Done }
+    states { NotStartable, Waiting, Granted, Launching, Starting, Running, Stopped, Paused, Done }
     events {
         // Go, ready, not held, not owner-waiting, unparked. A stopped new
         // start or design round also needs no terminal and no report.
@@ -44,6 +44,8 @@ docket_fsm::machine! {
         Lapsed,
         // Turn ended, blocked, errored, or quota-, harness- or auth-stalled.
         Freed,
+        // A stop hold is in effect and the build has no live work.
+        OwnerPaused,
         // Reported, in review with nothing asked, or closed.
         Finished,
         // Another job needs a slot.
@@ -53,14 +55,15 @@ docket_fsm::machine! {
         LogStartable, LogWaiting, LogGranted, Notify, LogLeft, LogStarted, LogUngranted,
         Warn, LogLapsed, PauseProject, LogFreed, LogIdleStart, LogContinued, Rerank,
         ReserveClaim, KeepClaim, ReleaseReservation, LogRedeemed, LogRevoked, LogLaunchFailed,
+        LogOwnerPaused,
     }
     refusals {
-        OneGrantPerJob, NoPreemption, AlreadyQueued, NotWaiting, NotQueued,
+        OneGrantPerJob, NoPreemption, NeedsAsk, AlreadyQueued, NotWaiting, NotQueued,
         NotGranted, NotRunning, NotStopped, NotLaunch, AlreadyRunning, HoldsNoSlot, Ended,
     }
     transitions {
         NotStartable | Stopped + BecomesStartable => Waiting / [LogStartable, LogWaiting];
-        NotStartable | Stopped + FinishingAsked => Waiting / [LogStartable, LogWaiting];
+        NotStartable | Stopped | Paused + FinishingAsked => Waiting / [LogStartable, LogWaiting];
         Waiting + Ranked => Granted / [LogGranted, Notify];
         Waiting + CollisionBlocked => Waiting;
         Waiting + Admitted => Granted / [LogGranted, ReserveClaim, Notify];
@@ -83,11 +86,30 @@ docket_fsm::machine! {
         Granted + Lapsed => Waiting / [LogLapsed, PauseProject, ReleaseReservation];
         Granted + Left => NotStartable / [LogLeft, ReleaseReservation, Rerank];
         Running + Freed => Stopped / [LogFreed, Rerank];
-        Stopped + Finished => Done;
+        NotStartable | Stopped + OwnerPaused => Paused / [LogOwnerPaused];
+        Stopped | Paused + Finished => Done;
         Stopped + LaunchTurnWorking => Running / [LogContinued];
-        NotStartable | Waiting | Stopped + TurnWorking => Running / [LogStarted, LogUngranted, Warn];
+        NotStartable | Waiting | Stopped | Paused + TurnWorking => Running / [LogStarted, LogUngranted, Warn];
     }
     refuse {
+        Paused + BecomesStartable => NeedsAsk;
+        Paused + Ranked => NotWaiting;
+        Paused + CollisionBlocked => NotWaiting;
+        Paused + Admitted => NotWaiting;
+        Paused + Redeemed => NotGranted;
+        Paused + SelfRedeemed => NotGranted;
+        Paused + Invalidated => NotGranted;
+        Paused + LaunchFailed => NotLaunch;
+        Paused + UnredeemedWorking => NotGranted;
+        Paused + UnredeemedIdle => NotGranted;
+        Paused + Left => NotQueued;
+        Paused + StartSeenIdle => NotGranted;
+        Paused + StartSeenStopped => NotGranted;
+        Paused + LaunchTurnWorking => NotLaunch;
+        Paused + Lapsed => NotGranted;
+        Paused + Freed => NotRunning;
+        Paused + OwnerPaused => AlreadyQueued;
+        Paused + SlotNeeded => HoldsNoSlot;
         Granted + Ranked => OneGrantPerJob;
         Launching + Ranked => NoPreemption;
         NotStartable | Stopped + Admitted => NotWaiting;
@@ -127,6 +149,8 @@ docket_fsm::machine! {
         NotStartable | Stopped + Left => NotQueued;
         NotStartable | Waiting | Starting | Running | Stopped + Lapsed => NotGranted;
         NotStartable | Waiting | Granted | Stopped + Freed => NotRunning;
+        Waiting | Granted | Launching | Starting | Running + OwnerPaused => NoPreemption;
+        Done + OwnerPaused => Ended;
         NotStartable | Waiting | Granted | Starting | Running + Finished => NotStopped;
         Running + TurnWorking => AlreadyRunning;
         NotStartable | Waiting | Starting | Running | Stopped + StartSeenIdle => NotGranted;

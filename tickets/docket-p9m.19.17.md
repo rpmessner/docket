@@ -2,7 +2,7 @@
 id: docket-p9m.19.17
 title: "A rebuilt ticket with several saved worktrees still ranks as resume, so its new build never gets a slot"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-p9m.19.16
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #530 as 21ad666d582b5f6862b929ce6c4082930722f749"
+stage: "end"
 ---
 
 ## For you

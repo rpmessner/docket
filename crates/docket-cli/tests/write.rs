@@ -563,7 +563,13 @@ mod tests {
     #[test]
     fn triage_is_owner_only_and_updates_the_idle_list() {
         let repo = Repo::new();
-        for action in ["still-wanted", "park", "bring-back", "close-stale"] {
+        for action in [
+            "still-wanted",
+            "park",
+            "bring-back",
+            "bring-back-epic",
+            "close-stale",
+        ] {
             let denied = repo.run(env!("CARGO_BIN_EXE_docket"), &["triage", "test-1", action]);
             assert!(!denied.status.success());
             assert!(
@@ -611,6 +617,42 @@ mod tests {
         assert!(!parked.contains("go_from"));
         repo.ok(&["triage", "test-1.1", "bring-back", "--owner"]);
         assert!(child().contains(r#""go_from":"test-1""#));
+    }
+
+    #[test]
+    fn bring_back_epic_names_changed_members_and_leaves_independent_parks_alone() {
+        #[derive(serde::Deserialize)]
+        struct Restored {
+            restored: Vec<String>,
+            skipped: Vec<String>,
+        }
+        let repo = Repo::new();
+        repo.ok(&["update", "test-1", "--type", "epic"]);
+        repo.ok(&["go", "test-1", "--owner"]);
+        for title in [
+            "Restore this",
+            "Edited meanwhile",
+            "Closed meanwhile",
+            "Parked separately",
+        ] {
+            repo.ok(&["new", title, "--body", proposal(), "--parent", "test-1"]);
+        }
+        repo.ok(&["triage", "test-1.4", "park", "--owner"]);
+        repo.ok(&["triage", "test-1", "park", "--owner"]);
+        repo.ok(&["note", "test-1.2", "Keep this decision"]);
+        repo.ok(&["triage", "test-1.3", "close-stale", "--owner"]);
+        let result = repo.ok(&["triage", "test-1", "bring-back-epic", "--owner"]);
+        let result: Restored = serde_json::from_str(&result).unwrap();
+        assert_eq!(result.restored, ["test-1.1"]);
+        assert_eq!(result.skipped, ["Edited meanwhile", "Closed meanwhile"]);
+        assert!(
+            repo.ok(&["show", "test-1.1"])
+                .contains(r#""go_from":"test-1""#)
+        );
+        assert!(repo.file("test-1.2").contains("Keep this decision"));
+        assert!(repo.file("test-1.2").contains("status: deferred"));
+        assert!(repo.file("test-1.3").contains("status: closed"));
+        assert!(repo.file("test-1.4").contains("status: deferred"));
     }
 
     #[test]
@@ -820,6 +862,73 @@ mod tests {
         if let Some(repo) = &pair.foreman {
             assert_eq!(actual, create(repo, "foreman"));
         }
+    }
+
+    #[test]
+    fn new_stores_provenance_and_refuses_a_malformed_value() {
+        #[derive(serde::Deserialize)]
+        struct Created {
+            id: String,
+        }
+        let repo = Repo::new();
+        // Without docket.toml every failure reads "run docket init --adopt".
+        fs::File::create_new(repo.0.path().join("docket.toml"))
+            .expect("config")
+            .write_all(b"prefix='test'\n")
+            .expect("config");
+        let bin = env!("CARGO_BIN_EXE_docket");
+        let good = r#"{"raised_by":"Nora","source_kind":"build_report","source_ref":"builds/relay-1.2/report.md","raised_at":"2026-12-16T15:20:00Z"}"#;
+        let output = repo.run(
+            bin,
+            &[
+                "new",
+                "Root",
+                "--body",
+                proposal(),
+                "--provenance",
+                good,
+                "--json",
+            ],
+        );
+        assert!(output.status.success(), "{output:?}");
+        let created: Created = serde_json::from_slice(&output.stdout).expect("new id");
+        let file = repo.file(&created.id);
+        assert!(file.contains(&format!("provenance: {good}\n")), "{file}");
+        let shown = repo.ok(&["show", &created.id, "--json"]);
+        assert!(shown.contains("\"raised_by\":\"Nora\""), "{shown}");
+
+        let before = fs::read_dir(repo.0.path().join("tickets"))
+            .expect("dir")
+            .count();
+        for (bad, field) in [
+            ("not json", "--provenance"),
+            (
+                r#"{"raised_by":"Sam","source_kind":"owner_chat"}"#,
+                "raised_at",
+            ),
+            (
+                r#"{"raised_by":"Sam","source_kind":"pigeon","raised_at":"2026-12-16T15:20:00Z"}"#,
+                "source_kind",
+            ),
+        ] {
+            let output = repo.run(
+                bin,
+                &["new", "Other", "--body", proposal(), "--provenance", bad],
+            );
+            assert!(!output.status.success(), "{bad}");
+            let message = String::from_utf8(output.stderr).expect("stderr");
+            assert!(message.contains(field), "{bad}: {message}");
+            assert!(!message.contains("panicked"), "{message}");
+        }
+        let after = fs::read_dir(repo.0.path().join("tickets"))
+            .expect("dir")
+            .count();
+        assert_eq!(before, after, "a refused filing writes no ticket");
+        let output = repo.run(bin, &["update", "test-1", "--provenance", good]);
+        assert!(
+            !output.status.success(),
+            "update must not take --provenance"
+        );
     }
 
     #[test]

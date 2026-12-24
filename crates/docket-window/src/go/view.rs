@@ -1,5 +1,6 @@
 mod awaiting;
 pub(super) mod card;
+mod context;
 mod ledger;
 mod requests;
 use crate::{
@@ -106,6 +107,7 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Vec<Div> {
+        let facts = context::Far::new(rows);
         let mut sections = Vec::new();
         let count = rows.iter().filter(|row| row.approved_by.is_none()).count();
         if count > 0 {
@@ -130,7 +132,12 @@ impl Shell {
             );
             for row in rows.iter().filter(|r| work.proposals.contains_key(&r.id)) {
                 if let Some(ticket) = row.ticket() {
-                    sections.push(self.new_row(super::Source::Far(row), ticket, t, cx));
+                    sections.push(self.new_row(
+                        super::Source::Far(row),
+                        (ticket, facts.render(ticket, t, cx)),
+                        t,
+                        cx,
+                    ));
                 }
             }
         }
@@ -152,7 +159,7 @@ impl Shell {
                     .map_or_else(|| ticket.created.clone(), |n| format!("{n}d"));
                 sections.push(self.go_row(
                     super::Source::Far(row),
-                    (ticket, check(ticket)),
+                    (ticket, check(ticket), facts.render(ticket, t, cx)),
                     &age,
                     t,
                     cx,
@@ -163,7 +170,7 @@ impl Shell {
         if approved > 0 {
             sections.push(group("Approved", approved, Icon::Approved, t.muted, t));
         }
-        sections.extend(self.far_ledger(rows, t, cx));
+        sections.extend(self.far_ledger(rows, &facts, t, cx));
         if sections.is_empty() {
             sections.push(div().child("Nothing is waiting for your approval."));
         }
@@ -172,6 +179,7 @@ impl Shell {
     fn far_ledger(
         &self,
         rows: &[docket_core::remote::Work],
+        facts: &context::Far<'_>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Vec<Div> {
@@ -197,25 +205,31 @@ impl Shell {
                 Some(Ledger::Owner(_)) => ("Waiting on you", None),
                 None => (row.progress.as_str(), row.hold.clone()),
             };
-            let summary = self.work_summary(ticket, (state, why), t, cx, |d| {
-                let d = if let Some(Ledger::Owner(link)) = &row.ledger {
-                    d.child(Self::far_work_link(link, t, cx))
-                } else {
-                    d
-                };
-                d.child(
-                    line()
-                        .justify_end()
-                        .gap_2()
-                        .when(source == &row.id, |d| {
-                            d.child(target.button("Remove Go", "clear_go", t, cx))
-                        })
-                        .when(source != &row.id, |d| {
-                            d.child(format!("Approved through epic {source}"))
-                        })
-                        .child(target.button("Move to Backlog", "park_ticket", t, cx)),
-                )
-            });
+            let summary = self
+                .work_summary(ticket, (state, why), t, cx, |d| {
+                    let d = if let Some(Ledger::Owner(link)) = &row.ledger {
+                        d.child(Self::far_work_link(link, t, cx))
+                    } else {
+                        d
+                    };
+                    d.child(
+                        line()
+                            .justify_end()
+                            .gap_2()
+                            .when(source == &row.id, |d| {
+                                d.child(target.button("Remove Go", "clear_go", t, cx))
+                            })
+                            .when(source != &row.id, |d| {
+                                d.child(format!("Approved through epic {source}"))
+                            })
+                            .child(target.button("Move to Backlog", "park_ticket", t, cx)),
+                    )
+                })
+                .children(
+                    facts
+                        .render(ticket, t, cx)
+                        .map(|d| div().px_2().pb_2().child(d)),
+                );
             match &row.ledger {
                 Some(Ledger::Waiting(root, _)) => {
                     waits.entry(root.as_str()).or_default().push(summary);
@@ -264,16 +278,24 @@ impl Shell {
     }
     fn decisions(
         &self,
-        repo: &Repository,
+        facts: &context::Local<'_>,
         only: Option<&str>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Vec<Div> {
+        let repo = facts.repo;
         let mut sections = repo
             .new_tickets()
             .into_iter()
             .filter(|ticket| only.is_none_or(|id| ticket.id == id))
-            .map(|ticket| self.new_row(super::Source::Local(repo), ticket, t, cx))
+            .map(|ticket| {
+                self.new_row(
+                    super::Source::Local(repo),
+                    (ticket, facts.render(ticket, t, cx)),
+                    t,
+                    cx,
+                )
+            })
             .collect::<Vec<_>>();
         sections.extend(
             repo.list(None, Some("epic"))
@@ -282,13 +304,16 @@ impl Shell {
                 .filter_map(|ticket| {
                     let count = repo.finished_epic(&ticket.id)?;
                     let actions = self.finished_controls(repo, &ticket.id, false, t, cx)?;
-                    Some(self.decision_row(
-                        (ticket, None),
-                        format!("{count} closed"),
-                        actions,
-                        t,
-                        cx,
-                    ))
+                    Some(
+                        self.decision_row(
+                            (ticket, None),
+                            format!("{count} closed"),
+                            actions,
+                            t,
+                            cx,
+                        )
+                        .children(facts.render(ticket, t, cx)),
+                    )
                 }),
         );
         let mut waiting = repo.waiting_go(self.live.as_ref());
@@ -315,7 +340,13 @@ impl Shell {
                 Some(days) => format!("{days}d"),
                 None => ticket.created.clone(),
             };
-            sections.push(self.go_row(super::Source::Local(repo), (ticket, proposal), &age, t, cx));
+            sections.push(self.go_row(
+                super::Source::Local(repo),
+                (ticket, proposal, facts.render(ticket, t, cx)),
+                &age,
+                t,
+                cx,
+            ));
         }
         sections
     }
@@ -399,9 +430,19 @@ impl Shell {
             .into_iter()
             .map(|message| column().p_3().map(crate::hit!(message)).child(message))
             .collect();
-        sections.extend(self.decisions(repo, only, t, cx));
-        sections.extend(self.requests(repo, only, t, cx));
-        sections.extend(self.ledger(repo, only, t, cx));
+        let reading = match self.ranked_slots() {
+            Some(crate::SlotReading::Ranked(reading)) => Some(&**reading),
+            _ => None,
+        };
+        let loaded = self
+            .model
+            .iter()
+            .flat_map(|model| &model.repos)
+            .filter_map(crate::model::Checkout::readable);
+        let facts = context::Local::new(repo, reading, loaded);
+        sections.extend(self.decisions(&facts, only, t, cx));
+        sections.extend(self.requests(&facts, only, t, cx));
+        sections.extend(self.ledger(&facts, only, t, cx));
         if sections.is_empty() {
             sections.push(Self::empty_go(repo, t));
         }

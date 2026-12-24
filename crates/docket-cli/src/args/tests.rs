@@ -2,7 +2,7 @@ use super::{Job, Request, parse};
 use crate::catalog::COMMANDS;
 
 fn cases() -> &'static [(Job, &'static str)] {
-    use Job::{Documents, Questions, Read, Window, Write};
+    use Job::{Documents, Inbox, Questions, Read, Window, Write};
     &[
         (Read, "pull show URL"),
         (Read, "pull pair --list"),
@@ -94,6 +94,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Questions, "question reopen ID --owner"),
         (Questions, "question wait ID"),
         (Questions, "review report ID --note notes/a.md"),
+        (Inbox, "inbox"),
         (Window, "ui"),
         (Window, "ui install-launcher"),
         (Window, "ui state"),
@@ -102,6 +103,8 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Window, "ui send board"),
     ]
 }
+
+const PROJECT_SETTINGS: &[(Job, &str)] = &[(Job::Write, "project-type personal --owner")];
 
 const SLOTS: &[(Job, &str)] = &[
     (Job::Write, "slot ask ID fix_round"),
@@ -123,7 +126,12 @@ const INSTRUCTIONS: &[(Job, &str)] = &[
 #[test]
 fn catalog_routes_keep_their_jobs() {
     let mut covered = std::collections::BTreeSet::new();
-    for &(job, line) in cases().iter().chain(SLOTS).chain(INSTRUCTIONS) {
+    for &(job, line) in cases()
+        .iter()
+        .chain(SLOTS)
+        .chain(INSTRUCTIONS)
+        .chain(PROJECT_SETTINGS)
+    {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
         let request = parse(&input).expect(line);
         assert!(matches!(&request, Request::Run(_)), "{line}");

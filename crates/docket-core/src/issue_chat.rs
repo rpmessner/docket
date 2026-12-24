@@ -6,8 +6,11 @@ use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
+    fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     process::Command,
+    time::Duration,
 };
 
 pub const OFFLINE: &str = "Chat didn’t start. Herdr is offline. Start Herdr and try again.";
@@ -24,8 +27,61 @@ pub struct Chat {
 /// Startup snapshot of the installer declaration and launcher search path.
 #[derive(Clone, Debug)]
 pub struct LaunchSupport {
+    declared: Option<PathBuf>,
+    search_path: OsString,
+}
+
+#[derive(Debug)]
+pub enum LauncherCheck {
+    Declared(PathBuf),
+    Probe(HelpProbe),
+}
+
+impl LauncherCheck {
+    #[must_use]
+    pub fn executable(&self) -> &Path {
+        match self {
+            Self::Declared(path) => path,
+            Self::Probe(probe) => &probe.executable,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct HelpProbe {
     executable: PathBuf,
     search_path: OsString,
+}
+
+impl HelpProbe {
+    /// Run the bounded help check off the UI thread.
+    #[must_use]
+    pub fn supports_issue_chat(self) -> bool {
+        let mut command = Command::new(self.executable);
+        command.arg("--help");
+        docket_platform::checkout::run(
+            Path::new("."),
+            Some(&self.search_path),
+            Duration::from_secs(2),
+            65_536,
+            command,
+        )
+        .is_ok_and(|output| {
+            output.status.success() && std::str::from_utf8(&output.stdout).is_ok_and(lists_issue)
+        })
+    }
+}
+
+fn lists_issue(help: &str) -> bool {
+    let is_issue = |flag: &str| flag == "--issue" || flag.starts_with("--issue=");
+    help.lines().any(|line| {
+        let mut words = line.split_ascii_whitespace();
+        match words.next() {
+            Some("usage:" | "Usage:") => words.any(|word| is_issue(word.trim_matches(['[', ']']))),
+            Some(word) => is_issue(word),
+            None => false,
+        }
+    })
 }
 
 impl LaunchSupport {
@@ -35,21 +91,42 @@ impl LaunchSupport {
             return None;
         }
         let path = LauncherDeclaration::path_in(home)?;
-        let executable = LauncherDeclaration::read(&path)?.issue_chat_executable()?;
+        let declared = match fs::symlink_metadata(&path) {
+            Ok(_) => Some(LauncherDeclaration::read(&path)?.issue_chat_executable()?),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(_) => return None,
+        };
         let Ok(search_path) = remote::launcher_search_path() else {
             return None;
         };
         Some(Self {
-            executable,
+            declared,
             search_path,
         })
     }
 
-    /// Return the declared executable only if it is the one the launch would use.
+    /// Resolve the executable without running it. A present declaration is authoritative.
+    #[must_use]
+    pub fn resolve(&self, program: &Path) -> Option<LauncherCheck> {
+        let executable = docket_platform::herdr::resolve_launcher(program, &self.search_path)?;
+        if let Some(declared) = &self.declared {
+            return (executable == *declared).then_some(LauncherCheck::Declared(executable));
+        }
+        Some(LauncherCheck::Probe(HelpProbe {
+            executable,
+            search_path: self.search_path.clone(),
+        }))
+    }
+
+    /// Return the exact executable that supports issue chat. May run a bounded help check.
     #[must_use]
     pub fn matching_executable(&self, program: &Path) -> Option<PathBuf> {
-        let resolved = docket_platform::herdr::resolve_launcher(program, &self.search_path)?;
-        (resolved == self.executable).then_some(resolved)
+        let check = self.resolve(program)?;
+        let executable = check.executable().to_owned();
+        match check {
+            LauncherCheck::Declared(_) => Some(executable),
+            LauncherCheck::Probe(probe) => probe.supports_issue_chat().then_some(executable),
+        }
     }
 }
 
@@ -148,3 +225,6 @@ pub fn open(root: &Path, id: &str, launcher: Option<&Path>) -> Result<Chat, &'st
         .filter(|c| reply.role == "issue-chat" && reply.ticket == id && reply.address == c.address)
         .ok_or(INVALID)
 }
+
+#[cfg(test)]
+mod tests;

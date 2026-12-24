@@ -1,4 +1,4 @@
-use super::{GoText, Icon, Shell, Theme, column, group, line, number, row};
+use super::{GoText, Icon, Shell, Theme, column, context, group, line, number, row};
 use crate::{
     go::{Action, approved::activate},
     kit,
@@ -60,11 +60,12 @@ impl Shell {
 
     pub(super) fn requests(
         &self,
-        repo: &Repository,
+        facts: &context::Local<'_>,
         only: Option<&str>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Vec<Div> {
+        let repo = facts.repo;
         let mut rows: Vec<_> = repo
             .list(None, None)
             .into_iter()
@@ -93,7 +94,10 @@ impl Shell {
             .map(|row| (&row.ticket.id, row.state))
             .collect();
         for (ticket, r) in rows {
-            out.push(self.request_row(ticket, r, pickup.get(&ticket.id).copied(), t, cx));
+            out.push(
+                self.request_row(ticket, r, pickup.get(&ticket.id).copied(), t, cx)
+                    .children(facts.render(ticket, t, cx)),
+            );
         }
         out
     }

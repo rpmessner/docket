@@ -89,6 +89,7 @@ fn into_pull(
         evidence: super::design::Evidence::Unmarked,
         review: std::sync::Arc::default(),
         sent_back: None,
+        sent_back_receipt: None,
         carried_from: None,
         explanation: docket_core::pull::receipt::RowExplanation::default(),
         merge_info: None,

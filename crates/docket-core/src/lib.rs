@@ -22,6 +22,8 @@ pub mod onboarding;
 pub mod owner_ops;
 pub mod owner_request;
 pub mod pickup;
+pub mod project_type;
+pub mod provenance;
 pub mod pull;
 pub mod question;
 pub mod remote;
@@ -39,8 +41,10 @@ pub mod work_approval;
 pub use codec::{ParseError, parse, print};
 pub use config::link::{CodeLink, LinkError};
 pub use config::{BranchPolicy, RecordsMerge};
-pub use repository::{ForeignBlocker, message, steps};
+pub use provenance::{Provenance, SourceKind};
 pub use repository::{
-    GoReceipt, Repository, RepositoryError, Tree, Triage, TriageReceipt, Withdrawal,
+    EpicParkPreview, EpicRestore, EpicRestoreReceipt, GoReceipt, ParkedEpic, Repository,
+    RepositoryError, Tree, Triage, TriageReceipt, Withdrawal,
 };
+pub use repository::{ForeignBlocker, message, steps};
 pub use ticket::{Approval, Decision, Role, Status, Ticket, TicketType, natural_cmp, valid_id};

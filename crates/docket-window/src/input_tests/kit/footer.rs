@@ -142,6 +142,9 @@ fn direct_footer() {
                     );
                     previous = Some(cell);
                 }
+                if state != "attention" {
+                    assert!(s.bounds("running status").top() >= s.bounds(status).bottom());
+                }
                 continue;
             }
             let frame = docket_platform::headless_frame(&mut s.app, s.handle.into()).unwrap();

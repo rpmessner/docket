@@ -71,6 +71,14 @@ pub(super) fn triage(root: &std::path::Path, args: &Args<'_>) -> Result<(), CliE
     let [id, name] = args.words.as_slice() else {
         return Err(usage("triage requires a ticket and action").into());
     };
+    let reason = args.options.get("--reason").copied().unwrap_or_default();
+    if *name == "bring-back-epic" {
+        if !reason.is_empty() {
+            return Err(usage("only park accepts --reason").into());
+        }
+        let result = Repository::bring_back_epic(root, id, None, docket_core::Role::Owner)?;
+        return output::json(&result).map_err(CliError::Stdout);
+    }
     let action = [
         Triage::StillWanted,
         Triage::Park,
@@ -79,8 +87,9 @@ pub(super) fn triage(root: &std::path::Path, args: &Args<'_>) -> Result<(), CliE
     ]
     .into_iter()
     .find(|a| a.name() == *name)
-    .ok_or_else(|| usage("expected still-wanted, park, bring-back or close-stale"))?;
-    let reason = args.options.get("--reason").copied().unwrap_or_default();
+    .ok_or_else(|| {
+        usage("expected still-wanted, park, bring-back, bring-back-epic or close-stale")
+    })?;
     let (ticket, _) =
         Repository::record_triage(root, id, action, reason, None, docket_core::Role::Owner)?;
     output::json(&ticket).map_err(CliError::Stdout)

@@ -164,6 +164,7 @@ impl Shell {
                     .flex_col()
                     .gap_2()
                     .child(self.board_overview_tile(repo, item, t, cx))
+                    .children(self.epic_park_inline(&repo.root, item.id(), t, cx))
                     .children(self.standalone_tiles(repo, item, t, cx)),
                 BoardRow::Finished(item) => self.finished_row(repo, item, t, cx),
                 BoardRow::Disclosure(count, state) => self.finished_disclosure(t, count, state, cx),
@@ -186,7 +187,9 @@ impl Shell {
         map.tile(
             item,
             TileSource::Local(None),
-            item.content(t, badge, map.selected(item.id())),
+            div()
+                .child(item.content(t, badge, map.selected(item.id())))
+                .children(self.epic_park_trigger(repo, item.id(), t, cx)),
             true,
             t,
             cx,
@@ -303,6 +306,7 @@ impl Shell {
             .position(|row| match row {
                 BoardRow::Open(item) | BoardRow::Finished(item) => {
                     map.tile_focused(item.id(), window)
+                        || self.epic_park.row_focused(&repo.root, item.id(), window)
                 }
                 BoardRow::Disclosure(..) => self
                     .board_finished

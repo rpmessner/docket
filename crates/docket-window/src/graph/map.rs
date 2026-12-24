@@ -1,4 +1,4 @@
-use super::{Diagram, Shell, Status, Theme, Viewport, stages::Counts};
+use super::{Diagram, Shell, Status, Theme, Viewport, Work, stages::Counts};
 mod links;
 use crate::overview::{Effect, Event, Item, Overview, State};
 use docket_core::{
@@ -90,6 +90,9 @@ impl Viewport {
                 } else if e.keystroke.key == "escape" && !s.divider.dragging() {
                     if s.screen.graph() {
                         drop(s.graph_back());
+                    } else if s.cancel_epic_park(cx) {
+                        cx.stop_propagation();
+                        return;
                     } else if !s.graph.on_map() {
                         drop(s.epic_map(None, None));
                     }
@@ -310,7 +313,11 @@ impl Item for Diagram {
     }
     fn content(&self, t: Theme, _: Option<Div>, selected: bool) -> Div {
         let mut counts = Counts::default();
-        for card in self.cards.iter().filter(|c| c.state == Status::Building) {
+        for card in self
+            .cards
+            .iter()
+            .filter(|c| c.state == Work(Status::Building))
+        {
             counts.add(card.stage.as_ref());
         }
         graph_tile(

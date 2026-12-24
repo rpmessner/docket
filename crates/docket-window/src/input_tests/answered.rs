@@ -538,6 +538,49 @@ fn withdrawn_ledger_wraps_only_a_long_title() {
 }
 
 #[test]
+fn narrow_withdrawn_row_stacks_title_over_facts() {
+    let (mut s, id) = withdrawn_session(1198., docket_platform::Appearance::Dark, true);
+    s.shell.update(&mut s.app, |shell, cx| {
+        shell.divider.share = 7500;
+        cx.notify();
+    });
+    s.draw();
+    s.hit("History");
+    s.draw();
+    s.hit("All");
+    s.draw();
+    let width = s.app.update(|cx| s.shell.read(cx).decision_width());
+    assert!(width < 500, "fixture must be a narrow panel, got {width}");
+    let row = s.bounds(&format!("answer {id}"));
+    let title = s.bounds(&format!("answer title {id}"));
+    assert!(
+        title.size.width > px(150.),
+        "the title gets the row width, not {:?}",
+        title.size.width
+    );
+    assert_eq!(title.size.height, px(22.), "the title is one cut line");
+    assert_eq!(row.size.height, px(60.), "two lines make a 60 px row");
+    let chevron = s.bounds("withdrawn chevron");
+    assert!(
+        chevron.top() >= title.top() && chevron.bottom() <= title.bottom(),
+        "the chevron rides the title line"
+    );
+    assert!(chevron.right() <= row.right());
+    for label in [
+        format!("answer subject {id}"),
+        "withdrawn status".into(),
+        "withdrawal date".into(),
+    ] {
+        let meta = s.bounds(&label);
+        assert!(
+            meta.top() >= title.bottom(),
+            "{label} sits on the second line"
+        );
+        assert!(meta.right() <= row.right(), "{label} overflowed the row");
+    }
+}
+
+#[test]
 fn withdrawn_history_does_not_require_an_answer() {
     let mut s = Session::sized(658., 720.);
     let (mut questions, id) = withdrawn_fixture(&mut s);

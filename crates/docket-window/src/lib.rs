@@ -26,6 +26,7 @@ mod display_state;
 mod divider;
 mod drawer;
 mod editor;
+mod epic_park;
 mod epic_progress;
 mod evidence;
 #[cfg(test)]
@@ -118,6 +119,7 @@ struct Shell {
     last_write: Option<Instant>,
     graph: graph::Viewport,
     board_finished: board::sections::Finished,
+    epic_park: epic_park::Panel,
     last_batch: Option<Instant>,
     filters: std::collections::BTreeMap<PathBuf, list::Filters>,
     search: Option<list::Search>,
@@ -325,6 +327,7 @@ impl Shell {
             last_write: None,
             graph: graph::Viewport::default(),
             board_finished: board::sections::Finished::default(),
+            epic_park: epic_park::Panel::default(),
             last_batch: None,
             filters: std::collections::BTreeMap::default(),
             search: None,
@@ -417,7 +420,8 @@ impl Shell {
             self.save_view();
         }
         self.connections.observe(&model.routes);
-        self.chats.configure(&model);
+        self.chats.configure(&model, cx);
+        self.epic_park.prepare(&model, cx);
         self.model = Some(model);
         self.refresh_scope();
         self.start_pulls(cx);

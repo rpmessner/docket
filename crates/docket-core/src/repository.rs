@@ -5,7 +5,10 @@ pub(crate) use store::work_branch;
 pub use store::{message, steps};
 pub(crate) use store::{read as read_record, records::Records};
 mod write;
-pub use write::{GoReceipt, Triage, TriageReceipt, Withdrawal};
+pub use write::{
+    EpicParkPreview, EpicRestore, EpicRestoreReceipt, GoReceipt, ParkedEpic, Triage, TriageReceipt,
+    Withdrawal,
+};
 pub(crate) use write::{WorkUndo, global_limit};
 
 use std::{
@@ -86,6 +89,7 @@ pub struct Repository {
     unknown: Vec<String>,
     holds: Box<HoldSnapshot>,
     hashes: BTreeMap<String, String>,
+    parked_epics: Vec<ParkedEpic>,
     pub repo_limit: Option<u32>,
     pub(crate) dependency_errors: Vec<(String, String)>,
 }
@@ -156,12 +160,27 @@ impl Repository {
             let common = Self::common_dir(root)?;
             let lock = fs::File::open(&common).map_err(|e| io(&common, e))?;
             lock.lock_shared().map_err(|e| io(&common, e))?;
-            Self::local_snapshot(root, None, Some(&common.join(crate::store_paths::ROOT)))?
+            let mut repo =
+                Self::local_snapshot(root, None, Some(&common.join(crate::store_paths::ROOT)))?;
+            repo.read_parked_epics();
+            repo
         } else {
             Self::local_snapshot(root, None, None)?
         };
         repo.resolve_with(roots);
         Ok(repo)
+    }
+
+    fn source_hash(path: &Path, text: &str) -> Result<String, RepositoryError> {
+        use sha2::{Digest as _, Sha256};
+        Sha256::digest(text.as_bytes()).iter().try_fold(
+            String::with_capacity(64),
+            |mut hex, byte| {
+                use std::fmt::Write as _;
+                write!(hex, "{byte:02x}").map_err(|e| invalid(path, e.to_string()))?;
+                Ok(hex)
+            },
+        )
     }
 
     fn load_snapshot(
@@ -206,7 +225,6 @@ impl Repository {
         mut sources: Option<&mut BTreeMap<PathBuf, String>>,
         store: Option<&Path>,
     ) -> Result<Self, RepositoryError> {
-        use sha2::{Digest as _, Sha256};
         let directory = root.join("tickets");
         let metadata = fs::symlink_metadata(&directory).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -252,17 +270,7 @@ impl Repository {
             if path.file_stem().and_then(|name| name.to_str()) != Some(ticket.id.as_str()) {
                 return Err(invalid(&path, "id must match filename"));
             }
-            hashes.insert(
-                ticket.id.clone(),
-                Sha256::digest(text.as_bytes()).iter().try_fold(
-                    String::with_capacity(64),
-                    |mut hex, byte| {
-                        use std::fmt::Write as _;
-                        write!(hex, "{byte:02x}").map_err(|e| invalid(&path, e.to_string()))?;
-                        Ok::<_, RepositoryError>(hex)
-                    },
-                )?,
-            );
+            hashes.insert(ticket.id.clone(), Self::source_hash(&path, &text)?);
             if let Some(files) = &mut sources {
                 files.insert(path, text);
             }
@@ -281,6 +289,7 @@ impl Repository {
             unknown: Vec::new(),
             holds: Box::default(),
             hashes,
+            parked_epics: Vec::new(),
             repo_limit: None,
             dependency_errors: Vec::new(),
             config: crate::config::Config::load(root)?,
@@ -517,6 +526,20 @@ impl Repository {
                 .then_with(|| natural_cmp(&a.id, &b.id))
         });
         tickets
+    }
+
+    /// The graph state an open, non-epic ticket that has no Go would have once
+    /// approved, for the forecast of approving it. `None` for any other ticket.
+    #[must_use]
+    pub fn unapproved_state(
+        &self,
+        ticket: &Ticket,
+        live: Option<&BTreeSet<String>>,
+    ) -> Option<crate::graph::State> {
+        (ticket.ticket_type != TicketType::Epic
+            && ticket.status() != Status::Closed
+            && self.go_source(&ticket.id).is_none())
+        .then(|| crate::graph::state_if_approved(self, ticket, live))
     }
 
     #[must_use]
