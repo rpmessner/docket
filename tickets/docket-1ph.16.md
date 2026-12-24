@@ -2,7 +2,7 @@
 id: docket-1ph.16
 title: "Answer delivery: a timed-out notice counts as undelivered and the warning blames the coordinator"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #575 as f0b9d14a47ba9e59f39e7d67f58d98aa525ff9bc"
+stage: "end"
 ---
 
 ## For you

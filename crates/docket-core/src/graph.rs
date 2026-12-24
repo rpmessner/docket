@@ -184,6 +184,19 @@ pub(crate) fn eligibility(
     eligibility_with_parent(repo, ticket, live, ClosedParent::BlocksEpicsOnly).legacy_state()
 }
 
+/// The state an unapproved ticket would have the moment it is approved: a
+/// ticket kept in the Backlog counts as ready when only its Backlog mark holds it.
+pub(crate) fn state_if_approved(
+    repo: &Repository,
+    ticket: &Ticket,
+    live: Option<&BTreeSet<String>>,
+) -> State {
+    match eligibility_with_parent(repo, ticket, live, ClosedParent::BlocksEpicsOnly) {
+        DiagramState::Backlog => State::Ready,
+        DiagramState::Work(state) => state,
+    }
+}
+
 fn eligibility_with_parent(
     repo: &Repository,
     ticket: &Ticket,

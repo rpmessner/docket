@@ -123,6 +123,20 @@ pub fn job(
     unblocks: &BTreeMap<String, u32>,
     zone: &TimeZone,
 ) -> Option<Job> {
+    job_at(repos, id, kind, size, unblocks, go_clock(repos, id, zone)?)
+}
+
+/// The job as if its ticket were approved at `go_at`, for a forecast. The
+/// ticket need not have Go; `None` when it is unknown or its repository has no prefix.
+#[must_use]
+pub fn job_at(
+    repos: &[&Repository],
+    id: &str,
+    kind: JobKind,
+    size: Option<Size>,
+    unblocks: &BTreeMap<String, u32>,
+    go_at: Timestamp,
+) -> Option<Job> {
     let (repo, ticket) = find(repos, id)?;
     Some(Job {
         ticket: ticket.id.clone(),
@@ -130,7 +144,7 @@ pub fn job(
         kind,
         priority: ticket.priority,
         size: size.unwrap_or_default(),
-        go_at: go_clock(repos, id, zone)?,
+        go_at,
         unblocks: unblocks.get(id).copied().unwrap_or(0),
     })
 }
