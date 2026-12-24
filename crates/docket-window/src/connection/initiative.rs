@@ -31,9 +31,9 @@ fn initiative_button(
     let button = if fit.short_title() {
         // Sighted users read the word; the accessible name keeps the whole title.
         super::footer_button(t, id, format!("{verb} epic {suffix}"), state, narrow, false)
-            .aria_label(label.clone())
             // Tests and automation still find the button by its whole name.
             .map(crate::hit!(label.clone()))
+            .aria_label(label)
     } else {
         super::footer_button(t, id, label, state, narrow, fit.stacked)
     };
