@@ -63,12 +63,12 @@ fn a_timed_out_send_names_the_question_and_terminal_and_offers_resend_and_dismis
         ) else {
             return;
         };
-        // docket-1ph.10: every unconfirmed answer shares the picked tab wording; the question
-        // and terminal stay on the control surface and the Answered row.
-        assert_eq!(
-            warning(&mut s, &root).as_deref(),
-            Some("1 answer was not delivered.\nChoose Resend on the Review desk.")
-        );
+        let expected = if width < 860. {
+            "“Default map layer” → docket-chat (t28)?"
+        } else {
+            "“Default map layer” may not have reached docket-chat (t28)"
+        };
+        assert_eq!(warning(&mut s, &root).as_deref(), Some(expected));
         // The control surface always carries the full sentence.
         assert_eq!(
             s.state()
@@ -167,11 +167,11 @@ fn the_footer_leaves_out_a_coordinator_prefix_that_repeats_the_target() {
     for (name, expected) in [
         (
             "docket-chat",
-            "docket-chat · 1 answer was not delivered.\nChoose Resend on the Review desk.",
+            "“Default map layer” may not have reached docket-chat (t28)",
         ),
         (
             "atlas-chat",
-            "atlas-chat · 1 answer was not delivered.\nChoose Resend on the Review desk.",
+            "atlas-chat · “Default map layer” may not have reached docket-chat (t28)",
         ),
     ] {
         s.shell.update(&mut s.app, |shell, _| {

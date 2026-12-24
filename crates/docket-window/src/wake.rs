@@ -425,7 +425,11 @@ impl Shell {
         let receipts = self.wakes.get(root);
         let name = model::name(root);
         let answers = self.answer_deliveries(root).count();
-        if answers != 0 {
+        // A timed-out send keeps docket-1ph.16's naming sentence (the owner picked it); with
+        // several answers, main's one counted sentence covers timed and refused alike.
+        if self.undelivered(root).iter().any(|a| a.timed_out) {
+            warnings.extend(self.answer_warning(root, self.narrow_window()));
+        } else if answers != 0 {
             warnings.push(if answers == 1 {
                 "1 answer was not delivered.\nChoose Resend on the Review desk.".to_owned()
             } else {
