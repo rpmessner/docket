@@ -324,5 +324,92 @@ class Inbox(unittest.TestCase):
                 term.close()
 
 
+    def test_unproved_owner_boundary_refuses_every_write_key(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            env, atlas = fixture(root)
+            ask = question(atlas, 1, "Confirm the export", "Ship the export?", kind="confirm")
+            work = step(atlas)
+            before = (ask.read_bytes(), work.read_bytes())
+            term = Terminal(root, env, 50, 24)
+            try:
+                term.until("Enter Open")
+                term.send(b"\r")
+                term.until("Esc Back")
+                term.send(b"a")
+                refused = term.until("Owner access required")
+                self.assertNotIn(b"Review", refused)
+                term.send(b"a")
+                term.until("Owner access required")
+                term.send(b"\x1b")
+                term.until("Enter Open")
+                term.send(b"\x1b[B\r")
+                term.until("Esc Back")
+                term.send(b"d")
+                term.until("Owner access required")
+                term.send(b"c")
+                term.until("Owner access required")
+                self.assertEqual((ask.read_bytes(), work.read_bytes()), before)
+            finally:
+                term.close()
+
+
+    @unittest.skipUnless(os.environ.get("DOCKET_INBOX_SCRATCH_BIN"), "needs the scratch-owner build")
+    def test_scratch_owner_answers_and_finishes_steps(self):
+        global BINARY
+        saved, BINARY = BINARY, Path(os.environ["DOCKET_INBOX_SCRATCH_BIN"]).resolve()
+        try:
+            with tempfile.TemporaryDirectory() as scratch:
+                root = Path(scratch)
+                env, atlas = fixture(root)
+                env["DOCKET_INBOX_SCRATCH_OWNER"] = str(root)
+                ask = question(atlas, 1, "Confirm the export", "Ship the export?", kind="confirm")
+                text = question(atlas, 3, "Name it", "What should it be called?")
+                work = step(atlas)
+                term = Terminal(root, env, 50, 40)
+                try:
+                    term.until("Enter Open")
+                    term.send(b"\r")
+                    detail = term.until("a Accept")
+                    self.assertNotIn(b"Owner access required", detail)
+                    term.send(b"a")
+                    review = term.until("s Send answer")
+                    self.assertIn(b"Accept", review)
+                    status = lambda path: re.search(r'"status":\s*"(\w+)"', path.read_text()).group(1)
+                    self.assertEqual(status(ask), "open")
+                    term.send(b"s")
+                    term.until("Answer saved")
+                    self.assertEqual(status(ask), "answered")
+                    # Compose: the pasted text and its Enter review nothing; a second Enter does.
+                    term.send(b"\x1b[B\r")
+                    term.until("t Write answer")
+                    term.send(b"t")
+                    term.until("Enter Review")
+                    term.send(b"\x1b[200~s send\nd c a\x1b[201~\r")
+                    composing = term.until("d c a")
+                    self.assertIn(b"Enter Review", composing)
+                    self.assertEqual(status(text), "open")
+                    term.send(b"\r")
+                    term.until("s Send answer")
+                    self.assertEqual(status(text), "open")
+                    term.send(b"s")
+                    term.until("Answer saved")
+                    self.assertIn("d c a", text.read_text())
+                    term.send(b"\x1b[B\r")
+                    term.until("d Done")
+                    term.send(b"d")
+                    term.until("Result (optional)")
+                    term.send(b"12 rows\r")
+                    term.until("s Mark done")
+                    term.send(b"s")
+                    term.until("Step marked done")
+                    self.assertIn("12 rows", work.read_text())
+                    term.until("Nothing needs you")
+                finally:
+                    term.close()
+        finally:
+            BINARY = saved
+
+
 if __name__ == "__main__":
     unittest.main()
