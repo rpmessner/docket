@@ -80,6 +80,7 @@ mod tests {
                 "check",
                 "go",
                 "park",
+                "project-type",
                 "pull unpair",
                 "question answer",
                 "question reopen",

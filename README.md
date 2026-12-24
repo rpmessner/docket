@@ -248,6 +248,16 @@ to resume. Running builds continue. Tickets, Go marks, questions and pins stay i
 Only the owner may do this, in the picker or from the checkout with `docket park --owner`
 and `docket unpark --owner`. Docket saves `parked` in the user config, not in Git.
 
+Each project row also has a **type button** beside Park. It shows the project's merge type
+and opens the types the shared factory defines, plus Production, each with what a pull
+request needs before it merges. A project with no type counts as Production; a type docket
+doesn't know shows as **Unknown type** and is never offered. Moving away from Production
+(or from an unknown type) asks you to confirm first, because agents can then merge that
+project's pull requests without your Approve. Protected paths and one-way changes always
+need Approve. The same change from a terminal is `docket project-type TYPE --owner`.
+Docket writes the type to `projects.local.toml` beside the project list on this machine,
+which wins over `projects.toml`, and keeps every other line as it was.
+
 Choose **All projects** to see active projects in both panes. **Pull requests**
 also includes parked projects, labelled by project. Inbox lists the newest messages first.
 The oldest questions come first. The **Pull requests** tab keeps the same action order

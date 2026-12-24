@@ -730,6 +730,23 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "project-type",
+        "Set this project's merge type (owner only).",
+        "<type> --owner",
+        "Writes the type to this machine's project settings (projects.local.toml), which wins over projects.toml. Types are the ones the shared factory defines, plus production. A project with no type counts as production. Moving away from production lets agents merge its pull requests without Approve. Protected paths and one-way changes still need Approve. Agents must never change a type.",
+        &[(
+            "--owner",
+            "",
+            "Required. Agents must not change a project's type."
+        )],
+        [
+            "project-type personal --owner",
+            "project-type production --owner --json"
+        ],
+        "The type now in force and whether anything changed."
+    ),
+    command!(
+        Write,
         "capacity set",
         "Set or clear the machine's total builds (owner only).",
         "<number> | --clear [--repo] --owner",

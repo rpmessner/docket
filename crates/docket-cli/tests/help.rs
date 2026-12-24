@@ -96,6 +96,7 @@ mod tests {
             "build-limit",
             "park",
             "unpark",
+            "project-type",
             "tree",
             "graph",
             "check",

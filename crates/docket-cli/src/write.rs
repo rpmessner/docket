@@ -58,6 +58,13 @@ fn shell_word(arg: &str) -> String {
     }
 }
 
+#[derive(serde::Serialize)]
+struct TypeChange<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    changed: bool,
+}
+
 pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
     if args.cmd.path == "new"
         && let Some(quote) = args.options.remove("--owner-request")
@@ -90,6 +97,22 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
             writeln!(io::stdout().lock(), "Project parked")
         } else {
             writeln!(io::stdout().lock(), "Project active")
+        }
+        .map_err(CliError::Stdout);
+    }
+    if let ("project-type", [kind]) = (args.cmd.path, args.words.as_slice()) {
+        if !args.options.contains_key("--owner") {
+            return Err(usage("Only the owner may change a project's type. Use --owner.").into());
+        }
+        let main = Repository::main_checkout(root)?.canonicalize()?;
+        let offered = docket_core::project_type::types(&docket_core::coordinator::Config::read()?.repos);
+        let changed = docket_core::project_type::set(&main, kind, &offered)?;
+        return if args.json {
+            output::json(&TypeChange { kind, changed })
+        } else if changed {
+            writeln!(io::stdout().lock(), "Project type is now {kind}")
+        } else {
+            writeln!(io::stdout().lock(), "Project type was already {kind}")
         }
         .map_err(CliError::Stdout);
     }
