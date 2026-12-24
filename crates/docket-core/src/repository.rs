@@ -519,6 +519,20 @@ impl Repository {
         tickets
     }
 
+    /// The graph state an open, non-epic ticket that has no Go would have once
+    /// approved, for the forecast of approving it. `None` for any other ticket.
+    #[must_use]
+    pub fn unapproved_state(
+        &self,
+        ticket: &Ticket,
+        live: Option<&BTreeSet<String>>,
+    ) -> Option<crate::graph::State> {
+        (ticket.ticket_type != TicketType::Epic
+            && ticket.status() != Status::Closed
+            && self.go_source(&ticket.id).is_none())
+        .then(|| crate::graph::state_if_approved(self, ticket, live))
+    }
+
     #[must_use]
     pub fn tree(&self, id: &str) -> Option<Tree<'_>> {
         self.get(id).map(|ticket| Tree {

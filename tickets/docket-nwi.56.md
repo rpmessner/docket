@@ -2,7 +2,7 @@
 id: docket-nwi.56
 title: "docket slot ask on a ticket that already holds the grant should say so and when it expires"
 type: bug
-status: in_progress
+status: closed
 priority: 3
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #574 as 0c63153ec552d2f0c5e6023de4103b3eee8cd9f8"
+stage: "end"
 ---
 
 ## For you
