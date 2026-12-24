@@ -1292,6 +1292,47 @@ mod tests {
         assert_eq!(after.next, [candidate], "{after:?}");
     }
 
+    #[test]
+    fn a_closed_ticket_with_a_leftover_unmerged_branch_stops_blocking() {
+        leftover_branch_claim(false);
+    }
+
+    #[test]
+    fn a_closed_ticket_whose_leftover_branch_has_an_open_pull_still_blocks() {
+        leftover_branch_claim(true);
+    }
+
+    /// The first build merged and its branch is gone; a second
+    /// `<kind>/<ticket>-<slug>` branch remains from a pull closed unmerged.
+    fn leftover_branch_claim(open_pull: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let (ticket, branch, tree) = started_collision_build(&home, &root, &base, false);
+        git(&root, &["worktree", "remove", tree.to_str().unwrap()]);
+        git(&root, &["branch", "-D", &branch]);
+        let leftover = format!("fix/{ticket}-second-try");
+        git(&root, &["branch", &leftover, &base]);
+        herdr(&home, &[]);
+        ok(&home, &root, &["close", &ticket, "--reason", "Merged"]);
+        let candidate = collision_ticket(&home, &root, "shared.rs", "1");
+        if open_pull {
+            let pin = forge_pull(&leftover, &base, "main", &base);
+            pull_roster(&home, std::slice::from_ref(&pin));
+        } else {
+            pull_roster(&home, &[]);
+        }
+        let after = read(&home, &root);
+        if open_pull {
+            assert!(after.next.is_empty(), "{after:?}");
+        } else {
+            assert_eq!(after.next, [candidate], "{after:?}");
+        }
+    }
+
     fn observed_verdict(
         home: &Path,
         event: HistoryEvent,
