@@ -589,8 +589,12 @@ class ScheduleRollout(unittest.TestCase):
         self.tools = self.home / 'tools'
         self.tools.mkdir()
         cargo = self.tools / 'cargo'
+        rustc = self.tools / 'rustc'
+        rustc.write_text('#!/bin/sh\necho rustc 1.0\n')
+        rustc.chmod(0o700)
         cargo.write_text('''#!/bin/sh
 set -eu
+test "${1:-}" = --version && exit 0
 test "$1 $2 $3 $4 $5 $7" = 'install --path crates/docket-cli --locked --root --force'
 test "$(git rev-parse HEAD)" = "$DOCKET_SOURCE_SHA"
 cat > "$6/bin/docket" <<EOF
@@ -1022,7 +1026,7 @@ sys.exit(2)
         next_proxy = self.tools / 'next-rustup-proxy'
         next_proxy.write_text('''#!/bin/sh
 set -eu
-test "$PATH" = /usr/bin:/bin:/usr/sbin:/sbin
+test "$PATH" = "$(dirname "$0"):/usr/bin:/bin:/usr/sbin:/sbin"
 test "$1 $2 $3 $4 $5 $7" = 'install --path crates/docket-cli --locked --root --force'
 test "$(git rev-parse HEAD)" = "$DOCKET_SOURCE_SHA"
 printf '%s\\n' "$DOCKET_SOURCE_SHA" > "$HOME/cargo-ran"
@@ -1052,7 +1056,7 @@ exit 23
         machine, = registry['machines']
         self.assertEqual((machine['stage'], machine['error_code']), ('failed', 'build'))
         log = Path(plist['StandardErrorPath']).read_text()
-        self.assertIn("cargo' install --path crates/docket-cli --locked", log)
+        self.assertIn('cargo install --path crates/docket-cli --locked', log.replace("'", ''))
         self.assertIn('error: fixture build stopped', log)
         for secret in (token, 'fixture-env-token', 'fixture-password', 'fixture-query'):
             self.assertNotIn(secret, log)

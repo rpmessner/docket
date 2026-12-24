@@ -26,7 +26,7 @@ class Setup(unittest.TestCase):
                            '{"name":"desktop","id":"desk-77","state":"connected"}]}\\n\'\n')
         self.hc.chmod(0o700)
         self.cargo = fake_bin / 'cargo'
-        self.cargo.write_text('#!/bin/sh\nexit 97\n')  # Enrollment resolves Cargo; it must not run it.
+        self.cargo.write_text('#!/bin/sh\necho cargo 1.0\n')
         self.cargo.chmod(0o700)
 
     def setup_command(self, action, answer=None, *, extra_args=(), extra_env=None, as_mac=False):
@@ -148,6 +148,7 @@ class Setup(unittest.TestCase):
         for args, answer in (
             (('--desktop', 'desktop', '--alias', 'desktop'), 'enroll'),
             (('--desktop', 'desktop'), 'desktop\nenroll'),
+            (('--desktop', 'desktop', '--alias', 'Desktop'), 'enroll'),
         ):
             with self.subTest(args=args):
                 result = self.setup_command('--enroll', answer, extra_args=args)
@@ -182,6 +183,55 @@ class Setup(unittest.TestCase):
         self.assertEqual(result.stderr, 'Cannot enroll: cargo not found on PATH. '
                                         'Install Rust or fix PATH and retry.\n')
         self.assertFalse(list(self.home.rglob('enrollment.json')))
+
+    def asdf_toolchain(self):
+        """Shims that need `asdf`, which only the owner's PATH has, in front of a real toolchain."""
+        asdf = self.home / 'asdf-bin'
+        real = self.home / 'toolchain/bin'
+        shims = self.home / 'shims'
+        for folder in (asdf, real, shims):
+            folder.mkdir(parents=True)
+        (asdf / 'asdf').write_text('#!/bin/sh\nexit 0\n')
+        (real / 'cargo').write_text('#!/bin/sh\necho cargo 1.0\n')
+        (real / 'rustc').write_text('#!/bin/sh\n'
+                                    'test "$*" = "--print sysroot" && echo "$(dirname "$0")/.." && exit 0\n'
+                                    'echo rustc 1.0\n')
+        for name in ('cargo', 'rustc'):
+            (shims / name).write_text('#!/bin/sh\n'
+                                      'asdf >/dev/null || exit 127\n'
+                                      f'exec "{real / name}" "$@"\n')
+        for path in (*asdf.iterdir(), *real.iterdir(), *shims.iterdir()):
+            path.chmod(0o700)
+        return asdf, real, shims
+
+    def test_mac_enrollment_records_the_real_toolchain_behind_version_manager_shims(self):
+        self.prepare_remote()
+        asdf, real, shims = self.asdf_toolchain()
+        self.cargo.unlink()
+        result = self.setup_command('--enroll', 'enroll', as_mac=True, extra_env={
+            'PATH': f'{shims}:{asdf}:{self.hc.parent}:{os.environ["PATH"]}'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record, = self.home.rglob('enrollment.json')
+        self.assertEqual(Path(json.loads(record.read_text())['cargo']).resolve(), (real / 'cargo').resolve())
+
+    def test_mac_enrollment_refuses_a_cargo_that_fails_under_launchd_path(self):
+        self.prepare_remote()
+        asdf, real, shims = self.asdf_toolchain()
+        self.cargo.unlink()
+        (real / 'rustc').write_text('#!/bin/sh\nexit 3\n')  # No sysroot to resolve, and it fails.
+        result = self.setup_command('--enroll', 'enroll', as_mac=True, extra_env={
+            'PATH': f'{shims}:{asdf}:{self.hc.parent}:{os.environ["PATH"]}'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Cannot enroll: cargo does not run under the scheduler\'s PATH', result.stderr)
+        self.assertFalse(list(self.home.rglob('enrollment.json')))
+
+    def test_build_path_puts_the_recorded_toolchain_first(self):
+        self.assertEqual(enrollment.toolchain_path('/t/bin/cargo', '/usr/bin:/bin'), '/t/bin:/usr/bin:/bin')
+        self.assertEqual(enrollment.toolchain_path('cargo', '/usr/bin'), '/usr/bin')
+
+    def test_alias_equal_to_the_desktop_name_in_any_case_is_refused(self):
+        with self.assertRaises(ValueError):
+            enrollment.require_distinct_alias('Desktop', dict(name='desktop', id='d'))
 
     def prepare_remote(self):
         remote = self.home / 'fixture-remote'
