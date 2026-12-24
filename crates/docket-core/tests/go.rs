@@ -914,6 +914,7 @@ mod tests {
             parked
         );
         assert_eq!(load().parked_epics()[0].members, group.members);
+        assert!(!root.join(".git/docket/go/test-6").exists());
         // The same receipt cannot park a group that is already parked.
         assert!(receipt.undo(root, Owner).is_err());
         let group = load().parked_epics()[0].clone();
