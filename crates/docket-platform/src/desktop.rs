@@ -178,7 +178,13 @@ pub fn headless_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        gpui_platform::current_platform(true).text_system()
+        // A whole headless platform starts dozens of dispatcher threads that outlive it, and
+        // tests build one app each, so build it once for the process and share its text system.
+        static TEXT_SYSTEM: std::sync::OnceLock<Arc<dyn gpui::PlatformTextSystem>> =
+            std::sync::OnceLock::new();
+        TEXT_SYSTEM
+            .get_or_init(|| gpui_platform::current_platform(true).text_system())
+            .clone()
     }
 }
 
