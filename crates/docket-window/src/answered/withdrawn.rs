@@ -96,7 +96,7 @@ impl Shell {
                             .text_color(rgb(t.foreground))
                             .child(cell(2, q.header.title.clone())),
                     )
-                    .when(narrow, |d| d.child(chevron(&icon, t))),
+                    .when(narrow, |d| d.child(chevron(icon, t))),
             )
             .child(
                 line()
@@ -120,7 +120,7 @@ impl Shell {
                             .map(crate::hit!("withdrawal date"))
                             .child(cell(4, when(q, now))),
                     )
-                    .when(!narrow, |d| d.child(chevron(&icon, t))),
+                    .when(!narrow, |d| d.child(chevron(icon, t))),
             );
         div()
             .border_b_1()
@@ -130,7 +130,7 @@ impl Shell {
     }
 }
 
-fn chevron(icon: &Icon, t: Theme) -> Div {
+fn chevron(icon: Icon, t: Theme) -> Div {
     div()
         .map(crate::hit!("withdrawn chevron"))
         .flex_none()
