@@ -26,13 +26,19 @@ A delivery that failed used to show only as a `!` on the project tab and a line 
 
 A successful Resend removes its row and clears the `!` when no other warning remains. The uncertain Go row goes beyond the picked design, by the coordinator's call: a Go mark that may already have pasted must not be resent, but it still has to be visible. Slot refresh no longer drops a still-current uncertain receipt.
 
+**Merged with docket-1ph.16 (timed-out answers).** On main every unconfirmed answer send is classed timed out, so:
+
+- A timed-out answer also shows on the Review desk as a priority row with Resend, besides 1ph.16's Answered row; Dismiss on the Answered row removes both.
+- The tab and footer keep 1ph.16's sentence for a timed-out answer ("<title>" may not have reached <terminal>). The picked "1 answer was not delivered. Choose Resend on the Review desk." shows for a refused delivery (the extra `tooltip-refused` pictures). With both kinds waiting, main's counted sentence covers them.
+- The `tooltip-*` rows' main pictures are a timed-out send; the refused-send pictures are extras on the same rows.
+
 ## Try it
 
 After installing, open a project with a failed answer notice. Hover the project tab's `!`, then open Review desk → All decisions and choose Resend. The saved answer stays in History, and the priority row goes away once it's delivered. An uncertain Go row opens its saved item instead and sends nothing.
 
 ## Evidence
 
-Captured: d1d3a1c422bf105c9dd77117cd6b3c0012752c4c 777eb31dcaa3ace942123c5ff81a90f7b3dcbacb
+Captured: 516188591a10d8e2d68710660ac005a625e655b3 9a9f5143abc7401a875fa73a1376207e6084f7ed
 
 Captured in a private headless Sway, using a made-up "Atlas" project and a stub transport that refuses the notice, with no owner window or live Herdr.
 

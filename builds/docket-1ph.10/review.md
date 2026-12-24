@@ -19,3 +19,6 @@ Coordinator t5cg, 2026-12-23. `report-r5.md`, head `e00bd758995ce78e64b694474340
 ## Recapture round
 
 Coordinator t5cg, 2026-12-23. `report-r6.md`, head `777eb31dcaa3ace942123c5ff81a90f7b3dcbacb`. Accepted: main merged cleanly, and the new pictures differ from the accepted ones only where the report explains.
+
+## Rounds 7-9 (2026-12-24, coordinator t5cg, Claude Code)
+R7 merge with 1ph.16: timed-out shows on the desk too (agreed). R8: restored 1ph.16 wording for timed-out on tab/footer, refused keeps the picked sentence. R9 accepted at 9a9f5143: refused-send tooltip pictures added as extras; clean merge of main 51618859 (no window changes).
