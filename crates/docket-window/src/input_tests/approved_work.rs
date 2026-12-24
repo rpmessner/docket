@@ -339,9 +339,11 @@ fn parent_numbers_use_the_epic_not_the_child() {
         model.add_repo(Repository::load(&s.dir.path().join("alpha")).unwrap());
         shell.model = Some(model);
     });
+    // Backlog rows sit under their epic's heading, so they carry no parent line.
     s.hit("Tickets");
     s.hit("Backlog tab");
-    rail_copy(&mut s);
+    assert!(s.visible("backlog group test-1"));
+    assert!(!s.visible("Number area test-1"));
 }
 
 fn held_work(reason: &str, target: &str) -> (Session, Model) {

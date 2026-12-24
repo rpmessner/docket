@@ -36,10 +36,6 @@ fn finished(width: f32) -> Session {
     pair(width, "test-4", "Finished")
 }
 
-fn backlog(width: f32) -> Session {
-    pair(width, "test-3", "Backlog tab")
-}
-
 fn cards(width: f32) -> Session {
     let mut s = board_fixture(width, 4);
     let tickets = s.dir.path().join("alpha/tickets");
@@ -212,7 +208,6 @@ fn row_reflow() {
         (finished, "tile-test-4", "tile-test-5", "Reveal number test-4", "test-4"),
         (cards, "test-dnc.37.17.1", "test-dnc.37.17.2", "test-dnc.37.17.1", "test-dnc.37.17.1"),
         (approvals, "approval row test-1.1", "approval row test-5.1", "rail test-1.1", "test-1"),
-        (backlog, "backlog row test-3.1", "backlog row test-5.1", "rail test-3.1", "test-3"),
         (timeline, "docket-dnc.37", "docket-r8b", "docket-dnc.37", "docket-dnc.37"),
         (list_sign::fixture, "docket-dnc.37.17", "docket-dnc.37", "Epic name docket-dnc.37", "docket-dnc.37"),
     ];

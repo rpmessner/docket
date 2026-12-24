@@ -296,7 +296,7 @@ fn step_checkbox() {
             } else {
                 // In split mode the divider and ticket pane also have tab stops.
                 if s.visible("Divider") {
-                    for _ in 0..4 {
+                    for _ in 0..5 {
                         s.list_key("tab");
                     }
                 }

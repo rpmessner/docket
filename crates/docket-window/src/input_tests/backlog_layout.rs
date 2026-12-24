@@ -136,7 +136,7 @@ fn harbour_and_lantern(base: &Path, appearance: Appearance) -> Model {
 }
 
 fn open_backlog(width: f32, appearance: Appearance, all_projects: bool) -> Session {
-    let mut s = Session::sized(width, 780.);
+    let mut s = Session::sized(width, 1500.);
     let model = harbour_and_lantern(s.dir.path(), appearance);
     s.shell.update(&mut s.app, |shell, cx| {
         shell.model = Some(model);

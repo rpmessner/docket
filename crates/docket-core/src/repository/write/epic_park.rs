@@ -38,16 +38,124 @@ pub struct ParkedEpic {
 pub struct EpicRestore {
     pub restored: Vec<String>,
     pub skipped: Vec<String>,
+    /// Reverses exactly this restore; absent from the CLI's JSON.
+    #[serde(skip)]
+    pub receipt: Option<EpicRestoreReceipt>,
 }
 
-#[derive(Deserialize, Serialize)]
+/// What one successful restore wrote, so Undo can park the same group again
+/// and refuse once any of those tickets, the approval or the record changed.
+#[derive(Clone, Debug)]
+pub struct EpicRestoreReceipt {
+    id: String,
+    record: Record,
+    written: BTreeMap<PathBuf, String>,
+    own_mark: Option<GoMark>,
+}
+
+impl EpicRestoreReceipt {
+    /// Park the restored group again.
+    /// # Errors
+    /// Refuses when the group was parked again, any restored ticket or the
+    /// epic's approval changed, or another approval would change.
+    pub fn undo(&self, root: &Path, Role::Owner: Role) -> Result<(), RepositoryError> {
+        Repository::with_store(root, |store| self.undo_locked(root, store))
+    }
+
+    fn undo_locked(&self, root: &Path, store: &Path) -> Result<(), RepositoryError> {
+        let id = self.id.as_str();
+        let path = record_dir(root)?.join(id);
+        let mut sources = BTreeMap::new();
+        let mut repo = Repository::load_snapshot(root, Some(&mut sources), Some(store))?;
+        let stale = |reason: &str| invalid(&path, reason);
+        if path.exists() {
+            return Err(stale("Epic was parked again."));
+        }
+        if self
+            .written
+            .iter()
+            .any(|(path, text)| sources.get(path) != Some(text))
+            || repo.get(id).and_then(Ticket::own_go) != self.own_mark.as_ref()
+            || repo.conflicts.contains(id)
+        {
+            return Err(stale(
+                "Tickets changed since they were brought back. Undo would overwrite edits.",
+            ));
+        }
+        let mut edits = BTreeMap::new();
+        for key in self.written.keys() {
+            let stem = key.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+            let after = if stem == id {
+                &self.record.epic.after
+            } else {
+                self.record
+                    .members
+                    .get(stem)
+                    .map(|row| &row.after)
+                    .ok_or_else(|| stale("Missing member of epic park"))?
+            };
+            edits.insert(key.clone(), after.clone());
+        }
+        let prior = repo
+            .tickets
+            .keys()
+            .filter(|key| !edits.contains_key(&ticket_path(root, key)))
+            .map(|key| (key.clone(), repo.go_source(key).map(|t| t.id.clone())))
+            .collect::<Vec<_>>();
+        for (key, text) in &edits {
+            let (ticket, _) =
+                crate::codec::parse_stored(text).map_err(|source| RepositoryError::Parse {
+                    path: key.clone(),
+                    source,
+                })?;
+            repo.tickets.insert(ticket.id.clone(), ticket);
+        }
+        repo.validate()?;
+        repo.resolve_inheritance();
+        if prior
+            .iter()
+            .any(|(key, source)| repo.go_source(key).map(|t| &t.id) != source.as_ref())
+        {
+            return Err(stale(
+                "Parking this epic again would change another approval.",
+            ));
+        }
+        let mut current = BTreeMap::new();
+        Repository::load_snapshot(root, Some(&mut current), Some(store))?;
+        if current != sources {
+            return Err(invalid(
+                root,
+                "Tickets changed during undo. Review the Backlog.",
+            ));
+        }
+        let text =
+            serde_json::to_string(&self.record).map_err(|e| invalid(&path, e.to_string()))?;
+        store::save(&path, &text)?;
+        let mark = store.join(crate::store_paths::GO).join(id);
+        let saved = match Repository::save_edits(edits, &sources) {
+            Ok(saved) => saved,
+            Err(error) => {
+                return Err(store::remove(&path).err().unwrap_or(error));
+            }
+        };
+        if self.own_mark.is_some()
+            && let Err(error) = store::remove(&mark)
+        {
+            let error = saved.rollback(error);
+            return Err(store::remove(&path).err().unwrap_or(error));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct Row {
     title: String,
     before: String,
     after: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct Record {
     stamp: String,
     approval: Option<(String, GoMark)>,
@@ -288,6 +396,7 @@ fn restore(
     let mut outcome = EpicRestore {
         restored: Vec::new(),
         skipped: Vec::new(),
+        receipt: None,
     };
     let mut edits = BTreeMap::new();
     for (key, row) in &record.members {
@@ -363,7 +472,14 @@ fn restore(
             "Tickets changed during restore. Review the Backlog.",
         ));
     }
+    let written = edits.clone();
     publish_restore(store, id, &path, edits, &sources, own_mark)?;
+    outcome.receipt = Some(EpicRestoreReceipt {
+        id: id.to_owned(),
+        record: record.clone(),
+        written,
+        own_mark: own_mark.cloned(),
+    });
     Ok(outcome)
 }
 

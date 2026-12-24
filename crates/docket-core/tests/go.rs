@@ -896,6 +896,45 @@ mod tests {
     }
 
     #[test]
+    fn bring_back_epic_undo_parks_the_same_group_and_refuses_a_stale_receipt() {
+        use docket_core::{Role::Owner, Triage};
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).unwrap();
+        Repository::triage(root, "test-6", Triage::Park, Owner).unwrap();
+        let parked =
+            ["test-6", "test-7"].map(|id| fs::read(root.join(format!("tickets/{id}.md"))).unwrap());
+        let group = load().parked_epics()[0].clone();
+        let restore = Repository::bring_back_epic(root, "test-6", Some(&group), Owner).unwrap();
+        assert!(load().backlog().is_empty());
+        let receipt = restore.receipt.expect("receipt");
+        receipt.undo(root, Owner).unwrap();
+        assert_eq!(
+            ["test-6", "test-7"].map(|id| fs::read(root.join(format!("tickets/{id}.md"))).unwrap()),
+            parked
+        );
+        assert_eq!(load().parked_epics()[0].members, group.members);
+        assert!(!root.join(".git/docket/go/test-6").exists());
+        // The same receipt cannot park a group that is already parked.
+        assert!(receipt.undo(root, Owner).is_err());
+        let group = load().parked_epics()[0].clone();
+        let restore = Repository::bring_back_epic(root, "test-6", Some(&group), Owner).unwrap();
+        Repository::note(root, "test-7", "owner", "Decided after the restore").unwrap();
+        let after = fs::read(root.join("tickets/test-7.md")).unwrap();
+        assert!(
+            restore
+                .receipt
+                .unwrap()
+                .undo(root, Owner)
+                .unwrap_err()
+                .to_string()
+                .contains("Undo would overwrite")
+        );
+        assert_eq!(fs::read(root.join("tickets/test-7.md")).unwrap(), after);
+        assert!(load().backlog().is_empty());
+    }
+
+    #[test]
     fn undo_cannot_park_over_a_later_approval() {
         use docket_core::{Role::Owner, Triage};
         let dir = batch_fixture();

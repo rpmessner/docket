@@ -43,8 +43,8 @@ pub use config::link::{CodeLink, LinkError};
 pub use config::{BranchPolicy, RecordsMerge};
 pub use provenance::{Provenance, SourceKind};
 pub use repository::{
-    EpicParkPreview, EpicRestore, GoReceipt, ParkedEpic, Repository, RepositoryError, Tree, Triage,
-    TriageReceipt, Withdrawal,
+    EpicParkPreview, EpicRestore, EpicRestoreReceipt, GoReceipt, ParkedEpic, Repository,
+    RepositoryError, Tree, Triage, TriageReceipt, Withdrawal,
 };
 pub use repository::{ForeignBlocker, message, steps};
 pub use ticket::{Approval, Decision, Role, Status, Ticket, TicketType, natural_cmp, valid_id};

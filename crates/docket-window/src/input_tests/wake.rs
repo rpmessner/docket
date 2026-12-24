@@ -19,7 +19,7 @@ mod slots;
 mod timeout;
 
 // Run against a recording hc without touching the parent test runner's PATH.
-fn isolated(test: &str) -> bool {
+pub(super) fn isolated(test: &str) -> bool {
     isolated_case(test, &format!("input_tests::wake::{test}"))
 }
 
@@ -622,7 +622,7 @@ fn reload(s: &mut Session, coordinator: Option<&str>) {
     model.add_repo(docket_core::Repository::load(&s.dir.path().join("alpha")).expect("repo"));
     install(s, model);
 }
-fn reload_override(s: &mut Session) {
+pub(super) fn reload_override(s: &mut Session) {
     let root = s.dir.path().join("alpha");
     let mut config = tempfile::NamedTempFile::new().expect("config");
     writeln!(
@@ -2176,7 +2176,7 @@ fn board_fixture(width: f32, count: usize) -> Session {
     s
 }
 
-fn harbor_board(width: f32) -> Session {
+pub(super) fn harbor_board(width: f32) -> Session {
     use docket_core::{Repository, Role::Owner};
     let mut s = board_fixture(width, 2);
     let root = s.dir.path().join("alpha");
@@ -2298,11 +2298,12 @@ fn backlog_epic_card_brings_back_only_unchanged_members() {
         s.hit("confirm park epic test-1");
         reload_override(&mut s);
         s.hit("Backlog tab");
-        assert!(s.visible("7 tickets parked with this epic"));
-        assert!(!s.visible("backlog row test-1.4"));
+        assert!(s.visible("backlog group test-1 count 7"));
+        assert!(s.visible("backlog row test-1.4"));
         docket_core::Repository::note(&root, "test-1.4", "owner", "Review later").unwrap();
         s.hit("Bring back epic");
-        assert_eq!(s.state().tickets, "Dashboard");
+        assert!(s.visible("Backlog tab"));
+        assert!(s.visible("undo-epic-restore"));
         assert!(s.visible("Skipped: Harbor task 4."));
         let repo = docket_core::Repository::load(&root).unwrap();
         assert_eq!(repo.go_source("test-1.7").unwrap().id, "test-1");
@@ -4311,7 +4312,8 @@ fn backlog_dates_only_when_recorded() {
         install(&mut s, model);
         s.hit("Backlog tab");
         watch_shot(&mut s, &format!("backlog-{width}"));
-        s.text_at("test-1.2 · Parked 2026-12-13", 0);
+        s.text_at("2026-12-13", 0);
+        s.text_at("test-1.2", 0);
         s.text_at("test-1.1", 0);
         assert!(s.app.update(|cx| {
             !cx.global::<super::TextTargets>()
