@@ -63,9 +63,19 @@ fn a_timed_out_send_names_the_question_and_terminal_and_offers_resend_and_dismis
         ) else {
             return;
         };
+        let expected = if width < 860. {
+            "“Default map layer” → docket-chat (t28)?"
+        } else {
+            "“Default map layer” may not have reached docket-chat (t28)"
+        };
+        assert_eq!(warning(&mut s, &root).as_deref(), Some(expected));
+        // The control surface always carries the full sentence.
         assert_eq!(
-            warning(&mut s, &root).as_deref(),
-            Some("“Default map layer” → docket-chat (t28)?")
+            s.state()
+                .coordinator_warnings
+                .get(&root)
+                .map(String::as_str),
+            Some("“Default map layer” may not have reached docket-chat (t28)")
         );
         assert_eq!(s.state().undelivered_answers.get(&root), Some(&1));
         let row = s.bounds(&format!("answer {id}"));
@@ -134,4 +144,42 @@ fn resend_from_history_retries_delivery_and_clears_the_line() {
     assert!(!s.visible(&format!("dismiss {id}")));
     assert!(s.state().undelivered_answers.is_empty());
     assert_eq!(warning(&mut s, &root), None);
+}
+
+#[test]
+fn the_footer_leaves_out_a_coordinator_prefix_that_repeats_the_target() {
+    let Some((mut s, root, _)) = answered(
+        "the_footer_leaves_out_a_coordinator_prefix_that_repeats_the_target",
+        1198.,
+        timed_out,
+    ) else {
+        return;
+    };
+    for (name, expected) in [
+        (
+            "docket-chat",
+            "“Default map layer” may not have reached docket-chat (t28)",
+        ),
+        (
+            "atlas-chat",
+            "atlas-chat · “Default map layer” may not have reached docket-chat (t28)",
+        ),
+    ] {
+        s.shell.update(&mut s.app, |shell, _| {
+            let link = shell
+                .model
+                .as_mut()
+                .and_then(|m| m.routes.get_mut(&root))
+                .expect("route");
+            link.name = Some(name.into());
+        });
+        let text = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.connection_text(&root, false));
+        // The fixture's stale configured address adds its own suffix.
+        assert!(
+            text.as_deref().is_some_and(|t| t.starts_with(expected)),
+            "{text:?}"
+        );
+    }
 }

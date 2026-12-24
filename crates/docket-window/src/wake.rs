@@ -351,7 +351,7 @@ impl Shell {
                     "Approved work in {name} is unclaimed. Check {tab}."
                 ));
             }
-            return self.answer_warning(root);
+            return self.answer_warning(root, window && self.narrow_window());
         }
         let marks = self.wakes.get(root).map_or(0, |r| {
             r.ids
@@ -362,7 +362,7 @@ impl Shell {
                 })
                 .count()
         });
-        if let Some(timed) = self.timed_warning(root) {
+        if let Some(timed) = self.timed_warning(root, window && self.narrow_window()) {
             return Some(timed);
         }
         let waiting = docket_core::coordinator::Route::waiting(marks, answers)?;
@@ -380,14 +380,17 @@ impl Shell {
     }
 
     /// One unsettled answer is named by question and terminal; several are counted.
-    fn answer_warning(&self, root: &Path) -> Option<String> {
+    /// `terse` is for a narrow footer, where the full sentence would be cut off.
+    fn answer_warning(&self, root: &Path, terse: bool) -> Option<String> {
         let mut answers = self.undelivered(root);
         match answers.len() {
             0 => None,
             1 => {
                 let one = answers.remove(0);
-                Some(if one.timed_out {
+                Some(if one.timed_out && terse {
                     format!("“{}” → {}?", one.title, one.target)
+                } else if one.timed_out {
+                    format!("“{}” may not have reached {}", one.title, one.target)
                 } else {
                     format!(
                         "Answer “{}” not delivered to {}. Choose Resend in Questions.",
@@ -404,12 +407,24 @@ impl Shell {
 
     /// Without a coordinator address the route text speaks for refused sends;
     /// a timed-out one still gets its question and terminal.
-    fn timed_warning(&self, root: &Path) -> Option<String> {
+    fn timed_warning(&self, root: &Path, terse: bool) -> Option<String> {
         self.undelivered(root)
             .iter()
             .any(|a| a.timed_out)
-            .then(|| self.answer_warning(root))
+            .then(|| self.answer_warning(root, terse))
             .flatten()
+    }
+
+    /// Whether the one unsettled answer already names this coordinator, so a
+    /// footer prefix with the same name would show it twice.
+    pub(super) fn answer_names(&self, root: &Path, name: &str) -> bool {
+        let answers = self.undelivered(root);
+        let [one] = answers.as_slice() else {
+            return false;
+        };
+        one.target == name
+            || one.target.starts_with(&format!("{name} ("))
+            || one.target.ends_with(&format!("({name})"))
     }
 
     pub(super) fn pending_ready(&self) -> bool {

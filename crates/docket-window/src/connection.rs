@@ -385,7 +385,11 @@ impl Shell {
                 if detail {
                     format!("Coordinator: {name} · {}", link.route)
                 } else if let Some(message) = warning {
-                    format!("{name} · {message}")
+                    if message.starts_with('“') && self.answer_names(root, name) {
+                        message
+                    } else {
+                        format!("{name} · {message}")
+                    }
                 } else {
                     format!("Coordinator: {name}")
                 }
