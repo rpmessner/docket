@@ -2,7 +2,7 @@
 id: docket-nwi.15
 title: "Formal check: never over the total under concurrent readers"
 type: task
-status: open
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: ["docket-nwi.11","docket-nwi.12","docket-nwi.27"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
-stage: "prepare"
+closed: 2026-12-23
+close_reason: "merged #564 as 178db9e8f56b7ed44f3cf5523db252f2f4bf4dd9"
+stage: "end"
 ---
 
 ## For you
@@ -45,3 +45,4 @@ No
 - 2026-12-21 user: 2026-12-21 coordinator t5cg: the owner marked step docket-s-0b28a95487323b97 cannot do ('reads like a fragment'). The body is rewritten to say what the check proves; a build takes it over from the saved branch.
 - 2026-12-22 user: 2026-12-22 coordinator t5cg, from docket-nwi.33's report: once redemption is modelled before the terminal opens, flip known gap 1 on wip/docket-nwi.15-slot-model: careful_coordinators_keep_the_property_but_a_lapse_can_pass_the_total in capacity_model.rs should require no over-total counterexample instead of pinning one. The collision skill's stale-ID seed now targets the ID guard in prepare_redemption.
 - 2026-12-22 user: 2026-12-22 coordinator t5cg: not granted because collision enforcement holds it (exact_overlap on slots/reading.rs) behind the reviewed, unpublished docket-nwi.33, nwi.34 and nwi.45. It starts after those merge; its job reads as resume (an earlier build exists).
+- 2026-12-22 user: 2026-12-22 coordinator t5cg: still unclaimed after p9m.19.16 was installed (94c57ebb). Docket ranks it as resume while launch asks for new; filed as docket-p9m.19.17. The prepared worktree docket-nwi.15-verify-slots is untouched (on main, no commits).

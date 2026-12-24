@@ -66,11 +66,11 @@ mod tests {
             attempt_id: attempt.into(),
             generation,
             target_sha: NEW.into(),
-            running_sha: if stage == Stage::Current {
+            running_sha: Some(if stage == Stage::Current {
                 NEW.into()
             } else {
                 OLD.into()
-            },
+            }),
             observed_at: observed_at.into(),
             window_open: true,
             stage,
@@ -241,5 +241,60 @@ mod tests {
             aliases,
             ["mac-01", "mac-02", "mac-03", "mac-04", "mac-05", "mac-06"]
         );
+    }
+
+    #[test]
+    fn forget_removes_stale_machine_and_refuses_fresh_or_unknown() {
+        let dir = tempfile::tempdir().expect("home");
+        let home = dir.path();
+        let stale = payload(
+            "old-mac",
+            "att-1",
+            15,
+            Stage::Current,
+            None,
+            "2020-01-01T00:00:00Z",
+        );
+        let fresh = payload(
+            "live-mac",
+            "att-2",
+            15,
+            Stage::Current,
+            None,
+            "2099-01-01T00:00:00Z",
+        );
+        for body in [&stale, &fresh] {
+            assert!(
+                run(home, &["updater", "check-in", "--json"], Some(body))
+                    .status
+                    .success()
+            );
+        }
+        let forget = |name: &str| run(home, &["updater", "check-in-forget", name, "--json"], None);
+        let out = forget("old-mac");
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8(out.stdout)
+                .expect("utf8")
+                .contains("returns at its next check-in")
+        );
+        for (name, want) in [
+            ("live-mac", "stale limit"),
+            ("old-mac", "no enrolled machine"),
+            ("OLD-MAC", "no enrolled machine"),
+        ] {
+            let out = forget(name);
+            assert!(!out.status.success(), "{out:?}");
+            assert!(
+                String::from_utf8(out.stderr.clone())
+                    .expect("utf8")
+                    .contains(want),
+                "{out:?}"
+            );
+        }
+        let listed = run(home, &["updater", "check-ins", "--json"], None);
+        let snap: Snapshot = serde_json::from_slice(&listed.stdout).expect("snapshot");
+        assert_eq!(snap.machines.len(), 1);
+        assert_eq!(snap.machines[0].alias, "live-mac");
     }
 }

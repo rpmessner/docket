@@ -304,7 +304,8 @@ impl Steps {
         )
     }
     /// # Errors
-    /// Rejects malformed instructions, invalid image origins and publication failures.
+    /// Rejects malformed instructions, hidden update preconditions, invalid image origins
+    /// and publication failures.
     pub fn create_with_details(
         &self,
         ticket: Option<&str>,
@@ -318,6 +319,15 @@ impl Steps {
         if let Some(details) = &extras.details {
             details.validate(copy).map_err(|e| invalid(&self.root, e))?;
             details.check_origin(&self.root)?;
+        }
+        if copy.is_none()
+            && extras.details.as_ref().is_none_or(|d| d.actions.is_empty())
+            && details::opens_with_update_precondition(instruction)
+        {
+            return Err(invalid(
+                &self.root,
+                "This step asks the owner to update something first. Give that as its own --action with --run (another machine) or --copy (this machine), or say in the instruction that nothing needs updating.",
+            ));
         }
         Repository::with_store(&self.root, |store| {
             let repo = Repository::load_snapshot(&self.root, None, Some(store))?;
@@ -596,8 +606,7 @@ mod tests {
         let step = parse(Path::new("app-s-123.json"), "app", old).unwrap();
         assert_eq!(serde_json::to_vec(&step).unwrap(), old.as_bytes());
     }
-    #[test]
-    fn refuses_symlinks_and_stale_or_unauthorized_changes() {
+    fn scratch_store() -> (tempfile::TempDir, Steps) {
         use std::io::Write;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -616,6 +625,106 @@ mod tests {
                 .success()
         );
         let store = Steps::open(root).unwrap();
+        (temp, store)
+    }
+
+    #[test]
+    fn creation_refuses_a_hidden_update_precondition() {
+        let (_temp, store) = scratch_store();
+        let instruction = "On work_mac with docket updated, look at the top bar: repo requests are one menu button and no label is cut off.";
+        let create = |instruction, copy, details| {
+            store.create_with_details(
+                None,
+                instruction,
+                "Publish",
+                copy,
+                "t7",
+                Extras {
+                    details,
+                    ..Extras::default()
+                },
+            )
+        };
+        create(
+            "Open Filters and choose Saved. You should see your last search.",
+            None,
+            None,
+        )
+        .unwrap();
+        let machine = Details {
+            machine: Some("work_mac".into()),
+            ..Details::default()
+        };
+        create(
+            instruction,
+            None,
+            Some(Details {
+                actions: vec![Instruction {
+                    action: "Update docket on work_mac".into(),
+                    run: Some("scripts/mac/install.sh".into()),
+                    expect: "docket --version shows the new revision".into(),
+                    ..Instruction::default()
+                }],
+                ..machine.clone()
+            }),
+        )
+        .unwrap();
+        create(
+            "After installing docket, check the top bar.",
+            Some("cargo install docket"),
+            None,
+        )
+        .unwrap();
+        create(
+            "Open the top bar. After installing docket, check it again.",
+            None,
+            None,
+        )
+        .unwrap();
+        create(
+            "With the updated window open, check the top bar.",
+            None,
+            None,
+        )
+        .unwrap();
+
+        for blocked in [
+            instruction,
+            "After installing docket, check the top bar.",
+            "Once you update docket, check the top bar.",
+            "With docket upgraded, check the top bar.",
+        ] {
+            let error = create(blocked, None, Some(machine.clone())).unwrap_err();
+            assert!(matches!(
+                error,
+                RepositoryError::Invalid { reason, .. }
+                    if reason == "This step asks the owner to update something first. Give that as its own --action with --run (another machine) or --copy (this machine), or say in the instruction that nothing needs updating."
+            ));
+        }
+        assert_eq!(store.list().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn legacy_step_with_update_precondition_can_still_be_withdrawn() {
+        use std::io::Write;
+        let (temp, store) = scratch_store();
+        let dir = temp.path().join(".git/docket/steps");
+        fs::create_dir_all(&dir).unwrap();
+        let id = "app-s-123";
+        let old = br#"{"id":"app-s-123","repo":"app","ticket":null,"instruction":"With docket updated, check the top bar","then":"Publish","copy":null,"evidence":[],"result":null,"asked_by":"t8","created":"2026-01-01T00:00:00Z","state":"open","reason":null,"resolved":null}"#;
+        fs::File::create_new(dir.join(format!("{id}.json")))
+            .unwrap()
+            .write_all(old)
+            .unwrap();
+        assert_eq!(store.show(id).unwrap().state, State::Open);
+        let receipt = store.change(id, Action::Withdraw("t8"), None).unwrap();
+        assert_eq!(receipt.record.state, State::Withdrawn);
+    }
+
+    #[test]
+    fn refuses_symlinks_and_stale_or_unauthorized_changes() {
+        let (temp, store) = scratch_store();
+        let root = temp.path();
         let create = || store.create(None, "Check drive", "Run backup", None, "t7");
         let id = create().unwrap().id;
         assert!(store.change(&id, Action::Done(None), None).is_err());

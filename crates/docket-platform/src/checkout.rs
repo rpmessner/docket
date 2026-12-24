@@ -129,7 +129,7 @@ pub fn run(
             if let Some(status) = child.try_wait()? {
                 break status;
             }
-            thread::sleep(remaining()?.min(Duration::from_millis(2)));
+            thread::sleep(remaining()?.min(Duration::from_micros(200)));
         };
         Ok(Output {
             status,
@@ -148,18 +148,13 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn stub(file: &Path, body: &str) {
-        use std::{fs, io::Write, os::unix::fs::PermissionsExt};
-        writeln!(fs::File::create_new(file).unwrap(), "#!/bin/sh\n{body}").unwrap();
-        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
-    }
+    use crate::executable_fixture;
 
     #[test]
     fn dock_finds_gh_outside_the_inherited_path() {
         let dock = tempfile::tempdir().unwrap();
         let brew = tempfile::tempdir().unwrap();
-        stub(&brew.path().join("gh"), "echo '[]'");
+        executable_fixture::install(&brew.path().join("gh"), "echo '[]'").expect("install fake gh");
         let cmd = mac_command(
             "gh",
             Some(dock.path().as_os_str()),
@@ -184,7 +179,7 @@ mod tests {
             })
         };
         assert_eq!(read(), None);
-        stub(
+        executable_fixture::install(
             &brew.path().join("git"),
             r#"case "$*" in
     'branch --show-current') echo feature;;
@@ -192,7 +187,8 @@ mod tests {
     'remote get-url -- upstream') echo git@github.com:demo/app.git;;
     *) exit 1;;
 esac"#,
-        );
+        )
+        .expect("install fake git");
         assert_eq!(read().as_deref(), Some("git@github.com:demo/app.git"));
     }
 

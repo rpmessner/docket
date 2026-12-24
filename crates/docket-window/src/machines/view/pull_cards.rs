@@ -3,7 +3,10 @@ use super::{
     Click, Pane, Phase, Project, Reviewed, Shell, Target, Theme, row, stack, status, text_line,
 };
 use crate::kit::{self, State as Face};
-use docket_core::{pull::sent_back::Delivery, remote::Pull};
+use docket_core::{
+    pull::sent_back::{self, Delivery},
+    remote::Pull,
+};
 use gpui::{Div, SharedString, prelude::*, px, rgb};
 
 fn summary(p: &Pull, mut card: Div, cx: &Context<Shell>) -> Div {
@@ -310,11 +313,16 @@ impl Shell {
                 Delivery::Unknown => "Notice delivery unknown",
                 Delivery::Sent(_) => "Coordinator notified",
             };
+            let receipt = d.sent_back_receipt.as_ref();
+            let heading = receipt.map_or_else(|| "Sent back".into(), sent_back::Receipt::heading);
             card = card.child(text_line(
                 Pane::Pulls,
                 cx,
-                format!("Sent back · {delivery}"),
+                format!("{heading} · {delivery}"),
             ));
+            if let Some(detail) = receipt.and_then(sent_back::Receipt::detail) {
+                card = card.child(text_line(Pane::Pulls, cx, detail.to_owned()));
+            }
         }
         let Some(version) = &d.fix_version else {
             return (card, None);

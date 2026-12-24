@@ -40,18 +40,7 @@ fn setup_repo(root: &Path, linked: bool) {
         .write_all(ticket.as_bytes())
         .unwrap();
     git(root, &["add", "docket.toml", "tickets/photo-3.md"]);
-    git(
-        root,
-        &[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.org",
-            "commit",
-            "-qm",
-            "config",
-        ],
-    );
+    commit_config(root);
     if linked {
         git(root, &["init", "-q", "darkroom"]);
         git(
@@ -74,6 +63,21 @@ fn setup_repo(root: &Path, linked: bool) {
             ],
         );
     }
+}
+
+fn commit_config(root: &Path) {
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "config",
+        ],
+    );
 }
 
 fn write_png(path: &Path, after: bool, light: bool) {
@@ -336,6 +340,82 @@ fn linked_repo_missing_local_picture_blocks_approval_and_recovers_on_check_again
         .shell
         .read_with(&s.app, |shell, _| shell.recheck_first_pull(&root).is_err());
     assert!(blocked_after_delete);
+}
+
+const REMOTE_PICTURE: &str = "https://user-images.githubusercontent.com/123/album.png";
+
+fn opted_in_pull_gallery(marked: bool) -> Session {
+    let (mut shell, dir) = Session::fixture_shell();
+    let root = dir.path().join("alpha");
+    setup_repo(&root, false);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(root.join("docket.toml"))
+        .unwrap()
+        .write_all(b"local_design_pictures = true\n")
+        .unwrap();
+    git(&root, &["add", "docket.toml"]);
+    commit_config(&root);
+
+    let json = if marked {
+        pr_json(&seed_approved_pull(&root, true, false, false))
+    } else {
+        pr_json(&format!("![album]({REMOTE_PICTURE})")).replace("feat/photo-3-album", "feat/albums")
+    };
+    let pr_file = dir.path().join("prs.json");
+    fs::File::create_new(&pr_file)
+        .unwrap()
+        .write_all(json.as_bytes())
+        .unwrap();
+    let api = if marked {
+        "exit 99".to_owned()
+    } else {
+        let png = dir.path().join("remote.png");
+        write_png(&png, true, false);
+        format!("exec /bin/cat '{}'", png.display())
+    };
+    stub(
+        dir.path(),
+        &format!(
+            "if [ \"$1\" = pr ]; then exec /bin/cat '{}'; else {api}; fi",
+            pr_file.display()
+        ),
+    );
+
+    let mut model = Model::default();
+    model.add_repo(docket_core::Repository::load(&root).unwrap());
+    shell.model = Some(model);
+    let mut s = Session::with_shell(shell, dir, 1198., 790.);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.set_split(Some(48)).unwrap();
+    });
+    s.draw();
+    s.reveal("Pull requests", "›");
+    s.hit("Pull requests");
+    s
+}
+
+#[test]
+fn opted_in_unmarked_pull_gallery_still_shows_github_images() {
+    let mut s = opted_in_pull_gallery(false);
+    wait_visible(&mut s, "View 1 picture");
+    s.hit("View 1 picture");
+    wait_visible(&mut s, "Image viewer");
+    assert_eq!(s.state().viewer.as_deref(), Some(REMOTE_PICTURE));
+}
+
+#[test]
+fn opted_in_design_pull_gallery_shows_local_images() {
+    let mut s = opted_in_pull_gallery(true);
+    wait_visible(&mut s, "Design evidence ready · 2 local pictures");
+    s.hit("View 1 change");
+    wait_visible(&mut s, "Open comparison 1");
+    s.hit("Open comparison 1");
+    wait_visible(&mut s, "Image viewer");
+    assert_eq!(
+        s.state().viewer.as_deref(),
+        Some("builds/photo-3/before.png")
+    );
 }
 
 fn set_tone(s: &mut Session, light: bool) {

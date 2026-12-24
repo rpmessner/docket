@@ -1,4 +1,4 @@
-use super::{GoText, Icon, Shell, Theme, column, group, line, number, row};
+use super::{GoText, Icon, Shell, Theme, column, context, group, line, number, row};
 use crate::{
     go::{Action, approved::activate},
     kit,
@@ -60,11 +60,12 @@ impl Shell {
 
     pub(super) fn requests(
         &self,
-        repo: &Repository,
+        facts: &context::Local<'_>,
         only: Option<&str>,
         t: Theme,
         cx: &Context<Self>,
     ) -> Vec<Div> {
+        let repo = facts.repo;
         let mut rows: Vec<_> = repo
             .list(None, None)
             .into_iter()
@@ -93,7 +94,10 @@ impl Shell {
             .map(|row| (&row.ticket.id, row.state))
             .collect();
         for (ticket, r) in rows {
-            out.push(self.request_row(ticket, r, pickup.get(&ticket.id).copied(), t, cx));
+            out.push(
+                self.request_row(ticket, r, pickup.get(&ticket.id).copied(), t, cx)
+                    .children(facts.render(ticket, t, cx)),
+            );
         }
         out
     }
@@ -116,6 +120,8 @@ impl Shell {
                 "Building · Undo locked"
             }
             .to_owned()
+        } else if self.open_build.remote(&r.id) {
+            "Building".to_owned()
         } else if r.seconds_left(now) > 0 {
             format!("Starts in {} s", r.seconds_left(now))
         } else {
@@ -176,7 +182,8 @@ impl Shell {
                                     .child(GoText.plain(cx, format!("“{}”", r.quote))),
                             ),
                     )
-                    .child(button),
+                    .child(button)
+                    .children(self.work_build_action(ticket, t, cx)),
             )
             .child(
                 line()

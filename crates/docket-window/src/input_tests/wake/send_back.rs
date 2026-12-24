@@ -1,9 +1,18 @@
 use super::{SAMPLE, Session, isolated, messages, stub, watch_shot};
-use docket_core::pull::sent_back::{Delivery, list};
+use docket_core::pull::sent_back::{Attempt, Delivery, Record, list};
 use std::io::Write;
 
 const URL: &str = "https://github.com/demo/alpha/pull/7";
 const BUTTON: &str = "Send back for a fix";
+
+pub(super) const HC_ROSTER: &str = r#"if test -f "$TMPDIR/fix-roster"; then
+  case "$*" in
+    'ls --json') exec /bin/cat "$TMPDIR/fix-roster" ;;
+    'get t1 --json') /bin/mv "$TMPDIR/fix-next-roster" "$TMPDIR/fix-roster"; exit 3 ;;
+    'get '*) exec /bin/cat "$TMPDIR/fix-$2" ;;
+  esac
+fi
+"#;
 
 fn open(width: f32, listing: &str) -> Session {
     let mut s = Session::sized(width, 720.);
@@ -83,6 +92,9 @@ fn combined_send_back() {
     s.draw();
     s.hit("Pull requests");
     s.draw();
+    // The optional fields make the second card's action sit below the fold here.
+    s.scroll_at(450., -160.);
+    s.draw();
     let send = s.bounds(BUTTON).center();
     assert!(s.bounds("Pull beta #7").contains(&send));
     s.hit(BUTTON);
@@ -126,7 +138,7 @@ fn failing() {
     s.hit(BUTTON);
     s.draw();
     assert!(!s.visible(BUTTON));
-    s.assert_ink("sent back", |t| t.wash(t.colors[2], 15));
+    s.assert_ink("send-back receipt", |t| t.colors[2]);
     watch_shot(&mut s, "after-658");
     assert_eq!(
         messages(),
@@ -149,9 +161,10 @@ fn failing() {
         Some("https://example.org/tests")
     );
     let mut fresh = open(658., &SAMPLE.replace("SUCCESS", "FAILURE"));
+    assert!(fresh.visible("send-back receipt"));
     assert!(!fresh.visible(BUTTON) && !fresh.visible("Send again"));
     refresh(&mut fresh, SAMPLE);
-    assert!(fresh.visible("Approve") && !fresh.visible(BUTTON));
+    assert!(fresh.visible("Already sent back") && !fresh.visible("Approve"));
     for listing in [
         SAMPLE.replace("SUCCESS", "PENDING"),
         SAMPLE.replace("false", "true"),
@@ -165,10 +178,72 @@ fn failing() {
             .replace("SUCCESS", "FAILURE")
             .replace("abcdef1", "1234567"),
     );
+    assert!(!fresh.visible("send-back receipt"));
     fresh.hit(BUTTON);
     fresh.draw();
     assert_eq!(list(Some(URL)).expect("heads").len(), 2);
     assert!(messages().contains("at 1234567."));
+}
+
+fn external_send_back(s: &Session, delivery: Delivery) -> Record {
+    let record = Record {
+        pull: URL.into(),
+        head: crate::pulls::tests::HEAD.into(),
+        at: "2026-12-21T13:06:00Z".into(),
+        conflicts_with: Some("main".into()),
+        checks: Vec::new(),
+        design_gaps: Vec::new(),
+        delivery,
+    };
+    let root = s.dir.path().join("alpha");
+    drop(Attempt::publish(&root, &record, None).expect("another writer saved a request"));
+    record
+}
+
+#[test]
+fn stale_card_sends_after_loading_an_undelivered_request() {
+    if !isolated("send_back::stale_card_sends_after_loading_an_undelivered_request") {
+        return;
+    }
+    let mut s = open(658., &SAMPLE.replace("MERGEABLE", "CONFLICTING"));
+    let recorded = external_send_back(&s, Delivery::Failed("lead".into()));
+    let root = s.dir.path().join("alpha");
+    assert_eq!(
+        Attempt::publish(&root, &recorded, None)
+            .unwrap_err()
+            .to_string(),
+        "Send-back changed. Refresh pull requests."
+    );
+    s.hit(BUTTON);
+    s.draw();
+    assert!(messages().contains("#7 sent back: conflicts with main"));
+    assert!(!s.visible(BUTTON) && !s.visible("Send again"));
+    assert_eq!(
+        list(Some(URL)).unwrap()[0].delivery,
+        Delivery::Sent("lead".into())
+    );
+}
+
+#[test]
+fn delivered_request_replaces_the_stale_send_back_action() {
+    if !isolated("send_back::delivered_request_replaces_the_stale_send_back_action") {
+        return;
+    }
+    let mut s = open(658., &SAMPLE.replace("MERGEABLE", "CONFLICTING"));
+    let recorded = external_send_back(&s, Delivery::Sent("lead".into()));
+    let point = s.bounds(BUTTON).center();
+    s.hit(BUTTON);
+    for _ in 0..2 {
+        assert!(s.visible("send-back receipt"));
+        assert!(s.visible("Conflicts with main"));
+        assert!(s.visible("Already sent back") && s.visible("Needs new commit"));
+        assert!(s.visible("approval slot") && !s.visible("Approve"));
+        assert!(!s.visible(BUTTON) && !s.visible("Send again"));
+        s.hit("approval slot");
+        s.click(point.x.into(), point.y.into());
+    }
+    assert_eq!(messages(), "");
+    assert_eq!(list(Some(URL)).unwrap(), [recorded]);
 }
 
 fn refresh(s: &mut Session, listing: &str) {
@@ -311,8 +386,230 @@ fn watched() {
     let records = list(Some(&url)).expect("history");
     let record = &records[0];
     assert_eq!(record.checks[0].name, "Tests\nnext; $cmd");
-    assert!(docket_core::pull::sent_back::Attempt::publish(&root, record, None).is_err());
-    assert!(docket_core::pull::sent_back::Attempt::publish(&root, record, Some(record)).is_err());
+    assert!(Attempt::publish(&root, record, None).is_err());
+    assert!(Attempt::publish(&root, record, Some(record)).is_err());
+}
+
+fn fix_terminal(address: &str, name: &str, cwd: &std::path::Path) {
+    let cwd = serde_json::to_string(cwd).expect("cwd");
+    let mut file = std::fs::File::create(std::env::temp_dir().join(format!("fix-{address}")))
+        .expect("terminal file");
+    writeln!(
+        file,
+        r#"{{"address":{address:?},"name":{name:?},"cwd":{cwd},"state":"live",
+        "labels":{{"role":"coordinator"}},"foreground":{{"name":"pi"}},
+        "status":{{"app":"pi","state":"working"}}}}"#
+    )
+    .expect("terminal");
+}
+
+fn fix_roster(filename: &str, addresses: &[&str]) {
+    let terminals: Vec<_> = addresses
+        .iter()
+        .map(|address| format!(r#"{{"address":{address:?},"state":"live"}}"#))
+        .collect();
+    let mut file = std::fs::File::create(std::env::temp_dir().join(filename)).expect("roster file");
+    writeln!(file, r#"{{"terminals":[{}]}}"#, terminals.join(",")).expect("roster");
+}
+
+fn open_without_address_hint() -> Session {
+    let mut s = open(1198., &SAMPLE.replace("MERGEABLE", "CONFLICTING"));
+    let mut config = tempfile::NamedTempFile::new().expect("config");
+    writeln!(config, "repos = ['{}/alpha']", s.dir.path().display()).expect("config");
+    super::install(&mut s, super::Model::read(config.path()));
+    s
+}
+
+#[test]
+fn send_back_reaches_local_coordinator_when_an_unrelated_terminal_exits() {
+    if !isolated("send_back::send_back_reaches_local_coordinator_when_an_unrelated_terminal_exits")
+    {
+        return;
+    }
+    let mut s = open_without_address_hint();
+    fix_terminal("t42", "River lead", &s.dir.path().join("alpha"));
+    fix_roster("fix-next-roster", &["t42"]);
+    fix_roster("fix-roster", &["t1", "t42"]);
+    s.hit(BUTTON);
+    s.draw();
+    let records = list(Some(URL)).expect("history");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].delivery, Delivery::Sent("River lead".into()));
+    let sent = messages();
+    assert_eq!(sent.lines().count(), 1);
+    assert!(sent.contains("send --json --if working t42 [docket]"));
+    let when = records[0]
+        .at
+        .parse::<jiff::Timestamp>()
+        .expect("recorded time")
+        .to_zoned(jiff::tz::TimeZone::system())
+        .strftime("%b %d, %H:%M");
+    assert!(s.visible("send-back receipt"));
+    assert!(s.visible(&format!("send-back time {when}")));
+    assert!(s.visible("Conflicts with main"));
+    assert!(s.visible("Already sent back") && s.visible("Needs new commit"));
+    assert!(!s.visible(BUTTON) && !s.visible("Send again"));
+}
+
+#[test]
+fn reason_keyboard_sends_only_from_the_button() {
+    use gpui::EntityInputHandler;
+    if !isolated("send_back::reason_keyboard_sends_only_from_the_button") {
+        return;
+    }
+    let mut s = open_without_address_hint();
+    fix_terminal("t42", "River lead", &s.dir.path().join("alpha"));
+    fix_roster("fix-roster", &["t42"]);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.model.as_mut().unwrap().owner_name = Some("Alex".into());
+    });
+    s.draw();
+    assert!(s.visible("Reason (optional)"));
+    s.hit("editor field");
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            let (_, editor) = crate::editor::focused_spot(w, cx).expect("reason field focused");
+            editor.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "Recheck at narrow widths.", w, cx);
+            });
+        })
+        .unwrap();
+    let enter = |s: &mut Session| {
+        s.list_key("enter");
+        s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        }));
+        s.draw();
+    };
+    enter(&mut s);
+    assert_eq!(list(Some(URL)).unwrap(), []);
+    s.list_key("tab");
+    s.draw();
+    enter(&mut s);
+    assert!(s.visible("Sent back by Alex"));
+    assert!(s.visible("Recheck at narrow widths."));
+    assert_eq!(list(Some(URL)).unwrap().len(), 1);
+}
+
+#[test]
+fn blank_reason_still_sends_in_one_click() {
+    if !isolated("send_back::blank_reason_still_sends_in_one_click") {
+        return;
+    }
+    let mut s = open_without_address_hint();
+    fix_terminal("t42", "River lead", &s.dir.path().join("alpha"));
+    fix_roster("fix-roster", &["t42"]);
+    s.hit(BUTTON);
+    s.draw();
+    let records = list(Some(URL)).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].delivery, Delivery::Sent("River lead".into()));
+    assert!(s.visible("Sent back by the owner"));
+    let receipt = docket_core::pull::sent_back::read_receipt(&records[0]).unwrap();
+    assert_eq!(receipt.detail(), None);
+}
+
+#[test]
+fn restored_automatic_receipt_names_the_saved_rule() {
+    if !isolated("send_back::restored_automatic_receipt_names_the_saved_rule") {
+        return;
+    }
+    let record = seed_delivered();
+    let data = docket_platform::data_dir().unwrap();
+    let companion = data.join(format!("sent-back/demo/alpha/7/{}.receipt-v1", record.head));
+    let rule = "Before picture is 9,509 px tall. Limit: 8,192 px.";
+    let mut file = std::fs::File::create_new(companion).unwrap();
+    write!(
+        file,
+        r#"{{"pull":"{}","head":"{}","at":"{}","automatic":"{rule}"}}"#,
+        record.pull, record.head, record.at
+    )
+    .unwrap();
+    let mut s = open(1198., &SAMPLE.replace("MERGEABLE", "CONFLICTING"));
+    assert!(s.visible("send-back receipt"));
+    assert!(s.visible("Sent back automatically"));
+    assert!(s.visible(rule));
+}
+
+#[test]
+fn restored_legacy_receipt_keeps_the_saved_time() {
+    if !isolated("send_back::restored_legacy_receipt_keeps_the_saved_time") {
+        return;
+    }
+    let record = seed_delivered();
+    let mut s = open(1198., &SAMPLE.replace("MERGEABLE", "CONFLICTING"));
+    let when = record
+        .at
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .to_zoned(jiff::tz::TimeZone::system())
+        .strftime("%b %d, %H:%M");
+    assert!(s.visible("send-back receipt"));
+    assert!(s.visible("Sent back"));
+    assert!(s.visible(&format!("send-back time {when}")));
+}
+
+fn seed_delivered() -> Record {
+    let root = tempfile::tempdir().unwrap();
+    let record = Record {
+        pull: URL.into(),
+        head: crate::pulls::tests::HEAD.into(),
+        at: "2026-12-21T12:42:00Z".into(),
+        conflicts_with: Some("main".into()),
+        checks: vec![],
+        design_gaps: vec![],
+        delivery: Delivery::Sent("River lead".into()),
+    };
+    drop(Attempt::publish(root.path(), &record, None).unwrap());
+    record
+}
+
+#[test]
+fn send_back_names_conflict_when_two_remote_coordinators_match() {
+    if !isolated("send_back::send_back_names_conflict_when_two_remote_coordinators_match") {
+        return;
+    }
+    let mut s = open_without_address_hint();
+    fix_roster("fix-roster", &["north/t31", "south/t32", "west/t33"]);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fix_candidate_fixture("north", "t31", URL);
+        shell.machines.fix_candidate_fixture("south", "t32", URL);
+        shell.machines.fix_candidate_fixture(
+            "west",
+            "t33",
+            "https://github.com/demo/alpha/pull/70",
+        );
+    });
+    s.hit(BUTTON);
+    s.draw();
+    assert!(s.visible("Sent back · coordinator conflict: north/t31, south/t32"));
+    assert_eq!(messages(), "");
+    assert_eq!(
+        list(Some(URL)).expect("history")[0].delivery,
+        Delivery::Local
+    );
+    assert!(s.visible("Send again"));
+}
+
+#[test]
+fn send_back_prefers_matching_local_checkout_to_remote_coordinators() {
+    if !isolated("send_back::send_back_prefers_matching_local_checkout_to_remote_coordinators") {
+        return;
+    }
+    let mut s = open_without_address_hint();
+    fix_terminal("t42", "River lead", &s.dir.path().join("alpha"));
+    fix_roster("fix-roster", &["north/t31", "south/t32", "t42"]);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.machines.fix_candidate_fixture("north", "t31", URL);
+        shell.machines.fix_candidate_fixture("south", "t32", URL);
+    });
+    s.hit(BUTTON);
+    s.draw();
+    assert!(messages().contains("send --json --if working t42 [docket]"));
+    assert_eq!(
+        list(Some(URL)).expect("history")[0].delivery,
+        Delivery::Sent("River lead".into())
+    );
 }
 
 #[test]

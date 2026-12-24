@@ -72,6 +72,168 @@ mod tests {
         }
     }
 
+    #[derive(serde::Deserialize)]
+    struct FiledTicket {
+        id: String,
+    }
+
+    #[test]
+    fn filing_pictures_preserves_viewer_order() {
+        let repo = Repo::new();
+        assert!(
+            repo.run(
+                "git",
+                &["remote", "add", "origin", "https://github.com/demo/alpha"]
+            )
+            .status
+            .success()
+        );
+        let first = "https://github.com/demo/alpha/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/defects/export/b.png?raw=true";
+        let second = "https://github.com/demo/alpha/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/defects/export/a.png?raw=true";
+        let created = repo.ok(&[
+            "new",
+            "Clipped export",
+            "--body",
+            proposal(),
+            "--picture",
+            first,
+            "--picture",
+            second,
+        ]);
+        let ticket: FiledTicket = serde_json::from_str(&created).expect("ticket JSON");
+        assert!(
+            repo.file(&ticket.id)
+                .contains(&format!("## Pictures\n- {first}\n- {second}"))
+        );
+    }
+
+    #[test]
+    fn filing_pictures_refuses_unpinned_or_foreign_references_without_filing() {
+        let repo = Repo::new();
+        fs::File::create_new(repo.0.path().join("docket.toml"))
+            .unwrap()
+            .write_all(b"prefix = 'test'\n")
+            .unwrap();
+        assert!(
+            repo.run(
+                "git",
+                &["remote", "add", "origin", "https://github.com/demo/alpha"]
+            )
+            .status
+            .success()
+        );
+        for reference in [
+            "https://github.com/demo/alpha/blob/pr-assets/defects/export/a.png?raw=true",
+            "https://github.com/demo/other/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/defects/export/a.png?raw=true",
+            "builds/report/evidence/a.png",
+        ] {
+            let output = repo.run(
+                env!("CARGO_BIN_EXE_docket"),
+                &[
+                    "new",
+                    "Not filed",
+                    "--body",
+                    proposal(),
+                    "--picture",
+                    reference,
+                ],
+            );
+            let error = std::str::from_utf8(&output.stderr).unwrap();
+            assert!(
+                !output.status.success() && error.contains("Invalid --picture"),
+                "{output:?}"
+            );
+        }
+        assert_eq!(
+            fs::read_dir(repo.0.path().join("tickets")).unwrap().count(),
+            1
+        );
+    }
+
+    #[test]
+    fn filing_pictures_warns_when_a_visual_bug_only_names_a_path_in_prose() {
+        let repo = Repo::new();
+        let body = "## For you\nExport clips. Picture: builds/test-1/evidence/clip.png\n\n## How to check\nOpen Export.\n\n## Visual change\nYes\n";
+        let output = repo.run(
+            env!("CARGO_BIN_EXE_docket"),
+            &[
+                "new",
+                "Clipped export",
+                "--type",
+                "bug",
+                "--labels",
+                "design",
+                "--body",
+                body,
+            ],
+        );
+        assert!(output.status.success(), "{output:?}");
+        let FiledTicket { id } = serde_json::from_slice(&output.stdout).expect("ticket JSON");
+        let warning = std::str::from_utf8(&output.stderr).unwrap();
+        assert!(
+            warning.contains(&format!("docket attach {id} --picture REF")),
+            "{warning}"
+        );
+        let saved = repo.file(&id);
+        assert!(saved.contains("Picture: builds/test-1/evidence/clip.png"));
+        assert!(!saved.contains("## Pictures"));
+    }
+
+    #[test]
+    fn filing_pictures_attaches_local_pngs_before_notes_without_publishing() {
+        let repo = Repo::new();
+        let run = |args: &[&str]| assert!(repo.run("git", args).status.success(), "{args:?}");
+        let put = |path, bytes: &[u8]| {
+            fs::File::create_new(repo.0.path().join(path))
+                .unwrap()
+                .write_all(bytes)
+                .unwrap();
+        };
+        put(
+            "docket.toml",
+            b"prefix = 'test'\ncode_repo = '.'\nwork_branch = 'main'\n",
+        );
+        put(".gitignore", b"builds/*/evidence/\n");
+        run(&["add", "docket.toml", ".gitignore"]);
+        run(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.test",
+            "commit",
+            "-qm",
+            "Setup",
+        ]);
+        let first = "builds/test-1/evidence/wide.png";
+        let second = "builds/test-1/evidence/narrow.png";
+        let root = repo.0.path();
+        fs::create_dir_all(root.join("builds/test-1/evidence")).unwrap();
+        for path in [first, second, "tracked.png"] {
+            put(
+                path,
+                include_bytes!("../../docket-platform/icons/docket-16.png"),
+            );
+        }
+        run(&["add", "tracked.png"]);
+        repo.ok(&["note", "test-1", "Original note stays."]);
+        repo.ok(&["attach", "test-1", "--picture", first]);
+        repo.ok(&["attach", "test-1", "--picture", first, "--picture", second]);
+        let saved = repo.file("test-1");
+        assert!(saved.contains(&format!("## Pictures\n- {first}\n- {second}\n\n## Notes")));
+        assert!(saved.contains("Original note stays."));
+        let invalid = repo.run(
+            env!("CARGO_BIN_EXE_docket"),
+            &["attach", "test-1", "--picture", "tracked.png"],
+        );
+        assert!(!invalid.status.success(), "{invalid:?}");
+        assert!(
+            std::str::from_utf8(&invalid.stderr)
+                .unwrap()
+                .contains("must be ignored by Git")
+        );
+        assert_eq!(repo.file("test-1"), saved);
+    }
+
     #[test]
     fn note_author_ignores_foreman_actor() {
         let repo = Repo::new();
@@ -658,6 +820,73 @@ mod tests {
         if let Some(repo) = &pair.foreman {
             assert_eq!(actual, create(repo, "foreman"));
         }
+    }
+
+    #[test]
+    fn new_stores_provenance_and_refuses_a_malformed_value() {
+        #[derive(serde::Deserialize)]
+        struct Created {
+            id: String,
+        }
+        let repo = Repo::new();
+        // Without docket.toml every failure reads "run docket init --adopt".
+        fs::File::create_new(repo.0.path().join("docket.toml"))
+            .expect("config")
+            .write_all(b"prefix='test'\n")
+            .expect("config");
+        let bin = env!("CARGO_BIN_EXE_docket");
+        let good = r#"{"raised_by":"Nora","source_kind":"build_report","source_ref":"builds/relay-1.2/report.md","raised_at":"2026-12-16T15:20:00Z"}"#;
+        let output = repo.run(
+            bin,
+            &[
+                "new",
+                "Root",
+                "--body",
+                proposal(),
+                "--provenance",
+                good,
+                "--json",
+            ],
+        );
+        assert!(output.status.success(), "{output:?}");
+        let created: Created = serde_json::from_slice(&output.stdout).expect("new id");
+        let file = repo.file(&created.id);
+        assert!(file.contains(&format!("provenance: {good}\n")), "{file}");
+        let shown = repo.ok(&["show", &created.id, "--json"]);
+        assert!(shown.contains("\"raised_by\":\"Nora\""), "{shown}");
+
+        let before = fs::read_dir(repo.0.path().join("tickets"))
+            .expect("dir")
+            .count();
+        for (bad, field) in [
+            ("not json", "--provenance"),
+            (
+                r#"{"raised_by":"Sam","source_kind":"owner_chat"}"#,
+                "raised_at",
+            ),
+            (
+                r#"{"raised_by":"Sam","source_kind":"pigeon","raised_at":"2026-12-16T15:20:00Z"}"#,
+                "source_kind",
+            ),
+        ] {
+            let output = repo.run(
+                bin,
+                &["new", "Other", "--body", proposal(), "--provenance", bad],
+            );
+            assert!(!output.status.success(), "{bad}");
+            let message = String::from_utf8(output.stderr).expect("stderr");
+            assert!(message.contains(field), "{bad}: {message}");
+            assert!(!message.contains("panicked"), "{message}");
+        }
+        let after = fs::read_dir(repo.0.path().join("tickets"))
+            .expect("dir")
+            .count();
+        assert_eq!(before, after, "a refused filing writes no ticket");
+        let output = repo.run(bin, &["update", "test-1", "--provenance", good]);
+        assert!(
+            !output.status.success(),
+            "update must not take --provenance"
+        );
     }
 
     #[test]

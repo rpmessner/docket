@@ -358,7 +358,7 @@ impl Shell {
             self.show_design(None);
             return;
         }
-        let local_root = self.evidence_source(&root).is_local().then(|| root.clone());
+        let local_root = self.design_source(&root).is_local().then(|| root.clone());
         if self.inbox.design.as_ref().is_none_or(|r| &r.card != q) {
             match Review::new(q) {
                 Ok(mut review) => {

@@ -51,7 +51,9 @@ For the first rollout, put both declarations in place before installing a build 
 checkout that runs each enrolled scheduler to include the new preflight before publishing a
 version-1 install receipt; older scheduler scripts do not check the contract.
 
-When changing the contract, raise its version and add a new test snapshot. Before removing a
+Adding optional fields to `launcher_fields` keeps contract version 1 and leaves its test snapshot
+unchanged (owner decision `docket-q-659d19e4b869019b`). Removing or changing a listed field, or
+making any other contract change, requires a new version and a new test snapshot. Before removing a
 pickup value, list it in `retired_pickup_values` with the retirement version. Keep the old spelling
 working and listed for that release. Remove it only in a later version.
 
@@ -495,8 +497,10 @@ docket question new --ticket app-1 --kind design --title 'How should the forecas
 docket question show ID --json   # design_approved, proposal, approved_option
 ```
 
-Image links must be pinned to a commit, at most 16 per proposal, and the repo needs one
-GitHub origin. Designs live only in the shared store. To change a proposal, file a new
+By default, use PNG links pinned to full commits on `pr-assets` in the project's one
+GitHub origin. Linked projects and projects that [keep design pictures local](#keep-design-pictures-local)
+use relative PNG paths instead. Either way, a proposal can have up to 16 pictures.
+Design questions live only in the shared store. To change a proposal, file a new
 one with `--supersedes ID`. Every reader of the store must be a docket that knows this
 kind: install before creating the first one. The window card for reviewing and picking,
 the launch gate and the pull request check are described in
@@ -602,6 +606,10 @@ work_mac, and only when work policy allows it.
 **Revoke** with `scripts/bootstrap --revoke`. It removes the enrollment and the schedule, so the
 machine stops polling. The installed docket stays. To remove the installed files too, quit docket
 and run `scripts/bootstrap --remove`, then type `remove`.
+
+To drop a machine that no longer checks in from the enrolled list, run on the desktop
+`docket updater check-in-forget NAME --json`. It refuses a machine that checked in within the last
+15 minutes. A machine that is still enrolled returns at its next check-in, so revoke it there first.
 
 The revision line under the machine strip shows only while the two revisions differ. **Here** is
 this window; the other name is the far machine. Its status says what that machine's updater is doing:
@@ -992,6 +1000,19 @@ global = 3
 Notices go through Herdr's `hc`; without it docket still records everything
 and sends nothing. Host integrations sit behind one crate: `docs/platform.md` lists them and what
 a macOS port needs.
+
+### Keep design pictures local
+
+Before filing the project's first design question, add `local_design_pictures = true`
+to the main ticket checkout's `docket.toml` and commit it. Docket ignores uncommitted
+edits and settings in a worktree's branch. Linked projects already use local pictures.
+
+Save PNGs under `builds/<ticket>/evidence/` in the ticket checkout and keep the
+files out of Git. Use relative paths for design questions and for the evidence of
+pull requests that require design review. Docket reads the files on this machine
+instead of fetching them from `pr-assets`. Ordinary pull request galleries in an
+unlinked project still show GitHub images. The setting does not migrate saved
+questions that already use `pr-assets` URLs.
 
 ## Watch a window
 

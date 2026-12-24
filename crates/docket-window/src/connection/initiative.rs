@@ -1,6 +1,7 @@
 use crate::{
-    Shell,
+    Shell, kit,
     theme::{Icon, Theme},
+    view::FooterFit,
 };
 use docket_core::{
     Repository,
@@ -12,9 +13,51 @@ use docket_core::{
 use gpui::{Div, div, prelude::*, px, rgb};
 use std::path::Path;
 
+fn initiative_button(
+    t: Theme,
+    fit: FooterFit,
+    narrow: bool,
+    verb: &str,
+    title: &str,
+    suffix: &str,
+    state: kit::State,
+) -> gpui::Stateful<Div> {
+    let label = format!("{verb} {title} {suffix}");
+    #[cfg(test)]
+    let target = label.clone();
+    let id = "initiative-action";
+    // The densities above ShortTitle all keep the whole title. Only when even the
+    // tightest of them does not fit the row does the word stand in for it.
+    let button = if fit.short_title() {
+        // Sighted users read the word; the accessible name keeps the whole title.
+        super::footer_button(t, id, format!("{verb} epic {suffix}"), state, narrow, false)
+            // Tests and automation still find the button by its whole name.
+            .map(crate::hit!(label.clone()))
+            .aria_label(label)
+    } else {
+        super::footer_button(t, id, label, state, narrow, fit.stacked)
+    };
+    button.when(state == kit::State::Disabled, |b| {
+        b.opacity(1.)
+            .text_color(rgb(t.colors[0]))
+            .bg(rgb(t.wash(t.colors[0], 10)))
+            .border_color(rgb(t.wash(t.colors[0], 35)))
+            .map(crate::hit!(target))
+    })
+}
+
+// Where the button says "epic" the tooltip names the epic it stands for.
+fn action_tooltip(fit: FooterFit, verb: &str, title: &str, summary: String) -> String {
+    if fit.short_title() {
+        format!("{verb} {title} coordinator · {summary}")
+    } else {
+        summary
+    }
+}
+
 struct Coverage {
     label: &'static str,
-    action: Option<(&'static str, Event)>,
+    action: Option<Event>,
 }
 
 fn coverage(route: &Route, state: State, repo: bool) -> Coverage {
@@ -28,7 +71,7 @@ fn coverage(route: &Route, state: State, repo: bool) -> Coverage {
             None,
         )
     } else if state.can_focus() && route.own_address().is_some() {
-        ("Own coordinator · Live", Some(("Focus", Event::Focus)))
+        ("Own coordinator · Live", Some(Event::Focus))
     } else if state.can_resume() {
         (
             if repo {
@@ -36,7 +79,7 @@ fn coverage(route: &Route, state: State, repo: bool) -> Coverage {
             } else {
                 "Ended"
             },
-            Some(("Resume coordinator", Event::Resume)),
+            Some(Event::Resume),
         )
     } else if state.can_start() {
         (
@@ -45,7 +88,7 @@ fn coverage(route: &Route, state: State, repo: bool) -> Coverage {
             } else {
                 "No coordinator"
             },
-            Some(("Start epic coordinator", Event::Start)),
+            Some(Event::Start),
         )
     } else {
         (
@@ -122,8 +165,22 @@ impl Coverage {
         }
     }
 
+    fn detail(&self, link: &Link) -> String {
+        if matches!(link.route, Route::Ambiguous { .. }) {
+            format!("{}. Remove the extra coordinator label.", self.label)
+        } else if let Some(ended) = &link.ended {
+            self.label.replacen(
+                "Ended",
+                &format!("Ended {} ago", super::age(Some(ended.when))),
+                1,
+            )
+        } else {
+            self.label.to_owned()
+        }
+    }
+
     fn color(&self, t: Theme) -> u32 {
-        match self.action.map(|(_, event)| event) {
+        match self.action {
             Some(Event::Focus) => t.colors[1],
             Some(Event::Resume) => t.colors[0],
             Some(Event::Start) => t.accent,
@@ -193,102 +250,91 @@ impl Shell {
         repo.initiative(ticket)
     }
 
-    pub(super) fn has_scoped_footer(&self, root: &Path) -> bool {
+    pub(crate) fn has_scoped_footer(&self, root: &Path) -> bool {
         self.selected_initiative()
             .is_some_and(|id| self.scoped_link(root, id).is_some())
     }
 
-    pub(crate) fn initiative_line(&self, t: Theme, cx: &Context<Self>) -> Option<Div> {
+    pub(crate) fn initiative_line(
+        &self,
+        fit: FooterFit,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let id = self.selected_initiative()?;
         let root = self.checkout_root()?;
         let link = self.scoped_link(root, id)?;
         let coverage = self.coverage(root, id)?;
-        let title = self.repo()?.get(id)?.title.clone();
+        let title = &self.repo()?.get(id)?.title;
         let key = (link.main.clone(), id.to_owned());
-        let mut action = coverage.action;
-        let mut summary = coverage.label.to_owned();
-        let mut fit = true;
-        if let Some(pending) = self.connections.scoped_pending.get(&key) {
-            action = None;
-            fit = false;
-            summary = if *pending == State::Starting {
-                "Starting coordinator…"
-            } else {
-                "Focusing coordinator…"
+        let narrow = self.narrow_window();
+        let row = super::footer_action_row(narrow, fit.stacked);
+        let message =
+            |id, text: String| super::message_with_detail(id, text.clone(), text, fit, t, cx);
+        let button =
+            |verb, suffix, state| initiative_button(t, fit, narrow, verb, title, suffix, state);
+        let pending = match self.connections.scoped_pending.get(&key) {
+            Some(State::Starting) => Some("Starting"),
+            Some(State::Focusing) => Some("Focusing"),
+            _ => None,
+        };
+        if let Some(verb) = pending {
+            return Some(row.child(button(verb, "coordinator…", kit::State::Disabled)));
+        }
+        let mut summary = coverage.detail(link);
+        let verb = match coverage.action {
+            Some(Event::Focus) => Some("Focus"),
+            Some(Event::Start) => Some("Start"),
+            Some(Event::Resume) => Some("Resume"),
+            _ => None,
+        };
+        let error = self
+            .connections
+            .scoped_errors
+            .get(&key)
+            .filter(|(route, _)| route == &link.route)
+            .map(|(_, error)| error.as_str());
+        let action = verb.zip(coverage.action).filter(|_| {
+            self.model
+                .as_ref()
+                .is_some_and(|m| m.routing.launcher(root).is_some())
+        });
+        let error_message =
+            |reason: &str| message("scope-error", reason.to_owned()).text_color(rgb(t.colors[2]));
+        let Some((verb, event)) = action else {
+            if let Some(error) = error {
+                return Some(row.child(error_message(error)));
             }
-            .into();
-        } else if matches!(link.route, Route::Ambiguous { .. }) {
-            summary.push_str(". Remove the extra coordinator label.");
-        } else if let Some((route, error)) = self.connections.scoped_errors.get(&key)
-            && route == &link.route
-        {
-            fit = false;
-            summary.clone_from(error);
-        } else if let Some(ended) = &link.ended {
-            summary = summary.replacen(
-                "Ended",
-                &format!("Ended {} ago", super::age(Some(ended.when))),
-                1,
+            if verb.is_some() {
+                summary.push_str(" · Launcher needed. Set coordinator_start.");
+            }
+            return Some(
+                row.child(
+                    message("scope-summary", format!("{title} · {summary}"))
+                        .text_color(rgb(coverage.color(t)))
+                        .map(crate::hit!("scope summary")),
+                ),
             );
-        }
-        if action.is_some() && self.model.as_ref()?.routing.launcher(root).is_none() {
-            action = None;
-            summary.push_str(" · Launcher needed. Set coordinator_start.");
-        }
-        let summary = if fit {
-            fitted("scope-summary", summary, coverage.short(), t)
-        } else {
-            super::message("scope-summary", summary, t, cx)
         };
         let root = root.to_owned();
         let id = id.to_owned();
         let original = link.clone();
-        let compact = self.narrow_window();
+        let detail = action_tooltip(fit, verb, title, summary);
         Some(
-            div()
-                .flex()
-                .items_center()
-                .min_w_0()
-                .gap(px(if compact { 3. } else { 10. }))
-                .when(!compact, |row| {
-                    row.child(Icon::Layers.draw(16., t.identity))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w_0()
-                        .line_height(px(18.))
-                        .child(
-                            super::message("scope-name", title, t, cx)
-                                .map(crate::hit!("scope name")),
-                        )
-                        .child(
-                            summary
-                                .text_color(rgb(coverage.color(t)))
-                                .map(crate::hit!("scope summary")),
-                        ),
-                )
-                .when_some(action, |row, (label, event)| {
-                    row.child(
-                        crate::kit::secondary(
-                            t,
-                            "initiative-action",
-                            label.into(),
-                            crate::kit::State::Rest,
-                        )
-                        .when(compact, |button| button.px(px(8.)))
-                        .map(crate::hit!("scope action"))
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            if shell.checkout_root() == Some(&root)
-                                && shell.selected_initiative() == Some(&id)
-                                && shell.scoped_link(&root, &id) == Some(&original)
-                            {
-                                shell.initiative_action(&root, &id, &original, event, cx);
-                            }
-                        })),
-                    )
-                }),
+            row.child(
+                button(verb, "coordinator", kit::State::Rest)
+                    .tooltip(move |_, cx| cx.new(|_| super::Tip(detail.clone(), t)).into())
+                    .map(crate::hit!("scope action"))
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        if shell.checkout_root() == Some(&root)
+                            && shell.selected_initiative() == Some(&id)
+                            && shell.scoped_link(&root, &id) == Some(&original)
+                        {
+                            shell.initiative_action(&root, &id, &original, event, cx);
+                        }
+                    })),
+            )
+            .when_some(error, |row, reason| row.child(error_message(reason))),
         )
     }
 
@@ -426,7 +472,30 @@ mod tests {
             assert!(!absent.label.contains("repo") && !absent.label.contains("Repo"));
             let coverage = coverage(route, state, true);
             assert_eq!(coverage.label, label);
-            assert_eq!(coverage.action.map(|(_, event)| event), event);
+            assert_eq!(coverage.action, event);
         }
+    }
+
+    #[test]
+    fn the_tooltip_holds_the_full_title_where_the_button_says_epic() {
+        let fit = |density| FooterFit {
+            density,
+            ..FooterFit::LEGACY
+        };
+        let title = "Search archived projects across every remote workspace";
+        let word = action_tooltip(
+            fit(crate::view::FooterDensity::ShortTitle),
+            "Focus",
+            title,
+            "Live".into(),
+        );
+        assert_eq!(word, format!("Focus {title} coordinator · Live"));
+        let whole = action_tooltip(
+            fit(crate::view::FooterDensity::Condensed),
+            "Focus",
+            title,
+            "Live".into(),
+        );
+        assert_eq!(whole, "Live");
     }
 }

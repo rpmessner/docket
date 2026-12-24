@@ -151,6 +151,24 @@ fn stalled_lane_filter_and_chip_use_the_same_four_tickets() {
 }
 
 #[test]
+fn stalled_button_disappears_when_live_build_read_becomes_unknown() {
+    for width in [1198., 658.] {
+        let mut s = fixture(width, false);
+        s.bounds("4 stalled");
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.set_builds(Err(std::io::Error::other("Herdr unavailable")));
+            cx.notify();
+        });
+        s.draw();
+        s.bounds("footer panel");
+        assert!(
+            !s.visible("stalled chip"),
+            "{width}px: stalled button still visible after losing the live build read"
+        );
+    }
+}
+
+#[test]
 fn handoff_shelf_names_each_ticket_next_action() {
     let mut s = fixture(658., false);
     s.bounds("Coordinator handoff (6)");
@@ -178,6 +196,17 @@ fn unreadable_hold_and_question_are_blocked_on_board_and_list() {
         s.bounds("List harbor-13 Blocked");
         s.bounds(&format!("List harbor-13 · {warning}"));
     }
+}
+
+#[test]
+fn unreadable_question_does_not_increase_stalled_count() {
+    let mut s = fixture(658., true);
+    s.bounds("Question unreadable harbor-13");
+    assert!(
+        !s.visible("5 stalled"),
+        "expected the unreadable question to stay out of the stalled count, but saw 5 stalled"
+    );
+    s.bounds("4 stalled");
 }
 
 fn rank_claim(s: &mut Session, stopped: bool) {
@@ -219,6 +248,7 @@ fn rank_claim(s: &mut Session, stopped: bool) {
             working: &[String::from("harbor-11")].into(),
             live_builds: &[(String::from("harbor-11"), None)].into(),
             running: &running,
+            owner_stopped: &BTreeSet::new(),
             startable: &[Job {
                 ticket: "harbor-02".into(),
                 project: "harbor".into(),
@@ -244,7 +274,7 @@ fn rank_claim(s: &mut Session, stopped: bool) {
     assert_eq!(reading.granted.len(), 0);
     s.shell.update(&mut s.app, |shell, cx| {
         shell.model.as_mut().unwrap().limits.global = Some(1);
-        shell.slots = Some(crate::SlotReading::Ranked(reading));
+        shell.slots = Some(crate::SlotReading::Ranked(Box::new(reading)));
         cx.notify();
     });
     s.draw();
@@ -257,6 +287,78 @@ fn prepared_claim_in_the_slot_line_is_not_stalled() {
     s.bounds("Stalled (3)");
     s.hit("3 stalled");
     assert!(!s.visible("List harbor-02 Stalled"));
+}
+
+#[test]
+fn grant_lapses_share_the_board_list_and_footer_stall() {
+    use docket_core::slots::{
+        JobKind,
+        history::{Event, GrantLapses, WaitLine},
+    };
+    let mut s = fixture(1198., false);
+    rank_claim(&mut s, false);
+    let line = |event| {
+        WaitLine::new(
+            jiff::Timestamp::UNIX_EPOCH,
+            event,
+            "harbor",
+            "harbor-02",
+            JobKind::New,
+        )
+    };
+    let mut history = [
+        line(Event::Lapsed),
+        line(Event::Lapsed),
+        line(Event::Lapsed),
+        line(Event::LaunchFailed),
+    ];
+    history.last_mut().unwrap().launch_failure_reason =
+        Some("expected an unclaimed ticket.".into());
+    s.shell.update(&mut s.app, |shell, cx| {
+        let Some(crate::SlotReading::Ranked(reading)) = &mut shell.slots else {
+            panic!("ranked fixture");
+        };
+        reading.grant_lapses = Some(Box::new(GrantLapses::read(&history)));
+        cx.notify();
+    });
+    s.draw();
+    s.bounds("board harbor-02 · Grant ran out unused · 3 times");
+    s.bounds("alpha · 3 grants ran out unused");
+    s.bounds("Launcher refused: expected an unclaimed ticket.");
+    s.bounds("project stalled alpha");
+    s.hit("4 stalled");
+    s.bounds("List harbor-02 · Grant ran out unused · 3 times");
+}
+
+#[test]
+fn grant_started_in_time_leaves_project_mark_and_capacity_unchanged() {
+    use docket_core::slots::{
+        JobKind,
+        history::{Event, GrantLapses, WaitLine},
+    };
+    let mut s = fixture(658., false);
+    rank_claim(&mut s, false);
+    let history = [Event::Granted, Event::Started].map(|event| {
+        WaitLine::new(
+            jiff::Timestamp::UNIX_EPOCH,
+            event,
+            "harbor",
+            "harbor-11",
+            JobKind::New,
+        )
+    });
+    s.shell.update(&mut s.app, |shell, cx| {
+        let Some(crate::SlotReading::Ranked(reading)) = &mut shell.slots else {
+            panic!("ranked fixture");
+        };
+        let lapses = GrantLapses::read(&history);
+        reading.grant_lapses = (!lapses.is_empty()).then(|| Box::new(lapses));
+        cx.notify();
+    });
+    s.draw();
+    assert!(!s.visible("project stalled alpha"));
+    assert!(!s.visible("alpha · 1 grant ran out unused"));
+    s.bounds("Building (2)");
 }
 
 #[test]

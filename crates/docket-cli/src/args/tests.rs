@@ -35,6 +35,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "registry adopt"),
         (Write, "init"),
         (Write, "new title"),
+        (Write, "attach ID --picture defect.png"),
         (Write, "update ID"),
         (Write, "note ID text"),
         (Write, "close ID --reason done"),

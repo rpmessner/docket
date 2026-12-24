@@ -16,11 +16,50 @@ pub(super) use strip::Strip;
 const STALLED_TIP: &str = "Show stalled tickets";
 const STUCK_TIP: &str = "See Decisions → Work approvals → Stuck.";
 
+fn footer_width(row: Div, window: &mut Window, cx: &mut Context<Shell>) -> gpui::Pixels {
+    use gpui::{AvailableSpace, size};
+    let mut probe = row.font_family(crate::theme::font(cx)).into_any_element();
+    let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+    probe.layout_as_root(space, window, cx).width.ceil()
+}
+
+fn footer_groups(
+    panel: Div,
+    actions: Div,
+    capacity: Div,
+    gap: gpui::Pixels,
+    fit: FooterFit,
+    t: Theme,
+) -> Div {
+    let panel = panel.h_auto().min_h(px(44.)).py(px(5.)).gap(gap);
+    if fit.stacked {
+        panel
+            .flex_col()
+            .items_stretch()
+            .child(actions.flex_wrap())
+            .child(
+                capacity
+                    .flex_wrap()
+                    .border_t_1()
+                    .border_color(rgb(t.border))
+                    .pt(px(5.)),
+            )
+    } else {
+        panel
+            .justify_between()
+            .child(actions.when(!fit.short_title(), Styled::flex_none))
+            .child(capacity.flex_none())
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum FooterLedger {
     Local(usize),
     Far(usize),
 }
+
+/// Content width below which the all-projects footer drops to short wording.
+const ALL_PROJECTS_FULL_FOOTER_WIDTH: u32 = 1014;
 
 #[derive(Clone, Copy)]
 pub(super) enum FooterDensity {
@@ -31,20 +70,48 @@ pub(super) enum FooterDensity {
     ShortCapacity,
     CheckinsIcon,
     ShortSlots,
+    CountsOnly,
     WholeWords,
+    Condensed,
+    ShortTitle,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct FooterFit {
     pub(super) density: FooterDensity,
     pub(super) measuring: bool,
+    pub(super) stacked: bool,
 }
 
 impl FooterFit {
     pub(super) const LEGACY: Self = Self {
         density: FooterDensity::Legacy,
         measuring: false,
+        stacked: false,
     };
+
+    fn probe(density: FooterDensity) -> Self {
+        Self {
+            density,
+            measuring: true,
+            ..Self::LEGACY
+        }
+    }
+
+    pub(super) fn short_running(self) -> bool {
+        matches!(
+            self.density,
+            FooterDensity::Condensed | FooterDensity::ShortTitle
+        )
+    }
+
+    pub(super) fn short_title(self) -> bool {
+        matches!(self.density, FooterDensity::ShortTitle)
+    }
+
+    pub(super) fn measuring_action_floor(self) -> bool {
+        self.short_title() && self.measuring
+    }
 
     pub(super) fn short_capacity(self) -> bool {
         matches!(self.density, FooterDensity::ShortCapacity) || self.checkins_icon()
@@ -53,8 +120,11 @@ impl FooterFit {
     pub(super) fn checkins_icon(self) -> bool {
         matches!(
             self.density,
-            FooterDensity::CheckinsIcon | FooterDensity::ShortSlots | FooterDensity::WholeWords
-        )
+            FooterDensity::CheckinsIcon
+                | FooterDensity::ShortSlots
+                | FooterDensity::CountsOnly
+                | FooterDensity::WholeWords
+        ) || self.short_running()
     }
 }
 
@@ -206,7 +276,7 @@ impl Shell {
     }
     fn open_repo_badge(&mut self, index: usize, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let [questions, steps, pulls, _] = self.project_counts(index);
+        let [questions, steps, pulls, approvals] = self.project_counts(index);
         // Keep approval two clicks away even when other queues have work.
         let event = if pulls > 0 {
             Event::ShowPulls
@@ -228,7 +298,11 @@ impl Shell {
             self.begin_visit();
             self.desk.pull = None;
         }
-        self.navigate(event, cx);
+        if event == Event::ShowGo && approvals == 0 && self.project_review_count(index) > 0 {
+            self.show_results(cx);
+        } else {
+            self.navigate(event, cx);
+        }
     }
 
     fn repo_button(
@@ -241,9 +315,18 @@ impl Shell {
         let label = model::name(&repo.root);
         let active = index == self.repo && !self.all_projects();
         let n = self.needs_you(index);
+        let stalled = repo
+            .readable()
+            .and_then(|repo| self.project_grant_lapses(repo))
+            .is_some();
+        let name = if stalled {
+            format!("{label} · Stalled")
+        } else {
+            label.clone()
+        };
         let tip = self
             .connection_text(&repo.root, true)
-            .map_or_else(|| label.clone(), |text| format!("{label}\n{text}"));
+            .map_or_else(|| name.clone(), |text| format!("{name}\n{text}"));
         let text = gpui::StyledText::new(label.clone());
         let cell = div()
             .min_w_0()
@@ -262,44 +345,44 @@ impl Shell {
                     text.layout().clone(),
                 ))
             });
-        let button = crate::kit::rail_tab(
-            t,
-            ("repo", index),
-            label.clone(),
-            active,
-            true,
-            self.compact_bar(),
-        )
-        .when_some(
-            self.picker.project_focus.as_ref().filter(|_| active),
-            InteractiveElement::track_focus,
-        )
-        .max_w(self.repo_tab_max_w(n > 0))
-        .child(t.mark(&label).map(crate::hit!(format!(
-            "project mark {label} {}",
-            Theme::monogram(&label)
-        ))))
-        .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
-        .relative()
-        .map(crate::hit!(format!("repo frame {label}")))
-        .map(crate::hit!(label.clone()))
-        .child(cell.child(text))
-        .when(
-            !repo.lists_pulls()
-                || (!repo.watched() && self.coordinator_warning(&repo.root).is_some()),
-            |button| {
+        let compact = self.compact_bar();
+        let button = crate::kit::rail_tab(t, ("repo", index), name, active, true, compact)
+            .when_some(
+                self.picker.project_focus.as_ref().filter(|_| active),
+                InteractiveElement::track_focus,
+            )
+            .max_w(self.repo_tab_max_w(n > 0))
+            .child(t.mark(&label).map(crate::hit!(format!(
+                "project mark {label} {}",
+                Theme::monogram(&label)
+            ))))
+            .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
+            .relative()
+            .map(crate::hit!(format!("repo frame {label}")))
+            .map(crate::hit!(label.clone()))
+            .child(cell.child(text))
+            .when(stalled, |button| {
                 button.child(
-                    div()
-                        .relative()
-                        .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
-                        .flex_none()
-                        .px_0p5()
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(rgb(t.needs_you))
-                        .child("!"),
+                    t.state_mark_sized(docket_core::graph::State::Stalled, 13.)
+                        .map(crate::hit!(format!("project stalled {label}"))),
                 )
-            },
-        );
+            })
+            .when(
+                !repo.lists_pulls()
+                    || (!repo.watched() && self.coordinator_warning(&repo.root).is_some()),
+                |button| {
+                    button.child(
+                        div()
+                            .relative()
+                            .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
+                            .flex_none()
+                            .px_0p5()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(t.needs_you))
+                            .child("!"),
+                    )
+                },
+            );
         let button = button.when_some(count_label(n), |b, count| {
             let dot = t
                 .dot(count)
@@ -406,13 +489,11 @@ impl Shell {
             .on_key_down(crate::kit::tab_key)
             .map(crate::hit!("footer panel"))
     }
-    fn local_footer_panel(&self, t: Theme, scoped: bool) -> Div {
+    fn local_footer_panel(&self, t: Theme) -> Div {
         self.footer_panel(t)
             .when(self.narrow_window() && !self.compact_footer(), |panel| {
                 if self.all_projects() {
                     panel.gap(px(3.)).px(px(4.))
-                } else if scoped {
-                    panel.gap(px(3.)).px(px(6.))
                 } else {
                     panel.gap(px(4.)).px(px(7.))
                 }
@@ -442,141 +523,234 @@ impl Shell {
                 ),
             );
         }
-        let initiative = self.initiative_line(t, cx);
-        let scoped = initiative.is_some();
-        let mut footer = self.local_footer_panel(t, scoped);
-        let status = if self.all_projects() || self.checkout_root().is_none() {
-            self.global_control(t, cx)
-        } else if let Some(line) = initiative {
-            footer = footer.h(px(58.));
-            Some(line)
-        } else {
-            let root = self.checkout_root()?;
-            if self.fit_offline_footer(root) || self.coordinator_warning(root).is_some() {
-                return Some(self.local_footer(t, window, cx));
+        if !self.all_projects()
+            && let Some(root) = self.checkout_root()
+        {
+            return Some(self.local_footer(root, t, window, cx));
+        }
+        // From 860 px (the narrow breakpoint) until the full all-projects row
+        // fits, use the short capacity wording. The row-measuring probe of the
+        // repo footer cannot lay out this footer's selectable status text, so
+        // this steps down at a fixed width.
+        let fit = if self.all_projects()
+            && self.machines.selected.is_none()
+            && self.single_width() < ALL_PROJECTS_FULL_FOOTER_WIDTH
+        {
+            FooterFit {
+                density: FooterDensity::ShortCapacity,
+                ..FooterFit::LEGACY
             }
-            self.connection_controls(root, FooterFit::LEGACY, t, cx)
+        } else {
+            FooterFit::LEGACY
         };
-        Some(self.finish_footer(
-            footer.children(status),
-            scoped,
+        let row = self.footer_row(
+            self.local_footer_panel(t)
+                .children(self.global_control(t, cx)),
             || {
                 FooterLedger::Local(
                     self.repo()
                         .map_or(0, |repo| self.stalled_display_count(repo)),
                 )
             },
+            fit,
             t,
             cx,
-        ))
+        );
+        Some(self.frame_footer(row, t, cx))
     }
-    fn local_footer(&self, t: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        use gpui::{AvailableSpace, size};
+    fn local_footer(
+        &self,
+        root: &std::path::Path,
+        t: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let stalled = self
             .repo()
             .map_or(0, |repo| self.stalled_display_count(repo));
-        let build_row = |fit, cx: &Context<Self>| {
-            let status = self
-                .checkout_root()
-                .and_then(|root| self.connection_controls(root, fit, t, cx));
-            let panel = self
-                .local_footer_panel(t, false)
-                .when(!self.narrow_window(), |p| p.gap(px(6.)).px(px(6.)));
-            self.footer_row(
-                panel.children(status),
-                false,
-                || FooterLedger::Local(stalled),
-                fit,
-                t,
-                cx,
-            )
+        let scoped = self.has_scoped_footer(root);
+        let offline = self.fit_offline_footer(root);
+        let offline_without_scope = offline && !scoped;
+        let build_row = |fit: FooterFit, (repo_floor, initiative_floor), cx: &Context<Self>| {
+            let reserve =
+                |line: Div, floor: Option<gpui::Pixels>| line.when_some(floor, Styled::min_w);
+            let repo = self
+                .connection_controls(root, fit, t, cx)
+                .map(|line| reserve(line, repo_floor));
+            let initiative = self
+                .initiative_line(fit, t, cx)
+                .map(|line| reserve(line, initiative_floor));
+            let panel = self.local_footer_panel(t);
+            if offline_without_scope {
+                let panel = panel.when(!self.narrow_window(), |p| p.gap(px(6.)).px(px(6.)));
+                return self.footer_row(
+                    panel.children(repo),
+                    || FooterLedger::Local(stalled),
+                    fit,
+                    t,
+                    cx,
+                );
+            }
+            let gap = px(if self.narrow_window() { 4. } else { 10. });
+            let actions = row()
+                .min_w_0()
+                .gap(gap)
+                .children(repo)
+                .children(initiative)
+                .children(self.stalled_button(stalled, t, cx));
+            let capacity_fit = if fit.measuring_action_floor() {
+                FooterFit {
+                    density: FooterDensity::Condensed,
+                    ..fit
+                }
+            } else {
+                fit
+            };
+            let checkins_fit = if fit.stacked {
+                self.checkins_fit(fit)
+            } else {
+                capacity_fit
+            };
+            let capacity = row()
+                .min_w_0()
+                .gap(gap)
+                .justify_end()
+                .children(self.checkins_footer_trigger(checkins_fit, t, cx))
+                .children(self.build_indicator(capacity_fit, t, cx));
+            footer_groups(panel, actions, capacity, gap, fit, t)
         };
-        let font = crate::theme::font(cx);
-        let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-        // Try the actual row with its controls, font, and padding before committing
-        // either status to a shorter label. The frame inset and border are not content.
-        let density = [
-            FooterDensity::Full,
-            FooterDensity::SearchPath,
-            FooterDensity::ShortHerdr,
-            FooterDensity::ShortCapacity,
-            FooterDensity::CheckinsIcon,
-            FooterDensity::ShortSlots,
-        ]
-        .into_iter()
-        .find(|&density| {
-            let mut probe = build_row(
-                FooterFit {
-                    density,
-                    measuring: true,
-                },
-                cx,
+        // The frame inset and border are not content; only the row has to fit.
+        let density = self
+            .footer_densities(scoped, offline)
+            .iter()
+            .copied()
+            .find(|&density| {
+                let probe = build_row(FooterFit::probe(density), (None, None), cx).mx(px(0.));
+                u32::from(footer_width(probe, window, cx)) <= self.single_width()
+            })
+            .unwrap_or(if offline_without_scope {
+                FooterDensity::WholeWords
+            } else {
+                FooterDensity::ShortTitle
+            });
+        let fit = FooterFit {
+            density,
+            ..FooterFit::LEGACY
+        };
+        let floors = if fit.short_title() {
+            let probe = FooterFit::probe(density);
+            let minimum = build_row(probe, (None, None), cx).mx(px(0.));
+            if u32::from(footer_width(minimum, window, cx)) > self.single_width() {
+                return self.frame_footer(
+                    build_row(self.stacked_footer_fit(), (None, None), cx),
+                    t,
+                    cx,
+                );
+            }
+            let repo = self.connection_controls(root, probe, t, cx);
+            let initiative = self.initiative_line(probe, t, cx);
+            (
+                repo.map(|row| footer_width(row, window, cx)),
+                initiative.map(|row| footer_width(row, window, cx)),
             )
-            .mx(px(0.))
-            .font_family(font)
-            .into_any_element();
-            u32::from(probe.layout_as_root(space, window, cx).width.ceil()) <= self.single_width()
-        })
-        .unwrap_or(FooterDensity::WholeWords);
-        self.frame_footer(
-            build_row(
-                FooterFit {
-                    density,
-                    measuring: false,
-                },
-                cx,
-            ),
-            false,
-            t,
-            cx,
-        )
+        } else {
+            (None, None)
+        };
+        self.frame_footer(build_row(fit, floors, cx), t, cx)
+    }
+
+    fn stacked_footer_fit(&self) -> FooterFit {
+        FooterFit {
+            density: if self.compact_footer() {
+                FooterDensity::CountsOnly
+            } else {
+                FooterDensity::ShortCapacity
+            },
+            stacked: true,
+            ..FooterFit::LEGACY
+        }
+    }
+
+    fn footer_densities(&self, scoped: bool, offline: bool) -> &'static [FooterDensity] {
+        use FooterDensity::{
+            CheckinsIcon, Condensed, CountsOnly, Full, SearchPath, ShortCapacity, ShortHerdr,
+            ShortSlots,
+        };
+        if offline {
+            &[
+                Full,
+                SearchPath,
+                ShortHerdr,
+                ShortCapacity,
+                CheckinsIcon,
+                ShortSlots,
+            ]
+        } else if self.narrow_window() {
+            &[Full, Condensed]
+        } else if scoped {
+            &[
+                ShortCapacity,
+                CheckinsIcon,
+                ShortSlots,
+                CountsOnly,
+                Condensed,
+            ]
+        } else {
+            &[
+                Full,
+                ShortCapacity,
+                CheckinsIcon,
+                ShortSlots,
+                CountsOnly,
+                Condensed,
+            ]
+        }
     }
 
     pub(crate) fn finish_footer(
         &self,
         footer: Div,
-        scoped: bool,
         ledger: impl FnOnce() -> FooterLedger,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let row = self.footer_row(footer, scoped, ledger, FooterFit::LEGACY, t, cx);
-        self.frame_footer(row, scoped, t, cx)
+        let row = self.footer_row(footer, ledger, FooterFit::LEGACY, t, cx);
+        self.frame_footer(row, t, cx)
+    }
+
+    fn checkins_fit(&self, fit: FooterFit) -> FooterFit {
+        if self.narrow_window() && self.repo().is_some_and(|r| r.repo_limit.is_some()) {
+            FooterFit {
+                density: FooterDensity::CheckinsIcon,
+                ..fit
+            }
+        } else {
+            fit
+        }
     }
 
     fn footer_row(
         &self,
         mut footer: Div,
-        scoped: bool,
         ledger: impl FnOnce() -> FooterLedger,
         fit: FooterFit,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
         if let Some(indicator) = self.build_indicator(fit, t, cx) {
-            let checkins_fit =
-                if self.narrow_window() && self.repo().is_some_and(|r| r.repo_limit.is_some()) {
-                    FooterFit {
-                        density: FooterDensity::CheckinsIcon,
-                        ..fit
-                    }
-                } else {
-                    fit
-                };
             footer = match ledger() {
                 FooterLedger::Local(count) => footer.children(self.stalled_button(count, t, cx)),
                 FooterLedger::Far(count) => footer.children(self.stuck_chip(count, t)),
             }
             .child(div().min_w_0().flex_grow(1.))
-            .children(self.checkins_footer_trigger(checkins_fit, t, cx))
-            .child(indicator.when(scoped, Styled::flex_none));
+            .children(self.checkins_footer_trigger(self.checkins_fit(fit), t, cx))
+            .child(indicator);
         }
         footer
     }
 
-    fn frame_footer(&self, mut footer: Div, scoped: bool, t: Theme, cx: &Context<Self>) -> Div {
-        if !scoped
-            && self.machines.selected.is_none()
+    fn frame_footer(&self, mut footer: Div, t: Theme, cx: &Context<Self>) -> Div {
+        if self.machines.selected.is_none()
             && let Some(notice) = self.launch_notice(t, cx)
         {
             let compact = self.compact_footer();
@@ -588,11 +762,80 @@ impl Shell {
                 .bg(rgb(t.chrome))
                 .text_size(px(12.5))
                 .pb(px(6.))
-                .child(footer.mx(px(0.)).h(px(38.)))
+                .child(footer.mx(px(0.)))
                 .child(div().px(px(if compact { 3. } else { 10. })).child(notice));
+        }
+        if let Some(warning) = self.grant_lapse_warning(t) {
+            footer = div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .mx(Theme::inset())
+                .bg(rgb(t.chrome))
+                .overflow_hidden()
+                .child(footer.mx(px(0.)))
+                .child(warning);
         }
         t.frame(footer, false)
     }
+
+    fn grant_lapse_warning(&self, t: Theme) -> Option<Div> {
+        if self.all_projects() {
+            return None;
+        }
+        let repo = self.repo()?;
+        let lapse = self.project_grant_lapses(repo)?;
+        let noun = if lapse.count == 1 { "grant" } else { "grants" };
+        let text = format!(
+            "{} · {} {noun} ran out unused",
+            model::name(&repo.root),
+            lapse.count
+        );
+        let state = docket_core::graph::State::Stalled;
+        let ink = t.color(state);
+        let detail = div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().map(crate::hit!(text.clone())).child(text))
+            .when_some(lapse.launch_failure_reason.as_deref(), |detail, reason| {
+                let text = format!("Launcher refused: {reason}");
+                let tip = text.clone();
+                detail.child(
+                    div()
+                        .id("grant-lapse-reason")
+                        .text_size(px(12.))
+                        .text_color(rgb(t.muted))
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .map(crate::hit!(text.clone()))
+                        .child(text)
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| crate::connection::Tip(tip.clone(), t)).into()
+                        }),
+                )
+            });
+        Some(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .border_t_1()
+                .border_color(rgb(t.border))
+                .bg(rgb(t.wash(ink, 9)))
+                .when(!self.narrow_window(), |row| {
+                    row.ml_auto().w(px(432.)).max_w_full().border_l_1()
+                })
+                .px(px(10.))
+                .py(px(8.))
+                .text_size(px(13.))
+                .whitespace_normal()
+                .child(t.state_mark_sized(state, 14.).mt(px(2.)))
+                .child(detail),
+        )
+    }
+
     fn stalled_button(
         &self,
         count: usize,
@@ -799,16 +1042,16 @@ impl Render for Shell {
                 .children(model::loading(self.started.elapsed()));
         }
         let monitor = Self::monitor(cx.entity(), start);
-        self.root_keys(window, cx)
+        t.well(self.root_keys(window, cx))
             // Bubble last: Graph and the tab strip stop their own pans first.
             .on_scroll(cx.listener(Self::history_swipe))
             .size_full()
             .gap_0()
-            .map(|root| t.well(root))
             .font_family(ui_font)
             .text_color(rgb(t.foreground))
             .text_size(px(13.))
             .child(t.frame(header.mx(Theme::inset()), false))
+            .children(self.issue_chat_notice(t))
             .children(self.machine_form(t, window, cx))
             .children(self.request_detail(t, cx))
             .child(notices)

@@ -530,7 +530,7 @@ fn studio_layout() {
             if page == "limits" {
                 s.hit("build indicator");
             }
-            assert!(s.visible("Coordinator: docket"));
+            assert!(s.visible("Focus repo coordinator + chat"));
             if width == 1198
                 && matches!(
                     page,
@@ -558,11 +558,9 @@ fn studio_views() {
         fixture(&mut s, page);
         s.draw();
         if page == "go" {
-            if width == 1198 {
-                s.scroll_at(960., -460.);
-                s.draw();
-            }
+            s.reveal_work_target("expand docket-dnc.38.20");
             s.hit("expand docket-dnc.38.20");
+            s.reveal_work_target(target);
         }
         if page == "limits" {
             s.hit("build indicator");

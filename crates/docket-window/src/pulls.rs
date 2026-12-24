@@ -68,48 +68,57 @@ enum NoticeRoute {
     Fix(Route),
 }
 
+enum ContactChoice {
+    Ready(Contact),
+    Missing,
+    Conflict(Vec<String>),
+}
+
 impl Contact {
     fn resolve(
         config: &Config,
         root: &Path,
         ticket: Option<String>,
         notice: &Notice,
-    ) -> Option<Self> {
+        peers: std::collections::BTreeSet<String>,
+    ) -> ContactChoice {
         if let Notice::Approval(approval) = notice {
-            let target = approval.resolve(config, root, ticket.as_deref())?;
-            let name = target.address()?.to_owned();
+            let Some(target) = approval.resolve(config, root, ticket.as_deref()) else {
+                return ContactChoice::Missing;
+            };
+            let Some(name) = target.address().map(str::to_owned) else {
+                return ContactChoice::Missing;
+            };
             let subject = PullSubject {
                 ticket,
                 legacy_merge: target.legacy_merge(),
             };
-            return Some(Self {
+            return ContactChoice::Ready(Self {
                 route: NoticeRoute::Approval(target),
                 name,
                 subject,
             });
         }
-        let snapshot = docket_core::herdr::snapshot();
-        let routes = config.notices(root, &snapshot);
-        let watched = notice.watched();
-        let route = if watched {
-            config.resolve_pull(root, &snapshot)
-        } else {
-            routes.ticket(ticket.as_deref()).clone()
-        };
-        let address = route.address()?;
-        let name = snapshot
-            .as_ref()
-            .map_or(address, |s| s.terminal_name(address).unwrap_or(address))
-            .to_owned();
-        let subject = PullSubject {
-            ticket,
-            legacy_merge: watched || !routes.scoped(),
-        };
-        Some(Self {
-            route: NoticeRoute::Fix(route),
-            name,
-            subject,
-        })
+        let (route, name) = config.resolve_send_back(root, ticket.as_deref(), notice.watched());
+        match route {
+            Route::Ambiguous { addresses, .. } => ContactChoice::Conflict(addresses),
+            Route::Covered { .. } | Route::Unreachable { .. } if peers.len() > 1 => {
+                ContactChoice::Conflict(peers.into_iter().collect())
+            }
+            Route::Parked
+            | Route::NotConfigured
+            | Route::Label { .. }
+            | Route::Repo { .. }
+            | Route::Covered { .. }
+            | Route::Conflict { .. }
+            | Route::Unreachable { .. } => name.map_or(ContactChoice::Missing, |name| {
+                ContactChoice::Ready(Self {
+                    route: NoticeRoute::Fix(route),
+                    name,
+                    subject: PullSubject::new(ticket),
+                })
+            }),
+        }
     }
 }
 
@@ -125,16 +134,22 @@ struct RowDetails {
     rules: Rules,
 }
 
+struct FixOutcome {
+    request: send_back::SavedFix,
+    saved: bool,
+    conflict: Option<Vec<String>>,
+    deferred: bool,
+}
+
 struct PullNoticeOutcome {
     receipt: Receipt,
-    fix: Option<(docket_core::pull::sent_back::Record, bool)>,
+    fix: Option<FixOutcome>,
     key: Option<(String, String)>,
     copy_failure: Option<String>,
     // Journaled for every failed attempt, with the reason it did not reach the coordinator.
     failure: Option<String>,
     // A failed approval stays queued; the window retries it on the next refresh.
     retry: bool,
-    deferred_fix: bool,
 }
 
 #[derive(Clone)]
@@ -167,7 +182,7 @@ pub(super) struct Feed {
     subjects: BTreeMap<String, PullSubject>,
     sending: BTreeMap<(String, String), Receipt>,
     fix_errors: BTreeMap<(String, String), String>,
-    fixes: BTreeMap<(String, String), docket_core::pull::sent_back::Record>,
+    fixes: BTreeMap<(String, String), send_back::SavedFix>,
     recording: std::collections::BTreeSet<String>,
     record_errors: BTreeMap<String, String>,
     // Preserve the matching holder if the merge check beats the approval paste.
@@ -667,7 +682,8 @@ impl Shell {
         };
         let watched = cache.watched;
         // A link fixes the rules; otherwise resolve them fresh with each read.
-        let linked = cache.rules.is_linked().then(|| cache.rules.clone());
+        let is_linked = cache.rules.is_linked();
+        let linked = is_linked.then(|| cache.rules.clone());
         let limit = Arc::clone(&cache.limit);
         let generation = Arc::clone(&cache.generation);
         let manual = cache.manual;
@@ -681,7 +697,7 @@ impl Shell {
                     let budget = Some((&*limit, manual));
                     let result = forge::list(&repo, &dir, path.as_deref(), timeout, budget)
                         .inspect(|rows| forge::record_observed_pins(&repo, &dir, rows))
-                        .map(|rows| design::attach(rows, &dir, &repo, watched))
+                        .map(|rows| design::attach(rows, &dir, &repo, watched, is_linked))
                         .and_then(send_back::restore)
                         .and_then(|mut rows| {
                             let rules = linked.unwrap_or_else(|| Rules::resolve(&dir));
@@ -1017,7 +1033,6 @@ impl Shell {
             copy_failure: outcome.copy_failure,
             failure: outcome.failure,
             retry: outcome.retry,
-            deferred_fix: false,
         }
     }
 
@@ -1025,11 +1040,15 @@ impl Shell {
         config: &Config,
         defer_root: &Path,
         ticket: Option<String>,
-        target: Option<Contact>,
+        target: ContactChoice,
         notice: Notice,
     ) -> PullNoticeOutcome {
         match notice {
             Notice::Approval(approval) => {
+                let target = match target {
+                    ContactChoice::Ready(contact) => Some(contact),
+                    ContactChoice::Missing | ContactChoice::Conflict(_) => None,
+                };
                 Self::deliver_approval_notice(&approval, config, defer_root, target)
             }
             Notice::Fix {
@@ -1039,9 +1058,10 @@ impl Shell {
             } => {
                 let mut defer_ticket = None;
                 let mut failure = None;
+                let mut conflict = None;
                 let mut record = *record;
                 let receipt = match target {
-                    Some(Contact {
+                    ContactChoice::Ready(Contact {
                         route: NoticeRoute::Fix(route),
                         name,
                         subject,
@@ -1055,8 +1075,12 @@ impl Shell {
                             Receipt::Failed(name)
                         }
                     },
-                    None
-                    | Some(Contact {
+                    ContactChoice::Conflict(addresses) => {
+                        conflict = Some(addresses);
+                        Receipt::Local
+                    }
+                    ContactChoice::Missing
+                    | ContactChoice::Ready(Contact {
                         route: NoticeRoute::Approval(_),
                         ..
                     }) => {
@@ -1093,12 +1117,16 @@ impl Shell {
                 });
                 PullNoticeOutcome {
                     receipt,
-                    fix: Some((record, saved)),
+                    fix: Some(FixOutcome {
+                        request: send_back::SavedFix::read(record),
+                        saved,
+                        conflict,
+                        deferred: deferred_fix,
+                    }),
                     key: None,
                     copy_failure: None,
                     failure,
                     retry: false,
-                    deferred_fix,
                 }
             }
         }
@@ -1107,6 +1135,10 @@ impl Shell {
     fn tell_pull(&mut self, root: &Path, url: String, notice: Notice, cx: &Context<Self>) {
         let ticket = self.listed_ticket(root, &url);
         let config = self.model.as_ref().map_or_default(|m| m.routing.clone());
+        let peers = match &notice {
+            Notice::Fix { .. } => self.machines.send_back_candidates(&url),
+            Notice::Approval(_) => std::collections::BTreeSet::new(),
+        };
         let root = root.to_owned();
         cx.spawn(async move |this, cx| {
             let checkout = root.clone();
@@ -1115,12 +1147,18 @@ impl Shell {
             let (target, notice) = cx
                 .background_spawn(async move {
                     (
-                        Contact::resolve(&resolve_config, &checkout, resolve_ticket, &notice),
+                        Contact::resolve(
+                            &resolve_config,
+                            &checkout,
+                            resolve_ticket,
+                            &notice,
+                            peers,
+                        ),
                         notice,
                     )
                 })
                 .await;
-            if let Some(Contact { name, subject, .. }) = &target
+            if let ContactChoice::Ready(Contact { name, subject, .. }) = &target
                 && this
                     .update(cx, |shell, cx| {
                         let telling = Receipt::Telling(name.clone());
@@ -1148,24 +1186,14 @@ impl Shell {
                 copy_failure,
                 failure,
                 retry,
-                deferred_fix,
             } = cx
                 .background_spawn(async move {
                     Self::deliver_pull_notice(&config, &defer_root, ticket, target, notice)
                 })
                 .await;
             drop(this.update(cx, |shell, cx| {
-                if let Some((record, saved)) = fix {
-                    if let Some(model) = &mut shell.model
-                        && let Some(holds) = model.holds.get_mut(&root)
-                    {
-                        holds.retain(|_, h| !h.waits_on.eq_ignore_ascii_case(&record.pull));
-                    }
-                    shell.pulls.finish_fix(record, saved);
-                    if deferred_fix {
-                        shell.resume_sent_back(&root, cx);
-                    }
-                    cx.notify();
+                if let Some(fix) = fix {
+                    shell.complete_send_back(&root, fix, cx);
                     return;
                 }
                 if let Some(reason) = copy_failure {

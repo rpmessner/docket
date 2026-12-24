@@ -90,14 +90,24 @@ echo "$3" > "$TMPDIR/started""#,
 }
 
 fn fixture(view: &str, width: f32, selection: usize, before: bool) -> Session {
+    fixture_with(DATA, view, width, selection, before)
+}
+
+fn fixture_with(
+    mut data: [super::Epic<'static>; 6],
+    view: &str,
+    width: f32,
+    selection: usize,
+    before: bool,
+) -> Session {
     let height = match (view, width, before) {
-        ("line", 658., false) => 768.,
-        ("line", 658., true) => 754.,
-        ("line", _, false) => 809.,
-        ("line", _, true) => 795.,
-        _ => 800.,
+        ("line", 658., false) => 1040.,
+        ("line", 658., true) => 914.,
+        ("line", _, false) => 1025.,
+        ("line", _, true) => 955.,
+        ("compact" | "lanes", _, _) => 800.,
+        _ => 900.,
     };
-    let mut data = DATA;
     data.swap(1, 4);
     let rows = view == "lanes";
     let mut s = sample_with(
@@ -210,20 +220,20 @@ fn selection_and_progress() {
     s.hit("tile-docket-v2z");
     s.draw();
     assert_eq!(s.state().epic.as_deref(), Some("docket-v2z"));
-    s.bounds("shown Covered by the repo coordinator");
+    s.bounds(&format!("Start {} coordinator", DATA[3].1));
     s.shell
         .update(&mut s.app, |shell, _| shell.start_in_flight());
     s.draw();
-    s.bounds("Starting coordinator…");
+    s.bounds(&format!("Starting {} coordinator…", DATA[3].1));
+    s.bounds("Focus repo coordinator + chat");
     assert!(!s.visible("scope action"));
     shot(&mut s, "starting-658", 658.);
     s.hit("Epic map");
     s.draw();
-    assert!(!s.visible("scope name"));
+    assert!(!s.visible("scope action"));
     s.hit("tile-docket-dnc.37");
     s.draw();
-    s.bounds("shown Own coordinator · Live");
-    s.bounds("scope action");
+    s.bounds("Focus Search archived projects coordinator");
     fs::File::create_new(env::temp_dir().join("lost")).unwrap();
     s.hit("scope action");
     s.draw();
@@ -275,19 +285,23 @@ fn captures() {
         if view == "lanes" {
             s.bounds("cover docket-m8p");
         } else {
-            let name = s.bounds("scope name");
-            let text = s.bounds("scope summary");
-            assert!(name.bottom() <= text.top() && text.bottom() <= footer.bottom());
+            let repo = s.bounds(if view == "absent" {
+                "Start repo coordinator + chat"
+            } else {
+                "Focus repo coordinator + chat"
+            });
             let chip = s.bounds("4 stalled");
             let indicator = s.bounds("build indicator");
-            assert!(chip.right() <= indicator.left() && indicator.right() <= footer.right());
-            if i == 4 {
+            assert!(chip.right() <= indicator.left() || chip.bottom() <= indicator.top());
+            assert!(indicator.right() <= footer.right());
+            let scope = if i == 4 {
                 assert!(!s.visible("scope action"));
-                assert!(text.right() <= chip.left());
+                s.bounds("scope summary")
             } else {
-                let action = s.bounds("scope action");
-                assert!(text.right() <= action.left() && action.right() <= chip.left());
-            }
+                s.bounds("scope action")
+            };
+            assert!(repo.right() <= scope.left() || repo.bottom() <= scope.top());
+            assert!(scope.right() <= chip.left() || scope.bottom() <= chip.top());
             if view == "line" {
                 let row = s.bounds("approval row docket-dnc.37.17");
                 let badge = s.bounds("cover docket-dnc.37");
@@ -307,13 +321,14 @@ fn captures() {
                             && badge.right() <= tile.right()
                             && tile.top() <= badge.top()
                             && badge.bottom() <= tile.bottom()
-                            && (view == "compact" || tile.bottom() <= footer.top())
+                            && (view == "compact" || tile.bottom() <= footer.top()),
+                        "{view} {width} {key}: tile {tile:?}, badge {badge:?}, footer {footer:?}"
                     );
                 }
             }
         }
         if view == "absent" {
-            s.bounds("shown No coordinator");
+            s.bounds(&format!("Start {} coordinator", DATA[i].1));
         }
         if matches!(view, "line" | "coverage") && i != 4 {
             verify_action(&mut s, i);
@@ -334,8 +349,62 @@ fn verify_action(s: &mut Session, i: usize) {
             DATA[i].0
         )
     );
-    s.bounds("shown Own coordinator · Live");
+    s.bounds(&format!("Focus {} coordinator", DATA[i].1));
     if i != 1 {
         fs::remove_file(env::temp_dir().join("started")).unwrap();
+    }
+}
+
+const LONG: [super::Epic<'static>; 6] = {
+    let mut data = DATA;
+    data[1].1 = "Search archived projects across every remote workspace";
+    data[3].1 = "Review notifications and quiet hours for shared workspaces";
+    data
+};
+
+// Where the epic title does not fit the footer row the button says "epic"; where
+// not even that fits the footer stacks and shows the title. Never a clipped title.
+// The label is only ever the whole title or the word, so no ellipsis or doubled space.
+#[test]
+fn epic_button_says_epic_when_the_title_does_not_fit() {
+    if !crate::input_tests::wake::isolated_case(
+        "initline-epic-word",
+        "input_tests::board_lanes::initline::epic_button_says_epic_when_the_title_does_not_fit",
+    ) {
+        return;
+    }
+    fakes();
+    let mut seen = std::collections::BTreeSet::new();
+    for (verb, i) in [("Focus", 1usize), ("Start", 3)] {
+        let title = LONG[i].1;
+        for width in [600., 620., 640., 658., 660., 1198.] {
+            let mut s = fixture_with(LONG, "coverage", width, i, false);
+            let footer = s.bounds("footer panel");
+            let word = s.visible(&format!("{verb} epic coordinator"));
+            let how = if word {
+                "epic"
+            } else if footer.size.height > gpui::px(60.) {
+                // Stacked: the plain button carries the whole title on its own.
+                "stacked"
+            } else {
+                // Roomy: the plain button already holds the whole title.
+                assert!(width > 1000., "{verb} {width}: {footer:?}");
+                "plain"
+            };
+            let button = s.bounds(
+                if word {
+                    format!("{verb} epic coordinator")
+                } else {
+                    format!("{verb} {title} coordinator")
+                }
+                .as_str(),
+            );
+            assert!(button.right() <= footer.right() && button.left() >= footer.left());
+            seen.insert((verb, how));
+        }
+    }
+    // The rule is exercised on every branch for both verbs.
+    for (verb, how) in [("Focus", "epic"), ("Focus", "stacked"), ("Start", "epic")] {
+        assert!(seen.contains(&(verb, how)), "{verb} never {how}");
     }
 }

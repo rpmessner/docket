@@ -203,7 +203,7 @@ impl Shell {
                         line
                     }
                 })
-                .child(open);
+                .children(open);
             div()
                 .flex()
                 .flex_col()

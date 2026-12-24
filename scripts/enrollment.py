@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,8 @@ import schedule_os
 SOURCE = 'github.com/rpmessner/docket'
 SOURCE_URL = f'https://{SOURCE}.git'
 SOURCE_REFS = '+refs/heads/*:refs/heads/*'
+MISSING_CARGO_RECORD = ('This enrollment predates the recorded Cargo path. '
+                        'Run scripts/bootstrap --revoke and enroll again.')
 
 
 def valid_desktop(desktop):
@@ -114,6 +117,55 @@ def valid_alias(alias):
             and not alias.startswith('.'))
 
 
+SCHEDULER_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'  # launchd's default.
+
+
+def toolchain_path(cargo, path):
+    """Search path for a build: the recorded toolchain folder first, so cargo finds its own rustc."""
+    cargo = str(cargo)
+    return f'{os.path.dirname(cargo)}:{path}' if os.path.isabs(cargo) else path
+
+
+def runs(cargo, tool=None):
+    """Whether `tool` (default cargo) starts under the scheduler's PATH with cargo's folder first."""
+    env = dict(os.environ, PATH=toolchain_path(cargo, SCHEDULER_PATH))
+    try:
+        return subprocess.run([str(tool or cargo), '--version'], env=env, capture_output=True,
+                              timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def resolve_toolchain(cargo):
+    """Return the real cargo behind a version manager's shim, or refuse if it cannot build unattended.
+
+    The shim needs the manager on PATH, which launchd lacks. Ask rustc for its sysroot (the shim
+    resolves that for us) and use the toolchain's own binaries, then run both under launchd's PATH.
+    """
+    cargo = Path(cargo)
+    rustc = shutil.which('rustc')
+    if rustc is not None and not runs(cargo):
+        try:
+            sysroot = subprocess.run([rustc, '--print', 'sysroot'], text=True, capture_output=True,
+                                     timeout=60).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            sysroot = ''
+        real = Path(sysroot) / 'bin' / 'cargo'
+        if sysroot and real.is_file() and os.access(real, os.X_OK) and (real.parent / 'rustc').is_file():
+            cargo = real
+    for tool in (cargo, 'rustc'):
+        if not runs(cargo, tool):
+            raise ValueError(f"Cannot enroll: {Path(tool).name} does not run under the scheduler's PATH "
+                             f'({SCHEDULER_PATH}). '
+                             'Install a Rust toolchain that does not depend on a shell-only version manager.')
+    return cargo
+
+
+def require_distinct_alias(alias, desktop):
+    if desktop is not None and isinstance(alias, str) and alias.casefold() == desktop['name'].casefold():
+        raise ValueError('The alias names this machine, not the pinned desktop. Choose a different alias.')
+
+
 def build_source(root):
     return {'path': str(root / 'source.git'), 'remote': 'origin'}
 
@@ -176,10 +228,11 @@ def registration(root):
             expected['alias'] = alias
         if 'build_source' in data:
             expected['build_source'] = build_source(root)
-        if 'hc' in data:
-            if not isinstance(data['hc'], str) or not Path(data['hc']).is_absolute():
-                return None
-            expected['hc'] = data['hc']
+        for tool in ('hc', 'cargo'):
+            if tool in data:
+                if not isinstance(data[tool], str) or not Path(data[tool]).is_absolute():
+                    return None
+                expected[tool] = data[tool]
         if (type(data['version']) is int and data == expected
                 and re.fullmatch('[0-9a-f]{32}', token)):
             return dict(expected, desktop=desktop, alias=alias)
@@ -193,13 +246,18 @@ def grant(root):
     return record['token'] if record else None
 
 
-def enroll(root, reviewed=None, desktop=None, alias=None, *, hc=None, provision_source=False):
+def enroll(root, reviewed=None, desktop=None, alias=None, *, hc=None, cargo=None, provision_source=False):
     if desktop is not None and not valid_desktop(desktop):
         raise ValueError('invalid desktop identity')
     if alias is not None and not valid_alias(alias):
         raise ValueError('invalid machine alias')
-    if hc is not None and not Path(hc).is_absolute():
-        raise ValueError('absolute hc path required')
+    require_distinct_alias(alias, desktop)
+    tools = {}
+    for tool, path in (('hc', hc), ('cargo', cargo)):
+        if path is not None:
+            if not Path(path).is_absolute():
+                raise ValueError(f'absolute {tool} path required')
+            tools[tool] = str(path)
     with consent_lock(root):
         path = root / 'enrollment.json'
         if not grant(root):
@@ -210,8 +268,7 @@ def enroll(root, reviewed=None, desktop=None, alias=None, *, hc=None, provision_
                 record['desktop'] = desktop
             if alias is not None:
                 record['alias'] = alias
-            if hc is not None:
-                record['hc'] = str(hc)
+            record.update(tools)
             if provision_source:
                 prepare_build_source(root)
                 record['build_source'] = build_source(root)

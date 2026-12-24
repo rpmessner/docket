@@ -10,6 +10,10 @@ Gates sharing a lock folder take slots in queue order.
 Usage: python3 scripts/gate_slot.py -- COMMAND [ARGS...]
 Environment: DOCKET_GATE_SLOTS overrides the slot count, DOCKET_GATE_LOCK_DIR the
 lock folder. The command runs with DOCKET_GATE_SLOT set to the slot it holds.
+HOUSE_GATE_ADMISSION_FD is an optional inherited fd (above stderr). It carries
+one waiting, progress <line>, or acquired message per line. If writing fails,
+only the human-readable progress goes to stderr. The check does not inherit
+this fd or the variable.
 """
 import fcntl
 import os
@@ -131,10 +135,34 @@ def main(argv):
     except ValueError as error:
         print(f"gate: {error}", file=sys.stderr)
         return 2
+    try:
+        admission_fd = int(os.environ.pop("HOUSE_GATE_ADMISSION_FD", "-1"))
+    except ValueError:
+        admission_fd = -1
+
+    def report(event, line=None):
+        nonlocal admission_fd
+        if admission_fd > 2:
+            message = event if line is None else f"{event} {line}"
+            data = f"{message}\n".encode()
+            try:
+                if os.write(admission_fd, data) == len(data):
+                    return
+            except (OSError, OverflowError):
+                pass
+            admission_fd = -1
+        if line is not None:
+            print(line, file=sys.stderr, flush=True)
+
+    start = time.monotonic()
+    report("waiting")
     slot, handle = acquire(lock_dir(os.environ.get("DOCKET_GATE_LOCK_DIR")), slots, cpus,
-                           say=lambda line: print(line, file=sys.stderr, flush=True))
+                           say=lambda line: report("progress", line))
     with handle:
+        report("acquired")
         code = run(argv[1:], slot)
+    print(f"gate: total {time.monotonic() - start:.0f}s (including slot wait)",
+          file=sys.stderr, flush=True)
     return 128 - code if code < 0 else code
 
 

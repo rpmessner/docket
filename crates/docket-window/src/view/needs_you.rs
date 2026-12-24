@@ -368,6 +368,27 @@ impl Shell {
         self.desk_reader(Kind::Go, id)
     }
 
+    pub(crate) fn desk_go_picture_ticket(
+        &self,
+    ) -> Option<(&docket_core::Repository, &docket_core::Ticket)> {
+        let target = self.desk.needs_you.target.as_ref()?;
+        if !self.decisions_visible() || !self.desk_go_reader(&target.id) {
+            return None;
+        }
+        let repo = self
+            .model
+            .as_ref()?
+            .repos
+            .get(self.decision_index()?)?
+            .readable()?;
+        let ticket = repo
+            .new_tickets()
+            .into_iter()
+            .chain(repo.waiting_go(self.live.as_ref()))
+            .find(|row| row.id == target.id)?;
+        Some((repo, ticket))
+    }
+
     pub(crate) fn show_reopened_at_desk(&mut self, id: &str) {
         if !self.desk_answer_history() {
             return;
@@ -757,9 +778,30 @@ impl Shell {
             .collect()
     }
 
+    fn pull_listing_details(
+        &self,
+        waiting: usize,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Option<String>, Option<Div>) {
+        if !self.desk_open_pulls() {
+            return (None, None);
+        }
+        let github = self.pulls.ledger_github_pulls(
+            self.ledger_checkouts()
+                .filter(|(_, checkout)| checkout.lists_pulls())
+                .map(|(_, checkout)| checkout.root.as_path()),
+        );
+        let open = waiting.saturating_add(github.len());
+        let summary = (open != 0 || !self.desk_pulls_incomplete())
+            .then(|| format!("{waiting} waiting · {open} open on GitHub"));
+        (summary, github.sections(self.all_projects(), t, cx))
+    }
+
     pub(super) fn needs_you_body(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut entries = rows::entries(self);
         let ledger = &self.desk.needs_you;
+        let (pull_summary, github_sections) = self.pull_listing_details(entries.len(), t, cx);
         entries.sort_by_key(|entry| (entry.at, entry.root, entry.id));
         let notices = self.ledger_health(t);
         let has_notices = !notices.is_empty();
@@ -772,7 +814,7 @@ impl Shell {
         }
         let mut list = stack().gap_0().p_3().flex_none().children(notices);
         if entries.is_empty() {
-            list = list.when(!has_notices, |list| {
+            list = list.when(!has_notices && github_sections.is_none(), |list| {
                 list.child(match ledger.filter {
                     Filter::Open => match ledger.kind {
                         Some(Kind::Mail) => "No messages yet.",
@@ -833,12 +875,13 @@ impl Shell {
                 }
             }
         }
+        list = list.children(github_sections);
         let body = stack()
             .gap_0()
             .flex_1()
             .min_h_0()
             .on_key_down(kit::tab_key)
-            .child(self.review_desk_queue_tools(t, cx));
+            .child(self.review_desk_queue_tools(pull_summary, t, cx));
         let body = if matches!(
             ledger.filter,
             Filter::Open | Filter::Saved | Filter::Dismissed

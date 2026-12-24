@@ -187,6 +187,8 @@ pub fn ledger(
 pub struct Work {
     pub ledger: Option<Ledger>,
     ticket: Option<WorkTicket>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_version: Option<String>,
     pub excluded: Option<usize>,
     pub id: String,
     pub title: String,
@@ -220,6 +222,19 @@ mod proposal {
     }
 }
 
+/// Identify the exact attachment list, without binding image reads to unrelated edits.
+#[must_use]
+pub fn work_image_version(ticket: &crate::Ticket) -> Option<String> {
+    let pictures = crate::ticket_pictures::references(ticket);
+    if pictures.is_empty() {
+        return None;
+    }
+    let Ok(version) = digest(&("ticket-pictures", &ticket.id, pictures)) else {
+        return None;
+    };
+    Some(version)
+}
+
 #[must_use]
 pub fn work(repo: &Repository, roots: &[PathBuf], live: Option<&BTreeSet<String>>) -> Vec<Work> {
     let holds = repo.observed_holds(roots);
@@ -230,6 +245,7 @@ pub fn work(repo: &Repository, roots: &[PathBuf], live: Option<&BTreeSet<String>
         .map(|t| Work {
             ledger: None,
             ticket: Some(WorkTicket(t.clone())),
+            image_version: work_image_version(t),
             excluded: (t.ticket_type == crate::TicketType::Epic && repo.needs_decision(t))
                 .then(|| repo.preview_new_epic(&t.id).1),
             id: t.id.clone(),
@@ -287,6 +303,8 @@ pub struct PullDetails {
     pub signed_review: Option<crate::pull::signed::SignedReview>,
     pub fix_version: Option<String>,
     pub sent_back: Option<crate::pull::sent_back::Record>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_back_receipt: Option<crate::pull::sent_back::Receipt>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -65,6 +65,14 @@ fn usage(message: &str) -> io::Error {
 }
 
 fn updater_command(input: &[String]) -> io::Result<bool> {
+    if let [group, verb, alias, format] = input
+        && group == "updater"
+        && verb == "check-in-forget"
+        && format == "--json"
+    {
+        checkins::forget(alias)?;
+        return Ok(true);
+    }
     let [group, verb, format] = input else {
         return Ok(false);
     };

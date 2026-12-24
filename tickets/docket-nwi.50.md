@@ -2,7 +2,7 @@
 id: docket-nwi.50
 title: "Gate slot wrapper tells its caller when it starts waiting and when it gets a slot"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: ["docket-nwi.38"]
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
+closed: 2026-12-23
+close_reason: "merged #531 as 335bb3422194aaa17c3f23c63667bf210fdcea6a"
+stage: "end"
 ---
 
 ## For you

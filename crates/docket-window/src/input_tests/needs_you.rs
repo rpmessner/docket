@@ -1,3 +1,4 @@
+mod open_pulls;
 mod pictures;
 mod routes;
 mod sidebar_pictures;

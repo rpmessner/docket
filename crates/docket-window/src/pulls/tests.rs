@@ -2,11 +2,12 @@ use super::{
     Duration, Path,
     forge::{fetch, parse},
 };
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::fs;
 
 // gh 2.106 pr list, sanitized and reduced to the fields we consume.
 pub(crate) const HEAD: &str = "abcdef1234567890abcdef1234567890abcdef12";
 pub(crate) mod buttons;
+pub(crate) mod open_pulls;
 pub(crate) mod project_type;
 
 pub(crate) fn seed_reviews(feed: &mut super::Feed, root: &Path, ids: &[&str]) {
@@ -551,15 +552,14 @@ fn collision_origin_does_not_change_pull_readiness() {
     }
 }
 
+pub(crate) const ATLAS_REMOTE: &str = "https://github.com/example/atlas";
+
 pub(super) fn fixture_url(project: &str, number: u64) -> String {
     format!("https://github.com/demo/{project}/pull/{number}")
 }
 
 pub(crate) fn stub(dir: &Path, body: &str) {
-    use std::io::Write;
-    let file = dir.join("gh");
-    writeln!(fs::File::create(&file).expect("file"), "#!/bin/sh\n{body}").expect("stub");
-    fs::set_permissions(file, fs::Permissions::from_mode(0o700)).expect("chmod");
+    crate::executable::install(&dir.join("gh"), &format!("#!/bin/sh\n{body}\n"), 0o700);
 }
 
 // These fixtures test gh responses, not how quickly the scheduler runs the stub.

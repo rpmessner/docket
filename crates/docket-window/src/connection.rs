@@ -142,6 +142,9 @@ fn summary_label(
     cx: &Context<Shell>,
 ) -> gpui::Stateful<Div> {
     let label = div().id(id).min_w_0();
+    if fit.measuring_action_floor() {
+        return label.w(px(0.));
+    }
     if matches!(fit.density, FooterDensity::WholeWords) {
         return label.child(whole_words(&text, cx.entity()));
     }
@@ -236,18 +239,58 @@ fn footer_diagnostic<'a>(text: &'a str, link: &Link, density: FooterDensity) -> 
         FooterDensity::ShortHerdr
         | FooterDensity::ShortCapacity
         | FooterDensity::CheckinsIcon
-        | FooterDensity::ShortSlots => "Herdr: hc not found",
+        | FooterDensity::ShortSlots
+        | FooterDensity::CountsOnly
+        | FooterDensity::Condensed
+        | FooterDensity::ShortTitle => "Herdr: hc not found",
         FooterDensity::WholeWords => "hc not found",
     }
 }
 
+fn footer_action_row(narrow: bool, stacked: bool) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .max_w_full()
+        .gap(px(if narrow { 4. } else { 10. }))
+        .when(stacked, Styled::flex_wrap)
+}
+
+fn footer_button(
+    t: Theme,
+    id: &'static str,
+    label: String,
+    state: crate::kit::State,
+    narrow: bool,
+    stacked: bool,
+) -> gpui::Stateful<Div> {
+    crate::kit::secondary(t, id, label, state)
+        .when(narrow, |b| b.px(px(4.)))
+        .when(stacked, |b| {
+            b.max_w_full()
+                .whitespace_normal()
+                .h_auto()
+                .min_h(px(32.))
+                .py(px(5.))
+        })
+}
+
 fn connection_action(state: State) -> Option<(&'static str, &'static str, Event)> {
     if state.can_focus() {
-        Some(("focus-coordinator", "Focus", Event::Focus))
+        Some((
+            "focus-coordinator",
+            "Focus repo coordinator + chat",
+            Event::Focus,
+        ))
     } else if state.can_resume() {
         Some(("resume-coordinator", "Resume coordinator", Event::Resume))
     } else if state.can_start() {
-        Some(("status-start", "Start coordinator", Event::Start))
+        Some((
+            "status-start",
+            "Start repo coordinator + chat",
+            Event::Start,
+        ))
     } else {
         None
     }
@@ -258,6 +301,26 @@ fn absent(root: &Path) -> String {
         "No coordinator is running for {}.",
         crate::model::name(root)
     )
+}
+
+fn repo_summary<'a>(
+    text: &'a str,
+    root: &Path,
+    link: &Link,
+    state: State,
+    compact: bool,
+    warning: bool,
+    density: FooterDensity,
+) -> &'a str {
+    if state == State::Offline && text == "Cannot verify sessions in Herdr." {
+        "Herdr offline"
+    } else if state == State::Uncovered && text == absent(root) {
+        "No coordinator"
+    } else if compact && state.can_focus() && !warning {
+        text.strip_prefix("Coordinator: ").unwrap_or(text)
+    } else {
+        footer_diagnostic(text, link, density)
+    }
 }
 
 impl Shell {
@@ -322,7 +385,11 @@ impl Shell {
                 if detail {
                     format!("Coordinator: {name} · {}", link.route)
                 } else if let Some(message) = warning {
-                    format!("{name} · {message}")
+                    if message.starts_with('“') && self.answer_names(root, name) {
+                        message
+                    } else {
+                        format!("{name} · {message}")
+                    }
                 } else {
                     format!("Coordinator: {name}")
                 }
@@ -360,8 +427,8 @@ impl Shell {
 
     fn progress(&self, link: &Link) -> Option<&'static str> {
         match self.connections.pending.get(&link.main)? {
-            State::Starting => Some("Starting coordinator…"),
-            State::Focusing => Some("Focusing coordinator…"),
+            State::Starting => Some("Starting repo coordinator + chat…"),
+            State::Focusing => Some("Focusing repo coordinator + chat…"),
             State::Offline
             | State::Own
             | State::Covered
@@ -424,48 +491,58 @@ impl Shell {
                 cx,
             )));
         }
-        let compact_layout = self.narrow_window() || fit.short_capacity();
-        let mut group = coordinator_row(t, compact_layout);
-        if let Some((_, LaunchNotice::InlineError(reason))) =
-            self.connections.launch_notices.get(root)
-        {
-            group = group
-                .child(message("connection-error", reason.clone()).text_color(rgb(t.colors[2])));
+        let narrow = self.narrow_window();
+        let action_row = || footer_action_row(narrow, fit.stacked);
+        let button = |id, label: &str, state| {
+            footer_button(t, id, label.to_owned(), state, narrow, fit.stacked)
+        };
+        if let Some(progress) = self.progress(link) {
+            return Some(action_row().child(button(
+                "repo-progress",
+                progress,
+                crate::kit::State::Busy(progress),
+            )));
         }
         let text = self.connection_text(root, false)?;
-        if self.progress(link).is_some() {
-            return Some(group.child(message("progress", text)));
-        }
-        let focus = state.can_focus();
-        let warning = self.coordinator_warning(root).is_some();
+        let warning = self.coordinator_warning(root).is_some()
+            || link.route.label_warning().is_some()
+            || !link.stale.is_empty();
         let launcher = self.model.as_ref()?.routing.launcher(root);
-        if state == State::Offline && !compact_layout {
-            group = group.gap(px(10.)).min_w_0();
-        }
-        let summary = if state == State::Offline && text == "Cannot verify sessions in Herdr." {
-            "Herdr offline"
-        } else if state == State::Uncovered && text == absent(root) {
-            "No coordinator"
-        } else if compact && focus && !warning {
-            text.strip_prefix("Coordinator: ").unwrap_or(&text)
-        } else {
-            footer_diagnostic(&text, link, fit.density)
+        let action = connection_action(state);
+        let checking_start =
+            state == State::Uncovered && self.connections.visible.as_deref() == Some(root);
+        let error = || match self.connections.launch_notices.get(root) {
+            Some((_, LaunchNotice::InlineError(reason))) => {
+                Some(message("connection-error", reason.clone()).text_color(rgb(t.colors[2])))
+            }
+            _ => None,
         };
-        group = group.child(
+        let summary = repo_summary(&text, root, link, state, compact, warning, fit.density);
+        let status = || {
+            let text = text.clone();
             summary_label("connection", summary.to_owned(), fit, cx)
                 .map(crate::hit!("coordinator status"))
                 .when(warning, |d| d.map(crate::hit!("coordinator warning")))
                 .when(warning || state == State::Offline, |d| {
                     d.text_color(rgb(t.colors[0]))
                 })
-                .tooltip(move |_, cx| cx.new(|_| Tip(text.clone(), t)).into()),
-        );
-        let Some((id, label, event)) = connection_action(state) else {
-            return Some(group);
+                .tooltip(move |_, cx| cx.new(|_| Tip(text.clone(), t)).into())
+        };
+        let fallback = || {
+            let compact_layout = narrow || fit.short_capacity();
+            coordinator_row(t, compact_layout)
+                .when(state == State::Offline && !compact_layout, |row| {
+                    row.gap(px(10.)).min_w_0()
+                })
+                .children(error())
+                .child(status())
+        };
+        let Some((id, label, event)) = action else {
+            return Some(fallback());
         };
         let Some(launcher) = launcher else {
             return Some(
-                group.child(
+                fallback().child(
                     message(
                         "launcher-needed",
                         "Launcher needed. Set coordinator_start.".into(),
@@ -474,38 +551,47 @@ impl Shell {
                 ),
             );
         };
-        if event == Event::Start && self.connections.visible.as_deref() == Some(root) {
-            if self.connections.checking.is_some() {
-                return Some(group);
-            }
-            if let Some(program) = launcher.file_name().and_then(|p| p.to_str()) {
-                let runs = format!("Runs {program}");
-                group = group.child(message("launcher", runs).text_xs());
-            }
+        if checking_start && self.connections.checking.is_some() {
+            return Some(fallback());
         }
-        let short = if compact {
-            label.trim_end_matches(" coordinator")
-        } else {
-            label
-        };
-        let button = crate::kit::secondary(t, id, short.into(), crate::kit::State::Rest)
-            .aria_label(label)
-            .when(compact_layout && !compact, |b| b.px(px(8.)))
-            .when(compact, |b| {
-                b.px(px(3.))
-                    .tooltip(move |_, cx| cx.new(|_| Tip(label.into(), t)).into())
-            });
+        let runs = launcher
+            .file_name()
+            .and_then(|p| p.to_str())
+            .filter(|_| checking_start);
+        let detail = text.clone();
+        let button = button(id, label, crate::kit::State::Rest)
+            .tooltip(move |_, cx| cx.new(|_| Tip(detail.clone(), t)).into());
+        let button = Self::bind_repo_action(button, root, link, event, cx);
+        Some(
+            action_row()
+                .child(button)
+                .when(
+                    warning || checking_start || state == State::Covered,
+                    |row| row.child(status()),
+                )
+                .when_some(runs, |row, program| {
+                    row.child(message("launcher", format!("Runs {program}")).text_xs())
+                })
+                .children(error()),
+        )
+    }
+
+    fn bind_repo_action(
+        button: gpui::Stateful<Div>,
+        root: &Path,
+        link: &Link,
+        event: Event,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let address = link.route.own_address().map(str::to_owned);
         let path = root.to_owned();
-        Some(
-            group.child(button.on_click(cx.listener(move |shell, _, _, cx| {
-                if !focus
-                    || shell.link(&path).and_then(|l| l.route.own_address()) == address.as_deref()
-                {
-                    shell.coordinator_action(&path, event, cx);
-                }
-            }))),
-        )
+        button.on_click(cx.listener(move |shell, _, _, cx| {
+            if event != Event::Focus
+                || shell.link(&path).and_then(|l| l.route.own_address()) == address.as_deref()
+            {
+                shell.coordinator_action(&path, event, cx);
+            }
+        }))
     }
 
     // Opening Go must not expose a Start button from an earlier poll. Leaving

@@ -76,6 +76,11 @@ macro_rules! fields {
 ] };
 }
 const FIELDS: &[Flag] = fields!();
+const PICTURE: Flag = (
+    "--picture",
+    "REF",
+    "Attach a defect PNG. Repeat in viewer order.",
+);
 const REPORT: &[Flag] = &[
     (
         "--note",
@@ -103,7 +108,7 @@ const ASK: &[Flag] = &[
     (
         "--design-options",
         "JSON",
-        "Design only. Map options to changes with an after URL. Give before once per change, before its after in evidence. Legacy URL arrays still work.",
+        "Design only. Map options to changes with an after picture. Give before once per change, before its after in evidence. Use pr-assets URLs unless the project is linked or committed docket.toml sets local_design_pictures = true; then use relative PNG paths in the ticket checkout. Turn on the setting before the first design question. Legacy picture arrays still work.",
     ),
     (
         "--supersedes",
@@ -557,11 +562,19 @@ pub(crate) static COMMANDS: &[Command] = &[
         "Create a ticket.",
         "<title> --body TEXT [options]",
         "New Git repo? Run docket init --prefix app first.\nQuote a multiword title or supply --title instead. Defaults: task, priority 2.\nOrdinary filing inherits Go from an approved epic; otherwise starts in Backlog.\nFor one new non-epic ticket, --owner-request starts work approved from your\nmessage. Pickup waits 30 seconds. Requires HC_TERMINAL_ID. Dotfiles must allow\nonly a live role=owner-chat session in its own main checkout, never a coordinator\nor build. Docket cannot verify the quote.\nUse the headings below in order before ## Notes. Bugs and chores need only\nFor you, How to check and Visual change. Other types need all seven.\nFor visual changes (including copy), answer Yes with design in --labels.\nIf the owner specified the look, write Specified followed by their words\non one or more lines starting with '> '. This skips mockups, not approval.\nFor no visible change, write No. Only Yes takes the design label.",
-        fields!((
-            "--owner-request",
-            "TEXT",
-            "Quote the owner's direct message exactly. Creation only."
-        )),
+        fields!(
+            (
+                "--owner-request",
+                "TEXT",
+                "Quote the owner's direct message exactly. Creation only."
+            ),
+            PICTURE,
+            (
+                "--provenance",
+                "JSON",
+                "Who raised it, from what, when. Creation only; omit if unknown. Keys: raised_by, source_kind (owner_chat, inbox_message, build_report, ticket), source_ref (optional: turn id, message id, repo-relative report path, ticket id), raised_at (UTC, e.g. 2026-12-16T15:20:00Z)."
+            )
+        ),
         [
             "new 'Fix search' --type bug --body '## For you\nSearch finds archived notes.\n## Why now\nPast decisions are hard to find.\n## Touches\nSearch index.\n## Leaves alone\nSorting.\n## How to check\nArchive a note and find it by title.\n## Risk or cost\nMore disk space.\n## Visual change\nNo'",
             "new --title 'Index notes' --parent app-1 --body \"$(cat proposal.md)\""
@@ -578,6 +591,19 @@ pub(crate) static COMMANDS: &[Command] = &[
         [
             "update app-1 --status in_progress",
             "update app-1 --labels cli,docs"
+        ],
+        TICKET
+    ),
+    command!(
+        Write,
+        "attach",
+        "Attach defect pictures to a ticket.",
+        "<id> --picture REF [--picture REF ...]",
+        "Use a same-project pr-assets PNG URL pinned to a full commit, or a relative\nPNG in git-ignored evidence for a project that keeps evidence local.",
+        &[PICTURE],
+        [
+            "attach app-1 --picture builds/app-1/evidence/defect.png",
+            "attach app-1 --picture builds/app-1/evidence/wide.png --picture builds/app-1/evidence/narrow.png"
         ],
         TICKET
     ),
@@ -791,9 +817,13 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "slot launch-failed",
         "Return a redeemed slot when no start can still occur.",
-        "<id> <launch-id>",
+        "<id> <launch-id> [--reason <text>]",
         "Use only with positive proof that the launch did not start and cannot still start. A timeout, missing terminal or interrupted launcher is not proof. Never retry an uncertain launch as a new one.",
-        &[],
+        &[(
+            "--reason",
+            "text",
+            "Record why the launcher refused to start."
+        )],
         [
             "slot launch-failed app-1 42",
             "slot launch-failed app-1 42 --json"
