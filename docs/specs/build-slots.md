@@ -77,6 +77,7 @@ One row per job (a ticket has at most one job in this machine at a time).
 | State | Event | Next | Effect |
 | --- | --- | --- | --- |
 | not startable | becomes startable (Go, ready, not held, not owner-waiting, unparked) or coordinator asks for a finishing job | waiting | log startable, waiting |
+| not startable or waiting | coordinator withdraws a matching finishing ask | stopped | log withdrawal; the job does not rejoin on its own |
 | waiting | ranked into a free slot | granted | log granted; notice to the project's coordinator |
 | waiting | blocked, held, Go removed or parked | not startable | log left |
 | granted | turn seen working | running | log started |
@@ -86,6 +87,7 @@ One row per job (a ticket has at most one job in this machine at a time).
 | starting | a different turn or terminal is seen working | running | log freed, then started, ungranted; warning |
 | granted | other new build or design round first seen stopped, or fix round proved by an advanced turn on the same stopped terminal | stopped | log started, freed; slot ranked again |
 | granted | 10 minutes pass unused | waiting | log lapsed; project paused for grants until its coordinator reads them |
+| granted | coordinator withdraws a matching finishing ask | stopped | log withdrawal; return the unused grant and rank again, keeping any earlier started claim |
 | granted | blocked, held, Go removed or parked | not startable | log left; slot ranked again |
 | running | turn ended, blocked, errored, or quota-, harness- or auth-stalled | stopped | log freed; slot ranked again |
 | stopped | coordinator asks for a fix round, resume, step-up or the build after a pick | waiting (finishing) | log startable, waiting |
@@ -94,6 +96,7 @@ One row per job (a ticket has at most one job in this machine at a time).
 | not startable, waiting or stopped | turn seen working with no grant | running | log started, ungranted; warning |
 | granted | ranked again | refused: one grant per job | |
 | starting or running | ranked again, or a slot needed elsewhere | refused: no preemption | |
+| launching, starting or running | coordinator withdraws a finishing ask | refused: no preemption | |
 
 Rules:
 

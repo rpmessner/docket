@@ -427,6 +427,7 @@ fn write_slot_result(
             Action::TakeSelf { .. } | Action::Redeem { as_self: true, .. } => "running",
             Action::Redeem { .. } => "launching",
             Action::Release { .. } => "freed",
+            Action::Withdraw { .. } => "withdrawn",
         };
         let id = if let Action::Redeem {
             id, as_self: true, ..
@@ -477,6 +478,14 @@ fn slot_action<'a>(args: &Args<'a>, ticket: &'a str) -> Result<Action<'a>, CliEr
                 .and_then(|word| JobKind::finishing_named(word))
                 .ok_or_else(|| usage("ask for fix_round, resume, step_up or after_pick"))?;
             Action::Ask { ticket, job }
+        }
+        "slot withdraw" => {
+            let job = args
+                .words
+                .get(1)
+                .and_then(|word| JobKind::finishing_named(word))
+                .ok_or_else(|| usage("withdraw fix_round, resume, step_up or after_pick"))?;
+            Action::Withdraw { ticket, job }
         }
         "slot self" => Action::TakeSelf { ticket },
         "slot redeem" => {
@@ -559,6 +568,9 @@ fn said(
             format!("{ticket}: launch {id} released; waiting for a slot.")
         }
         Action::Release { ticket } => format!("{ticket}: slot freed."),
+        Action::Withdraw { ticket, job } => {
+            format!("{ticket}, {}: slot ask withdrawn.", job_words(job))
+        }
     }
 }
 

@@ -121,6 +121,9 @@ enum Reached {
     CanceledLaunch,
     SelfRoundInReview,
     FixRoundSent,
+    WaitingAskWithdrawn,
+    GrantedAskWithdrawn,
+    ActiveWithdrawalRefused,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,6 +185,7 @@ enum Command {
     Redeem(usize, bool),
     LaunchFailed(usize),
     FixRound(usize),
+    Withdraw(usize),
     Release(usize),
 }
 
@@ -259,6 +263,7 @@ fn steps(bounds: Bounds, world: &World) -> Vec<Step> {
         }
         if bounds.allows(Enable::Finishing) && i == 0 {
             steps.push(Step::Read(Command::Release(i)));
+            steps.push(Step::Read(Command::Withdraw(i)));
             // Dispatch sends fixes only into a stopped build, with one fix send in this bound.
             if ticket.pending.is_none()
                 && ticket
@@ -398,6 +403,13 @@ impl Command {
                     job: JobKind::FixRound,
                 },
             ),
+            Self::Withdraw(i) => (
+                i,
+                Action::Withdraw {
+                    ticket: ticket(i),
+                    job: JobKind::FixRound,
+                },
+            ),
             Self::Release(i) => (i, Action::Release { ticket: ticket(i) }),
         };
         (Some(bounds.project(index)), Some(action))
@@ -503,7 +515,11 @@ fn take(
                             next.tickets[i].pending = None;
                         }
                     }
-                    Command::Capacity(None) | Command::FixRound(_) | Command::Release(_) => {}
+                    // Retain any offered ID: a coordinator can still try to redeem it.
+                    Command::Capacity(None)
+                    | Command::FixRound(_)
+                    | Command::Withdraw(_)
+                    | Command::Release(_) => {}
                 }
                 if !reading.lines.is_empty() {
                     next.history = Some(Arc::new(Appended {
@@ -605,7 +621,8 @@ fn observation(result: Option<&Result<Reading, Refusal>>) -> String {
                     line.job,
                     line.slot,
                     line.continued,
-                    line.ungranted
+                    line.ungranted,
+                    line.withdrawn,
                 ))
                 .collect::<Vec<_>>(),
             r.free,
@@ -624,10 +641,14 @@ fn observation(result: Option<&Result<Reading, Refusal>>) -> String {
 fn milestones(
     bounds: Bounds,
     before: &World,
+    lines: &[WaitLine],
     step: Step,
     reading: Option<&Result<Reading, Refusal>>,
     reached: &mut BTreeSet<Reached>,
 ) {
+    if let Step::Read(Command::Withdraw(ticket)) = step {
+        withdrawal_milestones(bounds.tickets[ticket], lines, reading, reached);
+    }
     let Some(Ok(r)) = reading else { return };
     if r.granted.len() > 1 {
         reached.insert(Reached::TwoGrants);
@@ -664,6 +685,31 @@ fn milestones(
     }
 }
 
+fn withdrawal_milestones(
+    ticket: &str,
+    history: &[WaitLine],
+    result: Option<&Result<Reading, Refusal>>,
+    reached: &mut BTreeSet<Reached>,
+) {
+    match result {
+        Some(Err(Refusal::CannotWithdrawActive)) => {
+            reached.insert(Reached::ActiveWithdrawalRefused);
+        }
+        Some(Ok(reading)) if reading.lines.iter().any(|line| line.withdrawn) => {
+            match replay(history)
+                .records
+                .get(ticket)
+                .map(|record| record.state)
+            {
+                Some(State::Waiting) => reached.insert(Reached::WaitingAskWithdrawn),
+                Some(State::Granted) => reached.insert(Reached::GrantedAskWithdrawn),
+                _ => false,
+            };
+        }
+        _ => {}
+    }
+}
+
 fn describe(bounds: Bounds, world: &World, step: Step) -> String {
     let id = |i: usize| bounds.tickets[i];
     match step {
@@ -687,6 +733,7 @@ fn describe(bounds: Bounds, world: &World, step: Step) -> String {
                 format!("{} takes the lock and reports launch-failed", id(i))
             }
             Command::FixRound(i) => format!("{} takes the lock and asks for fix_round", id(i)),
+            Command::Withdraw(i) => format!("{} takes the lock and withdraws fix_round", id(i)),
             Command::Release(i) => format!("{} takes the lock and releases its self slot", id(i)),
         },
     }
@@ -850,7 +897,7 @@ fn search(bounds: Bounds) -> Search {
             if matches!(step, Step::Agent(_, Status::Idle)) {
                 reached.insert(Reached::BareThenIdle);
             }
-            milestones(bounds, &world, step, reading.as_ref(), &mut reached);
+            milestones(bounds, &world, &lines, step, reading.as_ref(), &mut reached);
             let key = key(bounds, &next, &after);
             if let Some(&existing) = seen.get(&key) {
                 merges = merges.saturating_add(1);
@@ -946,7 +993,13 @@ fn finishing_rounds_and_self_builds() {
         assert!(
             search(Bounds {
                 enable: &[Enable::Idle, Enable::Finishing],
-                required: &[Reached::FixRoundSent, Reached::SelfRoundInReview],
+                required: &[
+                    Reached::FixRoundSent,
+                    Reached::SelfRoundInReview,
+                    Reached::WaitingAskWithdrawn,
+                    Reached::GrantedAskWithdrawn,
+                    Reached::ActiveWithdrawalRefused,
+                ],
                 ..TWO
             })
             .overflow

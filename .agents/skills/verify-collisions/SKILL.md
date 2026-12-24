@@ -30,6 +30,8 @@ After every step:
 - **Exclusion** (`shared_path`): no ticket in `Granted`, `Launching`, or granted `Starting`/`Running` while another ticket whose edits share a path outside `tickets/` and `builds/` is in flight (world truth, `in_flight`). This one property covers both "no two active same-target grants for one path" and "no gap at handoff".
 - **Redemption** (`bad_redemption`): a `redeemed` line names the job's live reservation from before the step, matches the grant ID the launcher held, and appears once; no grant ID is issued twice.
 
+`withdrawing_a_finishing_grant_releases_only_its_reservation` checks that withdrawal frees the slot without clearing a prior started claim, even when Git has not seen the edits. This is a directed trace, outside the exhaustive `New`-job bounds.
+
 The disjoint-third fixture shares a ticket file with both other builds without sharing a collision path. The directed `a_records_pull_leaves_an_unknown_footprint_eligible` trace checks admission next to an open records-only PR. Milestones each search must reach, so a pass is not vacuous: the second overlapping ticket granted after the first lands (`GrantAfterLanding`) or is discarded (`GrantAfterDiscard`), a second redeem refused, an accepted `launch-failed`, and two disjoint tickets granted together. The projection that merges states (`key`, `world_key`) is audited: every 25th merge (every 5th in the gate copy) steps both histories through every step and requires the same lines and keys.
 
 ### Bounds

@@ -809,6 +809,19 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         Write,
+        "slot withdraw",
+        "Take back a finishing slot ask before it starts.",
+        "<id> fix_round|resume|step_up|after_pick",
+        "Withdraw a matching finishing job from the queue or return its unused grant. After redeeming, use slot launch-failed for a launch that cannot start or slot release for a self build.",
+        &[],
+        [
+            "slot withdraw app-1 fix_round",
+            "slot withdraw app-1 resume --json"
+        ],
+        "The withdrawn job."
+    ),
+    command!(
+        Write,
         "slot self",
         "Start a --self build on its ticket's live grant.",
         "<id>",

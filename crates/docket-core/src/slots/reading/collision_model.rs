@@ -1847,6 +1847,73 @@ fn an_old_retire_cannot_release_a_newer_start() {
     ));
 }
 
+#[test]
+fn withdrawing_a_finishing_grant_releases_only_its_reservation() {
+    let mut sys = PAIR.start();
+    for step in [
+        Step::Read(Reader::Coordinator),
+        Step::Learn(0),
+        Step::Redeem(0),
+        Step::Open(0),
+        Step::Read(Reader::Coordinator),
+        Step::TurnEnds(0),
+    ] {
+        (sys, _) = take(&PAIR, &sys, &sys.lines(), step);
+    }
+    let mut history = sys.lines();
+    let snapshot = evidence(&sys.world, sys.ticks, &history);
+    let ticket = A.id;
+    let job = JobKind::FixRound;
+    let asked = locked_read(
+        &PAIR,
+        &sys,
+        &history,
+        &snapshot,
+        true,
+        Some(Action::Ask { ticket, job }),
+    )
+    .unwrap();
+    let [grant] = asked.granted.as_slice() else {
+        panic!("expected only the finishing grant: {:?}", asked.granted);
+    };
+    assert_eq!(grant.ticket, ticket);
+    assert!(grant.admission.is_some());
+    history.extend(asked.lines);
+    let started = replay(&history)
+        .records
+        .remove(ticket)
+        .unwrap()
+        .started_claims;
+    assert!(!started.is_empty());
+
+    // The prior build may already have edited, but Git has not seen it yet.
+    change(&mut sys.world, Step::Edit(0));
+    let withdrawn = locked_read(
+        &PAIR,
+        &sys,
+        &history,
+        &snapshot,
+        true,
+        Some(Action::Withdraw { ticket, job }),
+    )
+    .unwrap();
+    assert!(
+        withdrawn
+            .lines
+            .iter()
+            .any(|line| line.ticket == ticket && line.withdrawn)
+    );
+    assert_eq!(withdrawn.granted.as_slice(), &[]);
+    assert_eq!(withdrawn.free, PAIR.total);
+    history.extend(withdrawn.lines);
+
+    let replayed = replay(&history).records.remove(ticket).unwrap();
+    assert!(replayed.reservation.is_none());
+    assert_eq!(replayed.started_claims, started);
+    let next = locked_read(&PAIR, &sys, &history, &snapshot, true, None).unwrap();
+    assert_eq!(next.granted.as_slice(), &[]);
+}
+
 /// Grants lapse and rosters age.
 #[test]
 fn grants_lapse_and_rosters_age() {

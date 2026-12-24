@@ -14,6 +14,8 @@ docket_fsm::machine! {
         BecomesStartable,
         // The coordinator asks for a fix round, resume, step-up or the build after a pick.
         FinishingAsked,
+        // The coordinator takes back a finishing ask that has not started.
+        Withdrawn,
         // The rank puts the job into a free slot.
         Ranked,
         // The rank offers a slot but admission blocks this job.
@@ -55,6 +57,7 @@ docket_fsm::machine! {
         LogStartable, LogWaiting, LogGranted, Notify, LogLeft, LogStarted, LogUngranted,
         Warn, LogLapsed, PauseProject, LogFreed, LogIdleStart, LogContinued, Rerank,
         ReserveClaim, KeepClaim, ReleaseReservation, LogRedeemed, LogRevoked, LogLaunchFailed,
+        LogWithdrawn,
         LogOwnerPaused,
     }
     refusals {
@@ -64,6 +67,8 @@ docket_fsm::machine! {
     transitions {
         NotStartable | Stopped + BecomesStartable => Waiting / [LogStartable, LogWaiting];
         NotStartable | Stopped | Paused + FinishingAsked => Waiting / [LogStartable, LogWaiting];
+        NotStartable | Waiting + Withdrawn => Stopped / [LogWithdrawn];
+        Granted + Withdrawn => Stopped / [LogWithdrawn, ReleaseReservation, Rerank];
         Waiting + Ranked => Granted / [LogGranted, Notify];
         Waiting + CollisionBlocked => Waiting;
         Waiting + Admitted => Granted / [LogGranted, ReserveClaim, Notify];
@@ -92,6 +97,10 @@ docket_fsm::machine! {
         NotStartable | Waiting | Stopped | Paused + TurnWorking => Running / [LogStarted, LogUngranted, Warn];
     }
     refuse {
+        Stopped + Withdrawn => NotQueued;
+        Launching | Starting | Running + Withdrawn => NoPreemption;
+        Done + Withdrawn => Ended;
+        Paused + Withdrawn => NotQueued;
         Paused + BecomesStartable => NeedsAsk;
         Paused + Ranked => NotWaiting;
         Paused + CollisionBlocked => NotWaiting;

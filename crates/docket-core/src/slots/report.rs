@@ -153,6 +153,9 @@ pub fn report(history: &[WaitLine]) -> Report {
             }
             Event::Freed => {
                 occupied.remove(ticket);
+                if line.withdrawn {
+                    waiting.remove(ticket);
+                }
             }
             Event::Left => {
                 waiting.remove(ticket);
@@ -308,6 +311,25 @@ mod tests {
                 unmeasured_secs: 240,
             }
         );
+    }
+
+    #[test]
+    fn a_withdrawn_wait_does_not_count_as_idle_demand() {
+        let job = JobKind::FixRound;
+        let history = [
+            granted(0, "docket", "docket-1", JobKind::New, 1),
+            line(1, Event::Waiting, "docket", "docket-2", job),
+            WaitLine {
+                withdrawn: true,
+                ..line(2, Event::Freed, "docket", "docket-2", job)
+            },
+            line(3, Event::Freed, "docket", "docket-1", JobKind::New),
+            line(4, Event::Waiting, "docket", "docket-2", job),
+            granted(5, "docket", "docket-2", job, 1),
+        ];
+        let report = report(&history);
+        assert_eq!(report.idle.idle_secs, 60);
+        assert_eq!(stat_of(&report, "docket", job).0.unwrap().median_secs, 60);
     }
 
     #[test]
