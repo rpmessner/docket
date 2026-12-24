@@ -3,7 +3,7 @@ use docket_core::{
     Repository,
     slots::{
         JobKind,
-        reading::{Queued, Reading},
+        reading::{Forecast, Queued, Reading},
     },
 };
 use std::fs::{self, File};
@@ -137,6 +137,13 @@ fn scenario(width: f32, fixture: Fixture) -> Session {
                     place: 1,
                     ahead: vec![],
                 }],
+                forecast: [
+                    ("relay-1.1", Forecast::Place(2)),
+                    ("relay-2", Forecast::Starts),
+                    ("relay-4", Forecast::Place(9)),
+                ]
+                .map(|(id, outcome)| (id.to_owned(), outcome))
+                .into(),
                 ..Reading::default()
             }));
         }
@@ -196,6 +203,23 @@ fn queue_context_distinguishes_current_place_from_current_counts() {
     s.bounds("context relay-4: #1 in line · 0 free");
     let mut s = scenario(1198., Fixture::Standard);
     assert!(!s.visible("context Queue relay-1.1"));
+}
+
+#[test]
+fn queue_hint_sits_muted_under_the_counts_of_unapproved_rows_only() {
+    for width in [658., 1198.] {
+        let mut s = scenario(width, Fixture::Ranked);
+        let counts = s.bounds("context relay-1.1: 1 waiting · 0 free");
+        let hint = s.bounds("context relay-1.1: If approved now: #2 in line");
+        assert_eq!(hint.left(), counts.left());
+        assert!(hint.top() >= counts.bottom());
+        s.bounds("context relay-2: If approved now: slot available");
+        // An approved ticket keeps its real place; a forecast never replaces it.
+        s.bounds("context relay-4: #1 in line · 0 free");
+        assert!(!s.visible("context relay-4: If approved now: #9 in line"));
+        let mut s = scenario(width, Fixture::Standard);
+        assert!(!s.visible("context relay-1.1: If approved now: #2 in line"));
+    }
 }
 
 #[test]

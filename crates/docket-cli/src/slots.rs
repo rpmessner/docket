@@ -664,6 +664,11 @@ struct RankInput {
     done: BTreeSet<String>,
     built: BTreeSet<String>,
     collision: BTreeMap<String, CollisionProject>,
+    /// Unapproved tickets that would join the line if approved now. Their Go
+    /// clock is a placeholder: the forecast sets it to the read's time.
+    approvable: Vec<Job>,
+    /// Unapproved tickets whose dependencies would hold them.
+    blocked: BTreeSet<String>,
 }
 
 /// Tickets whose build loop ends in dispatch's retire and that have no terminal.
@@ -686,6 +691,65 @@ fn retired_builds(project: &Project<'_>) -> BTreeSet<String> {
         .collect()
 }
 
+#[derive(Clone, Copy)]
+enum Bucket {
+    Startable,
+    Staying,
+    Review,
+}
+
+/// Which list a ready ticket would join, and as what job; `None` when it joins none.
+fn classify(
+    project: &Project<'_>,
+    ticket: &docket_core::Ticket,
+    specified: &mut BTreeSet<String>,
+) -> Option<(Bucket, JobKind)> {
+    let terminal = project.facts.terminal(ticket);
+    Some(match project.facts.base_pickup(ticket) {
+        Pickup::Unclaimed if project.facts.design_pick_approved(ticket) => {
+            (Bucket::Startable, JobKind::AfterPick)
+        }
+        Pickup::Unclaimed => {
+            if ticket.labels.iter().any(|label| label == "design")
+                && matches!(
+                    work_approval::check(ticket).visual,
+                    Some(Visual::Specified(_))
+                )
+            {
+                specified.insert(ticket.id.clone());
+            }
+            (Bucket::Startable, JobKind::New)
+        }
+        Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => {
+            let kind = if project.facts.design_pick_approved(ticket) {
+                JobKind::AfterPick
+            } else {
+                JobKind::New
+            };
+            (Bucket::Staying, kind)
+        }
+        // Decision 20: a design round joins by itself, not while the owner's pick is pending.
+        Pickup::NeedsDesign if project.facts.design_round(ticket) => {
+            let bucket = if terminal {
+                Bucket::Staying
+            } else {
+                Bucket::Startable
+            };
+            (bucket, JobKind::DesignRound)
+        }
+        // Only finishing work waits on a ticket in review.
+        Pickup::InReview => (Bucket::Review, JobKind::New),
+        Pickup::Building
+        | Pickup::Held
+        | Pickup::NeedsDesign
+        | Pickup::WaitingOnYou
+        | Pickup::WaitingForSlot
+        | Pickup::Granted
+        | Pickup::WaitingForUndo
+        | Pickup::Map => return None,
+    })
+}
+
 impl RankInput {
     fn new(
         projects: &[Project<'_>],
@@ -704,6 +768,8 @@ impl RankInput {
         let mut done = BTreeSet::new();
         let mut built = built.clone();
         let mut owner_stopped = BTreeSet::new();
+        let mut approvable = Vec::new();
+        let mut blocked = BTreeSet::new();
         for project in projects {
             owner_stopped.extend(project.facts.confirmed_owner_stops().cloned());
             let sizes = sizes(&project.repo.root);
@@ -727,49 +793,13 @@ impl RankInput {
             }
             let none = BTreeSet::new();
             for ticket in project.repo.ready_go_with_live(None, None, Some(&none)) {
-                let terminal = project.facts.terminal(ticket);
-                let (into, kind) = match project.facts.base_pickup(ticket) {
-                    Pickup::Unclaimed if project.facts.design_pick_approved(ticket) => {
-                        (&mut startable, JobKind::AfterPick)
-                    }
-                    Pickup::Unclaimed => {
-                        if ticket.labels.iter().any(|label| label == "design")
-                            && matches!(
-                                work_approval::check(ticket).visual,
-                                Some(Visual::Specified(_))
-                            )
-                        {
-                            specified.insert(ticket.id.clone());
-                        }
-                        (&mut startable, JobKind::New)
-                    }
-                    Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => {
-                        let kind = if project.facts.design_pick_approved(ticket) {
-                            JobKind::AfterPick
-                        } else {
-                            JobKind::New
-                        };
-                        (&mut staying, kind)
-                    }
-                    // Decision 20: a design round joins by itself, not while the owner's pick is pending.
-                    Pickup::NeedsDesign if project.facts.design_round(ticket) => {
-                        let into = if terminal {
-                            &mut staying
-                        } else {
-                            &mut startable
-                        };
-                        (into, JobKind::DesignRound)
-                    }
-                    // Only finishing work waits on a ticket in review.
-                    Pickup::InReview => (&mut review, JobKind::New),
-                    Pickup::Building
-                    | Pickup::Held
-                    | Pickup::NeedsDesign
-                    | Pickup::WaitingOnYou
-                    | Pickup::WaitingForSlot
-                    | Pickup::Granted
-                    | Pickup::WaitingForUndo
-                    | Pickup::Map => continue,
+                let Some((bucket, kind)) = classify(project, ticket, &mut specified) else {
+                    continue;
+                };
+                let into = match bucket {
+                    Bucket::Startable => &mut startable,
+                    Bucket::Staying => &mut staying,
+                    Bucket::Review => &mut review,
                 };
                 if let Some(job) = inputs::job(
                     &repos,
@@ -780,6 +810,30 @@ impl RankInput {
                     &zone,
                 ) {
                     into.push(job);
+                }
+            }
+            // Tickets without Go: a forecast of approving each, never a join.
+            for ticket in project.repo.list(None, None) {
+                match project.repo.unapproved_state(ticket, Some(&none)) {
+                    Some(docket_core::graph::State::Blocked) => {
+                        blocked.insert(ticket.id.clone());
+                    }
+                    Some(docket_core::graph::State::Ready) => {
+                        if let Some((Bucket::Startable, kind)) =
+                            classify(project, ticket, &mut specified)
+                            && let Some(job) = inputs::job_at(
+                                &repos,
+                                &ticket.id,
+                                kind,
+                                sizes.get(&ticket.id).copied(),
+                                &unblocks,
+                                Timestamp::UNIX_EPOCH,
+                            )
+                        {
+                            approvable.push(job);
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -796,6 +850,8 @@ impl RankInput {
             done,
             built,
             collision,
+            approvable,
+            blocked,
         }
     }
 
@@ -822,7 +878,18 @@ impl RankInput {
             built: &self.built,
             coordinator: request.coordinator,
         };
-        reading::read_with_collisions(history, &seen, request.action, &self.collision)
+        let mut reading =
+            reading::read_with_collisions(history, &seen, request.action, &self.collision)?;
+        // Only the window's read shows forecasts; a coordinator's never does.
+        if request.coordinator.is_none() && request.action.is_none() {
+            reading.forecast = reading::forecast(history, &seen, &self.collision, &self.approvable);
+            reading.forecast.extend(
+                self.blocked
+                    .iter()
+                    .map(|id| (id.clone(), reading::Forecast::Blocked)),
+            );
+        }
+        Ok(reading)
     }
 }
 

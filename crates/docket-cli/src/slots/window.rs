@@ -354,6 +354,28 @@ mod tests {
     }
 
     #[test]
+    fn window_read_forecasts_an_approval_without_logging_or_granting_it() {
+        use docket_core::slots::reading::Forecast;
+        let mut fixture = Fixture::new();
+        for (id, blocker) in [("app-2", "[]"), ("app-3", "[app-2]")] {
+            let body = TICKET
+                .replace("id: app-1", &format!("id: {id}"))
+                .replace("blocked_by: []", &format!("blocked_by: {blocker}"))
+                .replace("go: {by: owner, at: '2026-12-20T00:00:00Z'}\n", "");
+            fs::write(fixture.root().join(format!("tickets/{id}.md")), body).expect("ticket");
+        }
+        fixture.grant_and_settle();
+        let before = fixture.history.read().expect("history");
+        let reading = fixture.read(1, vec![]);
+        assert_eq!(reading.forecast.get("app-2"), Some(&Forecast::Place(1)));
+        assert_eq!(reading.forecast.get("app-3"), Some(&Forecast::Blocked));
+        assert!(!reading.forecast.contains_key("app-1"));
+        assert_eq!(reading.lines, []);
+        assert_eq!(reading.waiting, []);
+        assert_eq!(fixture.history.read().expect("history"), before);
+    }
+
+    #[test]
     fn unchanged_poll_does_not_read_ticket_bodies_again() {
         let mut fixture = Fixture::new();
         fixture.grant_and_settle();
