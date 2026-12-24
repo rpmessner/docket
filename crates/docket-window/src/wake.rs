@@ -432,9 +432,6 @@ impl Shell {
                 format!("{answers} answers were not delivered.\nChoose Resend on the Review desk.")
             });
         }
-        if let Some(timed) = self.timed_warning(root, self.narrow_window()) {
-            warnings.push(timed);
-        }
         if let Some(checkout) = model.repos.iter().find(|r| r.root == root) {
             if self.approval_deliveries(checkout).next().is_some() {
                 let desk = if checkout.watched() {

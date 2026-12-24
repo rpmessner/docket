@@ -340,8 +340,8 @@ impl Shell {
             .flatten()
             .filter_map(move |q| {
                 let notice = inbox?.notices.get(&q.header.id)?;
-                // A timed-out send keeps its own line on the answered row, not a desk row.
-                if notice.revision != q.history.len() || notice.doubt != Doubt::Settled {
+                // A timed-out send shows here as well as on its Answered row; a dismissed one is let go.
+                if notice.revision != q.history.len() || notice.doubt == Doubt::Dismissed {
                     return None;
                 }
                 Some((q, notice.handoff()?))
