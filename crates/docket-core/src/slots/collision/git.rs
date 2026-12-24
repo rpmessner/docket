@@ -509,18 +509,38 @@ fn build_files(
             "--ignore-submodules=none",
             "--",
         ][..],
-        &["ls-files", "-z", "--others", "--exclude-standard", "--"][..],
     ] {
         dirty.add(&paths(root, args).unwrap_or_default());
     }
-    // Git can omit unstaged edits to these entries from `diff`.
-    let hidden = run(root, &["ls-files", "-v", "-z"]).is_none_or(|bytes| {
-        bytes.split(|byte| *byte == 0).any(|entry| {
-            entry
-                .first()
-                .is_some_and(|flag| *flag == b'S' || flag.is_ascii_lowercase())
-        })
-    });
+    // One listing gives both the untracked files ("? path") and, for the entries
+    // Git can omit unstaged edits to from `diff`, the tracked flags ("S path", "h path").
+    let listing = run(
+        root,
+        &[
+            "ls-files",
+            "-v",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+        ],
+    );
+    let mut hidden = listing.is_none();
+    let mut untracked = Vec::new();
+    for entry in listing
+        .iter()
+        .flat_map(|bytes| bytes.split_inclusive(|byte| *byte == 0))
+    {
+        match entry.split_first() {
+            Some((b'?', rest)) => {
+                untracked.extend_from_slice(rest.strip_prefix(b" ").unwrap_or(rest));
+            }
+            Some((flag, _)) => hidden |= *flag == b'S' || flag.is_ascii_lowercase(),
+            None => {}
+        }
+    }
+    dirty.add(&names(&untracked));
     dirty.complete &= !hidden;
     let clean = dirty.complete && dirty.paths.is_empty();
     let published = roster.into_iter().flat_map(|r| &r.open).any(|p| {
@@ -528,10 +548,13 @@ fn build_files(
             && tree.branch.as_deref() == Some(p.head_ref_name.as_str())
             && ancestor(root, &head, &p.head_ref_oid)
     });
-    let landed = tip.is_some_and(|tip| ancestor(root, &head, tip))
-        && record
-            .and_then(crate::doc::LoopRecord::build_checkout)
-            .is_some_and(|(_, _, base)| head != base && ancestor(root, base, &head));
+    let landed = record
+        .and_then(crate::doc::LoopRecord::build_checkout)
+        .is_some_and(|(_, _, base)| {
+            head != base
+                && tip.is_some_and(|tip| ancestor(root, &head, tip))
+                && ancestor(root, base, &head)
+        });
     let mut footprint = tip
         .and_then(|tip| committed(root, tip, &head))
         .unwrap_or_default();
@@ -615,7 +638,11 @@ fn committed(root: &Path, base: &str, head: &str) -> Option<Footprint> {
 }
 
 fn paths(root: &Path, args: &[&str]) -> Option<Footprint> {
-    let bytes = run(root, args)?;
+    Some(names(&run(root, args)?))
+}
+
+/// NUL-terminated Git paths; one that is not UTF-8 or not a plain path makes the list incomplete.
+fn names(bytes: &[u8]) -> Footprint {
     let mut paths = BTreeSet::new();
     let mut complete = true;
     for name in bytes.split_inclusive(|b| *b == 0) {
@@ -630,7 +657,7 @@ fn paths(root: &Path, args: &[&str]) -> Option<Footprint> {
             None => complete = false,
         }
     }
-    Some(Footprint { paths, complete })
+    Footprint { paths, complete }
 }
 
 #[cfg(test)]
@@ -702,10 +729,17 @@ mod tests {
             )
             .unwrap();
         }
+        // Git hides edits to an assume-unchanged file, so that checkout cannot be called known.
+        git(
+            &dir.path().join("build1"),
+            &["update-index", "--assume-unchanged", "docket.toml"],
+        );
         let project = Repository::load(&root).unwrap();
         let seen = snapshot(&project, None, &BTreeMap::new(), |_| BTreeMap::new());
         assert_eq!(seen.builds.len(), 5);
-        for n in 1..=5 {
+        assert!(!seen.builds["ex-1"].footprint.complete);
+        assert!(!seen.builds["ex-1"].clean);
+        for n in 2..=5 {
             let build = &seen.builds[&format!("ex-{n}")];
             assert_eq!(
                 build.footprint,
