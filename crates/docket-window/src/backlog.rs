@@ -2,7 +2,20 @@
 use crate::{Shell, editor::Editor, theme::Theme};
 use docket_core::{Repository, Role, Triage, TriageReceipt, question::delivery::Wake};
 use gpui::{Div, Entity, KeyDownEvent, SharedString, div, prelude::*, px, rgb};
-use std::{collections::BTreeMap, path::PathBuf, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    time::Instant,
+};
+
+/// What a ticket row says about its decision.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mark {
+    New,
+    Kept,
+    WithEpic,
+}
+mod groups;
 mod notice;
 
 docket_fsm::machine! {
@@ -113,6 +126,8 @@ pub(super) struct Panel {
     focus: std::cell::OnceCell<gpui::FocusHandle>,
     pub(super) editor: Option<Entity<Editor>>,
     draft: String,
+    /// Groups the owner folded: a checkout and its epic, `None` for No epic.
+    folded: BTreeSet<(PathBuf, Option<String>)>,
 }
 impl Panel {
     pub(super) fn snapshot(&self) -> Self {
@@ -122,6 +137,7 @@ impl Panel {
             focus: std::cell::OnceCell::new(),
             editor: None,
             draft: self.draft.clone(),
+            folded: self.folded.clone(),
         }
     }
 }
@@ -733,7 +749,7 @@ impl Shell {
             let count = rows.len();
             let feedback = self.backlog_feedback(repo, t, cx);
             let message = self.park_message((&repo.root, Backlog), t, cx);
-            let epic_feedback = self.epic_park_backlog_feedback(&repo.root, t);
+            let epic_feedback = self.epic_park_backlog_feedback(&repo.root, t, cx);
             if count == 0 && message.is_none() && feedback.is_none() && epic_feedback.is_none() {
                 continue;
             }
@@ -763,79 +779,15 @@ impl Shell {
             t,
         ))
     }
-    fn backlog_groups(
-        &self,
-        repo: &Repository,
-        mut rows: Vec<docket_core::backlog::Parked<'_>>,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        let groups = repo.parked_epics();
-        let mut grouped = std::collections::BTreeSet::new();
-        let mut list = div();
-        for group in groups {
-            if let Some(card) = self.parked_epic_card(repo, group, t, cx) {
-                grouped.insert(&group.id);
-                grouped.extend(&group.members);
-                list = list.child(card);
-            }
-        }
-        rows.retain(|row| !grouped.contains(&row.ticket.id));
-        list.child(self.backlog_rows(repo, rows, t, cx))
-    }
-
-    fn backlog_rows(
-        &self,
-        repo: &Repository,
-        rows: Vec<docket_core::backlog::Parked<'_>>,
-        t: Theme,
-        cx: &Context<Self>,
-    ) -> Div {
-        let new: std::collections::BTreeSet<_> =
-            repo.new_tickets().into_iter().map(|t| &t.id).collect();
-        let (fresh, kept): (Vec<_>, Vec<_>) = rows
-            .into_iter()
-            .partition(|row| new.contains(&row.ticket.id));
-        let mut list = div();
-        for (pending, label, color, group) in [
-            (true, "New, not decided", t.needs_you, fresh),
-            (false, "Kept in Backlog", t.muted, kept),
-        ] {
-            if group.is_empty() {
-                continue;
-            }
-            let count = group.len();
-            list = list
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_2()
-                        .h(px(36.))
-                        .bg(rgb(t.wash(color, 8)))
-                        .text_color(rgb(color))
-                        .map(crate::hit!(format!("{label} {count}")))
-                        .child(label)
-                        .child(t.pill(color).child(count.to_string())),
-                )
-                .children(
-                    group
-                        .into_iter()
-                        .map(|row| self.backlog_row(repo, &row, pending, t, cx)),
-                );
-        }
-        list
-    }
-
     fn backlog_row(
         &self,
         repo: &Repository,
         row: &docket_core::backlog::Parked<'_>,
-        pending: bool,
+        mark: Mark,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
+        let pending = mark == Mark::New;
         let root = repo.root.clone();
         let id = &row.ticket.id;
         let (actions, note, included) = if pending {
@@ -850,9 +802,10 @@ impl Shell {
         let text = |value: String| crate::selection::Pane::Backlog.plain(cx, value);
         let reason = row.reason.filter(|r| !pending && *r != "Kept in Backlog");
         let dated = row.parked.filter(|_| !pending);
-        let number = match (dated, reason) {
-            (Some(date), Some(_)) => format!("{id} · Parked {date}"),
-            _ => id.clone(),
+        let (status, tone) = match mark {
+            Mark::New => ("New", t.needs_you),
+            Mark::Kept => ("Kept", t.muted),
+            Mark::WithEpic => ("Parked with epic", t.muted),
         };
         let meta = div()
             .flex()
@@ -867,7 +820,7 @@ impl Shell {
                     .min_w_0()
                     .truncate()
                     .font_family(crate::theme::mono(cx))
-                    .child(text(number)),
+                    .child(text(id.clone())),
             )
             .when(epic, |d| {
                 d.child(t.pill(t.accent).child("Epic"))
@@ -876,9 +829,12 @@ impl Shell {
                         d.child(format!("{count} {noun}"))
                     })
             })
-            .when_some(dated.filter(|_| reason.is_none()), |d, date| {
-                d.child(format!("Kept {date}"))
-            });
+            .child(
+                t.pill(tone)
+                    .map(crate::hit!(format!("backlog status {id} {status}")))
+                    .child(status),
+            )
+            .when_some(dated, |d, date| d.child(text(date.to_owned())));
         let title = div()
             .id(SharedString::from(format!("read-backlog-{id}")))
             .map(crate::hit!(format!("read backlog {id}")))
@@ -900,17 +856,9 @@ impl Shell {
             .gap_1()
             .child(meta)
             .child(title)
-            .when_some(
-                crate::go::epic(repo, row.ticket).filter(|_| !pending),
-                |d, parent| {
-                    let line = div()
-                        .text_xs()
-                        .text_color(rgb(t.muted))
-                        .child(text(parent.title.clone()));
-                    d.child(crate::number::rail_line(line, id, &parent.id, t))
-                },
-            )
-            .when_some(reason, |d, r| d.child(text(r.to_owned())))
+            .when_some(reason.filter(|_| mark != Mark::WithEpic), |d, r| {
+                d.child(text(r.to_owned()))
+            })
             .children(note);
         div()
             .map(crate::hit!(format!("backlog row {id}")))

@@ -116,14 +116,20 @@ impl EpicRestoreReceipt {
             .iter()
             .any(|(key, source)| repo.go_source(key).map(|t| &t.id) != source.as_ref())
         {
-            return Err(stale("Parking this epic again would change another approval."));
+            return Err(stale(
+                "Parking this epic again would change another approval.",
+            ));
         }
         let mut current = BTreeMap::new();
         Repository::load_snapshot(root, Some(&mut current), Some(store))?;
         if current != sources {
-            return Err(invalid(root, "Tickets changed during undo. Review the Backlog."));
+            return Err(invalid(
+                root,
+                "Tickets changed during undo. Review the Backlog.",
+            ));
         }
-        let text = serde_json::to_string(&self.record).map_err(|e| invalid(&path, e.to_string()))?;
+        let text =
+            serde_json::to_string(&self.record).map_err(|e| invalid(&path, e.to_string()))?;
         store::save(&path, &text)?;
         let mark = store.join(crate::store_paths::GO).join(id);
         let saved = match Repository::save_edits(edits, &sources) {

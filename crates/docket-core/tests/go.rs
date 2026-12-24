@@ -902,16 +902,15 @@ mod tests {
         let root = dir.path();
         let load = || Repository::load(root).unwrap();
         Repository::triage(root, "test-6", Triage::Park, Owner).unwrap();
-        let parked = ["test-6", "test-7"]
-            .map(|id| fs::read(root.join(format!("tickets/{id}.md"))).unwrap());
+        let parked =
+            ["test-6", "test-7"].map(|id| fs::read(root.join(format!("tickets/{id}.md"))).unwrap());
         let group = load().parked_epics()[0].clone();
         let restore = Repository::bring_back_epic(root, "test-6", Some(&group), Owner).unwrap();
         assert!(load().backlog().is_empty());
         let receipt = restore.receipt.expect("receipt");
         receipt.undo(root, Owner).unwrap();
         assert_eq!(
-            ["test-6", "test-7"]
-                .map(|id| fs::read(root.join(format!("tickets/{id}.md"))).unwrap()),
+            ["test-6", "test-7"].map(|id| fs::read(root.join(format!("tickets/{id}.md"))).unwrap()),
             parked
         );
         assert_eq!(load().parked_epics()[0].members, group.members);
