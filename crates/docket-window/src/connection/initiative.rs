@@ -27,12 +27,13 @@ fn initiative_button(
     let target = label.clone();
     let id = "initiative-action";
     let button = if fit.short_title() {
+        // The smallest the button can get is the word in place of the title.
         let title = if fit.measuring_action_floor() {
-            ""
+            "epic"
         } else {
             title
         };
-        kit::secondary_with_fitted_title(t, id, verb, title, suffix, state)
+        kit::secondary_with_fitted_title(t, id, verb, title, "epic", suffix, state)
             .when(narrow, |b| b.px(px(4.)))
     } else {
         super::footer_button(t, id, label, state, narrow, fit.stacked)

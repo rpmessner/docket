@@ -60,7 +60,7 @@ impl Actions {
     }
 }
 
-pub(super) struct Tip(pub String, pub Theme);
+pub(crate) struct Tip(pub String, pub Theme);
 impl Render for Tip {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let t = self.1.for_window(window);

@@ -241,6 +241,7 @@ pub(crate) fn secondary_with_fitted_title(
     id: impl Into<ElementId>,
     verb: &str,
     title: &str,
+    short: &'static str,
     suffix: &str,
     state: State,
 ) -> Button {
@@ -257,10 +258,60 @@ pub(crate) fn secondary_with_fitted_title(
                 .min_w_0()
                 .gap(px(4.))
                 .child(div().flex_none().child(verb.to_owned()))
-                .child(div().min_w_0().text_ellipsis().child(title.to_owned()))
+                .child(fitted_title(t, title, short))
                 .child(div().flex_none().child(suffix.to_owned()))
         },
     )
+}
+
+// The title keeps its full intrinsic width for flex layout. The slot it is
+// given decides: the whole title when it fits, else `short`; never a clip.
+fn fitted_title(t: Theme, title: &str, short: &'static str) -> Stateful<Div> {
+    let full = title.to_owned();
+    let tip = full.clone();
+    let measure = div().opacity(0.).child(full.clone());
+    let text = gpui::canvas(
+        move |bounds, window, cx| {
+            let style = window.text_style();
+            let line = window.text_system().shape_line(
+                full.clone().into(),
+                style.font_size.to_pixels(window.rem_size()),
+                &[style.to_run(full.len())],
+                None,
+            );
+            let shown = if line.width <= bounds.size.width {
+                full.clone()
+            } else {
+                short.to_owned()
+            };
+            let mut label = div()
+                .w(bounds.size.width)
+                .whitespace_nowrap()
+                .map(crate::hit!(format!("epic label {shown}")))
+                .child(shown)
+                .into_any_element();
+            label.prepaint_as_root(
+                bounds.origin,
+                bounds.size.map(gpui::AvailableSpace::Definite),
+                window,
+                cx,
+            );
+            label
+        },
+        |_, mut label, window, cx| label.paint(window, cx),
+    )
+    .absolute()
+    .inset_0();
+    div()
+        .id("initiative-title")
+        .relative()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .map(crate::hit!(format!("epic tip {tip}")))
+        .tooltip(move |_, cx| cx.new(|_| crate::connection::Tip(tip.clone(), t)).into())
+        .child(measure)
+        .child(text)
 }
 pub(crate) fn unreadable_record(t: Theme, label: impl Into<gpui::SharedString>) -> Div {
     div()
