@@ -48,6 +48,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "park-unmarked"),
         (Write, "park --owner"),
         (Write, "unpark --owner"),
+        (Write, "project-type personal --owner"),
         (Write, "triage ID park --owner"),
         (Write, "hold ID --reason wait"),
         (Write, "release ID"),
