@@ -424,7 +424,7 @@ impl Shell {
     ) {
         match self.prepare_resend_answer(root, id) {
             Ok(notice) => {
-                self.send_answer_notice(id.to_owned(), notice, cx, delivery::answer_result)
+                self.send_answer_notice(id.to_owned(), notice, cx, delivery::answer_result);
             }
             Err(reason) => {
                 if let Some((inbox, _)) = self.question_view_mut(root) {

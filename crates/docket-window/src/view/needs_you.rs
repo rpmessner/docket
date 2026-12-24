@@ -818,6 +818,24 @@ impl Shell {
         (summary, github.sections(self.all_projects(), t, cx))
     }
 
+    fn empty_list_text(filter: Filter, kind: Option<Kind>) -> &'static str {
+        match filter {
+            Filter::Open => match kind {
+                Some(Kind::Mail) => "No messages yet.",
+                Some(Kind::Question) => "No open questions.",
+                Some(Kind::Step) => "No open steps.",
+                Some(Kind::Pull) => "No open pull requests.",
+                Some(Kind::Go) => "Nothing is waiting for your approval.",
+                None => "No open decisions.",
+            },
+            Filter::Answered => "No answered questions yet.",
+            Filter::Done => "No finished decisions here yet.",
+            Filter::SetAside => "No set-aside questions.",
+            Filter::Saved => "Save a message to find it here.",
+            Filter::Dismissed => "Dismissed messages stay here for 30 days.",
+        }
+    }
+
     pub(super) fn needs_you_body(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut entries = rows::entries(self);
         let ledger = &self.desk.needs_you;
@@ -844,23 +862,7 @@ impl Shell {
         if entries.is_empty() {
             list = list.when(
                 !has_notices && !has_deliveries && github_sections.is_none(),
-                |list| {
-                    list.child(match ledger.filter {
-                        Filter::Open => match ledger.kind {
-                            Some(Kind::Mail) => "No messages yet.",
-                            Some(Kind::Question) => "No open questions.",
-                            Some(Kind::Step) => "No open steps.",
-                            Some(Kind::Pull) => "No open pull requests.",
-                            Some(Kind::Go) => "Nothing is waiting for your approval.",
-                            None => "No open decisions.",
-                        },
-                        Filter::Answered => "No answered questions yet.",
-                        Filter::Done => "No finished decisions here yet.",
-                        Filter::SetAside => "No set-aside questions.",
-                        Filter::Saved => "Save a message to find it here.",
-                        Filter::Dismissed => "Dismissed messages stay here for 30 days.",
-                    })
-                },
+                |list| list.child(Self::empty_list_text(ledger.filter, ledger.kind)),
             );
         } else {
             if ledger.by_age {
