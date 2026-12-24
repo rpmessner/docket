@@ -2,7 +2,7 @@
 id: docket-p9m.26
 title: "Set a project's type (Production, Personal, Prototyping) from the window"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-p9m
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #592 as f179e051ec5ff2d460e494a42701ed79dba302c4"
+stage: "end"
 ---
 
 ## For you
