@@ -361,6 +361,8 @@ mod tests {
             let body = TICKET
                 .replace("id: app-1", &format!("id: {id}"))
                 .replace("blocked_by: []", &format!("blocked_by: {blocker}"))
+                // The Backlog, where an unapproved ticket waits for its Approve.
+                .replace("status: open", "status: deferred")
                 .replace("go: {by: owner, at: '2026-12-20T00:00:00Z'}\n", "");
             fs::write(fixture.root().join(format!("tickets/{id}.md")), body).expect("ticket");
         }
