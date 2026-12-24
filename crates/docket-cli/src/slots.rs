@@ -666,6 +666,26 @@ struct RankInput {
     collision: BTreeMap<String, CollisionProject>,
 }
 
+/// Tickets whose build loop ends in dispatch's retire and that have no terminal.
+/// Their stale finishing job in the history must not keep a reopened ticket from
+/// starting again. A loop that can't be read, or a checkout without a main one, names none.
+fn retired_builds(project: &Project<'_>) -> BTreeSet<String> {
+    let Ok(main) = Repository::main_checkout(&project.repo.root) else {
+        return BTreeSet::new();
+    };
+    project
+        .repo
+        .list(None, None)
+        .into_iter()
+        .filter(|ticket| {
+            !project.facts.terminal(ticket)
+                && docket_core::doc::read_loop_in(&main, &ticket.id)
+                    .is_ok_and(|record| record.retired())
+        })
+        .map(|ticket| ticket.id.clone())
+        .collect()
+}
+
 impl RankInput {
     fn new(
         projects: &[Project<'_>],
@@ -701,6 +721,7 @@ impl RankInput {
                     built.insert(ticket.id.clone());
                 }
             }
+            done.extend(retired_builds(project));
             if project.parked {
                 continue;
             }

@@ -2,7 +2,7 @@
 id: docket-1ph.15
 title: "Desktop shows \"Issue chat unavailable\" on every screen: the window wants a launcher declaration nothing writes yet"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #570 as 12579cc532342c47ba0bf1d88511fe48c7b8ae18"
+stage: "end"
 ---
 
 ## For you
