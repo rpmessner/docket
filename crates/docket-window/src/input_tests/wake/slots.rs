@@ -62,7 +62,7 @@ fn another_projects_grant_blocks_the_ready_wake() {
         jiff::Timestamp::now(),
     );
     s.shell.update(&mut s.app, |shell, _| {
-        shell.slots = Some(crate::SlotReading::Ranked(reading));
+        shell.slots = Some(crate::SlotReading::Ranked(Box::new(reading)));
     });
     for _ in 0..3 {
         install_with_limits(&mut s, Model::read(&config));
@@ -135,13 +135,13 @@ fn slot_details_are_visible_while_rows_are_collapsed() {
         }
         set_reading(
             &mut s,
-            crate::SlotReading::Ranked(observe(
+            crate::SlotReading::Ranked(Box::new(observe(
                 &[&repo],
                 &[("test-1.1", job)],
                 &["other-1"],
                 1,
                 now,
-            )),
+            ))),
         );
         s.bounds(&format!("{state} test-1.1"));
         let reason = s.bounds(detail);
@@ -170,7 +170,13 @@ fn check_slot_outcomes(
     let duration = docket_core::slots::reading::GRANT_FOR;
     set_reading(
         s,
-        crate::SlotReading::Ranked(observe(&[repo], &[("test-1.1", JobKind::New)], &[], 1, now)),
+        crate::SlotReading::Ranked(Box::new(observe(
+            &[repo],
+            &[("test-1.1", JobKind::New)],
+            &[],
+            1,
+            now,
+        ))),
     );
     s.bounds("Slot granted test-1.1");
     s.bounds(&format!(
@@ -188,7 +194,13 @@ fn check_slot_outcomes(
     // Verify the original deadline survives a subsequent history replay.
     set_reading(
         s,
-        crate::SlotReading::Ranked(observe(&[repo], &[("test-1.1", JobKind::New)], &[], 1, now)),
+        crate::SlotReading::Ranked(Box::new(observe(
+            &[repo],
+            &[("test-1.1", JobKind::New)],
+            &[],
+            1,
+            now,
+        ))),
     );
     s.bounds("Waiting for a slot test-1.1");
     s.bounds(&format!(
@@ -209,7 +221,7 @@ fn check_slot_outcomes(
         .unwrap();
     set_reading(
         s,
-        crate::SlotReading::Ranked(observe(&[repo], &[], &["test-1.1"], 1, now)),
+        crate::SlotReading::Ranked(Box::new(observe(&[repo], &[], &["test-1.1"], 1, now))),
     );
     s.bounds("Building test-1.1");
     s.bounds("Started without a slot grant");

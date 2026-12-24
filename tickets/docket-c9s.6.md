@@ -2,7 +2,7 @@
 id: docket-c9s.6
 title: "Work approvals: show where an unapproved ticket would enter the build line"
 type: feature
-status: open
+status: in_progress
 priority: 2
 parent: docket-c9s
 blocked_by: ["docket-c9s.3"]
@@ -13,7 +13,7 @@ labels: ["design"]
 created: 2026-12-22
 closed: null
 close_reason: null
-stage: "design"
+stage: "publish"
 ---
 
 ## For you

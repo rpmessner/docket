@@ -51,6 +51,7 @@ impl Shell {
     ) -> Div {
         let key = q.header.id.clone();
         let expanded = self.inbox.answers.expanded.as_ref() == Some(&key);
+        let narrow = self.desk.layout.split() && self.decision_width() < 500;
         let icon = if expanded { Icon::Down } else { Icon::Right };
         let cell = |column, text| {
             Pane::Answers.list_cell(cx, index.saturating_mul(5).saturating_add(column), text)
@@ -77,18 +78,25 @@ impl Shell {
                     cx.notify();
                 }
             }))
+            .when(narrow, |d| d.flex_col().items_stretch().gap_0())
             .child(
-                div()
-                    .map(crate::hit!(format!("answer title {}", q.header.id)))
+                line()
                     .min_w_0()
-                    .flex_1()
-                    .whitespace_normal()
-                    .overflow_hidden()
-                    .text_size(px(14.))
-                    .line_height(px(22.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(t.foreground))
-                    .child(cell(2, q.header.title.clone())),
+                    .when(!narrow, |d| d.flex_1().items_start())
+                    .child(
+                        div()
+                            .map(crate::hit!(format!("answer title {}", q.header.id)))
+                            .min_w_0()
+                            .flex_1()
+                            .when(narrow, Styled::truncate)
+                            .when(!narrow, |d| d.whitespace_normal().overflow_hidden())
+                            .text_size(px(14.))
+                            .line_height(px(22.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(t.foreground))
+                            .child(cell(2, q.header.title.clone())),
+                    )
+                    .when(narrow, |d| d.child(chevron(icon, t))),
             )
             .child(
                 line()
@@ -112,11 +120,7 @@ impl Shell {
                             .map(crate::hit!("withdrawal date"))
                             .child(cell(4, when(q, now))),
                     )
-                    .child(
-                        div()
-                            .map(crate::hit!("withdrawn chevron"))
-                            .child(icon.draw(14., t.muted)),
-                    ),
+                    .when(!narrow, |d| d.child(chevron(icon, t))),
             );
         div()
             .border_b_1()
@@ -124,6 +128,13 @@ impl Shell {
             .child(header)
             .when(expanded, |d| d.child(self.withdrawn_detail(q, t, cx)))
     }
+}
+
+fn chevron(icon: Icon, t: Theme) -> Div {
+    div()
+        .map(crate::hit!("withdrawn chevron"))
+        .flex_none()
+        .child(icon.draw(14., t.muted))
 }
 
 fn option(text: &str, recommended: bool, t: Theme) -> Div {
