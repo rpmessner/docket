@@ -2,7 +2,7 @@
 id: docket-e7x.9
 title: "Updater check-in reports the desktop's revision as the Mac's own when no managed build is active"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-e7x
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #573 as b0731817059d58c9b8c74145e63ee9b9914a483e"
+stage: "end"
 ---
 
 ## For you
