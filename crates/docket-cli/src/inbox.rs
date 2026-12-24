@@ -401,9 +401,6 @@ pub(super) fn run() -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod approve_tests;
-
-#[cfg(test)]
 mod tests {
     use super::{Effect, Event, State, step};
 

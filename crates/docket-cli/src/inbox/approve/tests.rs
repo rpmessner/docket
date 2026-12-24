@@ -1,7 +1,7 @@
 //! Phone Approve against a fake forge whose pull request head can advance from A to B.
-use super::{
-    CHANGED, Event, MOVED, State, View,
-    approve::{self, Outcome, Owner, Pin},
+use super::{Outcome, Owner, Pin};
+use crate::inbox::{
+    CHANGED, Event, MOVED, State, View, approve,
     data::{Details, Snapshot, read_with},
 };
 use docket_core::pull::receipt::{Store, Verdict};
@@ -365,7 +365,7 @@ fn a_head_change_seen_during_review_drops_the_review_and_shows_the_new_head() {
     assert!(view.pin.is_none());
     assert_eq!(view.notice.as_ref().unwrap().0, MOVED);
     // The same row, now at B, stays selected for the next review.
-    let Some(super::Record::Pull(details)) = view.selected_item().map(|i| &i.record) else {
+    let Some(crate::inbox::Record::Pull(details)) = view.selected_item().map(|i| &i.record) else {
         panic!("selected pull");
     };
     assert_eq!(details.head, B);

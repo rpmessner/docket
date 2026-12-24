@@ -132,3 +132,6 @@ fn tell(
     let sent = notice.deliver(&config, root, target);
     sent.failure.or(sent.copy_failure)
 }
+
+#[cfg(test)]
+mod tests;
