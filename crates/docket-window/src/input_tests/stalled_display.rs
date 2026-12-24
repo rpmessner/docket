@@ -274,7 +274,7 @@ fn rank_claim(s: &mut Session, stopped: bool) {
     assert_eq!(reading.granted.len(), 0);
     s.shell.update(&mut s.app, |shell, cx| {
         shell.model.as_mut().unwrap().limits.global = Some(1);
-        shell.slots = Some(crate::SlotReading::Ranked(reading));
+        shell.slots = Some(crate::SlotReading::Ranked(Box::new(reading)));
         cx.notify();
     });
     s.draw();
