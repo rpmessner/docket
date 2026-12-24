@@ -1,6 +1,6 @@
 # Park a whole epic: design round
 
-**Recommend A · Board row.** It puts the full “Move to Backlog” label on the epic itself, where Ryan already starts. The window shows what will move before anything changes. No ticket number or terminal is needed.
+**Recommend A · Board row.** It puts the full “Move to Backlog” label on the epic itself, where the owner already starts. The window shows what will move before anything changes. No ticket number or terminal is needed.
 
 - **A · Board row:** Click “Move to Backlog” on the epic row and confirm directly beneath it.
 - **B · Epic board header:** Open the epic, click the header action and confirm in a dialog over its lanes.
