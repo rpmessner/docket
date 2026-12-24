@@ -423,7 +423,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match self.prepare_resend_answer(root, id) {
-            Ok(notice) => self.send_answer_notice(id.to_owned(), notice, cx, delivery::answer_result),
+            Ok(notice) => {
+                self.send_answer_notice(id.to_owned(), notice, cx, delivery::answer_result)
+            }
             Err(reason) => {
                 if let Some((inbox, _)) = self.question_view_mut(root) {
                     inbox.error = Some((id.to_owned(), reason));

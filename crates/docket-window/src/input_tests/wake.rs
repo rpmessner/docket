@@ -3502,7 +3502,12 @@ fn failed_answer_is_a_priority_decision() {
             .routing
             .links(&Ok(docket_core::herdr::Snapshot::default()));
         shell.deliver_using(cx, |_, _, _, _, _| {
-            ("coordinator".into(), Err(docket_core::question::delivery::DeliveryError::Refused("terminal status changed".into())))
+            (
+                "coordinator".into(),
+                Err(docket_core::question::delivery::DeliveryError::Refused(
+                    "terminal status changed".into(),
+                )),
+            )
         });
     });
     s.app.run_until_parked();
@@ -3584,7 +3589,12 @@ fn review_desk_resends_a_saved_answer() {
             assert!(matches!(reply, Reply::State(_)), "{reply:?}");
         }
         shell.deliver_using(cx, |_, _, _, _, _| {
-            ("t42".into(), Err(docket_core::question::delivery::DeliveryError::Refused("terminal status changed".into())))
+            (
+                "t42".into(),
+                Err(docket_core::question::delivery::DeliveryError::Refused(
+                    "terminal status changed".into(),
+                )),
+            )
         });
     });
     s.app.run_until_parked();
