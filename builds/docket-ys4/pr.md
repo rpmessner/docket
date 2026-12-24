@@ -42,7 +42,7 @@ Parking does not stop builds that are already running; the confirmation says how
   - Each new entry point failed first at its intended seam.
 - **Gate:** passed at `43f7fb9`.
 
-Captured: 679b574191c8939b34a607dca786712578865c73 1804fac30f24248674626b6923fd3f271f99c97e
+Captured: d410f7c37eef79757698c2b721cc548ee17edde9 05d93fdf93a188fcdacae658a178bdef79353c62
 
 ## Merge Danger
 
