@@ -2,6 +2,7 @@
 use super::{
     State, View,
     data::{Group, Item, Record},
+    write,
 };
 use std::io::{self, Write};
 use unicode_segmentation::UnicodeSegmentation;
@@ -172,10 +173,15 @@ fn context(body: &mut Lines, context: &docket_core::steps::Context) {
     body.field("Images", context.images.iter().map(String::as_str));
 }
 
-fn detail(body: &mut Lines, item: &Item) {
+fn detail(body: &mut Lines, item: &Item, view: &View) {
     body.line(item.title(), Ink::Bold);
     body.line(&item.identity(), Ink::Muted);
     body.blank();
+    // A refusal is the first thing seen, however long the item is.
+    if let Some(banner) = view.banner.as_ref().filter(|_| !item.desktop_only()) {
+        body.line(banner, Ink::Warn);
+        body.blank();
+    }
     match &item.record {
         Record::Question(q) => {
             body.line(&q.ask, Ink::Plain);
@@ -219,10 +225,47 @@ fn detail(body: &mut Lines, item: &Item) {
             body.field("Review reference", p.references.iter().map(String::as_str));
         }
     }
-    if !item.desktop_only() {
+    if item.desktop_only() {
+        return;
+    }
+    let keys = write::hints(item, &view.marks);
+    if view.writable && !keys.is_empty() {
+        body.line("Keys", Ink::Bold);
+        for key in &keys {
+            body.line(key, Ink::Plain);
+        }
+    } else if !view.writable || matches!(item.record, Record::Pull(_)) {
         body.line("Owner access required", Ink::Warn);
         body.line("Open Docket on desktop to act.", Ink::Plain);
     }
+}
+
+fn compose(body: &mut Lines, item: &Item, view: &View) {
+    body.line(item.title(), Ink::Bold);
+    body.line(&item.identity(), Ink::Muted);
+    body.blank();
+    body.line(view.draft.map_or("Draft", write::Draft::label), Ink::Bold);
+    if view.text.is_empty() {
+        body.line("(empty)", Ink::Muted);
+    } else {
+        body.line(&view.text, Ink::Plain);
+    }
+    if let Some(banner) = &view.banner {
+        body.blank();
+        body.line(banner, Ink::Warn);
+    }
+}
+
+fn review(body: &mut Lines, item: &Item, view: &View) {
+    body.line(item.title(), Ink::Bold);
+    body.line(&item.identity(), Ink::Muted);
+    body.blank();
+    if let Some(intent) = &view.intent {
+        for (label, text) in intent.lines() {
+            body.field(label, [text.as_str()]);
+        }
+    }
+    body.line("Nothing is sent until you choose send.", Ink::Muted);
 }
 
 fn queue_body(body: &mut Lines, view: &View) -> usize {
@@ -313,6 +356,26 @@ fn framed_footer(foot: Lines, frame: bool) -> Lines {
     framed
 }
 
+fn write_body(view: &View, head: &mut Lines, body: &mut Lines, foot: &mut Lines) {
+    let Some(item) = view.selected_item() else {
+        return;
+    };
+    let group = item.key.group.label();
+    if view.state == State::Compose {
+        head.line(&format!("{group} / Write"), Ink::Plain);
+        compose(body, item, view);
+        foot.line("Enter Review   Esc Cancel", Ink::Plain);
+    } else {
+        head.line(&format!("{group} / Review"), Ink::Plain);
+        review(body, item, view);
+        let label = view
+            .intent
+            .as_ref()
+            .map_or("Send", write::Intent::send_label);
+        foot.line(&format!("s {label}   Esc Back"), Ink::Plain);
+    }
+}
+
 pub(super) fn draw(
     out: &mut impl Write,
     view: &mut View,
@@ -343,6 +406,10 @@ pub(super) fn draw(
                 };
                 head.line(&format!("Needs you · {n} {count}"), Ink::Plain);
             }
+            if let Some(banner) = &view.banner {
+                body.line(banner, Ink::Accent);
+                body.blank();
+            }
             selected_end = queue_body(&mut body, view);
             if n == 0 {
                 foot.line("r Refresh", Ink::Plain);
@@ -356,10 +423,12 @@ pub(super) fn draw(
                     &format!("{} / Item details", item.key.group.label()),
                     Ink::Plain,
                 );
-                detail(&mut body, item);
+                detail(&mut body, item, view);
             }
             foot.line("Esc Back   r Refresh", Ink::Plain);
         }
+        State::Compose | State::Review => write_body(view, &mut head, &mut body, &mut foot),
+        State::Saving => body.line("Saving…", Ink::Accent),
     }
     if rows >= 12 {
         head.rule();
@@ -378,7 +447,7 @@ pub(super) fn draw(
         capacity = height.saturating_sub(head.lines.len().saturating_add(footer));
     }
     let offset = match view.state {
-        State::Detail => {
+        State::Detail | State::Review => {
             if body.lines.len() > capacity {
                 let before = foot.lines.len();
                 foot = Lines::new(width);
@@ -391,7 +460,7 @@ pub(super) fn draw(
             view.detail_scroll
         }
         State::Queue => selected_end.saturating_sub(capacity),
-        State::Loading => 0,
+        State::Loading | State::Compose | State::Saving => 0,
     };
     let foot = framed_footer(foot, rows >= 12);
     out.write_all(b"\x1b[2J")?;

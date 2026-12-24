@@ -276,7 +276,10 @@ impl Repository {
         Ok(PathBuf::from(common.trim_end_matches('\n')))
     }
 
-    pub(crate) fn common_dir(root: &Path) -> Result<PathBuf, RepositoryError> {
+    /// Resolve the Git directory shared by all of a checkout's worktrees.
+    /// # Errors
+    /// Fails if Git cannot identify the checkout.
+    pub fn common_dir(root: &Path) -> Result<PathBuf, RepositoryError> {
         Self::git_path(root, "--git-common-dir")
     }
 
