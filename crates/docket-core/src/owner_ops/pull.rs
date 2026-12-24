@@ -134,7 +134,7 @@ impl ApprovalError {
     #[must_use]
     pub fn moved(&self) -> bool {
         matches!(self, Self::Save { error: RepositoryError::Io { source, .. }, .. }
-            if source.get_ref().is_some_and(<dyn std::error::Error + Send + Sync>::is::<Moved>))
+            if source.get_ref().and_then(|inner| inner.downcast_ref::<Moved>()).is_some())
     }
 }
 
