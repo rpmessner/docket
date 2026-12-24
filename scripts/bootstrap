@@ -9,7 +9,7 @@ import sys
 
 from enrollment import (
     MISSING_CARGO_RECORD, SOURCE, SOURCE_URL, build_source, enroll, registration, require_distinct_alias,
-    review_cli, revoke, update_root, valid_alias, valid_desktop,
+    resolve_toolchain, review_cli, revoke, update_root, valid_alias, valid_desktop,
 )
 from removal import remove_install
 import schedule_os
@@ -66,7 +66,7 @@ def main():
         return 0
     record = registration(root)
     if record is not None:
-        if record['desktop'] is not None and record['alias'] == record['desktop']['name']:
+        if record['desktop'] is not None and record['alias'].casefold() == record['desktop']['name'].casefold():
             print('The alias matches the pinned desktop. Run scripts/bootstrap --revoke '
                   'and enroll again with this machine’s own name.')
             return 1
@@ -102,7 +102,7 @@ def main():
             cargo = shutil.which('cargo')
             if cargo is None:
                 raise ValueError('Cannot enroll: cargo not found on PATH. Install Rust or fix PATH and retry.')
-            cargo = Path(cargo).absolute()
+            cargo = resolve_toolchain(Path(cargo).absolute())
         print('Only the local owner may enroll, and only if work policy allows it.\n'
               f'Follow verified desktop installs from {SOURCE}.\n'
               'This automatically fetches, builds and runs new code, activates only declared\n'

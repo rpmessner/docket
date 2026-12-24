@@ -338,7 +338,7 @@ fn mixed_pictures() {
     if !isolated("marked_pull::mixed_pictures") {
         return;
     }
-    let (mut s, _, _, text) = setup(658, true);
+    let (mut s, _, _, text) = fixture(658, true, 1100., proposal, body);
     image::GrayImage::new(2396, 3920)
         .save(s.dir.path().join("large.png"))
         .unwrap();

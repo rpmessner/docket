@@ -10,7 +10,8 @@ use docket_core::{
         JobKind,
         admission::AdmissionGrant,
         collision::{Blocker, CollisionVerdict},
-        reading::{Action, CollisionWait, Launch, Live, Queued, Reading, UNGRANTED},
+        lifecycle::State,
+        reading::{Action, CollisionWait, Launch, Live, Queued, Reading, Refusal, UNGRANTED},
     },
 };
 use serde::Serialize;
@@ -58,6 +59,9 @@ struct Report<'a> {
     ungranted: Vec<Ungranted<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     slots_paused: Option<String>,
+    /// Machine-wide ticket IDs whose owner stop has freed their build slot.
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    paused: &'a [String],
     excluded: Option<Excluded>,
     /// Stored Jev records for open tickets, with the size and model they rank
     /// and launch with. A ticket without one ranks medium on the default builder.
@@ -156,7 +160,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
         "running count unknown"
     };
     let reading = match &slots {
-        Slots::Ranked(reading) => Some(reading),
+        Slots::Ranked(reading) => Some(reading.as_ref()),
         Slots::Unranked | Slots::Paused(_) | Slots::Refused(_) => None,
     };
     let builds = snapshot.as_ref().map(|s| counted(&s.builds, reading));
@@ -206,6 +210,7 @@ pub(super) fn read(repo: &Repository, json: bool) -> Result<(), CliError> {
             free,
             ungranted,
             slots_paused,
+            paused: reading.map_or(&[], |read| read.paused.as_ref()),
             excluded,
             scores: scores(repo),
         })
@@ -314,7 +319,11 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
     let (_snapshot, _facts, slots) = machine.read(&repo, &config, &settings, Some(action))?;
     let reading = match slots {
         Slots::Ranked(reading) => reading,
-        Slots::Refused(refusal) => return Err(usage(&refusal.message(ticket)).into()),
+        Slots::Refused(refusal) => {
+            let words = redundant_ask(&machine, &repo, &config, &settings, action, refusal)
+                .unwrap_or_else(|| refusal.message(ticket));
+            return Err(usage(&words).into());
+        }
         Slots::Paused(reason) => {
             return Err(
                 io::Error::other(format!("Slots paused: history not saved ({reason})")).into(),
@@ -332,6 +341,46 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
         return Err(usage(&refusal.message(ticket)).into());
     }
     write_slot_result(args.json, ticket, action, &reading)
+}
+
+/// A refused ask for a job the ticket already holds or waits for, with the
+/// grant's job and expiry or the place in line. `None` for any other refusal.
+fn redundant_ask(
+    machine: &crate::slots::Machine,
+    repo: &Repository,
+    config: &Config,
+    settings: &BuildSettings,
+    action: Action<'_>,
+    refusal: Refusal,
+) -> Option<String> {
+    let Action::Ask { ticket, .. } = action else {
+        return None;
+    };
+    let Refusal::Queued(State::Granted | State::Waiting) = refusal else {
+        return None;
+    };
+    // The refusal stands as its plain message if this second read can't rank.
+    let Ok((_snapshot, _facts, Slots::Ranked(reading))) =
+        machine.read(repo, config, settings, None)
+    else {
+        return None;
+    };
+    if let Some(grant) = reading.granted.iter().find(|grant| grant.ticket == ticket) {
+        return Some(format!(
+            "{ticket} already has a slot granted for {}. Start it by {}.",
+            job_words(grant.job),
+            grant.expires
+        ));
+    }
+    let queued = reading
+        .waiting
+        .iter()
+        .find(|queued| queued.ticket == ticket)?;
+    Some(format!(
+        "{ticket} already waits for a slot for {}; place {} in line.",
+        job_words(queued.job),
+        queued.place
+    ))
 }
 
 fn write_slot_result(
@@ -395,7 +444,7 @@ fn write_slot_result(
                     line.ticket == ticket
                         && line.event == docket_core::slots::history::Event::Started
                 })
-                .and_then(|line| line.admission.as_ref())
+                .and_then(|line| line.admission.as_deref())
         } else {
             None
         };
@@ -534,7 +583,11 @@ fn queue<'a>(
     line: &[&Queued],
     collision_waits: &BTreeMap<&str, &CollisionVerdict>,
 ) -> (Vec<&'a str>, Excluded) {
-    let granted: BTreeSet<_> = grants.iter().map(|g| g.ticket.as_str()).collect();
+    let granted: BTreeSet<_> = grants
+        .iter()
+        .filter(|grant| !grant.job.finishing())
+        .map(|grant| grant.ticket.as_str())
+        .collect();
     let waiting: BTreeSet<_> = line.iter().map(|w| w.ticket.as_str()).collect();
     let mut next = Vec::new();
     let mut counts = Excluded::default();

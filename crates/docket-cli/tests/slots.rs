@@ -197,6 +197,7 @@ mod tests {
     #[derive(Debug, Deserialize)]
     struct Read {
         running: Option<usize>,
+        repo_running: Option<usize>,
         next: Vec<String>,
         granted: Vec<Granted>,
         waiting: Vec<Waiting>,
@@ -205,6 +206,8 @@ mod tests {
         status: String,
         remaining: Option<usize>,
         slots_paused: Option<String>,
+        #[serde(default)]
+        paused: Vec<String>,
         free: Option<usize>,
         #[serde(default)]
         ungranted: Vec<Ungranted>,
@@ -749,8 +752,9 @@ mod tests {
         );
         assert!(unknown.iter().all(|blocker| blocker.source != candidate));
         assert_eq!(
-            observed_verdict(&home, HistoryEvent::Collision, &candidate).as_ref(),
-            Some(&blocked.collision_waits[&candidate])
+            observed_verdict(&home, HistoryEvent::Collision, &candidate),
+            Some(blocked.collision_waits[&candidate].clone().compacted()),
+            "the history keeps blockers as sources only"
         );
         git(&root, &["worktree", "remove", tree.to_str().unwrap()]);
         assert!(
@@ -988,6 +992,95 @@ mod tests {
         assert_eq!(read(&home, &root).granted[0].job, "fix_round");
     }
 
+    /// An open Go ticket whose loop sits at stage `end` after `retire --keep`,
+    /// with no build, hold, pull, step or question, is startable work.
+    #[test]
+    fn an_open_go_ticket_left_at_stage_end_by_retire_keep_gets_a_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        project(&home, &root, "ex");
+        configure(&home, &[&root], "[builds]\nglobal = 2\n");
+        herdr(&home, &[]);
+        let ticket = go(&home, &root, &[]);
+        let grant = read(&home, &root).granted[0].id.to_string();
+        ok(&home, &root, &["slot", "redeem", &ticket, "new", &grant]);
+        launch_turn(&home, &ticket, "working", 42, 0, Some(&grant));
+        assert_eq!(read(&home, &root).running, Some(1));
+        launch_turn(&home, &ticket, "done", 42, 1, Some(&grant));
+        read(&home, &root);
+        ok(&home, &root, &["slot", "ask", &ticket, "fix_round"]);
+        let round = read(&home, &root).granted[0].id.to_string();
+        ok(
+            &home,
+            &root,
+            &["slot", "redeem", &ticket, "fix_round", &round],
+        );
+        launch_turn(&home, &ticket, "working", 42, 2, Some(&round));
+        assert_eq!(read(&home, &root).running, Some(1));
+        launch_turn(&home, &ticket, "done", 42, 3, Some(&round));
+        read(&home, &root);
+        herdr(&home, &[]);
+        build_loop(
+            &root,
+            &ticket,
+            &format!("feat/{ticket}"),
+            &home.join("gone"),
+            "866e108aaea2865ea736562e48ab9b2b19b5f1df",
+            "- Stage log: {\"at\":\"2026-01-02T00:00:00Z\",\"kind\":\"stage\",\"to\":\"end\",\"evidence\":\"retire --keep follow-up\"}\n",
+        );
+        let shown = read(&home, &root);
+        assert_eq!(tickets(&shown.granted), [ticket.as_str()], "{shown:?}");
+        assert_eq!(shown.granted[0].job, "new", "{shown:?}");
+    }
+
+    #[test]
+    fn a_build_prepared_after_retiring_a_legacy_paused_build_ranks_as_new() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let ticket = collision_ticket(&home, &root, "shared.rs", "1");
+        herdr_turn(&home, &ticket, "done", 42, 1);
+        hold(&home, &root, &ticket, STOP_INSTRUCTION);
+        assert_eq!(read(&home, &root).paused, [ticket.as_str()]);
+        herdr(&home, &[]);
+        ok(&home, &root, &["release", &ticket]);
+
+        let now = jiff::Timestamp::now();
+        age_wait_history(
+            &home,
+            now.checked_sub(jiff::Span::new().seconds(30)).unwrap(),
+        );
+        let retired_at = now.checked_sub(jiff::Span::new().seconds(20)).unwrap();
+        let prepared_at = now.checked_sub(jiff::Span::new().seconds(10)).unwrap();
+        let branch = format!("feat/{ticket}-new");
+        let tree = home.join(&ticket);
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-qb",
+                &branch,
+                tree.to_str().unwrap(),
+                &base,
+            ],
+        );
+        let stages = format!(
+            "- Stage log: {{\"at\":\"{retired_at}\",\"kind\":\"stage\",\"to\":\"end\",\"evidence\":\"retire --keep follow-up\"}}\n\
+             - Stage log: {{\"at\":\"{prepared_at}\",\"kind\":\"stage\",\"from\":\"select\",\"to\":\"prepare\",\"graph\":\"allowed\"}}\n"
+        );
+        build_loop(&root, &ticket, &branch, &tree, &base, &stages);
+
+        let shown = read(&home, &root);
+        assert_eq!(tickets(&shown.granted), [ticket.as_str()], "{shown:?}");
+        assert_eq!(shown.granted[0].job, "new", "{shown:?}");
+        assert_eq!(shown.next, [ticket]);
+    }
+
     fn grant_with_fresh_paths(home: &Path, root: &Path, ticket: &str, tree: &Path) -> String {
         let body = super::fixtures::proposal()
             .replace("## Touches\n", "## Touches\nPaths:\n- planned.rs\n\n");
@@ -1197,6 +1290,47 @@ mod tests {
         git(&root, &["update-ref", "refs/remotes/origin/main", &head]);
         let after = read(&home, &root);
         assert_eq!(after.next, [candidate], "{after:?}");
+    }
+
+    #[test]
+    fn a_closed_ticket_with_a_leftover_unmerged_branch_stops_blocking() {
+        leftover_branch_claim(false);
+    }
+
+    #[test]
+    fn a_closed_ticket_whose_leftover_branch_has_an_open_pull_still_blocks() {
+        leftover_branch_claim(true);
+    }
+
+    /// The first build merged and its branch is gone; a second
+    /// `<kind>/<ticket>-<slug>` branch remains from a pull closed unmerged.
+    fn leftover_branch_claim(open_pull: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let (ticket, branch, tree) = started_collision_build(&home, &root, &base, false);
+        git(&root, &["worktree", "remove", tree.to_str().unwrap()]);
+        git(&root, &["branch", "-D", &branch]);
+        let leftover = format!("fix/{ticket}-second-try");
+        git(&root, &["branch", &leftover, &base]);
+        herdr(&home, &[]);
+        ok(&home, &root, &["close", &ticket, "--reason", "Merged"]);
+        let candidate = collision_ticket(&home, &root, "shared.rs", "1");
+        if open_pull {
+            let pin = forge_pull(&leftover, &base, "main", &base);
+            pull_roster(&home, std::slice::from_ref(&pin));
+        } else {
+            pull_roster(&home, &[]);
+        }
+        let after = read(&home, &root);
+        if open_pull {
+            assert!(after.next.is_empty(), "{after:?}");
+        } else {
+            assert_eq!(after.next, [candidate], "{after:?}");
+        }
     }
 
     fn observed_verdict(
@@ -2239,6 +2373,31 @@ mod tests {
     }
 
     #[test]
+    fn an_owner_stop_releases_capacity_but_not_unpublished_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        let base = collision_project(&home, &root);
+        enforce(&home, &root);
+        pull_roster(&home, &[]);
+        let (ticket, _branch, tree) = started_collision_build(&home, &root, &base, false);
+        write_fixture(&tree.join("shared.rs"), "work in progress\n");
+        let rival = collision_ticket(&home, &root, "shared.rs", "1");
+        let disjoint = collision_ticket(&home, &root, "other.rs", "2");
+        hold(&home, &root, &ticket, STOP_INSTRUCTION);
+        herdr_turn(&home, &ticket, "done", 42, 1);
+
+        let stopped = read(&home, &root);
+        assert_eq!(stopped.paused, [ticket.as_str()]);
+        assert_eq!(stopped.running, Some(0));
+        assert_eq!(stopped.next, [disjoint]);
+        assert_eq!(
+            exact(&home, HistoryEvent::Collision, &rival)[0].source,
+            ticket
+        );
+    }
+
+    #[test]
     fn a_stopped_build_still_contributes_commits_and_dirty_paths() {
         let dir = tempfile::tempdir().unwrap();
         let home = root_path(&dir);
@@ -2349,11 +2508,11 @@ mod tests {
             tickets(&read(&home, &root).granted),
             tickets(&scored.granted)
         );
+        // A roster missing for less than five minutes is not a change of
+        // verdict: the history keeps the last real one.
         assert_eq!(
             observed_verdict(&home, HistoryEvent::Collision, &id),
-            Some(CollisionVerdict::UnavailableRoster {
-                missing: [Missing::PullRoster].into()
-            })
+            Some(CollisionVerdict::Clear)
         );
     }
 
@@ -3157,6 +3316,204 @@ esac
         );
     }
 
+    const STOP_INSTRUCTION: &str = "instruction:f960114c3a07";
+
+    fn hold(home: &Path, root: &Path, ticket: &str, waits_on: &str) {
+        let out = on(
+            home,
+            root,
+            &[
+                "hold",
+                ticket,
+                "--waits-on",
+                waits_on,
+                "--reason",
+                "Wait here",
+            ],
+        )
+        .env("HC_TERMINAL_ID", "t1")
+        .output()
+        .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    #[test]
+    fn owner_stop_frees_the_slot_for_the_next_ticket() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let first = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, std::slice::from_ref(&first));
+        let waiting = go(&home, &home, &[]);
+
+        // Before its first working turn, an idle launch still holds a slot.
+        herdr_turn(&home, &first, "idle", 100, 0);
+        assert_eq!(read(&home, &home).free, Some(0));
+        hold(&home, &home, &first, STOP_INSTRUCTION);
+
+        let stopped = read(&home, &home);
+        assert_eq!(stopped.next, [waiting], "{stopped:?}");
+        assert_eq!(stopped.running, Some(0), "{stopped:?}");
+        assert_eq!(stopped.paused, [first], "{stopped:?}");
+    }
+
+    #[test]
+    fn releasing_two_owner_stops_requeues_both_without_exceeding_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+
+        herdr(&home, &[]);
+        let first = go(&home, &home, &["--priority", "1"]);
+        assert_eq!(read(&home, &home).next, [first.as_str()]);
+        herdr(&home, &[(&first, "working")]);
+        assert_eq!(read(&home, &home).running, Some(1));
+        hold(&home, &home, &first, STOP_INSTRUCTION);
+        herdr(&home, &[(&first, "done")]);
+        assert_eq!(read(&home, &home).paused, [first.as_str()]);
+
+        let second = go(&home, &home, &["--priority", "2"]);
+        assert_eq!(read(&home, &home).next, [second.as_str()]);
+        herdr(&home, &[(&second, "working")]);
+        assert_eq!(read(&home, &home).running, Some(1));
+        hold(&home, &home, &second, STOP_INSTRUCTION);
+        let current = go(&home, &home, &["--priority", "3"]);
+        herdr(&home, &[]);
+        assert_eq!(read(&home, &home).next, [current.as_str()]);
+        herdr(&home, &[(&current, "working")]);
+        assert_eq!(read(&home, &home).running, Some(1));
+
+        for ticket in [&second, &first] {
+            ok(&home, &home, &["release", ticket]);
+        }
+        let full = read(&home, &home);
+        assert_eq!(full.running, Some(1), "{full:?}");
+        assert!(
+            full.paused.is_empty() && full.granted.is_empty(),
+            "{full:?}"
+        );
+        let order: Vec<_> = full
+            .waiting
+            .iter()
+            .map(|job| (job.ticket.as_str(), job.job.as_str(), job.place))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                (first.as_str(), "resume", Some(1)),
+                (second.as_str(), "resume", Some(2))
+            ]
+        );
+
+        herdr(&home, &[(&current, "done")]);
+        let room = read(&home, &home);
+        assert_eq!(tickets(&room.granted), [first.as_str()], "{room:?}");
+        assert_eq!(room.granted[0].job, "resume");
+        assert_eq!(room.waiting[0].ticket, second);
+        assert_eq!(room.free, Some(0), "{room:?}");
+        assert!(
+            room.next.is_empty(),
+            "finishing grants are not new builds: {room:?}"
+        );
+    }
+
+    #[test]
+    fn an_owner_stop_requeues_a_build_that_predates_the_slot_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let ticket = go(&home, &home, &[]);
+        herdr(&home, &[(&ticket, "done")]);
+        hold(&home, &home, &ticket, STOP_INSTRUCTION);
+        assert_eq!(read(&home, &home).paused, [ticket.as_str()]);
+
+        ok(&home, &home, &["release", &ticket]);
+        let resumed = read(&home, &home);
+        assert_eq!(tickets(&resumed.granted), [ticket.as_str()], "{resumed:?}");
+        assert_eq!(resumed.granted[0].job, "resume");
+    }
+
+    #[test]
+    fn an_owner_stop_releases_a_self_slot_without_a_live_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let first = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, [first.as_str()]);
+        ok(&home, &home, &["slot", "self", &first]);
+        let second = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).running, Some(1));
+        hold(&home, &home, &first, STOP_INSTRUCTION);
+
+        let stopped = read(&home, &home);
+        assert_eq!(stopped.running, Some(0), "{stopped:?}");
+        assert_eq!(stopped.repo_running, Some(0), "{stopped:?}");
+        assert_eq!(stopped.paused, [first]);
+        assert_eq!(stopped.next, [second]);
+    }
+
+    #[test]
+    fn an_owner_stop_with_a_working_terminal_cannot_free_its_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let first = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, [first.as_str()]);
+        herdr(&home, &[(&first, "working")]);
+        assert_eq!(read(&home, &home).running, Some(1));
+        hold(&home, &home, &first, STOP_INSTRUCTION);
+        let second = go(&home, &home, &[]);
+
+        for status in ["working", "future_status"] {
+            herdr(&home, &[(&first, status)]);
+            let working = read(&home, &home);
+            assert_eq!((working.running, working.free), (Some(1), Some(0)));
+            assert_eq!(working.ids.as_deref(), Some(std::slice::from_ref(&first)));
+            assert!(
+                working.paused.is_empty() && working.granted.is_empty(),
+                "{working:?}"
+            );
+            assert_eq!(working.waiting[0].ticket, second);
+        }
+
+        herdr(&home, &[(&first, "done")]);
+        let stopped = read(&home, &home);
+        assert_eq!((stopped.running, stopped.free), (Some(0), Some(0)));
+        assert_eq!(stopped.paused, [first]);
+        assert_eq!(stopped.next, [second]);
+    }
+
+    #[test]
+    fn a_dependency_hold_does_not_cancel_an_idle_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        herdr(&home, &[]);
+        let first = go(&home, &home, &[]);
+        assert_eq!(read(&home, &home).next, [first.as_str()]);
+        let dependency = go(&home, &home, &[]);
+        herdr_turn(&home, &first, "idle", 100, 0);
+        assert_eq!(read(&home, &home).free, Some(0));
+        hold(&home, &home, &first, &dependency);
+
+        let held = read(&home, &home);
+        assert_eq!(held.free, Some(0));
+        assert!(
+            held.paused.is_empty() && held.granted.is_empty(),
+            "{held:?}"
+        );
+        assert_eq!(held.waiting[0].ticket, dependency);
+    }
+
     #[test]
     fn an_idle_launch_holds_its_slot_until_the_startup_observation_ends() {
         for end in [Some("done"), Some("blocked"), None] {
@@ -3804,6 +4161,51 @@ esac
         );
         assert_eq!(shown.running, Some(0));
         assert_eq!(shown.next, [next]);
+    }
+
+    /// docket-nwi.56: a redundant ask names the grant, its job and expiry.
+    #[test]
+    fn asking_again_for_a_live_grant_names_its_job_and_expiry() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let id = go(&home, &home, &[]);
+        herdr_turn(&home, &id, "done", 100, 7);
+        ok(&home, &home, &["slot", "ask", &id, "after_pick"]);
+        let grant = &read(&home, &home).granted[0];
+        let expires = &grant.expires;
+        let again = refused(&home, &home, &["slot", "ask", &id, "after_pick"]);
+        assert!(
+            again.contains(&format!(
+                "{id} already has a slot granted for build after the pick. Start it by {expires}."
+            )),
+            "{again}"
+        );
+    }
+
+    /// docket-nwi.56: an ask that already waits says it is queued.
+    #[test]
+    fn asking_again_while_waiting_says_the_ask_is_queued() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let held = go(&home, &home, &[]);
+        let id = go(&home, &home, &[]);
+        herdr(&home, &[(&held, "done"), (&id, "done")]);
+        ok(&home, &home, &["slot", "ask", &held, "after_pick"]);
+        ok(&home, &home, &["slot", "ask", &id, "after_pick"]);
+        let shown = read(&home, &home);
+        assert_eq!(tickets(&shown.granted), [held.as_str()], "{shown:?}");
+        assert_eq!(shown.waiting[0].ticket, id, "{shown:?}");
+        let again = refused(&home, &home, &["slot", "ask", &id, "after_pick"]);
+        assert!(
+            again.contains(&format!(
+                "{id} already waits for a slot for build after the pick; place 1 in line."
+            )),
+            "{again}"
+        );
     }
 
     #[test]
@@ -4572,7 +4974,8 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         assert_eq!(row.why, "pending");
 
         ok(&home, &home, &["question", "withdraw", &proposal.id]);
-        assert_eq!(read(&home, &home).waiting[0].ticket, id);
+        let shown = read(&home, &home);
+        assert_eq!(shown.waiting[0].ticket, id, "{shown:?}");
         assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
     }
 

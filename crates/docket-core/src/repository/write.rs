@@ -61,6 +61,7 @@ impl Repository {
             related: Vec::new(),
             supersedes: Vec::new(),
             discovered_from: None,
+            provenance: None,
             labels: Vec::new(),
             created: crate::status::today(),
             closed: None,

@@ -607,6 +607,10 @@ work_mac, and only when work policy allows it.
 machine stops polling. The installed docket stays. To remove the installed files too, quit docket
 and run `scripts/bootstrap --remove`, then type `remove`.
 
+To drop a machine that no longer checks in from the enrolled list, run on the desktop
+`docket updater check-in-forget NAME --json`. It refuses a machine that checked in within the last
+15 minutes. A machine that is still enrolled returns at its next check-in, so revoke it there first.
+
 The revision line under the machine strip shows only while the two revisions differ. **Here** is
 this window; the other name is the far machine. Its status says what that machine's updater is doing:
 

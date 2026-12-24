@@ -77,16 +77,62 @@ impl State {
     }
 }
 
+/// The native dependency diagram distinguishes Backlog without changing the
+/// serialized Graph or the shared work states used outside the diagram.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DiagramState {
+    Work(State),
+    Backlog,
+}
+
+impl DiagramState {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Work(state) => state.label(),
+            Self::Backlog => "Backlog",
+        }
+    }
+
+    const fn legacy_state(self) -> State {
+        match self {
+            Self::Work(state) => state,
+            Self::Backlog => State::Blocked,
+        }
+    }
+}
+
+/// The diagram uses the local live/stalled display for work tickets, but the
+/// shared work-state precedence for nested epics.
+#[must_use]
+pub fn diagram_state(
+    repo: &Repository,
+    ticket: &Ticket,
+    live: Option<&BTreeSet<String>>,
+) -> DiagramState {
+    if ticket.ticket_type != TicketType::Epic
+        && let Some(state) = observed_display_state(ticket, live)
+    {
+        DiagramState::Work(state)
+    } else {
+        state_with_backlog(repo, ticket, live)
+    }
+}
+
 /// The local ticket views distinguish a stalled claim from an unclaimed ticket.
 /// Without a live observation, retain the legacy projection rather than infer a stall.
 /// Keep `state` for eligibility, CLI output and the remote summary contract.
 #[must_use]
 pub fn display_state(repo: &Repository, ticket: &Ticket, live: Option<&BTreeSet<String>>) -> State {
+    observed_display_state(ticket, live).unwrap_or_else(|| state(repo, ticket, live))
+}
+
+fn observed_display_state(ticket: &Ticket, live: Option<&BTreeSet<String>>) -> Option<State> {
     match (ticket.status(), live) {
-        (Status::Closed, _) => State::Closed,
-        (_, Some(ids)) if ids.contains(&ticket.id) => State::Building,
-        (Status::InProgress, Some(_)) => State::Stalled,
-        _ => state(repo, ticket, live),
+        (Status::Closed, _) => Some(State::Closed),
+        (_, Some(ids)) if ids.contains(&ticket.id) => Some(State::Building),
+        (Status::InProgress, Some(_)) => Some(State::Stalled),
+        _ => None,
     }
 }
 
@@ -106,10 +152,18 @@ pub fn stale_claim(ticket: &Ticket, live: Option<&BTreeSet<String>>) -> bool {
 /// The same work state used for graph nodes, Board cells and List filters.
 #[must_use]
 pub fn state(repo: &Repository, ticket: &Ticket, live: Option<&BTreeSet<String>>) -> State {
+    state_with_backlog(repo, ticket, live).legacy_state()
+}
+
+fn state_with_backlog(
+    repo: &Repository,
+    ticket: &Ticket,
+    live: Option<&BTreeSet<String>>,
+) -> DiagramState {
     if (ticket.status() != Status::Closed && repo.unreadable_hold(&ticket.id))
         || repo.owner_hold(&ticket.id, live).is_some()
     {
-        State::Blocked
+        DiagramState::Work(State::Blocked)
     } else {
         eligibility_with_parent(repo, ticket, live, ClosedParent::Blocks)
     }
@@ -127,7 +181,20 @@ pub(crate) fn eligibility(
     ticket: &Ticket,
     live: Option<&BTreeSet<String>>,
 ) -> State {
-    eligibility_with_parent(repo, ticket, live, ClosedParent::BlocksEpicsOnly)
+    eligibility_with_parent(repo, ticket, live, ClosedParent::BlocksEpicsOnly).legacy_state()
+}
+
+/// The state an unapproved ticket would have the moment it is approved: a
+/// ticket kept in the Backlog counts as ready when only its Backlog mark holds it.
+pub(crate) fn state_if_approved(
+    repo: &Repository,
+    ticket: &Ticket,
+    live: Option<&BTreeSet<String>>,
+) -> State {
+    match eligibility_with_parent(repo, ticket, live, ClosedParent::BlocksEpicsOnly) {
+        DiagramState::Backlog => State::Ready,
+        DiagramState::Work(state) => state,
+    }
 }
 
 fn eligibility_with_parent(
@@ -135,27 +202,29 @@ fn eligibility_with_parent(
     ticket: &Ticket,
     live: Option<&BTreeSet<String>>,
     closed_parent: ClosedParent,
-) -> State {
+) -> DiagramState {
     if ticket.status() == Status::Closed {
-        State::Closed
+        DiagramState::Work(State::Closed)
     } else if building(ticket, live) && repo.owner_hold(&ticket.id, live).is_none() {
-        State::Building
-    } else if !ticket.is_backlogged()
-        && ticket.parent.as_deref().is_none_or(|id| {
-            repo.get(id).is_some_and(|parent| {
-                parent.status() != Status::Closed
-                    || (matches!(closed_parent, ClosedParent::BlocksEpicsOnly)
-                        && parent.ticket_type != TicketType::Epic)
-            })
+        DiagramState::Work(State::Building)
+    } else if ticket.parent.as_deref().is_none_or(|id| {
+        repo.get(id).is_some_and(|parent| {
+            parent.status() != Status::Closed
+                || (matches!(closed_parent, ClosedParent::BlocksEpicsOnly)
+                    && parent.ticket_type != TicketType::Epic)
         })
-        && ticket
-            .blocked_by
-            .iter()
-            .all(|id| repo.blocker_closed(ticket, id))
+    }) && ticket
+        .blocked_by
+        .iter()
+        .all(|id| repo.blocker_closed(ticket, id))
     {
-        State::Ready
+        if ticket.is_backlogged() {
+            DiagramState::Backlog
+        } else {
+            DiagramState::Work(State::Ready)
+        }
     } else {
-        State::Blocked
+        DiagramState::Work(State::Blocked)
     }
 }
 
@@ -312,3 +381,6 @@ pub fn build<'a>(
         epics: epics.into_iter().map(|(_, e)| e).collect(),
     })
 }
+
+#[cfg(test)]
+mod tests;

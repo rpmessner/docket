@@ -15,7 +15,11 @@ use crate::{Event as Nav, Shell, theme::Theme};
 use diagram::{Diagram, HEIGHT, WIDTH};
 use docket_core::{
     Repository,
-    graph::{self, State as Status},
+    graph::{
+        self,
+        DiagramState::{self, Backlog, Work},
+        State as Status,
+    },
 };
 use docket_platform::graph_input::{self, Input};
 use docket_wire::{Detail, Transition};
@@ -567,6 +571,10 @@ impl Viewport {
             .flex()
             .flex_col()
             .size_full()
+            // The toolbar is a stop between the batch preview and the shortcuts it hides.
+            .when(!self.on_map(), |pane| {
+                pane.tab_group().tab_index(0).tab_stop(false)
+            })
             .child(bar)
             .map(|el| self.map_keys(el, cx))
             .children(self.back_link(t, cx))
@@ -610,7 +618,7 @@ impl Viewport {
                         )
                     })
                     .child(self.surface(t, diagram, shell, cx))
-                    .child(legend(t))
+                    .child(legend(t, shell.ticket_width()))
                 }
             })
     }
@@ -640,6 +648,9 @@ impl Viewport {
         .size_full();
         div()
             .map(crate::hit!("Graph surface"))
+            .tab_group()
+            .tab_index(2)
+            .tab_stop(false)
             .relative()
             .flex_1()
             .min_h_0()
@@ -714,7 +725,7 @@ impl Viewport {
                 .repo()
                 .filter(|_| !camera.below_readable())
                 .and_then(|repo| view.badge(repo, &card.id, t, cx));
-            let action = (card.state != Status::Closed
+            let action = (card.state != Work(Status::Closed)
                 && camera.shortcut_fits(preview, badge.is_some()))
             .then(|| view.build_action(&card.id, crate::open_build::Placement::Graph, t, cx))
             .flatten();
@@ -870,24 +881,45 @@ impl Shell {
         }
     }
 }
-fn legend(t: Theme) -> Div {
+fn diagram_display_order() -> impl Iterator<Item = DiagramState> {
+    Status::DISPLAY_ORDER.into_iter().map(Work).chain([Backlog])
+}
+
+fn diagram_color(t: Theme, state: DiagramState) -> u32 {
+    match state {
+        Work(state) => t.color(state),
+        Backlog => t.muted,
+    }
+}
+
+fn diagram_mark(state: DiagramState, color: u32, size: f32) -> Div {
+    match state {
+        Work(state) => Theme::state_mark_colored(state, color, size),
+        Backlog => div()
+            .flex_none()
+            .child(crate::theme::Icon::Layers.draw(size, color)),
+    }
+}
+
+fn legend(t: Theme, width: u32) -> Div {
     let [_, _, blocked] = t.colors;
     let mut row = div()
         .flex()
         .flex_wrap()
         .gap_4()
+        .when(width < 660, Styled::gap_x_2)
         .px_4()
         .py_2()
         .text_xs()
         .text_color(rgb(t.muted));
-    for state in Status::DISPLAY_ORDER {
+    for state in diagram_display_order() {
         let label = state.label();
         row = row.child(
             div()
                 .flex()
                 .gap_1()
                 .items_center()
-                .child(t.state_mark_sized(state, 11.))
+                .child(diagram_mark(state, diagram_color(t, state), 11.))
                 .map(crate::hit!(format!("Graph legend {label}")))
                 .child(label),
         );
@@ -914,7 +946,8 @@ fn legend(t: Theme) -> Div {
             .gap_1()
             .items_center()
             .child(dashed)
-            .child("Closed blocker"),
+            .child("Closed blocker")
+            .map(crate::hit!("Graph legend Closed blocker")),
     );
     row.child(div().flex_1()).child(match graph_input::NATIVE {
         graph_input::Controls::Trackpad => "Scroll or drag to pan · Pinch or wheel to zoom",
@@ -943,7 +976,7 @@ impl Camera {
         if unit(WIDTH) < px(155.) {
             return None;
         }
-        if card.state == Status::Building {
+        if card.state == Work(Status::Building) {
             return Some(stages::metadata(card.stage.as_ref(), &card.id, t));
         }
         let show_unblocks = !card.in_review && !closed && card.unblocks > 0;
@@ -985,7 +1018,7 @@ impl Camera {
     const PULSE_PAD: u16 = 3;
 
     fn card_status(self, t: Theme, card: &diagram::Card) -> Option<Div> {
-        if card.state == Status::Building {
+        if card.state == Work(Status::Building) {
             return None;
         }
         (pixels(self.length(WIDTH)) >= px(155.) && card.go.is_none() && !card.in_review).then(
@@ -994,7 +1027,7 @@ impl Camera {
                 div()
                     .ml_auto()
                     .flex_none()
-                    .text_color(rgb(t.color(card.state)))
+                    .text_color(rgb(diagram_color(t, card.state)))
                     .map(crate::hit!(format!("Graph node {} {label}", card.id)))
                     .child(label)
             },
@@ -1007,7 +1040,7 @@ impl Camera {
         } else {
             u16::try_from(self.length(12).clamp(10, 16)).unwrap_or(12)
         };
-        Theme::state_mark_colored(card.state, color, f32::from(mark_len))
+        diagram_mark(card.state, color, f32::from(mark_len))
             .relative()
             .map(crate::hit!(format!("node {} mark", card.id)))
             .when(!self.below_readable() && card.sample.light > 0, |dot| {
@@ -1048,7 +1081,7 @@ impl Camera {
     ) -> Div {
         use crate::open_build::Action;
         let hide_stale_mark =
-            matches!(&action, Some(Action::Ended(_))) && card.state == Status::Building;
+            matches!(&action, Some(Action::Ended(_))) && card.state == Work(Status::Building);
         let (head, tail) = match action {
             Some(Action::Open(button)) => (Some(button), None),
             Some(Action::Remote(notice) | Action::Ended(notice)) => (None, Some(notice)),
@@ -1056,12 +1089,12 @@ impl Camera {
         };
         let color = if card.finished {
             t.closed
-        } else if card.state == Status::Ready && card.in_review {
+        } else if card.state == Work(Status::Ready) && card.in_review {
             t.accent
         } else {
-            t.color(card.state)
+            diagram_color(t, card.state)
         };
-        let closed = matches!(card.state, Status::Closed);
+        let closed = matches!(card.state, Work(Status::Closed));
         let (min, max) = self.card_bounds(card.origin);
         let p = min.map(pixels);
         let dimensions = difference(max, min).map(pixels);
@@ -1138,7 +1171,7 @@ impl Camera {
         let title = div()
             .text_size(pixels(self.length(12)).max(px(10.)))
             .line_height(pixels(self.length(18)).max(px(10.)))
-            .text_color(rgb(if card.state == Status::Closed {
+            .text_color(rgb(if card.state == Work(Status::Closed) {
                 t.muted
             } else {
                 t.foreground

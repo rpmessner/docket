@@ -7,12 +7,22 @@ pub(crate) enum AnswerDelivery {
     FailedAgain,
 }
 
+/// Whether a failed send may still have arrived, and whether the owner has let it go.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Doubt {
+    #[default]
+    Settled,
+    Timed,
+    Dismissed,
+}
+
 #[derive(Clone)]
 pub(super) struct Notice {
     pub(super) job: QuestionNotice,
     pub(super) target: String,
     pub(super) revision: usize,
     pub(super) result: Option<Result<(), String>>,
+    pub(super) doubt: Doubt,
     state: State,
 }
 
@@ -41,6 +51,7 @@ impl Notice {
             job,
             target: String::new(),
             result: None,
+            doubt: Doubt::Settled,
             state: State::Sending,
         }
     }
@@ -60,6 +71,7 @@ impl Notice {
         };
         self.state = next.to;
         self.result = None;
+        self.doubt = Doubt::Settled;
         next.effects.contains(&Effect::Send)
     }
 

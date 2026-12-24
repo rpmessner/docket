@@ -1,6 +1,7 @@
 use super::{Model, Session};
 use docket_core::Repository;
 
+mod context;
 mod grouped;
 pub(super) mod proposal;
 

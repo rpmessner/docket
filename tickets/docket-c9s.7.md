@@ -2,7 +2,7 @@
 id: docket-c9s.7
 title: "Tickets record who raised them, from what and when"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-c9s
 blocked_by: ["docket-c9s.3"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-c9s.3
 labels: ["design"]
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "design"
+closed: 2026-12-24
+close_reason: "merged #576 as 2191c49974a0d1277c522e46c9466e48ee88a238"
+stage: "end"
 ---
 
 ## For you

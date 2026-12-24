@@ -142,6 +142,9 @@ fn summary_label(
     cx: &Context<Shell>,
 ) -> gpui::Stateful<Div> {
     let label = div().id(id).min_w_0();
+    if fit.measuring_action_floor() {
+        return label.w(px(0.));
+    }
     if matches!(fit.density, FooterDensity::WholeWords) {
         return label.child(whole_words(&text, cx.entity()));
     }
@@ -237,19 +240,21 @@ fn footer_diagnostic<'a>(text: &'a str, link: &Link, density: FooterDensity) -> 
         | FooterDensity::ShortCapacity
         | FooterDensity::CheckinsIcon
         | FooterDensity::ShortSlots
-        | FooterDensity::CountsOnly => "Herdr: hc not found",
+        | FooterDensity::CountsOnly
+        | FooterDensity::Condensed
+        | FooterDensity::ShortTitle => "Herdr: hc not found",
         FooterDensity::WholeWords => "hc not found",
     }
 }
 
-fn footer_action_row(narrow: bool, wrap: bool) -> Div {
+fn footer_action_row(narrow: bool, stacked: bool) -> Div {
     div()
         .flex()
         .items_center()
         .min_w_0()
         .max_w_full()
         .gap(px(if narrow { 4. } else { 10. }))
-        .when(wrap, Styled::flex_wrap)
+        .when(stacked, Styled::flex_wrap)
 }
 
 fn footer_button(
@@ -258,11 +263,11 @@ fn footer_button(
     label: String,
     state: crate::kit::State,
     narrow: bool,
-    wrap: bool,
+    stacked: bool,
 ) -> gpui::Stateful<Div> {
     crate::kit::secondary(t, id, label, state)
         .when(narrow, |b| b.px(px(4.)))
-        .when(wrap, |b| {
+        .when(stacked, |b| {
             b.max_w_full()
                 .whitespace_normal()
                 .h_auto()
@@ -380,7 +385,11 @@ impl Shell {
                 if detail {
                     format!("Coordinator: {name} · {}", link.route)
                 } else if let Some(message) = warning {
-                    format!("{name} · {message}")
+                    if message.starts_with('“') && self.answer_names(root, name) {
+                        message
+                    } else {
+                        format!("{name} · {message}")
+                    }
                 } else {
                     format!("Coordinator: {name}")
                 }
@@ -467,7 +476,6 @@ impl Shell {
         &self,
         root: &Path,
         fit: FooterFit,
-        wrap: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> Option<Div> {
@@ -484,9 +492,10 @@ impl Shell {
             )));
         }
         let narrow = self.narrow_window();
-        let action_row = || footer_action_row(narrow, wrap);
-        let button =
-            |id, label: &str, state| footer_button(t, id, label.to_owned(), state, narrow, wrap);
+        let action_row = || footer_action_row(narrow, fit.stacked);
+        let button = |id, label: &str, state| {
+            footer_button(t, id, label.to_owned(), state, narrow, fit.stacked)
+        };
         if let Some(progress) = self.progress(link) {
             return Some(action_row().child(button(
                 "repo-progress",

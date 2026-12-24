@@ -11,18 +11,21 @@ pub(super) use jump::Jump;
 
 fn counts(t: Theme, d: &Diagram) -> Div {
     let mut chips = div().flex().flex_none().items_center().gap_2().text_xs();
-    for state in Status::DISPLAY_ORDER {
-        let label = state.label();
-        let color = t.color(state);
+    for state in diagram_display_order() {
         let count = d.cards.iter().filter(|c| c.state == state).count();
+        if count == 0 && state == Backlog {
+            continue;
+        }
+        let label = state.label();
+        let color = diagram_color(t, state);
         let bracket = Theme::count_bracket(count);
         let text = format!("{label} {bracket}");
-        let tinted = count > 0 && state != Status::Closed;
-        let (mark, chip) = if tinted {
-            (t.state_mark_sized(state, 11.), t.pill(color))
+        let tinted = count > 0 && state != Work(Status::Closed);
+        let (mark_color, chip) = if tinted {
+            (color, t.pill(color))
         } else {
             (
-                Theme::state_mark_colored(state, t.muted, 11.),
+                t.muted,
                 div().flex().items_center().text_color(rgb(t.muted)),
             )
         };
@@ -32,9 +35,10 @@ fn counts(t: Theme, d: &Diagram) -> Div {
             .gap(px(4.))
             .id(label)
             .aria_label(text.clone())
-            .child(mark)
+            .child(diagram_mark(state, mark_color, 11.))
             .child(count.to_string())
-            .map(crate::hit!(format!("Graph count {label}")));
+            .map(crate::hit!(format!("Graph count {label}")))
+            .map(crate::hit!(format!("Graph count {text}")));
         chips = chips.child(chip.tooltip(move |_, cx| cx.new(|_| Tip(text.clone(), t)).into()));
     }
     chips

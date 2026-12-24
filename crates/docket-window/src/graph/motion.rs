@@ -1,5 +1,5 @@
 //! Integer milliseconds and percent opacity; the shell supplies one clock per frame.
-use super::Status;
+use super::{Backlog, DiagramState, Status, Work};
 use std::time::{Duration, Instant};
 
 const BREATH_MS: u64 = 3600;
@@ -18,12 +18,12 @@ pub(super) enum Motion {
     Settle(Instant),
 }
 
-pub(super) fn motion(state: Status, go: bool, closed_at: Option<Instant>) -> Motion {
+pub(super) fn motion(state: DiagramState, go: bool, closed_at: Option<Instant>) -> Motion {
     match state {
-        Status::Building => Motion::Running,
-        Status::Ready if go => Motion::Waiting,
-        Status::Closed => closed_at.map_or(Motion::Still, Motion::Settle),
-        Status::Ready | Status::Blocked | Status::Stalled => Motion::Still,
+        Work(Status::Building) => Motion::Running,
+        Work(Status::Ready) if go => Motion::Waiting,
+        Work(Status::Closed) => closed_at.map_or(Motion::Still, Motion::Settle),
+        Work(Status::Ready | Status::Blocked | Status::Stalled) | Backlog => Motion::Still,
     }
 }
 
@@ -85,8 +85,8 @@ pub(super) struct Playback {
 }
 
 impl Playback {
-    fn closure(&mut self, id: &str, state: Status, now: Instant) -> Option<Instant> {
-        if matches!(state, Status::Closed) {
+    fn closure(&mut self, id: &str, state: DiagramState, now: Instant) -> Option<Instant> {
+        if matches!(state, Work(Status::Closed)) {
             if self.open.remove(id) {
                 self.closing.insert(id.to_owned(), now);
             }
@@ -176,13 +176,16 @@ mod tests {
 
     #[test]
     fn closure_requires_a_visible_predecessor_and_does_not_restart() {
-        let mut playback = Playback::default();
         let now = Instant::now();
         let next = now + FRAME;
-        assert_eq!(playback.closure("id", Status::Closed, now), None);
-        assert_eq!(playback.closure("id", Status::Ready, now), None);
-        assert_eq!(playback.closure("id", Status::Closed, now), Some(now));
-        assert_eq!(playback.closure("id", Status::Closed, next), Some(now));
+        for open in [Work(Status::Ready), Backlog] {
+            let mut playback = Playback::default();
+            let closed = Work(Status::Closed);
+            assert_eq!(playback.closure("id", closed, now), None);
+            assert_eq!(playback.closure("id", open, now), None);
+            assert_eq!(playback.closure("id", closed, now), Some(now));
+            assert_eq!(playback.closure("id", closed, next), Some(now));
+        }
     }
 
     #[test]
@@ -200,12 +203,13 @@ mod tests {
     fn only_work_and_new_closures_request_frames() {
         let now = Instant::now();
         for (state, go, closed_at, expected) in [
-            (Status::Building, false, None, Motion::Running),
-            (Status::Ready, true, None, Motion::Waiting),
-            (Status::Ready, false, None, Motion::Still),
-            (Status::Blocked, true, None, Motion::Still),
-            (Status::Closed, false, None, Motion::Still),
-            (Status::Closed, false, Some(now), Motion::Settle(now)),
+            (Work(Status::Building), false, None, Motion::Running),
+            (Work(Status::Ready), true, None, Motion::Waiting),
+            (Work(Status::Ready), false, None, Motion::Still),
+            (Work(Status::Blocked), true, None, Motion::Still),
+            (Backlog, false, None, Motion::Still),
+            (Work(Status::Closed), false, None, Motion::Still),
+            (Work(Status::Closed), false, Some(now), Motion::Settle(now)),
         ] {
             let kind = motion(state, go, closed_at);
             assert_eq!(kind, expected);
