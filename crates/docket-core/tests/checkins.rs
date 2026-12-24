@@ -27,11 +27,11 @@ mod tests {
             attempt_id: attempt_id.into(),
             generation,
             target_sha: NEW.into(),
-            running_sha: if stage == Stage::Current {
+            running_sha: Some(if stage == Stage::Current {
                 NEW.into()
             } else {
                 OLD.into()
-            },
+            }),
             observed_at: observed_at.into(),
             window_open: true,
             stage,
@@ -92,7 +92,7 @@ mod tests {
         assert_eq!(late_outcome, Outcome::DelayedFailureIgnored);
         assert_eq!(kept.stage, Stage::Current);
         assert_eq!(kept.generation, 15);
-        assert_eq!(kept.running_sha, NEW);
+        assert_eq!(kept.running_sha.as_deref(), Some(NEW));
         let now: Timestamp = "2026-12-17T20:02:00Z".parse().expect("ts");
         assert_eq!(kept.effective_status(now), EffectiveStatus::Current);
         assert_eq!(
@@ -277,6 +277,34 @@ mod tests {
     }
 
     #[test]
+    fn unknown_running_revision_is_accepted_and_never_reads_as_still_on_target() {
+        let mut reg = Registry::default();
+        let now: Timestamp = "2026-12-17T20:02:00Z".parse().expect("ts");
+        let mut unknown = report(
+            "birch-mac",
+            "att-unknown",
+            15,
+            Stage::Failed,
+            Some(ErrorCode::Build),
+            "2026-12-17T20:01:00Z",
+        );
+        unknown.running_sha = None;
+        let (_, entry) = reg.apply(&unknown).expect("null running revision is valid");
+        assert_eq!(entry.running_sha, None);
+        assert_eq!(
+            entry.detail_message(now).as_deref(),
+            Some("Update failed: build. Running revision unknown. Retrying.")
+        );
+        let wire = serde_json::to_string(&unknown).expect("json");
+        let older_sender = wire.replace("\"running_sha\":null,", "");
+        let older: CheckinReport = serde_json::from_str(&older_sender).expect("field is optional");
+        assert_eq!(older.running_sha, None);
+        let explicit = wire.replace("\"target_sha\"", "\"running_sha\":null,\"target_sha\"");
+        let explicit: CheckinReport = serde_json::from_str(&explicit).expect("null reads");
+        assert_eq!(explicit.running_sha, None);
+    }
+
+    #[test]
     fn rejects_malformed_payloads() {
         let mut reg = Registry::default();
         let base = report(
@@ -297,7 +325,7 @@ mod tests {
         assert!(reg.apply(&bad_sha).is_err());
 
         let mut zero_sha = base.clone();
-        zero_sha.running_sha = "0".repeat(40);
+        zero_sha.running_sha = Some("0".repeat(40));
         assert!(reg.apply(&zero_sha).is_err());
 
         let mut bad_gen = base.clone();

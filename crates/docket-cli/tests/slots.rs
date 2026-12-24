@@ -991,6 +991,48 @@ mod tests {
         assert_eq!(read(&home, &root).granted[0].job, "fix_round");
     }
 
+    /// An open Go ticket whose loop sits at stage `end` after `retire --keep`,
+    /// with no build, hold, pull, step or question, is startable work.
+    #[test]
+    fn an_open_go_ticket_left_at_stage_end_by_retire_keep_gets_a_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        let root = home.join("repo");
+        project(&home, &root, "ex");
+        configure(&home, &[&root], "[builds]\nglobal = 2\n");
+        herdr(&home, &[]);
+        let ticket = go(&home, &root, &[]);
+        let grant = read(&home, &root).granted[0].id.to_string();
+        ok(&home, &root, &["slot", "redeem", &ticket, "new", &grant]);
+        launch_turn(&home, &ticket, "working", 42, 0, Some(&grant));
+        assert_eq!(read(&home, &root).running, Some(1));
+        launch_turn(&home, &ticket, "done", 42, 1, Some(&grant));
+        read(&home, &root);
+        ok(&home, &root, &["slot", "ask", &ticket, "fix_round"]);
+        let round = read(&home, &root).granted[0].id.to_string();
+        ok(
+            &home,
+            &root,
+            &["slot", "redeem", &ticket, "fix_round", &round],
+        );
+        launch_turn(&home, &ticket, "working", 42, 2, Some(&round));
+        assert_eq!(read(&home, &root).running, Some(1));
+        launch_turn(&home, &ticket, "done", 42, 3, Some(&round));
+        read(&home, &root);
+        herdr(&home, &[]);
+        build_loop(
+            &root,
+            &ticket,
+            &format!("feat/{ticket}"),
+            &home.join("gone"),
+            "866e108aaea2865ea736562e48ab9b2b19b5f1df",
+            "- Stage log: {\"at\":\"2026-01-02T00:00:00Z\",\"kind\":\"stage\",\"to\":\"end\",\"evidence\":\"retire --keep follow-up\"}\n",
+        );
+        let shown = read(&home, &root);
+        assert_eq!(tickets(&shown.granted), [ticket.as_str()], "{shown:?}");
+        assert_eq!(shown.granted[0].job, "new", "{shown:?}");
+    }
+
     #[test]
     fn a_build_prepared_after_retiring_a_legacy_paused_build_ranks_as_new() {
         let dir = tempfile::tempdir().unwrap();

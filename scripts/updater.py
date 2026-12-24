@@ -22,7 +22,7 @@ import sys
 import tempfile
 import uuid
 
-from enrollment import consent_lock, grant, identity, locked_install, read, registration, validate, write
+from enrollment import consent_lock, toolchain_path, grant, identity, locked_install, read, registration, validate, write
 from mac.install import installed_cli, stage_bundle
 from managed import bind, check_bindings, inventory, legacy, manifest, prepare, register, rollback_bindings
 
@@ -75,7 +75,8 @@ def build(source, folder, target, components, preflight, *, cargo, token):
         checkout = Path(scratch) / 'source'
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
         env.update(DOCKET_SOURCE_SHA=target.revision, DOCKET_UPDATE_BUILD=folder.name,
-                   CARGO_TARGET_DIR=str(Path(scratch) / 'target'))
+                   CARGO_TARGET_DIR=str(Path(scratch) / 'target'),
+                   PATH=toolchain_path(cargo, os.environ.get('PATH', '')))
 
         def run(*args, cwd=checkout):
             try:

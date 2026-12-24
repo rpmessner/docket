@@ -589,8 +589,12 @@ class ScheduleRollout(unittest.TestCase):
         self.tools = self.home / 'tools'
         self.tools.mkdir()
         cargo = self.tools / 'cargo'
+        rustc = self.tools / 'rustc'
+        rustc.write_text('#!/bin/sh\necho rustc 1.0\n')
+        rustc.chmod(0o700)
         cargo.write_text('''#!/bin/sh
 set -eu
+test "${1:-}" = --version && exit 0
 test "$1 $2 $3 $4 $5 $7" = 'install --path crates/docket-cli --locked --root --force'
 test "$(git rev-parse HEAD)" = "$DOCKET_SOURCE_SHA"
 cat > "$6/bin/docket" <<EOF
@@ -1022,7 +1026,7 @@ sys.exit(2)
         next_proxy = self.tools / 'next-rustup-proxy'
         next_proxy.write_text('''#!/bin/sh
 set -eu
-test "$PATH" = /usr/bin:/bin:/usr/sbin:/sbin
+test "$PATH" = "$(dirname "$0"):/usr/bin:/bin:/usr/sbin:/sbin"
 test "$1 $2 $3 $4 $5 $7" = 'install --path crates/docket-cli --locked --root --force'
 test "$(git rev-parse HEAD)" = "$DOCKET_SOURCE_SHA"
 printf '%s\\n' "$DOCKET_SOURCE_SHA" > "$HOME/cargo-ran"
@@ -1052,7 +1056,7 @@ exit 23
         machine, = registry['machines']
         self.assertEqual((machine['stage'], machine['error_code']), ('failed', 'build'))
         log = Path(plist['StandardErrorPath']).read_text()
-        self.assertIn("cargo' install --path crates/docket-cli --locked", log)
+        self.assertIn('cargo install --path crates/docket-cli --locked', log.replace("'", ''))
         self.assertIn('error: fixture build stopped', log)
         for secret in (token, 'fixture-env-token', 'fixture-password', 'fixture-query'):
             self.assertNotIn(secret, log)
@@ -1547,6 +1551,24 @@ class CheckinFlow(Fixture):
         status = json.loads((update_root() / 'schedule-status.json').read_text())
         self.assertEqual(status['status'], 'current')
         self.assertIn('bad desktop check-in reply: invalid herdr exec stdout encoding', diagnostic.getvalue())
+
+    def test_checkin_before_any_activation_does_not_claim_the_candidate_as_running(self):
+        revoke(update_root())
+        enroll(update_root(), desktop=dict(name='desktop', id='desk-1'), alias='birch-mac')
+        self.git('branch', '-M', 'main')
+        received = []
+        poller = SchedulePoller(
+            Path(os.environ['DOCKET_TEST_CLI']), update_root(), self.source, self, self,
+            receipt_reader=lambda _desktop: self.target,
+            platform='linux', os_runner=self.starts.append,
+            checkin_sender=lambda _desktop, report: received.append(report),
+        )
+        with patch.object(self, 'stage', side_effect=RuntimeError('build failed')):
+            poller.trigger('timer')
+        self.assertFalse(self.active.exists())
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0]['target_sha'], self.target.revision)
+        self.assertIsNone(received[0]['running_sha'])
 
     def test_delayed_failure_after_recovery_keeps_current_on_desktop(self):
         cli = Path(os.environ['DOCKET_TEST_CLI'])
