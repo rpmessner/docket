@@ -1219,6 +1219,7 @@ fn turn_evidence<'a>(
         };
     }
     if record.state == State::Starting
+        && !seen.owner_stopped.contains(ticket)
         && startup.is_some_and(|turn| record.terminal_turn.as_ref() == Some(turn))
     {
         return TurnEvidence::StillStarting;
