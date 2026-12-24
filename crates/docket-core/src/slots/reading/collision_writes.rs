@@ -171,7 +171,7 @@ fn write(current: bool) -> Vec<WaitLine> {
                 if prior.is_none_or(|before| !exact(before, &score)) {
                     let mut line =
                         WaitLine::new(now, Line::Collision, "docket", TICKET, JobKind::New);
-                    line.collision = Some(score);
+                    line.collision = Some(Box::new(score));
                     history.push(line);
                 }
             }
