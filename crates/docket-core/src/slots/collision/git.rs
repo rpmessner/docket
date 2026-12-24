@@ -239,7 +239,7 @@ fn build_roster(
         }
     }
     let tip = snapshot.tip.as_deref();
-    let built = parallel_map(&jobs, |(tree, id)| {
+    let built = parallel_map(Limit::machine(), &jobs, |(tree, id)| {
         build_files(tree, common_dir, tip, loop_records.get(id.as_str()), roster)
     });
     for ((tree, id), mut build) in jobs.into_iter().zip(built) {
@@ -277,12 +277,72 @@ fn build_roster(
     }
 }
 
-/// Run `work` on every item on up to 16 threads; results keep the items' order.
-fn parallel_map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(4, 16));
+/// Concurrent checkout reads allowed across every project of one run.
+struct Limit {
+    free: std::sync::Mutex<usize>,
+    freed: std::sync::Condvar,
+    size: usize,
+}
+
+impl Limit {
+    fn new(size: usize) -> Self {
+        let size = size.max(1);
+        Self {
+            free: std::sync::Mutex::new(size),
+            freed: std::sync::Condvar::new(),
+            size,
+        }
+    }
+
+    /// `min(8, cores / 2)`, at least 1: the owner's desktop froze under process storms.
+    fn machine() -> &'static Self {
+        static LIMIT: std::sync::LazyLock<Limit> = std::sync::LazyLock::new(|| {
+            Limit::new(std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).min(8)))
+        });
+        &LIMIT
+    }
+
+    fn hold(&self) -> Permit<'_> {
+        let mut free = self
+            .free
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *free == 0 {
+            free = self
+                .freed
+                .wait(free)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        *free = free.saturating_sub(1);
+        Permit(self)
+    }
+}
+
+struct Permit<'a>(&'a Limit);
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        let mut free = self
+            .0
+            .free
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *free = free.saturating_add(1);
+        drop(free);
+        self.0.freed.notify_one();
+    }
+}
+
+/// Run `work` on every item, holding one of `limit`'s permits while each runs;
+/// results keep the items' order.
+fn parallel_map<T: Sync, R: Send>(
+    limit: &Limit,
+    items: &[T],
+    work: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads.min(items.len()))
+        let workers: Vec<_> = (0..limit.size.min(items.len()))
             .map(|_| {
                 scope.spawn(|| {
                     let mut mine = Vec::new();
@@ -291,6 +351,7 @@ fn parallel_map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) ->
                         let Some(item) = items.get(at) else {
                             break mine;
                         };
+                        let _permit = limit.hold();
                         mine.push((at, work(item)));
                     }
                 })
@@ -680,13 +741,41 @@ mod tests {
 
     #[test]
     fn parallel_map_keeps_the_order_of_its_items() {
+        let limit = Limit::new(4);
         let items: Vec<u64> = (0..200).collect();
-        let out = parallel_map(&items, |n| {
+        let out = parallel_map(&limit, &items, |n| {
             std::thread::sleep(Duration::from_micros(200 * (n % 7)));
             n * 2
         });
         assert_eq!(out, items.iter().map(|n| n * 2).collect::<Vec<_>>());
-        assert_eq!(parallel_map::<u64, u64>(&[], |n| *n), Vec::<u64>::new());
+        assert_eq!(
+            parallel_map::<u64, u64>(&limit, &[], |n| *n),
+            Vec::<u64>::new()
+        );
+    }
+
+    #[test]
+    fn one_limit_bounds_the_reads_of_every_project() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let limit = Limit::new(3);
+        let live = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let items: Vec<u64> = (0..40).collect();
+        std::thread::scope(|scope| {
+            for _project in 0..6 {
+                scope.spawn(|| {
+                    parallel_map(&limit, &items, |_| {
+                        let now = live.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(1));
+                        live.fetch_sub(1, Ordering::SeqCst);
+                    });
+                });
+            }
+        });
+        assert_eq!(live.load(Ordering::SeqCst), 0);
+        let peak = peak.load(Ordering::SeqCst);
+        assert!((2..=3).contains(&peak), "peak {peak}");
     }
 
     #[test]
