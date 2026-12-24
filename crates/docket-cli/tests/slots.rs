@@ -752,8 +752,9 @@ mod tests {
         );
         assert!(unknown.iter().all(|blocker| blocker.source != candidate));
         assert_eq!(
-            observed_verdict(&home, HistoryEvent::Collision, &candidate).as_ref(),
-            Some(&blocked.collision_waits[&candidate])
+            observed_verdict(&home, HistoryEvent::Collision, &candidate),
+            Some(blocked.collision_waits[&candidate].clone().compacted()),
+            "the history keeps blockers as sources only"
         );
         git(&root, &["worktree", "remove", tree.to_str().unwrap()]);
         assert!(
@@ -2466,11 +2467,11 @@ mod tests {
             tickets(&read(&home, &root).granted),
             tickets(&scored.granted)
         );
+        // A roster missing for less than five minutes is not a change of
+        // verdict: the history keeps the last real one.
         assert_eq!(
             observed_verdict(&home, HistoryEvent::Collision, &id),
-            Some(CollisionVerdict::UnavailableRoster {
-                missing: [Missing::PullRoster].into()
-            })
+            Some(CollisionVerdict::Clear)
         );
     }
 

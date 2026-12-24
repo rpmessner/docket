@@ -266,6 +266,82 @@ pub enum CollisionVerdict {
 }
 
 impl CollisionVerdict {
+    /// Whether a history line for `other` already says what this verdict
+    /// says: the same kind, start permission, missing evidence and set of
+    /// blocking sources. Heads and paths move with every sibling push and
+    /// don't count.
+    #[must_use]
+    pub fn same_logged(&self, other: &Self) -> bool {
+        let sources = |blockers: &[Blocker]| -> BTreeSet<String> {
+            blockers.iter().map(|b| b.source.clone()).collect()
+        };
+        match (self, other) {
+            (Self::Clear, Self::Clear) => true,
+            (
+                Self::ExactOverlap { blockers, unknown },
+                Self::ExactOverlap {
+                    blockers: other_blockers,
+                    unknown: other_unknown,
+                },
+            ) => {
+                sources(blockers) == sources(other_blockers)
+                    && sources(unknown) == sources(other_unknown)
+            }
+            (
+                Self::UnknownFootprint {
+                    candidate,
+                    blockers,
+                },
+                Self::UnknownFootprint {
+                    candidate: other_candidate,
+                    blockers: other_blockers,
+                },
+            ) => candidate == other_candidate && sources(blockers) == sources(other_blockers),
+            (Self::UnavailableRoster { missing }, Self::UnavailableRoster { missing: other }) => {
+                missing == other
+            }
+            _ => false,
+        }
+    }
+
+    /// Only the pull roster is missing, which a forge hiccup or a reader that
+    /// hasn't refreshed it yet causes. A spell of this is not a change until
+    /// it lasts.
+    #[must_use]
+    pub fn roster_only_missing(&self) -> bool {
+        matches!(self, Self::UnavailableRoster { missing } if *missing == BTreeSet::from([Missing::PullRoster]))
+    }
+
+    /// Blockers as sources only, so a history line stays small. Start
+    /// permission and the kind are unchanged.
+    #[must_use]
+    pub fn compacted(self) -> Self {
+        let sources = |blockers: Vec<Blocker>| -> Vec<Blocker> {
+            blockers
+                .into_iter()
+                .map(|blocker| Blocker {
+                    source: blocker.source,
+                    head: None,
+                    paths: BTreeSet::new(),
+                })
+                .collect()
+        };
+        match self {
+            Self::ExactOverlap { blockers, unknown } => Self::ExactOverlap {
+                blockers: sources(blockers),
+                unknown: sources(unknown),
+            },
+            Self::UnknownFootprint {
+                candidate,
+                blockers,
+            } => Self::UnknownFootprint {
+                candidate,
+                blockers: sources(blockers),
+            },
+            other @ (Self::Clear | Self::UnavailableRoster { .. }) => other,
+        }
+    }
+
     pub(super) fn permits_start(&self) -> bool {
         match self {
             Self::Clear => true,
@@ -294,14 +370,23 @@ pub struct CollisionObservation {
 }
 
 impl CollisionObservation {
-    /// Time and target-tip changes alone don't create another history line.
+    /// Whether the fields a replay reads are the same. A replay reads only
+    /// the target, footprint, overlaps and handed-off head of an observation,
+    /// never its verdict. Time and target-tip changes alone aren't a change.
     #[must_use]
     pub fn same_outcome(&self, other: &Self) -> bool {
         self.target == other.target
             && self.footprint == other.footprint
             && self.handed_off_head == other.handed_off_head
             && self.confirmed_overlaps == other.confirmed_overlaps
-            && self.verdict == other.verdict
+    }
+
+    /// The observation as a history line keeps it: the verdict's blockers as
+    /// sources only. Everything a replay reads is kept as is.
+    #[must_use]
+    pub fn compacted(mut self) -> Self {
+        self.verdict = self.verdict.compacted();
+        self
     }
 }
 
