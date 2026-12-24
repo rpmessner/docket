@@ -27,7 +27,7 @@ from managed import HandInstall, LegacyHistoryError
 from removal import closed_window
 import schedule_os
 import signal
-from updater import RollbackFailed, Target, Updater, Waiting
+from updater import InstallLockBusy, RollbackFailed, Target, Updater, Waiting
 from updater_hc import DesktopUnreachable, MalformedReceipt, exec_json
 from updater_checkins import (
     PendingReports, build_report, classify_worker_outcome,
@@ -343,6 +343,8 @@ class SchedulePoller:
         if isinstance(self.last_error, MalformedReceipt):
             payload['last_error'] = str(self.last_error)
             print(f'desktop receipt rejected: {self.last_error}', file=sys.stderr)
+        elif isinstance(self.last_error, InstallLockBusy):
+            payload['last_error'] = str(self.last_error)
         previous = read_schedule_status(self.root) or {}
         diagnostic = None
         if self.status == 'hand install' and isinstance(self.last_error, HandInstall):
@@ -380,7 +382,7 @@ class SchedulePoller:
                     payload['consumer'] = self.worker.blocking_consumer
             elif self.worker.state == 'Retry' and self.worker.failure is not None:
                 stage, error = self.worker.failure
-                if not isinstance(error, HandInstall):
+                if not isinstance(error, (HandInstall, InstallLockBusy)):
                     stage_map = {
                         'Building': 'build',
                         'Checking': 'check',
@@ -397,9 +399,15 @@ class SchedulePoller:
 
     def _set_worker_status(self, worker_state):
         self.status = worker_state.lower()
-        if self.worker.failure and isinstance(self.worker.failure[1], HandInstall):
-            self.status = 'hand install'
-            self.last_error = self.worker.failure[1]
+        if self.worker.failure is not None:
+            _, error = self.worker.failure
+            if isinstance(error, HandInstall):
+                self.status = 'hand install'
+                self.last_error = error
+            elif isinstance(error, InstallLockBusy):
+                self.last_error = error
+                # Keep the ready marker and its age so the next poll can reuse the build.
+                self.status = 'ready' if self.worker.state == 'Ready' else str(error)
 
     def sync(self):
         self.last_error = None
@@ -502,8 +510,10 @@ class SchedulePoller:
             return
         if worker_state == 'NotEnrolled' or self.status == 'hand install':
             return
+        if isinstance(self.last_error, InstallLockBusy):
+            return
         active = _active_target(self.root)
-        running_sha = active.revision if active is not None else candidate.revision
+        running_sha = active.revision if active is not None else None
         if rollback_failed:
             stage, error_code = 'failed', 'rollback'
         elif self.state == 'Incompatible':

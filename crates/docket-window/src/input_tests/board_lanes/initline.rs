@@ -90,15 +90,24 @@ echo "$3" > "$TMPDIR/started""#,
 }
 
 fn fixture(view: &str, width: f32, selection: usize, before: bool) -> Session {
+    fixture_with(DATA, view, width, selection, before)
+}
+
+fn fixture_with(
+    mut data: [super::Epic<'static>; 6],
+    view: &str,
+    width: f32,
+    selection: usize,
+    before: bool,
+) -> Session {
     let height = match (view, width, before) {
-        ("line", 658., false) => 880.,
-        ("line", 658., true) => 754.,
-        ("line", _, false) => 865.,
-        ("line", _, true) => 795.,
+        ("line", 658., false) => 1040.,
+        ("line", 658., true) => 914.,
+        ("line", _, false) => 1025.,
+        ("line", _, true) => 955.,
         ("compact" | "lanes", _, _) => 800.,
         _ => 900.,
     };
-    let mut data = DATA;
     data.swap(1, 4);
     let rows = view == "lanes";
     let mut s = sample_with(
@@ -343,5 +352,59 @@ fn verify_action(s: &mut Session, i: usize) {
     s.bounds(&format!("Focus {} coordinator", DATA[i].1));
     if i != 1 {
         fs::remove_file(env::temp_dir().join("started")).unwrap();
+    }
+}
+
+const LONG: [super::Epic<'static>; 6] = {
+    let mut data = DATA;
+    data[1].1 = "Search archived projects across every remote workspace";
+    data[3].1 = "Review notifications and quiet hours for shared workspaces";
+    data
+};
+
+// Where the epic title does not fit the footer row the button says "epic"; where
+// not even that fits the footer stacks and shows the title. Never a clipped title.
+// The label is only ever the whole title or the word, so no ellipsis or doubled space.
+#[test]
+fn epic_button_says_epic_when_the_title_does_not_fit() {
+    if !crate::input_tests::wake::isolated_case(
+        "initline-epic-word",
+        "input_tests::board_lanes::initline::epic_button_says_epic_when_the_title_does_not_fit",
+    ) {
+        return;
+    }
+    fakes();
+    let mut seen = std::collections::BTreeSet::new();
+    for (verb, i) in [("Focus", 1usize), ("Start", 3)] {
+        let title = LONG[i].1;
+        for width in [600., 620., 640., 658., 660., 1198.] {
+            let mut s = fixture_with(LONG, "coverage", width, i, false);
+            let footer = s.bounds("footer panel");
+            let word = s.visible(&format!("{verb} epic coordinator"));
+            let how = if word {
+                "epic"
+            } else if footer.size.height > gpui::px(60.) {
+                // Stacked: the plain button carries the whole title on its own.
+                "stacked"
+            } else {
+                // Roomy: the plain button already holds the whole title.
+                assert!(width > 1000., "{verb} {width}: {footer:?}");
+                "plain"
+            };
+            let button = s.bounds(
+                if word {
+                    format!("{verb} epic coordinator")
+                } else {
+                    format!("{verb} {title} coordinator")
+                }
+                .as_str(),
+            );
+            assert!(button.right() <= footer.right() && button.left() >= footer.left());
+            seen.insert((verb, how));
+        }
+    }
+    // The rule is exercised on every branch for both verbs.
+    for (verb, how) in [("Focus", "epic"), ("Focus", "stacked"), ("Start", "epic")] {
+        assert!(seen.contains(&(verb, how)), "{verb} never {how}");
     }
 }

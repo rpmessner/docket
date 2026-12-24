@@ -432,6 +432,7 @@ fn read(
             working: &sight.working,
             live_builds: &sight.live_builds,
             running: &sight.running,
+            owner_stopped: &BTreeSet::new(),
             startable: &sight.startable,
             specified: &BTreeSet::new(),
             staying: &sight.staying,

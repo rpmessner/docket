@@ -129,7 +129,7 @@ pub fn run(
             if let Some(status) = child.try_wait()? {
                 break status;
             }
-            thread::sleep(remaining()?.min(Duration::from_millis(2)));
+            thread::sleep(remaining()?.min(Duration::from_micros(200)));
         };
         Ok(Output {
             status,

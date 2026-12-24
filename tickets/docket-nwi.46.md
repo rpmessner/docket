@@ -2,7 +2,7 @@
 id: docket-nwi.46
 title: "Builds paused by an owner stop keep their slots and freeze the queue"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #561 as da70e6da0be303563c95ea115c11ee4e71e6e39f"
+stage: "end"
 ---
 
 ## For you

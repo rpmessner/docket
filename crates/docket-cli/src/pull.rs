@@ -205,9 +205,8 @@ fn read_changes<'a>(store: &Store<'_>, url: &str, fields: &str, live: &'a Live) 
     }
 }
 
-fn lookup(url: &str) -> Result<Lookup, Verdict> {
-    let store = resolve(url)?;
-    let fields = if store.has_type_rule() {
+fn live_fields(store: &Store<'_>) -> &'static str {
+    if store.has_type_rule() {
         "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup,changedFiles,baseRefOid,body"
     } else if store.is_linked() {
         "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup"
@@ -215,7 +214,86 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
         "url,state,headRefOid,headRefName,baseRefName,statusCheckRollup,changedFiles"
     } else {
         "url,state,headRefOid,headRefName,baseRefName"
+    }
+}
+
+fn open_verdict(store: &Store<'_>, live: &Live, fields: &str) -> Result<Allowed, Refused> {
+    let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
+    let freshness = || {
+        let checks = evaluate_checks(rollup);
+        let base = if checks == CheckStatus::Passed {
+            read_base_freshness(store, &live.head_ref_oid)
+        } else {
+            BaseFreshness::Unavailable
+        };
+        LiveCheck { checks, base }
     };
+    let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
+    store.merge_verdict(
+        head,
+        freshness,
+        || read_live_base_tip(store, head.base),
+        rollup,
+        || read_changes(store, &live.url, fields, live),
+    )
+}
+
+/// Read the verdict without the ordinary CLI lookup's finish notices or hold cleanup.
+/// Never interpret a verdict for a different listed head as an invitation to approve.
+pub(super) fn inbox_needs_approval(
+    store: &Store<'_>,
+    row: &docket_core::owner_ops::pull_listing::PullMetadata,
+) -> Result<bool, Verdict> {
+    if store
+        .provenance_pull(&row.head_ref_oid, &row.head_ref_name, &row.base_ref_name)
+        .is_ok()
+    {
+        return Ok(false);
+    }
+    let fields = live_fields(store);
+    let live = if store.has_type_rule() || store.rules().records_merge().is_some() {
+        let live = read_live(store, &row.url, fields)?;
+        if live.url != row.url
+            || live.head_ref_oid != row.head_ref_oid
+            || live.head_ref_name != row.head_ref_name
+            || live.base_ref_name != row.base_ref_name
+            || live
+                .base_ref_oid
+                .as_ref()
+                .is_some_and(|oid| oid != &row.base_ref_oid)
+        {
+            return Err(Verdict::Unavailable);
+        }
+        live
+    } else {
+        // The open listing already pins all inputs used by the ordinary verdict.
+        Live {
+            url: row.url.clone(),
+            state: "OPEN".into(),
+            head_ref_oid: row.head_ref_oid.clone(),
+            head_ref_name: row.head_ref_name.clone(),
+            base_ref_name: row.base_ref_name.clone(),
+            status_check_rollup: Some(row.check_rollup()),
+            changed_files: None,
+            base_ref_oid: None,
+            body: None,
+        }
+    };
+    match live.state.as_str() {
+        "CLOSED" | "MERGED" => return Ok(false),
+        "OPEN" => (),
+        _ => return Err(Verdict::Unavailable),
+    }
+    match open_verdict(store, &live, fields) {
+        Ok(_) | Err(Refused::Blocked(_)) => Ok(false),
+        Err(Refused::Verdict(Verdict::Missing | Verdict::Stale)) => Ok(true),
+        Err(Refused::Verdict(reason)) => Err(reason),
+    }
+}
+
+fn lookup(url: &str) -> Result<Lookup, Verdict> {
+    let store = resolve(url)?;
+    let fields = live_fields(&store);
     let started = std::time::SystemTime::now();
     let live = read_live(&store, url, fields)?;
     if live.url != url {
@@ -223,39 +301,20 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
     }
     let mut blockers = None;
     let (reason, approved_at, approved_head) = match live.state.as_str() {
-        "OPEN" => {
-            let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
-            let freshness = || {
-                let checks = evaluate_checks(rollup);
-                let base = if checks == CheckStatus::Passed {
-                    read_base_freshness(&store, &live.head_ref_oid)
-                } else {
-                    BaseFreshness::Unavailable
-                };
-                LiveCheck { checks, base }
-            };
-            let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
-            match store.merge_verdict(
-                head,
-                freshness,
-                || read_live_base_tip(&store, head.base),
-                rollup,
-                || read_changes(&store, url, fields, &live),
-            ) {
-                Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string()), None),
-                Ok(Allowed::Carried { head, at }) => {
-                    (Verdict::ApprovalCarried, Some(at.to_string()), Some(head))
-                }
-                Ok(Allowed::Records) => (Verdict::RecordsOnly, None, None),
-                Ok(Allowed::Personal) => (Verdict::TypePersonal, None, None),
-                Ok(Allowed::Prototyping) => (Verdict::TypePrototyping, None, None),
-                Err(Refused::Blocked(open)) => {
-                    blockers = Some(open);
-                    (Verdict::Blocked, None, None)
-                }
-                Err(Refused::Verdict(reason)) => (reason, None, None),
+        "OPEN" => match open_verdict(&store, &live, fields) {
+            Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string()), None),
+            Ok(Allowed::Carried { head, at }) => {
+                (Verdict::ApprovalCarried, Some(at.to_string()), Some(head))
             }
-        }
+            Ok(Allowed::Records) => (Verdict::RecordsOnly, None, None),
+            Ok(Allowed::Personal) => (Verdict::TypePersonal, None, None),
+            Ok(Allowed::Prototyping) => (Verdict::TypePrototyping, None, None),
+            Err(Refused::Blocked(open)) => {
+                blockers = Some(open);
+                (Verdict::Blocked, None, None)
+            }
+            Err(Refused::Verdict(reason)) => (reason, None, None),
+        },
         "CLOSED" | "MERGED" => {
             notify_finished(url);
             let _cleanup =

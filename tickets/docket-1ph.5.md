@@ -2,7 +2,7 @@
 id: docket-1ph.5
 title: "Phone inbox: answer questions and finish steps from the phone"
 type: feature
-status: open
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: ["docket-1ph.2","docket-1ph.3","docket-1ph.4"]
@@ -11,8 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
+closed: 2026-12-24
+close_reason: "merged #590 as 516188591a10d8e2d68710660ac005a625e655b3"
+stage: "end"
 ---
 
 ## For you

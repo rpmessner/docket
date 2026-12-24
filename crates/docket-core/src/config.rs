@@ -1,5 +1,6 @@
 mod branch_warnings;
 pub(crate) mod link;
+pub(crate) mod type_setting;
 use crate::{
     Repository, RepositoryError,
     repository::{invalid, io},
@@ -147,6 +148,12 @@ fn registry(dir: Option<&Path>) -> Result<Option<Vec<Registration>>, RepositoryE
     Ok(Some(repos))
 }
 
+fn is_project(repo: &Registration, main: &Path) -> bool {
+    repo.path.as_ref().is_some_and(|path| {
+        path.is_absolute() && path.canonicalize().is_ok_and(|path| path == main)
+    })
+}
+
 pub(crate) struct ProjectMergeSettings {
     pub kind: String,
     pub protected: Option<Vec<String>>,
@@ -161,11 +168,7 @@ fn read_project_merge_settings(main: &Path, dir: Option<&Path>) -> Option<Projec
     let Ok(Some(repos)) = registry(dir) else {
         return None;
     };
-    let mut matches = repos.into_iter().filter(|repo| {
-        repo.path.as_ref().is_some_and(|path| {
-            path.is_absolute() && path.canonicalize().is_ok_and(|path| path == main)
-        })
-    });
+    let mut matches = repos.into_iter().filter(|repo| is_project(repo, main));
     let repo = matches.next()?;
     if matches.next().is_some() {
         return None;
@@ -276,7 +279,10 @@ impl Repository {
         Ok(PathBuf::from(common.trim_end_matches('\n')))
     }
 
-    pub(crate) fn common_dir(root: &Path) -> Result<PathBuf, RepositoryError> {
+    /// Resolve the Git directory shared by all of a checkout's worktrees.
+    /// # Errors
+    /// Fails if Git cannot identify the checkout.
+    pub fn common_dir(root: &Path) -> Result<PathBuf, RepositoryError> {
         Self::git_path(root, "--git-common-dir")
     }
 

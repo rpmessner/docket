@@ -340,7 +340,7 @@ mod tests {
             let Slots::Ranked(reading) = slots else {
                 panic!("expected rank: {slots:?}");
             };
-            reading
+            *reading
         }
 
         fn grant_and_settle(&mut self) {
@@ -351,6 +351,46 @@ mod tests {
             assert_eq!(settled.lines, []);
             assert_eq!(settled.granted, first.granted);
         }
+    }
+
+    #[test]
+    fn window_read_forecasts_an_approval_without_logging_or_granting_it() {
+        use docket_core::slots::reading::Forecast;
+        let mut fixture = Fixture::new();
+        for (id, blocker) in [("app-2", "[]"), ("app-3", "[app-2]"), ("app-4", "[]")] {
+            let body = TICKET
+                .replace("id: app-1", &format!("id: {id}"))
+                .replace("blocked_by: []", &format!("blocked_by: {blocker}"))
+                // The Backlog, where an unapproved ticket waits for its Approve.
+                .replace("status: open", "status: deferred")
+                .replace("go: {by: owner, at: '2026-12-20T00:00:00Z'}\n", "")
+                // app-4 was kept in the Backlog, so no row asks about it.
+                .replace(
+                    "Body\n",
+                    if id == "app-4" {
+                        "Body\n\n## Notes\n- 2026-12-18 owner: Backlog\n"
+                    } else {
+                        "Body\n"
+                    },
+                );
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(fixture.root().join(format!("tickets/{id}.md")))
+                .expect("new ticket")
+                .write_all(body.as_bytes())
+                .expect("ticket");
+        }
+        fixture.grant_and_settle();
+        let before = fixture.history.read().expect("history");
+        let reading = fixture.read(1, vec![]);
+        assert_eq!(reading.forecast.get("app-2"), Some(&Forecast::Place(1)));
+        assert_eq!(reading.forecast.get("app-3"), Some(&Forecast::Blocked));
+        assert!(!reading.forecast.contains_key("app-1"));
+        assert!(!reading.forecast.contains_key("app-4"), "no row shows it");
+        assert_eq!(reading.lines, []);
+        assert_eq!(reading.waiting, []);
+        assert_eq!(fixture.history.read().expect("history"), before);
     }
 
     #[test]

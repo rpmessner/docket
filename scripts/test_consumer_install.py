@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from consumer_contract import declaration_version
 from mac.install import install
 
 
@@ -55,7 +56,14 @@ class ConsumerInstallTests(unittest.TestCase):
 
     def test_invalid_declarations_do_not_authorize_an_install(self):
         declaration = self.home / '.config/docket/consumer-contract/launcher.json'
-        for invalid in ('[1]', '{"version":true}', '{"version":1,"version":1}', '{"version":0}'):
+        for invalid in (
+            '[1]', '{"version":true}', '{"version":1,"version":1}', '{"version":0}',
+            '{"version":1,"issue_chat":"true","executable":"/bin/coordinator-start"}',
+            '{"version":1,"issue_chat":true,"executable":["/bin/coordinator-start"]}',
+            '{"version":1,"issue_chat":false,"issue_chat":true,"executable":"/bin/coordinator-start"}',
+            '{"version":1,"issue_chat":true,"executable":"/bin/coordinator-start","unknown":1}',
+            '{"version":1,"executable":"' + 'x' * 8192 + '"}',
+        ):
             with self.subTest(invalid=invalid):
                 declaration.write_text(invalid)
                 result = self.linux_install()
@@ -69,6 +77,21 @@ class ConsumerInstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
         self.assertEqual(self.cli.read_text(), 'new docket')
+
+    def test_full_launcher_declaration_allows_a_quiet_install(self):
+        declaration = self.home / '.config/docket/consumer-contract/launcher.json'
+        executable = '/opt/' + 'directory/' * 30 + 'coordinator-start'
+        declaration.write_text(f'{{"version":1,"issue_chat":true,"executable":"{executable}"}}')
+        self.assertEqual(declaration_version(declaration), 1)
+        result = self.linux_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
+        self.assertEqual(self.cli.read_text(), 'new docket')
+
+    def test_launcher_fields_do_not_authorize_the_guard(self):
+        declaration = self.home / '.config/docket/consumer-contract/guard-hook.json'
+        declaration.write_text('{"version":1,"issue_chat":true,"executable":"/bin/coordinator-start"}')
+        self.assertIsNone(declaration_version(declaration))
 
     def test_mac_install_does_not_touch_either_destination_if_the_launcher_is_behind(self):
         def run(*args):

@@ -31,20 +31,112 @@ pub(super) struct FactoryPolicy {
     policy: Policy,
 }
 
+/// The factory table on the skills checkout's cached default branch.
+fn factory_doc(skills: &Path) -> Option<yaml_rust2::Yaml> {
+    let reference = git(skills, &["symbolic-ref", "refs/remotes/origin/HEAD"])?;
+    let reference = reference.trim_end_matches('\n');
+    if !reference.starts_with("refs/remotes/origin/") {
+        return None;
+    }
+    let text = blob(skills, reference, "factory/factory.yaml")?;
+    let Ok(mut docs) = YamlLoader::load_from_str(&text) else {
+        return None;
+    };
+    if docs.len() != 1 {
+        return None;
+    }
+    docs.pop()
+}
+
+/// A merge type the factory table defines, with the words a person reads for its rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeType {
+    pub key: String,
+    pub name: String,
+    /// Whether a pull request needs the owner's Approve under this type.
+    pub owner_approve: bool,
+    /// What a pull request needs before it merges, in plain words.
+    pub rule: String,
+    /// The same, completing "A pull request will need ...".
+    pub needs: String,
+}
+
+impl MergeType {
+    /// Production is always offered, even when the table cannot be read: it is the rule
+    /// that applies when nothing else does.
+    pub(crate) fn production() -> Self {
+        Self::new("production", true, true, "full")
+    }
+
+    fn new(key: &str, owner_approve: bool, review: bool, gate: &str) -> Self {
+        let mut name = key.to_owned();
+        if let Some(first) = name.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        let gate_words = if gate == "full" {
+            "the gate"
+        } else {
+            "build and tests"
+        };
+        let (rule, needs) = if owner_approve {
+            (
+                "Needs your Approve before it merges.".to_owned(),
+                "your Approve".to_owned(),
+            )
+        } else if review {
+            (
+                format!(
+                    "Merges once {gate_words} and a review pass at the latest head. No Approve needed."
+                ),
+                format!("{gate_words} and a review passing at the latest head"),
+            )
+        } else {
+            (
+                format!(
+                    "Merges once {gate_words} pass at the latest head. No Approve or review needed."
+                ),
+                format!("{gate_words} passing at the latest head"),
+            )
+        };
+        Self {
+            key: key.to_owned(),
+            name,
+            owner_approve,
+            rule,
+            needs,
+        }
+    }
+}
+
+/// Types the factory table defines, in table order. A type docket's verdict could not
+/// evaluate (a field missing or unknown) is left out, so it is never offered.
+pub(crate) fn factory_types(skills: &Path) -> Option<Vec<MergeType>> {
+    let doc = factory_doc(skills)?;
+    let table = doc["x-house"]["merge-types"]["types"].as_hash()?;
+    let mut types = Vec::new();
+    for (key, rule) in table {
+        let (Some(key), Some(owner_approve), Some(review), Some(gate)) = (
+            key.as_str(),
+            rule["owner_approve"].as_bool(),
+            rule["review"].as_bool(),
+            rule["gate"].as_str(),
+        ) else {
+            continue;
+        };
+        let plain =
+            |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_');
+        if !matches!(gate, "full" | "builds-and-tests") || key.is_empty() || !key.chars().all(plain)
+        {
+            continue;
+        }
+        types.push(MergeType::new(key, owner_approve, review, gate));
+    }
+    Some(types)
+}
+
 impl FactoryPolicy {
     pub(super) fn load(skills: &Path, kind: &str, mut protected: Vec<String>) -> Option<Self> {
-        let reference = git(skills, &["symbolic-ref", "refs/remotes/origin/HEAD"])?;
-        let reference = reference.trim_end_matches('\n');
-        if !reference.starts_with("refs/remotes/origin/") {
-            return None;
-        }
-        let text = blob(skills, reference, "factory/factory.yaml")?;
-        let Ok(docs) = YamlLoader::load_from_str(&text) else {
-            return None;
-        };
-        let [doc] = docs.as_slice() else {
-            return None;
-        };
+        let doc = factory_doc(skills)?;
         let config = &doc["x-house"]["merge-types"];
         let rule = &config["types"][kind];
         let owner_approve = rule["owner_approve"].as_bool()?;

@@ -41,7 +41,9 @@ impl Line {
     }
     fn render(&self, t: Theme, route_problem: Option<&str>) -> Div {
         let (status, color) = match self.state {
-            Delivery::Sending | Delivery::Waiting | Delivery::Baseline => ("Sending", t.muted),
+            Delivery::Sending | Delivery::Resending | Delivery::Waiting | Delivery::Baseline => {
+                ("Sending", t.muted)
+            }
             Delivery::Retrying => ("Retrying", t.colors[0]),
             Delivery::Delivered => ("Delivered", t.closed),
             Delivery::Uncertain => ("Delivery uncertain", t.needs_you),

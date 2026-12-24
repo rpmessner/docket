@@ -70,6 +70,7 @@ fn ledger_groups() {
             s.bounds(label);
         }
         assert!(!s.visible("Show approved 30"));
+        s.reveal_work_target("17 waiting on docket-dnc.38.4");
         s.hit("17 waiting on docket-dnc.38.4");
         s.bounds("expand docket-dnc.40.10");
     }
@@ -146,8 +147,10 @@ fn named_map_work_has_its_own_approval_group() {
     assert!(title.bottom() <= attribution.top() && summary.bottom() <= stuck.top());
     assert!(!s.visible("Remove Go docket-map.1"));
     assert!(!s.visible("Move to Backlog docket-map.1"));
+    s.reveal_work_target("expand docket-map.1");
     s.hit("expand docket-map.1");
     s.bounds("Move to Backlog docket-map.1");
+    s.reveal_work_target("Remove Go docket-map.1");
     s.hit("Remove Go docket-map.1");
     let saved = Repository::load(&root).unwrap();
     assert!(saved.go_source(research).is_none());
@@ -171,6 +174,7 @@ fn ledger_cap_forgets_without_reverting() {
         s.hit(&format!("Approve {id}"));
     }
     s.bounds("Undo Approved docket-dnc.38.4");
+    s.reveal_work_target("Remove Go docket-dnc.40.2");
     s.hit("Remove Go docket-dnc.40.2");
     assert!(!s.visible("Undo Approved docket-dnc.38.4"));
     let repo = docket_core::Repository::load(&s.dir.path().join("docket")).unwrap();

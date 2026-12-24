@@ -127,7 +127,64 @@ fn send(
     Ok(Resend::Sent(address.to_owned()))
 }
 
+pub(crate) struct ApprovalDelivery<'a> {
+    pub url: &'a str,
+    pub head: &'a str,
+    pub title: &'a str,
+    pub resending: bool,
+}
+
 impl Shell {
+    pub(crate) fn approval_deliveries<'a>(
+        &'a self,
+        repo: &'a Checkout,
+    ) -> impl Iterator<Item = ApprovalDelivery<'a>> {
+        self.pulls
+            .listings
+            .get(&repo.root)
+            .into_iter()
+            .flat_map(move |cache| {
+                cache.rows.iter().flatten().filter_map(move |pull| {
+                    if !repo.lists_pulls()
+                        || cache.decision(pull) != super::decision::State::Approved
+                    {
+                        return None;
+                    }
+                    Some(ApprovalDelivery {
+                        url: &pull.url,
+                        head: &pull.head_ref_oid,
+                        title: &pull.title,
+                        resending: self.approval_notice(repo, pull)? == State::Resending,
+                    })
+                })
+            })
+    }
+
+    pub(crate) fn resend_desk_approval(
+        &mut self,
+        root: &Path,
+        url: &str,
+        head: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repo) = self.model.as_ref().and_then(|model| {
+            model
+                .active_projects()
+                .find(|(_, repo)| repo.root == root)
+                .map(|(_, repo)| repo)
+        }) else {
+            return;
+        };
+        if self
+            .approval_deliveries(repo)
+            .any(|notice| notice.url == url && notice.head == head)
+            && let Some(pull) = self.pull_in(root, url)
+            && let Some(state) = self.approval_notice(repo, pull)
+        {
+            self.start_resend_approval(Key::new(repo, pull), state, cx);
+        }
+    }
+
     pub(super) fn approval_notice(&self, repo: &Checkout, pull: &Pull) -> Option<State> {
         let key = Key::new(repo, pull);
         if self.pulls.resending.contains(&key) {
@@ -157,12 +214,16 @@ impl Shell {
             return;
         };
         let pending = Key::new(repo, pull);
+        self.start_resend_approval(pending, state, cx);
+    }
+
+    fn start_resend_approval(&mut self, pending: Key, state: State, cx: &mut Context<Self>) {
         if !self.advance_resend(&pending, state, Event::Click) {
             return;
         }
-        let root = root.to_owned();
+        let root = pending.root.clone();
         let key = pending.clone();
-        let url = pull.url.clone();
+        let url = pending.url.clone();
         let config = self.model.as_ref().map_or_default(|m| m.routing.clone());
         let path = self.pulls.path.clone();
         cx.notify();

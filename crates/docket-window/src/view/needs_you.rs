@@ -1,5 +1,6 @@
 //! The local decision ledger. Readers delegate writes to the owning queue.
 mod chrome;
+mod delivery;
 mod navigation;
 mod rows;
 
@@ -460,6 +461,25 @@ impl Shell {
         })
     }
 
+    pub(crate) fn has_other_decision(&self, root: &std::path::Path) -> bool {
+        self.model
+            .as_ref()
+            .and_then(|model| {
+                model
+                    .repos
+                    .iter()
+                    .find(|repo| repo.root == root)?
+                    .readable()
+            })
+            .is_some_and(|repo| {
+                self.work_evidence(repo).is_some()
+                    && repo
+                        .list(None, None)
+                        .iter()
+                        .any(|ticket| rows::listed_go(repo, &ticket.id))
+            })
+    }
+
     fn ledger_open(&mut self, target: &Target, w: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self
             .ledger_checkouts()
@@ -778,38 +798,72 @@ impl Shell {
             .collect()
     }
 
+    fn pull_listing_details(
+        &self,
+        waiting: usize,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> (Option<String>, Option<Div>) {
+        if !self.desk_open_pulls() {
+            return (None, None);
+        }
+        let github = self.pulls.ledger_github_pulls(
+            self.ledger_checkouts()
+                .filter(|(_, checkout)| checkout.lists_pulls())
+                .map(|(_, checkout)| checkout.root.as_path()),
+        );
+        let open = waiting.saturating_add(github.len());
+        let summary = (open != 0 || !self.desk_pulls_incomplete())
+            .then(|| format!("{waiting} waiting · {open} open on GitHub"));
+        (summary, github.sections(self.all_projects(), t, cx))
+    }
+
+    fn empty_list_text(filter: Filter, kind: Option<Kind>) -> &'static str {
+        match filter {
+            Filter::Open => match kind {
+                Some(Kind::Mail) => "No messages yet.",
+                Some(Kind::Question) => "No open questions.",
+                Some(Kind::Step) => "No open steps.",
+                Some(Kind::Pull) => "No open pull requests.",
+                Some(Kind::Go) => "Nothing is waiting for your approval.",
+                None => "No open decisions.",
+            },
+            Filter::Answered => "No answered questions yet.",
+            Filter::Done => "No finished decisions here yet.",
+            Filter::SetAside => "No set-aside questions.",
+            Filter::Saved => "Save a message to find it here.",
+            Filter::Dismissed => "Dismissed messages stay here for 30 days.",
+        }
+    }
+
     pub(super) fn needs_you_body(&self, t: Theme, cx: &Context<Self>) -> Div {
         let mut entries = rows::entries(self);
         let ledger = &self.desk.needs_you;
+        let (pull_summary, github_sections) = self.pull_listing_details(entries.len(), t, cx);
         entries.sort_by_key(|entry| (entry.at, entry.root, entry.id));
         let notices = self.ledger_health(t);
+        let deliveries = self.delivery_rows(t, cx);
         let has_notices = !notices.is_empty();
+        let has_deliveries = !deliveries.is_empty();
         if entries.is_empty()
             && !has_notices
+            && !has_deliveries
             && ledger.filter == Filter::Open
             && ledger.kind.is_none()
         {
             return Self::review_desk_empty(t, cx);
         }
-        let mut list = stack().gap_0().p_3().flex_none().children(notices);
+        let mut list = stack()
+            .gap_0()
+            .p_3()
+            .flex_none()
+            .children(deliveries)
+            .children(notices);
         if entries.is_empty() {
-            list = list.when(!has_notices, |list| {
-                list.child(match ledger.filter {
-                    Filter::Open => match ledger.kind {
-                        Some(Kind::Mail) => "No messages yet.",
-                        Some(Kind::Question) => "No open questions.",
-                        Some(Kind::Step) => "No open steps.",
-                        Some(Kind::Pull) => "No open pull requests.",
-                        Some(Kind::Go) => "Nothing is waiting for your approval.",
-                        None => "No open decisions.",
-                    },
-                    Filter::Answered => "No answered questions yet.",
-                    Filter::Done => "No finished decisions here yet.",
-                    Filter::SetAside => "No set-aside questions.",
-                    Filter::Saved => "Save a message to find it here.",
-                    Filter::Dismissed => "Dismissed messages stay here for 30 days.",
-                })
-            });
+            list = list.when(
+                !has_notices && !has_deliveries && github_sections.is_none(),
+                |list| list.child(Self::empty_list_text(ledger.filter, ledger.kind)),
+            );
         } else {
             if ledger.by_age {
                 list = list.children(
@@ -854,12 +908,13 @@ impl Shell {
                 }
             }
         }
+        list = list.children(github_sections);
         let body = stack()
             .gap_0()
             .flex_1()
             .min_h_0()
             .on_key_down(kit::tab_key)
-            .child(self.review_desk_queue_tools(t, cx));
+            .child(self.review_desk_queue_tools(pull_summary, t, cx));
         let body = if matches!(
             ledger.filter,
             Filter::Open | Filter::Saved | Filter::Dismissed

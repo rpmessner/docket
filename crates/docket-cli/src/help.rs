@@ -85,7 +85,7 @@ Change tickets
   close, reopen         Close a ticket with a reason or reopen it.
   stage, dep, doc path  Set a stage, manage blockers or find a document path.
 Questions and steps for the owner
-  message               File or read an agent message in Inbox.
+  inbox, message        Open the Needs you inbox, or file or read a message.
   question, step        Ask for a decision or request an action.
   step create           Group instructions with --action, --run and --expect.
 Approval
@@ -174,7 +174,7 @@ pub(super) fn page(c: &Command, out: &mut impl Write) -> io::Result<()> {
     if matches!(c.job, Job::Write | Job::Read) && flags.any(|(_, value, _)| !value.is_empty()) {
         writeln!(out, "  Value options also accept --name=value.")?;
     }
-    if c.job != Job::Window {
+    if !matches!(c.job, Job::Window | Job::Inbox) {
         writeln!(out, "  --json                  Force JSON output for data.")?;
     }
     writeln!(out, "  --help                  Show this page.\n\nExamples")?;
@@ -231,7 +231,7 @@ mod tests {
                 }
             }
             assert!(text.contains("  --help "));
-            if c.job != Job::Window {
+            if !matches!(c.job, Job::Window | Job::Inbox) {
                 assert!(text.contains("  --json "));
             }
         }

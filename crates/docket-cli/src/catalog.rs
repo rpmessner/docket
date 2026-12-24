@@ -5,6 +5,7 @@ pub(crate) enum Job {
     Write,
     Documents,
     Questions,
+    Inbox,
     Window,
 }
 
@@ -567,7 +568,12 @@ pub(crate) static COMMANDS: &[Command] = &[
                 "TEXT",
                 "Quote the owner's direct message exactly. Creation only."
             ),
-            PICTURE
+            PICTURE,
+            (
+                "--provenance",
+                "JSON",
+                "Who raised it, from what, when. Creation only; omit if unknown. Keys: raised_by, source_kind (owner_chat, inbox_message, build_report, ticket), source_ref (optional: turn id, message id, repo-relative report path, ticket id), raised_at (UTC, e.g. 2026-12-16T15:20:00Z)."
+            )
         ),
         [
             "new 'Fix search' --type bug --body '## For you\nSearch finds archived notes.\n## Why now\nPast decisions are hard to find.\n## Touches\nSearch index.\n## Leaves alone\nSorting.\n## How to check\nArchive a note and find it by title.\n## Risk or cost\nMore disk space.\n## Visual change\nNo'",
@@ -721,6 +727,23 @@ pub(crate) static COMMANDS: &[Command] = &[
         )],
         ["unpark --owner", "unpark --owner --json"],
         "True if parked."
+    ),
+    command!(
+        Write,
+        "project-type",
+        "Set this project's merge type (owner only).",
+        "<type> --owner",
+        "Writes the type to this machine's project settings (projects.local.toml), which wins over projects.toml. Types are the ones the shared factory defines, plus production. A project with no type counts as production. Moving away from production lets agents merge its pull requests without Approve. Protected paths and one-way changes still need Approve. Agents must never change a type.",
+        &[(
+            "--owner",
+            "",
+            "Required. Agents must not change a project's type."
+        )],
+        [
+            "project-type personal --owner",
+            "project-type production --owner --json"
+        ],
+        "The type now in force and whether anything changed."
     ),
     command!(
         Write,
@@ -899,8 +922,8 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "triage",
         "List idle tickets or record an owner decision.",
-        "--list | --backlog | <id> (still-wanted|park|bring-back|close-stale) --owner",
-        "Run edits in the main checkout. Still wanted adds a note. Park adds a dated Backlog note. Bring-back requires an approved epic.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
+        "--list | --backlog | <id> (still-wanted|park|bring-back|bring-back-epic|close-stale) --owner",
+        "Run edits in the main checkout. Still wanted adds a note. Park adds a dated Backlog note. Bring-back requires an approved epic. Bring-back-epic restores a recorded epic park and names changed members it skipped.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
         &[
             ("--list", "", "Longest idle first, Backlog last."),
             ("--backlog", "", "List parked tickets, oldest first."),
@@ -910,9 +933,9 @@ pub(crate) static COMMANDS: &[Command] = &[
         [
             "triage --list",
             "triage app-1 park --owner",
-            "triage app-1 still-wanted --owner"
+            "triage app-1 bring-back-epic --owner"
         ],
-        "JSON array of age facts or Backlog entries, or the edited ticket as JSON."
+        "JSON array of age facts or Backlog entries, the edited ticket, or restored IDs and skipped titles for bring-back-epic."
     ),
     command!(
         Write,
@@ -1428,6 +1451,16 @@ pub(crate) static COMMANDS: &[Command] = &[
             "question wait app-q-0123456789abcdef --timeout 60"
         ],
         "Status and any answer on a terminal; a JSON question when piped."
+    ),
+    command!(
+        Inbox,
+        "inbox",
+        "Open the Needs you terminal inbox.",
+        "",
+        "Reads locally tracked projects. Run only in a terminal whose viewers are\nalready allowed to read those records. Only the verified owner terminal can\nApprove a pull request, after a separate confirmation. Use Ctrl+C to quit.",
+        &[],
+        ["inbox", "inbox --help"],
+        "Interactive terminal only. No --json support."
     ),
     command!(
         Window,

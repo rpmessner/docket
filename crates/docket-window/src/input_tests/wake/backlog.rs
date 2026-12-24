@@ -214,6 +214,8 @@ fn unreachable() {
         incomplete(&s);
         reload(&mut s, None);
         s.hit("Backlog tab");
+        // Tab order starts at the group's fold control, then the row's actions.
+        s.list_key("tab");
         s.list_key("tab");
         s.list_key("enter");
         s.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {

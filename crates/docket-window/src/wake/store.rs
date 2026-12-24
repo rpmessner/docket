@@ -100,7 +100,7 @@ impl Receipts {
         }
         for (id, entry) in &self.ids {
             let outcome = match entry.state {
-                Receipt::Sending | Receipt::Uncertain => Outcome::Uncertain,
+                Receipt::Sending | Receipt::Resending | Receipt::Uncertain => Outcome::Uncertain,
                 Receipt::Waiting | Receipt::Retrying | Receipt::Failed => Outcome::Waiting,
                 Receipt::Delivered => Outcome::Delivered,
                 Receipt::Retired | Receipt::Baseline => continue,

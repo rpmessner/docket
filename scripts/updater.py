@@ -9,6 +9,7 @@ points) and must raise on failure. A click
 handler owns preservation and exclusive access to its managed window throughout
 click(). Call launched() on the first launch following an on-disk activation.
 """
+from contextlib import ExitStack
 from dataclasses import dataclass
 import json
 import os
@@ -21,7 +22,7 @@ import sys
 import tempfile
 import uuid
 
-from enrollment import consent_lock, grant, identity, locked_install, read, registration, validate, write
+from enrollment import consent_lock, toolchain_path, grant, identity, locked_install, read, registration, validate, write
 from mac.install import installed_cli, stage_bundle
 from managed import bind, check_bindings, inventory, legacy, manifest, prepare, register, rollback_bindings
 
@@ -44,6 +45,10 @@ class Waiting(Exception):
     def __init__(self, kind, *, consumer=None, detail=None):
         super().__init__(kind)
         self.consumer, self.detail = consumer, detail
+
+
+class InstallLockBusy(Exception):
+    pass
 
 
 class RollbackFailed(Exception):
@@ -70,7 +75,8 @@ def build(source, folder, target, components, preflight, *, cargo, token):
         checkout = Path(scratch) / 'source'
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
         env.update(DOCKET_SOURCE_SHA=target.revision, DOCKET_UPDATE_BUILD=folder.name,
-                   CARGO_TARGET_DIR=str(Path(scratch) / 'target'))
+                   CARGO_TARGET_DIR=str(Path(scratch) / 'target'),
+                   PATH=toolchain_path(cargo, os.environ.get('PATH', '')))
 
         def run(*args, cwd=checkout):
             try:
@@ -308,7 +314,15 @@ class Updater:
         if target is None:
             self.step('Revoke')
             return self.state
-        with locked_install():
+        with ExitStack() as locks:
+            try:
+                locks.enter_context(locked_install())
+            except BlockingIOError:
+                self.failure = (self.state, InstallLockBusy('waiting for the install lock'))
+                # Ready + Failed would discard the staged build without the lock.
+                if self.candidate is None:
+                    self.step('Failed')
+                return 'Retry'
             try:
                 if not self.authorized():
                     self.step('Revoke')

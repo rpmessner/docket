@@ -3,6 +3,7 @@
 //! rewritten. A line that does not parse, such as one cut short by a crash, is
 //! skipped on read.
 use super::{JobKind, Slot, Why};
+pub mod summary;
 use docket_platform::FileStamp;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,8 @@ pub enum Event {
     Redeemed,
     Revoked,
     LaunchFailed,
+    /// A stopped build will re-enter the finishing queue once its owner hold ends.
+    OwnerPaused,
 }
 
 /// One history line. Each carries the job kind and the Go time it ranked with,
@@ -77,17 +80,19 @@ pub struct WaitLine {
     /// A `started` line for the first working turn of an already logged launch.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub continued: bool,
+    /// The three evidence fields below are boxed: they are on few lines, and a
+    /// full replay holds every line in memory.
     /// Local collision evidence. Distinct from the persisted admission grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub collision: Option<super::collision::CollisionObservation>,
+    pub collision: Option<Box<super::collision::CollisionObservation>>,
     /// Last enforced wait reason for pickup. This is not admission evidence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub collision_hold: Option<super::collision::CollisionVerdict>,
+    pub collision_hold: Option<Box<super::collision::CollisionVerdict>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub collision_roster: Option<super::collision::RosterMark>,
+    pub collision_roster: Option<Box<super::collision::RosterMark>>,
     /// Input pin and identity on an enforced grant or its launch facts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub admission: Option<super::admission::AdmissionGrant>,
+    pub admission: Option<Box<super::admission::AdmissionGrant>>,
     /// Identity on a grant or launch fact without an admission pin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_id: Option<usize>,
@@ -186,6 +191,7 @@ impl GrantLapses {
                 | Event::Granted
                 | Event::Started
                 | Event::Freed
+                | Event::OwnerPaused
                 | Event::Left
                 | Event::Seen
                 | Event::Collision
@@ -237,6 +243,7 @@ mod lapse_tests {
             line(Event::Lapsed, "harbor", "harbor-1"),
             line(Event::Started, "kiln", "kiln-1"),
             line(Event::Lapsed, "harbor", "harbor-3"),
+            line(Event::OwnerPaused, "harbor", "harbor-2"),
             WaitLine {
                 continued: true,
                 ..line(Event::Started, "harbor", "harbor-2")
@@ -276,8 +283,9 @@ pub enum Revision {
     Present(FileStamp),
 }
 
-/// A window's derived read cursor for the append-only history. CLI reads and
-/// reports can still read from scratch; this is never a source of slot state.
+/// A window's derived read cursor for the append-only history. CLI reads use
+/// [`History::read_replay`] and its checkpoint. Neither is a source of slot
+/// state: the history file is.
 #[derive(Debug, Default)]
 pub struct Cursor {
     revision: Option<Revision>,
@@ -412,6 +420,16 @@ impl History {
             .lines()
             .flat_map(serde_json::from_str::<WaitLine>)
             .collect())
+    }
+
+    /// What a replay needs of [`Self::read`]: the same lines in the same
+    /// order, with collision payloads no replay can read cut down, parsing only
+    /// what was appended since the last read (see [`summary`]). Use this for
+    /// ranking and reporting; use [`Self::read`] when the exact lines matter.
+    /// # Errors
+    /// Fails when the file exists but cannot be read.
+    pub fn read_replay(&self) -> io::Result<Vec<WaitLine>> {
+        summary::read(&self.dir, &self.path(), summary::REWRITE_AFTER)
     }
 
     /// Append `lines` in one write. A previous write cut short keeps its own

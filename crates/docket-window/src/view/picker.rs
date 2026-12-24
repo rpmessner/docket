@@ -8,6 +8,7 @@ use std::{
 };
 
 mod order;
+mod project_type;
 mod shortcuts;
 use order::ProjectOrder;
 pub(crate) use shortcuts::{
@@ -31,6 +32,7 @@ struct Menu {
     query: String,
     active: usize,
     scroll: ScrollHandle,
+    types: project_type::Types,
 }
 #[derive(Clone, PartialEq, Eq)]
 enum Choice {
@@ -235,7 +237,11 @@ impl Shell {
         };
         let key = &e.keystroke;
         match key.key.as_str() {
-            "escape" => self.picker.menu = None,
+            "escape" => {
+                if !self.close_type_panel() {
+                    self.picker.menu = None;
+                }
+            }
             "enter" => {
                 if let Some(c) = choices.get(menu.active) {
                     self.choose_scope(c, cx);
@@ -399,8 +405,13 @@ impl Shell {
             })
     }
     fn open_picker(&mut self, first: Vec<PathBuf>, w: &mut Window, cx: &mut Context<Self>) {
+        let types = self
+            .model
+            .as_ref()
+            .map_or_else(project_type::Types::default, project_type::Types::read);
         self.picker.menu = Some(Menu {
             first,
+            types,
             ..Menu::default()
         });
         if let Some(h) = &self.desk_focus {
@@ -418,7 +429,7 @@ impl Shell {
             .id("project-options")
             .track_scroll(&menu.scroll)
             .min_h_0()
-            .max_h(px(400.))
+            .max_h(px(if menu.types.is_open() { 560. } else { 400. }))
             .overflow_y_scroll();
         if choices.is_empty() {
             list = list.child(
@@ -461,8 +472,13 @@ impl Shell {
                         .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&select, cx))),
                 )
                 .children(ranked.and_then(|(order, index, root)| order.arrows(index, root, t, cx)));
+            let mut type_panel = None;
             if let Choice::Project(root) = choice {
                 let parked = model.parked.contains(&root);
+                if !parked && menu.first.is_empty() {
+                    type_panel = project_type::panel(t, &root, &menu.types, cx);
+                    line = line.children(project_type::button(t, i, &root, &menu.types, cx));
+                }
                 let verb = if parked { "Bring back" } else { "Park" };
                 let path = root.clone();
                 line = line.child(
@@ -501,7 +517,7 @@ impl Shell {
                     .on_click(cx.listener(move |s, _, _, cx| s.pin(&root, cx)));
                 line = order::with_error(line.child(pin), error.map(|(_, text)| text), t);
             }
-            list = list.child(line);
+            list = list.child(project_type::beneath(line, type_panel));
         }
         Some(self.picker_overlay(list, menu, model.repos.len(), t, cx))
     }
@@ -519,7 +535,7 @@ impl Shell {
             .absolute()
             .right_3()
             .top(top)
-            .w(px(if menu.first.is_empty() { 452. } else { 382. }))
+            .w(px(if menu.first.is_empty() { 560. } else { 382. }))
             .max_w(gpui::Pixels::from(
                 u32::from(self.size.width).saturating_sub(24),
             ))
