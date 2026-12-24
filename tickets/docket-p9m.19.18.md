@@ -2,7 +2,7 @@
 id: docket-p9m.19.18
 title: "Closed ticket with a leftover unmerged branch still blocks builds"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-p9m.19
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-p9m.19.12
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #587 as 95bae44f9792765f56b9073db38e6d1b27c5e597"
+stage: "end"
 ---
 
 ## For you

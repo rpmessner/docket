@@ -2,7 +2,7 @@ use super::{Job, Request, parse};
 use crate::catalog::COMMANDS;
 
 fn cases() -> &'static [(Job, &'static str)] {
-    use Job::{Documents, Questions, Read, Window, Write};
+    use Job::{Documents, Inbox, Questions, Read, Window, Write};
     &[
         (Read, "pull show URL"),
         (Read, "pull pair --list"),
@@ -94,6 +94,7 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Questions, "question reopen ID --owner"),
         (Questions, "question wait ID"),
         (Questions, "review report ID --note notes/a.md"),
+        (Inbox, "inbox"),
         (Window, "ui"),
         (Window, "ui install-launcher"),
         (Window, "ui state"),

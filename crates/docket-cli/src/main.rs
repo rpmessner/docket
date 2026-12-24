@@ -9,6 +9,7 @@ mod doc;
 mod graph;
 mod guard;
 mod help;
+mod inbox;
 mod install_receipt;
 mod instruction;
 mod message;
@@ -103,9 +104,9 @@ fn require_config() -> io::Result<()> {
 
 /// Warns when the running window is older than this CLI. Commands that already
 /// reach the window skip the probe: a second request is not a free check.
-/// The review-routing lookup also skips it so dispatch can run it offline.
+/// Review routing runs offline; the foreground inbox owns its whole terminal.
 fn warns_about_window(path: &str) -> bool {
-    !matches!(path, "ui" | "repo review-routing" | "contract") && !path.starts_with("ui ")
+    !matches!(path, "ui" | "inbox" | "repo review-routing" | "contract") && !path.starts_with("ui ")
 }
 
 fn needs_window(args: &Args<'_>) -> bool {
@@ -243,6 +244,12 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         }
         Job::Documents if args.cmd.path == "doc show" => doc::show(&args.words)?,
         Job::Documents => doc::run(&args.words, args.options.contains_key("--next"), json)?,
+        Job::Inbox => {
+            if json {
+                return Err(usage("docket inbox does not support --json").into());
+            }
+            inbox::run()?;
+        }
         Job::Window => ui::run(&args)?,
         Job::Read | Job::Write if args.cmd.path.starts_with("instruction ") => {
             instruction::run(&checkout()?, &args)?;

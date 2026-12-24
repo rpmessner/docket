@@ -5,6 +5,7 @@ pub(crate) enum Job {
     Write,
     Documents,
     Questions,
+    Inbox,
     Window,
 }
 
@@ -1420,6 +1421,16 @@ pub(crate) static COMMANDS: &[Command] = &[
             "question wait app-q-0123456789abcdef --timeout 60"
         ],
         "Status and any answer on a terminal; a JSON question when piped."
+    ),
+    command!(
+        Inbox,
+        "inbox",
+        "Open the read-only Needs you terminal inbox.",
+        "",
+        "Reads locally tracked projects. Run only in a terminal whose viewers are\nalready allowed to read those records. Use Ctrl+C to quit.",
+        &[],
+        ["inbox", "inbox --help"],
+        "Interactive terminal only. No --json support."
     ),
     command!(
         Window,
