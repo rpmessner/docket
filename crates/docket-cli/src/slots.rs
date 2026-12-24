@@ -812,8 +812,8 @@ impl RankInput {
                     into.push(job);
                 }
             }
-            // Tickets without Go: a forecast of approving each, never a join.
-            for ticket in project.repo.list(None, None) {
+            // Only the tickets the Work approvals rows show get a forecast, never a join.
+            for ticket in project.repo.new_tickets() {
                 match project.repo.unapproved_state(ticket, Some(&none)) {
                     Some(docket_core::graph::State::Blocked) => {
                         blocked.insert(ticket.id.clone());
