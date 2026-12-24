@@ -89,6 +89,14 @@ echo "$3" > "$TMPDIR/started""#,
     fs::rename(dir.join("gh"), dir.join("launcher")).unwrap();
 }
 
+// The epic button names its epic, or says "epic" where the name does not fit.
+fn action_button(s: &mut Session, verb: &str, title: &str) {
+    let whole = format!("{verb} {title} coordinator");
+    if !s.visible(&whole) {
+        s.bounds(&format!("{verb} epic coordinator"));
+    }
+}
+
 fn fixture(view: &str, width: f32, selection: usize, before: bool) -> Session {
     fixture_with(DATA, view, width, selection, before)
 }
@@ -220,7 +228,7 @@ fn selection_and_progress() {
     s.hit("tile-docket-v2z");
     s.draw();
     assert_eq!(s.state().epic.as_deref(), Some("docket-v2z"));
-    s.bounds(&format!("Start {} coordinator", DATA[3].1));
+    action_button(&mut s, "Start", DATA[3].1);
     s.shell
         .update(&mut s.app, |shell, _| shell.start_in_flight());
     s.draw();
@@ -233,7 +241,7 @@ fn selection_and_progress() {
     assert!(!s.visible("scope action"));
     s.hit("tile-docket-dnc.37");
     s.draw();
-    s.bounds("Focus Search archived projects coordinator");
+    action_button(&mut s, "Focus", "Search archived projects");
     fs::File::create_new(env::temp_dir().join("lost")).unwrap();
     s.hit("scope action");
     s.draw();
@@ -328,7 +336,7 @@ fn captures() {
             }
         }
         if view == "absent" {
-            s.bounds(&format!("Start {} coordinator", DATA[i].1));
+            action_button(&mut s, "Start", DATA[i].1);
         }
         if matches!(view, "line" | "coverage") && i != 4 {
             verify_action(&mut s, i);
@@ -349,7 +357,7 @@ fn verify_action(s: &mut Session, i: usize) {
             DATA[i].0
         )
     );
-    s.bounds(&format!("Focus {} coordinator", DATA[i].1));
+    action_button(s, "Focus", DATA[i].1);
     if i != 1 {
         fs::remove_file(env::temp_dir().join("started")).unwrap();
     }
@@ -364,6 +372,7 @@ const LONG: [super::Epic<'static>; 6] = {
 
 // Where the epic title does not fit the footer row the button says "epic"; where
 // not even that fits the footer stacks and shows the title. Never a clipped title.
+// The label is only ever the whole title or the word, so no ellipsis or doubled space.
 #[test]
 fn epic_button_says_epic_when_the_title_does_not_fit() {
     if !crate::input_tests::wake::isolated_case(
@@ -379,16 +388,10 @@ fn epic_button_says_epic_when_the_title_does_not_fit() {
         for width in [600., 620., 640., 658., 660., 1198.] {
             let mut s = fixture_with(LONG, "coverage", width, i, false);
             let footer = s.bounds("footer panel");
-            let word = s.visible("epic label epic");
-            let full = s.visible(&format!("epic label {title}"));
+            let word = s.visible(&format!("{verb} epic coordinator"));
             let how = if word {
-                assert!(!full);
-                // The full title stays in the tooltip and the accessible name.
-                s.bounds(&format!("epic tip {title}"));
+                assert!(!s.visible(&format!("{verb} {title} coordinator")));
                 "epic"
-            } else if full {
-                s.bounds(&format!("epic tip {title}"));
-                "title"
             } else if footer.size.height > gpui::px(60.) {
                 // Stacked: the plain button carries the whole title on its own.
                 "stacked"
@@ -397,7 +400,14 @@ fn epic_button_says_epic_when_the_title_does_not_fit() {
                 assert!(width > 1000., "{verb} {width}: {footer:?}");
                 "plain"
             };
-            let button = s.bounds(&format!("{verb} {title} coordinator"));
+            let button = s.bounds(
+                if word {
+                    format!("{verb} epic coordinator")
+                } else {
+                    format!("{verb} {title} coordinator")
+                }
+                .as_str(),
+            );
             assert!(button.right() <= footer.right() && button.left() >= footer.left());
             eprintln!("{verb} {width}: {how}");
             seen.insert((verb, how));

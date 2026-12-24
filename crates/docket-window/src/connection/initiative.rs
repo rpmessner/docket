@@ -26,15 +26,10 @@ fn initiative_button(
     #[cfg(test)]
     let target = label.clone();
     let id = "initiative-action";
+    // The densities above ShortTitle all keep the whole title. Only when even the
+    // tightest of them does not fit the row does the word stand in for it.
     let button = if fit.short_title() {
-        // The smallest the button can get is the word in place of the title.
-        let title = if fit.measuring_action_floor() {
-            "epic"
-        } else {
-            title
-        };
-        kit::secondary_with_fitted_title(t, id, verb, title, "epic", suffix, state)
-            .when(narrow, |b| b.px(px(4.)))
+        super::footer_button(t, id, format!("{verb} epic {suffix}"), state, narrow, false)
     } else {
         super::footer_button(t, id, label, state, narrow, fit.stacked)
     };
@@ -45,6 +40,15 @@ fn initiative_button(
             .border_color(rgb(t.wash(t.colors[0], 35)))
             .map(crate::hit!(target))
     })
+}
+
+// Where the button says "epic" the tooltip names the epic it stands for.
+fn action_tooltip(fit: FooterFit, verb: &str, title: &str, summary: String) -> String {
+    if fit.short_title() {
+        format!("{verb} {title} coordinator · {summary}")
+    } else {
+        summary
+    }
 }
 
 struct Coverage {
@@ -311,11 +315,7 @@ impl Shell {
         let root = root.to_owned();
         let id = id.to_owned();
         let original = link.clone();
-        let detail = if fit.short_title() {
-            format!("{verb} {title} coordinator · {summary}")
-        } else {
-            summary
-        };
+        let detail = action_tooltip(fit, verb, title, summary);
         Some(
             row.child(
                 button(verb, "coordinator", kit::State::Rest)
@@ -470,5 +470,28 @@ mod tests {
             assert_eq!(coverage.label, label);
             assert_eq!(coverage.action, event);
         }
+    }
+
+    #[test]
+    fn the_tooltip_holds_the_full_title_where_the_button_says_epic() {
+        let fit = |density| FooterFit {
+            density,
+            ..FooterFit::LEGACY
+        };
+        let title = "Search archived projects across every remote workspace";
+        let word = action_tooltip(
+            fit(crate::view::FooterDensity::ShortTitle),
+            "Focus",
+            title,
+            "Live".into(),
+        );
+        assert_eq!(word, format!("Focus {title} coordinator · Live"));
+        let whole = action_tooltip(
+            fit(crate::view::FooterDensity::Condensed),
+            "Focus",
+            title,
+            "Live".into(),
+        );
+        assert_eq!(whole, "Live");
     }
 }
