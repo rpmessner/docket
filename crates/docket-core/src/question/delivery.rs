@@ -214,7 +214,16 @@ pub fn answer(
     (target, result.map_err(DeliveryError::reason))
 }
 
-pub(crate) fn answer_result(
+/// A terminal as a person knows it: `name (address)`, or the address alone.
+fn terminal_label(name: Option<&str>, address: &str) -> String {
+    match name {
+        Some(name) if name != address => format!("{name} ({address})"),
+        _ => address.to_owned(),
+    }
+}
+
+/// Like `answer`, but a timed-out send stays `Uncertain` instead of becoming text.
+pub fn answer_result(
     asker: Option<&Asker>,
     route: Option<&crate::coordinator::Route>,
     id: &str,
@@ -233,7 +242,7 @@ pub(crate) fn answer_result(
         && get(&asker.address).is_ok_and(|t| t.name == asker.name && t.agent().is_ok())
     {
         return (
-            asker.name.clone().unwrap_or_else(|| asker.address.clone()),
+            terminal_label(asker.name.as_deref(), &asker.address),
             send_result(asker, id, state, message),
         );
     }
@@ -243,7 +252,9 @@ pub(crate) fn answer_result(
             Err(DeliveryError::Refused(route.to_string())),
         );
     };
-    (address.to_owned(), coordinator_response(route, id, state))
+    let result = coordinator_response(route, id, state);
+    let name = get(address).ok().and_then(|t| t.name);
+    (terminal_label(name.as_deref(), address), result)
 }
 
 /// Point a configured terminal at the saved response, without forwarding private text.

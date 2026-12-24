@@ -491,6 +491,7 @@ impl Shell {
                 .truncate()
                 .child(cell(column, text))
         };
+        let note = self.timeout_note(q, t, cx);
         if alongside {
             let selected = self.desk.question.as_ref() == Some(&key);
             let focused = key.clone();
@@ -526,8 +527,12 @@ impl Shell {
                         .line_height(px(15.))
                         .text_color(rgb(t.muted))
                         .child(cell(0, when))
-                        .child(cell(4, subject(q)))
-                        .child(div().min_w_0().truncate().child(cell(3, summary(q)))),
+                        .map(|l| match note {
+                            Some(note) => l.child(note),
+                            None => l
+                                .child(cell(4, subject(q)))
+                                .child(div().min_w_0().truncate().child(cell(3, summary(q)))),
+                        }),
                 )
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.activate(crate::Event::ShowQuestions, Some(key.clone()), cx);
@@ -539,6 +544,9 @@ impl Shell {
                     }
                 }))
                 .into_any_element();
+        }
+        if let Some(note) = note {
+            return self.noted_row(q, when, wide_date, roomy, note, t, cx);
         }
         line()
             .id(SharedString::from(key.clone()))
@@ -572,6 +580,122 @@ impl Shell {
             )
             .child(meta(4, if roomy { 108. } else { 62. }, subject(q)))
             .child("›")
+            .into_any_element()
+    }
+    /// "! May not have reached <terminal> · Resend · Dismiss" for a timed-out notice.
+    fn timeout_note(&self, q: &Question, t: Theme, cx: &Context<Self>) -> Option<Div> {
+        let target = self.timed_out_target(q)?.to_owned();
+        let id = q.header.id.clone();
+        let link = |name: &'static str, label: &'static str| {
+            let key = format!("{name} {id}");
+            let id = id.clone();
+            div()
+                .id(SharedString::from(key.clone()))
+                .map(crate::hit!(key))
+                .cursor_pointer()
+                .text_color(rgb(t.accent))
+                .hover(|d| d.underline())
+                .child(label)
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    cx.stop_propagation();
+                    if name == "resend" {
+                        s.click_question(
+                            &id,
+                            crate::questions::Command::Reply(docket_wire::Response::Resend),
+                            cx,
+                        );
+                    } else {
+                        s.dismiss_notice(&id);
+                    }
+                    cx.notify();
+                }))
+        };
+        Some(
+            line()
+                .gap(px(8.))
+                .map(crate::hit!(format!("timeout note {id}")))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(t.needs_you))
+                        .child(format!("! May not have reached {target}")),
+                )
+                .child(link("resend", "Resend"))
+                .child(link("dismiss", "Dismiss")),
+        )
+    }
+    /// The columns of an answer row with the timed-out line under them; still 36px.
+    #[allow(clippy::too_many_arguments)]
+    fn noted_row(
+        &self,
+        q: &Question,
+        when: String,
+        wide_date: bool,
+        roomy: bool,
+        note: Div,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let key = q.header.id.clone();
+        let index = self
+            .questions()
+            .iter()
+            .position(|other| other.header.id == key)
+            .unwrap_or_default();
+        let cell = |column, text| {
+            Pane::Answers.list_cell(cx, index.saturating_mul(5).saturating_add(column), text)
+        };
+        let meta = |column, width, text: String| {
+            div()
+                .text_xs()
+                .text_color(rgb(t.muted))
+                .w(px(width))
+                .truncate()
+                .child(cell(column, text))
+        };
+        div()
+            .id(SharedString::from(key.clone()))
+            .map(crate::hit!(format!("answer {key}")))
+            .on_mouse_down(gpui::MouseButton::Left, Pane::Answers.padding(cx))
+            .w_full()
+            .h(px(36.))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .cursor_pointer()
+            .border_b_1()
+            .border_color(rgb(t.border))
+            .hover(|d| d.bg(rgb(t.surface)))
+            .child(
+                line()
+                    .w_full()
+                    .h(px(20.))
+                    .child(meta(0, if wide_date { 72. } else { 38. }, when))
+                    .when(roomy, |d| d.child(meta(1, 104., kind(q).label().into())))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(rgb(t.foreground))
+                            .child(cell(2, q.header.title.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(cell(3, summary(q))),
+                    )
+                    .child(meta(4, if roomy { 108. } else { 62. }, subject(q)))
+                    .child("›"),
+            )
+            .child(div().text_size(px(11.)).line_height(px(14.)).child(note))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.activate(crate::Event::ShowQuestions, Some(key.clone()), cx);
+            }))
             .into_any_element()
     }
     fn toggle_withdrawn(&mut self, id: &str, index: usize) {
