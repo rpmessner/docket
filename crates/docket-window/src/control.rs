@@ -406,6 +406,7 @@ impl Shell {
         result
     }
     fn route_graph(&mut self, event: Event, target: Option<&str>, to: State) {
+        self.epic_park.leave_for(event);
         if self.all_projects() && event == Event::Home {
             self.graph = graph::Viewport::at_map();
         } else if event == Event::Switch

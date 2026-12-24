@@ -733,7 +733,8 @@ impl Shell {
             let count = rows.len();
             let feedback = self.backlog_feedback(repo, t, cx);
             let message = self.park_message((&repo.root, Backlog), t, cx);
-            if count == 0 && message.is_none() && feedback.is_none() {
+            let epic_feedback = self.epic_park_backlog_feedback(&repo.root, t);
+            if count == 0 && message.is_none() && feedback.is_none() && epic_feedback.is_none() {
                 continue;
             }
             empty &= count == 0;
@@ -745,7 +746,8 @@ impl Shell {
                     })
                     .children(message)
                     .children(feedback)
-                    .child(self.backlog_rows(repo, rows, t, cx)),
+                    .children(epic_feedback)
+                    .child(self.backlog_groups(repo, rows, t, cx)),
             );
         }
         let mut panel = div().flex().flex_col().flex_1().min_w_0().text_sm();
@@ -761,6 +763,27 @@ impl Shell {
             t,
         ))
     }
+    fn backlog_groups(
+        &self,
+        repo: &Repository,
+        mut rows: Vec<docket_core::backlog::Parked<'_>>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let groups = repo.parked_epics();
+        let mut grouped = std::collections::BTreeSet::new();
+        let mut list = div();
+        for group in groups {
+            if let Some(card) = self.parked_epic_card(repo, group, t, cx) {
+                grouped.insert(&group.id);
+                grouped.extend(&group.members);
+                list = list.child(card);
+            }
+        }
+        rows.retain(|row| !grouped.contains(&row.ticket.id));
+        list.child(self.backlog_rows(repo, rows, t, cx))
+    }
+
     fn backlog_rows(
         &self,
         repo: &Repository,
