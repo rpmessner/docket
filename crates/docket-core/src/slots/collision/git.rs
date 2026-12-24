@@ -213,6 +213,10 @@ fn build_roster(
     roster: Option<&PullRoster>,
     snapshot: &mut GitSnapshot,
 ) {
+    // Each checkout costs about ten Git processes, so a project with many
+    // worktrees is read side by side. Results fold in worktree order, so the
+    // snapshot is what a sequential read would give.
+    let mut jobs = Vec::new();
     for tree in trees {
         let mut ids: BTreeSet<_> = tree
             .branch
@@ -231,40 +235,74 @@ fn build_roster(
                 .map(|(id, _)| (*id).to_owned()),
         );
         for id in ids.into_iter().filter(|id| project.get(id).is_some()) {
-            let record = loop_records.get(id.as_str());
-            let mut build = build_files(tree, common_dir, snapshot.tip.as_deref(), record, roster);
-            let base = record
-                .and_then(crate::doc::LoopRecord::build_checkout)
-                .filter(|(path, branch, _)| {
-                    *path == tree.root && tree.branch.as_deref() == Some(*branch)
-                })
-                .map(|(_, _, base)| base.to_owned());
-            if base.is_some()
-                && build.head.is_some()
-                && let Some(at) = record.and_then(crate::doc::LoopRecord::prepared_at)
-            {
-                snapshot.preparations.insert(id.clone(), at);
+            jobs.push((tree, id));
+        }
+    }
+    let tip = snapshot.tip.as_deref();
+    let built = parallel_map(&jobs, |(tree, id)| {
+        build_files(tree, common_dir, tip, loop_records.get(id.as_str()), roster)
+    });
+    for ((tree, id), mut build) in jobs.into_iter().zip(built) {
+        let record = loop_records.get(id.as_str());
+        let base = record
+            .and_then(crate::doc::LoopRecord::build_checkout)
+            .filter(|(path, branch, _)| {
+                *path == tree.root && tree.branch.as_deref() == Some(*branch)
+            })
+            .map(|(_, _, base)| base.to_owned());
+        if base.is_some()
+            && build.head.is_some()
+            && let Some(at) = record.and_then(crate::doc::LoopRecord::prepared_at)
+        {
+            snapshot.preparations.insert(id.clone(), at);
+        }
+        build.launch_checkouts.push(LaunchCheckout {
+            root: tree.root.clone(),
+            clean_head: build.head.clone().filter(|_| build.clean),
+            base,
+        });
+        match snapshot.builds.entry(id) {
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                let prior = entry.get_mut();
+                prior.footprint.add(&build.footprint);
+                prior.handed_off &= build.handed_off;
+                prior.clean &= build.clean;
+                prior.head = None;
+                prior.launch_checkouts.append(&mut build.launch_checkouts);
             }
-            build.launch_checkouts.push(LaunchCheckout {
-                root: tree.root.clone(),
-                clean_head: build.head.clone().filter(|_| build.clean),
-                base,
-            });
-            match snapshot.builds.entry(id) {
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    let prior = entry.get_mut();
-                    prior.footprint.add(&build.footprint);
-                    prior.handed_off &= build.handed_off;
-                    prior.clean &= build.clean;
-                    prior.head = None;
-                    prior.launch_checkouts.append(&mut build.launch_checkouts);
-                }
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(build);
-                }
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(build);
             }
         }
     }
+}
+
+/// Run `work` on every item on up to 16 threads; results keep the items' order.
+fn parallel_map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(4, 16));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.min(items.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = items.get(at) else {
+                            break mine;
+                        };
+                        mine.push((at, work(item)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a build read panicked"))
+            .collect()
+    });
+    done.sort_by_key(|(at, _)| *at);
+    done.into_iter().map(|(_, result)| result).collect()
 }
 
 fn retirements(
@@ -444,11 +482,11 @@ fn build_files(
     if !root.join(".git").exists() || git_common_dir(root).as_deref() != Some(common_dir) {
         return BuildFiles::default();
     }
-    let Some(head) =
-        oid(root, &["rev-parse", "--verify", "HEAD"]).filter(|head| head == &tree.head)
-    else {
+    // Git listed this HEAD; the check after the reads below proves it held.
+    let head = tree.head.clone();
+    if !crate::pull::valid_head(&head) {
         return BuildFiles::default();
-    };
+    }
     let mut dirty = Footprint::known(BTreeSet::new());
     for args in [
         &[
@@ -607,6 +645,74 @@ mod tests {
             .output()
             .unwrap();
         assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+
+    #[test]
+    fn parallel_map_keeps_the_order_of_its_items() {
+        let items: Vec<u64> = (0..200).collect();
+        let out = parallel_map(&items, |n| {
+            std::thread::sleep(Duration::from_micros(200 * (n % 7)));
+            n * 2
+        });
+        assert_eq!(out, items.iter().map(|n| n * 2).collect::<Vec<_>>());
+        assert!(parallel_map::<u64, u64>(&[], |n| *n).is_empty());
+    }
+
+    #[test]
+    fn each_worktree_keeps_its_own_ticket_and_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        git(&root, &["init", "-qb", "main"]);
+        Repository::init(&root, "ex").unwrap();
+        let tickets = root.join("tickets");
+        for n in 1..=5 {
+            let text = format!(
+                "---\nid: ex-{n}\ntitle: Build\ntype: task\nstatus: open\npriority: 2\nparent: null\n\
+                 blocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\n\
+                 created: 2026-12-20\nclosed: null\nclose_reason: null\n---\n"
+            );
+            docket_platform::write_private_atomic(
+                &tickets,
+                &tickets.join(format!("ex-{n}.md")),
+                text.as_bytes(),
+            )
+            .unwrap();
+        }
+        git(&root, &["add", "docket.toml", "tickets"]);
+        git(&root, &["commit", "--no-gpg-sign", "-qm", "base"]);
+        git(
+            &root,
+            &["remote", "add", "origin", "https://github.com/example/test"],
+        );
+        git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&root, &["remote", "set-head", "origin", "main"]);
+        for n in 1..=5 {
+            let tree = dir.path().join(format!("build{n}"));
+            let branch = format!("feat/ex-{n}-work");
+            git(
+                &root,
+                &["worktree", "add", "-qb", &branch, tree.to_str().unwrap()],
+            );
+            docket_platform::write_private_atomic(
+                &tree,
+                &tree.join(format!("file{n}.rs")),
+                b"dirty\n",
+            )
+            .unwrap();
+        }
+        let project = Repository::load(&root).unwrap();
+        let seen = snapshot(&project, None, &BTreeMap::new(), |_| BTreeMap::new());
+        assert_eq!(seen.builds.len(), 5);
+        for n in 1..=5 {
+            let build = &seen.builds[&format!("ex-{n}")];
+            assert_eq!(
+                build.footprint,
+                Footprint::known(BTreeSet::from([format!("file{n}.rs")]))
+            );
+            assert_eq!(build.launch_checkouts.len(), 1);
+        }
     }
 
     #[test]
