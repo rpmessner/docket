@@ -391,6 +391,101 @@ mod tests {
         assert!(Registry::read(&path).is_err());
     }
 
+    fn now() -> Timestamp {
+        "2026-12-24T12:00:00Z".parse().expect("now")
+    }
+
+    fn seed(dir: &std::path::Path, entries: &[(&str, &str)]) {
+        for (i, (alias, at)) in entries.iter().enumerate() {
+            Registry::record_in(
+                dir,
+                &report(alias, &format!("att-{i}"), 15, Stage::Current, None, at),
+            )
+            .expect("seed");
+        }
+    }
+
+    #[test]
+    fn forget_removes_stale_entry_and_leaves_others_byte_identical() {
+        let dir = tempfile::tempdir().expect("dir");
+        seed(
+            dir.path(),
+            &[
+                ("old-mac", "2026-12-24T10:00:00Z"),
+                ("live-mac", "2026-12-24T11:59:00Z"),
+            ],
+        );
+        let before = Registry::read(&dir.path().join(REGISTRY_FILE)).expect("read");
+        let removed = Registry::forget_in(dir.path(), "old-mac", now()).expect("forget");
+        assert_eq!(removed.alias, "old-mac");
+        let after = Registry::read(&dir.path().join(REGISTRY_FILE)).expect("read");
+        assert_eq!(after.machines.len(), 1);
+        assert_eq!(
+            serde_json::to_vec(&after.machines["live-mac"]).expect("json"),
+            serde_json::to_vec(&before.machines["live-mac"]).expect("json")
+        );
+    }
+
+    #[test]
+    fn forget_refuses_a_machine_within_the_stale_limit() {
+        let dir = tempfile::tempdir().expect("dir");
+        seed(dir.path(), &[("live-mac", "2026-12-24T11:50:00Z")]);
+        let path = dir.path().join(REGISTRY_FILE);
+        let bytes = fs::read(&path).expect("bytes");
+        let err = Registry::forget_in(dir.path(), "live-mac", now()).expect_err("refused");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(err.to_string().contains("stale limit"), "{err}");
+        assert_eq!(fs::read(&path).expect("bytes"), bytes);
+    }
+
+    #[test]
+    fn forget_unknown_name_fails_and_case_differs() {
+        let dir = tempfile::tempdir().expect("dir");
+        seed(dir.path(), &[("Old-Mac", "2026-12-24T10:00:00Z")]);
+        let err = Registry::forget_in(dir.path(), "old-mac", now()).expect_err("unknown");
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        assert!(err.to_string().contains("old-mac"), "{err}");
+        let err = Registry::forget_in(dir.path(), "bad name", now()).expect_err("invalid");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        Registry::forget_in(dir.path(), "Old-Mac", now()).expect("exact case");
+    }
+
+    #[test]
+    fn forget_does_not_lose_concurrent_checkins() {
+        let dir = tempfile::tempdir().expect("dir");
+        seed(dir.path(), &[("old-mac", "2026-12-24T10:00:00Z")]);
+        let path = dir.path().to_path_buf();
+        let handles: Vec<_> = (0_u8..6)
+            .map(|i| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    if i == 3 {
+                        Registry::forget_in(&path, "old-mac", now()).expect("forget");
+                    } else {
+                        Registry::record_in(
+                            &path,
+                            &report(
+                                &format!("mac-{i}"),
+                                &format!("att-c{i}"),
+                                15,
+                                Stage::Current,
+                                None,
+                                "2026-12-24T11:59:00Z",
+                            ),
+                        )
+                        .expect("record");
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().expect("worker");
+        }
+        let reg = Registry::read(&path.join(REGISTRY_FILE)).expect("read");
+        let names: Vec<_> = reg.machines.keys().map(String::as_str).collect();
+        assert_eq!(names, ["mac-0", "mac-1", "mac-2", "mac-4", "mac-5"]);
+    }
+
     #[test]
     fn reads_valid_install_receipt_and_rejects_invalid() {
         let dir = tempfile::tempdir().expect("dir");
