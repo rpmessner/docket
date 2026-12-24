@@ -49,8 +49,9 @@ impl Thinner {
         }
         if line.collision.is_some()
             && let Some(before) = self.open.insert(line.ticket.clone(), index)
+            && let Some(superseded) = self.lines.get_mut(before)
         {
-            thin(&mut self.lines[before]);
+            thin(superseded);
         }
         self.lines.push(line);
     }
@@ -126,23 +127,23 @@ fn anchor(file: &mut fs::File, bytes: u64) -> io::Result<String> {
 }
 
 /// The checkpoint's lines and the history bytes they cover, if it still
-/// describes the start of `history`.
-fn load(dir: &Path, history: &mut fs::File, length: u64) -> Option<(Thinner, u64)> {
-    let mut reader = BufReader::new(fs::File::open(dir.join(FILE)).ok()?);
+/// describes the start of `history`. A missing or unusable checkpoint is `None`.
+fn load(dir: &Path, history: &mut fs::File, length: u64) -> io::Result<Option<(Thinner, u64)>> {
+    let mut reader = BufReader::new(fs::File::open(dir.join(FILE))?);
     let mut head = String::new();
-    reader.read_line(&mut head).ok()?;
-    let head: Header = serde_json::from_str(&head).ok()?;
+    reader.read_line(&mut head)?;
+    let head: Header = serde_json::from_str(&head)?;
     if head.version != VERSION || head.bytes > length || head.bytes == 0 {
-        return None;
+        return Ok(None);
     }
-    if anchor(history, head.bytes).ok()? != head.anchor {
-        return None;
+    if anchor(history, head.bytes)? != head.anchor {
+        return Ok(None);
     }
     let mut thinner = Thinner::default();
     for line in reader.lines() {
-        thinner.push(serde_json::from_str(&line.ok()?).ok()?);
+        thinner.push(serde_json::from_str(&line?)?);
     }
-    Some((thinner, head.bytes))
+    Ok(Some((thinner, head.bytes)))
 }
 
 fn save(dir: &Path, history: &mut fs::File, thinner: &Thinner, bytes: u64) -> io::Result<()> {
@@ -177,9 +178,15 @@ pub fn read(dir: &Path, path: &Path, rewrite_after: u64) -> io::Result<Vec<WaitL
         result => result?,
     };
     let length = file.metadata()?.len();
-    let (mut thinner, start) = load(dir, &mut file, length).unwrap_or_default();
+    let (mut thinner, start) = match load(dir, &mut file, length) {
+        Ok(Some(checkpoint)) => checkpoint,
+        Ok(None) | Err(_) => (Thinner::default(), 0),
+    };
     file.seek(SeekFrom::Start(start))?;
-    let mut reader = BufReader::with_capacity(1 << 20, file.try_clone()?.take(length - start));
+    let mut reader = BufReader::with_capacity(
+        1 << 20,
+        file.try_clone()?.take(length.saturating_sub(start)),
+    );
     let mut complete = start;
     let mut raw = Vec::new();
     let mut tail = None;
@@ -189,7 +196,8 @@ pub fn read(dir: &Path, path: &Path, rewrite_after: u64) -> io::Result<Vec<WaitL
             break;
         }
         let terminated = raw.last() == Some(&b'\n');
-        let parsed = serde_json::from_slice::<WaitLine>(&raw).ok();
+        // A line that does not parse is skipped, as in the full read.
+        let parsed = serde_json::from_slice::<WaitLine>(&raw).into_iter().next();
         if terminated {
             complete = complete.saturating_add(u64::try_from(raw.len()).unwrap_or(0));
             thinner.extend_one(parsed);
