@@ -228,7 +228,7 @@ fn observe(
         .global
         .map(|total| allocation_of(total, settings, usage));
     let slots = match slots {
-        Slots::Ranked(reading) => SlotReading::Ranked(*reading),
+        Slots::Ranked(reading) => SlotReading::Ranked(reading),
         Slots::Paused(error) => SlotReading::paused(&error),
         Slots::Unranked | Slots::Refused(_) => SlotReading::Loading,
     };
@@ -364,7 +364,13 @@ mod tests {
                 // The Backlog, where an unapproved ticket waits for its Approve.
                 .replace("status: open", "status: deferred")
                 .replace("go: {by: owner, at: '2026-12-20T00:00:00Z'}\n", "");
-            fs::write(fixture.root().join(format!("tickets/{id}.md")), body).expect("ticket");
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(fixture.root().join(format!("tickets/{id}.md")))
+                .expect("new ticket")
+                .write_all(body.as_bytes())
+                .expect("ticket");
         }
         fixture.grant_and_settle();
         let before = fixture.history.read().expect("history");

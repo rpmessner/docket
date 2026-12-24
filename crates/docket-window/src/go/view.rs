@@ -431,7 +431,7 @@ impl Shell {
             .map(|message| column().p_3().map(crate::hit!(message)).child(message))
             .collect();
         let reading = match self.ranked_slots() {
-            Some(crate::SlotReading::Ranked(reading)) => Some(reading),
+            Some(crate::SlotReading::Ranked(reading)) => Some(&**reading),
             _ => None,
         };
         let loaded = self

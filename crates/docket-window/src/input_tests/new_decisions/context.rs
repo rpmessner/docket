@@ -128,7 +128,7 @@ fn scenario(width: f32, fixture: Fixture) -> Session {
     model.limits.global = ranked.then_some(1);
     s.shell.update(&mut s.app, |shell, cx| {
         if ranked {
-            shell.slots = Some(crate::SlotReading::Ranked(Reading {
+            shell.slots = Some(crate::SlotReading::Ranked(Box::new(Reading {
                 free: 0,
                 waiting: vec![Queued {
                     ticket: "relay-4".into(),
@@ -143,9 +143,10 @@ fn scenario(width: f32, fixture: Fixture) -> Session {
                     ("relay-4", Forecast::Place(9)),
                 ]
                 .map(|(id, outcome)| (id.to_owned(), outcome))
-                .into(),
+                .into_iter()
+                .collect(),
                 ..Reading::default()
-            }));
+            })));
         }
         shell.model = Some(model);
         if width >= 800. {
