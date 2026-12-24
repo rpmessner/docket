@@ -1422,6 +1422,7 @@ impl Shell {
             marked: d.map(|d| &d.marked),
             always: None,
             resend,
+            dismiss: false,
             online,
         };
         let reviewed = Reviewed::Question(Box::new(q.clone()));

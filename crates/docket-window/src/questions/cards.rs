@@ -12,6 +12,7 @@ pub(crate) struct Inputs<'a> {
     pub marked: Option<&'a std::collections::BTreeSet<usize>>,
     pub always: Option<gpui::Stateful<Div>>,
     pub resend: bool,
+    pub dismiss: bool,
     pub online: bool,
 }
 
@@ -1071,6 +1072,7 @@ impl Shell {
                 resend: self.inbox.notices.get(id).is_some_and(|n| {
                     n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
                 }),
+                dismiss: self.timed_out_target(q).is_some(),
             };
         let chat = q
             .header
@@ -1129,6 +1131,23 @@ impl Shell {
                     send(s, response.clone(), cx);
                 }))
         }
+    }
+
+    fn dismiss_button(id: &str, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let id = id.to_owned();
+        kit::control(
+            t,
+            "dismiss",
+            "Dismiss".into(),
+            kit::Kind::Secondary,
+            t.accent,
+            Rail::Rest,
+        )
+        .px_2()
+        .on_click(cx.listener(move |s, _, _, cx| {
+            s.dismiss_notice(&id);
+            cx.notify();
+        }))
     }
 
     fn answer_sections(
@@ -1231,6 +1250,9 @@ impl Shell {
         }
         if inputs.online && inputs.resend {
             actions = actions.child(button("retry", "Resend", false, Response::Resend));
+        }
+        if inputs.online && inputs.dismiss {
+            actions = actions.child(Self::dismiss_button(&h.id, t, cx));
         }
         (body, actions.children(chat).children(accept))
     }

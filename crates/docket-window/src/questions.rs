@@ -18,6 +18,21 @@ struct Notice {
     target: String,
     revision: usize,
     result: Option<Result<(), String>>,
+    /// Whether a failed send may still have arrived, and whether the owner has let it go.
+    doubt: Doubt,
+}
+/// One answer whose notice failed, for the footer warning.
+pub(super) struct Undelivered {
+    pub title: String,
+    pub target: String,
+    pub timed_out: bool,
+}
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Doubt {
+    #[default]
+    Settled,
+    Timed,
+    Dismissed,
 }
 impl Notice {
     fn new(job: QuestionNotice) -> Self {
@@ -26,6 +41,7 @@ impl Notice {
             job,
             target: String::new(),
             result: None,
+            doubt: Doubt::Settled,
         }
     }
 }
@@ -336,21 +352,45 @@ impl Shell {
         }
         Ok(())
     }
-    pub(super) fn failed_answers(&self, root: &std::path::Path) -> usize {
+    /// Answers saved whose notice did not settle and the owner has not let go.
+    pub(super) fn undelivered(&self, root: &std::path::Path) -> Vec<Undelivered> {
         let Some(inbox) = self.question_view(root) else {
-            return 0;
+            return Vec::new();
         };
         self.model
             .as_ref()
             .and_then(|m| m.questions.get(root))
             .into_iter()
             .flatten()
-            .filter(|q| {
-                inbox.notices.get(&q.header.id).is_some_and(|n| {
-                    n.revision == q.history.len() && matches!(n.result, Some(Err(_)))
-                })
+            .filter_map(|q| {
+                let n = inbox.notices.get(&q.header.id)?;
+                (n.revision == q.history.len()
+                    && matches!(n.result, Some(Err(_)))
+                    && n.doubt != Doubt::Dismissed)
+                    .then(|| Undelivered {
+                        title: q.header.title.clone(),
+                        target: n.target.clone(),
+                        timed_out: n.doubt == Doubt::Timed,
+                    })
             })
-            .count()
+            .collect()
+    }
+    pub(super) fn failed_answers(&self, root: &std::path::Path) -> usize {
+        self.undelivered(root).len()
+    }
+    /// The terminal a timed-out notice may or may not have reached, while the owner can still act on it.
+    pub(super) fn timed_out_target(&self, q: &Question) -> Option<&str> {
+        let n = self.inbox.notices.get(&q.header.id)?;
+        (n.revision == q.history.len() && n.doubt == Doubt::Timed && n.result.is_some())
+            .then_some(n.target.as_str())
+    }
+    /// Let go of a timed-out notice: no row line, no warning, no mark.
+    pub(super) fn dismiss_notice(&mut self, id: &str) {
+        if let Some(n) = self.inbox.notices.get_mut(id)
+            && n.doubt == Doubt::Timed
+        {
+            n.doubt = Doubt::Dismissed;
+        }
     }
     fn response_card(&self, id: &str, response: &Response) -> Result<&Question, String> {
         let q = self.question(id).ok_or("question removed")?;
@@ -393,6 +433,7 @@ impl Shell {
                     .filter(|n| n.revision == revision && matches!(n.result, Some(Err(_))))
                     .ok_or("no failed notification to resend")?;
                 notice.result = None;
+                notice.doubt = Doubt::Settled;
                 self.inbox.pending = Some(id.to_owned());
                 return Ok(());
             }
@@ -451,7 +492,7 @@ impl Shell {
         Ok(())
     }
     pub(super) fn deliver(&mut self, cx: &mut Context<Self>) {
-        self.deliver_using(cx, delivery::answer);
+        self.deliver_using(cx, delivery::answer_result);
     }
     pub(super) fn deliver_using(
         &mut self,
@@ -462,7 +503,7 @@ impl Shell {
             &str,
             Status,
             &str,
-        ) -> (String, Result<(), String>)
+        ) -> (String, Result<(), delivery::DeliveryError>)
         + Send
         + 'static,
     ) {
@@ -478,12 +519,14 @@ impl Shell {
         let repo = Some(crate::model::name(&root));
         let config = self.model.as_ref().map(|m| m.routing.clone());
         cx.spawn(async move |this, cx| {
-            let (id, (target, delivered)) = cx
+            let (id, (target, outcome)) = cx
                 .background_spawn(async move {
                     let result = job.job.deliver_using(config.as_ref(), send);
                     (id, result)
                 })
                 .await;
+            let timed = matches!(outcome, Err(delivery::DeliveryError::Uncertain(_)));
+            let delivered = outcome.map_err(delivery::DeliveryError::reason);
             drop(this.update(cx, |shell, cx| {
                 if let Some(log) = &shell.journal {
                     let detail = match &delivered {
@@ -505,6 +548,7 @@ impl Shell {
                 {
                     notice.target = target;
                     notice.result = Some(delivered);
+                    notice.doubt = if timed { Doubt::Timed } else { Doubt::Settled };
                     cx.notify();
                 }
             }));
