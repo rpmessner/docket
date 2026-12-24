@@ -4121,6 +4121,51 @@ esac
         assert_eq!(shown.next, [next]);
     }
 
+    /// docket-nwi.56: a redundant ask names the grant, its job and expiry.
+    #[test]
+    fn asking_again_for_a_live_grant_names_its_job_and_expiry() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let id = go(&home, &home, &[]);
+        herdr_turn(&home, &id, "done", 100, 7);
+        ok(&home, &home, &["slot", "ask", &id, "after_pick"]);
+        let grant = &read(&home, &home).granted[0];
+        let expires = &grant.expires;
+        let again = refused(&home, &home, &["slot", "ask", &id, "after_pick"]);
+        assert!(
+            again.contains(&format!(
+                "{id} already has a slot granted for build after the pick. Start it by {expires}."
+            )),
+            "{again}"
+        );
+    }
+
+    /// docket-nwi.56: an ask that already waits says it is queued.
+    #[test]
+    fn asking_again_while_waiting_says_the_ask_is_queued() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = root_path(&dir);
+        project(&home, &home, "apple");
+        configure(&home, &[&home], "[builds]\nglobal = 1\n");
+        let held = go(&home, &home, &[]);
+        let id = go(&home, &home, &[]);
+        herdr(&home, &[(&held, "done"), (&id, "done")]);
+        ok(&home, &home, &["slot", "ask", &held, "after_pick"]);
+        ok(&home, &home, &["slot", "ask", &id, "after_pick"]);
+        let shown = read(&home, &home);
+        assert_eq!(tickets(&shown.granted), [held.as_str()], "{shown:?}");
+        assert_eq!(shown.waiting[0].ticket, id, "{shown:?}");
+        let again = refused(&home, &home, &["slot", "ask", &id, "after_pick"]);
+        assert!(
+            again.contains(&format!(
+                "{id} already waits for a slot for build after the pick; place 1 in line."
+            )),
+            "{again}"
+        );
+    }
+
     #[test]
     fn a_reused_terminal_address_does_not_prove_a_fix_round_ran() {
         let dir = tempfile::tempdir().unwrap();
@@ -4887,7 +4932,8 @@ echo '[{{"number":1,"url":"https://github.com/test/apple/pull/1","headRefName":"
         assert_eq!(row.why, "pending");
 
         ok(&home, &home, &["question", "withdraw", &proposal.id]);
-        assert_eq!(read(&home, &home).waiting[0].ticket, id);
+        let shown = read(&home, &home);
+        assert_eq!(shown.waiting[0].ticket, id, "{shown:?}");
         assert_eq!(pickup(&home, &home, &id), "waiting_for_slot");
     }
 

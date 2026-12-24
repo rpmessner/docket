@@ -2672,7 +2672,12 @@ fn answers_are_published_before_delivery_and_never_logged() {
             assert!(text.contains(secret));
             let q = store.show(&qid).expect("saved before send");
             tx.send((q.header.status, q.history.len())).expect("result");
-            ("stub".into(), Err("hc timed out".into()))
+            (
+                "stub".into(),
+                Err(docket_core::question::delivery::DeliveryError::Uncertain(
+                    "hc timed out".into(),
+                )),
+            )
         });
     });
     session.app.run_until_parked();
@@ -2750,7 +2755,12 @@ fn resent_answer_is_journaled_once_when_it_is_delivered() {
             Reply::State(_)
         ));
         s.deliver_using(cx, |_, _, _, _, _| {
-            ("stub".into(), Err("unreachable".into()))
+            (
+                "stub".into(),
+                Err(docket_core::question::delivery::DeliveryError::Refused(
+                    "unreachable".into(),
+                )),
+            )
         });
     });
     session.app.run_until_parked();

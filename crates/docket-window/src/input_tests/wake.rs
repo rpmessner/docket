@@ -16,6 +16,7 @@ mod resume;
 mod scoped;
 mod send_back;
 mod slots;
+mod timeout;
 
 // Run against a recording hc without touching the parent test runner's PATH.
 fn isolated(test: &str) -> bool {
@@ -3337,7 +3338,12 @@ fn failed_answer_warns_only_on_its_checkout_after_switching_mid_delivery() {
             .routing
             .links(&Ok(docket_core::herdr::Snapshot::default()));
         shell.deliver_using(cx, |_, _, _, _, _| {
-            ("coordinator".into(), Err("offline".into()))
+            (
+                "coordinator".into(),
+                Err(docket_core::question::delivery::DeliveryError::Refused(
+                    "offline".into(),
+                )),
+            )
         });
         shell.request(Request::Send(Action::Repo("beta".into())));
     });
