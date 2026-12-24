@@ -10,7 +10,8 @@ use docket_core::{
         JobKind,
         admission::AdmissionGrant,
         collision::{Blocker, CollisionVerdict},
-        reading::{Action, CollisionWait, Launch, Live, Queued, Reading, UNGRANTED},
+        lifecycle::State,
+        reading::{Action, CollisionWait, Launch, Live, Queued, Reading, Refusal, UNGRANTED},
     },
 };
 use serde::Serialize;
@@ -318,7 +319,11 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
     let (_snapshot, _facts, slots) = machine.read(&repo, &config, &settings, Some(action))?;
     let reading = match slots {
         Slots::Ranked(reading) => reading,
-        Slots::Refused(refusal) => return Err(usage(&refusal.message(ticket)).into()),
+        Slots::Refused(refusal) => {
+            let words = redundant_ask(&machine, &repo, &config, &settings, action, refusal)
+                .unwrap_or_else(|| refusal.message(ticket));
+            return Err(usage(&words).into());
+        }
         Slots::Paused(reason) => {
             return Err(
                 io::Error::other(format!("Slots paused: history not saved ({reason})")).into(),
@@ -336,6 +341,53 @@ pub(super) fn slot(args: &Args<'_>) -> Result<(), CliError> {
         return Err(usage(&refusal.message(ticket)).into());
     }
     write_slot_result(args.json, ticket, action, &reading)
+}
+
+/// A refused ask for a job the ticket already holds or waits for, with the
+/// grant's job and expiry or the place in line. `None` for any other refusal.
+fn redundant_ask(
+    machine: &crate::slots::Machine,
+    repo: &Repository,
+    config: &Config,
+    settings: &BuildSettings,
+    action: Action<'_>,
+    refusal: Refusal,
+) -> Option<String> {
+    let Action::Ask { ticket, .. } = action else {
+        return None;
+    };
+    let Refusal::Queued(state @ (State::Granted | State::Waiting)) = refusal else {
+        return None;
+    };
+    let (_snapshot, _facts, Slots::Ranked(reading)) =
+        machine.read(repo, config, settings, None).ok()?
+    else {
+        return None;
+    };
+    match state {
+        State::Granted => {
+            let grant = reading
+                .granted
+                .iter()
+                .find(|grant| grant.ticket == ticket)?;
+            Some(format!(
+                "{ticket} already has a slot granted for {}. Start it by {}.",
+                job_words(grant.job),
+                grant.expires
+            ))
+        }
+        _ => {
+            let queued = reading
+                .waiting
+                .iter()
+                .find(|queued| queued.ticket == ticket)?;
+            Some(format!(
+                "{ticket} already waits for a slot for {}; place {} in line.",
+                job_words(queued.job),
+                queued.place
+            ))
+        }
+    }
 }
 
 fn write_slot_result(
