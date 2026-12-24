@@ -12,6 +12,7 @@ use super::{
 };
 pub use explanation::{ChangeCheck, MergeEvaluation, ProjectType, Requirement, TypedPolicy};
 use serde::{Deserialize, Serialize};
+pub(crate) use store::skills_checkout;
 pub use store::{
     Allowed, PairedPublish, PullChanges, PullHead, RowExplanation, Store, review_routing,
 };

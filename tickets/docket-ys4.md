@@ -2,7 +2,7 @@
 id: docket-ys4
 title: "Park a whole epic from the window, without its ticket number"
 type: feature
-status: in_progress
+status: closed
 priority: 0
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #556 as 4fc30a0a4fac113f7a7e3be7c8569aacbb979832"
+stage: "end"
 ---
 
 ## For you
@@ -48,3 +48,4 @@ Read at 87e8c8a9: epic-level controls in `crates/docket-window/src/backlog.rs` (
 - 2026-12-24 user: [instruction 1a9b25157833] Owner (2026-12-24, owner-chat), answering step docket-s-16f61deb36cdf4fb (relaunch ys4 fix round 6 in Claude Code on its committed branch, or wait for Sol): "the former, we don't wait for sol". So: relaunch docket-ys4 round 6 as a fresh Claude Code build on its existing committed branch, in its existing worktree, within the normal build limit and slot order. The new session has no memory of earlier rounds: point its brief at brief-r5.md, report-r5.md, gate-fail-3.log and the design the owner picked. Keep the commits and the picked design. The same answer applies to waiting: do not hold docket-1ph.10, docket-nwi.52 or docket-nwi.53 for Sol; continue them in Claude Code too, watching the shared Claude usage. If one is refused because a report exists, this answer covers relaunching it on its committed branch the same way, after any unfinished merge in its worktree is accounted for.
 - 2026-12-24 user: [instruction 1a9b25157833 acting] sending round 6 brief, then restart --model claude
 - 2026-12-24 user: [instruction 1a9b25157833 acting] 2026-12-24 coordinator t5cg: round 6 brief written. launch.py round refuses (step_up grant vs fix_round) and restart refuses (existing report r5); per the owner's earlier rule not to work around a refusal, ys4 is held with it and the gap is raised to skills coordinator t5c8.
+- 2026-12-24 user: [instruction 1a9b25157833 done] ys4 merged #556 (round 6 in Claude Code); 1ph.10 merged #554; nwi.52 and nwi.53 merge rounds written for Claude Code, held only on skills PR 362 (sk-xr6.98, approved, regating) so launch.py can redeem their resume grants

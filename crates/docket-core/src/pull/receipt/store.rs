@@ -131,8 +131,12 @@ fn load_factory_policy(
     kind: &str,
     protected: Vec<String>,
 ) -> Option<FactoryPolicy> {
-    // The owner must have registered the skills checkout. Do not use the skills
-    // working tree, an arbitrary neighbor, or a pull request's factory blob.
+    FactoryPolicy::load(&skills_checkout(repos)?, kind, protected)
+}
+
+/// The owner must have registered the skills checkout. Do not use the skills
+/// working tree, an arbitrary neighbor, or a pull request's factory blob.
+pub(crate) fn skills_checkout(repos: &[PathBuf]) -> Option<PathBuf> {
     let mut skills = None;
     for path in repos {
         let path = expand_home(path.clone());
@@ -155,7 +159,7 @@ fn load_factory_policy(
             skills = Some(path);
         }
     }
-    FactoryPolicy::load(&skills?, kind, protected)
+    skills
 }
 
 /// Why an open pull request may merge.

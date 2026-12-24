@@ -427,6 +427,10 @@ impl Shell {
             self.fetch_pulls(trigger, cx);
         }
     }
+    /// A project's merge type changed: re-evaluate the open pull requests it shows.
+    pub(super) fn refresh_after_type_change(&mut self, cx: &mut Context<Self>) {
+        self.fetch_pulls(Trigger::Manual, cx);
+    }
     pub(super) fn start_pulls(&mut self, cx: &mut Context<Self>) {
         self.fetch_pulls(Trigger::Startup, cx);
     }

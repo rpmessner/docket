@@ -638,6 +638,53 @@ x-house:
         refused(root, true, "missing");
     }
 
+    fn set_type(root: &Path, kind: &str, owner: bool) -> std::process::Output {
+        let mut command = docket(root);
+        command.args(["project-type", kind]);
+        if owner {
+            command.arg("--owner");
+        }
+        command.output().expect("project-type")
+    }
+
+    #[test]
+    fn the_owner_command_changes_the_rule_the_next_verdict_uses_and_agents_cannot() {
+        let dir = typed_setup("production");
+        let root = dir.path();
+        let shared = fs::read_to_string(root.join("docket/projects.toml")).unwrap();
+        loop_text(root, &check("gate", HEAD, "pass", "publish"));
+        refused(root, true, "missing");
+
+        let refusal = set_type(root, "prototyping", false);
+        assert!(!refusal.status.success());
+        assert!(
+            String::from_utf8(refusal.stderr)
+                .unwrap()
+                .contains("--owner")
+        );
+        refused(root, true, "missing");
+
+        let unknown = set_type(root, "staging", true);
+        assert!(!unknown.status.success());
+        assert!(!root.join("docket/projects.local.toml").exists());
+
+        let out = set_type(root, "prototyping", true);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(show(root, true).reason, "type_prototyping");
+        assert_eq!(
+            routing(root),
+            "{\"project_type\":\"prototyping\",\"needs_review\":false}\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("docket/projects.toml")).unwrap(),
+            shared
+        );
+
+        let out = set_type(root, "production", true);
+        assert!(out.status.success(), "{out:?}");
+        refused(root, true, "missing");
+    }
+
     #[test]
     fn prototyping_needs_only_the_gate_at_head() {
         let dir = typed_setup("prototyping");
