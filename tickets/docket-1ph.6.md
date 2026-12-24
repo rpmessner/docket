@@ -2,7 +2,7 @@
 id: docket-1ph.6
 title: "Phone inbox: Approve a pull request at the exact head shown"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: ["docket-1ph.2","docket-1ph.3","docket-1ph.4"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #591 as d410f7c37eef79757698c2b721cc548ee17edde9"
+stage: "end"
 ---
 
 ## For you

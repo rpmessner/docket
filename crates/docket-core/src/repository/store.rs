@@ -11,7 +11,7 @@ pub mod steps;
 pub(crate) mod work_branch;
 use crate::store_paths as paths;
 
-fn directory(path: &Path) -> Result<bool, RepositoryError> {
+pub(super) fn directory(path: &Path) -> Result<bool, RepositoryError> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => Ok(true),
         Ok(_) => Err(invalid(path, "expected a real directory")),

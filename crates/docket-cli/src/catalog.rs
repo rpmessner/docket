@@ -909,8 +909,8 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "triage",
         "List idle tickets or record an owner decision.",
-        "--list | --backlog | <id> (still-wanted|park|bring-back|close-stale) --owner",
-        "Run edits in the main checkout. Still wanted adds a note. Park adds a dated Backlog note. Bring-back requires an approved epic.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
+        "--list | --backlog | <id> (still-wanted|park|bring-back|bring-back-epic|close-stale) --owner",
+        "Run edits in the main checkout. Still wanted adds a note. Park adds a dated Backlog note. Bring-back requires an approved epic. Bring-back-epic restores a recorded epic park and names changed members it skipped.\nClose as stale refuses open children and active builds. Agents: scratch repos only.",
         &[
             ("--list", "", "Longest idle first, Backlog last."),
             ("--backlog", "", "List parked tickets, oldest first."),
@@ -920,9 +920,9 @@ pub(crate) static COMMANDS: &[Command] = &[
         [
             "triage --list",
             "triage app-1 park --owner",
-            "triage app-1 still-wanted --owner"
+            "triage app-1 bring-back-epic --owner"
         ],
-        "JSON array of age facts or Backlog entries, or the edited ticket as JSON."
+        "JSON array of age facts or Backlog entries, the edited ticket, or restored IDs and skipped titles for bring-back-epic."
     ),
     command!(
         Write,

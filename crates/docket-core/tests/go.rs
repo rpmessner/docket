@@ -797,6 +797,105 @@ mod tests {
     }
 
     #[test]
+    fn epic_park_undo_restores_just_its_inheriting_work() {
+        use docket_core::{Role::Owner, Triage};
+        let dir = batch_fixture();
+        let root = dir.path();
+        let tickets = root.join("tickets");
+        rewrite(
+            &tickets.join("test-5.md"),
+            &BASE
+                .replace("test-1", "test-5")
+                .replace("status: open", "status: in_progress")
+                .replace("parent: null", "parent: test-6"),
+        );
+        rewrite(
+            &tickets.join("test-3.md"),
+            &marked(MARK)
+                .replace("test-1", "test-3")
+                .replace("parent: null", "parent: test-6"),
+        );
+        let (_, undo) = Repository::triage(root, "test-6", Triage::Park, Owner).unwrap();
+        let parked = Repository::load(root).unwrap();
+        for id in ["test-5", "test-6", "test-7"] {
+            assert!(parked.get(id).unwrap().is_backlogged());
+        }
+        assert_eq!(parked.go_source("test-3").unwrap().id, "test-3");
+        undo.undo(root, Owner).unwrap();
+        let restored = Repository::load(root).unwrap();
+        assert_eq!(
+            restored.get("test-5").unwrap().status(),
+            docket_core::Status::InProgress
+        );
+        for id in ["test-5", "test-6", "test-7"] {
+            assert_eq!(restored.go_source(id).unwrap().id, "test-6");
+        }
+        assert_eq!(restored.go_source("test-3").unwrap().id, "test-3");
+    }
+
+    #[test]
+    fn stale_epic_undo_writes_nothing() {
+        use docket_core::{Role::Owner, Triage};
+        let dir = batch_fixture();
+        let root = dir.path();
+        let (_, undo) = Repository::triage(root, "test-6", Triage::Park, Owner).unwrap();
+        Repository::note(root, "test-7", "owner", "Wait for a new decision").unwrap();
+        let state = || {
+            ["test-6", "test-7"].map(|id| fs::read(root.join(format!("tickets/{id}.md"))).unwrap())
+        };
+        let before = state();
+        assert!(
+            undo.undo(root, Owner)
+                .unwrap_err()
+                .to_string()
+                .contains("Undo would overwrite")
+        );
+        assert_eq!(state(), before);
+        assert!(!root.join(".git/docket/go/test-6").exists());
+    }
+
+    #[test]
+    fn old_epic_undo_cannot_restore_a_later_park() {
+        use docket_core::{Role::Owner, Triage};
+        let dir = batch_fixture();
+        let root = dir.path();
+        let (_, old) = Repository::triage(root, "test-6", Triage::Park, Owner).unwrap();
+        old.undo(root, Owner).unwrap();
+        let (_, current) = Repository::triage(root, "test-6", Triage::Park, Owner).unwrap();
+        assert!(old.undo(root, Owner).is_err());
+        assert!(
+            Repository::load(root)
+                .unwrap()
+                .get("test-7")
+                .unwrap()
+                .is_backlogged()
+        );
+        current.undo(root, Owner).unwrap();
+        assert_eq!(
+            Repository::load(root)
+                .unwrap()
+                .go_source("test-7")
+                .unwrap()
+                .id,
+            "test-6"
+        );
+    }
+
+    #[test]
+    fn epic_park_review_refuses_an_unseen_child_approval() {
+        use docket_core::Role::Owner;
+        let dir = batch_fixture();
+        let root = dir.path();
+        let load = || Repository::load(root).unwrap();
+        let review = load().preview_epic_park("test-6", None).unwrap();
+        assert_eq!(review.counts(), (1, 0, 0));
+        load().edit_go("test-7", true, Some(Owner)).unwrap();
+        assert!(Repository::park_reviewed_epic(root, &review, None, Owner).is_err());
+        assert_eq!(load().go_source("test-6").unwrap().id, "test-6");
+        assert_eq!(load().go_source("test-7").unwrap().id, "test-7");
+    }
+
+    #[test]
     fn undo_cannot_park_over_a_later_approval() {
         use docket_core::{Role::Owner, Triage};
         let dir = batch_fixture();

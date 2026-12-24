@@ -2176,6 +2176,147 @@ fn board_fixture(width: f32, count: usize) -> Session {
     s
 }
 
+fn harbor_board(width: f32) -> Session {
+    use docket_core::{Repository, Role::Owner};
+    let mut s = board_fixture(width, 2);
+    let root = s.dir.path().join("alpha");
+    let path = root.join("tickets/test-1.1.md");
+    let task = fs::read_to_string(path).unwrap();
+    for index in 2..=8 {
+        let id = format!("test-1.{index}");
+        let text = task
+            .replace("test-1.1", &id)
+            .replace("Read me", &format!("Harbor task {index}"));
+        let text = if index <= 3 {
+            text.replace("status: open", "status: in_progress")
+        } else {
+            text
+        };
+        fs::File::create_new(root.join(format!("tickets/{id}.md")))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+    let mut repo = Repository::load(&root).unwrap();
+    for id in ["test-1", "test-1.8", "test-2"] {
+        repo.edit_go(id, true, Some(Owner)).unwrap();
+    }
+    reload_override(&mut s);
+    s.shell.update(&mut s.app, |shell, _| {
+        shell.live = Some(["test-1.2".into(), "test-1.3".into()].into());
+    });
+    s.draw();
+    s.hit("Board");
+    s
+}
+
+#[test]
+fn board_epic_park_reviews_counts_then_undo_restores_the_group() {
+    if !isolated("board_epic_park_reviews_counts_then_undo_restores_the_group") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = harbor_board(width);
+        let root = s.dir.path().join("alpha");
+        let read = || docket_core::Repository::load(&root).unwrap();
+        s.hit("park epic test-1");
+        for text in [
+            "7 tickets move with this epic.",
+            "1 separately approved ticket stays approved.",
+            "2 builds already running are not stopped.",
+        ] {
+            assert!(s.visible(text), "{width}: {text}");
+        }
+        s.hit("confirm park epic test-1");
+        assert_eq!(read().backlog().len(), 8);
+        assert_eq!(read().go_source("test-1.8").unwrap().id, "test-1.8");
+        reload_override(&mut s);
+        assert!(!s.visible("tile-test-1"));
+        s.hit("undo-epic-park");
+        assert!(read().backlog().is_empty());
+        assert_eq!(read().go_source("test-1.7").unwrap().id, "test-1");
+        assert_eq!(read().go_source("test-2").unwrap().id, "test-2");
+    }
+}
+
+#[test]
+fn board_epic_park_escape_returns_keyboard_focus_to_the_action() {
+    if !isolated("board_epic_park_escape_returns_keyboard_focus_to_the_action") {
+        return;
+    }
+    let mut s = harbor_board(658.);
+    let root = s.dir.path().join("alpha");
+    s.hit("park epic test-1");
+    assert!(s.visible("confirm park epic test-1"));
+    s.list_key("escape");
+    assert!(!s.visible("confirm park epic test-1"));
+    assert!(s.visible("park epic test-1"), "{:?}", s.state());
+    s.app
+        .update_window(s.handle.into(), |_, w, cx| {
+            assert!(s.shell.read(cx).epic_park.row_focused(&root, "test-1", w));
+        })
+        .unwrap();
+    s.list_key("enter");
+    assert!(s.visible("confirm park epic test-1"), "{:?}", s.state());
+    s.list_key("enter");
+    assert_eq!(
+        docket_core::Repository::load(&root)
+            .unwrap()
+            .backlog()
+            .len(),
+        8
+    );
+}
+
+#[test]
+fn board_epic_park_stale_undo_keeps_the_group_parked() {
+    if !isolated("board_epic_park_stale_undo_keeps_the_group_parked") {
+        return;
+    }
+    let mut s = harbor_board(1198.);
+    let root = s.dir.path().join("alpha");
+    s.hit("park epic test-1");
+    s.hit("confirm park epic test-1");
+    reload_override(&mut s);
+    docket_core::Repository::note(&root, "test-1.4", "owner", "Review later").unwrap();
+    s.hit("undo-epic-park");
+    assert!(s.visible("Couldn’t restore the epic. Review the current Backlog."));
+    let repo = docket_core::Repository::load(&root).unwrap();
+    assert_eq!(repo.backlog().len(), 8);
+    assert!(repo.get("test-1.4").unwrap().body.contains("Review later"));
+}
+
+#[test]
+fn backlog_epic_card_brings_back_only_unchanged_members() {
+    if !isolated("backlog_epic_card_brings_back_only_unchanged_members") {
+        return;
+    }
+    for width in [1198., 658.] {
+        let mut s = harbor_board(width);
+        let root = s.dir.path().join("alpha");
+        s.hit("park epic test-1");
+        s.hit("confirm park epic test-1");
+        reload_override(&mut s);
+        s.hit("Backlog tab");
+        assert!(s.visible("7 tickets parked with this epic"));
+        assert!(!s.visible("backlog row test-1.4"));
+        docket_core::Repository::note(&root, "test-1.4", "owner", "Review later").unwrap();
+        s.hit("Bring back epic");
+        assert_eq!(s.state().tickets, "Dashboard");
+        assert!(s.visible("Skipped: Harbor task 4."));
+        let repo = docket_core::Repository::load(&root).unwrap();
+        assert_eq!(repo.go_source("test-1.7").unwrap().id, "test-1");
+        assert_eq!(repo.go_source("test-1.8").unwrap().id, "test-1.8");
+        assert_eq!(
+            repo.backlog()
+                .iter()
+                .map(|row| row.ticket.id.as_str())
+                .collect::<Vec<_>>(),
+            ["test-1.4"]
+        );
+    }
+}
+
 #[test]
 fn type_hierarchy() {
     use crate::theme::Theme;
