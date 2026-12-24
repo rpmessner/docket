@@ -10,7 +10,7 @@ mod remote;
 pub(crate) use remote::{WorkUndo, global_limit};
 mod decision;
 mod epic_park;
-pub use epic_park::{EpicParkPreview, EpicRestore, ParkedEpic};
+pub use epic_park::{EpicParkPreview, EpicRestore, EpicRestoreReceipt, ParkedEpic};
 mod withdrawal;
 pub use withdrawal::Withdrawal;
 mod keep;
