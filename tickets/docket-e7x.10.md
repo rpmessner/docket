@@ -2,7 +2,7 @@
 id: docket-e7x.10
 title: "Mac updater cannot build when cargo is an asdf shim, and enroll accepts the desktop name in another case"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-e7x
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #572 as a5751790fc4e28bc9d7ef7030dffb44ab68a28a3"
+stage: "end"
 ---
 
 ## For you
