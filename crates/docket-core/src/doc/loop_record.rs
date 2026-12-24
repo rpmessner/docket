@@ -342,18 +342,24 @@ impl LoopRecord {
         self.retiring_design_tip
             .as_deref()
             .is_some_and(crate::pull::valid_head)
-            || self
-                .stage_log
-                .iter()
-                .rfind(|entry| entry.kind == "stage")
-                .is_some_and(|entry| {
-                    entry.to.as_deref() == Some("end")
-                        && entry
-                            .evidence
-                            .as_deref()
-                            .and_then(|evidence| evidence.split_ascii_whitespace().next())
-                            == Some("retire")
-                })
+            || self.retired()
+    }
+
+    /// The last stage move is dispatch's retire (kept or abandoned): that build is over,
+    /// and only a later stage move starts another.
+    #[must_use]
+    pub fn retired(&self) -> bool {
+        self.stage_log
+            .iter()
+            .rfind(|entry| entry.kind == "stage")
+            .is_some_and(|entry| {
+                entry.to.as_deref() == Some("end")
+                    && entry
+                        .evidence
+                        .as_deref()
+                        .and_then(|evidence| evidence.split_ascii_whitespace().next())
+                        == Some("retire")
+            })
     }
 
     /// Dispatch's most recent first-build preparation, not a round or repin.
