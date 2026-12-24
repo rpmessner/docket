@@ -324,9 +324,16 @@ impl Shell {
         } else {
             label.clone()
         };
-        let tip = self
+        let warning = self.window_warning(&repo.root);
+        let mut tip = self
             .connection_text(&repo.root, true)
             .map_or_else(|| name.clone(), |text| format!("{name}\n{text}"));
+        if let Some(message) = &warning
+            && !tip.contains(message)
+        {
+            tip.push_str("\n\n");
+            tip.push_str(message);
+        }
         let text = gpui::StyledText::new(label.clone());
         let cell = div()
             .min_w_0()
@@ -367,22 +374,18 @@ impl Shell {
                         .map(crate::hit!(format!("project stalled {label}"))),
                 )
             })
-            .when(
-                !repo.lists_pulls()
-                    || (!repo.watched() && self.coordinator_warning(&repo.root).is_some()),
-                |button| {
-                    button.child(
-                        div()
-                            .relative()
-                            .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
-                            .flex_none()
-                            .px_0p5()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(t.needs_you))
-                            .child("!"),
-                    )
-                },
-            );
+            .when(!repo.lists_pulls() || warning.is_some(), |button| {
+                button.child(
+                    div()
+                        .relative()
+                        .map(crate::hit!(format!("warning {}", model::name(&repo.root))))
+                        .flex_none()
+                        .px_0p5()
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(t.needs_you))
+                        .child("!"),
+                )
+            });
         let button = button.when_some(count_label(n), |b, count| {
             let dot = t
                 .dot(count)

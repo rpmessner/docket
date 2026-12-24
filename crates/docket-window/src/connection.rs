@@ -410,7 +410,7 @@ impl Shell {
                 }
                 summary
             }
-            State::Choose => choice(&crate::model::name(root), link, "Work approvals"),
+            State::Choose => warning.unwrap_or_else(|| self.window_coordinator_choice(root)),
             State::Offline => warning.unwrap_or_else(|| "Cannot verify sessions in Herdr.".into()),
             State::Uncovered => warning.unwrap_or_else(|| absent(root)),
         };
@@ -504,7 +504,7 @@ impl Shell {
             )));
         }
         let text = self.connection_text(root, false)?;
-        let warning = self.coordinator_warning(root).is_some()
+        let warning = self.window_warning(root).is_some()
             || link.route.label_warning().is_some()
             || !link.stale.is_empty();
         let launcher = self.model.as_ref()?.routing.launcher(root);

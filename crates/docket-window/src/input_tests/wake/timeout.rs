@@ -98,6 +98,15 @@ fn a_refused_send_still_warns_and_names_both_but_has_no_row_line() {
     };
     assert_eq!(
         warning(&mut s, &root).as_deref(),
+        // The tab tooltip uses the picked wording (docket-1ph.10); the question and terminal
+        // stay on the control-surface warning.
+        Some("1 answer was not delivered.\nChoose Resend on the Review desk.")
+    );
+    assert_eq!(
+        s.state()
+            .coordinator_warnings
+            .get(&root)
+            .map(String::as_str),
         Some(
             "Answer “Default map layer” not delivered to docket-chat (t28). Choose Resend in Questions."
         )
