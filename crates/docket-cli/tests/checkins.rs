@@ -66,11 +66,11 @@ mod tests {
             attempt_id: attempt.into(),
             generation,
             target_sha: NEW.into(),
-            running_sha: if stage == Stage::Current {
+            running_sha: Some(if stage == Stage::Current {
                 NEW.into()
             } else {
                 OLD.into()
-            },
+            }),
             observed_at: observed_at.into(),
             window_open: true,
             stage,
