@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -116,8 +117,47 @@ def valid_alias(alias):
             and not alias.startswith('.'))
 
 
+SCHEDULER_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'  # launchd's default.
+
+
+def toolchain_path(cargo, path):
+    """Search path for a build: the recorded toolchain folder first, so cargo finds its own rustc."""
+    cargo = str(cargo)
+    return f'{os.path.dirname(cargo)}:{path}' if os.path.isabs(cargo) else path
+
+
+def resolve_toolchain(cargo):
+    """Return the real cargo behind a version manager's shim, or refuse if it cannot build unattended.
+
+    The shim needs the manager on PATH, which launchd lacks. Ask rustc for its sysroot (the shim
+    resolves that for us) and use the toolchain's own binaries, then run both under launchd's PATH.
+    """
+    cargo = Path(cargo)
+    rustc = shutil.which('rustc')
+    if rustc is not None:
+        try:
+            sysroot = subprocess.run([rustc, '--print', 'sysroot'], text=True, capture_output=True,
+                                     timeout=60).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            sysroot = ''
+        real = Path(sysroot) / 'bin' / 'cargo'
+        if sysroot and real.is_file() and os.access(real, os.X_OK) and (real.parent / 'rustc').is_file():
+            cargo = real
+    env = dict(os.environ, PATH=toolchain_path(cargo, SCHEDULER_PATH))
+    for tool in (cargo, 'rustc'):
+        try:
+            ok = subprocess.run([str(tool), '--version'], env=env, capture_output=True, timeout=60).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        if not ok:
+            name = Path(tool).name
+            raise ValueError(f"Cannot enroll: {name} does not run under the scheduler's PATH ({SCHEDULER_PATH}). "
+                             'Install a Rust toolchain that does not depend on a shell-only version manager.')
+    return cargo
+
+
 def require_distinct_alias(alias, desktop):
-    if desktop is not None and alias == desktop['name']:
+    if desktop is not None and isinstance(alias, str) and alias.casefold() == desktop['name'].casefold():
         raise ValueError('The alias names this machine, not the pinned desktop. Choose a different alias.')
 
 
