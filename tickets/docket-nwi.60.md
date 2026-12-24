@@ -2,7 +2,7 @@
 id: docket-nwi.60
 title: "Slot history grows 60-70k collision lines a day at about 3 KB each"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-nwi.57
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #582 as cd061c8550819ac60a1efd56a0e202168a11aff2"
+stage: "end"
 ---
 
 ## For you
