@@ -274,10 +274,9 @@ impl Args<'_> {
             "go" if self.options.contains_key("--migrate") => {
                 self.words.is_empty() && !self.options.contains_key("--clear")
             }
-            "project-type" | "pull verify-design" | "pull show" | "pull unpair" | "ui shot" | "show" | "update"
-            | "reopen" | "go" | "close" | "score" | "slot self" | "slot release" => {
-                self.words.len() == 1
-            }
+            "project-type" | "pull verify-design" | "pull show" | "pull unpair" | "ui shot"
+            | "show" | "update" | "reopen" | "go" | "close" | "score" | "slot self"
+            | "slot release" => self.words.len() == 1,
             "stage" => {
                 matches!(self.words.as_slice(), [_] if self.options.contains_key("--clear"))
                     || matches!(self.words.as_slice(), [_,_] if self.options.is_empty())

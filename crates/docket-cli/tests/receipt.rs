@@ -671,7 +671,10 @@ x-house:
             routing(root),
             "{\"project_type\":\"prototyping\",\"needs_review\":false}\n"
         );
-        assert_eq!(fs::read_to_string(root.join("docket/projects.toml")).unwrap(), shared);
+        assert_eq!(
+            fs::read_to_string(root.join("docket/projects.toml")).unwrap(),
+            shared
+        );
 
         let out = set_type(root, "production", true);
         assert!(out.status.success(), "{out:?}");

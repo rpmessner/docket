@@ -150,7 +150,11 @@ fn skills_with(table: &str) -> tempfile::TempDir {
     run(&["add", "."]);
     run(&["commit", "-q", "-m", "x"]);
     run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    run(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    run(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
     dir
 }
 
@@ -168,7 +172,10 @@ fn factory_types_list_the_table_in_order_with_plain_words_and_skip_what_docket_c
         types[1].rule,
         "Merges once the gate and a review pass at the latest head. No Approve needed."
     );
-    assert_eq!(types[1].needs, "the gate and a review passing at the latest head");
+    assert_eq!(
+        types[1].needs,
+        "the gate and a review passing at the latest head"
+    );
     assert_eq!(
         types[2].rule,
         "Merges once build and tests pass at the latest head. No Approve or review needed."

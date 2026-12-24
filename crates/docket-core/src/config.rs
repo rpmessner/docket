@@ -149,9 +149,9 @@ fn registry(dir: Option<&Path>) -> Result<Option<Vec<Registration>>, RepositoryE
 }
 
 fn is_project(repo: &Registration, main: &Path) -> bool {
-    repo.path
-        .as_ref()
-        .is_some_and(|path| path.is_absolute() && path.canonicalize().is_ok_and(|path| path == main))
+    repo.path.as_ref().is_some_and(|path| {
+        path.is_absolute() && path.canonicalize().is_ok_and(|path| path == main)
+    })
 }
 
 pub(crate) struct ProjectMergeSettings {

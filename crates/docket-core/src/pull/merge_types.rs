@@ -53,6 +53,8 @@ fn factory_doc(skills: &Path) -> Option<yaml_rust2::Yaml> {
 pub struct MergeType {
     pub key: String,
     pub name: String,
+    /// Whether a pull request needs the owner's Approve under this type.
+    pub owner_approve: bool,
     /// What a pull request needs before it merges, in plain words.
     pub rule: String,
     /// The same, completing "A pull request will need ...".
@@ -71,9 +73,16 @@ impl MergeType {
         if let Some(first) = name.get_mut(..1) {
             first.make_ascii_uppercase();
         }
-        let gate_words = if gate == "full" { "the gate" } else { "build and tests" };
+        let gate_words = if gate == "full" {
+            "the gate"
+        } else {
+            "build and tests"
+        };
         let (rule, needs) = if owner_approve {
-            ("Needs your Approve before it merges.".to_owned(), "your Approve".to_owned())
+            (
+                "Needs your Approve before it merges.".to_owned(),
+                "your Approve".to_owned(),
+            )
         } else if review {
             (
                 format!(
@@ -92,6 +101,7 @@ impl MergeType {
         Self {
             key: key.to_owned(),
             name,
+            owner_approve,
             rule,
             needs,
         }
@@ -113,7 +123,8 @@ pub(crate) fn factory_types(skills: &Path) -> Option<Vec<MergeType>> {
         ) else {
             continue;
         };
-        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_');
+        let plain =
+            |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_');
         if !matches!(gate, "full" | "builds-and-tests") || key.is_empty() || !key.chars().all(plain)
         {
             continue;

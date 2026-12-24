@@ -47,10 +47,11 @@ pub fn types(repos: &[PathBuf]) -> Vec<MergeType> {
     types
 }
 
-/// The type in force for the checkout at `main` (a canonical main checkout path).
+/// The type in force for the checkout at `main` (a canonical main checkout path), read
+/// from the settings folder `dir` (`docket_platform::registry_dir()`).
 #[must_use]
-pub fn current(main: &Path) -> Current {
-    current_in(main, docket_platform::registry_dir().as_deref())
+pub fn current(main: &Path, dir: &Path) -> Current {
+    current_in(main, Some(dir))
 }
 
 fn current_in(main: &Path, dir: Option<&Path>) -> Current {
@@ -85,15 +86,14 @@ fn matching(main: &Path, dir: Option<&Path>) -> Result<Registration, Lookup> {
     Ok(repo)
 }
 
-/// Set the type of the project at `main` to `kind`, one of `offered`. Returns whether
-/// anything was written: choosing the type already in force changes nothing.
+/// Set the type of the project at `main` to `kind`, one of `offered`, in the settings
+/// folder `dir`. Returns whether anything was written: choosing the type already in force
+/// changes nothing.
 /// # Errors
 /// Refuses an unknown type, a project the settings do not list, unreadable settings and
 /// a failed write.
-pub fn set(main: &Path, kind: &str, offered: &[MergeType]) -> io::Result<bool> {
-    let dir = docket_platform::registry_dir()
-        .ok_or_else(|| other("Cannot find Docket's settings folder. Set DOCKET_CONFIG_DIR."))?;
-    set_in(main, kind, offered, &dir)
+pub fn set(main: &Path, kind: &str, offered: &[MergeType], dir: &Path) -> io::Result<bool> {
+    set_in(main, kind, offered, dir)
 }
 
 fn other(message: impl Into<String>) -> io::Error {
@@ -235,6 +235,7 @@ mod tests {
             MergeType {
                 key: "personal".into(),
                 name: "Personal".into(),
+                owner_approve: false,
                 rule: String::new(),
                 needs: String::new(),
             },
@@ -251,10 +252,7 @@ mod tests {
         assert_eq!(s.current(), Current::Unset);
         let nowhere = s.config.join("elsewhere");
         fs::create_dir(&nowhere).unwrap();
-        assert_eq!(
-            current_in(&nowhere, Some(&s.config)),
-            Current::Unregistered
-        );
+        assert_eq!(current_in(&nowhere, Some(&s.config)), Current::Unregistered);
         assert!(
             set_in(&nowhere, "personal", &offered(), &s.config)
                 .unwrap_err()
@@ -268,7 +266,10 @@ mod tests {
         let s = Scratch::new(SHARED, None);
         assert!(s.set("personal").unwrap());
         assert_eq!(s.shared(), SHARED.replace("MAIN", s.main.to_str().unwrap()));
-        assert_eq!(s.local(), "[[repos]]\nkey = \"atlas\"\ntype = \"personal\"\n");
+        assert_eq!(
+            s.local(),
+            "[[repos]]\nkey = \"atlas\"\ntype = \"personal\"\n"
+        );
         assert_eq!(s.current(), Current::Set("personal".into()));
     }
 
@@ -315,12 +316,22 @@ mod tests {
     #[test]
     fn a_symlinked_or_uneditable_local_file_is_refused() {
         let s = Scratch::new(SHARED, Some("repos = [{ key = 'x' }]\n"));
-        assert!(s.set("personal").unwrap_err().to_string().contains("[[repos]]"));
+        assert!(
+            s.set("personal")
+                .unwrap_err()
+                .to_string()
+                .contains("[[repos]]")
+        );
         let real = s.config.join("real.toml");
         fs::write(&real, "").unwrap();
         fs::remove_file(s.config.join("projects.local.toml")).unwrap();
         std::os::unix::fs::symlink(&real, s.config.join("projects.local.toml")).unwrap();
-        assert!(s.set("personal").unwrap_err().to_string().contains("symlink"));
+        assert!(
+            s.set("personal")
+                .unwrap_err()
+                .to_string()
+                .contains("symlink")
+        );
         assert_eq!(fs::read_to_string(real).unwrap(), "");
     }
 

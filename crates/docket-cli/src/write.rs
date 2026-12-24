@@ -105,8 +105,11 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
             return Err(usage("Only the owner may change a project's type. Use --owner.").into());
         }
         let main = Repository::main_checkout(root)?.canonicalize()?;
-        let offered = docket_core::project_type::types(&docket_core::coordinator::Config::read()?.repos);
-        let changed = docket_core::project_type::set(&main, kind, &offered)?;
+        let offered =
+            docket_core::project_type::types(&docket_core::coordinator::Config::read()?.repos);
+        let dir = docket_platform::registry_dir()
+            .ok_or_else(|| usage("Cannot find Docket's settings folder. Set DOCKET_CONFIG_DIR."))?;
+        let changed = docket_core::project_type::set(&main, kind, &offered, &dir)?;
         return if args.json {
             output::json(&TypeChange { kind, changed })
         } else if changed {
