@@ -43,15 +43,17 @@ pub fn forecast(
                 startable: &startable,
                 ..*seen
             };
-            let reading = read_prepared(
+            // A refused hypothesis has no forecast: never guess a place.
+            let Ok(reading) = read_prepared(
                 history,
                 &hypothetical,
                 None,
                 projects,
                 &attempts,
                 replayed.clone(),
-            )
-            .ok()?;
+            ) else {
+                return None;
+            };
             let ticket = job.ticket.as_str();
             let outcome = if reading.granted.iter().any(|live| live.ticket == ticket) {
                 Forecast::Starts
