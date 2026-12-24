@@ -2,7 +2,7 @@
 id: docket-1ph.14
 title: "Backlog tab groups tickets under their epics, so a whole epic comes back in one action"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: ["docket-ys4"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #593 as 975e1fbb283cbdecf13988861efa233ac91fa1ac"
+stage: "end"
 ---
 
 ## For you

@@ -99,6 +99,9 @@ pub struct WaitLine {
     /// A launcher's explanation, only on an accepted `launch_failed` line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_failure_reason: Option<String>,
+    /// A withdrawn ask uses `freed` so older readers also stop offering it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withdrawn: bool,
 }
 
 impl WaitLine {
@@ -126,6 +129,7 @@ impl WaitLine {
             admission: None,
             grant_id: None,
             launch_failure_reason: None,
+            withdrawn: false,
         }
     }
 }

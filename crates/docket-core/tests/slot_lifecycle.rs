@@ -21,9 +21,10 @@ mod tests {
         Paused,
         Done,
     ];
-    const EVENTS: [Event; 21] = [
+    const EVENTS: [Event; 22] = [
         BecomesStartable,
         FinishingAsked,
+        Withdrawn,
         Ranked,
         CollisionBlocked,
         Admitted,
@@ -114,6 +115,21 @@ mod tests {
                 Ok(to(Waiting, wait)),
             ),
             (&[NotStartable], FinishingAsked, Ok(to(Waiting, wait))),
+            (
+                &[NotStartable, Waiting],
+                Withdrawn,
+                Ok(to(Stopped, &[LogWithdrawn])),
+            ),
+            (
+                &[Granted],
+                Withdrawn,
+                Ok(to(Stopped, &[LogWithdrawn, ReleaseReservation, Rerank])),
+            ),
+            (
+                &[Launching, Starting, Running],
+                Withdrawn,
+                Err(Refused::NoPreemption),
+            ),
             (&[Waiting], Ranked, Ok(to(Granted, &[LogGranted, Notify]))),
             (&[Waiting], Left, Ok(to(NotStartable, &[LogLeft]))),
             (&[Granted], TurnWorking, Ok(to(Running, &[LogStarted]))),

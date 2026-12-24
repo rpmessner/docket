@@ -4,6 +4,9 @@ stateDiagram-v2
     NotStartable --> Waiting: FinishingAsked / LogStartable, LogWaiting
     Stopped --> Waiting: FinishingAsked / LogStartable, LogWaiting
     Paused --> Waiting: FinishingAsked / LogStartable, LogWaiting
+    NotStartable --> Stopped: Withdrawn / LogWithdrawn
+    Waiting --> Stopped: Withdrawn / LogWithdrawn
+    Granted --> Stopped: Withdrawn / LogWithdrawn, ReleaseReservation, Rerank
     Waiting --> Granted: Ranked / LogGranted, Notify
     Waiting --> Waiting: CollisionBlocked
     Waiting --> Granted: Admitted / LogGranted, ReserveClaim, Notify
