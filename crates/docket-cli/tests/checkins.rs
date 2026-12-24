@@ -274,7 +274,7 @@ mod tests {
         let out = forget("old-mac");
         assert!(out.status.success(), "{out:?}");
         assert!(
-            String::from_utf8(out.stdout.clone())
+            String::from_utf8(out.stdout)
                 .expect("utf8")
                 .contains("returns at its next check-in")
         );
