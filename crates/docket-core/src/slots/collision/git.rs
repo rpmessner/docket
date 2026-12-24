@@ -298,7 +298,11 @@ fn parallel_map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) ->
             .collect();
         workers
             .into_iter()
-            .flat_map(|worker| worker.join().expect("a build read panicked"))
+            .flat_map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
             .collect()
     });
     done.sort_by_key(|(at, _)| *at);
@@ -682,7 +686,7 @@ mod tests {
             n * 2
         });
         assert_eq!(out, items.iter().map(|n| n * 2).collect::<Vec<_>>());
-        assert!(parallel_map::<u64, u64>(&[], |n| *n).is_empty());
+        assert_eq!(parallel_map::<u64, u64>(&[], |n| *n), Vec::<u64>::new());
     }
 
     #[test]
