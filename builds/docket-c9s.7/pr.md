@@ -31,7 +31,7 @@ Tests, red before the change (the codec rejected `provenance` as an unknown fiel
 
 Pictures are from the real build in a private headless Sway with made-up data.
 
-Captured: 0456d745106f3dd46257d12b013cb8b2dca4ce0b 1312938fbd604d3ffc026d664bdeb22edacf4865
+Captured: 0456d745106f3dd46257d12b013cb8b2dca4ce0b c8dce46ee998d3bff1a64a276912223b26ed064e
 
 Final gate: `scripts/gate.sh` through `closeout.py gate`, passing at 1312938f.
 

@@ -8,3 +8,6 @@ Accepted at ed99cbf6: clean merge of main, recaptured. Rollout risk (older reade
 
 ## Round 4
 Accepted at 1312938f: merged main with #578/#577, one import conflict kept both sides, both features and tests present; recaptured.
+
+## Round 5
+Accepted at c8dce46e: recaptured after #579 merged; pixel-identical to round 4.
