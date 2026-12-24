@@ -50,7 +50,7 @@ pub(super) struct Item {
     pub(super) record: Record,
 }
 impl Item {
-    fn new(root: &Path, project: &str, record: Record) -> Self {
+    pub(super) fn new(root: &Path, project: &str, record: Record) -> Self {
         let (group, id) = match &record {
             Record::Question(q) => (Group::Questions, q.header.id.clone()),
             Record::Step(s) => (Group::Steps, s.id.clone()),

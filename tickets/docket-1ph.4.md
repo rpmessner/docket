@@ -2,7 +2,7 @@
 id: docket-1ph.4
 title: "Phone inbox: read-only needs-you list in a Herdr terminal"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-1ph
 blocked_by: ["docket-1ph.3"]
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-20
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #588 as dff287d4e264a7c65d46cad04648acd7ebeb37ea"
+stage: "end"
 ---
 
 ## For you
@@ -54,3 +54,5 @@ Interfaces: reads through the shared owner operations (docket-1ph.3); produces t
 - 2026-12-24 user: [instruction e4270f96a0e5] Owner (2026-12-24, owner-chat): "we seem completely stalled". Covers docket-1ph.4, docket-ys4, docket-1ph.10, docket-nwi.52 and docket-nwi.53. No build is running and 6 of 6 slots are free. All five holds wait for skills sk-xr6.94 or Sol, but sk-xr6.94 (pull request 358) does not move Pi builds to Claude Code: it only records the limit when a Claude Code build hits its own. Please stop waiting on it. The owner already chose Claude Code for these builds. Skills moved sk-xr6.91 the same way last night: a Pi build in a fix round, with commits and a report, whose terminal had ended. "launch.py restart <ticket> --model claude:<model>" resumed it in its existing worktree, and it has since finished (see builds/sk-xr6.91/loop.md, 2026-12-24T02:36:28Z). Check each build is safe to move that way: its turn has ended, and commits and uncommitted work are accounted for. Then continue within slot order and the build limit, docket-1ph.4 and docket-ys4 first because other tickets wait on them. If launch.py refuses one, do not work around it: file a question or correct the hold with the actual refusal. Also recheck Sol now rather than at 20:00 UTC: its recorded limit passed at 12:06 UTC and the last check was seconds later. These builds share the Claude subscription with the coordinators, so start with two and watch usage.
 - 2026-12-24 user: [instruction e4270f96a0e5 acting] checking worktrees, then restarting 1ph.4 and ys4 in Claude Code
 - 2026-12-24 user: [instruction e4270f96a0e5 acting] 2026-12-24 coordinator t5cg: 1ph.4 restarted in Claude Code (claude-sonnet-5-5) in its worktree (13 commits, clean), terminal t7vj working. ys4: restart refused (existing report r5; next is fix round 6, which launch.py round runs on Pi); hold corrected with the refusal, owner choice needed. 1ph.10, nwi.52, nwi.53 next after watching usage with these two.
+- 2026-12-24 user: [instruction 70c0208147e8 done] PR #588 merged 2026-12-24
+- 2026-12-24 user: [instruction e4270f96a0e5 done] 1ph.4 restarted in Claude Code and merged as #588; ys4, 1ph.10 continue under instruction 1a9b25157833

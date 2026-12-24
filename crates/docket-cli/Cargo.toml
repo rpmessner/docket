@@ -16,6 +16,8 @@ path = "src/main.rs"
 [features]
 default = ["window"]
 window = ["dep:docket-window"]
+# Try-it builds only: treats checkouts under DOCKET_INBOX_SCRATCH_OWNER as the proved owner setup.
+scratch-owner = []
 
 [dependencies]
 docket-platform = { version = "0.1.0", path = "../docket-platform", features = ["client"] }
