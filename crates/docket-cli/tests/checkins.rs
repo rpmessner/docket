@@ -273,7 +273,11 @@ mod tests {
         let forget = |name: &str| run(home, &["updater", "check-in-forget", name, "--json"], None);
         let out = forget("old-mac");
         assert!(out.status.success(), "{out:?}");
-        assert!(String::from_utf8_lossy(&out.stdout).contains("returns at its next check-in"));
+        assert!(
+            String::from_utf8(out.stdout.clone())
+                .expect("utf8")
+                .contains("returns at its next check-in")
+        );
         for (name, want) in [
             ("live-mac", "stale limit"),
             ("old-mac", "no enrolled machine"),
@@ -282,7 +286,9 @@ mod tests {
             let out = forget(name);
             assert!(!out.status.success(), "{out:?}");
             assert!(
-                String::from_utf8_lossy(&out.stderr).contains(want),
+                String::from_utf8(out.stderr.clone())
+                    .expect("utf8")
+                    .contains(want),
                 "{out:?}"
             );
         }
