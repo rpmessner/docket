@@ -2,7 +2,7 @@
 id: docket-nwi.55
 title: "Slots: an approved ticket left at stage end after retire --keep never gets a build slot"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #571 as a89164d8894307280b209ebf25f571b492782e76"
+stage: "end"
 ---
 
 ## For you
