@@ -1,6 +1,6 @@
 //! Phone Approve against a fake forge whose pull request head can advance from A to B.
 use super::{
-    Event, MOVED, State, View,
+    CHANGED, Event, MOVED, State, View,
     approve::{self, Outcome, Owner, Pin},
     data::{Details, Snapshot, read_with},
 };
@@ -371,6 +371,20 @@ fn a_head_change_seen_during_review_drops_the_review_and_shows_the_new_head() {
     assert_eq!(details.head, B);
     view.apply(Event::Confirm);
     assert!(view.take_save().is_none());
+}
+
+#[test]
+fn a_changed_input_other_than_the_head_does_not_claim_the_head_moved() {
+    let fx = Fixture::new();
+    let mut view = fx.view(&Switch::new(true));
+    open_pull(&mut view);
+    view.apply(Event::Prepare);
+    let listing = fs::read_to_string(fx.dir.path().join("bin/pulls.json")).unwrap();
+    fx.listing(&listing.replace("MERGEABLE", "UNKNOWN"));
+    assert_eq!(fx.details().head, A);
+    view.settle(Snapshot::of_pulls(&fx.root, "atlas", vec![fx.details()]));
+    assert_eq!(view.state, State::Queue);
+    assert_eq!(view.notice.as_ref().unwrap().0, CHANGED);
 }
 
 #[test]

@@ -1,4 +1,5 @@
-//! A read-only foreground terminal. The reader has no owner-action executor.
+//! A foreground terminal. Reading never writes. The one writer is `approve`, which runs
+//! only after the owner boundary is proved and a separate confirmation.
 mod approve;
 mod data;
 mod screen;
@@ -70,6 +71,14 @@ const PERIOD: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(80);
 
 const MOVED: &str = "Pull request changed. Nothing approved. Review the new head.";
+const CHANGED: &str = "Pull request details changed. Nothing approved. Review it again.";
+
+fn pull_head(item: &Item) -> Option<&str> {
+    match &item.record {
+        Record::Pull(details) => Some(&details.head),
+        Record::Question(_) | Record::Step(_) => None,
+    }
+}
 
 struct View {
     state: State,
@@ -147,12 +156,27 @@ impl View {
         if !changed {
             return false;
         }
+        // Claim the head moved only when it did; any other changed input needs a fresh look.
+        let note = (invalidated && was_reviewing).then(|| {
+            let now = self.selected.as_ref().and_then(|key| {
+                snapshot
+                    .items
+                    .iter()
+                    .find(|item| &item.key == key)
+                    .and_then(pull_head)
+            });
+            if self.selected_item().and_then(pull_head) == now {
+                CHANGED
+            } else {
+                MOVED
+            }
+        });
         self.snapshot = snapshot;
         if self.selected_index().is_none() {
             self.selected = self.snapshot.items.first().map(|item| item.key.clone());
         }
-        if invalidated && was_reviewing {
-            self.say(MOVED, true);
+        if let Some(text) = note {
+            self.say(text, true);
         }
         self.apply(if invalidated {
             Event::Invalidated
