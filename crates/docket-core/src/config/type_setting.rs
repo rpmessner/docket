@@ -192,6 +192,11 @@ fn write_type(doc: &mut DocumentMut, key: &str, kind: &str) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    fn put(path: impl AsRef<Path>, text: impl AsRef<[u8]>) -> io::Result<()> {
+        // Each fixture file is written once, to a scratch folder.
+        io::Write::write_all(&mut fs::File::create_new(path)?, text.as_ref())
+    }
+
     struct Scratch {
         _dir: tempfile::TempDir,
         main: PathBuf,
@@ -206,9 +211,9 @@ mod tests {
             let config = root.join("config");
             fs::create_dir(&config).unwrap();
             let fill = |text: &str| text.replace("MAIN", main.to_str().unwrap());
-            fs::write(config.join("projects.toml"), fill(shared)).unwrap();
+            put(config.join("projects.toml"), fill(shared)).unwrap();
             if let Some(local) = local {
-                fs::write(config.join("projects.local.toml"), fill(local)).unwrap();
+                put(config.join("projects.local.toml"), fill(local)).unwrap();
             }
             Self {
                 _dir: dir,
@@ -323,7 +328,7 @@ mod tests {
                 .contains("[[repos]]")
         );
         let real = s.config.join("real.toml");
-        fs::write(&real, "").unwrap();
+        put(&real, "").unwrap();
         fs::remove_file(s.config.join("projects.local.toml")).unwrap();
         std::os::unix::fs::symlink(&real, s.config.join("projects.local.toml")).unwrap();
         assert!(

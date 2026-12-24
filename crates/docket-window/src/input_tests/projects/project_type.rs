@@ -1,6 +1,11 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
+fn put(path: impl AsRef<Path>, text: impl AsRef<[u8]>) -> std::io::Result<()> {
+    // Each fixture file is written once, to a scratch folder.
+    Write::write_all(&mut fs::File::create_new(path)?, text.as_ref())
+}
+
 const FACTORY: &str = "\
 x-house:
   merge-types:
@@ -25,7 +30,7 @@ fn git(dir: &Path, args: &[&str]) {
 fn skills(dir: &Path) -> PathBuf {
     let skills = dir.join("skills");
     fs::create_dir_all(skills.join("factory")).expect("skills");
-    fs::write(skills.join("factory/factory.yaml"), FACTORY).expect("table");
+    put(skills.join("factory/factory.yaml"), FACTORY).expect("table");
     git(&skills, &["init", "-q", "-b", "main"]);
     git(
         &skills,
@@ -56,7 +61,7 @@ fn session(width: f32, beta: &str, local: Option<&str>) -> (Session, PathBuf) {
     let root = s.dir.path().to_owned();
     let config = root.join("settings");
     fs::create_dir_all(&config).expect("settings");
-    fs::write(
+    put(
         config.join("projects.toml"),
         format!(
             "[[repos]]\nkey = 'alpha'\npath = '{0}/alpha'\n\n[[repos]]\nkey = 'beta'\npath = '{0}/beta'\n{beta}\n",
@@ -65,7 +70,7 @@ fn session(width: f32, beta: &str, local: Option<&str>) -> (Session, PathBuf) {
     )
     .expect("projects");
     if let Some(local) = local {
-        fs::write(config.join("projects.local.toml"), local).expect("local");
+        put(config.join("projects.local.toml"), local).expect("local");
     }
     let skills = skills(&root);
     s.shell.update(&mut s.app, |shell, _| {
@@ -88,7 +93,7 @@ fn click(s: &mut Session, label: &str) {
 }
 
 fn local(config: &Path) -> String {
-    fs::read_to_string(config.join("projects.local.toml")).unwrap_or_default()
+    fs::read_to_string(config.join("projects.local.toml")).unwrap_or_else(|_| String::new())
 }
 
 #[test]

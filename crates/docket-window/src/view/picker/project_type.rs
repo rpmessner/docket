@@ -66,12 +66,11 @@ pub(super) struct Types {
 }
 
 fn main_of(model: &model::Model, root: &Path) -> Option<PathBuf> {
-    model
-        .roots
-        .get(root)
-        .map_or_else(|| root.to_path_buf(), Clone::clone)
-        .canonicalize()
-        .ok()
+    let recorded = model.roots.get(root).unwrap_or(&root.to_path_buf()).clone();
+    let Ok(main) = recorded.canonicalize() else {
+        return None;
+    };
+    Some(main)
 }
 
 impl Types {
@@ -134,6 +133,14 @@ impl Types {
             .map_or(State::Closed, |open| open.state)
     }
 
+    /// `step`, when a refusal means there is nothing to do.
+    fn apply(&mut self, root: &Path, event: Event) -> Option<Step> {
+        let Ok(next) = self.step(root, event) else {
+            return None;
+        };
+        Some(next)
+    }
+
     /// Apply an event to one project's control. Opening another project's panel replaces it.
     fn step(&mut self, root: &Path, event: Event) -> Result<Step, Refused> {
         let next = step(self.state(root), event)?;
@@ -165,7 +172,7 @@ impl Shell {
         let Some(types) = self.type_state() else {
             return;
         };
-        types.step(root, Event::Toggle).ok();
+        types.apply(root, Event::Toggle);
         cx.notify();
     }
 
@@ -178,7 +185,7 @@ impl Shell {
             Some(Shown::Known { kind, .. }) if kind.key == key
         );
         if in_force {
-            types.step(root, Event::Toggle).ok();
+            types.apply(root, Event::Toggle);
             cx.notify();
             return;
         }
@@ -211,7 +218,7 @@ impl Shell {
         let Some(types) = self.type_state() else {
             return;
         };
-        types.step(root, Event::Cancel).ok();
+        types.apply(root, Event::Cancel);
         cx.notify();
     }
 
@@ -247,11 +254,10 @@ impl Shell {
             .picker
             .menu
             .as_ref()
-            .map(|menu| menu.types.offered.clone())
-            .unwrap_or_default();
+            .map_or_else(Vec::new, |menu| menu.types.offered.clone());
         let result = match (model.registry_dir.as_deref(), main_of(model, root)) {
             (Some(dir), Some(main)) => docket_core::project_type::set(&main, &to, &offered, dir)
-                .map(|_| (main.clone(), docket_core::project_type::current(&main, dir))),
+                .map(|_| docket_core::project_type::current(&main, dir)),
             _ => Err(std::io::Error::other("Cannot find this project's settings")),
         };
         let name = model::name(root);
@@ -259,14 +265,14 @@ impl Shell {
             return;
         };
         match result {
-            Ok((_, current)) => {
+            Ok(current) => {
                 types.current.insert(root.to_path_buf(), current);
-                types.step(root, Event::Saved).ok();
+                types.apply(root, Event::Saved);
                 self.refresh_after_type_change(cx);
             }
             Err(e) => {
                 let label = types.kind(&to).map_or(to.clone(), |t| t.name.clone());
-                types.step(root, Event::Failed).ok();
+                types.apply(root, Event::Failed);
                 if let Some(open) = &mut types.open {
                     open.error = Some(format!(
                         "Could not change {name} to {label}: {e}. Try again."
@@ -274,6 +280,14 @@ impl Shell {
                 }
             }
         }
+    }
+}
+
+/// The row, with its panel (if any) directly under it.
+pub(super) fn beneath(line: Div, panel: Option<Div>) -> Div {
+    match panel {
+        Some(panel) => stack().child(line).child(panel),
+        None => line,
     }
 }
 
@@ -292,6 +306,14 @@ fn radio(t: Theme, on: bool) -> Div {
         })
 }
 
+/// What the button says, and whether it is a warning. `None` when no type can be set.
+fn shown_label(types: &Types, root: &Path) -> Option<(String, bool)> {
+    Some(match types.shown(root)? {
+        Shown::Known { kind, .. } => (kind.name.clone(), false),
+        Shown::Unknown(_) => ("Unknown type".to_owned(), true),
+    })
+}
+
 /// The button beside Park: the type in force, or "Unknown type" as a warning.
 pub(super) fn button(
     t: Theme,
@@ -300,18 +322,14 @@ pub(super) fn button(
     types: &Types,
     cx: &Context<Shell>,
 ) -> Option<gpui::Stateful<Div>> {
-    let shown = types.shown(root)?;
-    let (label, bad) = match shown {
-        Shown::Known { kind, .. } => (kind.name.clone(), false),
-        Shown::Unknown(_) => ("Unknown type".to_owned(), true),
-    };
+    let (label, bad) = shown_label(types, root)?;
     let open = types.state(root) != State::Closed;
     let root = root.to_path_buf();
     Some(
         kit::control(
             t,
             ("type", i),
-            label.clone(),
+            label,
             kit::Kind::Menu,
             if bad { t.needs_you } else { t.accent },
             open.into(),
@@ -321,23 +339,21 @@ pub(super) fn button(
         .w(px(128.))
         .justify_between()
         .when(bad, |d| d.text_color(rgb(t.needs_you)))
-        .map(crate::hit!(format!("Type {}: {label}", model::name(&root))))
+        .map(crate::hit!(format!(
+            "Type {}: {}",
+            model::name(&root),
+            shown_label(types, &root).map_or_else(String::new, |(text, _)| text)
+        )))
         .on_click(cx.listener(move |s, _, _, cx| s.toggle_type(&root, cx))),
     )
 }
 
 /// The panel under the row: the choices, or the confirmation after one.
-pub(super) fn panel(
-    t: Theme,
-    i: usize,
-    root: &Path,
-    types: &Types,
-    cx: &Context<Shell>,
-) -> Option<Div> {
+pub(super) fn panel(t: Theme, root: &Path, types: &Types, cx: &Context<Shell>) -> Option<Div> {
     let open = types.open.as_ref().filter(|open| open.root == root)?;
     match open.state {
         State::Closed => None,
-        State::Choosing => Some(chooser(t, i, root, types, open.error.as_deref(), cx)),
+        State::Choosing => Some(chooser(t, root, types, open.error.as_deref(), cx)),
         State::Confirming | State::Saving => {
             let to = types.kind(open.to.as_deref()?)?;
             Some(confirm(t, root, to, cx))
@@ -345,14 +361,7 @@ pub(super) fn panel(
     }
 }
 
-fn chooser(
-    t: Theme,
-    i: usize,
-    root: &Path,
-    types: &Types,
-    error: Option<&str>,
-    cx: &Context<Shell>,
-) -> Div {
+fn chooser(t: Theme, root: &Path, types: &Types, error: Option<&str>, cx: &Context<Shell>) -> Div {
     let name = model::name(root);
     let shown = types.shown(root);
     let (intro, warn) = match &shown {
@@ -400,7 +409,7 @@ fn chooser(
         let (path, key) = (root.to_path_buf(), kind.key.clone());
         d = d.child(
             row()
-                .id(("type-choice", i * 100 + k))
+                .id(("type-choice", k))
                 .map(crate::hit!(format!("Choose type {} for {name}", kind.name)))
                 .items_start()
                 .gap_2()
@@ -528,7 +537,10 @@ mod tests {
         let into = |to| {
             TABLE
                 .iter()
-                .filter_map(|row| row.result.ok().map(|next| (row, next)))
+                .filter_map(|row| match row.result {
+                    Ok(next) => Some((row, next)),
+                    Err(_) => None,
+                })
                 .filter(move |(_, next)| next.to == to)
                 .map(|(row, _)| row.event)
                 .collect::<Vec<_>>()

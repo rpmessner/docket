@@ -408,8 +408,7 @@ impl Shell {
         let types = self
             .model
             .as_ref()
-            .map(project_type::Types::read)
-            .unwrap_or_default();
+            .map_or_else(project_type::Types::default, project_type::Types::read);
         self.picker.menu = Some(Menu {
             first,
             types,
@@ -477,7 +476,7 @@ impl Shell {
             if let Choice::Project(root) = choice {
                 let parked = model.parked.contains(&root);
                 if !parked && menu.first.is_empty() {
-                    type_panel = project_type::panel(t, i, &root, &menu.types, cx);
+                    type_panel = project_type::panel(t, &root, &menu.types, cx);
                     line = line.children(project_type::button(t, i, &root, &menu.types, cx));
                 }
                 let verb = if parked { "Bring back" } else { "Park" };
@@ -518,10 +517,7 @@ impl Shell {
                     .on_click(cx.listener(move |s, _, _, cx| s.pin(&root, cx)));
                 line = order::with_error(line.child(pin), error.map(|(_, text)| text), t);
             }
-            list = list.child(match type_panel {
-                Some(panel) => stack().child(line).child(panel),
-                None => line,
-            });
+            list = list.child(project_type::beneath(line, type_panel));
         }
         Some(self.picker_overlay(list, menu, model.repos.len(), t, cx))
     }

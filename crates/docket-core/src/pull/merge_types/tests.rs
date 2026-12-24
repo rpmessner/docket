@@ -133,6 +133,11 @@ fn a_moved_head_does_not_inherit_a_gate() {
     );
 }
 
+fn put(path: impl AsRef<Path>, text: impl AsRef<[u8]>) -> io::Result<()> {
+    // Each fixture file is written once, to a scratch folder.
+    io::Write::write_all(&mut fs::File::create_new(path)?, text.as_ref())
+}
+
 fn skills_with(table: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
@@ -146,7 +151,7 @@ fn skills_with(table: &str) -> tempfile::TempDir {
     };
     run(&["init", "-q", "-b", "main"]);
     fs::create_dir(dir.path().join("factory")).unwrap();
-    fs::write(dir.path().join("factory/factory.yaml"), table).unwrap();
+    put(dir.path().join("factory/factory.yaml"), table).unwrap();
     run(&["add", "."]);
     run(&["commit", "-q", "-m", "x"]);
     run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);

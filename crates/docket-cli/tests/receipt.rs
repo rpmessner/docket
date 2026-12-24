@@ -657,7 +657,11 @@ x-house:
 
         let refusal = set_type(root, "prototyping", false);
         assert!(!refusal.status.success());
-        assert!(String::from_utf8_lossy(&refusal.stderr).contains("--owner"));
+        assert!(
+            String::from_utf8(refusal.stderr)
+                .unwrap()
+                .contains("--owner")
+        );
         refused(root, true, "missing");
 
         let unknown = set_type(root, "staging", true);

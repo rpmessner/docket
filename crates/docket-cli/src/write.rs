@@ -65,6 +65,26 @@ struct TypeChange<'a> {
     changed: bool,
 }
 
+fn set_project_type(root: &Path, kind: &str, args: &Args<'_>) -> Result<(), CliError> {
+    if !args.options.contains_key("--owner") {
+        return Err(usage("Only the owner may change a project's type. Use --owner.").into());
+    }
+    let main = Repository::main_checkout(root)?.canonicalize()?;
+    let repos = docket_core::coordinator::Config::read()?.repos;
+    let offered = docket_core::project_type::types(&repos);
+    let dir = docket_platform::registry_dir()
+        .ok_or_else(|| usage("Cannot find Docket's settings folder. Set DOCKET_CONFIG_DIR."))?;
+    let changed = docket_core::project_type::set(&main, kind, &offered, &dir)?;
+    if args.json {
+        output::json(&TypeChange { kind, changed })
+    } else if changed {
+        writeln!(io::stdout().lock(), "Project type is now {kind}")
+    } else {
+        writeln!(io::stdout().lock(), "Project type was already {kind}")
+    }
+    .map_err(CliError::Stdout)
+}
+
 pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
     if args.cmd.path == "new"
         && let Some(quote) = args.options.remove("--owner-request")
@@ -101,23 +121,7 @@ pub(super) fn run(root: &Path, mut args: Args<'_>) -> Result<(), CliError> {
         .map_err(CliError::Stdout);
     }
     if let ("project-type", [kind]) = (args.cmd.path, args.words.as_slice()) {
-        if !args.options.contains_key("--owner") {
-            return Err(usage("Only the owner may change a project's type. Use --owner.").into());
-        }
-        let main = Repository::main_checkout(root)?.canonicalize()?;
-        let offered =
-            docket_core::project_type::types(&docket_core::coordinator::Config::read()?.repos);
-        let dir = docket_platform::registry_dir()
-            .ok_or_else(|| usage("Cannot find Docket's settings folder. Set DOCKET_CONFIG_DIR."))?;
-        let changed = docket_core::project_type::set(&main, kind, &offered, &dir)?;
-        return if args.json {
-            output::json(&TypeChange { kind, changed })
-        } else if changed {
-            writeln!(io::stdout().lock(), "Project type is now {kind}")
-        } else {
-            writeln!(io::stdout().lock(), "Project type was already {kind}")
-        }
-        .map_err(CliError::Stdout);
+        return set_project_type(root, kind, &args);
     }
     if let ("score", [id]) = (args.cmd.path, args.words.as_slice()) {
         return score(root, id, &args.options, args.json);
