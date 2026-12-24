@@ -236,32 +236,6 @@ pub(crate) fn primary(t: Theme, id: impl Into<ElementId>, label: String, state: 
 pub(crate) fn secondary(t: Theme, id: impl Into<ElementId>, label: String, state: State) -> Button {
     control(t, id, label, Kind::Secondary, t.accent, state)
 }
-pub(crate) fn secondary_with_fitted_title(
-    t: Theme,
-    id: impl Into<ElementId>,
-    verb: &str,
-    title: &str,
-    suffix: &str,
-    state: State,
-) -> Button {
-    control_body(
-        t,
-        id,
-        format!("{verb} {title} {suffix}"),
-        Kind::Secondary,
-        t.accent,
-        state,
-        |button, _| {
-            button
-                .flex_shrink_1()
-                .min_w_0()
-                .gap(px(4.))
-                .child(div().flex_none().child(verb.to_owned()))
-                .child(div().min_w_0().text_ellipsis().child(title.to_owned()))
-                .child(div().flex_none().child(suffix.to_owned()))
-        },
-    )
-}
 pub(crate) fn unreadable_record(t: Theme, label: impl Into<gpui::SharedString>) -> Div {
     div()
         .flex()
