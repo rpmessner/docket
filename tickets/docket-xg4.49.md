@@ -2,7 +2,7 @@
 id: docket-xg4.49
 title: "Withdrawn question title wraps one letter per line in a narrow side panel"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #577 as 89368c7765a66ed634f312904e5f16877807cf04"
+stage: "end"
 ---
 
 ## For you
