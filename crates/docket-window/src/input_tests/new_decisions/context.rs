@@ -19,6 +19,18 @@ enum Fixture {
     Long,
 }
 
+fn provenance(id: &str) -> &'static str {
+    match id {
+        "relay-2" => {
+            "provenance: {\"raised_by\":\"Sam\",\"source_kind\":\"owner_chat\",\"source_ref\":\"turn-41\",\"raised_at\":\"2026-12-18T09:00:00Z\"}\n"
+        }
+        "relay-4" => {
+            "provenance: {\"raised_by\":\"Nora\",\"source_kind\":\"build_report\",\"source_ref\":\"builds/relay-1.2/report.md\",\"raised_at\":\"2026-12-16T15:20:00Z\"}\n"
+        }
+        _ => "",
+    }
+}
+
 fn seed(root: &Path, source: &str) -> Repository {
     let put = |name: &str, text: &str| {
         File::create_new(root.join(name))
@@ -68,6 +80,10 @@ fn seed(root: &Path, source: &str) -> Repository {
                     } else {
                         "discovered_from: null"
                     },
+                )
+                .replace(
+                    "close_reason: null\n---",
+                    &format!("close_reason: null\n{}---", provenance(id)),
                 )
                 .replace(
                     "Find archived notes.",
@@ -227,7 +243,28 @@ fn queue_hint_sits_muted_under_the_counts_of_unapproved_rows_only() {
 fn origin_context_names_the_recorded_source_and_labels_the_filing_date() {
     let mut s = scenario(1198., Fixture::Standard);
     s.bounds("context relay-1.1: From relay-3 · Capture signed events · Filed Dec 12");
-    s.bounds("context relay-2: Filed Dec 12");
+    s.bounds("context relay-3: Filed Dec 12");
+}
+
+#[test]
+fn origin_context_labels_who_raised_it_and_from_what() {
+    for width in [658., 1198.] {
+        let mut s = scenario(width, Fixture::Standard);
+        for (id, by, source) in [
+            ("relay-2", "Sam · Dec 18", "Owner chat"),
+            ("relay-4", "Nora · Dec 16", "Build report · relay-1.2"),
+        ] {
+            let raised = s.bounds(&format!("context {id}: {by}"));
+            let from = s.bounds(&format!("context {id}: {source}"));
+            let raised_label = s.bounds(&format!("context Raised by {id}"));
+            let source_label = s.bounds(&format!("context Source {id}"));
+            assert_eq!(raised.left(), from.left(), "values align");
+            assert_eq!(raised_label.left(), source_label.left(), "labels align");
+            assert_eq!(from.top(), raised.bottom(), "two lines, no gap");
+            assert!(!s.visible(&format!("context Origin {id}")));
+        }
+        assert!(!s.visible("context relay-2: Filed Dec 12"));
+    }
 }
 
 #[test]

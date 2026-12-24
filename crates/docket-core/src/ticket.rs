@@ -233,6 +233,9 @@ pub struct Ticket {
     pub labels: Vec<String>,
     pub parent: Option<String>,
     pub priority: u8,
+    /// Who raised it and from what; absent on tickets filed without a record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<crate::Provenance>,
     pub related: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
