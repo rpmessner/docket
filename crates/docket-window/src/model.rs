@@ -296,6 +296,8 @@ pub(super) struct Model {
     pub links: BTreeMap<PathBuf, docket_core::CodeLink>,
     pub design_sources: BTreeMap<PathBuf, docket_core::evidence::Source>,
     pub config_path: PathBuf,
+    /// Where project settings (`projects.toml`, `projects.local.toml`) live.
+    pub registry_dir: Option<PathBuf>,
     pub parked: std::collections::BTreeSet<PathBuf>,
     pub requests: Vec<docket_core::onboarding::Request>,
     pub limits: docket_core::capacity::Limits,
@@ -661,6 +663,7 @@ impl Model {
             model.stage_feed = StageFeed::new(&mut model.notices);
         }
         config.clone_into(&mut model.config_path);
+        model.registry_dir = docket_platform::registry_dir();
         if let Some(parent) = config.parent() {
             model.observe(parent);
         }
