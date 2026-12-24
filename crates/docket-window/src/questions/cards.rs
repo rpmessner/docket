@@ -1133,6 +1133,23 @@ impl Shell {
         }
     }
 
+    fn dismiss_button(id: &str, t: Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let id = id.to_owned();
+        kit::control(
+            t,
+            "dismiss",
+            "Dismiss".into(),
+            kit::Kind::Secondary,
+            t.accent,
+            Rail::Rest,
+        )
+        .px_2()
+        .on_click(cx.listener(move |s, _, _, cx| {
+            s.dismiss_notice(&id);
+            cx.notify();
+        }))
+    }
+
     fn answer_sections(
         q: &Question,
         t: Theme,
@@ -1235,22 +1252,7 @@ impl Shell {
             actions = actions.child(button("retry", "Resend", false, Response::Resend));
         }
         if inputs.online && inputs.dismiss {
-            let id = h.id.clone();
-            actions = actions.child(
-                kit::control(
-                    t,
-                    "dismiss",
-                    "Dismiss".into(),
-                    kit::Kind::Secondary,
-                    t.accent,
-                    Rail::Rest,
-                )
-                .px_2()
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.dismiss_notice(&id);
-                    cx.notify();
-                })),
-            );
+            actions = actions.child(Self::dismiss_button(&h.id, t, cx));
         }
         (body, actions.children(chat).children(accept))
     }

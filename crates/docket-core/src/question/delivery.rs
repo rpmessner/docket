@@ -253,7 +253,11 @@ pub fn answer_result(
         );
     };
     let result = coordinator_response(route, id, state);
-    let name = get(address).ok().and_then(|t| t.name);
+    // The name only decorates the label; a lookup failure leaves the bare address.
+    let name = match get(address) {
+        Ok(terminal) => terminal.name,
+        Err(_) => None,
+    };
     (terminal_label(name.as_deref(), address), result)
 }
 
