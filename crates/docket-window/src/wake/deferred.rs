@@ -204,7 +204,7 @@ impl RecordReplay for Record {
             Receipt::Retired => Some(Outcome::Dropped("no longer applies".into())),
             Receipt::Retrying | Receipt::Failed | Receipt::Waiting => Some(Outcome::Waiting),
             Receipt::Delivered => None,
-            Receipt::Baseline => return Ok(false),
+            Receipt::Baseline | Receipt::Resending => return Ok(false),
         };
         store::update(root, |book| {
             let Some(i) = book.other.iter().position(|r| r == self) else {

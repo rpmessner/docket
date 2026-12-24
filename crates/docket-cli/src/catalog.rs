@@ -5,6 +5,7 @@ pub(crate) enum Job {
     Write,
     Documents,
     Questions,
+    Inbox,
     Window,
 }
 
@@ -567,7 +568,12 @@ pub(crate) static COMMANDS: &[Command] = &[
                 "TEXT",
                 "Quote the owner's direct message exactly. Creation only."
             ),
-            PICTURE
+            PICTURE,
+            (
+                "--provenance",
+                "JSON",
+                "Who raised it, from what, when. Creation only; omit if unknown. Keys: raised_by, source_kind (owner_chat, inbox_message, build_report, ticket), source_ref (optional: turn id, message id, repo-relative report path, ticket id), raised_at (UTC, e.g. 2026-12-16T15:20:00Z)."
+            )
         ),
         [
             "new 'Fix search' --type bug --body '## For you\nSearch finds archived notes.\n## Why now\nPast decisions are hard to find.\n## Touches\nSearch index.\n## Leaves alone\nSorting.\n## How to check\nArchive a note and find it by title.\n## Risk or cost\nMore disk space.\n## Visual change\nNo'",
@@ -1415,6 +1421,16 @@ pub(crate) static COMMANDS: &[Command] = &[
             "question wait app-q-0123456789abcdef --timeout 60"
         ],
         "Status and any answer on a terminal; a JSON question when piped."
+    ),
+    command!(
+        Inbox,
+        "inbox",
+        "Open the Needs you terminal inbox.",
+        "",
+        "Reads locally tracked projects. Run only in a terminal whose viewers are\nalready allowed to read those records. Only the verified owner terminal can\nApprove a pull request, after a separate confirmation. Use Ctrl+C to quit.",
+        &[],
+        ["inbox", "inbox --help"],
+        "Interactive terminal only. No --json support."
     ),
     command!(
         Window,

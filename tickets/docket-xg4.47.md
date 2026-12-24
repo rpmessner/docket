@@ -2,7 +2,7 @@
 id: docket-xg4.47
 title: "Keep three footer stalled-button checks from the closed pull request 479"
 type: task
-status: in_progress
+status: closed
 priority: 3
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-21
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #557 as 5b8f202077fc22e94533897d96ae6cd9257e6e0e"
+stage: "end"
 ---
 
 ## For you

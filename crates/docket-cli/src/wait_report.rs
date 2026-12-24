@@ -12,7 +12,7 @@ use std::io::{self, Write};
 /// Print the report: JSON with seconds, or a small table in minutes.
 pub(crate) fn read(json: bool) -> Result<(), CliError> {
     let dir = docket_platform::data_dir()?;
-    let report = report::report(&History::new(&dir).read()?);
+    let report = report::report(&History::new(&dir).read_replay()?);
     if json {
         return output::json(&report).map_err(CliError::Stdout);
     }

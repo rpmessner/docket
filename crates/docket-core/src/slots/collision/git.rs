@@ -213,6 +213,10 @@ fn build_roster(
     roster: Option<&PullRoster>,
     snapshot: &mut GitSnapshot,
 ) {
+    // Each checkout costs about ten Git processes, so a project with many
+    // worktrees is read side by side. Results fold in worktree order, so the
+    // snapshot is what a sequential read would give.
+    let mut jobs = Vec::new();
     for tree in trees {
         let mut ids: BTreeSet<_> = tree
             .branch
@@ -231,40 +235,139 @@ fn build_roster(
                 .map(|(id, _)| (*id).to_owned()),
         );
         for id in ids.into_iter().filter(|id| project.get(id).is_some()) {
-            let record = loop_records.get(id.as_str());
-            let mut build = build_files(tree, common_dir, snapshot.tip.as_deref(), record, roster);
-            let base = record
-                .and_then(crate::doc::LoopRecord::build_checkout)
-                .filter(|(path, branch, _)| {
-                    *path == tree.root && tree.branch.as_deref() == Some(*branch)
-                })
-                .map(|(_, _, base)| base.to_owned());
-            if base.is_some()
-                && build.head.is_some()
-                && let Some(at) = record.and_then(crate::doc::LoopRecord::prepared_at)
-            {
-                snapshot.preparations.insert(id.clone(), at);
+            jobs.push((tree, id));
+        }
+    }
+    let tip = snapshot.tip.as_deref();
+    let built = parallel_map(Limit::machine(), &jobs, |(tree, id)| {
+        build_files(tree, common_dir, tip, loop_records.get(id.as_str()), roster)
+    });
+    for ((tree, id), mut build) in jobs.into_iter().zip(built) {
+        let record = loop_records.get(id.as_str());
+        let base = record
+            .and_then(crate::doc::LoopRecord::build_checkout)
+            .filter(|(path, branch, _)| {
+                *path == tree.root && tree.branch.as_deref() == Some(*branch)
+            })
+            .map(|(_, _, base)| base.to_owned());
+        if base.is_some()
+            && build.head.is_some()
+            && let Some(at) = record.and_then(crate::doc::LoopRecord::prepared_at)
+        {
+            snapshot.preparations.insert(id.clone(), at);
+        }
+        build.launch_checkouts.push(LaunchCheckout {
+            root: tree.root.clone(),
+            clean_head: build.head.clone().filter(|_| build.clean),
+            base,
+        });
+        match snapshot.builds.entry(id) {
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                let prior = entry.get_mut();
+                prior.footprint.add(&build.footprint);
+                prior.handed_off &= build.handed_off;
+                prior.clean &= build.clean;
+                prior.head = None;
+                prior.launch_checkouts.append(&mut build.launch_checkouts);
             }
-            build.launch_checkouts.push(LaunchCheckout {
-                root: tree.root.clone(),
-                clean_head: build.head.clone().filter(|_| build.clean),
-                base,
-            });
-            match snapshot.builds.entry(id) {
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    let prior = entry.get_mut();
-                    prior.footprint.add(&build.footprint);
-                    prior.handed_off &= build.handed_off;
-                    prior.clean &= build.clean;
-                    prior.head = None;
-                    prior.launch_checkouts.append(&mut build.launch_checkouts);
-                }
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(build);
-                }
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(build);
             }
         }
     }
+}
+
+/// Concurrent checkout reads allowed across every project of one run.
+struct Limit {
+    free: std::sync::Mutex<usize>,
+    freed: std::sync::Condvar,
+    size: usize,
+}
+
+impl Limit {
+    fn new(size: usize) -> Self {
+        let size = size.max(1);
+        Self {
+            free: std::sync::Mutex::new(size),
+            freed: std::sync::Condvar::new(),
+            size,
+        }
+    }
+
+    /// `min(8, cores / 2)`, at least 1: the owner's desktop froze under process storms.
+    fn machine() -> &'static Self {
+        static LIMIT: std::sync::LazyLock<Limit> = std::sync::LazyLock::new(|| {
+            Limit::new(std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).min(8)))
+        });
+        &LIMIT
+    }
+
+    fn hold(&self) -> Permit<'_> {
+        let mut free = self
+            .free
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *free == 0 {
+            free = self
+                .freed
+                .wait(free)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        *free = free.saturating_sub(1);
+        Permit(self)
+    }
+}
+
+struct Permit<'a>(&'a Limit);
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        let mut free = self
+            .0
+            .free
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *free = free.saturating_add(1);
+        drop(free);
+        self.0.freed.notify_one();
+    }
+}
+
+/// Run `work` on every item, holding one of `limit`'s permits while each runs;
+/// results keep the items' order.
+fn parallel_map<T: Sync, R: Send>(
+    limit: &Limit,
+    items: &[T],
+    work: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..limit.size.min(items.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = items.get(at) else {
+                            break mine;
+                        };
+                        let _permit = limit.hold();
+                        mine.push((at, work(item)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    done.sort_by_key(|(at, _)| *at);
+    done.into_iter().map(|(_, result)| result).collect()
 }
 
 fn retirements(
@@ -281,12 +384,13 @@ fn retirements(
         .map(|ticket| ticket.id.as_str())
         .filter(|id| !records.unreadable.contains(id))
         .collect::<BTreeSet<_>>();
-    candidates.extend(
-        records
-            .valid
-            .iter()
-            .filter_map(|(id, record)| record.retiring().then_some(*id)),
-    );
+    let retiring = records
+        .valid
+        .iter()
+        .filter_map(|(id, record)| record.retiring().then_some(*id))
+        .filter(|id| !candidates.contains(id))
+        .collect::<BTreeSet<_>>();
+    candidates.extend(retiring.iter().copied());
     if candidates.is_empty() {
         return BTreeSet::new();
     }
@@ -299,9 +403,12 @@ fn retirements(
     let Ok(branches) = String::from_utf8(branches) else {
         return BTreeSet::new();
     };
-    let occupied_branches = branches
-        .lines()
-        .chain(trees.iter().filter_map(|tree| tree.branch.as_deref()))
+    // A branch is a live build when a worktree has it checked out or an open
+    // pull has it as head. A bare local branch (e.g. left by a pull closed
+    // unmerged) keeps only a retiring ticket's claim, never a closed ticket's.
+    let live_branches = trees
+        .iter()
+        .filter_map(|tree| tree.branch.as_deref())
         .chain(
             roster
                 .open
@@ -310,8 +417,21 @@ fn retirements(
                 .map(|pin| pin.head_ref_name.as_str()),
         )
         .collect::<BTreeSet<_>>();
+    let occupied_branches = branches
+        .lines()
+        .chain(live_branches.iter().copied())
+        .collect::<BTreeSet<_>>();
+    let counts = |id: &str, branch: &str| {
+        if retiring.contains(id) {
+            occupied_branches.contains(branch)
+        } else {
+            live_branches.contains(branch)
+        }
+    };
     for branch in &occupied_branches {
-        if let Some(id) = crate::pull::recorded::branch_ticket_id(branch, prefix) {
+        if let Some(id) = crate::pull::recorded::branch_ticket_id(branch, prefix)
+            && counts(id.as_str(), branch)
+        {
             candidates.remove(id.as_str());
         }
     }
@@ -326,9 +446,7 @@ fn retirements(
                 .valid
                 .get(id)
                 .and_then(|record| record.build_checkout())
-                .is_none_or(|(path, branch, _)| {
-                    !tree_paths.contains(path) && !occupied_branches.contains(branch)
-                })
+                .is_none_or(|(path, branch, _)| !tree_paths.contains(path) && !counts(id, branch))
         })
         .map(str::to_owned)
         .collect()
@@ -444,11 +562,11 @@ fn build_files(
     if !root.join(".git").exists() || git_common_dir(root).as_deref() != Some(common_dir) {
         return BuildFiles::default();
     }
-    let Some(head) =
-        oid(root, &["rev-parse", "--verify", "HEAD"]).filter(|head| head == &tree.head)
-    else {
+    // Git listed this HEAD; the check after the reads below proves it held.
+    let head = tree.head.clone();
+    if !crate::pull::valid_head(&head) {
         return BuildFiles::default();
-    };
+    }
     let mut dirty = Footprint::known(BTreeSet::new());
     for args in [
         &[
@@ -471,18 +589,38 @@ fn build_files(
             "--ignore-submodules=none",
             "--",
         ][..],
-        &["ls-files", "-z", "--others", "--exclude-standard", "--"][..],
     ] {
         dirty.add(&paths(root, args).unwrap_or_default());
     }
-    // Git can omit unstaged edits to these entries from `diff`.
-    let hidden = run(root, &["ls-files", "-v", "-z"]).is_none_or(|bytes| {
-        bytes.split(|byte| *byte == 0).any(|entry| {
-            entry
-                .first()
-                .is_some_and(|flag| *flag == b'S' || flag.is_ascii_lowercase())
-        })
-    });
+    // One listing gives both the untracked files ("? path") and, for the entries
+    // Git can omit unstaged edits to from `diff`, the tracked flags ("S path", "h path").
+    let listing = run(
+        root,
+        &[
+            "ls-files",
+            "-v",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+        ],
+    );
+    let mut hidden = listing.is_none();
+    let mut untracked = Vec::new();
+    for entry in listing
+        .iter()
+        .flat_map(|bytes| bytes.split_inclusive(|byte| *byte == 0))
+    {
+        match entry.split_first() {
+            Some((b'?', rest)) => {
+                untracked.extend_from_slice(rest.strip_prefix(b" ").unwrap_or(rest));
+            }
+            Some((flag, _)) => hidden |= *flag == b'S' || flag.is_ascii_lowercase(),
+            None => {}
+        }
+    }
+    dirty.add(&names(&untracked));
     dirty.complete &= !hidden;
     let clean = dirty.complete && dirty.paths.is_empty();
     let published = roster.into_iter().flat_map(|r| &r.open).any(|p| {
@@ -490,10 +628,13 @@ fn build_files(
             && tree.branch.as_deref() == Some(p.head_ref_name.as_str())
             && ancestor(root, &head, &p.head_ref_oid)
     });
-    let landed = tip.is_some_and(|tip| ancestor(root, &head, tip))
-        && record
-            .and_then(crate::doc::LoopRecord::build_checkout)
-            .is_some_and(|(_, _, base)| head != base && ancestor(root, base, &head));
+    let landed = record
+        .and_then(crate::doc::LoopRecord::build_checkout)
+        .is_some_and(|(_, _, base)| {
+            head != base
+                && tip.is_some_and(|tip| ancestor(root, &head, tip))
+                && ancestor(root, base, &head)
+        });
     let mut footprint = tip
         .and_then(|tip| committed(root, tip, &head))
         .unwrap_or_default();
@@ -577,7 +718,11 @@ fn committed(root: &Path, base: &str, head: &str) -> Option<Footprint> {
 }
 
 fn paths(root: &Path, args: &[&str]) -> Option<Footprint> {
-    let bytes = run(root, args)?;
+    Some(names(&run(root, args)?))
+}
+
+/// NUL-terminated Git paths; one that is not UTF-8 or not a plain path makes the list incomplete.
+fn names(bytes: &[u8]) -> Footprint {
     let mut paths = BTreeSet::new();
     let mut complete = true;
     for name in bytes.split_inclusive(|b| *b == 0) {
@@ -592,7 +737,7 @@ fn paths(root: &Path, args: &[&str]) -> Option<Footprint> {
             None => complete = false,
         }
     }
-    Some(Footprint { paths, complete })
+    Footprint { paths, complete }
 }
 
 #[cfg(test)]
@@ -607,6 +752,109 @@ mod tests {
             .output()
             .unwrap();
         assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+
+    #[test]
+    fn parallel_map_keeps_the_order_of_its_items() {
+        let limit = Limit::new(4);
+        let items: Vec<u64> = (0..200).collect();
+        let out = parallel_map(&limit, &items, |n| {
+            std::thread::sleep(Duration::from_micros(200 * (n % 7)));
+            n * 2
+        });
+        assert_eq!(out, items.iter().map(|n| n * 2).collect::<Vec<_>>());
+        assert_eq!(
+            parallel_map::<u64, u64>(&limit, &[], |n| *n),
+            Vec::<u64>::new()
+        );
+    }
+
+    #[test]
+    fn one_limit_bounds_the_reads_of_every_project() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let limit = Limit::new(3);
+        let live = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let items: Vec<u64> = (0..40).collect();
+        std::thread::scope(|scope| {
+            for _project in 0..6 {
+                scope.spawn(|| {
+                    parallel_map(&limit, &items, |_| {
+                        let now = live.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(1));
+                        live.fetch_sub(1, Ordering::SeqCst);
+                    });
+                });
+            }
+        });
+        assert_eq!(live.load(Ordering::SeqCst), 0);
+        let peak = peak.load(Ordering::SeqCst);
+        assert!((2..=3).contains(&peak), "peak {peak}");
+    }
+
+    #[test]
+    fn each_worktree_keeps_its_own_ticket_and_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        git(&root, &["init", "-qb", "main"]);
+        Repository::init(&root, "ex").unwrap();
+        let tickets = root.join("tickets");
+        for n in 1..=5 {
+            let text = format!(
+                "---\nid: ex-{n}\ntitle: Build\ntype: task\nstatus: open\npriority: 2\nparent: null\n\
+                 blocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\n\
+                 created: 2026-12-20\nclosed: null\nclose_reason: null\n---\n"
+            );
+            docket_platform::write_private_atomic(
+                &tickets,
+                &tickets.join(format!("ex-{n}.md")),
+                text.as_bytes(),
+            )
+            .unwrap();
+        }
+        git(&root, &["add", "docket.toml", "tickets"]);
+        git(&root, &["commit", "--no-gpg-sign", "-qm", "base"]);
+        git(
+            &root,
+            &["remote", "add", "origin", "https://github.com/example/test"],
+        );
+        git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&root, &["remote", "set-head", "origin", "main"]);
+        for n in 1..=5 {
+            let tree = dir.path().join(format!("build{n}"));
+            let branch = format!("feat/ex-{n}-work");
+            git(
+                &root,
+                &["worktree", "add", "-qb", &branch, tree.to_str().unwrap()],
+            );
+            docket_platform::write_private_atomic(
+                &tree,
+                &tree.join(format!("file{n}.rs")),
+                b"dirty\n",
+            )
+            .unwrap();
+        }
+        // Git hides edits to an assume-unchanged file, so that checkout cannot be called known.
+        git(
+            &dir.path().join("build1"),
+            &["update-index", "--assume-unchanged", "docket.toml"],
+        );
+        let project = Repository::load(&root).unwrap();
+        let seen = snapshot(&project, None, &BTreeMap::new(), |_| BTreeMap::new());
+        assert_eq!(seen.builds.len(), 5);
+        assert!(!seen.builds["ex-1"].footprint.complete);
+        assert!(!seen.builds["ex-1"].clean);
+        for n in 2..=5 {
+            let build = &seen.builds[&format!("ex-{n}")];
+            assert_eq!(
+                build.footprint,
+                Footprint::known(BTreeSet::from([format!("file{n}.rs")]))
+            );
+            assert_eq!(build.launch_checkouts.len(), 1);
+        }
     }
 
     #[test]

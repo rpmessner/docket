@@ -251,6 +251,7 @@ mod tests {
             working: &working,
             live_builds: &live_builds,
             running: &running,
+            owner_stopped: &BTreeSet::new(),
             startable: &startable,
             specified: &BTreeSet::new(),
             staying: &staying,

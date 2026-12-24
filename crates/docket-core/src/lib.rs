@@ -22,6 +22,7 @@ pub mod onboarding;
 pub mod owner_ops;
 pub mod owner_request;
 pub mod pickup;
+pub mod provenance;
 pub mod pull;
 pub mod question;
 pub mod remote;
@@ -39,6 +40,7 @@ pub mod work_approval;
 pub use codec::{ParseError, parse, print};
 pub use config::link::{CodeLink, LinkError};
 pub use config::{BranchPolicy, RecordsMerge};
+pub use provenance::{Provenance, SourceKind};
 pub use repository::{
     EpicParkPreview, EpicRestore, GoReceipt, ParkedEpic, Repository, RepositoryError, Tree, Triage,
     TriageReceipt, Withdrawal,

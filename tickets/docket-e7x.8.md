@@ -2,7 +2,7 @@
 id: docket-e7x.8
 title: "Mac updater crashes when a hand install holds the install lock"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-e7x
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-22
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-23
+close_reason: "merged #569 as 4e42fd8946880cd9cc3576fba997723eb0f17bc5"
+stage: "end"
 ---
 
 ## For you

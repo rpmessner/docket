@@ -659,8 +659,28 @@ impl Facts {
         }
         Ok(facts)
     }
+    pub(super) fn confirmed_owner_stops(&self) -> impl Iterator<Item = &String> {
+        self.holds.iter().filter_map(|(id, hold)| {
+            (hold.kind() == Some(docket_core::pickup::HoldKind::Instruction)
+                && self
+                    .terminals
+                    .get(id)
+                    .is_none_or(|build| build.turn == docket_core::herdr::Turn::Ended))
+            .then_some(id)
+        })
+    }
     pub(super) fn design(&self, ticket: &Ticket) -> Option<&'static str> {
         self.designs.get(&ticket.id).copied()
+    }
+    /// A design ticket with no design wait has a current approved pick unless
+    /// the owner specified the look instead.
+    pub(super) fn design_pick_approved(&self, ticket: &Ticket) -> bool {
+        ticket.labels.iter().any(|label| label == "design")
+            && self.design(ticket).is_none()
+            && !matches!(
+                docket_core::work_approval::check(ticket).visual,
+                Some(docket_core::work_approval::Visual::Specified(_))
+            )
     }
     /// A build terminal is open for the ticket, whatever its turn.
     pub(super) fn terminal(&self, ticket: &Ticket) -> bool {

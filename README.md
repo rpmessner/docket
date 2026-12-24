@@ -194,6 +194,9 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   **Approve** lets the coordinator pick up work. **Keep in Backlog** leaves a new ticket
   parked. Either choice offers **Undo**. Finished epics don't count toward the tab badge.
   The window sends one notice per batch of arrivals.
+  Each ticket says who raised it and from what (**Raised by**, **Source**) when it was filed
+  with `docket new --provenance`, and otherwise when it was filed. Expanding a ticket shows
+  **If approved now** under the queue counts: its place in line, or that a slot is free.
   On older tickets, choose **Move to Backlog** or, for a complete proposal, **Approve**.
   Approving blocked work doesn't start it. On Board, **Ready** means unblocked,
   whether approved or not.
@@ -606,6 +609,10 @@ work_mac, and only when work policy allows it.
 **Revoke** with `scripts/bootstrap --revoke`. It removes the enrollment and the schedule, so the
 machine stops polling. The installed docket stays. To remove the installed files too, quit docket
 and run `scripts/bootstrap --remove`, then type `remove`.
+
+To drop a machine that no longer checks in from the enrolled list, run on the desktop
+`docket updater check-in-forget NAME --json`. It refuses a machine that checked in within the last
+15 minutes. A machine that is still enrolled returns at its next check-in, so revoke it there first.
 
 The revision line under the machine strip shows only while the two revisions differ. **Here** is
 this window; the other name is the far machine. Its status says what that machine's updater is doing:

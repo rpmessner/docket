@@ -89,7 +89,7 @@ icons! {
     PanelRightClose => "panel-right-close", PanelRightOpen => "panel-right-open",
     Pen => "square-pen", Terminal => "terminal", Error => "x",
     Plus => "plus", Minus => "minus",
-    Clipboard => "clipboard", Scissors => "scissors",
+    Clipboard => "clipboard", Scissors => "scissors", Info => "info",
 }
 
 impl Theme {

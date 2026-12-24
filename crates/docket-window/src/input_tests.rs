@@ -21,6 +21,7 @@ mod dock_badge;
 mod docket_web_shots;
 mod finished;
 mod footer_menus;
+mod graph_backlog;
 mod graph_factory;
 mod graph_fit;
 mod graph_input;
@@ -509,15 +510,11 @@ fn go_tab_reads_and_marks_in_the_selected_checkout() {
         s.hit("Close");
         assert_eq!(s.state().screen, "Go");
         let mark = s.dir.path().join("beta/.git/docket/go/test-1.1");
-        // The taller footer leaves the last action partly below the scrollport.
-        let approve = s.bounds("Approve");
-        if approve.bottom() >= s.bounds("footer panel").top() {
-            s.scroll_at(approve.center().x.into(), -60.);
-            s.draw();
-        }
+        s.reveal_work_target("Approve");
         s.hit("Approve");
         assert!(mark.exists());
         assert!(!s.dir.path().join("alpha/.git/docket/go/test-1.1").exists());
+        s.reveal_work_target("Undo");
         s.hit("Undo");
         assert!(!mark.exists());
         s.hit("alpha");
@@ -582,11 +579,18 @@ fn foreign_blocker_opens_from_go_and_ticket_reader() {
         }
         s.reveal("Work approvals", "›");
         s.hit("Work approvals");
+        s.bounds("context aa-1: Work in beta");
         s.hit("read go aa-1");
         assert_eq!(s.state().ticket_selection.as_deref(), Some("aa-1"));
         s.hit("Waiting on bb-1");
         assert_eq!(s.state().repo.as_deref(), Some("beta"));
         assert_eq!(s.state().ticket_selection.as_deref(), Some("bb-1"));
+        s.hit("Close");
+        if width < 800. && !s.visible("Review desk") {
+            s.hit("Decisions");
+        }
+        s.hit("Work approvals");
+        s.bounds("context bb-1: Work in alpha");
     }
 }
 
@@ -1023,6 +1027,23 @@ impl Session {
     }
     fn wheel(&mut self, x: f32) {
         self.scroll_delta_at(x, ScrollDelta::Lines(point(0., 1.)));
+    }
+    fn reveal_work_target(&mut self, label: &str) {
+        let top = self.bounds("Decision strip").bottom();
+        let bottom = self.bounds("footer panel").top();
+        for _ in 0..20 {
+            let target = self.bounds(label);
+            let scroll = if target.top() < top {
+                120.
+            } else if target.bottom() > bottom {
+                -120.
+            } else {
+                return;
+            };
+            self.scroll_at(target.center().x.into(), scroll);
+            self.draw();
+        }
+        panic!("not scrolled into view: {label}");
     }
     fn scroll_at(&mut self, x: f32, delta: f32) {
         self.scroll_delta_at(x, ScrollDelta::Pixels(point(px(0.), px(delta))));
@@ -2651,7 +2672,12 @@ fn answers_are_published_before_delivery_and_never_logged() {
             assert!(text.contains(secret));
             let q = store.show(&qid).expect("saved before send");
             tx.send((q.header.status, q.history.len())).expect("result");
-            ("stub".into(), Err("hc timed out".into()))
+            (
+                "stub".into(),
+                Err(docket_core::question::delivery::DeliveryError::Uncertain(
+                    "hc timed out".into(),
+                )),
+            )
         });
     });
     session.app.run_until_parked();
@@ -2729,7 +2755,12 @@ fn resent_answer_is_journaled_once_when_it_is_delivered() {
             Reply::State(_)
         ));
         s.deliver_using(cx, |_, _, _, _, _| {
-            ("stub".into(), Err("unreachable".into()))
+            (
+                "stub".into(),
+                Err(docket_core::question::delivery::DeliveryError::Refused(
+                    "unreachable".into(),
+                )),
+            )
         });
     });
     session.app.run_until_parked();

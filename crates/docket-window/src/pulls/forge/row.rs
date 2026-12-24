@@ -15,6 +15,7 @@ pub(in crate::pulls) struct Pull {
     pub(in crate::pulls) review: Arc<Review>,
     pub(in crate::pulls) evidence: crate::pulls::design::Evidence,
     pub(in crate::pulls) sent_back: Option<Record>,
+    pub(in crate::pulls) sent_back_receipt: Option<sent_back::Receipt>,
     pub(in crate::pulls) carried_from: Option<String>,
     pub(in crate::pulls) explanation: docket_core::pull::receipt::RowExplanation,
     pub(in crate::pulls) merge_info: Option<super::merge_info::MergeInfo>,

@@ -17,6 +17,8 @@ pub mod https;
 pub mod op;
 #[cfg(feature = "client")]
 pub mod owner_boundary;
+#[cfg(feature = "client")]
+pub mod terminal;
 #[cfg(feature = "window")]
 pub use chrome::*;
 mod file_stamp;

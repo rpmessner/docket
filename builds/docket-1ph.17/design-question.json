@@ -1,0 +1,15 @@
+{
+  "title": "Chat focus failure: how the short line shows it has a tooltip",
+  "ask": "Pictured on the ticket card against today's single message ('Could not focus the chat. Open Herdr and try again.'), each with the new short line 'Could not bring the chat forward.' ('Hover for why.' is dropped): (1) card-1198 (dark) and card-658 (light): the line at rest, no tooltip; (2) still-opening-1198: tooltip when Herdr hadn't opened the chat's terminal after 5 seconds; (3) herdr-error-1198 and herdr-error-658: tooltip with Herdr's own reason ('herdr-app exited with code 3: socket closed'). The 'exited' tooltip is not pictured; it is the same box with its own sentence, as in the last round. The tooltip is pinned above the line in the pictures; the real one follows the pointer. Which way should the line show it has a tooltip: hover-area (dashed red underline plus a wash on hover) or info-icon (a small info icon after the line)? Anything to change?",
+  "options": [
+    {
+      "name": "hover-area",
+      "summary": "The red line itself is the hoverable area: dashed underline at rest, faint red wash on hover. Biggest target, but easy to read as a link or typo."
+    },
+    {
+      "name": "info-icon",
+      "summary": "The line stays plain; a small info icon follows it and opens the tooltip. Visible without hovering and a familiar sign for more detail."
+    }
+  ],
+  "recommendation": "info-icon"
+}

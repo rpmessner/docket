@@ -9,6 +9,7 @@ use crate::{kit, model::Checkout};
 use std::collections::BTreeMap;
 mod actions;
 mod header;
+mod ledger;
 mod project_type;
 use gpui::{Div, div, prelude::*, rgb};
 
@@ -1007,7 +1008,7 @@ impl Shell {
                     } else {
                         Event::SendBack
                     };
-                    self.send_back(root, &pull, event, cx);
+                    self.send_back(root, &pull, event, "", cx);
                 }
             }
             Action::OpenTicket

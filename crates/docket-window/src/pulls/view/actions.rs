@@ -4,8 +4,9 @@ use crate::pulls::{
     design::{Evidence, picture},
     images, notice,
 };
-use docket_core::pull::sent_back::{Delivery, Record};
-use gpui::{Div, Stateful, div, prelude::*, px, rgb};
+use docket_core::pull::sent_back::{self, Delivery, Record};
+use gpui::{Div, Entity, SharedString, Stateful, div, prelude::*, px, rgb};
+use std::path::PathBuf;
 
 type Button = Stateful<Div>;
 type Note = (String, u32);
@@ -105,6 +106,11 @@ pub(super) fn send_back_receipt(p: &Pull, state: State, t: Theme) -> Option<Div>
         return None;
     }
     let record = p.delivered_fix()?;
+    let when = sent_at(record);
+    let receipt = p.sent_back_receipt.as_ref();
+    let heading = receipt.map_or_else(|| "Sent back".into(), sent_back::Receipt::heading);
+    let detail = receipt.and_then(sent_back::Receipt::detail);
+    let automatic_rule = receipt.and_then(sent_back::Receipt::automatic_rule);
     let blockers = record
         .conflicts_with
         .iter()
@@ -117,7 +123,8 @@ pub(super) fn send_back_receipt(p: &Pull, state: State, t: Theme) -> Option<Div>
                 .collect();
             format!("Checks failed: {}", names.join(", "))
         }))
-        .chain(record.design_gaps.iter().map(|gap| receipt_gap(p, gap)));
+        .chain(record.design_gaps.iter().map(|gap| receipt_gap(p, gap)))
+        .filter(|text| Some(text.as_str()) != automatic_rule);
     Some(
         div()
             .flex()
@@ -146,22 +153,30 @@ pub(super) fn send_back_receipt(p: &Pull, state: State, t: Theme) -> Option<Div>
                                 div()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(t.colors[2]))
-                                    .child("Sent back"),
+                                    .map(crate::hit!(heading.clone()))
+                                    .child(heading),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.5))
                                     .text_color(rgb(t.muted))
-                                    .child(sent_at(record)),
+                                    .map(crate::hit!(format!("send-back time {when}")))
+                                    .child(when),
                             ),
                     )
-                    .children(blockers.map(|text| {
-                        div()
-                            .whitespace_normal()
-                            .text_color(rgb(t.foreground))
-                            .map(crate::hit!(text.clone()))
-                            .child(text)
-                    })),
+                    .children(
+                        detail
+                            .map(str::to_owned)
+                            .into_iter()
+                            .chain(blockers)
+                            .map(|text| {
+                                div()
+                                    .whitespace_normal()
+                                    .text_color(rgb(t.foreground))
+                                    .map(crate::hit!(text.clone()))
+                                    .child(text)
+                            }),
+                    ),
             ),
     )
 }
@@ -176,6 +191,7 @@ fn sent_back_actions(number: u64, row: Div, t: Theme, error: Option<&str>, cx: &
     let row = row.child(
         div()
             .id(("pull-actions", number))
+            .map(crate::hit!("sent-back buttons"))
             .relative()
             .right_1()
             .flex()
@@ -343,11 +359,13 @@ impl Shell {
                     .child(Icon::Left.draw(14., t.foreground))
                     .map(crate::hit!("Send back for a fix"))
             })
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                cx.stop_propagation();
-                shell.pull_click(&format!("{label} #{}", pull.number));
-                shell.send_back(&root, &pull, event, cx);
-            }));
+            .when(event == Event::Retry, |b| {
+                b.on_click(cx.listener(move |shell, _, _, cx| {
+                    cx.stop_propagation();
+                    shell.pull_click(&format!("{label} #{}", pull.number));
+                    shell.send_back(&root, &pull, event, "", cx);
+                }))
+            });
         (send, note)
     }
 
@@ -687,27 +705,26 @@ impl Shell {
                 )
             }
         };
-        let slot = |button: Button, width| {
-            button
-                .flex_shrink(1.)
-                .min_w_0()
-                .w(px(width))
-                .px_0()
-                .text_size(px(13.))
+        let (send, reason_entry) = if matches!(
+            self.card_action(repo, p, state),
+            Action::Fix(Event::SendBack)
+        ) {
+            (
+                None,
+                Some(ReasonEntry {
+                    theme: t,
+                    root: repo.root.clone(),
+                    pull: p.clone(),
+                    shell: cx.entity(),
+                    send: action_slot(send, 112.)
+                        .flex_none()
+                        .border_color(rgb(t.muted)),
+                }),
+            )
+        } else {
+            (Some(action_slot(send, 112.)), None)
         };
-        let buttons = div()
-            .id(("pull-actions", p.number))
-            .relative()
-            .right_1()
-            .flex()
-            .items_center()
-            .gap_2()
-            .w(px(278.))
-            .max_w_full()
-            .min_w_0()
-            .child(slot(send, 112.).map(crate::hit!("send slot")))
-            .child(slot(approve, 158.).map(crate::hit!("approval slot")))
-            .on_click(|_, _, cx| cx.stop_propagation());
+        let buttons = action_slots(p.number, send, action_slot(approve, 158.));
         div()
             .flex()
             .flex_col()
@@ -721,5 +738,93 @@ impl Shell {
                 state == State::Approved && p.carried_from.is_some(),
                 cx,
             ))
+            .children(reason_entry)
+    }
+}
+
+fn action_slot(button: Button, width: f32) -> Button {
+    button
+        .flex_shrink(1.)
+        .min_w_0()
+        .w(px(width))
+        .px_0()
+        .text_size(px(13.))
+}
+
+fn action_slots(number: u64, send: Option<Button>, approve: Button) -> Button {
+    div()
+        .id(("pull-actions", number))
+        .relative()
+        .when(send.is_some(), Styled::right_1)
+        .flex()
+        .items_center()
+        .gap_2()
+        .w(px(if send.is_some() { 278. } else { 158. }))
+        .max_w_full()
+        .min_w_0()
+        .children(send.map(|send| send.map(crate::hit!("send slot"))))
+        .child(approve.map(crate::hit!("approval slot")))
+        .on_click(|_, _, cx| cx.stop_propagation())
+}
+
+#[derive(IntoElement)]
+struct ReasonEntry {
+    theme: Theme,
+    root: PathBuf,
+    pull: Pull,
+    shell: Entity<Shell>,
+    send: Button,
+}
+
+impl RenderOnce for ReasonEntry {
+    fn render(self, w: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let id = SharedString::from(format!(
+            "pull-reason:{}:{}",
+            self.pull.url, self.pull.head_ref_oid
+        ));
+        let editor = w.use_keyed_state(id.clone(), cx, |_, cx| {
+            crate::editor::Editor::pull_reason(self.theme, cx)
+        });
+        let input = editor.clone();
+        let shell = self.shell;
+        let pull = self.pull;
+        let root = self.root;
+        div()
+            .id(id)
+            .flex()
+            .items_end()
+            .gap_2()
+            .ml_auto()
+            .max_w_full()
+            .w(px(382.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(self.theme.foreground))
+                            .map(crate::hit!("Reason (optional)"))
+                            .child("Reason (optional)"),
+                    )
+                    .child(editor),
+            )
+            .child(
+                self.send
+                    .map(crate::hit!("send slot"))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let reason = input.read(cx).text.clone();
+                        shell.update(cx, |shell, cx| {
+                            shell.pull_click(&format!("Send back #{}", pull.number));
+                            shell.send_back(&root, &pull, Event::SendBack, &reason, cx);
+                        });
+                    }),
+            )
+            .on_click(|_, _, cx| cx.stop_propagation())
     }
 }
