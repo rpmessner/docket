@@ -2537,6 +2537,7 @@ fn rank_and_report(
         seen.now,
         scores,
         &collision_waits,
+        &previous_rosters,
     );
     lines.extend(changes);
     lines.extend(roster_changes(&previous_rosters, rosters, seen.now));
@@ -2610,6 +2611,7 @@ fn collision_changes(
     now: Timestamp,
     scores: Scores,
     waits: &BTreeMap<String, CollisionVerdict>,
+    rosters: &BTreeMap<Target, RosterMark>,
 ) -> Vec<WaitLine> {
     let previous: BTreeMap<_, _> = history
         .iter()
@@ -2622,17 +2624,41 @@ fn collision_changes(
             let prior = previous.get(ticket.as_str());
             let held = waits.get(&ticket);
             let same_score = (score.target.is_none() && prior.is_none())
-                || prior.is_some_and(|before| score.same_outcome(before));
+                || prior.is_some_and(|before| {
+                    score.same_outcome(before)
+                        && (score.verdict.same_logged(&before.verdict)
+                            || brief_spell(&score, rosters, now))
+                });
             if same_score && held == previous_waits.get(ticket.as_str()).copied() {
                 return None;
             }
             let mut line = WaitLine::new(now, Line::Collision, prefix(&ticket), &ticket, job);
             line.go_at = records.get(&ticket).and_then(|record| record.go_at);
-            line.collision = (!same_score).then(|| Box::new(score));
+            line.collision = (!same_score).then(|| Box::new(score.compacted()));
             line.collision_hold = held.cloned().map(Box::new);
             Some(line)
         })
         .collect()
+}
+
+/// A missing pull roster that has not lasted a roster's lifetime again.
+/// The roster counted until its mark aged out, so the spell began then. With
+/// no mark in the history the spell's start is unknown and it is logged.
+fn brief_spell(
+    score: &CollisionObservation,
+    rosters: &BTreeMap<Target, RosterMark>,
+    now: Timestamp,
+) -> bool {
+    score.verdict.roster_only_missing()
+        && score
+            .target
+            .as_ref()
+            .and_then(|target| rosters.get(target))
+            .is_some_and(|mark| {
+                now.duration_since(mark.at)
+                    .saturating_sub(collision::ROSTER_FOR)
+                    < collision::ROSTER_FOR
+            })
 }
 
 /// Collision holds last seen by a slot reader. An observed verdict in record-only
@@ -2750,3 +2776,5 @@ pub use forecast::{Forecast, forecast};
 mod capacity_model;
 #[cfg(test)]
 mod collision_model;
+#[cfg(test)]
+mod collision_writes;

@@ -1603,8 +1603,8 @@ fn two_tickets_one_shared_path() {
             Reached::SecondRedeemRefused,
             Reached::LaunchFailedAccepted,
         ],
-        7_145,
-        32_841,
+        7_063,
+        32_515,
     );
 }
 
@@ -1624,8 +1624,8 @@ fn a_disjoint_third_ticket_shares_the_machine() {
     checked(
         &bounds,
         &[Reached::DisjointTogether, Reached::GrantAfterLanding],
-        414_018,
-        2_741_431,
+        410_204,
+        2_718_835,
     );
 }
 
@@ -1647,8 +1647,8 @@ fn an_unknown_footprint_serializes() {
             Reached::GrantAfterLanding,
             Reached::GrantAfterDiscard,
         ],
-        8_775,
-        40_203,
+        8_691,
+        39_861,
     );
 }
 
@@ -1794,7 +1794,7 @@ fn a_forge_outage_releases_nothing() {
         allows: &[Allow::Discard, Allow::Failures, Allow::Outage],
         ..PAIR
     };
-    checked(&bounds, &[Reached::GrantAfterLanding], 39_912, 223_426);
+    checked(&bounds, &[Reached::GrantAfterLanding], 23_926, 133_788);
 }
 
 /// One coordinator read Git and the forge, then waited for the lock while
@@ -1808,7 +1808,7 @@ fn a_reader_with_older_evidence() {
         allows: &[Allow::Slow, Allow::Discard, Allow::Failures],
         ..PAIR
     };
-    checked(&bounds, &[Reached::GrantAfterLanding], 164_696, 862_158);
+    checked(&bounds, &[Reached::GrantAfterLanding], 160_283, 842_202);
 }
 
 /// A reader sees an old retire, but a later round starts, edits, and loses its terminal
@@ -1857,7 +1857,7 @@ fn grants_lapse_and_rosters_age() {
         allows: &[Allow::Clock, Allow::Discard, Allow::Failures],
         ..PAIR
     };
-    checked(&bounds, &[Reached::GrantAfterLanding], 89_559, 590_587);
+    checked(&bounds, &[Reached::GrantAfterLanding], 88_575, 584_707);
 }
 
 /// A launcher reports `launch-failed` after its terminal ran, edited and
@@ -1881,5 +1881,5 @@ fn a_late_launch_failure_needs_fresh_evidence() {
         allows: &[Allow::Slow, Allow::LateFailures],
         ..PAIR
     };
-    checked(&slow, &reached, 109_935, 729_552);
+    checked(&slow, &reached, 108_397, 719_981);
 }
