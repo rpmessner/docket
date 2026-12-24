@@ -312,7 +312,7 @@ impl Record {
     }
 
     fn log_grant(&self, line: &mut WaitLine) {
-        line.admission.clone_from(&self.reservation);
+        line.admission = self.reservation.clone().map(Box::new);
         if line.admission.is_none() {
             line.grant_id = self.grant_id;
         }
@@ -512,7 +512,7 @@ fn replay_attempts(history: &[WaitLine], attempts: &BuildAttempts<'_>) -> Replay
                     .then(|| (line.at, line.slot.unwrap_or(Slot::Shared))),
                 grant_id: replayed_grant_id(line, index),
                 reservation: matches!(line.event, Line::Granted | Line::Redeemed)
-                    .then(|| line.admission.clone())
+                    .then(|| line.admission.as_deref().cloned())
                     .flatten(),
                 started_claims,
                 lapsed,
@@ -1948,7 +1948,7 @@ fn collision_past<'a>(
             journal.last_start_index = Some(index);
             journal.handoff = None;
         }
-        if let Some(observation) = &line.collision {
+        if let Some(observation) = line.collision.as_deref() {
             journal.latest = Some(observation);
             journal.handoff = observation.handed_off_head.as_ref().map(|_| observation);
         }
@@ -2091,7 +2091,7 @@ fn revalidate(
                 )
                 .into_iter()
                 .map(|mut line| {
-                    line.collision.clone_from(&observation);
+                    line.collision = observation.clone().map(Box::new);
                     line
                 }),
             );
@@ -2422,7 +2422,7 @@ fn write_rank(
     let attach_score = |line: &mut WaitLine, scores: &mut Scores| {
         line.collision = scores
             .remove(line.ticket.as_str())
-            .map(|(_, observation)| observation);
+            .map(|(_, observation)| Box::new(observation));
     };
     for line in lines.iter_mut() {
         match line.event {
@@ -2609,8 +2609,8 @@ fn collision_changes(
             }
             let mut line = WaitLine::new(now, Line::Collision, prefix(&ticket), &ticket, job);
             line.go_at = records.get(&ticket).and_then(|record| record.go_at);
-            line.collision = (!same_score).then_some(score);
-            line.collision_hold = held.cloned();
+            line.collision = (!same_score).then(|| Box::new(score));
+            line.collision_hold = held.cloned().map(Box::new);
             Some(line)
         })
         .collect()
@@ -2626,7 +2626,7 @@ pub fn collision_waits<'a>(
     for line in lines {
         if let Some(reason) = line
             .collision_hold
-            .as_ref()
+            .as_deref()
             .filter(|_| line.event == Line::Collision)
         {
             waits.insert(line.ticket.as_str(), reason);
@@ -2651,11 +2651,11 @@ fn roster_changes(
                 return None;
             }
             let mut line = WaitLine::new(now, Line::Collision, "", "", JobKind::New);
-            line.collision_roster = Some(RosterMark {
+            line.collision_roster = Some(Box::new(RosterMark {
                 target,
                 at: mark.at,
                 pulls: if same { None } else { mark.pulls.clone() },
-            });
+            }));
             Some(line)
         })
         .collect()

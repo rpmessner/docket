@@ -190,7 +190,7 @@ pub fn rosters(lines: &[super::history::WaitLine]) -> BTreeMap<Target, RosterMar
     {
         let entry = latest
             .entry(mark.target.clone())
-            .or_insert_with(|| mark.clone());
+            .or_insert_with(|| RosterMark::clone(mark));
         if mark.at >= entry.at {
             entry.at = mark.at;
             if let Some(pulls) = &mark.pulls {

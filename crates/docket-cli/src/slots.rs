@@ -126,7 +126,7 @@ pub(super) fn pickup_history(limits: &Limits) -> io::Result<Vec<WaitLine>> {
     if limits.global.is_none() {
         return Ok(Vec::new());
     }
-    machine_history()?.read()
+    machine_history()?.read_replay()
 }
 
 /// One project as the rank sees it.
@@ -450,7 +450,7 @@ impl Machine {
                     |_| (Cow::default(), None),
                     |(rosters, len)| (Cow::Borrowed(rosters), Some(len)),
                 ),
-                None => history.read().map_or_else(
+                None => history.read_replay().map_or_else(
                     |_| (Cow::default(), None),
                     |lines| (Cow::Owned(collision::rosters(&lines)), Some(lines.len())),
                 ),
@@ -488,7 +488,7 @@ impl Machine {
                     RankInput::new(&projects, &snapshot, settings, &built, collision.clone());
                 let ranked = match poll {
                     Some(poll) => poll.rank(&history, &projects, input),
-                    None => history.read().map(|lines| {
+                    None => history.read_replay().map(|lines| {
                         let reports = report_rounds(
                             reading::report_tickets(&lines, action),
                             &projects,

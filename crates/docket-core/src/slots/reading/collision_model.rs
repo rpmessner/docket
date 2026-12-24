@@ -1004,7 +1004,7 @@ fn outcome(ids: &[usize], taken: &Taken) -> String {
                 line.admission
                     .as_ref()
                     .map(|pin| (renamed(ids, pin.id), &pin.tip, &pin.footprint)),
-                line.collision.as_ref().map(observation_key),
+                line.collision.as_deref().map(observation_key),
                 line.collision_hold.as_ref(),
                 line.collision_roster.as_ref().map(|mark| &mark.pulls),
             )
