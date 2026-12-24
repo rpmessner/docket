@@ -194,6 +194,9 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   **Approve** lets the coordinator pick up work. **Keep in Backlog** leaves a new ticket
   parked. Either choice offers **Undo**. Finished epics don't count toward the tab badge.
   The window sends one notice per batch of arrivals.
+  Each ticket says who raised it and from what (**Raised by**, **Source**) when it was filed
+  with `docket new --provenance`, and otherwise when it was filed. Expanding a ticket shows
+  **If approved now** under the queue counts: its place in line, or that a slot is free.
   On older tickets, choose **Move to Backlog** or, for a complete proposal, **Approve**.
   Approving blocked work doesn't start it. On Board, **Ready** means unblocked,
   whether approved or not.
