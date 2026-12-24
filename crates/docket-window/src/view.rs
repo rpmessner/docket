@@ -58,6 +58,9 @@ pub(super) enum FooterLedger {
     Far(usize),
 }
 
+/// Content width below which the all-projects footer drops to short wording.
+const ALL_PROJECTS_FULL_FOOTER_WIDTH: u32 = 1014;
+
 #[derive(Clone, Copy)]
 pub(super) enum FooterDensity {
     Legacy,
@@ -525,20 +528,35 @@ impl Shell {
         {
             return Some(self.local_footer(root, t, window, cx));
         }
-        Some(
-            self.finish_footer(
-                self.local_footer_panel(t)
-                    .children(self.global_control(t, cx)),
-                || {
-                    FooterLedger::Local(
-                        self.repo()
-                            .map_or(0, |repo| self.stalled_display_count(repo)),
-                    )
-                },
-                t,
-                cx,
-            ),
-        )
+        // From 860 px (the narrow breakpoint) until the full all-projects row
+        // fits, use the short capacity wording. The row-measuring probe of the
+        // repo footer cannot lay out this footer's selectable status text, so
+        // this steps down at a fixed width.
+        let fit = if self.all_projects()
+            && self.machines.selected.is_none()
+            && self.single_width() < ALL_PROJECTS_FULL_FOOTER_WIDTH
+        {
+            FooterFit {
+                density: FooterDensity::ShortCapacity,
+                ..FooterFit::LEGACY
+            }
+        } else {
+            FooterFit::LEGACY
+        };
+        let row = self.footer_row(
+            self.local_footer_panel(t)
+                .children(self.global_control(t, cx)),
+            || {
+                FooterLedger::Local(
+                    self.repo()
+                        .map_or(0, |repo| self.stalled_display_count(repo)),
+                )
+            },
+            fit,
+            t,
+            cx,
+        );
+        Some(self.frame_footer(row, t, cx))
     }
     fn local_footer(
         &self,

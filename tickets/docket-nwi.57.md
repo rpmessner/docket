@@ -2,7 +2,7 @@
 id: docket-nwi.57
 title: "Docket commands read the whole 660 MB slot history: up to 9 seconds and 2 GB each"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #580 as 817b4155200cfae0b94d04d05acab84165a58a85"
+stage: "end"
 ---
 
 ## For you
