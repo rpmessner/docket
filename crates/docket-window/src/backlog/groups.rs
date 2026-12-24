@@ -108,11 +108,11 @@ impl Shell {
             let folded = self.backlog.folded.contains(&(repo.root.clone(), key));
             let heading = self.group_heading(repo, &group, folded, t, cx);
             let body = (!folded).then(|| {
+                let last = group.rows.len().saturating_sub(1);
                 div().px_2().pb_1().children(
-                    group
-                        .rows
-                        .iter()
-                        .map(|(row, mark)| self.backlog_row(repo, row, *mark, t, cx)),
+                    group.rows.iter().enumerate().map(|(i, (row, mark))| {
+                        self.backlog_row(repo, row, *mark, i == last, t, cx)
+                    }),
                 )
             });
             list = list.child(

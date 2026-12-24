@@ -784,6 +784,7 @@ impl Shell {
         repo: &Repository,
         row: &docket_core::backlog::Parked<'_>,
         mark: Mark,
+        last: bool,
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
@@ -862,8 +863,7 @@ impl Shell {
             .children(note);
         div()
             .map(crate::hit!(format!("backlog row {id}")))
-            .border_b_1()
-            .border_color(rgb(t.border))
+            .when(!last, |d| d.border_b_1().border_color(rgb(t.border)))
             .px_2()
             .py_2()
             .child(
