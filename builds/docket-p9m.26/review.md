@@ -5,3 +5,6 @@ Accepted at 7b86204a. Matches the picked mockup (pictures checked by eye at both
 
 ## Round 2 (recapture)
 Accepted: all 8 pictures retaken at head 7b86204a against d410f7c3, distinct before/after names.
+
+## Round 3 (recapture after ys4 merge)
+Accepted at c40d7e59.

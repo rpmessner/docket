@@ -57,7 +57,7 @@ From a terminal: `docket project-type personal --owner` (refused without `--owne
 - **Tests (new):** `config::type_setting::tests` (8: local entry shown and replaced, shared file byte for byte, trailing comment kept, unlisted/unreadable/symlinked refused, same-type writes nothing); `merge_types::tests` factory table (2); window `input_tests::projects::project_type` (10) and the control's machine (2); CLI `the_owner_command_changes_the_rule_the_next_verdict_uses_and_agents_cannot` (production → prototyping flips `docket pull show` to `type_prototyping` and `review-routing` with no restart; no `--owner` refused and the file is untouched; unknown type refused); `guard paths` lists `project-type` as an owner command.
 - **Gates:** `verify-merge` unit tests (4 ok) and `verify-merge.py`: exit 0, 441 file sets, 137 command checks, 0 discrepancies. Final gate at `7b86204a07286d74468f36485d98d56cffd95a94`: `gates feat/docket-p9m.26-project-type: ok`.
 
-Captured: d410f7c37eef79757698c2b721cc548ee17edde9 7b86204a07286d74468f36485d98d56cffd95a94
+Captured: 4fc30a0a4fac113f7a7e3be7c8569aacbb979832 c40d7e599577c1c3b62db0e56d171144be780bd5
 
 
 
