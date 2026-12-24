@@ -4,6 +4,14 @@
 //!
 //! The "before" writer is `exact`: a line whenever anything but time and tip
 //! changed. The "after" writer is the real [`collision_changes`].
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::format_push_string,
+    clippy::large_enum_variant,
+    clippy::print_stdout,
+    reason = "a test fixture on small numbers that prints its measurement"
+)]
+
 use super::{Scores, collision_changes, collision_past, collision_waits, replay};
 use crate::slots::{
     JobKind,

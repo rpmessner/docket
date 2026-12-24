@@ -2654,7 +2654,11 @@ fn brief_spell(
             .target
             .as_ref()
             .and_then(|target| rosters.get(target))
-            .is_some_and(|mark| now.duration_since(mark.at) < collision::ROSTER_FOR * 2)
+            .is_some_and(|mark| {
+                now.duration_since(mark.at)
+                    .saturating_sub(collision::ROSTER_FOR)
+                    < collision::ROSTER_FOR
+            })
 }
 
 /// Collision holds last seen by a slot reader. An observed verdict in record-only
