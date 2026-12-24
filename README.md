@@ -129,6 +129,16 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   to check on a build, a hold or a wait for a build slot.
 - **What's stuck?** Hover over the red **N stalled** count in the footer for directions.
   Open **Work approvals** and look under **Stuck · nobody on it** for the same tickets and why they stalled.
+- **What didn't arrive?** An answer, approval notice or Go mark that didn't reach its
+  coordinator is a priority row at the top of the Review desk, with **Resend**. Resend sends
+  the notice again after rechecking what it depends on; it never writes a second answer or
+  approval. A Go mark that may already have arrived offers **Open decision** instead. The
+  project tab's **!** tooltip points to the desk.
+- **Away from the window?** `docket inbox` shows what needs you in a terminal, for example on
+  a phone over SSH. On a terminal whose owner setup docket has verified, you can answer a
+  question, mark a step **Done** or **Cannot do**, and approve a pull request for exactly the
+  head shown (`a` to review, then capital `A`). Each write has a separate review before it
+  sends. Anywhere else every write key says **Owner access required** and changes nothing.
 - **What's finished?** On the **Epic map**, choose **Finished**. When every descendant is
   closed, an open epic still needs **Close epic**. Review the count and confirm. A full
   progress bar counts direct children only.
@@ -163,8 +173,11 @@ for Tickets and 300 for Decisions without changing the saved share when the wind
   and idle time. Click the title to read the ticket. Hover over a row or press Tab to
   reach **Still wanted**, **Move to Backlog**, **Close as stale** and **Copy number**.
   Confirm a close in the row. Use **Undo** there to reverse a saved change.
-- **Backlog**: **New, not decided** comes before **Kept in Backlog**. On a new ticket,
-  choose **Approve** or **Keep in Backlog**. **Approve epic + N** includes the eligible
+- **Backlog**: tickets are grouped under their epics, with a **No epic** group last. Each
+  heading shows a count and **Hide tickets** or **Show tickets**, and each row says **New**,
+  **Kept** or **Parked with epic**. A parked epic's heading has **Bring back epic**, which
+  stays visible when folded; afterwards a receipt offers **Undo**, which refuses if any of
+  those tickets changed since. On a new ticket, choose **Approve** or **Keep in Backlog**. **Approve epic + N** includes the eligible
   descendants, not the ones you chose to keep. Click a title to read the ticket, then
   **Close** to return. On a kept ticket, **Use epic approval** reopens it under an approved
   epic. **Approve** reopens and approves it. One **Undo** reverses both changes.
@@ -219,6 +232,11 @@ To park a ticket, choose **Move to Backlog** beside **Approval**, in Work approv
 Timeline. On an approved ticket the reader parks it straight away and offers **Undo**.
 If a reason field opens, type an optional reason and press Enter or click **Park**.
 Escape cancels. The ticket leaves Work approvals and the Board lanes.
+To park a whole epic, choose **Move to Backlog** on its Board row. A review beneath the row
+says how many tickets move, how many separately approved tickets stay approved, and which
+running builds are not stopped. Confirm to park the group, then **Undo** on the receipt if
+needed. In Backlog, **Bring back epic** restores the epic and the tickets that moved with it.
+
 The Backlog tab counts both new and kept tickets. Like other triage edits, the date and reason
 stay in the selected checkout’s ticket file for the coordinator to commit.
 
