@@ -22,6 +22,7 @@ pub mod onboarding;
 pub mod owner_ops;
 pub mod owner_request;
 pub mod pickup;
+pub mod project_type;
 pub mod provenance;
 pub mod pull;
 pub mod question;

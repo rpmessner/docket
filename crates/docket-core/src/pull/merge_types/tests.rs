@@ -132,3 +132,60 @@ fn a_moved_head_does_not_inherit_a_gate() {
         Err(Verdict::Stale)
     );
 }
+
+fn skills_with(table: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
+            .args(args)
+            .current_dir(dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    };
+    run(&["init", "-q", "-b", "main"]);
+    fs::create_dir(dir.path().join("factory")).unwrap();
+    fs::write(dir.path().join("factory/factory.yaml"), table).unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-q", "-m", "x"]);
+    run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    run(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    dir
+}
+
+#[test]
+fn factory_types_list_the_table_in_order_with_plain_words_and_skip_what_docket_cannot_evaluate() {
+    let skills = skills_with(
+        "x-house:\n  merge-types:\n    types:\n      production: {owner_approve: true, review: true, gate: full}\n      personal: {owner_approve: false, review: true, gate: full}\n      prototyping: {owner_approve: false, review: false, gate: builds-and-tests}\n      broken: {owner_approve: false, review: true, gate: someday}\n      Bad Key: {owner_approve: true, review: true, gate: full}\n      partial: {owner_approve: true}\n",
+    );
+    let types = factory_types(skills.path()).unwrap();
+    let keys: Vec<_> = types.iter().map(|t| t.key.as_str()).collect();
+    assert_eq!(keys, ["production", "personal", "prototyping"]);
+    assert_eq!(types[0].name, "Production");
+    assert_eq!(types[0].rule, "Needs your Approve before it merges.");
+    assert_eq!(
+        types[1].rule,
+        "Merges once the gate and a review pass at the latest head. No Approve needed."
+    );
+    assert_eq!(types[1].needs, "the gate and a review passing at the latest head");
+    assert_eq!(
+        types[2].rule,
+        "Merges once build and tests pass at the latest head. No Approve or review needed."
+    );
+    assert_eq!(types[2].needs, "build and tests passing at the latest head");
+}
+
+#[test]
+fn factory_types_follow_the_table_not_a_fixed_list() {
+    let skills = skills_with(
+        "x-house:\n  merge-types:\n    types:\n      staging: {owner_approve: false, review: true, gate: full}\n",
+    );
+    let keys: Vec<_> = factory_types(skills.path())
+        .unwrap()
+        .into_iter()
+        .map(|t| t.key)
+        .collect();
+    assert_eq!(keys, ["staging"]);
+    assert!(factory_types(skills_with("not: [valid").path()).is_none());
+}
