@@ -513,7 +513,7 @@ class SchedulePoller:
         if isinstance(self.last_error, InstallLockBusy):
             return
         active = _active_target(self.root)
-        running_sha = active.revision if active is not None else candidate.revision
+        running_sha = active.revision if active is not None else None
         if rollback_failed:
             stage, error_code = 'failed', 'rollback'
         elif self.state == 'Incompatible':

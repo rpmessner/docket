@@ -1548,6 +1548,24 @@ class CheckinFlow(Fixture):
         self.assertEqual(status['status'], 'current')
         self.assertIn('bad desktop check-in reply: invalid herdr exec stdout encoding', diagnostic.getvalue())
 
+    def test_checkin_before_any_activation_does_not_claim_the_candidate_as_running(self):
+        revoke(update_root())
+        enroll(update_root(), desktop=dict(name='desktop', id='desk-1'), alias='birch-mac')
+        self.git('branch', '-M', 'main')
+        received = []
+        poller = SchedulePoller(
+            Path(os.environ['DOCKET_TEST_CLI']), update_root(), self.source, self, self,
+            receipt_reader=lambda _desktop: self.target,
+            platform='linux', os_runner=self.starts.append,
+            checkin_sender=lambda _desktop, report: received.append(report),
+        )
+        with patch.object(self, 'stage', side_effect=RuntimeError('build failed')):
+            poller.trigger('timer')
+        self.assertFalse(self.active.exists())
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0]['target_sha'], self.target.revision)
+        self.assertIsNone(received[0]['running_sha'])
+
     def test_delayed_failure_after_recovery_keeps_current_on_desktop(self):
         cli = Path(os.environ['DOCKET_TEST_CLI'])
         desktop_data = self.home / 'desktop-data'
