@@ -242,3 +242,17 @@ fn the_window_and_the_command_write_the_same_file_and_an_unlisted_project_has_no
     assert!(s.visible("Type alpha: Production"));
     assert!(!s.visible("Type gamma: Production"));
 }
+
+#[test]
+fn escape_closes_the_panel_first_and_then_the_picker() {
+    let (mut s, config) = session(1198., "", None);
+    open_picker(&mut s);
+    click(&mut s, "Type alpha: Production");
+    click(&mut s, "Choose type Personal for alpha");
+    assert!(s.visible("Confirm type change for alpha"));
+    s.list_key("escape");
+    assert!(!s.visible("Confirm type change for alpha") && s.visible("Choose alpha"));
+    s.list_key("escape");
+    assert!(!s.visible("Choose alpha"));
+    assert!(!config.join("projects.local.toml").exists());
+}
