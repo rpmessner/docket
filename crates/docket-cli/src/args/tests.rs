@@ -48,7 +48,6 @@ fn cases() -> &'static [(Job, &'static str)] {
         (Write, "park-unmarked"),
         (Write, "park --owner"),
         (Write, "unpark --owner"),
-        (Write, "project-type personal --owner"),
         (Write, "triage ID park --owner"),
         (Write, "hold ID --reason wait"),
         (Write, "release ID"),
@@ -105,6 +104,8 @@ fn cases() -> &'static [(Job, &'static str)] {
     ]
 }
 
+const PROJECT_SETTINGS: &[(Job, &str)] = &[(Job::Write, "project-type personal --owner")];
+
 const SLOTS: &[(Job, &str)] = &[
     (Job::Write, "slot ask ID fix_round"),
     (Job::Write, "slot self ID"),
@@ -125,7 +126,12 @@ const INSTRUCTIONS: &[(Job, &str)] = &[
 #[test]
 fn catalog_routes_keep_their_jobs() {
     let mut covered = std::collections::BTreeSet::new();
-    for &(job, line) in cases().iter().chain(SLOTS).chain(INSTRUCTIONS) {
+    for &(job, line) in cases()
+        .iter()
+        .chain(SLOTS)
+        .chain(INSTRUCTIONS)
+        .chain(PROJECT_SETTINGS)
+    {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
         let request = parse(&input).expect(line);
         assert!(matches!(&request, Request::Run(_)), "{line}");
