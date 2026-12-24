@@ -188,10 +188,10 @@ fn goal(epic: &Ticket) -> Option<String> {
 }
 
 fn origin(ticket: &Ticket, source: Option<&Ticket>, t: Theme, cx: &Context<Shell>) -> Option<Div> {
+    const FROM: &str = "From ";
     if let Some(provenance) = &ticket.provenance {
         return Some(raised(ticket, provenance, t, cx));
     }
-    const FROM: &str = "From ";
     let mut recorded = Vec::new();
     if let Some(source) = source {
         recorded.push(format!("{FROM}{} · {}", source.id, source.title));
@@ -237,15 +237,15 @@ fn origin(ticket: &Ticket, source: Option<&Ticket>, t: Theme, cx: &Context<Shell
 
 /// Two aligned lines, grouped without the usual gap between facts.
 fn raised(ticket: &Ticket, p: &Provenance, t: Theme, cx: &Context<Shell>) -> Div {
-    let date = p.raised_at.parse::<jiff::Timestamp>().ok().map(|at| {
-        at.to_zoned(jiff::tz::TimeZone::UTC)
-            .strftime("%b %-d")
-            .to_string()
-    });
-    let by = date.map_or_else(
-        || p.raised_by.clone(),
-        |date| format!("{} · {date}", p.raised_by),
-    );
+    // The record validates raised_at; an unreadable one still shows the name.
+    let by = match p.raised_at.parse::<jiff::Timestamp>() {
+        Ok(at) => format!(
+            "{} · {}",
+            p.raised_by,
+            at.to_zoned(jiff::tz::TimeZone::UTC).strftime("%b %-d")
+        ),
+        Err(_) => p.raised_by.clone(),
+    };
     let (kind, reference) = match p.source_kind {
         SourceKind::OwnerChat => ("Owner chat", None),
         SourceKind::InboxMessage => ("Inbox message", None),

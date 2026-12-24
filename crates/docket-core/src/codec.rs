@@ -176,7 +176,13 @@ fn provenance(value: &Yaml) -> Result<crate::Provenance, ParseError> {
         let value = match value {
             Yaml::String(text) => Some(text.clone()),
             Yaml::Null => None,
-            _ => return Err(ParseError::new(key, "expected a string")),
+            Yaml::Real(_)
+            | Yaml::Integer(_)
+            | Yaml::Boolean(_)
+            | Yaml::Array(_)
+            | Yaml::Hash(_)
+            | Yaml::Alias(_)
+            | Yaml::BadValue => return Err(ParseError::new(key, "expected a string")),
         };
         fields.insert(key.to_owned(), value);
     }

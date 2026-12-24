@@ -117,20 +117,13 @@ impl Provenance {
     /// # Errors
     /// Names the invalid field, or says the value is not a JSON object of strings.
     pub fn from_json(text: &str) -> Result<Self, ParseError> {
-        let value: serde_json::Value = serde_json::from_str(text)
-            .map_err(|error| ParseError::new("provenance", &format!("not JSON: {error}")))?;
-        let serde_json::Value::Object(map) = value else {
-            return Err(ParseError::new("provenance", "expected a JSON object"));
-        };
-        let mut fields = BTreeMap::new();
-        for (key, value) in map {
-            let value = match value {
-                serde_json::Value::String(text) => Some(text),
-                serde_json::Value::Null => None,
-                _ => return Err(ParseError::new(&key, "expected a string")),
-            };
-            fields.insert(key, value);
-        }
+        let fields: BTreeMap<String, Option<String>> =
+            serde_json::from_str(text).map_err(|error| {
+                ParseError::new(
+                    "provenance",
+                    &format!("expected a JSON object of strings: {error}"),
+                )
+            })?;
         Self::from_fields(&fields)
     }
 

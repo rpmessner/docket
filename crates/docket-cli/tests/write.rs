@@ -830,7 +830,10 @@ mod tests {
         }
         let repo = Repo::new();
         // Without docket.toml every failure reads "run docket init --adopt".
-        fs::write(repo.0.path().join("docket.toml"), "prefix='test'\n").expect("config");
+        fs::File::create_new(repo.0.path().join("docket.toml"))
+            .expect("config")
+            .write_all(b"prefix='test'\n")
+            .expect("config");
         let bin = env!("CARGO_BIN_EXE_docket");
         let good = r#"{"raised_by":"Nora","source_kind":"build_report","source_ref":"builds/relay-1.2/report.md","raised_at":"2026-12-16T15:20:00Z"}"#;
         let output = repo.run(
@@ -871,7 +874,7 @@ mod tests {
                 &["new", "Other", "--body", proposal(), "--provenance", bad],
             );
             assert!(!output.status.success(), "{bad}");
-            let message = String::from_utf8_lossy(&output.stderr);
+            let message = String::from_utf8(output.stderr).expect("stderr");
             assert!(message.contains(field), "{bad}: {message}");
             assert!(!message.contains("panicked"), "{message}");
         }
