@@ -409,7 +409,6 @@ fn epic_button_says_epic_when_the_title_does_not_fit() {
                 .as_str(),
             );
             assert!(button.right() <= footer.right() && button.left() >= footer.left());
-            eprintln!("{verb} {width}: {how}");
             seen.insert((verb, how));
         }
     }
