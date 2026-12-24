@@ -2,7 +2,7 @@
 id: docket-nwi.58
 title: "The docket-window tests pile up thousands of threads and stall the desktop"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #579 as 0456d745106f3dd46257d12b013cb8b2dca4ce0b"
+stage: "end"
 ---
 
 ## For you
