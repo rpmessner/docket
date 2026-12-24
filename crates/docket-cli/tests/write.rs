@@ -823,6 +823,70 @@ mod tests {
     }
 
     #[test]
+    fn new_stores_provenance_and_refuses_a_malformed_value() {
+        #[derive(serde::Deserialize)]
+        struct Created {
+            id: String,
+        }
+        let repo = Repo::new();
+        // Without docket.toml every failure reads "run docket init --adopt".
+        fs::write(repo.0.path().join("docket.toml"), "prefix='test'\n").expect("config");
+        let bin = env!("CARGO_BIN_EXE_docket");
+        let good = r#"{"raised_by":"Nora","source_kind":"build_report","source_ref":"builds/relay-1.2/report.md","raised_at":"2026-12-16T15:20:00Z"}"#;
+        let output = repo.run(
+            bin,
+            &[
+                "new",
+                "Root",
+                "--body",
+                proposal(),
+                "--provenance",
+                good,
+                "--json",
+            ],
+        );
+        assert!(output.status.success(), "{output:?}");
+        let created: Created = serde_json::from_slice(&output.stdout).expect("new id");
+        let file = repo.file(&created.id);
+        assert!(file.contains(&format!("provenance: {good}\n")), "{file}");
+        let shown = repo.ok(&["show", &created.id, "--json"]);
+        assert!(shown.contains("\"raised_by\":\"Nora\""), "{shown}");
+
+        let before = fs::read_dir(repo.0.path().join("tickets"))
+            .expect("dir")
+            .count();
+        for (bad, field) in [
+            ("not json", "--provenance"),
+            (
+                r#"{"raised_by":"Sam","source_kind":"owner_chat"}"#,
+                "raised_at",
+            ),
+            (
+                r#"{"raised_by":"Sam","source_kind":"pigeon","raised_at":"2026-12-16T15:20:00Z"}"#,
+                "source_kind",
+            ),
+        ] {
+            let output = repo.run(
+                bin,
+                &["new", "Other", "--body", proposal(), "--provenance", bad],
+            );
+            assert!(!output.status.success(), "{bad}");
+            let message = String::from_utf8_lossy(&output.stderr);
+            assert!(message.contains(field), "{bad}: {message}");
+            assert!(!message.contains("panicked"), "{message}");
+        }
+        let after = fs::read_dir(repo.0.path().join("tickets"))
+            .expect("dir")
+            .count();
+        assert_eq!(before, after, "a refused filing writes no ticket");
+        let output = repo.run(bin, &["update", "test-1", "--provenance", good]);
+        assert!(
+            !output.status.success(),
+            "update must not take --provenance"
+        );
+    }
+
+    #[test]
     fn update_replaces_fields_and_normalizes_lists() {
         let pair = Pair::new();
         let file = pair.compare(

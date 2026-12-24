@@ -1,5 +1,8 @@
 use super::{GoText, Shell, Theme, awaiting::ancestor_epic, column, epic};
-use docket_core::{Repository, Status, Ticket, TicketType, slots::reading::Reading, work_approval};
+use docket_core::{
+    Provenance, Repository, SourceKind, Status, Ticket, TicketType, slots::reading::Reading,
+    work_approval,
+};
 use gpui::{Div, div, prelude::*, px, rgb};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -185,6 +188,9 @@ fn goal(epic: &Ticket) -> Option<String> {
 }
 
 fn origin(ticket: &Ticket, source: Option<&Ticket>, t: Theme, cx: &Context<Shell>) -> Option<Div> {
+    if let Some(provenance) = &ticket.provenance {
+        return Some(raised(ticket, provenance, t, cx));
+    }
     const FROM: &str = "From ";
     let mut recorded = Vec::new();
     if let Some(source) = source {
@@ -227,6 +233,54 @@ fn origin(ticket: &Ticket, source: Option<&Ticket>, t: Theme, cx: &Context<Shell
         std::convert::identity,
     ));
     Some(fact_row(ticket, "Origin", text, None, t))
+}
+
+/// Two aligned lines, grouped without the usual gap between facts.
+fn raised(ticket: &Ticket, p: &Provenance, t: Theme, cx: &Context<Shell>) -> Div {
+    let date = p.raised_at.parse::<jiff::Timestamp>().ok().map(|at| {
+        at.to_zoned(jiff::tz::TimeZone::UTC)
+            .strftime("%b %-d")
+            .to_string()
+    });
+    let by = date.map_or_else(
+        || p.raised_by.clone(),
+        |date| format!("{} · {date}", p.raised_by),
+    );
+    let (kind, reference) = match p.source_kind {
+        SourceKind::OwnerChat => ("Owner chat", None),
+        SourceKind::InboxMessage => ("Inbox message", None),
+        SourceKind::BuildReport => (
+            "Build report",
+            p.source_ref.as_deref().map(|path| {
+                path.strip_prefix("builds/")
+                    .and_then(|rest| rest.split('/').next())
+                    .unwrap_or(path)
+            }),
+        ),
+        SourceKind::Ticket => ("Ticket", p.source_ref.as_deref()),
+    };
+    let value = reference.map_or_else(|| kind.to_owned(), |id| format!("{kind} · {id}"));
+    let runs = reference.map(|id| {
+        let style = gpui::TextStyle {
+            color: rgb(t.foreground).into(),
+            font_family: crate::theme::ui_font(cx).into(),
+            ..Default::default()
+        };
+        let mut mono = style.to_run(id.len());
+        mono.font.family = crate::theme::mono(cx).into();
+        mono.color = rgb(t.muted).into();
+        vec![style.to_run(value.len().saturating_sub(id.len())), mono]
+    });
+    let text = fact_text(ticket, &value, t.foreground).child(GoText.styled(
+        cx,
+        value.into(),
+        runs,
+        std::convert::identity,
+    ));
+    column()
+        .gap_0()
+        .child(fact(ticket, "Raised by", by, None, t, cx))
+        .child(fact_row(ticket, "Source", text, None, t))
 }
 
 fn render<const N: usize>(t: Theme, facts: [Option<Div>; N]) -> Option<Div> {
