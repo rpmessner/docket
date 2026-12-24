@@ -30,7 +30,7 @@ docket-c9s.7
 
 ## Decisions already made
 - Never guess provenance for old tickets: they keep "Filed <date>".
-- Show at least two clearly different presentations. For example: one Origin line such as "Raised by Ryan in owner chat · Dec 18", versus who and source on two labelled lines.
+- Show at least two clearly different presentations. For example: one Origin line such as "Raised by Sam in owner chat · Dec 18", versus who and source on two labelled lines.
 - States:
   - raised by the owner in a chat;
   - from an Inbox message;

@@ -33,7 +33,7 @@ Keep `discovered_from` separate. It still links the ticket that work was discove
 | Typography and density | Existing 12px/17px fact sizing. The Inbox prose is the longest line; in implementation, let it wrap under the value without shrinking text or dropping the date. | Easier to scan name and source separately, at the cost of 17px per attributed row. No clipping in the fixtures. |
 | Colour and affordance | Static text with no link styling or reliance on colour. Sample foreground and muted contrast are 11.34:1 and 7.37:1 on dark, and 10.89:1 and 6.13:1 on light. | Same colours and affordances. No new action, focus state, or click target. |
 
-Fixed before publication: replaced the real owner name with fictional Sam and made the month/day gap clear in both options. Follow-up for the coordinator, not filed from the build: a prepublication fixture check should flag the configured owner's name in public mockup text (`Raised by Ryan` fails, `Raised by Sam` passes). The owner-chat label described a role but the fixture mistakenly used the real owner’s name. No brand token document or multi-step flow applies.
+Fixed before publication: replaced the real owner name with fictional Sam and made the month/day gap clear in both options. Follow-up for the coordinator, not filed from the build: a prepublication fixture check should flag the configured owner's name in public mockup text (`Raised by the owner` fails, `Raised by Sam` passes). The owner-chat label described a role but the fixture mistakenly used the real owner’s name. No brand token document or multi-step flow applies.
 
 ## Evidence
 
