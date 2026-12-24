@@ -89,14 +89,6 @@ echo "$3" > "$TMPDIR/started""#,
     fs::rename(dir.join("gh"), dir.join("launcher")).unwrap();
 }
 
-// The epic button names its epic, or says "epic" where the name does not fit.
-fn action_button(s: &mut Session, verb: &str, title: &str) {
-    let whole = format!("{verb} {title} coordinator");
-    if !s.visible(&whole) {
-        s.bounds(&format!("{verb} epic coordinator"));
-    }
-}
-
 fn fixture(view: &str, width: f32, selection: usize, before: bool) -> Session {
     fixture_with(DATA, view, width, selection, before)
 }
@@ -228,7 +220,7 @@ fn selection_and_progress() {
     s.hit("tile-docket-v2z");
     s.draw();
     assert_eq!(s.state().epic.as_deref(), Some("docket-v2z"));
-    action_button(&mut s, "Start", DATA[3].1);
+    s.bounds(&format!("Start {} coordinator", DATA[3].1));
     s.shell
         .update(&mut s.app, |shell, _| shell.start_in_flight());
     s.draw();
@@ -241,7 +233,7 @@ fn selection_and_progress() {
     assert!(!s.visible("scope action"));
     s.hit("tile-docket-dnc.37");
     s.draw();
-    action_button(&mut s, "Focus", "Search archived projects");
+    s.bounds("Focus Search archived projects coordinator");
     fs::File::create_new(env::temp_dir().join("lost")).unwrap();
     s.hit("scope action");
     s.draw();
@@ -336,7 +328,7 @@ fn captures() {
             }
         }
         if view == "absent" {
-            action_button(&mut s, "Start", DATA[i].1);
+            s.bounds(&format!("Start {} coordinator", DATA[i].1));
         }
         if matches!(view, "line" | "coverage") && i != 4 {
             verify_action(&mut s, i);
@@ -357,7 +349,7 @@ fn verify_action(s: &mut Session, i: usize) {
             DATA[i].0
         )
     );
-    action_button(s, "Focus", DATA[i].1);
+    s.bounds(&format!("Focus {} coordinator", DATA[i].1));
     if i != 1 {
         fs::remove_file(env::temp_dir().join("started")).unwrap();
     }
@@ -390,7 +382,6 @@ fn epic_button_says_epic_when_the_title_does_not_fit() {
             let footer = s.bounds("footer panel");
             let word = s.visible(&format!("{verb} epic coordinator"));
             let how = if word {
-                assert!(!s.visible(&format!("{verb} {title} coordinator")));
                 "epic"
             } else if footer.size.height > gpui::px(60.) {
                 // Stacked: the plain button carries the whole title on its own.

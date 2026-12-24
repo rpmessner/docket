@@ -29,7 +29,11 @@ fn initiative_button(
     // The densities above ShortTitle all keep the whole title. Only when even the
     // tightest of them does not fit the row does the word stand in for it.
     let button = if fit.short_title() {
+        // Sighted users read the word; the accessible name keeps the whole title.
         super::footer_button(t, id, format!("{verb} epic {suffix}"), state, narrow, false)
+            .aria_label(label.clone())
+            // Tests and automation still find the button by its whole name.
+            .map(crate::hit!(label.clone()))
     } else {
         super::footer_button(t, id, label, state, narrow, fit.stacked)
     };
