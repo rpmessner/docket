@@ -2,7 +2,7 @@
 id: docket-1ph.6
 title: "Phone inbox: Approve a pull request at the exact head shown"
 type: feature
-status: open
+status: in_progress
 priority: 2
 parent: docket-1ph
 blocked_by: ["docket-1ph.2","docket-1ph.3","docket-1ph.4"]
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-20
 closed: null
 close_reason: null
+stage: "review"
 ---
 
 ## For you

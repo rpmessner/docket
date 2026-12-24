@@ -6,7 +6,7 @@ use docket_core::{
     forge::{self, Repo},
     owner_ops::{
         pull::{self, DesignEvidence, Event},
-        pull_listing::{OpenPull, parse_open_pulls},
+        pull_listing::{OpenPull, PullMetadata, parse_open_pulls},
     },
     pull::{
         receipt::{Store, Verdict},
@@ -20,21 +20,38 @@ use std::{
     time::Duration,
 };
 
-#[derive(Debug, PartialEq, Eq)]
+/// Everything shown for a pull, plus the exact inputs Approve is pinned to.
+#[derive(Clone, Debug)]
 pub(in crate::inbox) struct Details {
     pub(in crate::inbox) number: u64,
     pub(in crate::inbox) title: String,
     pub(in crate::inbox) url: String,
     pub(in crate::inbox) head: String,
     pub(in crate::inbox) references: Vec<String>,
-    refs: (String, String, String),
-    body: String,
-    review: Review,
+    pub(in crate::inbox) metadata: PullMetadata,
+    pub(in crate::inbox) body: String,
+    pub(in crate::inbox) review: Review,
+    pub(in crate::inbox) state: pull::State,
+    pub(in crate::inbox) evidence: pull::DisplayedEvidence,
 }
+// Metadata is compared by the inputs a review pins, not by its listing noise.
+impl PartialEq for Details {
+    fn eq(&self, other: &Self) -> bool {
+        self.number == other.number
+            && self.title == other.title
+            && self.references == other.references
+            && self.metadata.same_review_refs(&other.metadata)
+            && self.body == other.body
+            && self.review == other.review
+            && self.state == other.state
+            && self.evidence == other.evidence
+    }
+}
+impl Eq for Details {}
 
 const PICTURE_BYTES: u64 = 8 * 1024 * 1024;
 
-fn picture(root: &Path, url: &str, source: Source) -> Result<bool, ()> {
+pub(in crate::inbox) fn picture(root: &Path, url: &str, source: Source) -> Result<bool, ()> {
     let bytes = match source {
         Source::Local => {
             let file = match evidence::open_local(root, url) {
@@ -169,20 +186,37 @@ fn candidate(
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
+    let evidence = if review == Review::default() {
+        pull::DisplayedEvidence::Unmarked
+    } else {
+        pull::DisplayedEvidence::Checked
+    };
+    let state = row.metadata.readiness().decision();
     let p = row.metadata;
     Ok(Some(Details {
         number: p.number,
-        title: p.title,
-        url: p.url,
-        head: p.head_ref_oid,
-        refs: (p.head_ref_name, p.base_ref_name, p.base_ref_oid),
+        title: p.title.clone(),
+        url: p.url.clone(),
+        head: p.head_ref_oid.clone(),
+        metadata: p,
         body: row.body,
         review,
         references,
+        state,
+        evidence,
     }))
 }
 
 pub(super) fn read(root: &Path, configured: &[PathBuf]) -> Result<(Vec<Details>, bool), ()> {
+    read_with(root, configured, None)
+}
+
+/// `path` replaces the forge command's search path; tests use it for a fake forge.
+pub(in crate::inbox) fn read_with(
+    root: &Path,
+    configured: &[PathBuf],
+    path: Option<&std::ffi::OsStr>,
+) -> Result<(Vec<Details>, bool), ()> {
     let remote = if let Some(link) = Repository::code_link(root) {
         link.root().map_err(|_error| ())?;
         link.remote
@@ -197,7 +231,7 @@ pub(super) fn read(root: &Path, configured: &[PathBuf]) -> Result<(Vec<Details>,
     };
     let bytes = forge::response(checkout::run(
         root,
-        None,
+        path,
         Duration::from_secs(12),
         forge::LIST_LIMIT,
         forge::open_pulls(repo),

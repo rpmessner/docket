@@ -1,5 +1,8 @@
 //! Read the window's local record stores, without its notification or observation effects.
 mod pulls;
+#[cfg(test)]
+pub(super) use pulls::read_with;
+pub(super) use pulls::{Details, picture};
 
 use docket_core::{Repository, coordinator::Config, question, steps};
 use std::{
@@ -37,7 +40,7 @@ pub(super) struct Key {
 pub(super) enum Record {
     Question(Box<question::Question>),
     Step(Box<steps::OwnerStep>),
-    Pull(Box<pulls::Details>),
+    Pull(Box<Details>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -183,6 +186,20 @@ impl Snapshot {
             rows.into_iter()
                 .map(|row| Item::new(root, project, Record::Pull(Box::new(row)))),
         );
+    }
+}
+
+#[cfg(test)]
+impl Snapshot {
+    /// A complete, checked pull-request read of one project, for transition tests.
+    pub(super) fn of_pulls(root: &Path, project: &str, rows: Vec<Details>) -> Self {
+        let mut snapshot = Self::default();
+        snapshot.add(Group::Pulls, true, false);
+        snapshot.items.extend(
+            rows.into_iter()
+                .map(|row| Item::new(root, project, Record::Pull(Box::new(row)))),
+        );
+        snapshot
     }
 }
 

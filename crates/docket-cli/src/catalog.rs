@@ -1425,9 +1425,9 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         Inbox,
         "inbox",
-        "Open the read-only Needs you terminal inbox.",
+        "Open the Needs you terminal inbox.",
         "",
-        "Reads locally tracked projects. Run only in a terminal whose viewers are\nalready allowed to read those records. Use Ctrl+C to quit.",
+        "Reads locally tracked projects. Run only in a terminal whose viewers are\nalready allowed to read those records. Only the verified owner terminal can\nApprove a pull request, after a separate confirmation. Use Ctrl+C to quit.",
         &[],
         ["inbox", "inbox --help"],
         "Interactive terminal only. No --json support."

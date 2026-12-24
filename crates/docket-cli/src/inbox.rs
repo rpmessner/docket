@@ -1,5 +1,6 @@
 //! A foreground terminal for the needs-you list. It writes only through `write`, after the
 //! owner boundary is proved and a separate review and send.
+mod approve;
 mod data;
 mod screen;
 mod write;
@@ -76,6 +77,16 @@ const POLL: Duration = Duration::from_millis(80);
 
 const DRAFT_LIMIT: usize = 8000;
 
+const MOVED: &str = "Pull request changed. Nothing approved. Review the new head.";
+const CHANGED: &str = "Pull request details changed. Nothing approved. Review it again.";
+
+fn pull_head(item: &Item) -> Option<&str> {
+    match &item.record {
+        data::Record::Pull(details) => Some(&details.head),
+        data::Record::Question(_) | data::Record::Step(_) => None,
+    }
+}
+
 struct View {
     state: State,
     snapshot: Snapshot,
@@ -136,6 +147,24 @@ impl View {
         if !changed {
             return false;
         }
+        // Claim the head moved only when it did; any other changed input needs a fresh look.
+        let note = (invalidated
+            && self.state == State::Review
+            && self.intent == Some(write::Intent::Approve))
+        .then(|| {
+            let now = self.selected.as_ref().and_then(|key| {
+                snapshot
+                    .items
+                    .iter()
+                    .find(|item| &item.key == key)
+                    .and_then(pull_head)
+            });
+            if self.selected_item().and_then(pull_head) == now {
+                CHANGED
+            } else {
+                MOVED
+            }
+        });
         self.snapshot = snapshot;
         if self.selected_index().is_none() {
             self.selected = self.snapshot.items.first().map(|item| item.key.clone());
@@ -145,6 +174,9 @@ impl View {
         } else {
             Event::Settled
         });
+        if note.is_some() {
+            self.banner = note.map(str::to_owned);
+        }
         true
     }
 
@@ -168,7 +200,14 @@ impl View {
     fn press(&mut self, key: char) -> (bool, bool) {
         match self.state {
             State::Detail => self.press_detail(key),
-            State::Review if key == 's' => self.confirm(),
+            State::Review
+                if self
+                    .intent
+                    .as_ref()
+                    .is_some_and(|intent| intent.confirm_key() == key) =>
+            {
+                self.confirm()
+            }
             State::Loading | State::Queue | State::Compose | State::Review | State::Saving => {
                 (false, false)
             }
@@ -295,6 +334,10 @@ impl View {
                 (Event::Saved, format!("{saved}; notice not delivered"))
             }
             write::Done::Saved(_) => (Event::Saved, saved.to_owned()),
+            write::Done::Moved => (Event::Failed, MOVED.to_owned()),
+            write::Done::Refused(reason) if self.intent == Some(write::Intent::Approve) => {
+                (Event::Failed, format!("Nothing approved. {reason}"))
+            }
             write::Done::Refused(reason) => (Event::Failed, format!("Not saved: {reason}")),
             write::Done::Unknown => (
                 Event::Failed,
@@ -444,6 +487,7 @@ pub(super) fn run() -> io::Result<()> {
             Mode::Keys
         };
         for key in input.poll(if draw { Duration::ZERO } else { POLL })? {
+            let before = view.state;
             let (redraw, read) = match key {
                 Input::Quit => return Ok(()),
                 Input::Action(action) => view.apply(action),
@@ -454,6 +498,10 @@ pub(super) fn run() -> io::Result<()> {
             };
             draw |= redraw;
             read_requested |= read;
+            // Keys that arrived with the one opening a review were not answers to it.
+            if before != State::Review && view.state == State::Review {
+                break;
+            }
             // At most one send: `confirm` set the job only on the move into Saving.
             if saving.is_none()
                 && let Some(job) = view.job.take()

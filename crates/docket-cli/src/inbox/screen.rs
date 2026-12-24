@@ -173,6 +173,19 @@ fn context(body: &mut Lines, context: &docket_core::steps::Context) {
     body.field("Images", context.images.iter().map(String::as_str));
 }
 
+fn pull_fields(body: &mut Lines, p: &super::data::Details) {
+    body.field("Pull request URL", [p.url.as_str()]);
+    let head = p.head.as_str();
+    if head.len() > body.width
+        && let Some((left, right)) = head.split_at_checked(head.len().div_ceil(2))
+    {
+        body.field("Full head", [left, right]);
+    } else {
+        body.field("Full head", [head]);
+    }
+    body.field("Review reference", p.references.iter().map(String::as_str));
+}
+
 fn detail(body: &mut Lines, item: &Item, view: &View) {
     body.line(item.title(), Ink::Bold);
     body.line(&item.identity(), Ink::Muted);
@@ -212,18 +225,7 @@ fn detail(body: &mut Lines, item: &Item, view: &View) {
             body.field("Then", [s.then.as_str()]);
             body.field("Evidence", s.evidence.iter().map(String::as_str));
         }
-        Record::Pull(p) => {
-            body.field("Pull request URL", [p.url.as_str()]);
-            let head = p.head.as_str();
-            if head.len() > body.width
-                && let Some((left, right)) = head.split_at_checked(head.len().div_ceil(2))
-            {
-                body.field("Full head", [left, right]);
-            } else {
-                body.field("Full head", [head]);
-            }
-            body.field("Review reference", p.references.iter().map(String::as_str));
-        }
+        Record::Pull(p) => pull_fields(body, p),
     }
     if item.desktop_only() {
         return;
@@ -234,7 +236,7 @@ fn detail(body: &mut Lines, item: &Item, view: &View) {
         for key in &keys {
             body.line(key, Ink::Plain);
         }
-    } else if !view.writable || matches!(item.record, Record::Pull(_)) {
+    } else if !view.writable {
         body.line("Owner access required", Ink::Warn);
         body.line("Open Docket on desktop to act.", Ink::Plain);
     }
@@ -264,6 +266,14 @@ fn review(body: &mut Lines, item: &Item, view: &View) {
         for (label, text) in intent.lines() {
             body.field(label, [text.as_str()]);
         }
+    }
+    if let Record::Pull(p) = &item.record {
+        // The exact head the owner is approving, shown in full.
+        pull_fields(body, p);
+        body.line(
+            "Approves only the head shown above. Nothing is merged.",
+            Ink::Plain,
+        );
     }
     body.line("Nothing is sent until you choose send.", Ink::Muted);
 }
@@ -372,7 +382,8 @@ fn write_body(view: &View, head: &mut Lines, body: &mut Lines, foot: &mut Lines)
             .intent
             .as_ref()
             .map_or("Send", write::Intent::send_label);
-        foot.line(&format!("s {label}   Esc Back"), Ink::Plain);
+        let key = view.intent.as_ref().map_or('s', write::Intent::confirm_key);
+        foot.line(&format!("{key} {label}   Esc Back"), Ink::Plain);
     }
 }
 

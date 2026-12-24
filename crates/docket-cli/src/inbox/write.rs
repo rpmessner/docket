@@ -1,6 +1,9 @@
 //! Owner writes from the inbox: what a key means for an item, and the one call that saves it.
 //! The call goes through the shared owner operations at the exact record the owner saw.
-use super::data::{Item, Record};
+use super::{
+    approve,
+    data::{Details, Item, Record},
+};
 use docket_core::{
     Repository,
     coordinator::Config,
@@ -11,6 +14,7 @@ use docket_core::{
 use docket_platform::owner_boundary::{self, Verdict};
 use std::{
     collections::BTreeSet,
+    ffi::OsStr,
     path::{Path, PathBuf},
 };
 
@@ -22,6 +26,8 @@ pub(super) enum Intent {
     Write(String),
     Done(Option<String>),
     CannotDo(String),
+    /// Approve the pull request at the head shown on its review screen.
+    Approve,
 }
 impl Intent {
     pub(super) const fn send_label(&self) -> &'static str {
@@ -29,6 +35,18 @@ impl Intent {
             Self::Accept | Self::Pick(_) | Self::Write(_) => "Send answer",
             Self::Done(_) => "Mark done",
             Self::CannotDo(_) => "Cannot do",
+            Self::Approve => "Approve this head",
+        }
+    }
+
+    /// The key that sends from the review screen. Approve needs a capital, which no
+    /// other review accepts and which a compose submission never produces.
+    pub(super) const fn confirm_key(&self) -> char {
+        match self {
+            Self::Approve => 'A',
+            Self::Accept | Self::Pick(_) | Self::Write(_) | Self::Done(_) | Self::CannotDo(_) => {
+                's'
+            }
         }
     }
 
@@ -37,6 +55,7 @@ impl Intent {
             Self::Accept | Self::Pick(_) | Self::Write(_) => "Answer saved",
             Self::Done(_) => "Step marked done",
             Self::CannotDo(_) => "Cannot do saved",
+            Self::Approve => "Approved for this head",
         }
     }
 
@@ -49,6 +68,7 @@ impl Intent {
             Self::Done(Some(text)) => vec![("Result", text.clone())],
             Self::Done(None) => vec![("Result", "No result".into())],
             Self::CannotDo(text) => vec![("Reason", text.clone())],
+            Self::Approve => Vec::new(),
         }
     }
 }
@@ -92,7 +112,8 @@ pub(super) enum Plan {
 }
 
 /// Keys offered for an item: a, 1-9, p and t for questions; d and c for steps.
-/// Design questions, research reviews and pull requests offer none.
+/// Design questions and research reviews offer none. A pull request offers `a`, which only
+/// opens its review; the capital `A` there is what sends.
 pub(super) fn plan(item: &Item, key: char) -> Option<Plan> {
     match &item.record {
         Record::Question(q) => question_plan(q, key),
@@ -101,7 +122,7 @@ pub(super) fn plan(item: &Item, key: char) -> Option<Plan> {
             'c' => Some(Plan::Compose(Draft::Reason)),
             _ => None,
         },
-        Record::Pull(_) => None,
+        Record::Pull(_) => (key == 'a').then_some(Plan::Send(Intent::Approve)),
     }
 }
 
@@ -160,7 +181,7 @@ pub(super) fn hints(item: &Item, marks: &BTreeSet<usize>) -> Vec<String> {
             "d Done (with an optional result)".into(),
             "c Cannot do (with a reason)".into(),
         ],
-        Record::Pull(_) => Vec::new(),
+        Record::Pull(_) => vec!["a Review approval".into()],
     }
 }
 
@@ -188,6 +209,7 @@ impl Boundary for Host {
 pub(super) enum Target {
     Question(Box<Question>),
     Step(Box<OwnerStep>),
+    Pull(Box<Details>),
 }
 
 /// One write, ready to send: the record exactly as it was shown.
@@ -202,8 +224,12 @@ impl Job {
         let target = match &item.record {
             Record::Question(q) => Target::Question(q.clone()),
             Record::Step(s) => Target::Step(s.clone()),
-            Record::Pull(_) => return None,
+            Record::Pull(p) => Target::Pull(p.clone()),
         };
+        // A pull request is only ever approved, and nothing else is.
+        if (intent == Intent::Approve) != matches!(target, Target::Pull(_)) {
+            return None;
+        }
         Some(Self {
             root: item.root().to_owned(),
             target,
@@ -223,19 +249,41 @@ pub(super) enum Notice {
 pub(super) enum Done {
     Saved(Notice),
     Refused(String),
+    /// Approve found the live pull request no longer at the head shown.
+    Moved,
     /// The save thread ended without an answer; the record may or may not have changed.
     Unknown,
 }
 
 /// Save once. Delivery follows publication and never changes the saved record.
 pub(super) fn execute(job: &Job) -> Done {
+    execute_with(job, &Host, None)
+}
+
+/// `execute` with the boundary and the forge search path chosen, for tests.
+pub(super) fn execute_with(job: &Job, boundary: &dyn Boundary, path: Option<&OsStr>) -> Done {
     match (&job.target, &job.intent) {
+        (Target::Pull(seen), Intent::Approve) => {
+            match approve::save(&job.root, seen, boundary, path) {
+                approve::Outcome::Saved { notice_failure } => {
+                    Done::Saved(if notice_failure.is_some() {
+                        Notice::NotDelivered
+                    } else {
+                        Notice::Delivered
+                    })
+                }
+                approve::Outcome::Moved => Done::Moved,
+                approve::Outcome::Refused(reason) => Done::Refused(reason),
+            }
+        }
+        (Target::Pull(_), _) => Done::Refused("Not an approval.".into()),
+        (_, Intent::Approve) => Done::Refused("Only a pull request is approved.".into()),
         (Target::Question(seen), intent) => {
             let action = match intent {
                 Intent::Accept => Action::Accept,
                 Intent::Pick(items) => Action::Pick(items.clone()),
                 Intent::Write(text) => Action::Write(text.clone()),
-                Intent::Done(_) | Intent::CannotDo(_) => {
+                Intent::Done(_) | Intent::CannotDo(_) | Intent::Approve => {
                     return Done::Refused("Not an answer.".into());
                 }
             };
@@ -263,7 +311,7 @@ pub(super) fn execute(job: &Job) -> Done {
             let outcome = match intent {
                 Intent::Done(result) => StepOutcome::Done(result.as_deref()),
                 Intent::CannotDo(reason) => StepOutcome::CannotDo(reason),
-                Intent::Accept | Intent::Pick(_) | Intent::Write(_) => {
+                Intent::Accept | Intent::Pick(_) | Intent::Write(_) | Intent::Approve => {
                     return Done::Refused("Not a step outcome.".into());
                 }
             };
