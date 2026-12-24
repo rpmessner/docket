@@ -2,7 +2,7 @@
 id: docket-xg4.51
 title: "Footer epic coordinator button shrinks the epic name to an ellipsis at 600-660 px"
 type: bug
-status: in_progress
+status: closed
 priority: 3
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-xg4.50
 labels: ["design"]
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #586 as b1a9ce2f77a39addf092f7740dfa4205fadd220f"
+stage: "end"
 ---
 
 ## For you

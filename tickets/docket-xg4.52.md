@@ -2,7 +2,7 @@
 id: docket-xg4.52
 title: "All-projects footer clips the Limit for all projects button at 900 px"
 type: bug
-status: in_progress
+status: closed
 priority: 3
 parent: docket-xg4
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-xg4.50
 labels: ["design"]
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #585 as 108d3ba5dc73fde0cd3cbde7f319542f178622a2"
+stage: "end"
 ---
 
 ## For you

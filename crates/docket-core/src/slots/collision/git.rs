@@ -384,12 +384,13 @@ fn retirements(
         .map(|ticket| ticket.id.as_str())
         .filter(|id| !records.unreadable.contains(id))
         .collect::<BTreeSet<_>>();
-    candidates.extend(
-        records
-            .valid
-            .iter()
-            .filter_map(|(id, record)| record.retiring().then_some(*id)),
-    );
+    let retiring = records
+        .valid
+        .iter()
+        .filter_map(|(id, record)| record.retiring().then_some(*id))
+        .filter(|id| !candidates.contains(id))
+        .collect::<BTreeSet<_>>();
+    candidates.extend(retiring.iter().copied());
     if candidates.is_empty() {
         return BTreeSet::new();
     }
@@ -402,9 +403,12 @@ fn retirements(
     let Ok(branches) = String::from_utf8(branches) else {
         return BTreeSet::new();
     };
-    let occupied_branches = branches
-        .lines()
-        .chain(trees.iter().filter_map(|tree| tree.branch.as_deref()))
+    // A branch is a live build when a worktree has it checked out or an open
+    // pull has it as head. A bare local branch (e.g. left by a pull closed
+    // unmerged) keeps only a retiring ticket's claim, never a closed ticket's.
+    let live_branches = trees
+        .iter()
+        .filter_map(|tree| tree.branch.as_deref())
         .chain(
             roster
                 .open
@@ -413,8 +417,21 @@ fn retirements(
                 .map(|pin| pin.head_ref_name.as_str()),
         )
         .collect::<BTreeSet<_>>();
+    let occupied_branches = branches
+        .lines()
+        .chain(live_branches.iter().copied())
+        .collect::<BTreeSet<_>>();
+    let counts = |id: &str, branch: &str| {
+        if retiring.contains(id) {
+            occupied_branches.contains(branch)
+        } else {
+            live_branches.contains(branch)
+        }
+    };
     for branch in &occupied_branches {
-        if let Some(id) = crate::pull::recorded::branch_ticket_id(branch, prefix) {
+        if let Some(id) = crate::pull::recorded::branch_ticket_id(branch, prefix)
+            && counts(id.as_str(), branch)
+        {
             candidates.remove(id.as_str());
         }
     }
@@ -429,9 +446,7 @@ fn retirements(
                 .valid
                 .get(id)
                 .and_then(|record| record.build_checkout())
-                .is_none_or(|(path, branch, _)| {
-                    !tree_paths.contains(path) && !occupied_branches.contains(branch)
-                })
+                .is_none_or(|(path, branch, _)| !tree_paths.contains(path) && !counts(id, branch))
         })
         .map(str::to_owned)
         .collect()

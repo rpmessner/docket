@@ -2,7 +2,7 @@
 id: docket-e7x.11
 title: "Command to remove an old machine from the enrolled list"
 type: task
-status: in_progress
+status: closed
 priority: 3
 parent: docket-e7x
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-24
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #584 as d887b5ae7989afb3227681cb78c09844f4c84a56"
+stage: "end"
 ---
 
 ## For you
