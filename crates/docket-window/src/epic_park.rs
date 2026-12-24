@@ -552,7 +552,13 @@ impl Shell {
                 }
                 Some(list)
             }
-            _ => None,
+            State::Idle
+            | State::Confirming
+            | State::Parking
+            | State::ParkedWithUndo
+            | State::Undoing
+            | State::BringingBack
+            | State::Restored => None,
         }
     }
 
