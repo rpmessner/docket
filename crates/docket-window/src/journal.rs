@@ -73,6 +73,11 @@ impl Journal {
     fn append(&self, record: &str, limit: u64) -> io::Result<()> {
         #[cfg(test)]
         if self.0.join("simulate-full-disk").exists() {
+            // The file exists, empty, as it would before a write fails.
+            options()
+                .create(true)
+                .append(true)
+                .open(self.0.join(CURRENT))?;
             return Err(io::ErrorKind::StorageFull.into());
         }
         docket_wire::journal::append(&self.0, record, limit)
