@@ -933,10 +933,12 @@ fn now_ms() -> u64 {
 
 /// Only the build stage belongs to the agent. An unreadable record says nothing.
 fn in_build_stage(cwd: &Path, id: &str) -> bool {
-    crate::doc::read_loop(cwd, id)
-        .ok()
-        .and_then(|record| record.current_stage().map(|(stage, _)| stage == "build"))
-        .unwrap_or(false)
+    match crate::doc::read_loop(cwd, id) {
+        Ok(record) => record
+            .current_stage()
+            .is_some_and(|(stage, _)| stage == "build"),
+        Err(_) => false,
+    }
 }
 
 fn live_snapshot(hc: &Client) -> io::Result<Snapshot> {
