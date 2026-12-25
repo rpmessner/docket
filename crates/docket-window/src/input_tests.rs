@@ -645,6 +645,7 @@ mod card_titles;
 mod chat;
 mod choose_project;
 mod footer_scope;
+mod idle_reads;
 mod ledger;
 mod list_sign;
 mod machines;
