@@ -12,6 +12,57 @@ use std::{collections::BTreeSet, fmt};
 /// Format number written into every document and rule copy.
 pub const FORMAT: u32 = 1;
 
+/// The spelling of each choice, as stored, typed on the command line and printed.
+pub mod words {
+    use crate::rules::{DesignPick, GoScope, Risk, Template, When};
+
+    #[must_use]
+    pub const fn when(when: When) -> &'static str {
+        match when {
+            When::Always => "always",
+            When::Risky => "risky",
+            When::Never => "never",
+        }
+    }
+
+    #[must_use]
+    pub const fn go(go: GoScope) -> &'static str {
+        match go {
+            GoScope::EveryTicket => "every_ticket",
+            GoScope::Epics => "epics",
+            GoScope::BugsAndChores => "bugs_and_chores",
+        }
+    }
+
+    #[must_use]
+    pub const fn pick(pick: DesignPick) -> &'static str {
+        match pick {
+            DesignPick::Owner => "owner",
+            DesignPick::Agent => "agent",
+        }
+    }
+
+    #[must_use]
+    pub const fn risk(risk: Risk) -> &'static str {
+        match risk {
+            Risk::Visual => "visual",
+            Risk::HardToUndo => "hard_to_undo",
+            Risk::NamedFolders => "named_folders",
+            Risk::NewDependency => "new_dependency",
+            Risk::Size => "size",
+        }
+    }
+
+    #[must_use]
+    pub const fn template(template: Template) -> &'static str {
+        match template {
+            Template::Production => "production",
+            Template::Personal => "personal",
+            Template::Prototyping => "prototyping",
+        }
+    }
+}
+
 /// The newest template table docket ships. Tables of earlier versions stay in `template_at`.
 pub const LATEST_TEMPLATE: u32 = 1;
 
@@ -169,9 +220,14 @@ pub enum Unusable {
 impl fmt::Display for Unusable {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Format(version) => write!(out, "format {version} is newer than this docket reads"),
+            Self::Format(version) => {
+                write!(out, "format {version} is newer than this docket reads")
+            }
             Self::TemplateVersion(_, version) => {
-                write!(out, "template version {version} is not one this docket knows")
+                write!(
+                    out,
+                    "template version {version} is not one this docket knows"
+                )
             }
             Self::Malformed(why) => write!(out, "not readable: {why}"),
             Self::Step(name) => write!(out, "custom step {name:?} is incomplete"),
@@ -208,27 +264,37 @@ impl Document {
         }
         let document: Self =
             serde_json::from_slice(bytes).map_err(|e| Unusable::Malformed(e.to_string()))?;
-        document.values()?;
-        Ok(document)
+        document.check()
+    }
+
+    /// The document itself when its format, template version and steps are all usable.
+    /// # Errors
+    /// Names why it is not.
+    pub fn check(self) -> Result<Self, Unusable> {
+        if self.format != FORMAT {
+            return Err(Unusable::Format(self.format));
+        }
+        self.values()?;
+        Ok(self)
     }
 
     /// The template's own values at the recorded version.
     /// # Errors
     /// A template version this docket does not know.
     pub fn base(&self) -> Result<Settings, Unusable> {
-        template_at(self.template, self.template_version)
-            .ok_or(Unusable::TemplateVersion(self.template, self.template_version))
+        template_at(self.template, self.template_version).ok_or(Unusable::TemplateVersion(
+            self.template,
+            self.template_version,
+        ))
     }
 
     /// The values in force: the template at the recorded version with the changes on top.
     /// # Errors
     /// A template version this docket does not know, or an incomplete custom step.
     pub fn values(&self) -> Result<Values, Unusable> {
-        if let Some(step) = self
-            .custom_steps
-            .iter()
-            .find(|s| s.name.trim().is_empty() || s.command.trim().is_empty() || s.limit_seconds == 0)
-        {
+        if let Some(step) = self.custom_steps.iter().find(|s| {
+            s.name.trim().is_empty() || s.command.trim().is_empty() || s.limit_seconds == 0
+        }) {
             return Err(Unusable::Step(step.name.clone()));
         }
         let mut values = Values::of(&self.base()?);
@@ -253,29 +319,26 @@ impl Document {
         let Ok(base) = self.base().map(|settings| Values::of(&settings)) else {
             return;
         };
-        fn same<T: PartialEq>(value: Option<T>, base: T) -> bool {
-            value.is_some_and(|v| v == base)
-        }
         let changed = &mut self.changed;
-        if same(changed.go, base.go) {
+        if same(changed.go, &base.go) {
             changed.go = None;
         }
-        if same(changed.design_pick, base.design_pick) {
+        if same(changed.design_pick, &base.design_pick) {
             changed.design_pick = None;
         }
-        if same(changed.design, base.design) {
+        if same(changed.design, &base.design) {
             changed.design = None;
         }
-        if same(changed.review, base.review) {
+        if same(changed.review, &base.review) {
             changed.review = None;
         }
-        if same(changed.visual_skips_review, base.visual_skips_review) {
+        if same(changed.visual_skips_review, &base.visual_skips_review) {
             changed.visual_skips_review = None;
         }
-        if same(changed.try_it, base.try_it) {
+        if same(changed.try_it, &base.try_it) {
             changed.try_it = None;
         }
-        if same(changed.approve, base.approve) {
+        if same(changed.approve, &base.approve) {
             changed.approve = None;
         }
         if changed.checklist.as_ref() == Some(&base.checklist) {
@@ -287,15 +350,24 @@ impl Document {
     #[must_use]
     pub fn changed_count(&self) -> usize {
         let c = &self.changed;
-        usize::from(c.go.is_some())
-            + usize::from(c.design_pick.is_some())
-            + usize::from(c.design.is_some())
-            + usize::from(c.review.is_some())
-            + usize::from(c.visual_skips_review.is_some())
-            + usize::from(c.try_it.is_some())
-            + usize::from(c.approve.is_some())
-            + usize::from(c.checklist.is_some())
+        [
+            c.go.is_some(),
+            c.design_pick.is_some(),
+            c.design.is_some(),
+            c.review.is_some(),
+            c.visual_skips_review.is_some(),
+            c.try_it.is_some(),
+            c.approve.is_some(),
+            c.checklist.is_some(),
+        ]
+        .into_iter()
+        .filter(|changed| *changed)
+        .count()
     }
+}
+
+fn same<T: PartialEq>(value: Option<T>, base: &T) -> bool {
+    value.is_some_and(|v| &v == base)
 }
 
 /// One edit named on the command line: `key=value`.
@@ -330,10 +402,33 @@ pub const KEYS: [&str; 10] = [
     "template",
 ];
 
-fn word<T: for<'de> Deserialize<'de>>(key: &str, value: &str) -> Result<T, String> {
-    serde_json::from_value(serde_json::Value::String(value.to_owned()))
-        .map_err(|_| format!("{value:?} is not a choice for {key}"))
+/// The choice of `all` whose spelling is `value`.
+fn choice<T: Copy>(
+    key: &str,
+    value: &str,
+    all: &[T],
+    spelling: fn(T) -> &'static str,
+) -> Result<T, String> {
+    all.iter()
+        .copied()
+        .find(|choice| spelling(*choice) == value)
+        .ok_or_else(|| {
+            let choices: Vec<_> = all.iter().map(|choice| spelling(*choice)).collect();
+            format!(
+                "{value:?} is not a choice for {key}; use {}",
+                choices.join(", ")
+            )
+        })
 }
+
+const WHENS: [When; 3] = [When::Always, When::Risky, When::Never];
+const GOS: [GoScope; 3] = [GoScope::EveryTicket, GoScope::Epics, GoScope::BugsAndChores];
+const PICKS: [DesignPick; 2] = [DesignPick::Owner, DesignPick::Agent];
+const TEMPLATES: [Template; 3] = [
+    Template::Production,
+    Template::Personal,
+    Template::Prototyping,
+];
 
 impl Edit {
     /// # Errors
@@ -349,37 +444,36 @@ impl Edit {
         if value == "template" && key != "template" {
             return Ok(Self::Reset(key));
         }
+        let when = || choice(key, value, &WHENS, words::when);
         Ok(match key {
-            "go" => Self::Go(word(key, value)?),
-            "design_pick" => Self::DesignPick(word(key, value)?),
-            "design" => Self::Design(word(key, value)?),
-            "review" => Self::Review(word(key, value)?),
-            "visual_skips_review" => Self::VisualSkipsReview(
-                value
-                    .parse()
-                    .map_err(|_| format!("{value:?} is not true or false"))?,
-            ),
-            "try_it" => Self::TryIt(word(key, value)?),
-            "approve" => Self::Approve(word(key, value)?),
+            "go" => Self::Go(choice(key, value, &GOS, words::go)?),
+            "design_pick" => Self::DesignPick(choice(key, value, &PICKS, words::pick)?),
+            "design" => Self::Design(when()?),
+            "review" => Self::Review(when()?),
+            "visual_skips_review" => Self::VisualSkipsReview(match value {
+                "true" => true,
+                "false" => false,
+                _ => return Err(format!("{value:?} is not true or false")),
+            }),
+            "try_it" => Self::TryIt(when()?),
+            "approve" => Self::Approve(when()?),
             "checklist" => Self::Ticks(if value == "none" {
                 BTreeSet::new()
             } else {
                 value
                     .split(',')
-                    .map(|risk| word::<Risk>(key, risk))
+                    .map(|risk| choice(key, risk, &RISKS, words::risk))
                     .collect::<Result<_, _>>()?
             }),
             "size_over" => Self::SizeOver(if value == "none" {
                 None
             } else {
-                Some(
-                    value
-                        .parse()
-                        .map_err(|_| format!("{value:?} is not a number of lines or none"))?,
-                )
+                Some(value.parse().map_err(|error: std::num::ParseIntError| {
+                    format!("{value:?} is not a number of lines or none ({error})")
+                })?)
             }),
-            "template" => Self::Template(word(key, value)?),
-            _ => unreachable!("KEYS lists every setting"),
+            // `key` is one of `KEYS`, and `template` is the last of them.
+            _ => Self::Template(choice(key, value, &TEMPLATES, words::template)?),
         })
     }
 
@@ -427,15 +521,5 @@ impl Edit {
         }
         document.normalize();
         Ok(())
-    }
-}
-
-/// The template's name in words, as the screen and commands spell it.
-#[must_use]
-pub const fn template_word(template: Template) -> &'static str {
-    match template {
-        Template::Production => "production",
-        Template::Personal => "personal",
-        Template::Prototyping => "prototyping",
     }
 }

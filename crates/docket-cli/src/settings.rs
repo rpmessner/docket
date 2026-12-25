@@ -1,0 +1,523 @@
+//! `docket settings`: show, change, preview, save and restore a project's settings on this machine.
+//! Every command that changes anything is owner-only, except `rule-copy`, which docket's build
+//! start uses (spec decision 38). No project follows these settings yet.
+use crate::{CliError, args::Args, output, usage};
+use docket_core::{
+    Repository,
+    settings::{
+        Copied, Edit, Effective, Error, Phase, Reading, Saved, Shown, Store, Values,
+        format::{Document, KEYS, words as w},
+    },
+};
+use jiff::Timestamp;
+use serde::Serialize;
+use std::{
+    io::{self, Write},
+    path::Path,
+    process::ExitCode,
+};
+
+fn store(root: &Path) -> Result<Store, CliError> {
+    let main = Repository::main_checkout(root)?.canonicalize()?;
+    let dir = docket_platform::registry_dir()
+        .ok_or_else(|| usage("Cannot find Docket's settings folder. Set DOCKET_CONFIG_DIR."))?;
+    let project = docket_core::project_type::key(&main, &dir)?;
+    Store::open(&project).map_err(refusal)
+}
+
+fn refusal(error: Error) -> CliError {
+    match error {
+        Error::Io(error) => error.into(),
+        Error::Refused(_) | Error::Unreadable(_) | Error::Invalid(_) => {
+            usage(&error.to_string()).into()
+        }
+    }
+}
+
+fn owner(args: &Args<'_>) -> Result<(), CliError> {
+    if args.options.contains_key("--owner") {
+        Ok(())
+    } else {
+        Err(usage(&format!(
+            "Only the owner may change a project's settings. Use --owner: docket {} --owner",
+            args.cmd.path
+        ))
+        .into())
+    }
+}
+
+fn span(seconds: i64) -> String {
+    let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60);
+    match (hours, minutes) {
+        (0, 0) => format!("{seconds}s"),
+        (0, m) => format!("{m}m"),
+        (h, 0) => format!("{h}h"),
+        (h, m) => format!("{h}h {m}m"),
+    }
+}
+
+#[derive(Serialize)]
+struct Row {
+    setting: &'static str,
+    value: String,
+    template_value: String,
+    changed: bool,
+}
+
+fn words(values: &Values) -> [(&'static str, String); 9] {
+    let text = |word: &str| word.to_owned();
+    [
+        ("go", text(w::go(values.go))),
+        ("design_pick", text(w::pick(values.design_pick))),
+        ("design", text(w::when(values.design))),
+        ("review", text(w::when(values.review))),
+        (
+            "visual_skips_review",
+            values.visual_skips_review.to_string(),
+        ),
+        ("try_it", text(w::when(values.try_it))),
+        ("approve", text(w::when(values.approve))),
+        (
+            "checklist",
+            values
+                .checklist
+                .ticked
+                .iter()
+                .map(|risk| w::risk(*risk))
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
+        (
+            "size_over",
+            values
+                .checklist
+                .size_over
+                .map_or_else(|| "none".to_owned(), |lines| lines.to_string()),
+        ),
+    ]
+}
+
+fn rows(document: &Document) -> Option<Vec<Row>> {
+    let (Ok(values), Ok(base)) = (document.values(), document.base()) else {
+        return None;
+    };
+    let base = Values::of(&base);
+    Some(
+        words(&values)
+            .into_iter()
+            .zip(words(&base))
+            .map(|((setting, value), (_, template_value))| Row {
+                setting,
+                changed: value != template_value,
+                value,
+                template_value,
+            })
+            .collect(),
+    )
+}
+
+#[derive(Serialize)]
+struct Shown1<'a> {
+    version: u8,
+    project: &'a str,
+    phase: Phase,
+    /// `0` while nothing has been saved.
+    saved_version: Option<u32>,
+    template: Option<TemplateRef>,
+    /// Why the stored settings can't be read.
+    unreadable: Option<&'a str>,
+    last_good: Option<LastGoodView>,
+    /// What a reader of the rules uses: stored settings, the last good copy, or nothing (then
+    /// everything needs Approve).
+    in_force: &'static str,
+    settings: Vec<Row>,
+    custom_steps: &'a [docket_core::settings::format::CustomStep],
+    unsaved: Option<Unsaved>,
+    follows_settings: bool,
+}
+
+#[derive(Serialize)]
+struct TemplateRef {
+    name: &'static str,
+    version: u32,
+}
+
+#[derive(Serialize)]
+struct LastGoodView {
+    version: u32,
+    made_at: String,
+    age_seconds: i64,
+}
+
+#[derive(Serialize)]
+struct Unsaved {
+    changed: usize,
+    settings: Vec<Row>,
+}
+
+fn show(store: &Store, project: &str, json: bool, now: Timestamp) -> Result<(), CliError> {
+    let reading = store.read(now);
+    let phase = store.phase(now);
+    let unsaved = store.unsaved();
+    let (saved_version, document, unreadable, last_good) = match &reading {
+        Reading::Readable { version, document } => (Some(*version), Some(document), None, &None),
+        Reading::Unreadable { reason, last_good } => (
+            None,
+            last_good.as_ref().map(|good| &good.document),
+            Some(reason.as_str()),
+            last_good,
+        ),
+    };
+    let in_force = match reading.effective() {
+        Some(Effective::Current(_)) => "stored",
+        Some(Effective::LastGood { .. }) => "last_good",
+        None => "everything_needs_approve",
+    };
+    let view = Shown1 {
+        version: 1,
+        project,
+        phase,
+        saved_version,
+        template: document.map(|d| TemplateRef {
+            name: w::template(d.template),
+            version: d.template_version,
+        }),
+        unreadable,
+        last_good: last_good.as_ref().map(|good| LastGoodView {
+            version: good.version,
+            made_at: good.made_at.clone(),
+            age_seconds: good.age_seconds,
+        }),
+        in_force,
+        settings: document.and_then(rows).unwrap_or_default(),
+        custom_steps: document.map_or(&[], |d| &d.custom_steps),
+        unsaved: unsaved.as_ref().and_then(|d| {
+            Some(Unsaved {
+                changed: d.changed_count(),
+                settings: rows(d)?,
+            })
+        }),
+        follows_settings: false,
+    };
+    if json {
+        return output::json(&view).map_err(CliError::Stdout);
+    }
+    print_show(&view, project).map_err(CliError::Stdout)
+}
+
+fn print_show(view: &Shown1<'_>, project: &str) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    let saved_version = view.saved_version;
+    if let Some(reason) = view.unreadable {
+        writeln!(out, "These settings can't be read: {reason}")?;
+        match &view.last_good {
+            Some(good) => writeln!(
+                out,
+                "Last good copy: version {}, {} old. Merges follow that copy.",
+                good.version,
+                span(good.age_seconds)
+            )?,
+            None => writeln!(
+                out,
+                "There is no last good copy, so everything needs your Approve."
+            )?,
+        }
+        if view.settings.is_empty() {
+            return Ok(());
+        }
+    }
+    let template = view.template.as_ref().map_or(String::new(), |t| {
+        format!("{} (template version {})", t.name, t.version)
+    });
+    let saved = match saved_version {
+        Some(0) => "nothing saved yet".to_owned(),
+        Some(n) => format!("saved version {n}"),
+        None => "last good copy".to_owned(),
+    };
+    let changed = view.settings.iter().filter(|r| r.changed).count();
+    writeln!(out, "{project}: {template}, {saved}")?;
+    writeln!(
+        out,
+        "{}",
+        if changed == 0 {
+            "Nothing changed from the template".to_owned()
+        } else {
+            format!("{changed} changed from the template")
+        }
+    )?;
+    for row in &view.settings {
+        let was = if row.changed {
+            format!("  (template: {})", row.template_value)
+        } else {
+            String::new()
+        };
+        writeln!(out, "  {:<20} {}{was}", row.setting, row.value)?;
+    }
+    for step in view.custom_steps {
+        writeln!(
+            out,
+            "  step {:<15} {:?} within {}s",
+            step.name, step.command, step.limit_seconds
+        )?;
+    }
+    if let Some(unsaved) = &view.unsaved {
+        writeln!(
+            out,
+            "{} unsaved changes (docket settings preview --owner)",
+            unsaved.changed
+        )?;
+    }
+    writeln!(out, "No project follows these settings yet.")
+}
+
+#[derive(Serialize)]
+struct Previewed<'a> {
+    version: u8,
+    saved: bool,
+    /// Set when a save found newer stored settings and wrote nothing.
+    changed_elsewhere: bool,
+    #[serde(flatten)]
+    shown: &'a Shown,
+}
+
+fn line_text(line: &docket_core::settings::Line) -> String {
+    format!("  {}: {} -> {}", line.setting, line.before, line.after)
+}
+
+fn print_preview(shown: &Shown, saved: bool, elsewhere: bool, json: bool) -> Result<(), CliError> {
+    if json {
+        return output::json(&Previewed {
+            version: 1,
+            saved,
+            changed_elsewhere: elsewhere,
+            shown,
+        })
+        .map_err(CliError::Stdout);
+    }
+    let mut out = io::stdout().lock();
+    (|| -> io::Result<()> {
+        if elsewhere {
+            writeln!(
+                out,
+                "These settings changed on another machine. Here is the new preview. Nothing was saved."
+            )?;
+        }
+        if let Some(from) = shown.restores {
+            writeln!(out, "Going back to version {from}")?;
+        }
+        if shown.preview.is_empty() {
+            writeln!(out, "No setting would change.")?;
+        }
+        if !shown.preview.stricter.is_empty() {
+            writeln!(out, "Stricter: starts now")?;
+            for line in &shown.preview.stricter {
+                writeln!(out, "{}", line_text(line))?;
+            }
+        }
+        if !shown.preview.looser.is_empty() {
+            writeln!(out, "Looser: only for builds that start later")?;
+            for line in &shown.preview.looser {
+                writeln!(out, "{}", line_text(line))?;
+            }
+        }
+        writeln!(out, "{}", shown.effects.note)?;
+        if !shown.effects.running_builds.is_empty() {
+            writeln!(
+                out,
+                "Builds holding a rule copy: {}",
+                shown.effects.running_builds.join(", ")
+            )?;
+        }
+        writeln!(
+            out,
+            "Next: docket settings save --owner [--why TEXT], or docket settings discard --owner"
+        )
+    })()
+    .map_err(CliError::Stdout)
+}
+
+fn said(text: &str, json_value: &impl Serialize, json: bool) -> Result<(), CliError> {
+    if json {
+        output::json(json_value)
+    } else {
+        writeln!(io::stdout().lock(), "{text}")
+    }
+    .map_err(CliError::Stdout)
+}
+
+#[derive(Serialize)]
+struct SavedView {
+    version: u8,
+    saved: bool,
+    saved_version: u32,
+}
+
+#[derive(Serialize)]
+struct Phased {
+    phase: Phase,
+}
+
+#[derive(Serialize)]
+struct CopyView<'a> {
+    ticket: &'a str,
+    /// Whether this call wrote the copy.
+    saved: bool,
+    /// The build had a copy already, which is never replaced.
+    existing: bool,
+    source: Option<&'a str>,
+    settings_version: Option<u32>,
+    path: Option<String>,
+    /// Set when there is no copy: every merge for this build needs the owner's Approve.
+    needs: Option<&'static str>,
+    reason: Option<&'a str>,
+}
+
+fn rule_copy(store: &Store, ticket: &str, json: bool, now: Timestamp) -> Result<(), CliError> {
+    let (saved, existing, copy, reason) = match store.rule_copy(ticket, now).map_err(refusal)? {
+        Copied::Saved(copy) => (true, false, Some(copy), None),
+        Copied::Existing(copy) => (false, true, Some(copy), None),
+        Copied::None(reason) => (false, false, None, Some(reason)),
+    };
+    let view = CopyView {
+        ticket,
+        saved,
+        existing,
+        source: copy.as_ref().map(|c| c.source.as_str()),
+        settings_version: copy.as_ref().map(|c| c.settings_version),
+        path: copy
+            .as_ref()
+            .map(|_| store.copy_path(ticket).display().to_string()),
+        needs: copy.is_none().then_some("approve"),
+        reason: reason.as_deref(),
+    };
+    let text = match (&copy, &reason) {
+        (Some(c), _) if saved => format!(
+            "Saved the rule copy for {ticket} from {} (settings version {})",
+            c.source, c.settings_version
+        ),
+        (Some(c), _) => format!(
+            "{ticket} already has its rule copy (settings version {}); it is never replaced",
+            c.settings_version
+        ),
+        (None, why) => format!(
+            "No rule copy for {ticket}: settings can't be read and there is no last good copy ({}). Every merge for it needs your Approve.",
+            why.as_deref().unwrap_or("unreadable")
+        ),
+    };
+    said(&text, &view, json)
+}
+
+fn history(store: &Store, json: bool) -> Result<(), CliError> {
+    let entries = store.history().map_err(refusal)?;
+    if json {
+        return output::json(&entries).map_err(CliError::Stdout);
+    }
+    let mut out = io::stdout().lock();
+    if entries.is_empty() {
+        writeln!(out, "Nothing saved yet.").map_err(CliError::Stdout)?;
+    }
+    for e in entries {
+        let restores = e
+            .restores
+            .map_or_else(String::new, |n| format!(" (went back to version {n})"));
+        writeln!(
+            out,
+            "version {}  {}  {}{restores}  {}",
+            e.version,
+            e.at,
+            e.by,
+            e.why.as_deref().unwrap_or("-")
+        )
+        .map_err(CliError::Stdout)?;
+    }
+    Ok(())
+}
+
+fn change(store: &Store, edits: &[&str], json: bool, now: Timestamp) -> Result<(), CliError> {
+    if edits.is_empty() {
+        return Err(usage(&format!(
+            "give at least one setting=value; settings are {}",
+            KEYS.join(", ")
+        ))
+        .into());
+    }
+    let edits = edits
+        .iter()
+        .map(|text| Edit::parse(text).map_err(|why| usage(&why)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let phase = store.change(&edits, now).map_err(refusal)?;
+    let text = match phase {
+        Phase::Unsaved | Phase::Preview => {
+            "Unsaved changes kept. Run docket settings preview --owner."
+        }
+        Phase::Viewing | Phase::CantRead => "Nothing changed from what is saved.",
+    };
+    said(text, &Phased { phase }, json)
+}
+
+/// Exit 1 when the saved settings changed since the preview: nothing was written.
+fn save(store: &Store, args: &Args<'_>, now: Timestamp) -> Result<ExitCode, CliError> {
+    match store
+        .save(args.options.get("--why").copied(), now)
+        .map_err(refusal)?
+    {
+        Saved::Written { version } => {
+            let view = SavedView {
+                version: 1,
+                saved: true,
+                saved_version: version,
+            };
+            said(&format!("Saved version {version}"), &view, args.json)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Saved::Changed(shown) => {
+            print_preview(&shown, false, true, args.json)?;
+            Ok(ExitCode::from(1))
+        }
+    }
+}
+
+pub(super) fn run(root: &Path, args: &Args<'_>) -> Result<ExitCode, CliError> {
+    let now = Timestamp::now();
+    let json = args.json;
+    let path = args.cmd.path;
+    if path == "settings" {
+        return Err(usage(
+            "choose one of: show, history, change, preview, save, discard, restore, rule-copy",
+        )
+        .into());
+    }
+    let mutating = !matches!(
+        path,
+        "settings show" | "settings history" | "settings rule-copy"
+    );
+    if mutating {
+        owner(args)?;
+    }
+    let store = store(root)?;
+    let project = store.project().to_owned();
+    match (path, args.words.as_slice()) {
+        ("settings show", []) => show(&store, &project, json, now)?,
+        ("settings history", []) => history(&store, json)?,
+        ("settings change", edits) => change(&store, edits, json, now)?,
+        ("settings preview", []) => {
+            let shown = store.preview(now).map_err(refusal)?;
+            print_preview(&shown, false, false, json)?;
+        }
+        ("settings save", []) => return save(&store, args, now),
+        ("settings discard", []) => {
+            let phase = store.discard(now).map_err(refusal)?;
+            said("Unsaved changes dropped", &Phased { phase }, json)?;
+        }
+        ("settings restore", [version]) => {
+            let number = version
+                .parse::<u32>()
+                .map_err(|error| usage(&format!("{version:?} is not a version number ({error}); docket settings history lists them")))?;
+            let shown = store.restore(number, now).map_err(refusal)?;
+            print_preview(&shown, false, false, json)?;
+        }
+        ("settings rule-copy", [ticket]) => rule_copy(&store, ticket, json, now)?,
+        _ => return Err(usage("wrong number of arguments").into()),
+    }
+    Ok(ExitCode::SUCCESS)
+}

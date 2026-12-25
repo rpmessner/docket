@@ -34,7 +34,8 @@ const RELEASES: &str = "releases";
 const LOCAL: &str = "settings-local";
 
 /// Said with every preview: no project reads these settings yet.
-pub const NOT_FOLLOWED: &str = "No project follows these settings yet, so no pull request or build changes behaviour.";
+pub const NOT_FOLLOWED: &str =
+    "No project follows these settings yet, so no pull request or build changes behaviour.";
 
 /// Every settings path, absolute: the settings store, rule copies, release records and this
 /// machine's exceptions. Everything at or under each is protected from agents.
@@ -104,7 +105,7 @@ struct VersionFile {
     why: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     restores: Option<u32>,
-    document: serde_json::Value,
+    document: Document,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,7 +114,7 @@ struct LastGoodFile {
     format: u32,
     number: u32,
     at: String,
-    document: serde_json::Value,
+    document: Document,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -178,7 +179,10 @@ pub enum Reading {
 pub enum Effective {
     Current(Values),
     /// The stored settings can't be read: the last good copy, and its age in seconds.
-    LastGood { values: Values, age_seconds: i64 },
+    LastGood {
+        values: Values,
+        age_seconds: i64,
+    },
 }
 
 impl Reading {
@@ -186,13 +190,19 @@ impl Reading {
     #[must_use]
     pub fn effective(&self) -> Option<Effective> {
         match self {
-            Self::Readable { document, .. } => document.values().ok().map(Effective::Current),
+            Self::Readable { document, .. } => match document.values() {
+                Ok(values) => Some(Effective::Current(values)),
+                Err(_unusable) => None,
+            },
             Self::Unreadable { last_good, .. } => {
                 let good = last_good.as_ref()?;
-                Some(Effective::LastGood {
-                    values: good.document.values().ok()?,
-                    age_seconds: good.age_seconds,
-                })
+                match good.document.values() {
+                    Ok(values) => Some(Effective::LastGood {
+                        values,
+                        age_seconds: good.age_seconds,
+                    }),
+                    Err(_unusable) => None,
+                }
             }
         }
     }
@@ -243,7 +253,9 @@ pub struct Shown {
 
 #[derive(Clone, Debug)]
 pub enum Saved {
-    Written { version: u32 },
+    Written {
+        version: u32,
+    },
     /// The stored settings changed since the preview. Nothing was written; here is a new one.
     Changed(Shown),
 }
@@ -318,8 +330,9 @@ fn remove(path: &Path) -> io::Result<()> {
 }
 
 fn age(now: Timestamp, at: &str) -> i64 {
-    at.parse::<Timestamp>()
-        .map_or(0, |then| now.as_second().saturating_sub(then.as_second()).max(0))
+    at.parse::<Timestamp>().map_or(0, |then| {
+        now.as_second().saturating_sub(then.as_second()).max(0)
+    })
 }
 
 impl Store {
@@ -335,13 +348,20 @@ impl Store {
     /// Fails for a project name that is not a safe file name.
     pub fn at(data: &Path, project: &str) -> Result<Self, Error> {
         if !name_ok(project) {
-            return Err(Error::Invalid(format!("{project:?} is not a usable project name")));
+            return Err(Error::Invalid(format!(
+                "{project:?} is not a usable project name"
+            )));
         }
         Ok(Self {
             project: project.to_owned(),
             dir: data.join(SETTINGS).join("projects").join(project),
             copies: data.join(RULE_COPIES).join(project),
         })
+    }
+
+    #[must_use]
+    pub fn project(&self) -> &str {
+        &self.project
     }
 
     fn versions(&self) -> PathBuf {
@@ -361,11 +381,9 @@ impl Store {
         };
         for file in files {
             let path = file?.path();
-            if let Some(number) = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .and_then(|s| s.parse::<u32>().ok())
-                .filter(|_| path.extension().is_some_and(|e| e == "json"))
+            let stem = path.file_stem().and_then(|s| s.to_str());
+            if let Some(Ok(number)) = stem.map(str::parse::<u32>)
+                && path.extension().is_some_and(|e| e == "json")
             {
                 numbers.push(number);
             }
@@ -385,14 +403,19 @@ impl Store {
             ));
         }
         if file.number != number {
-            return Err(format!("version {number} carries the number {}", file.number));
+            return Err(format!(
+                "version {number} carries the number {}",
+                file.number
+            ));
         }
         Ok(file)
     }
 
-    fn document_of(&self, number: u32, value: &serde_json::Value) -> Result<Document, String> {
-        let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-        let document = Document::parse(&bytes).map_err(|e| format!("version {number}: {e}"))?;
+    fn document_of(&self, number: u32, document: &Document) -> Result<Document, String> {
+        let document = document
+            .clone()
+            .check()
+            .map_err(|e| format!("version {number}: {e}"))?;
         if document.project == self.project {
             Ok(document)
         } else {
@@ -401,12 +424,15 @@ impl Store {
     }
 
     fn last_good(&self, now: Timestamp) -> Option<LastGood> {
-        let file: LastGoodFile = read_json(&self.dir.join("last-good.json")).ok()??;
+        let Ok(Some(file)) = read_json::<LastGoodFile>(&self.dir.join("last-good.json")) else {
+            return None;
+        };
         if file.format != FORMAT {
             return None;
         }
-        let bytes = serde_json::to_vec(&file.document).ok()?;
-        let document = Document::parse(&bytes).ok()?;
+        let Ok(document) = file.document.check() else {
+            return None;
+        };
         Some(LastGood {
             version: file.number,
             age_seconds: age(now, &file.at),
@@ -446,17 +472,17 @@ impl Store {
     }
 
     fn draft(&self) -> Option<DraftFile> {
-        read_json::<DraftFile>(&self.dir.join("draft.json"))
-            .ok()
-            .flatten()
-            .filter(|d| d.format == FORMAT)
+        match read_json::<DraftFile>(&self.dir.join("draft.json")) {
+            Ok(Some(draft)) if draft.format == FORMAT => Some(draft),
+            _ => None,
+        }
     }
 
     fn stored_preview(&self) -> Option<PreviewFile> {
-        read_json::<PreviewFile>(&self.dir.join("preview.json"))
-            .ok()
-            .flatten()
-            .filter(|p| p.format == FORMAT)
+        match read_json::<PreviewFile>(&self.dir.join("preview.json")) {
+            Ok(Some(preview)) if preview.format == FORMAT => Some(preview),
+            _ => None,
+        }
     }
 
     /// What is happening to the owner's edits.
@@ -515,16 +541,16 @@ impl Store {
             return Err(Error::Refused(Refused::CantRead));
         };
         let draft = self.draft();
-        let mut target = draft.as_ref().map_or_else(|| document.clone(), |d| d.document.clone());
+        let mut target = draft
+            .as_ref()
+            .map_or_else(|| document.clone(), |d| d.document.clone());
         let base = draft.as_ref().map_or(*version, |d| d.base_version);
         let restores = draft.as_ref().and_then(|d| d.restores);
         for edit in edits {
             edit.apply(&mut target)
                 .map_err(|e| Error::Invalid(e.to_string()))?;
         }
-        target
-            .values()
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+        target.values().map_err(|e| Error::Invalid(e.to_string()))?;
         if &target == document && draft.is_none() {
             return Ok(Phase::Viewing);
         }
@@ -631,9 +657,17 @@ impl Store {
         };
         if file.base_version != *version {
             self.run(&reading, Event::SaveStale)?;
-            return Ok(Saved::Changed(self.write_preview(*version, document, &draft)?));
+            return Ok(Saved::Changed(
+                self.write_preview(*version, document, &draft)?,
+            ));
         }
         let effects = self.run(&reading, Event::Save)?;
+        if file.document == *document {
+            return Err(Error::Invalid(
+                "No setting would change, so there is nothing to save. Run settings discard."
+                    .to_owned(),
+            ));
+        }
         let number = version.saturating_add(1);
         let written = self.write_version(number, &file, why, now);
         if let Err(error) = written {
@@ -642,7 +676,9 @@ impl Store {
                 let reading = self.read(now);
                 if let Reading::Readable { version, document } = &reading {
                     self.run(&reading, Event::SaveStale)?;
-                    return Ok(Saved::Changed(self.write_preview(*version, document, &draft)?));
+                    return Ok(Saved::Changed(
+                        self.write_preview(*version, document, &draft)?,
+                    ));
                 }
             }
             let failed = self.run(&reading, Event::SaveFailed)?;
@@ -661,7 +697,7 @@ impl Store {
         now: Timestamp,
     ) -> io::Result<()> {
         let at = now.to_string();
-        let document = serde_json::to_value(&file.document).map_err(io::Error::other)?;
+        let document = file.document.clone();
         write_json(
             &self.version_path(number),
             &VersionFile {
@@ -669,7 +705,10 @@ impl Store {
                 number,
                 at: at.clone(),
                 by: "owner".to_owned(),
-                why: why.map(str::trim).filter(|w| !w.is_empty()).map(str::to_owned),
+                why: why
+                    .map(str::trim)
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_owned),
                 restores: file.restores,
                 document: document.clone(),
             },
@@ -737,7 +776,9 @@ impl Store {
             .collect()
     }
 
-    fn copy_path(&self, ticket: &str) -> PathBuf {
+    /// Where the build's rule copy is (or would be) kept.
+    #[must_use]
+    pub fn copy_path(&self, ticket: &str) -> PathBuf {
         self.copies.join(format!("{ticket}.json"))
     }
 
@@ -748,7 +789,9 @@ impl Store {
     /// An unusable ticket name, an existing copy that cannot be read, or a failed write.
     pub fn rule_copy(&self, ticket: &str, now: Timestamp) -> Result<Copied, Error> {
         if !name_ok(ticket) {
-            return Err(Error::Invalid(format!("{ticket:?} is not a usable ticket ID")));
+            return Err(Error::Invalid(format!(
+                "{ticket:?} is not a usable ticket ID"
+            )));
         }
         let path = self.copy_path(ticket);
         match read_json::<RuleCopy>(&path) {
@@ -761,7 +804,10 @@ impl Store {
             }
         }
         let (version, document, source) = match self.read(now) {
-            Reading::Readable { version: 0, document } => (0, document, "starting_template"),
+            Reading::Readable {
+                version: 0,
+                document,
+            } => (0, document, "starting_template"),
             Reading::Readable { version, document } => (version, document, "saved"),
             Reading::Unreadable { reason, last_good } => match last_good {
                 Some(good) => (good.version, good.document, "last_good"),

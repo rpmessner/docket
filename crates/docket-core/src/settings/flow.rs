@@ -44,7 +44,9 @@ impl Refused {
     pub const fn words(self) -> &'static str {
         match self {
             Self::NothingToPreview => "There are no unsaved changes to preview.",
-            Self::NoPreview => "Run settings preview first: a save writes exactly what the last preview showed.",
+            Self::NoPreview => {
+                "Run settings preview first: a save writes exactly what the last preview showed."
+            }
             Self::EditsPending => {
                 "There are unsaved changes. Save them or run settings discard first."
             }

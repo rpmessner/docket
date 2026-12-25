@@ -7,6 +7,12 @@ use crate::rules::{DesignPick, GoScope, Risk, Settings, Template, When};
 use jiff::Timestamp;
 use std::{fs, path::Path};
 
+/// `fs::write` is not allowed; tests write corrupt and copied files this way.
+fn put(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    use std::io::Write as _;
+    fs::File::create(path)?.write_all(bytes.as_ref())
+}
+
 fn at(text: &str) -> Timestamp {
     text.parse().unwrap()
 }
@@ -56,9 +62,17 @@ fn preview_splits_by_direction() {
         (&["go=bugs_and_chores"], "go", Direction::Looser),
         (&["go=every_ticket"], "go", Direction::Stricter),
         (&["design_pick=agent"], "design_pick", Direction::Looser),
-        (&["visual_skips_review=true"], "visual_skips_review", Direction::Looser),
+        (
+            &["visual_skips_review=true"],
+            "visual_skips_review",
+            Direction::Looser,
+        ),
         (&["checklist=visual"], "checklist", Direction::Looser),
-        (&["checklist=visual,hard_to_undo,named_folders,new_dependency,size"], "checklist", Direction::Stricter),
+        (
+            &["checklist=visual,hard_to_undo,named_folders,new_dependency,size"],
+            "checklist",
+            Direction::Stricter,
+        ),
     ];
     for (edits, setting, direction) in table {
         let shown = preview(&document(&[]), &document(edits)).unwrap();
@@ -67,8 +81,15 @@ fn preview_splits_by_direction() {
         for line in &all {
             assert_eq!(&line.setting, setting, "{edits:?}");
         }
-        assert!(all.iter().all(|l| l.direction == *direction), "{edits:?}: {all:?}");
-        let side = if *direction == Direction::Stricter { &shown.stricter } else { &shown.looser };
+        assert!(
+            all.iter().all(|l| l.direction == *direction),
+            "{edits:?}: {all:?}"
+        );
+        let side = if *direction == Direction::Stricter {
+            &shown.stricter
+        } else {
+            &shown.looser
+        };
         assert_eq!(side.len(), all.len(), "{edits:?}");
     }
 }
@@ -77,11 +98,22 @@ fn preview_splits_by_direction() {
 fn the_size_limit_matters_only_while_size_is_ticked() {
     let ticked = "checklist=visual,hard_to_undo,named_folders,new_dependency,size";
     let none = preview(&document(&[]), &document(&["size_over=200"])).unwrap();
-    assert!(none.is_empty(), "size is not ticked, so the limit changes nothing");
+    assert!(
+        none.is_empty(),
+        "size is not ticked, so the limit changes nothing"
+    );
     let base = document(&[ticked]);
-    let lower = preview(&document(&[ticked, "size_over=500"]), &document(&[ticked, "size_over=200"])).unwrap();
+    let lower = preview(
+        &document(&[ticked, "size_over=500"]),
+        &document(&[ticked, "size_over=200"]),
+    )
+    .unwrap();
     assert_eq!((lower.stricter.len(), lower.looser.len()), (1, 0));
-    let higher = preview(&document(&[ticked, "size_over=200"]), &document(&[ticked, "size_over=500"])).unwrap();
+    let higher = preview(
+        &document(&[ticked, "size_over=200"]),
+        &document(&[ticked, "size_over=500"]),
+    )
+    .unwrap();
     assert_eq!((higher.stricter.len(), higher.looser.len()), (0, 1));
     let removed = preview(&document(&[ticked, "size_over=200"]), &base).unwrap();
     assert_eq!((removed.stricter.len(), removed.looser.len()), (0, 1));
@@ -91,7 +123,7 @@ fn the_size_limit_matters_only_while_size_is_ticked() {
 fn going_back_is_the_opposite_direction() {
     let loose = document(&["approve=never", "go=bugs_and_chores"]);
     let shown = preview(&loose, &document(&[])).unwrap();
-    assert!(shown.looser.is_empty());
+    assert_eq!(shown.looser.len(), 0);
     let settings: Vec<_> = shown.stricter.iter().map(|l| l.setting.as_str()).collect();
     assert_eq!(settings, ["go", "approve"]);
 }
@@ -148,7 +180,7 @@ fn a_template_switch_is_judged_on_what_it_changes() {
     let shown = preview(&document(&[]), &proto).unwrap();
     let settings: Vec<_> = shown.looser.iter().map(|l| l.setting.as_str()).collect();
     assert_eq!(settings, ["review", "approve"]);
-    assert!(shown.stricter.is_empty());
+    assert_eq!(shown.stricter.len(), 0);
 }
 
 // --- the stored format ---
@@ -158,19 +190,27 @@ fn a_document_keeps_only_what_differs_from_its_template() {
     let mut d = document(&["approve=risky"]);
     assert_eq!(d.changed_count(), 1);
     edit("approve=always").apply(&mut d).unwrap();
-    assert_eq!(d.changed_count(), 0, "equal to the template is not a change");
+    assert_eq!(
+        d.changed_count(),
+        0,
+        "equal to the template is not a change"
+    );
     edit("approve=never").apply(&mut d).unwrap();
     edit("approve=template").apply(&mut d).unwrap();
     assert_eq!(d.changed_count(), 0);
-    let json = serde_json::to_value(&d).unwrap();
-    assert_eq!(json["format"], FORMAT);
-    assert_eq!(json["template_version"], 1);
-    assert!(json["changed"].as_object().unwrap().is_empty());
+    let text = serde_json::to_string(&d).unwrap();
+    assert!(text.contains(&format!("\"format\":{FORMAT}")), "{text}");
+    assert!(text.contains("\"template_version\":1"), "{text}");
+    assert!(text.contains("\"changed\":{}"), "{text}");
 }
 
 #[test]
 fn a_document_expresses_everything_rules_settings_holds() {
-    for template in [Template::Production, Template::Personal, Template::Prototyping] {
+    for template in [
+        Template::Production,
+        Template::Personal,
+        Template::Prototyping,
+    ] {
         let settings = Settings::template(template);
         let mut d = Document::starting("scratch", template);
         assert_eq!(d.values().unwrap().settings(), settings);
@@ -188,13 +228,17 @@ fn a_document_expresses_everything_rules_settings_holds() {
         ] {
             edit(text).apply(&mut d).unwrap();
         }
-        d.custom_steps.push(step("make install", StepPoint::AfterMerge, 120));
+        d.custom_steps
+            .push(step("make install", StepPoint::AfterMerge, 120));
         let again = Document::parse(&serde_json::to_vec(&d).unwrap()).unwrap();
         assert_eq!(again, d);
         let now = again.values().unwrap().settings();
         assert_eq!(now.go, GoScope::EveryTicket);
         assert_eq!(now.design_pick, DesignPick::Agent);
-        assert_eq!((now.design, now.review, now.try_it, now.approve), (When::Risky, When::Risky, When::Never, When::Risky));
+        assert_eq!(
+            (now.design, now.review, now.try_it, now.approve),
+            (When::Risky, When::Risky, When::Never, When::Risky)
+        );
         assert!(now.visual_skips_review);
         assert!(now.checklist.ticked.has(Risk::Visual) && now.checklist.ticked.has(Risk::Size));
         assert!(!now.checklist.ticked.has(Risk::HardToUndo));
@@ -213,14 +257,28 @@ fn a_docket_update_alone_changes_no_project() {
         (Template::Prototyping, When::Never, When::Never),
     ];
     for (template, review, approve) in frozen {
-        let s = Document::starting("scratch", template).values().unwrap().settings();
+        let s = Document::starting("scratch", template)
+            .values()
+            .unwrap()
+            .settings();
         assert_eq!((s.review, s.approve), (review, approve), "{template:?}");
-        assert_eq!((s.go, s.design, s.try_it, s.design_pick), (GoScope::Epics, When::Always, When::Always, DesignPick::Owner));
+        assert_eq!(
+            (s.go, s.design, s.try_it, s.design_pick),
+            (
+                GoScope::Epics,
+                When::Always,
+                When::Always,
+                DesignPick::Owner
+            )
+        );
     }
     // A table this docket does not know is unreadable, never replaced by the newest one.
     let mut future = Document::starting("scratch", Template::Production);
     future.template_version = 2;
-    assert_eq!(future.values().unwrap_err(), Unusable::TemplateVersion(Template::Production, 2));
+    assert_eq!(
+        future.values().unwrap_err(),
+        Unusable::TemplateVersion(Template::Production, 2)
+    );
 }
 
 #[test]
@@ -230,7 +288,10 @@ fn reading_writes_nothing() {
     save(&store, &["approve=risky"], None, noon());
     let before = tree(dir.path());
     for _ in 0..2 {
-        assert!(matches!(store.read(noon()), Reading::Readable { version: 1, .. }));
+        assert!(matches!(
+            store.read(noon()),
+            Reading::Readable { version: 1, .. }
+        ));
         store.history().unwrap();
         assert_eq!(store.phase(noon()), Phase::Viewing);
     }
@@ -246,7 +307,10 @@ fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
             if path.is_dir() {
                 stack.push(path);
             } else {
-                files.push((path.strip_prefix(root).unwrap().display().to_string(), fs::read(&path).unwrap()));
+                files.push((
+                    path.strip_prefix(root).unwrap().display().to_string(),
+                    fs::read(&path).unwrap(),
+                ));
             }
         }
     }
@@ -256,17 +320,29 @@ fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
 
 #[test]
 fn a_newer_format_is_unreadable() {
-    let mut value = serde_json::to_value(document(&[])).unwrap();
-    value["format"] = 2.into();
-    assert_eq!(Document::parse(&serde_json::to_vec(&value).unwrap()).unwrap_err(), Unusable::Format(2));
-    value["format"] = 1.into();
-    value["surprise"] = true.into();
-    assert!(matches!(Document::parse(&serde_json::to_vec(&value).unwrap()), Err(Unusable::Malformed(_))));
+    let text = serde_json::to_string(&document(&[])).unwrap();
+    let newer = text.replace("\"format\":1", "\"format\":2");
+    assert_eq!(
+        Document::parse(newer.as_bytes()).unwrap_err(),
+        Unusable::Format(2)
+    );
+    let surprise = text.replace("\"changed\":{}", "\"changed\":{},\"surprise\":true");
+    assert!(matches!(
+        Document::parse(surprise.as_bytes()),
+        Err(Unusable::Malformed(_))
+    ));
 }
 
 #[test]
 fn edits_name_their_problem() {
-    for bad in ["approve", "approve=sometimes", "colour=red", "size_over=big", "checklist=visual,smell", "visual_skips_review=maybe"] {
+    for bad in [
+        "approve",
+        "approve=sometimes",
+        "colour=red",
+        "size_over=big",
+        "checklist=visual,smell",
+        "visual_skips_review=maybe",
+    ] {
         assert!(Edit::parse(bad).is_err(), "{bad}");
     }
 }
@@ -282,14 +358,25 @@ fn a_save_writes_exactly_what_the_last_preview_showed() {
     assert_eq!(shown.base_version, 0);
     assert_eq!(shown.preview.looser.len(), 1);
     // More edits invalidate the preview: saving now is refused.
-    assert_eq!(store.change(&[edit("review=never")], noon()).unwrap(), Phase::Unsaved);
-    assert!(matches!(store.save(None, noon()), Err(Error::Refused(flow::Refused::NoPreview))));
+    assert_eq!(
+        store.change(&[edit("review=never")], noon()).unwrap(),
+        Phase::Unsaved
+    );
+    assert!(matches!(
+        store.save(None, noon()),
+        Err(Error::Refused(flow::Refused::NoPreview))
+    ));
     assert_eq!(store.history().unwrap().len(), 0);
     // Preview again, then save: the saved settings are the previewed ones.
     let shown = store.preview(noon()).unwrap();
     assert_eq!(shown.preview.looser.len(), 2);
-    assert!(matches!(store.save(None, noon()).unwrap(), Saved::Written { version: 1 }));
-    let Reading::Readable { version, document } = store.read(noon()) else { panic!() };
+    assert!(matches!(
+        store.save(None, noon()).unwrap(),
+        Saved::Written { version: 1 }
+    ));
+    let Reading::Readable { version, document } = store.read(noon()) else {
+        panic!()
+    };
     assert_eq!(version, 1);
     assert_eq!(document, self::document(&["approve=risky", "review=never"]));
     assert_eq!(store.phase(noon()), Phase::Viewing);
@@ -304,20 +391,32 @@ fn a_save_after_the_stored_settings_changed_writes_nothing_and_previews_again() 
     store.change(&[edit("approve=risky")], noon()).unwrap();
     store.preview(noon()).unwrap();
     // Another machine saves a different change before this one saves.
-    save(&self::store(elsewhere.path()), &["go=every_ticket"], Some("elsewhere"), noon());
+    save(
+        &self::store(elsewhere.path()),
+        &["go=every_ticket"],
+        Some("elsewhere"),
+        noon(),
+    );
     fs::create_dir_all(dir.path().join("settings/projects/scratch/versions")).unwrap();
     fs::copy(
-        elsewhere.path().join("settings/projects/scratch/versions/1.json"),
+        elsewhere
+            .path()
+            .join("settings/projects/scratch/versions/1.json"),
         dir.path().join("settings/projects/scratch/versions/1.json"),
     )
     .unwrap();
-    let Saved::Changed(shown) = store.save(None, noon()).unwrap() else { panic!("expected a new preview") };
+    let Saved::Changed(shown) = store.save(None, noon()).unwrap() else {
+        panic!("expected a new preview")
+    };
     assert_eq!(shown.base_version, 1);
     assert_eq!(store.history().unwrap().len(), 1, "nothing was written");
     // The edits are still there, now compared with what is stored.
     assert_eq!(store.phase(noon()), Phase::Preview);
     assert_eq!(store.unsaved().unwrap().changed.approve, Some(When::Risky));
-    assert!(matches!(store.save(Some("now"), noon()).unwrap(), Saved::Written { version: 2 }));
+    assert!(matches!(
+        store.save(Some("now"), noon()).unwrap(),
+        Saved::Written { version: 2 }
+    ));
 }
 
 #[test]
@@ -327,23 +426,26 @@ fn nothing_saves_or_changes_while_settings_cannot_be_read() {
     save(&store, &["approve=risky"], None, noon());
     store.change(&[edit("review=never")], noon()).unwrap();
     store.preview(noon()).unwrap();
-    fs::write(dir.path().join("settings/projects/scratch/versions/1.json"), b"{ not json").unwrap();
+    let version = dir.path().join("settings/projects/scratch/versions/1.json");
+    let good = fs::read(&version).unwrap();
+    put(&version, b"{ not json").unwrap();
     assert_eq!(store.phase(noon()), Phase::CantRead);
-    assert!(matches!(store.save(None, noon()), Err(Error::Unreadable(_))));
-    assert!(matches!(store.change(&[edit("go=epics")], noon()), Err(Error::Unreadable(_))));
+    assert!(matches!(
+        store.save(None, noon()),
+        Err(Error::Unreadable(_))
+    ));
+    assert!(matches!(
+        store.change(&[edit("go=epics")], noon()),
+        Err(Error::Unreadable(_))
+    ));
     assert!(matches!(store.preview(noon()), Err(Error::Unreadable(_))));
-    assert!(matches!(store.restore(1, noon()), Err(Error::Unreadable(_))));
+    assert!(matches!(
+        store.restore(1, noon()),
+        Err(Error::Unreadable(_))
+    ));
     // The edits survive until discarded, and come back when the settings can be read again.
     assert!(store.unsaved().is_some());
-    fs::write(
-        dir.path().join("settings/projects/scratch/versions/1.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "format": 1, "number": 1, "at": "2026-12-25T12:00:00Z", "by": "owner",
-            "document": document(&["approve=risky"]),
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    put(&version, good).unwrap();
     assert_eq!(store.phase(noon()), Phase::Preview);
 }
 
@@ -352,15 +454,29 @@ fn unreadable_settings_give_the_last_good_copy_and_its_age() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(dir.path());
     save(&store, &["approve=risky"], None, noon());
-    fs::write(dir.path().join("settings/projects/scratch/versions/1.json"), b"garbage").unwrap();
+    put(
+        dir.path().join("settings/projects/scratch/versions/1.json"),
+        b"garbage",
+    )
+    .unwrap();
     let later = at("2026-12-25T14:30:00Z");
     let reading = store.read(later);
-    let Some(Effective::LastGood { values, age_seconds }) = reading.effective() else {
+    let Some(Effective::LastGood {
+        values,
+        age_seconds,
+    }) = reading.effective()
+    else {
         panic!("{reading:?}")
     };
     assert_eq!(age_seconds, 2 * 3600 + 30 * 60);
     assert_eq!(values.approve, When::Risky);
-    let Reading::Unreadable { last_good: Some(good), .. } = reading else { panic!() };
+    let Reading::Unreadable {
+        last_good: Some(good),
+        ..
+    } = reading
+    else {
+        panic!()
+    };
     assert_eq!((good.version, good.age_seconds), (1, 9000));
 }
 
@@ -370,11 +486,11 @@ fn with_no_last_good_copy_everything_needs_approve() {
     let store = store(dir.path());
     save(&store, &["approve=never"], None, noon());
     let project = dir.path().join("settings/projects/scratch");
-    fs::write(project.join("versions/1.json"), b"garbage").unwrap();
+    put(project.join("versions/1.json"), b"garbage").unwrap();
     fs::remove_file(project.join("last-good.json")).unwrap();
     assert_eq!(store.read(noon()).effective(), None);
     // A version from a newer docket is the same: unreadable, never guessed at.
-    fs::write(
+    put(
         project.join("versions/1.json"),
         br#"{"format":2,"number":1,"at":"x","by":"owner","document":{}}"#,
     )
@@ -386,22 +502,54 @@ fn with_no_last_good_copy_everything_needs_approve() {
 fn a_project_that_never_saved_reads_as_its_starting_template() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(dir.path());
-    let Reading::Readable { version: 0, document } = store.read(noon()) else { panic!() };
+    let Reading::Readable {
+        version: 0,
+        document,
+    } = store.read(noon())
+    else {
+        panic!()
+    };
     assert_eq!(document.template, Template::Production);
     assert_eq!(document.changed_count(), 0);
-    assert!(store.history().unwrap().is_empty());
-    assert!(!dir.path().join("settings").exists(), "reading creates nothing");
+    assert_eq!(store.history().unwrap().len(), 0);
+    assert!(
+        !dir.path().join("settings").exists(),
+        "reading creates nothing"
+    );
+}
+
+#[test]
+fn a_save_that_would_change_nothing_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(dir.path());
+    save(&store, &["approve=risky"], None, noon());
+    // Edit away and back again: the edits equal what is stored.
+    store.change(&[edit("approve=never")], noon()).unwrap();
+    store.change(&[edit("approve=risky")], noon()).unwrap();
+    assert_eq!(store.preview(noon()).unwrap().preview.stricter.len(), 0);
+    assert!(matches!(store.save(None, noon()), Err(Error::Invalid(_))));
+    assert_eq!(store.history().unwrap().len(), 1);
+    assert_eq!(store.discard(noon()).unwrap(), Phase::Viewing);
 }
 
 #[test]
 fn changing_back_to_what_is_stored_leaves_nothing_unsaved() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(dir.path());
-    assert_eq!(store.change(&[edit("approve=risky")], noon()).unwrap(), Phase::Unsaved);
-    assert_eq!(store.change(&[edit("approve=always")], noon()).unwrap(), Phase::Unsaved);
+    assert_eq!(
+        store.change(&[edit("approve=risky")], noon()).unwrap(),
+        Phase::Unsaved
+    );
+    assert_eq!(
+        store.change(&[edit("approve=always")], noon()).unwrap(),
+        Phase::Unsaved
+    );
     assert_eq!(store.discard(noon()).unwrap(), Phase::Viewing);
     assert!(store.unsaved().is_none());
-    assert!(matches!(store.preview(noon()), Err(Error::Refused(flow::Refused::NothingToPreview))));
+    assert!(matches!(
+        store.preview(noon()),
+        Err(Error::Refused(flow::Refused::NothingToPreview))
+    ));
 }
 
 // --- history and restore ---
@@ -420,21 +568,48 @@ fn restore_is_saved_as_a_new_version_and_history_shows_who_when_and_why() {
     // Restoring approve=risky from approve=never tightens.
     assert_eq!(shown.preview.stricter.len(), 1);
     assert_eq!(store.phase(t3), Phase::Preview);
-    assert!(matches!(store.save(Some("went back"), t3).unwrap(), Saved::Written { version: 3 }));
+    assert!(matches!(
+        store.save(Some("went back"), t3).unwrap(),
+        Saved::Written { version: 3 }
+    ));
     let history = store.history().unwrap();
-    let words: Vec<_> = history.iter().map(|e| (e.version, e.at.as_str(), e.by.as_str(), e.why.as_deref(), e.restores)).collect();
+    let words: Vec<_> = history
+        .iter()
+        .map(|e| {
+            (
+                e.version,
+                e.at.as_str(),
+                e.by.as_str(),
+                e.why.as_deref(),
+                e.restores,
+            )
+        })
+        .collect();
     assert_eq!(
         words,
         [
             (1, "2026-12-25T10:00:00Z", "owner", Some("trial"), None),
             (2, "2026-12-25T11:00:00Z", "owner", None, None),
-            (3, "2026-12-25T12:00:00Z", "owner", Some("went back"), Some(1)),
+            (
+                3,
+                "2026-12-25T12:00:00Z",
+                "owner",
+                Some("went back"),
+                Some(1)
+            ),
         ]
     );
-    let Reading::Readable { version: 3, document } = store.read(t3) else { panic!() };
+    let Reading::Readable {
+        version: 3,
+        document,
+    } = store.read(t3)
+    else {
+        panic!()
+    };
     assert_eq!(document, self::document(&["approve=risky"]));
     // Versions are never rewritten: version 2 still holds approve=never.
-    let old = fs::read_to_string(dir.path().join("settings/projects/scratch/versions/2.json")).unwrap();
+    let old =
+        fs::read_to_string(dir.path().join("settings/projects/scratch/versions/2.json")).unwrap();
     assert!(old.contains("\"approve\": \"never\""));
 }
 
@@ -446,8 +621,13 @@ fn restore_refuses_unsaved_edits_an_unknown_version_and_the_current_one() {
     assert!(matches!(store.restore(9, noon()), Err(Error::Invalid(_))));
     assert!(matches!(store.restore(1, noon()), Err(Error::Invalid(_))));
     save(&store, &["approve=never"], None, noon());
-    store.change(&[edit("go=epics"), edit("review=never")], noon()).unwrap();
-    assert!(matches!(store.restore(1, noon()), Err(Error::Refused(flow::Refused::EditsPending))));
+    store
+        .change(&[edit("go=epics"), edit("review=never")], noon())
+        .unwrap();
+    assert!(matches!(
+        store.restore(1, noon()),
+        Err(Error::Refused(flow::Refused::EditsPending))
+    ));
 }
 
 // --- rule copies ---
@@ -457,19 +637,41 @@ fn a_rule_copy_is_saved_once_from_the_stored_settings() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(dir.path());
     save(&store, &["approve=risky"], None, noon());
-    let Copied::Saved(copy) = store.rule_copy("scratch-1", noon()).unwrap() else { panic!() };
-    assert_eq!((copy.settings_version, copy.source.as_str(), copy.values.approve), (1, "saved", When::Risky));
+    let Copied::Saved(copy) = store.rule_copy("scratch-1", noon()).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            copy.settings_version,
+            copy.source.as_str(),
+            copy.values.approve
+        ),
+        (1, "saved", When::Risky)
+    );
     let path = dir.path().join("rule-copies/scratch/scratch-1.json");
     assert!(path.is_file());
     // The settings change afterwards; the build keeps what it started with.
     save(&store, &["approve=never"], None, noon());
-    let Copied::Existing(again) = store.rule_copy("scratch-1", at("2026-12-25T13:00:00Z")).unwrap() else { panic!() };
+    let Copied::Existing(again) = store
+        .rule_copy("scratch-1", at("2026-12-25T13:00:00Z"))
+        .unwrap()
+    else {
+        panic!()
+    };
     assert_eq!(again, copy);
-    let Copied::Saved(other) = store.rule_copy("scratch-2", noon()).unwrap() else { panic!() };
-    assert_eq!((other.settings_version, other.values.approve), (2, When::Never));
+    let Copied::Saved(other) = store.rule_copy("scratch-2", noon()).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        (other.settings_version, other.values.approve),
+        (2, When::Never)
+    );
     // Running builds are named by their copies, and never sit in a work folder.
     store.change(&[edit("review=never")], noon()).unwrap();
-    assert_eq!(store.preview(noon()).unwrap().effects.running_builds, ["scratch-1", "scratch-2"]);
+    assert_eq!(
+        store.preview(noon()).unwrap().effects.running_builds,
+        ["scratch-1", "scratch-2"]
+    );
 }
 
 #[test]
@@ -478,20 +680,36 @@ fn a_rule_copy_of_unreadable_settings_is_the_last_good_copy_or_nothing() {
     let store = store(dir.path());
     save(&store, &["approve=risky"], None, noon());
     let project = dir.path().join("settings/projects/scratch");
-    fs::write(project.join("versions/1.json"), b"garbage").unwrap();
-    let Copied::Saved(copy) = store.rule_copy("a-1", noon()).unwrap() else { panic!() };
-    assert_eq!((copy.source.as_str(), copy.settings_version), ("last_good", 1));
+    put(project.join("versions/1.json"), b"garbage").unwrap();
+    let Copied::Saved(copy) = store.rule_copy("a-1", noon()).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        (copy.source.as_str(), copy.settings_version),
+        ("last_good", 1)
+    );
     fs::remove_file(project.join("last-good.json")).unwrap();
-    assert!(matches!(store.rule_copy("a-2", noon()).unwrap(), Copied::None(_)));
+    assert!(matches!(
+        store.rule_copy("a-2", noon()).unwrap(),
+        Copied::None(_)
+    ));
     assert!(!dir.path().join("rule-copies/scratch/a-2.json").exists());
 }
 
 #[test]
 fn a_rule_copy_of_a_project_with_no_saves_is_the_starting_template() {
     let dir = tempfile::tempdir().unwrap();
-    let Copied::Saved(copy) = store(dir.path()).rule_copy("a-1", noon()).unwrap() else { panic!() };
-    assert_eq!((copy.settings_version, copy.source.as_str()), (0, "starting_template"));
-    assert_eq!(copy.values, Values::of(&Settings::template(Template::Production)));
+    let Copied::Saved(copy) = store(dir.path()).rule_copy("a-1", noon()).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        (copy.settings_version, copy.source.as_str()),
+        (0, "starting_template")
+    );
+    assert_eq!(
+        copy.values,
+        Values::of(&Settings::template(Template::Production))
+    );
 }
 
 #[test]

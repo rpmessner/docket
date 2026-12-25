@@ -4,7 +4,7 @@
 //! A change whose direction is not obvious counts as looser (decision 39): a different command,
 //! point or time limit on a custom step. Anything this table cannot order is looser too, so a new
 //! kind of setting can never be silently counted as stricter.
-use super::format::{CustomStep, Document, Unusable, Values};
+use super::format::{CustomStep, Document, StepPoint, Unusable, Values, words};
 use crate::rules::{DesignPick, GoScope, Risk, When};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -49,45 +49,12 @@ const fn when_rank(when: When) -> u8 {
     }
 }
 
-const fn when_word(when: When) -> &'static str {
-    match when {
-        When::Always => "always",
-        When::Risky => "risky",
-        When::Never => "never",
-    }
-}
-
 /// Strictest first: a ticket's own Go, then an epic's, then bugs and chores alone.
 const fn go_rank(go: GoScope) -> u8 {
     match go {
         GoScope::BugsAndChores => 0,
         GoScope::Epics => 1,
         GoScope::EveryTicket => 2,
-    }
-}
-
-const fn go_word(go: GoScope) -> &'static str {
-    match go {
-        GoScope::EveryTicket => "every_ticket",
-        GoScope::Epics => "epics",
-        GoScope::BugsAndChores => "bugs_and_chores",
-    }
-}
-
-const fn pick_word(pick: DesignPick) -> &'static str {
-    match pick {
-        DesignPick::Owner => "owner",
-        DesignPick::Agent => "agent",
-    }
-}
-
-const fn risk_word(risk: Risk) -> &'static str {
-    match risk {
-        Risk::Visual => "visual",
-        Risk::HardToUndo => "hard_to_undo",
-        Risk::NamedFolders => "named_folders",
-        Risk::NewDependency => "new_dependency",
-        Risk::Size => "size",
     }
 }
 
@@ -112,8 +79,8 @@ fn step_word(step: &CustomStep) -> String {
     format!(
         "{} {:?} within {}s",
         match step.point {
-            super::format::StepPoint::BeforePullRequest => "before the pull request",
-            super::format::StepPoint::AfterMerge => "after the merge",
+            StepPoint::BeforePullRequest => "before the pull request",
+            StepPoint::AfterMerge => "after the merge",
         },
         step.command,
         step.limit_seconds
@@ -125,16 +92,16 @@ fn lines(before: &Values, after: &Values) -> Vec<Line> {
     if before.go != after.go {
         found.push(line(
             "go",
-            go_word(before.go),
-            go_word(after.go),
+            words::go(before.go),
+            words::go(after.go),
             go_rank(after.go) > go_rank(before.go),
         ));
     }
     if before.design_pick != after.design_pick {
         found.push(line(
             "design_pick",
-            pick_word(before.design_pick),
-            pick_word(after.design_pick),
+            words::pick(before.design_pick),
+            words::pick(after.design_pick),
             after.design_pick == DesignPick::Owner,
         ));
     }
@@ -147,8 +114,8 @@ fn lines(before: &Values, after: &Values) -> Vec<Line> {
         if was != now {
             found.push(line(
                 name,
-                when_word(was),
-                when_word(now),
+                words::when(was),
+                words::when(now),
                 when_rank(now) > when_rank(was),
             ));
         }
@@ -166,10 +133,10 @@ fn lines(before: &Values, after: &Values) -> Vec<Line> {
         to.difference(from).copied().collect()
     };
     for risk in ticks(true, &before.checklist.ticked, &after.checklist.ticked) {
-        found.push(line("checklist", "unticked", risk_word(risk), true));
+        found.push(line("checklist", "unticked", words::risk(risk), true));
     }
     for risk in ticks(false, &before.checklist.ticked, &after.checklist.ticked) {
-        found.push(line("checklist", risk_word(risk), "unticked", false));
+        found.push(line("checklist", words::risk(risk), "unticked", false));
     }
     let (was, now) = (before.checklist.size_over, after.checklist.size_over);
     let counts = |v: &Values| v.checklist.ticked.contains(&Risk::Size);
@@ -178,9 +145,14 @@ fn lines(before: &Values, after: &Values) -> Vec<Line> {
         let stricter = match (was, now) {
             (None, Some(_)) => true,
             (Some(was), Some(now)) => now < was,
-            (Some(_), None) | (None, None) => false,
+            (_, None) => false,
         };
-        found.push(line("size_over", &limit_word(was), &limit_word(now), stricter));
+        found.push(line(
+            "size_over",
+            &limit_word(was),
+            &limit_word(now),
+            stricter,
+        ));
     }
     found
 }

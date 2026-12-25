@@ -20,6 +20,7 @@ mod question;
 mod registry;
 mod remote;
 mod rules;
+mod settings;
 mod slots;
 mod stalled;
 mod steps;
@@ -254,6 +255,9 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
         Job::Window => ui::run(&args)?,
         Job::Read | Job::Write if args.cmd.path.starts_with("instruction ") => {
             instruction::run(&checkout()?, &args)?;
+        }
+        Job::Read | Job::Write if args.cmd.path.starts_with("settings") => {
+            return settings::run(&write::checkout(&args, input)?, &args);
         }
         Job::Write if args.cmd.path.starts_with("message ") => message::run(&args)?,
         Job::Write if args.cmd.path.starts_with("step ") => steps::run(&args)?,
