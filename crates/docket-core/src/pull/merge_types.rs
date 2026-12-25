@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     Repository,
-    rules::{self, Allowance, Evidence as Met, Fact, Settings, Stage, Ticket, When},
+    rules::{self, Allowance, Evidence as Met, Settings, Stage, Ticket, When},
 };
 use serde::Deserialize;
 use std::{fs, io, path::Path, time::Duration};
@@ -155,6 +155,10 @@ impl FactoryPolicy {
             })
     }
 
+    pub(super) const fn settings(&self) -> Settings {
+        self.policy.settings
+    }
+
     pub(super) fn into_typed(self) -> Option<Policy> {
         (self.policy.settings.approve != When::Always).then_some(self.policy)
     }
@@ -245,12 +249,7 @@ pub(super) fn verdict(
     };
     let met = |met| if met { Met::Met } else { Met::Unmet };
     // The new-dependency and size facts are not read yet, so they match no risk.
-    let (one_way, named_folders) = match evidence.changes {
-        ChangeCheck::Clear => (Fact::Known(false), Fact::Known(false)),
-        ChangeCheck::OneWay => (Fact::Known(true), Fact::Known(false)),
-        ChangeCheck::ProtectedPath => (Fact::Known(false), Fact::Known(true)),
-        ChangeCheck::Unreadable => (Fact::Known(false), Fact::Unreadable),
-    };
+    let (one_way, named_folders) = evidence.changes.facts();
     let pull = rules::Pull {
         one_way,
         named_folders,

@@ -99,15 +99,12 @@ fn matches_url(url: &str, slug: &str) -> bool {
             || origin == format!("ssh://git@{host}/{}", repo.slug()))
 }
 
-/// Read the project's ordinary build route without inspecting any pull request.
-#[must_use]
-pub fn review_routing(checkout: &Path) -> ReviewRouting {
+/// The project's type and the factory's cached policy for it, read without a pull request.
+fn routing_policy(checkout: &Path) -> Option<(String, Option<FactoryPolicy>)> {
     let Ok(main) = super::super::recorded::main_root(checkout) else {
-        return ReviewRouting::default();
+        return None;
     };
-    let Some(settings) = crate::config::project_merge_settings(&main) else {
-        return ReviewRouting::default();
-    };
+    let settings = crate::config::project_merge_settings(&main)?;
     let kind = settings.kind;
     let policy = settings
         .protected
@@ -117,6 +114,15 @@ pub fn review_routing(checkout: &Path) -> ReviewRouting {
             }
             Ok(_) | Err(_) => None,
         });
+    Some((kind, policy))
+}
+
+/// Read the project's ordinary build route without inspecting any pull request.
+#[must_use]
+pub fn review_routing(checkout: &Path) -> ReviewRouting {
+    let Some((kind, policy)) = routing_policy(checkout) else {
+        return ReviewRouting::default();
+    };
     let needs_review = policy.as_ref().map(FactoryPolicy::needs_review);
     let project_type =
         (policy.is_some() || ProjectType::from_kind(&kind) != ProjectType::Unknown).then_some(kind);
@@ -124,6 +130,14 @@ pub fn review_routing(checkout: &Path) -> ReviewRouting {
         project_type,
         needs_review,
     }
+}
+
+/// The project's settings, as the shared factory's cached default branch gives them for its type.
+/// `None` when the type or the factory table cannot be read.
+#[must_use]
+pub fn project_settings(checkout: &Path) -> Option<(String, crate::rules::Settings)> {
+    let (kind, policy) = routing_policy(checkout)?;
+    Some((kind, policy?.settings()))
 }
 
 fn load_factory_policy(

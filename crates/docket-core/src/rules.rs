@@ -45,14 +45,34 @@ pub enum DesignPick {
     Agent,
 }
 
-/// The project's risk checklist: which kinds of change count as risky.
+/// The set of risks a project's checklist ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ticks(u8);
+
+impl Ticks {
+    pub const NONE: Self = Self(0);
+
+    #[must_use]
+    pub const fn with(self, risk: Risk) -> Self {
+        Self(self.0 | risk.bit())
+    }
+
+    #[must_use]
+    pub const fn without(self, risk: Risk) -> Self {
+        Self(self.0 & !risk.bit())
+    }
+
+    #[must_use]
+    pub const fn has(self, risk: Risk) -> bool {
+        self.0 & risk.bit() != 0
+    }
+}
+
+/// The project's risk checklist: which kinds of change count as risky. One match is enough.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Checklist {
-    pub visual: bool,
-    pub hard_to_undo: bool,
-    pub named_folders: bool,
-    pub new_dependency: bool,
-    /// Lines added plus removed above which a change is risky.
+    pub ticked: Ticks,
+    /// Lines added plus removed above which a change is risky, when `Risk::Size` is ticked.
     pub size_over: Option<u64>,
 }
 
@@ -71,11 +91,13 @@ pub struct Settings {
 }
 
 impl Settings {
-    const CHECKLIST: Checklist = Checklist {
-        visual: true,
-        hard_to_undo: true,
-        named_folders: true,
-        new_dependency: true,
+    /// Every item ticked except size.
+    pub const CHECKLIST: Checklist = Checklist {
+        ticked: Ticks::NONE
+            .with(Risk::Visual)
+            .with(Risk::HardToUndo)
+            .with(Risk::NamedFolders)
+            .with(Risk::NewDependency),
         size_over: None,
     };
 
@@ -137,6 +159,34 @@ pub struct Ticket {
     pub visual: bool,
     pub hard_to_undo: bool,
     pub in_epic: bool,
+}
+
+impl Ticket {
+    /// What a stored ticket says: its type, whether it is a visual change (an unanswered
+    /// Visual change counts as one, as it does at merge today), and whether an epic covers it.
+    /// The ticket does not carry a hard-to-undo mark yet.
+    #[must_use]
+    pub fn read(repository: &crate::Repository, ticket: &crate::Ticket) -> Self {
+        use crate::{ticket::TicketType, work_approval};
+        Self {
+            kind: match ticket.ticket_type {
+                TicketType::Bug => Kind::Bug,
+                TicketType::Chore => Kind::Chore,
+                TicketType::Epic
+                | TicketType::Feature
+                | TicketType::Task
+                | TicketType::Decision => Kind::Other,
+            },
+            visual: !matches!(
+                work_approval::check(ticket).visual,
+                Some(work_approval::Visual::No)
+            ),
+            hard_to_undo: false,
+            in_epic: repository
+                .initiative(&ticket.id)
+                .is_some_and(|epic| epic != ticket.id),
+        }
+    }
 }
 
 /// Whether evidence the merge needs exists at the evaluated head.
@@ -201,6 +251,18 @@ pub enum Risk {
     NamedFolders,
     NewDependency,
     Size,
+}
+
+impl Risk {
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Visual => 1,
+            Self::HardToUndo => 2,
+            Self::NamedFolders => 4,
+            Self::NewDependency => 8,
+            Self::Size => 16,
+        }
+    }
 }
 
 /// Why a risk counted.
@@ -311,43 +373,44 @@ fn flag(fact: Fact) -> Option<Hit> {
 fn risks(checklist: Checklist, ticket: Ticket, pull: Option<&Pull>, changes: bool) -> Vec<Counted> {
     let pull = pull.filter(|_| changes);
     let mut found = Vec::new();
-    if checklist.visual && ticket.visual {
+    if checklist.ticked.has(Risk::Visual) && ticket.visual {
         found.push(Counted {
             risk: Risk::Visual,
             hit: Hit::Matched,
         });
     }
-    if checklist.hard_to_undo {
+    if checklist.ticked.has(Risk::HardToUndo) {
         let own = ticket.hard_to_undo.then_some(Hit::Matched);
         if let Some(hit) = own.or_else(|| pull.and_then(|pull| flag(pull.one_way))) {
             found.push(Counted {
                 risk: Risk::HardToUndo,
-                hit: hit,
+                hit,
             });
         }
     }
-    if checklist.named_folders
+    if checklist.ticked.has(Risk::NamedFolders)
         && let Some(hit) = pull.and_then(|pull| flag(pull.named_folders))
     {
         found.push(Counted {
             risk: Risk::NamedFolders,
-            hit: hit,
+            hit,
         });
     }
-    if checklist.new_dependency
+    if checklist.ticked.has(Risk::NewDependency)
         && let Some(hit) = pull.and_then(|pull| flag(pull.new_dependency))
     {
         found.push(Counted {
             risk: Risk::NewDependency,
-            hit: hit,
+            hit,
         });
     }
-    if let (Some(limit), Some(pull)) = (checklist.size_over, pull)
+    if checklist.ticked.has(Risk::Size)
+        && let (Some(limit), Some(pull)) = (checklist.size_over, pull)
         && let Some(hit) = hit(pull.size, |lines| lines > limit)
     {
         found.push(Counted {
             risk: Risk::Size,
-            hit: hit,
+            hit,
         });
     }
     found
@@ -449,17 +512,15 @@ fn approval(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> Approva
     }
     // Decision 9: with Approve on never, a one-way change and a change to protected folders
     // still need it, and so does a change whose files cannot be read.
-    let always = pull
-        .map(|pull| {
-            [
-                (Risk::HardToUndo, pull.one_way),
-                (Risk::NamedFolders, pull.named_folders),
-            ]
-            .into_iter()
-            .filter_map(|(risk, fact)| flag(fact).map(|hit| Counted { risk, hit }))
-            .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let always = pull.map_or_else(Vec::new, |pull| {
+        [
+            (Risk::HardToUndo, pull.one_way),
+            (Risk::NamedFolders, pull.named_folders),
+        ]
+        .into_iter()
+        .filter_map(|(risk, fact)| flag(fact).map(|hit| Counted { risk, hit }))
+        .collect::<Vec<_>>()
+    });
     if settings.approve == When::Never && !always.is_empty() {
         because.push(Why {
             setting: Setting::ProtectedAlways,

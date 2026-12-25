@@ -88,7 +88,8 @@ fn the_three_templates_are_todays_three_types() {
 #[test]
 fn templates_give_todays_answers() {
     use Stage::{Design, MergeApproval, Review, TryIt};
-    let cases: [(Template, Ticket, Option<Pull>, &[Stage], bool); 8] = [
+    type Case = (Template, Ticket, Option<Pull>, &'static [Stage], bool);
+    let cases: [Case; 8] = [
         (
             Template::Production,
             PLAIN,
@@ -319,10 +320,7 @@ fn approve_risky_asks_only_when_a_ticked_risk_matches() {
 #[test]
 fn an_unticked_risk_does_not_count() {
     let none = Checklist {
-        visual: false,
-        hard_to_undo: false,
-        named_folders: false,
-        new_dependency: false,
+        ticked: Ticks::NONE,
         size_over: None,
     };
     let settings = Settings {
@@ -342,9 +340,23 @@ fn an_unticked_risk_does_not_count() {
 #[test]
 fn size_counts_only_above_its_limit() {
     let checklist = Checklist {
+        ticked: Settings::CHECKLIST.ticked.with(Risk::Size),
         size_over: Some(100),
-        ..Settings::CHECKLIST
     };
+    // Unticked, the same size means nothing.
+    let unticked = Settings {
+        approve: When::Risky,
+        checklist: Checklist {
+            ticked: Settings::CHECKLIST.ticked,
+            size_over: Some(100),
+        },
+        ..base()
+    };
+    let big = Pull {
+        size: Fact::Known(10_000),
+        ..clear()
+    };
+    assert!(!answer(&unticked, PLAIN, Some(&big)).approval.owner_needed);
     let settings = Settings {
         approve: When::Risky,
         checklist,
@@ -445,7 +457,7 @@ fn design_uses_the_ticket_only() {
     // The pull's one-way mark is not visible at design; the ticket's own is.
     assert!(answer(&settings, VISUAL, Some(&one_way)).applies(Stage::Design));
     let risky_only = Checklist {
-        visual: false,
+        ticked: Settings::CHECKLIST.ticked.without(Risk::Visual),
         ..Settings::CHECKLIST
     };
     let settings = Settings {
@@ -534,7 +546,7 @@ fn review_and_try_it_can_be_limited_to_risky_changes() {
     };
     assert!(answer(&settings, PLAIN, Some(&risky)).applies(Stage::Review));
     let checklist = Checklist {
-        visual: false,
+        ticked: Settings::CHECKLIST.ticked.without(Risk::Visual),
         ..Settings::CHECKLIST
     };
     let settings = Settings {
