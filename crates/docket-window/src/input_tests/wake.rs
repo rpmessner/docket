@@ -4469,11 +4469,13 @@ fn unreadable_pulls_at_merge_approval_do_not_wake_as_unclaimed() {
     );
     let file = root.join("tickets/test-1.1.md");
     let text = fs::read_to_string(&file).expect("ticket");
-    fs::write(
-        &file,
-        text.replacen("\n---\n", "\nstage: \"merge-approval\"\n---\n", 1),
-    )
-    .expect("stage");
+    fs::File::create(&file)
+        .expect("ticket file")
+        .write_all(
+            text.replacen("\n---\n", "\nstage: \"merge-approval\"\n---\n", 1)
+                .as_bytes(),
+        )
+        .expect("stage");
     docket_core::Repository::load(&root)
         .unwrap()
         .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
