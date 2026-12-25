@@ -24,8 +24,7 @@ fn lists(s: &Session, repo: &str) -> usize {
 }
 
 fn start(s: &mut Session) {
-    s.shell
-        .update(&mut s.app, |shell, cx| shell.start_pulls(cx));
+    s.shell.update(&mut s.app, Shell::start_pulls);
     s.app.run_until_parked();
 }
 
