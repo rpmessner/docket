@@ -106,6 +106,17 @@ fn cases() -> &'static [(Job, &'static str)] {
 
 const RULES: &[(Job, &str)] = &[(Job::Read, "repo rules ID --pull URL")];
 
+const SETTINGS: &[(Job, &str)] = &[
+    (Job::Read, "settings show"),
+    (Job::Read, "settings history"),
+    (Job::Write, "settings change approve=risky --owner"),
+    (Job::Write, "settings preview --owner"),
+    (Job::Write, "settings save --why trial --owner"),
+    (Job::Write, "settings discard --owner"),
+    (Job::Write, "settings restore 1 --owner"),
+    (Job::Write, "settings rule-copy ID"),
+];
+
 const PROJECT_SETTINGS: &[(Job, &str)] = &[(Job::Write, "project-type personal --owner")];
 
 const SLOTS: &[(Job, &str)] = &[
@@ -134,6 +145,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(SLOTS)
         .chain(INSTRUCTIONS)
         .chain(PROJECT_SETTINGS)
+        .chain(SETTINGS)
         .chain(RULES)
     {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
@@ -163,6 +175,7 @@ fn catalog_routes_keep_their_jobs() {
                 | "review"
                 | "slot"
                 | "registry"
+                | "settings"
         ) {
             assert!(covered.contains(cmd.path), "{}", cmd.path);
         }

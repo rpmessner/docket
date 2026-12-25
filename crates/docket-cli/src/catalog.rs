@@ -807,7 +807,10 @@ pub(crate) static COMMANDS: &[Command] = &[
             ("--why", "TEXT", "Why, kept in the history."),
             ("--owner", "", "Required. Agents must not change settings.")
         ],
-        ["settings save --why 'trial' --owner"],
+        [
+            "settings save --owner",
+            "settings save --why 'trial' --owner"
+        ],
         "The new version number."
     ),
     command!(
@@ -817,7 +820,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "--owner",
         "The only way to lose staged changes besides saving them.",
         &[("--owner", "", "Required. Agents must not change settings.")],
-        ["settings discard --owner"],
+        [
+            "settings discard --owner",
+            "settings discard --owner --json"
+        ],
         "The phase after the discard."
     ),
     command!(
@@ -827,7 +833,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         "<version> --owner",
         "Stages that version's settings and previews them. Saving writes a new version that says which one it restored; no version is rewritten. Refused with unsaved changes.",
         &[("--owner", "", "Required. Agents must not change settings.")],
-        ["settings restore 1 --owner"],
+        [
+            "settings restore 1 --owner",
+            "settings restore 2 --owner --json"
+        ],
         "The preview of going back."
     ),
     command!(
