@@ -73,8 +73,8 @@ pub struct WaitLine {
     /// unmeasured in the capacity report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<usize>,
-    /// The stopped turn on a fix grant, or the idle turn on a new launch's
-    /// first `started` line. Older versions logged the idle turn on `freed`.
+    /// The stopped turn on a fix grant, or turn zero on a launch's `started`
+    /// line before it reports working. Older versions logged idle on `freed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_turn: Option<crate::herdr::BuildTurn>,
     /// A `started` line for the first working turn of an already logged launch.

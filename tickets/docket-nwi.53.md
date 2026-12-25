@@ -2,7 +2,7 @@
 id: docket-nwi.53
 title: "Slots: a coordinator can withdraw a finishing slot ask it no longer needs"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #595 as a503aee42cc4238e33f8aa4fe3b5b7196c7cada9"
+stage: "end"
 ---
 
 ## For you

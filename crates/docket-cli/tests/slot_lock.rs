@@ -26,12 +26,7 @@ mod tests {
         running: Option<usize>,
         granted: Vec<Grant>,
         #[serde(default)]
-        ungranted: Vec<Ungranted>,
-    }
-
-    #[derive(Debug, Deserialize)]
-    struct Ungranted {
-        ticket: String,
+        ungranted: Vec<serde::de::IgnoredAny>,
     }
 
     #[derive(Debug, Deserialize)]
@@ -138,6 +133,12 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
+    }
+
+    fn logged(home: &Path, ticket: &str, event: &str) -> bool {
+        lines(home)
+            .iter()
+            .any(|line| line.ticket == ticket && line.event == event)
     }
 
     fn granted(home: &Path) -> Vec<String> {
@@ -283,14 +284,7 @@ mod tests {
             .unwrap();
     }
 
-    /// A no-status terminal consumes the launch as running; its first Idle
-    /// status frees the slot even though that same turn can still start.
-    #[test]
-    fn known_gap_a_bare_terminal_then_idle_can_pass_the_total() {
-        if !std::env::var("DOCKET_CAPACITY_EXHAUSTIVE").is_ok_and(|value| value == "1") {
-            return;
-        }
-        let dir = tempfile::tempdir().unwrap();
+    fn redeemed_machine(dir: &tempfile::TempDir) -> (PathBuf, PathBuf, PathBuf, String, String) {
         let home = dir.path().canonicalize().unwrap();
         let (a, b) = (home.join("a"), home.join("b"));
         let apple = project(&home, &a, "apple");
@@ -306,20 +300,27 @@ mod tests {
             &a,
             &["slot", "redeem", &apple, "new", &id.to_string()],
         );
+        (home, a, b, apple, pear)
+    }
 
+    #[test]
+    fn startup_idle_keeps_the_redeemed_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, a, b, apple, _) = redeemed_machine(&dir);
         turn(&home, "");
         let bare = finish(capacity(&home, &b));
         assert_eq!(bare.running, Some(1));
-        assert!(bare.granted.is_empty());
+        assert_eq!(bare.free, Some(0), "{bare:?}");
+        assert!(bare.granted.is_empty(), "{bare:?}");
+        assert!(bare.ungranted.is_empty(), "{bare:?}");
+        assert!(logged(&home, &apple, "started"));
 
         turn(&home, r#", "status":{"state":"idle"}"#);
         let idle = finish(capacity(&home, &b));
         assert_eq!(idle.running, Some(0));
-        assert_eq!(
-            idle.next,
-            [pear.as_str()],
-            "startup now keeps its slot: update the known gap"
-        );
+        assert_eq!(idle.free, Some(0), "{idle:?}");
+        assert!(idle.granted.is_empty(), "{idle:?}");
+        assert!(!logged(&home, &apple, "freed"));
 
         turn(&home, r#", "status":{"state":"working"}"#);
         let apple_reader = capacity(&home, &a);
@@ -328,10 +329,27 @@ mod tests {
         for read in [&apple_read, &pear_read] {
             assert_eq!(read.running, Some(1), "{read:?}");
             assert_eq!(read.free, Some(0), "{read:?}");
-            assert_eq!(read.ungranted.len(), 1, "{read:?}");
-            assert_eq!(read.ungranted[0].ticket, apple);
+            assert!(read.ungranted.is_empty(), "{read:?}");
+            assert!(read.granted.is_empty(), "{read:?}");
         }
-        assert_eq!(pear_read.granted.len(), 1, "{pear_read:?}");
-        assert_eq!(pear_read.granted[0].ticket, pear);
+    }
+
+    #[test]
+    fn idle_after_working_frees_the_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, _, b, apple, pear) = redeemed_machine(&dir);
+        turn(&home, r#", "status":{"state":"working"}"#);
+        let working = finish(capacity(&home, &b));
+        assert_eq!(working.running, Some(1), "{working:?}");
+        assert!(working.granted.is_empty(), "{working:?}");
+        assert!(working.ungranted.is_empty(), "{working:?}");
+
+        turn(&home, r#", "status":{"state":"idle"}"#);
+        let idle = finish(capacity(&home, &b));
+        assert_eq!(idle.running, Some(0), "{idle:?}");
+        assert_eq!(idle.next, [pear.as_str()]);
+        assert_eq!(idle.granted.len(), 1, "{idle:?}");
+        assert_eq!(idle.granted[0].ticket, pear);
+        assert!(logged(&home, &apple, "freed"));
     }
 }
