@@ -13,7 +13,8 @@ mod notice;
 mod order;
 mod refresh;
 mod throttle;
-use refresh::{Cache, Trigger};
+use refresh::Cache;
+pub(super) use refresh::Trigger;
 #[cfg(test)]
 pub(super) mod tests;
 mod view;
@@ -168,6 +169,8 @@ enum Receipt {
 pub(super) struct Feed {
     listings: BTreeMap<PathBuf, Cache>,
     unavailable: BTreeMap<PathBuf, Cache>,
+    // Parked repos are never read in the background, so they count as settled.
+    parked: std::collections::BTreeSet<PathBuf>,
     limit: Arc<throttle::RateLimit>,
     order: order::Order,
     comparisons: BTreeMap<approval::Comparison, Option<u64>>,
@@ -242,6 +245,7 @@ impl Feed {
             .iter()
             .map(|repo| (&repo.root, repo.lists_pulls()))
             .collect();
+        self.parked.clone_from(&model.parked);
         self.unavailable
             .retain(|root, _| configured.contains_key(root));
         for (root, cache) in self
@@ -331,9 +335,10 @@ impl Feed {
             .is_some_and(|rows| rows.iter().any(|p| p.url == url && p.head_ref_oid == head))
     }
     pub(super) fn settled(&self, root: &Path) -> bool {
-        self.listings.get(root).is_some_and(|cache| {
-            cache.remote.repo().is_none() || cache.rows.is_some() || cache.error.is_some()
-        })
+        self.parked.contains(root)
+            || self.listings.get(root).is_some_and(|cache| {
+                cache.remote.repo().is_none() || cache.rows.is_some() || cache.error.is_some()
+            })
     }
     pub(super) fn waiting<'a>(
         &'a self,
@@ -373,6 +378,18 @@ impl Feed {
                     )
                 })
         })
+    }
+    /// An approved pull request is open here and its merge is not yet seen:
+    /// the wake check needs the next listing on time.
+    fn merge_pending(&self, root: &Path) -> bool {
+        self.listings
+            .get(root)
+            .and_then(|cache| cache.rows.as_ref())
+            .is_some_and(|rows| {
+                rows.iter().any(|p| {
+                    self.receipts.contains_key(&p.url) && !self.merged.contains_key(&p.url)
+                })
+            })
     }
     pub(super) fn numbers(&self) -> BTreeMap<PathBuf, Vec<u64>> {
         self.listings
@@ -447,12 +464,21 @@ impl Shell {
         self.all_projects() && self.desk.decision == crate::State::Pulls && self.decisions_visible()
     }
 
-    fn fetch_pulls(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
+    pub(super) fn fetch_pulls(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
         let Some(model) = &self.model else { return };
         let desk_all = self.all_projects() && self.desk_open_pulls();
         let all = self.combined_pull_queue() || desk_all;
         let now = cx.background_executor().now();
         for (index, repo) in model.repos.iter().enumerate() {
+            let background = matches!(trigger, Trigger::Tick | Trigger::Startup);
+            if background && model.parked.contains(&repo.root) {
+                continue;
+            }
+            let trigger = if trigger == Trigger::Tick && !all && !self.pulls_wanted(index, repo) {
+                Trigger::Idle
+            } else {
+                trigger
+            };
             if !repo.lists_pulls()
                 || (trigger == Trigger::Manual && desk_all && model.parked.contains(&repo.root))
                 || (trigger == Trigger::Switch && index != self.repo)
@@ -474,6 +500,34 @@ impl Shell {
                 cx.notify();
             }
         }
+    }
+    /// Whether something needs this repo's pull listing at the regular period:
+    /// the screen shows it, Go may pick a ticket up, a build is live, or a
+    /// notice or merge is waiting on a read. Anything else reads slowly.
+    fn pulls_wanted(&self, index: usize, repo: &crate::model::Checkout) -> bool {
+        let root = repo.root.as_path();
+        if (!self.all_projects() && index == self.repo)
+            || (self.decisions_visible()
+                && self.desk.decision.pulls()
+                && self.decision_root() == Some(root))
+            || self.pulls.merge_pending(root)
+            || self
+                .wakes
+                .get(root)
+                .is_some_and(crate::wake::Receipts::awaits_pulls)
+        {
+            return true;
+        }
+        repo.readable().is_some_and(|tickets| {
+            !tickets
+                .ready_go_with_live(None, None, self.live.as_ref())
+                .is_empty()
+                || self
+                    .live
+                    .iter()
+                    .flatten()
+                    .any(|id| tickets.get(id).is_some())
+        })
     }
     fn read_row_details(
         root: &Path,

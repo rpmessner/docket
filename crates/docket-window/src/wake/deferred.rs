@@ -333,6 +333,19 @@ impl Receipts {
         }))
     }
 
+    /// A saved notice only a pull listing can release: advisory, closed or sent back.
+    pub(crate) fn awaits_pulls(&self) -> bool {
+        self.saved.as_ref().is_some_and(|book| {
+            book.other.iter().any(|row| {
+                row.outcome == Outcome::Waiting
+                    && matches!(
+                        row.subject,
+                        Subject::Advisory(..) | Subject::Closed(..) | Subject::SentBack(..)
+                    )
+            })
+        })
+    }
+
     pub(super) fn waiting_count(&self) -> usize {
         self.saved.as_ref().map_or(0, |b| {
             b.other
