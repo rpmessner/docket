@@ -2,7 +2,7 @@
 id: docket-nwi.52
 title: "A fresh build that reports idle on turn zero frees its slot, so two builds hold one slot"
 type: bug
-status: in_progress
+status: closed
 priority: 1
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-nwi.15
 labels: []
 created: 2026-12-23
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-24
+close_reason: "merged #596 as d44c67202d60fee5dc895f059992eed7f761973c"
+stage: "end"
 ---
 
 ## For you
