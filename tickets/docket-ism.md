@@ -14,7 +14,7 @@ created: 2026-12-25
 closed: null
 close_reason: null
 kind: break_fix
-stage: "review"
+stage: "merge-approval"
 ---
 
 ## For you
