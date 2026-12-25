@@ -1,4 +1,5 @@
 //! Pure checkout identity, links and request descriptions. Callers run the commands.
+pub mod refusal;
 use std::{
     io,
     process::{Command, Output},

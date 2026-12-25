@@ -61,6 +61,20 @@ fn action(record: &Record, repo: &str) -> Option<String> {
         Detail::NoticeFailed { question, reason } => {
             format!("{question}: notice not delivered: {reason}")
         }
+        Detail::GithubRefused {
+            message,
+            retry_after,
+            rate_limit,
+        } => {
+            let mut text = format!("GitHub refused a read: {message}");
+            if let Some(seconds) = retry_after {
+                text.push_str(&format!(" (retry-after {seconds}s)"));
+            }
+            if let Some(quota) = rate_limit {
+                text.push_str(&format!(" [{quota}]"));
+            }
+            text
+        }
         Detail::RelaunchFailed { reason } => format!("could not relaunch: {reason}"),
         Detail::NoticeSent { subject } => format!("notice delivered: {subject}"),
         Detail::Search { results } => format!("searched tickets: {results} results"),

@@ -1,5 +1,6 @@
 //! One quota across local checkouts. Only workers take the probe lock;
 //! reading the deadline on the UI thread never waits for a gh process.
+use docket_core::forge::refusal::{self, Refusal, Snapshot};
 use jiff::Timestamp;
 use std::sync::{Mutex, MutexGuard};
 
@@ -11,13 +12,41 @@ struct Budget {
     delay: i64,
 }
 
-#[derive(Default)]
 pub(super) struct RateLimit {
     budget: Mutex<Budget>,
     probe: Mutex<()>,
+    /// Where refusals are logged; `None` logs nothing.
+    journal: Option<std::path::PathBuf>,
+}
+
+impl Default for RateLimit {
+    /// Tests log nowhere unless they name a folder with `journaling`.
+    fn default() -> Self {
+        Self {
+            budget: Mutex::default(),
+            probe: Mutex::default(),
+            journal: if cfg!(test) {
+                None
+            } else {
+                docket_platform::journal_dir().ok()
+            },
+        }
+    }
 }
 
 impl RateLimit {
+    #[cfg(test)]
+    pub(super) fn journaling(dir: std::path::PathBuf) -> Self {
+        Self {
+            journal: Some(dir),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn journal(&self) -> Option<&std::path::Path> {
+        self.journal.as_deref()
+    }
+
     fn budget(&self) -> MutexGuard<'_, Budget> {
         self.budget
             .lock()
@@ -55,43 +84,18 @@ impl RateLimit {
         }
     }
 
+    /// `lookup` reads the quota once, only for the attempt that opens a backoff
+    /// window; `log` then records the refusal with that reading.
     pub(super) fn observe(
         &self,
         generation: u64,
         stderr: &[u8],
-        lookup: impl FnOnce() -> Option<i64>,
+        lookup: impl FnOnce() -> Option<Snapshot>,
+        log: impl FnOnce(&Refusal, Option<&Snapshot>),
     ) -> bool {
-        let Ok(reason) = std::str::from_utf8(stderr) else {
+        let Some(refusal) = refusal::parse(stderr) else {
             return false;
         };
-        let reason = reason.to_ascii_lowercase();
-        let Some(message) = reason.lines().find_map(|line| {
-            let line = line
-                .trim()
-                .trim_start_matches("gh: ")
-                .trim_start_matches("graphql: ")
-                .trim_start_matches("http 403: ")
-                .trim_start_matches("http 429: ");
-            [
-                "you have exceeded a secondary rate limit",
-                "exceeded a secondary rate limit",
-                "secondary rate limit exceeded",
-                "api rate limit exceeded",
-                "api rate limit already exceeded",
-            ]
-            .iter()
-            .find(|prefix| line.starts_with(**prefix))
-            .copied()
-        }) else {
-            return false;
-        };
-        let retry = reason.lines().find_map(|line| {
-            let (_, value) = line.split_once("retry-after:")?;
-            let Ok(seconds) = value.trim().parse::<i64>() else {
-                return None;
-            };
-            (seconds > 0).then_some(seconds)
-        });
         let _probe = self
             .probe
             .lock()
@@ -99,10 +103,12 @@ impl RateLimit {
         if self.budget().generation != generation {
             return true;
         }
-        let reset = if message.contains("secondary") {
+        let snapshot = lookup();
+        log(&refusal, snapshot.as_ref());
+        let reset = if refusal.secondary {
             None
         } else {
-            lookup()
+            snapshot.and_then(|s| s.graphql_reset())
         };
         let now = Timestamp::now().as_second();
         let reset = reset.filter(|&s| s > now && s <= now.saturating_add(3600));
@@ -110,7 +116,8 @@ impl RateLimit {
         let delay = budget.delay.saturating_mul(2).clamp(60, 480);
         *budget = Budget {
             generation: generation.saturating_add(1),
-            until: reset.unwrap_or_else(|| now.saturating_add(retry.unwrap_or(delay))),
+            until: reset
+                .unwrap_or_else(|| now.saturating_add(refusal.retry_after.unwrap_or(delay))),
             reset: reset.is_some(),
             delay,
         };

@@ -71,23 +71,11 @@ impl Journal {
         }
     }
     fn append(&self, record: &str, limit: u64) -> io::Result<()> {
-        let _guard = self.lock()?;
-        let path = self.0.join(CURRENT);
-        let mut file = options().create(true).append(true).open(&path)?;
-        if file
-            .metadata()?
-            .len()
-            .saturating_add(record.len().try_into().unwrap_or(u64::MAX))
-            > limit
-        {
-            fs::rename(&path, self.0.join(OLD))?;
-            file = options().create_new(true).append(true).open(path)?;
-        }
         #[cfg(test)]
         if self.0.join("simulate-full-disk").exists() {
             return Err(io::ErrorKind::StorageFull.into());
         }
-        file.write_all(record.as_bytes())
+        docket_wire::journal::append(&self.0, record, limit)
     }
     pub(super) fn events(
         &self,

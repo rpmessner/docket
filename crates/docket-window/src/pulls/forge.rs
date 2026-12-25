@@ -107,34 +107,25 @@ pub(super) fn fetch(repo: &Repo, root: &Path, path: Option<&OsStr>, timeout: Dur
 
 pub(super) const LIMITED: &str = "GitHub rate limit reached.";
 
-fn graphql_reset(root: &Path, path: Option<&OsStr>) -> Option<i64> {
-    #[derive(serde::Deserialize)]
-    struct Quota {
-        resources: Resources,
-    }
-    #[derive(serde::Deserialize)]
-    struct Resources {
-        graphql: Graphql,
-    }
-    #[derive(serde::Deserialize)]
-    struct Graphql {
-        remaining: u64,
-        reset: i64,
-    }
-    let Ok(bytes) = run(
-        root,
-        path,
-        Duration::from_secs(5),
-        65_536,
-        &["api", "rate_limit"],
-    ) else {
-        return None;
+fn log_refusal(
+    dir: Option<&Path>,
+    repo: &Repo,
+    refusal: &forge::refusal::Refusal,
+    snapshot: Option<&forge::refusal::Snapshot>,
+) {
+    let Some(dir) = dir else {
+        return;
     };
-    let Ok(quota) = serde_json::from_slice::<Quota>(&bytes) else {
-        return None;
+    let detail = docket_wire::Detail::GithubRefused {
+        message: refusal.message.clone(),
+        retry_after: refusal.retry_after,
+        rate_limit: snapshot.map(forge::refusal::Snapshot::summary),
     };
-    let graphql = quota.resources.graphql;
-    (graphql.remaining == 0).then_some(graphql.reset)
+    if let Err(error) =
+        docket_wire::journal::record(dir, "pulls", Some(repo.slug().to_owned()), detail)
+    {
+        drop(writeln!(io::stderr(), "docket interaction log: {error}"));
+    }
 }
 
 pub(super) fn list(
@@ -158,7 +149,12 @@ pub(super) fn list(
     if let Some((limit, generation)) = attempt
         && let Ok(reply) = &output
         && !reply.status.success()
-        && limit.observe(generation, &reply.stderr, || graphql_reset(root, path))
+        && limit.observe(
+            generation,
+            &reply.stderr,
+            || forge::refusal::snapshot(root, path),
+            |refusal, snapshot| log_refusal(limit.journal(), repo, refusal, snapshot),
+        )
     {
         return Err(LIMITED);
     }
