@@ -282,6 +282,58 @@ mod tests {
         assert!(!super::Facts::default().design_round(&ticket));
     }
 
+    fn at_stage(stage: &str) -> docket_core::Ticket {
+        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+        let mut ticket = docket_core::parse(text).unwrap();
+        ticket.stage = Some(stage.into());
+        ticket
+    }
+
+    /// A failed pull request read is unknown, never empty: the published stage still
+    /// says the pull request is open.
+    #[test]
+    fn a_failed_pull_read_at_merge_approval_is_not_unclaimed() {
+        use docket_core::pickup::Pickup;
+        let ticket = at_stage("merge-approval");
+        let failed = super::Facts {
+            pulls_unknown: true,
+            ..super::Facts::default()
+        };
+        assert_eq!(failed.base_pickup(&ticket), Pickup::InReview);
+    }
+
+    #[test]
+    fn a_working_pull_read_at_merge_approval_reads_in_review() {
+        use docket_core::pickup::Pickup;
+        let ticket = at_stage("merge-approval");
+        let facts = super::Facts {
+            reviews: Some([(ticket.id.clone(), 600)].into()),
+            ..super::Facts::default()
+        };
+        assert_eq!(facts.base_pickup(&ticket), Pickup::InReview);
+        let empty = super::Facts {
+            reviews: Some(std::collections::BTreeMap::new()),
+            ..super::Facts::default()
+        };
+        assert_eq!(empty.base_pickup(&ticket), Pickup::Unclaimed);
+    }
+
+    #[test]
+    fn a_failed_pull_read_without_a_published_pull_still_reads_unclaimed() {
+        use docket_core::pickup::Pickup;
+        let failed = super::Facts {
+            pulls_unknown: true,
+            ..super::Facts::default()
+        };
+        for stage in ["build", "publish"] {
+            assert_eq!(failed.base_pickup(&at_stage(stage)), Pickup::Unclaimed);
+        }
+        let text = include_str!("../../docket-core/tests/fixtures/complete.ticket");
+        let mut bare = docket_core::parse(text).unwrap();
+        bare.stage = None;
+        assert_eq!(failed.base_pickup(&bare), Pickup::Unclaimed);
+    }
+
     #[test]
     fn ready_explains_why_a_design_pick_keeps_the_ticket_out_of_line() {
         let dir = tempfile::tempdir().unwrap();
@@ -485,6 +537,8 @@ impl<'a> SendBack<'a> {
 #[derive(Default)]
 pub(super) struct Facts {
     reviews: Option<std::collections::BTreeMap<String, u64>>,
+    /// The pull request read was tried and failed: open pulls are unknown, not absent.
+    pulls_unknown: bool,
     waits: std::collections::BTreeMap<String, docket_core::capacity::SlotWait>,
     terminals: std::collections::BTreeMap<String, docket_core::herdr::Build>,
     holds: std::collections::BTreeMap<String, docket_core::pickup::Hold>,
@@ -535,6 +589,7 @@ impl Facts {
         };
         let mut facts = Self {
             reviews: None,
+            pulls_unknown: false,
             waits: std::collections::BTreeMap::new(),
             terminals,
             holds,
@@ -552,6 +607,7 @@ impl Facts {
             .any(|t| facts.base_pickup(t) == docket_core::pickup::Pickup::Unclaimed)
         {
             facts.reviews = reviews(&repo.root);
+            facts.pulls_unknown = facts.reviews.is_none();
         }
         Ok(facts)
     }
@@ -639,6 +695,7 @@ impl Facts {
     ) -> io::Result<Self> {
         let mut facts = Self {
             reviews: Some(evidence.pulls.clone()),
+            pulls_unknown: evidence.pulls_unknown,
             terminals: evidence.terminals.clone().unwrap_or_default(),
             holds: evidence.holds.cloned().unwrap_or_default(),
             unreadable_holds: repo.unreadable_hold_ids().cloned().collect(),
@@ -789,7 +846,8 @@ impl Facts {
         let reviewed = self
             .reviews
             .as_ref()
-            .is_some_and(|map| map.contains_key(&ticket.id));
+            .is_some_and(|map| map.contains_key(&ticket.id))
+            || (self.pulls_unknown && docket_core::pickup::pull_by_stage(ticket));
         docket_core::pickup::dispatch(
             turn,
             docket_core::pickup::building(ticket, hold, false),

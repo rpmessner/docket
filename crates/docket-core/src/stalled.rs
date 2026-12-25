@@ -252,6 +252,8 @@ pub struct Evidence<'a> {
     pub steps: &'a [steps::OwnerStep],
     pub holds: Option<&'a BTreeMap<String, Hold>>,
     pub pulls: BTreeMap<String, u64>,
+    /// The pull request read failed, so `pulls` is unknown rather than empty.
+    pub pulls_unknown: bool,
 }
 
 // Only a rescope has no wait target.
