@@ -13,7 +13,7 @@ labels: ["design"]
 created: 2026-12-25
 closed: null
 close_reason: null
-stage: "correct"
+stage: "review"
 ---
 
 ## For you
