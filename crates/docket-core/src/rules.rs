@@ -1,0 +1,553 @@
+//! One place that works out which stages and approvals apply to a ticket or pull request,
+//! and which rule decided each (project settings spec, decision 45). Pure: it reads no file,
+//! forge or checkout. Callers gather the facts; this function answers as data.
+//!
+//! A fact that does not exist yet at a stage is `Fact::NotYet`, which matches no risk.
+//! A fact that exists but cannot be read is `Fact::Unreadable`, which counts as a match
+//! (decision 8), so it can never loosen a rule.
+use serde::Serialize;
+
+/// The starting settings docket ships. Today's three project types are these three templates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Template {
+    Production,
+    Personal,
+    Prototyping,
+}
+
+/// How often a switchable step applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    Always,
+    /// Only when a risk on the project's checklist matches.
+    Risky,
+    Never,
+}
+
+/// What the owner's Go mark covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoScope {
+    EveryTicket,
+    /// An epic's mark covers its tickets.
+    Epics,
+    /// Bugs and chores that are not visual start alone; the rest follow `Epics`.
+    BugsAndChores,
+}
+
+/// Who picks among design options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DesignPick {
+    Owner,
+    Agent,
+}
+
+/// The project's risk checklist: which kinds of change count as risky.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Checklist {
+    pub visual: bool,
+    pub hard_to_undo: bool,
+    pub named_folders: bool,
+    pub new_dependency: bool,
+    /// Lines added plus removed above which a change is risky.
+    pub size_over: Option<u64>,
+}
+
+/// Every setting that decides a stage or an approval.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub go: GoScope,
+    pub design_pick: DesignPick,
+    pub design: When,
+    pub review: When,
+    /// Visual changes may skip review when `review` would skip them.
+    pub visual_skips_review: bool,
+    pub try_it: When,
+    pub approve: When,
+    pub checklist: Checklist,
+}
+
+impl Settings {
+    const CHECKLIST: Checklist = Checklist {
+        visual: true,
+        hard_to_undo: true,
+        named_folders: true,
+        new_dependency: true,
+        size_over: None,
+    };
+
+    #[must_use]
+    pub const fn template(template: Template) -> Self {
+        match template {
+            Template::Production => Self::from_factory_type(true, true),
+            Template::Personal => Self::from_factory_type(false, true),
+            Template::Prototyping => Self::from_factory_type(false, false),
+        }
+    }
+
+    /// Settings for a type of the factory's merge table, which says only whether the owner
+    /// approves and whether a review is needed. Every other setting is the templates' shared value.
+    #[must_use]
+    pub const fn from_factory_type(owner_approve: bool, review: bool) -> Self {
+        Self {
+            go: GoScope::Epics,
+            design_pick: DesignPick::Owner,
+            design: When::Always,
+            review: if review { When::Always } else { When::Never },
+            visual_skips_review: false,
+            try_it: When::Always,
+            approve: if owner_approve {
+                When::Always
+            } else {
+                When::Never
+            },
+            checklist: Self::CHECKLIST,
+        }
+    }
+}
+
+/// A fact about a change, which may not exist yet or may not be readable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fact<T = bool> {
+    /// Nothing at this stage can say yet. Never a match.
+    #[default]
+    NotYet,
+    /// It exists and cannot be read. A match.
+    Unreadable,
+    Known(T),
+}
+
+/// A ticket's type, as far as Go and the checklist care.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Bug,
+    Chore,
+    #[default]
+    Other,
+}
+
+/// What the ticket says. Available from the first stage on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ticket {
+    pub kind: Kind,
+    pub visual: bool,
+    pub hard_to_undo: bool,
+    pub in_epic: bool,
+}
+
+/// Whether evidence the merge needs exists at the evaluated head.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Evidence {
+    #[default]
+    NotYet,
+    Met,
+    Unmet,
+    Unreadable,
+}
+
+/// The change as it stands: the finished build's changes, then the pull request at merge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pull {
+    pub one_way: Fact,
+    pub named_folders: Fact,
+    pub new_dependency: Fact,
+    pub size: Fact<u64>,
+    pub gate: Evidence,
+    pub review: Evidence,
+}
+
+/// The stages a change can go through, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Stage {
+    Select,
+    Prepare,
+    Design,
+    Build,
+    Review,
+    TryIt,
+    Publish,
+    MergeApproval,
+    Integrate,
+    CloseOut,
+}
+
+/// The setting that decided an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Setting {
+    /// Not switchable: the stage always runs.
+    Fixed,
+    Go,
+    Design,
+    Review,
+    VisualReview,
+    TryIt,
+    Approve,
+    /// Decision 9: kept when Approve is never.
+    ProtectedAlways,
+}
+
+/// One checklist item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Risk {
+    Visual,
+    HardToUndo,
+    NamedFolders,
+    NewDependency,
+    Size,
+}
+
+/// Why a risk counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hit {
+    Matched,
+    /// The fact could not be read, which counts as a match.
+    Unreadable,
+}
+
+/// A checklist item that counted, and how.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Counted {
+    pub risk: Risk,
+    pub hit: Hit,
+}
+
+/// The rule that decided one answer: the setting, its value, and the risks that matched.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Why {
+    pub setting: Setting,
+    /// The setting's value in words: "always", "risky", "never", "visual only", ...
+    pub value: &'static str,
+    pub risks: Vec<Counted>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct StageAnswer {
+    pub stage: Stage,
+    pub applies: bool,
+    pub why: Why,
+}
+
+/// Whether the owner's Go mark starts this ticket by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Start {
+    /// The ticket needs its own Go mark.
+    OwnMark,
+    /// The mark on its epic covers it.
+    EpicMark,
+    /// A bug or chore that is not visual starts alone.
+    Alone,
+}
+
+/// What a merge may rest on when the owner's Approve is not needed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Allowance {
+    GateAndReview,
+    GateOnly,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ApprovalAnswer {
+    /// The owner's Approve is needed.
+    pub owner_needed: bool,
+    /// Every rule that asks for it; the strictest wins, so any one is enough.
+    pub because: Vec<Why>,
+    /// A review at the head is part of the merge's evidence.
+    pub review_needed: bool,
+    /// Set when the owner is not needed and the evidence is met.
+    pub without_owner: Option<Allowance>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Answer {
+    pub start: Start,
+    pub start_why: Why,
+    /// Who picks among design options; set only when the design stage applies.
+    pub design_pick: Option<DesignPick>,
+    pub stages: Vec<StageAnswer>,
+    pub approval: ApprovalAnswer,
+}
+
+impl Answer {
+    /// Whether `stage` applies.
+    #[must_use]
+    pub fn applies(&self, stage: Stage) -> bool {
+        self.stages
+            .iter()
+            .any(|answer| answer.stage == stage && answer.applies)
+    }
+}
+
+const fn word(when: When) -> &'static str {
+    match when {
+        When::Always => "always",
+        When::Risky => "risky",
+        When::Never => "never",
+    }
+}
+
+fn hit<T>(fact: Fact<T>, matches: impl FnOnce(T) -> bool) -> Option<Hit> {
+    match fact {
+        Fact::NotYet => None,
+        Fact::Unreadable => Some(Hit::Unreadable),
+        Fact::Known(value) => matches(value).then_some(Hit::Matched),
+    }
+}
+
+fn flag(fact: Fact) -> Option<Hit> {
+    hit(fact, |on| on)
+}
+
+/// The checklist items that match. `changes` is false for a stage that sees the ticket only.
+fn risks(checklist: Checklist, ticket: Ticket, pull: Option<&Pull>, changes: bool) -> Vec<Counted> {
+    let pull = pull.filter(|_| changes);
+    let mut found = Vec::new();
+    if checklist.visual && ticket.visual {
+        found.push(Counted {
+            risk: Risk::Visual,
+            hit: Hit::Matched,
+        });
+    }
+    if checklist.hard_to_undo {
+        let own = ticket.hard_to_undo.then_some(Hit::Matched);
+        if let Some(hit) = own.or_else(|| pull.and_then(|pull| flag(pull.one_way))) {
+            found.push(Counted {
+                risk: Risk::HardToUndo,
+                hit: hit,
+            });
+        }
+    }
+    if checklist.named_folders
+        && let Some(hit) = pull.and_then(|pull| flag(pull.named_folders))
+    {
+        found.push(Counted {
+            risk: Risk::NamedFolders,
+            hit: hit,
+        });
+    }
+    if checklist.new_dependency
+        && let Some(hit) = pull.and_then(|pull| flag(pull.new_dependency))
+    {
+        found.push(Counted {
+            risk: Risk::NewDependency,
+            hit: hit,
+        });
+    }
+    if let (Some(limit), Some(pull)) = (checklist.size_over, pull)
+        && let Some(hit) = hit(pull.size, |lines| lines > limit)
+    {
+        found.push(Counted {
+            risk: Risk::Size,
+            hit: hit,
+        });
+    }
+    found
+}
+
+/// A switchable stage: `when`, narrowed by the checklist when it is `Risky`.
+fn decide(setting: Setting, when: When, found: Vec<Counted>) -> (bool, Why) {
+    let applies = match when {
+        When::Always => true,
+        When::Never => false,
+        When::Risky => !found.is_empty(),
+    };
+    let risks = if when == When::Risky {
+        found
+    } else {
+        Vec::new()
+    };
+    (
+        applies,
+        Why {
+            setting,
+            value: word(when),
+            risks,
+        },
+    )
+}
+
+fn fixed(stage: Stage) -> StageAnswer {
+    StageAnswer {
+        stage,
+        applies: true,
+        why: Why {
+            setting: Setting::Fixed,
+            value: "always",
+            risks: Vec::new(),
+        },
+    }
+}
+
+fn visual_only(ticket: Ticket, stage: Stage, setting: Setting) -> Option<StageAnswer> {
+    (!ticket.visual).then(|| StageAnswer {
+        stage,
+        applies: false,
+        why: Why {
+            setting,
+            value: "visual only",
+            risks: Vec::new(),
+        },
+    })
+}
+
+fn switchable(stage: Stage, (applies, why): (bool, Why)) -> StageAnswer {
+    StageAnswer {
+        stage,
+        applies,
+        why,
+    }
+}
+
+fn start(settings: &Settings, ticket: Ticket) -> (Start, Why) {
+    let (start, value) = match settings.go {
+        GoScope::EveryTicket => (Start::OwnMark, "every ticket"),
+        GoScope::BugsAndChores
+            if matches!(ticket.kind, Kind::Bug | Kind::Chore) && !ticket.visual =>
+        {
+            (Start::Alone, "bugs and chores start alone")
+        }
+        GoScope::Epics | GoScope::BugsAndChores if ticket.in_epic => {
+            (Start::EpicMark, "epics cover their tickets")
+        }
+        GoScope::Epics | GoScope::BugsAndChores => (Start::OwnMark, "epics cover their tickets"),
+    };
+    (
+        start,
+        Why {
+            setting: Setting::Go,
+            value,
+            risks: Vec::new(),
+        },
+    )
+}
+
+fn approval(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> ApprovalAnswer {
+    let found = risks(settings.checklist, ticket, pull, true);
+    let mut because = Vec::new();
+    if settings.approve == When::Always {
+        because.push(Why {
+            setting: Setting::Approve,
+            value: "always",
+            risks: Vec::new(),
+        });
+    }
+    if settings.approve == When::Risky && !found.is_empty() {
+        because.push(Why {
+            setting: Setting::Approve,
+            value: "risky",
+            risks: found,
+        });
+    }
+    // Decision 9: with Approve on never, a one-way change and a change to protected folders
+    // still need it, and so does a change whose files cannot be read.
+    let always = pull
+        .map(|pull| {
+            [
+                (Risk::HardToUndo, pull.one_way),
+                (Risk::NamedFolders, pull.named_folders),
+            ]
+            .into_iter()
+            .filter_map(|(risk, fact)| flag(fact).map(|hit| Counted { risk, hit }))
+            .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if settings.approve == When::Never && !always.is_empty() {
+        because.push(Why {
+            setting: Setting::ProtectedAlways,
+            value: "always",
+            risks: always,
+        });
+    }
+    let review_needed = settings.review != When::Never;
+    let owner_needed = !because.is_empty();
+    let evidence = pull.is_some_and(|pull| {
+        pull.gate == Evidence::Met && (!review_needed || pull.review == Evidence::Met)
+    });
+    ApprovalAnswer {
+        owner_needed,
+        because,
+        review_needed,
+        without_owner: (!owner_needed && evidence).then_some(if review_needed {
+            Allowance::GateAndReview
+        } else {
+            Allowance::GateOnly
+        }),
+    }
+}
+
+/// What applies to `ticket` under `settings`, and for a pull request, what it needs to merge.
+#[must_use]
+pub fn answer(settings: &Settings, ticket: Ticket, pull: Option<&Pull>) -> Answer {
+    let (start, start_why) = start(settings, ticket);
+    let ticket_only = risks(settings.checklist, ticket, pull, false);
+    let changes = risks(settings.checklist, ticket, pull, true);
+    let design = visual_only(ticket, Stage::Design, Setting::Design).unwrap_or_else(|| {
+        switchable(
+            Stage::Design,
+            decide(Setting::Design, settings.design, ticket_only),
+        )
+    });
+    // Review for a visual change has its own switch: it stays on unless the owner allows a skip.
+    let review = if ticket.visual && !settings.visual_skips_review {
+        StageAnswer {
+            stage: Stage::Review,
+            applies: true,
+            why: Why {
+                setting: Setting::VisualReview,
+                value: "always",
+                risks: Vec::new(),
+            },
+        }
+    } else {
+        switchable(
+            Stage::Review,
+            decide(Setting::Review, settings.review, changes.clone()),
+        )
+    };
+    let try_it = visual_only(ticket, Stage::TryIt, Setting::TryIt).unwrap_or_else(|| {
+        switchable(
+            Stage::TryIt,
+            decide(Setting::TryIt, settings.try_it, changes),
+        )
+    });
+    let approval = approval(settings, ticket, pull);
+    let approve = StageAnswer {
+        stage: Stage::MergeApproval,
+        applies: approval.owner_needed,
+        why: approval.because.first().cloned().unwrap_or(Why {
+            setting: Setting::Approve,
+            value: word(settings.approve),
+            risks: Vec::new(),
+        }),
+    };
+    Answer {
+        start,
+        start_why,
+        design_pick: design.applies.then_some(settings.design_pick),
+        stages: vec![
+            fixed(Stage::Select),
+            fixed(Stage::Prepare),
+            design,
+            fixed(Stage::Build),
+            review,
+            try_it,
+            fixed(Stage::Publish),
+            approve,
+            fixed(Stage::Integrate),
+            fixed(Stage::CloseOut),
+        ],
+        approval,
+    }
+}
+
+#[cfg(test)]
+mod tests;

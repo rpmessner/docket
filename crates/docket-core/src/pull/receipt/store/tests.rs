@@ -1,4 +1,5 @@
 use super::*;
+use crate::pull::receipt::ChangeCheck;
 use crate::pull::records::ChangedFile;
 use std::{io::Write as _, process::Command};
 

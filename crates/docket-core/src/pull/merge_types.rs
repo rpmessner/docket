@@ -4,7 +4,10 @@ use super::{
     records::FileList,
     valid_head,
 };
-use crate::Repository;
+use crate::{
+    Repository,
+    rules::{self, Allowance, Evidence as Met, Fact, Settings, Stage, Ticket, When},
+};
 use serde::Deserialize;
 use std::{fs, io, path::Path, time::Duration};
 use yaml_rust2::YamlLoader;
@@ -16,18 +19,11 @@ pub(super) const SKILLS_ORIGIN: &str = "rpmessner/skills";
 
 #[derive(Debug)]
 pub(super) struct Policy {
-    rule: Rule,
+    settings: Settings,
     protected: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Rule {
-    GateAndReview,
-    GateOnly,
-}
-
 pub(super) struct FactoryPolicy {
-    owner_approve: bool,
     policy: Policy,
 }
 
@@ -144,11 +140,7 @@ impl FactoryPolicy {
         if !matches!(rule["gate"].as_str()?, "full" | "builds-and-tests") {
             return None;
         }
-        let rule = if rule["review"].as_bool()? {
-            Rule::GateAndReview
-        } else {
-            Rule::GateOnly
-        };
+        let settings = Settings::from_factory_type(owner_approve, rule["review"].as_bool()?);
         for path in config["protectedPaths"].as_vec()? {
             protected.push(path.as_str()?.to_owned());
         }
@@ -156,23 +148,25 @@ impl FactoryPolicy {
             .iter()
             .all(|path| path_valid(path.strip_suffix('/').unwrap_or(path)))
             .then_some(Self {
-                owner_approve,
-                policy: Policy { rule, protected },
+                policy: Policy {
+                    settings,
+                    protected,
+                },
             })
     }
 
     pub(super) fn into_typed(self) -> Option<Policy> {
-        (!self.owner_approve).then_some(self.policy)
+        (self.policy.settings.approve != When::Always).then_some(self.policy)
     }
 
-    pub(super) const fn needs_review(&self) -> bool {
+    pub(super) fn needs_review(&self) -> bool {
         self.policy.needs_review()
     }
 }
 
 impl Policy {
-    pub(super) const fn needs_review(&self) -> bool {
-        matches!(self.rule, Rule::GateAndReview)
+    pub(super) fn needs_review(&self) -> bool {
+        rules::answer(&self.settings, Ticket::default(), None).applies(Stage::Review)
     }
 
     /// Safety requires a readable door and complete files. Check both sides of renames.
@@ -231,7 +225,7 @@ pub(super) struct Evidence<'a> {
     pub(super) policy: &'a Policy,
     pub(super) gate_head: &'a str,
     pub(super) review_clean: bool,
-    pub(super) changes_allowed: bool,
+    pub(super) changes: ChangeCheck,
 }
 
 /// Owner (exact or carried) wins. Otherwise the type may approve the *current* head,
@@ -246,13 +240,30 @@ pub(super) fn verdict(
         Err(reason @ (Verdict::Missing | Verdict::Stale)) => reason,
         Err(reason) => return Err(reason),
     };
-    let Some(evidence) = evidence.filter(|e| e.changes_allowed && e.gate_head == head) else {
+    let Some(evidence) = evidence else {
         return Err(refused);
     };
-    match evidence.policy.rule {
-        Rule::GateAndReview if evidence.review_clean => Ok(Allowed::Personal),
-        Rule::GateOnly => Ok(Allowed::Prototyping),
-        Rule::GateAndReview => Err(refused),
+    let met = |met| if met { Met::Met } else { Met::Unmet };
+    // The new-dependency and size facts are not read yet, so they match no risk.
+    let (one_way, named_folders) = match evidence.changes {
+        ChangeCheck::Clear => (Fact::Known(false), Fact::Known(false)),
+        ChangeCheck::OneWay => (Fact::Known(true), Fact::Known(false)),
+        ChangeCheck::ProtectedPath => (Fact::Known(false), Fact::Known(true)),
+        ChangeCheck::Unreadable => (Fact::Known(false), Fact::Unreadable),
+    };
+    let pull = rules::Pull {
+        one_way,
+        named_folders,
+        gate: met(evidence.gate_head == head),
+        review: met(evidence.review_clean),
+        ..rules::Pull::default()
+    };
+    // A merge rests on the project's rules only after the owner's Approve is out of the way.
+    let answer = rules::answer(&evidence.policy.settings, Ticket::default(), Some(&pull));
+    match answer.approval.without_owner {
+        Some(Allowance::GateAndReview) => Ok(Allowed::Personal),
+        Some(Allowance::GateOnly) => Ok(Allowed::Prototyping),
+        None => Err(refused),
     }
 }
 

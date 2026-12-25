@@ -1,7 +1,7 @@
 use super::{
-    BaseFreshness, ChangeCheck, CheckStatus, LiveCheck, MergeEvaluation, ProjectType, Provenance,
-    ReceiptV2, Refused, Requirement, ReviewRouting, TrustSource, TypedPolicy, Verdict,
-    decode_with_trust, pull_identity, valid_head,
+    BaseFreshness, CheckStatus, LiveCheck, MergeEvaluation, ProjectType, Provenance, ReceiptV2,
+    Refused, Requirement, ReviewRouting, TrustSource, TypedPolicy, Verdict, decode_with_trust,
+    pull_identity, valid_head,
 };
 use crate::{
     Repository,
@@ -584,7 +584,7 @@ impl<'a> Store<'a> {
                     ""
                 },
                 review_clean: review == Some(Requirement::Satisfied),
-                changes_allowed: changes == ChangeCheck::Clear,
+                changes,
             }),
         )
     }

@@ -1,6 +1,7 @@
 //! docket-n0r.1: today's answers, saved before the rules moved behind `rules::answer`.
 //! `tests/fixtures/rules-baseline.txt` holds one line per case; every line must keep its answer.
 use super::*;
+use crate::rules::Template;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -11,12 +12,12 @@ const FIXTURE: &str = concat!(
 
 fn policy(kind: &str) -> Option<Policy> {
     let rule = match kind {
-        "personal" => Rule::GateAndReview,
-        "prototyping" => Rule::GateOnly,
+        "personal" => Settings::template(Template::Personal),
+        "prototyping" => Settings::template(Template::Prototyping),
         _ => return None,
     };
     Some(Policy {
-        rule,
+        settings: rule,
         protected: Vec::new(),
     })
 }
@@ -62,7 +63,11 @@ fn verdict_lines() -> Vec<String> {
                                 _ => "",
                             },
                             review_clean: review == "clean",
-                            changes_allowed: changes == "clear",
+                            changes: if changes == "clear" {
+                                ChangeCheck::Clear
+                            } else {
+                                ChangeCheck::ProtectedPath
+                            },
                         });
                         let answer = verdict(approval.clone(), HEAD, evidence);
                         lines.push(format!(
@@ -77,26 +82,34 @@ fn verdict_lines() -> Vec<String> {
     lines
 }
 
-/// The stages a ticket goes through after `prepare`, from the factory blueprint's routes:
-/// design only for a visual change, review unless routing says it is not required for a
-/// non-visual change, try-it for a visual change that passed review.
+/// The stages a ticket goes through after `prepare`, as `rules::answer` gives them for the
+/// project's settings. The saved lines come from the blueprint's routes as dispatch followed
+/// them: design only for a visual change, review unless routing said it was not required
+/// for a non-visual change, try-it for a visual change.
 fn stage_lines() -> Vec<String> {
     let mut lines = Vec::new();
-    for kind in ["production", "personal", "prototyping"] {
-        let needs_review = policy(kind).is_none_or(|policy| policy.needs_review());
+    for (kind, template) in [
+        ("production", Template::Production),
+        ("personal", Template::Personal),
+        ("prototyping", Template::Prototyping),
+    ] {
         for visual in [false, true] {
-            let mut stages = Vec::new();
-            if visual {
-                stages.push("design");
-            }
-            stages.push("build");
-            if needs_review || visual {
-                stages.push("review");
-            }
-            if visual {
-                stages.push("try-it");
-            }
-            stages.push("publish");
+            let ticket = Ticket {
+                visual,
+                ..Ticket::default()
+            };
+            let answer = rules::answer(&Settings::template(template), ticket, None);
+            let stages: Vec<_> = [
+                (Stage::Design, "design"),
+                (Stage::Build, "build"),
+                (Stage::Review, "review"),
+                (Stage::TryIt, "try-it"),
+                (Stage::Publish, "publish"),
+            ]
+            .into_iter()
+            .filter(|(stage, _)| answer.applies(*stage))
+            .map(|(_, name)| name)
+            .collect();
             lines.push(format!(
                 "stages type={kind} visual={} => {}",
                 if visual { "yes" } else { "no" },
