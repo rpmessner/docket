@@ -720,7 +720,10 @@ echo 'GraphQL: API rate limit already exceeded' >&2; exit 1"#,
             deadline.checked_sub(Duration::from_secs(1)).unwrap()
         ));
     }
-    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "pr\napi\n");
+    assert_eq!(
+        fs::read_to_string(root.join("calls")).unwrap(),
+        "pr\napi\napi\n"
+    );
     stub(root, "echo $1 >> calls; echo '[]'");
     assert!(cache.request_at(Trigger::Tick, now, deadline));
     let rows = fetch(
@@ -733,7 +736,7 @@ echo 'GraphQL: API rate limit already exceeded' >&2; exit 1"#,
     assert_eq!(cache.error, None);
     assert_eq!(
         fs::read_to_string(root.join("calls")).unwrap(),
-        "pr\napi\npr\n"
+        "pr\napi\napi\npr\n"
     );
 }
 
@@ -822,8 +825,11 @@ fn secondary_limit_pauses_other_checkouts_and_reads_the_quota_only_for_the_log()
     );
     // A job already queued on the worker must check again before starting gh.
     assert!(poll().is_err());
-    // One quota read for the log; it does not set the delay (`Retry-After` does).
-    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "pr\napi\n");
+    // Two reads for the log (quota, refused bucket); it does not set the delay (`Retry-After` does).
+    assert_eq!(
+        fs::read_to_string(root.join("calls")).unwrap(),
+        "pr\napi\napi\n"
+    );
     assert!(!other.request_at(
         Trigger::Enter,
         now,
@@ -846,7 +852,7 @@ fn secondary_limit_pauses_other_checkouts_and_reads_the_quota_only_for_the_log()
     assert_eq!(cache.rows.unwrap().len(), 1);
     assert_eq!(
         fs::read_to_string(root.join("calls")).unwrap(),
-        "pr\napi\npr\n"
+        "pr\napi\napi\npr\n"
     );
 }
 
@@ -1169,6 +1175,7 @@ struct Line {
     message: String,
     retry_after: Option<i64>,
     rate_limit: Option<String>,
+    refused: Option<String>,
 }
 
 fn refusal_lines(dir: &Path) -> Vec<Line> {
@@ -1190,7 +1197,8 @@ fn a_primary_refusal_logs_githubs_message_and_both_quotas() {
     stub(
         &root,
         &format!(
-            r#"if [ "$1" = api ]; then echo '{{"resources":{{"graphql":{{"limit":5000,"used":5000,"remaining":0,"reset":{reset}}},"core":{{"limit":5000,"used":12,"remaining":4988,"reset":77}}}}}}'; exit; fi
+            r#"if [ "$1" = api ] && [ "$2" = graphql ]; then printf 'HTTP/2.0 200 OK\nX-Ratelimit-Resource: graphql\nX-Ratelimit-Used: 5000\nX-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: 18\n\n{{"errors":[{{"type":"RATE_LIMIT","code":"graphql_rate_limit"}}]}}'; exit; fi
+if [ "$1" = api ]; then echo '{{"resources":{{"graphql":{{"limit":5000,"used":5000,"remaining":0,"reset":{reset}}},"core":{{"limit":5000,"used":12,"remaining":4988,"reset":77}}}}}}'; exit; fi
 echo 'GraphQL: API rate limit already exceeded for user ID 42.' >&2; exit 1"#
         ),
     );
@@ -1218,6 +1226,12 @@ echo 'GraphQL: API rate limit already exceeded for user ID 42.' >&2; exit 1"#
         "API rate limit already exceeded for user ID 42."
     );
     assert_eq!(lines[0].retry_after, None);
+    assert_eq!(
+        lines[0].refused.as_deref(),
+        Some(
+            "resource=graphql used=5000 remaining=0 reset=18 type=RATE_LIMIT code=graphql_rate_limit"
+        )
+    );
     assert_eq!(
         lines[0].rate_limit.as_deref(),
         Some(

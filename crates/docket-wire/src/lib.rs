@@ -367,6 +367,9 @@ pub enum Detail {
         retry_after: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         rate_limit: Option<String>,
+        /// The refused response's own `X-Ratelimit-*` headers and error type/code.
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        refused: Option<String>,
     },
     /// A coordinator notice (approval or question answer) was delivered.
     /// `subject` names the question id or pull URL; never the notice text.

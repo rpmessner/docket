@@ -195,6 +195,7 @@ fn log_refusal(store: &Store<'_>, stderr: &[u8]) {
             message: refusal.message,
             retry_after: refusal.retry_after,
             rate_limit: snapshot.map(|s| s.summary()),
+            refused: forge::refusal::refused_bucket(store.checkout(), None),
         },
     ));
 }

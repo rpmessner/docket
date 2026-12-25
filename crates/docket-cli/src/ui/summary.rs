@@ -65,12 +65,16 @@ fn action(record: &Record, repo: &str) -> Option<String> {
             message,
             retry_after,
             rate_limit,
+            refused,
         } => {
             let after = retry_after.map_or_else(String::new, |s| format!(" (retry-after {s}s)"));
             let quota = rate_limit
                 .as_ref()
                 .map_or_else(String::new, |q| format!(" [{q}]"));
-            format!("GitHub refused a read: {message}{after}{quota}")
+            let refused = refused
+                .as_ref()
+                .map_or_else(String::new, |r| format!(" refused: {r}"));
+            format!("GitHub refused a read: {message}{after}{refused}{quota}")
         }
         Detail::RelaunchFailed { reason } => format!("could not relaunch: {reason}"),
         Detail::NoticeSent { subject } => format!("notice delivered: {subject}"),

@@ -132,6 +132,72 @@ pub fn snapshot(root: &Path, path: Option<&OsStr>) -> Option<Snapshot> {
         .then(|| Snapshot::parse(&output.stdout))?
 }
 
+/// The bucket that refused, as its own response says. `gh api rate_limit` can describe
+/// another bucket, so a tiny GraphQL query is sent with `-i` and only the
+/// `X-Ratelimit-*` headers and the error's `type`/`code` are kept. Costs one point,
+/// or none when the points are spent (the refusal carries the same headers).
+#[must_use]
+pub fn refused_bucket(root: &Path, path: Option<&OsStr>) -> Option<String> {
+    let Ok(output) = docket_platform::checkout::run(
+        root,
+        path,
+        Duration::from_secs(5),
+        65_536,
+        command(&["api", "graphql", "-i", "-f", "query={viewer{login}}"]),
+    ) else {
+        return None;
+    };
+    bucket_of(&output.stdout)
+}
+
+#[derive(serde::Deserialize)]
+struct Body {
+    #[serde(default)]
+    errors: Vec<Error>,
+}
+#[derive(serde::Deserialize)]
+struct Error {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    code: Option<String>,
+}
+
+fn bucket_of(reply: &[u8]) -> Option<String> {
+    let Ok(text) = std::str::from_utf8(reply) else {
+        return None;
+    };
+    let (head, body) = text
+        .split_once("\n\n")
+        .or_else(|| text.split_once("\r\n\r\n"))?;
+    let mut parts = Vec::new();
+    for key in ["resource", "limit", "used", "remaining", "reset"] {
+        let want = format!("x-ratelimit-{key}:");
+        let found = head.lines().find_map(|line| {
+            let lower = line.to_ascii_lowercase();
+            lower.starts_with(&want).then(|| {
+                let (_, value) = line.split_once(':').unwrap_or_default();
+                value.trim().chars().take(40).collect::<String>()
+            })
+        });
+        if let Some(value) = found {
+            parts.push(format!("{key}={value}"));
+        }
+    }
+    if let Ok(Body { errors }) = serde_json::from_str::<Body>(body.trim())
+        && let Some(error) = errors.first()
+    {
+        for (key, value) in [("type", &error.kind), ("code", &error.code)] {
+            if let Some(value) = value {
+                parts.push(format!(
+                    "{key}={}",
+                    value.chars().take(60).collect::<String>()
+                ));
+            }
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,6 +218,18 @@ mod tests {
         assert!(!r.secondary);
         assert_eq!(r.retry_after, None);
         assert_eq!(parse(b"dial tcp: no such host"), None);
+    }
+
+    #[test]
+    fn refused_bucket_keeps_only_quota_headers_and_the_error_kind() {
+        let reply = b"HTTP/2.0 200 OK\nAuthorization: token SECRET\nX-Ratelimit-Resource: graphql\nX-Ratelimit-Used: 5000\nX-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: 1766680000\n\n{\"errors\":[{\"type\":\"RATE_LIMIT\",\"code\":\"graphql_rate_limit\",\"message\":\"x\"}]}";
+        let line = bucket_of(reply).unwrap();
+        assert_eq!(
+            line,
+            "resource=graphql used=5000 remaining=0 reset=1766680000 type=RATE_LIMIT code=graphql_rate_limit"
+        );
+        assert!(!line.contains("SECRET"));
+        assert_eq!(bucket_of(b"nothing"), None);
     }
 
     #[test]

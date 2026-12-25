@@ -112,6 +112,7 @@ fn log_refusal(
     repo: &Repo,
     refusal: &forge::refusal::Refusal,
     snapshot: Option<&forge::refusal::Snapshot>,
+    refused: Option<String>,
 ) {
     let Ok(dir) = dir else {
         return;
@@ -120,6 +121,7 @@ fn log_refusal(
         message: refusal.message.clone(),
         retry_after: refusal.retry_after,
         rate_limit: snapshot.map(forge::refusal::Snapshot::summary),
+        refused,
     };
     if let Err(error) =
         docket_wire::journal::record(&dir, "pulls", Some(repo.slug().to_owned()), detail)
@@ -153,7 +155,15 @@ pub(super) fn list(
             generation,
             &reply.stderr,
             || forge::refusal::snapshot(root, path),
-            |refusal, snapshot| log_refusal(limit.journal(), repo, refusal, snapshot),
+            |refusal, snapshot| {
+                log_refusal(
+                    limit.journal(),
+                    repo,
+                    refusal,
+                    snapshot,
+                    forge::refusal::refused_bucket(root, path),
+                );
+            },
         )
     {
         return Err(LIMITED);
