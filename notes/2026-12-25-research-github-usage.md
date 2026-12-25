@@ -4,13 +4,17 @@ Ticket docket-zoc. Read-only audit; nothing was changed.
 
 ## Measurement status
 
-**Nothing was measured live.** The build shell has no GitHub login (`gh auth status`: not logged in; no `GH_TOKEN`), so `gh api rate_limit` and `gh api repos/.../actions/runs` could not be called. The audit spent **0 API points**. I did not look for a token elsewhere.
+The build shell has no GitHub login (`gh auth status`: not logged in; no `GH_TOKEN`), so this build measured nothing itself and spent **0 API points**. Round 2 adds measurements the coordinator took with its logged-in `gh` (REST only).
 
-What this note has instead:
+Sources:
 
-- **Read from code**: which calls each caller makes, and how often (`crates/docket-window/src/pulls/*.rs`, `crates/docket-core/src/forge.rs`, dispatch scripts, systemd units, workflow files).
+- **Measured by the coordinator, 2026-12-25** (`gh api rate_limit`, `.resources.graphql.used`): 2,034 at 17:57:19 UTC, 2,058 at 17:58:14 UTC. That is 24 points in 55 s, **about 26/min or ~1,570/hr**; the window resets at 18:05:06 UTC. At that time exactly **one** `docket ui` process was running (`pgrep -fa 'docket ui'`). Coordinators and build sessions on the machine share the account; their share is **not separated** from the window's.
+- **Measured by the coordinator** (`actions/runs?created=>=2026-11-25`): ui-o-matic 0 runs; we_go_next_dev 31 runs (18 `pull_request`, 13 `push`). Minutes: **not measured**.
 - **Observed by the owner** (ticket docket-zoc, 12:34–12:39 EST): points used rose 1,181 → 1,325 in five minutes, about 29 points/min or about 1,730/hr extrapolated.
-- **Estimates** are marked as such. Per-hour numbers below are call counts, not points.
+- **Read from code**: which calls each caller makes, and how often (`crates/docket-window/src/pulls/*.rs`, `crates/docket-core/src/forge.rs`, dispatch scripts, systemd units, workflow files).
+- **Estimates** are marked as such. Per-hour call counts from code are calls, not points.
+
+The two independent point rates (26/min and 29/min) agree with each other and with the code estimate below.
 
 ## Which projects
 
@@ -40,9 +44,9 @@ Per-read extras, per open pull request that changed:
 - `merge_info::Reader` (`merge_info.rs:134`): `gh pr view --json ...statusCheckRollup` (GraphQL) plus `pulls/N/files` pages (REST) for type-rule checks.
 - `ahead` (`forge.rs`): one REST compare, on demand.
 
-Calls per hour (code-derived): **60 list reads per eligible repo per running window**. With the 6 repos that have a GitHub remote and are not skipped (docket, skills, dotfiles, form-engine, we_go_next_dev, foreman) that is up to **360 GraphQL queries/hour per window process**. Every window process has its own `Cache` and its own `RateLimit`, so N windows (and the coordinator/chat windows) multiply this. The number of windows running on 2026-12-25 is **not measured**.
+Calls per hour (code-derived): **60 list reads per eligible repo per running window**. With the 6 repos that have a GitHub remote and are not skipped (docket, skills, dotfiles, form-engine, we_go_next_dev, foreman) that is up to **360 GraphQL queries/hour per window process**. Every window process has its own `Cache` and its own `RateLimit`, so N windows multiply this.
 
-Consistency check: 29 points/min over 360 queries/hr (6 per minute) is about 5 points per query, plausible for repos with one or two open PRs. This fits the code but does not prove which windows or repos did it.
+**Measured:** one window was running (coordinator, 17:57–17:58 UTC) and the account used ~26 points/min, ~1,570/hr. Against 360 queries/hr that is about **4.4 points per query** (arithmetic on the two measurements above), plausible for repos with one or two open PRs. So **a single window alone holds a steady ~1,500 points/hr, about 30% of the 5,000/hr allowance**, before any coordinator, build session or hand-run `gh` is added. How much of the 26/min was the window and how much other sessions was **not separated**; the match with the code estimate suggests the window is most of it, but that is inference. Which repos contribute what is not measured.
 
 ## Other callers
 
@@ -59,26 +63,26 @@ Consistency check: 29 points/min over 360 queries/hr (6 per minute) is about 5 p
 
 ## Actions: last 30 days
 
-**Not measured** (no GitHub access). Workflow files read:
+Run counts measured by the coordinator (REST `actions/runs?created=>=2026-11-25`, 2026-12-25). **Minutes are not measured.** Workflow files read:
 
-- **we_go_next_dev `ci.yml`**: triggers `pull_request` (every push to every PR) and `push` to `main`. One `ubuntu-latest` job `quality` with a Postgres service, BEAM, Zig and Codex CLI setup, then Elixir build and tests. Heavy per run (minutes with a cold toolchain); the run count follows PR pushes. The repo is parked in docket, so activity should be low.
-- **ui-o-matic `check.yml`**: triggers `push` (every branch, no filter) **and** `pull_request`, so every push to a PR branch runs the job twice. One `ubuntu-latest` job: `apt-get install luajit`, Lua 5.1 and LuaRocks setup, `luarocks install busted luacheck`, `scripts/check.sh`, summary, artifact upload. Probably 2–4 minutes per run, doubled.
+- **we_go_next_dev `ci.yml`**: **31 runs in 30 days (18 `pull_request`, 13 `push`)**. Triggers `pull_request` and `push` to `main`. One `ubuntu-latest` job `quality` with a Postgres service, BEAM, Zig and Codex CLI setup, then Elixir build and tests. Heavy per run (minutes with a cold toolchain, unmeasured); about one run a day. Not a quota concern for the API.
+- **ui-o-matic `check.yml`**: **0 runs in 30 days.** Triggers `push` (every branch, no filter) **and** `pull_request`, so a push to a PR branch would run the job twice, but nothing has pushed. Low priority.
 - docket, skills, dotfiles, form-engine, foreman, gw2, wow-addons: no `.github/workflows/` in the local checkouts. Local checkout state at this date may differ from GitHub's default branch; not checked remotely.
 
 Actions minutes are not GraphQL or REST quota. They do not explain the GraphQL refusal.
 
 ## Ranking
 
-By estimated impact on the shared account's GraphQL allowance (code-derived; no points measured):
+By estimated impact on the shared account's GraphQL allowance. Per-project points are not separated; the measured total for one window plus other sessions was ~1,570/hr (~26/min, coordinator, 17:57–17:58 UTC). Per-repo cells are code-derived call counts:
 
-| # | Project | GraphQL/hr per window (estimated) | REST | Actions (30 d) |
+| # | Project | GraphQL/hr per window (estimated) | REST | Actions runs, 30 d (coordinator, REST) |
 |---|---|---|---|---|
 | 1 | docket (baseline; most open PRs, per-row detail reads) | 60 list reads plus per-PR detail reads | compare/files on change | not measured, no workflow |
 | 2 | skills | 60 list reads | few | not measured, no workflow |
 | 3 | dotfiles | 60 list reads | few | not measured, no workflow |
 | 4 | form-engine | 60 list reads | few | not measured, no workflow |
-| 5 | we_go_next_dev (parked, still ticking) | 60 list reads | few | not measured; `ci.yml` heavy per run |
-| 6 | ui-o-matic | 60 list reads if registered | few | not measured; `check.yml` doubled |
+| 5 | we_go_next_dev (parked, still ticking) | 60 list reads | few | 31 runs (18 pull_request, 13 push); minutes not measured |
+| 6 | ui-o-matic | 60 list reads if registered | few | 0 runs; `check.yml` would double on PR pushes |
 | 7 | foreman (old) | 60 list reads | few | not measured, no workflow |
 
 Order inside a tier cannot be established without open-PR counts per repo, which I could not read. The ranking above rests on the assumption that docket has the most open PRs; **treat it as a hypothesis**. The heavy item is the mechanism, not any one project: every eligible repo costs the same per-read floor, regardless of whether its pull requests screen is open, and parked repos still tick.
@@ -92,7 +96,7 @@ Order inside a tier cannot be established without open-PR counts per repo, which
 
 Candidates, most likely first:
 
-1. **A secondary (burst) limit**, reported with the primary-limit wording. GraphQL secondary limits count points per minute and concurrent requests; `rate_limit` only reports the hourly primary budget, so it can show points left while a per-minute cap is hit. Fit: every window starts all repos at once (`Trigger::Startup` fan-out, up to 6 queries of up to 1,000 rows with nested connections), and several windows share the account. Against: 29 points/min average is far below the documented per-minute figure, so it needs bursts or a larger multiplier than the average shows. Evidence for the burst is **missing**: the first error time and per-minute spend were not recorded.
+1. **A secondary (burst) limit**, reported with the primary-limit wording. GraphQL secondary limits count points per minute and concurrent requests; `rate_limit` only reports the hourly primary budget, so it can show points left while a per-minute cap is hit. Fit: every window starts all repos at once (`Trigger::Startup` fan-out, up to 6 queries of up to 1,000 rows with nested connections), and coordinators and builds share the account. Against: the measured average is only ~26–29 points/min with **one** window running (round 2), far below the documented per-minute figure, so it needs bursts from other sessions or a larger multiplier than the average shows; and multiple windows are ruled out as the day's cause at least at 17:57 UTC. Evidence for the burst is **missing**: the first error time and per-minute spend were not recorded.
 2. **A different token or user than the one `rate_limit` reported** (for example `GH_TOKEN` in one window and keyring auth in another). Not checked.
 3. **`rate_limit` lagging the live counter.** Possible, not supported by anything here.
 
@@ -103,10 +107,11 @@ To settle it, sample `gh api rate_limit -i` (headers `x-ratelimit-resource`, `re
 1. **Record why GitHub refused a read.** For you: when the window gets a rate-limit refusal it writes the exact GitHub message, `retry-after`, and a `rate_limit` snapshot to one log line, so the next refusal can be explained instead of guessed. How to check: force a refusal in a test double and see the line; the existing throttle tests stay green. Evidence: this audit's "Unknown" above.
 2. **Stop ticking pull lists for repos nobody is looking at.** For you: parked repos and repos whose Pull requests screen is closed stop reading every minute, cutting the baseline per window. How to check: with a parked repo and no pulls screen open, a window makes no `gh pr list` call for 10 minutes; opening the screen reads at once. Evidence: `fetch_pulls` ticks every repo; parked is skipped only for manual (`pulls.rs:450-460`).
 3. **Make the pull list read cheaper.** For you: the list asks for check rollups and file lists for every open pull request each minute; fetch them only for pull requests whose head changed. How to check: with one open PR, points per read (before/after `rate_limit`) drop; row details unchanged. Evidence: `forge.rs:172` field list, 1,000-row limit.
-4. **Share one reader across windows.** For you: several windows share one quota, so a second window should reuse the first's recent read instead of repeating it. How to check: two windows open, calls per hour equal one window's. Evidence: each window has its own `Cache` and `RateLimit`; window count on the day not measured. Larger design change; decide after tickets 1–3 show whether it is needed.
-5. **Stop double CI runs in ui-o-matic.** For you: `check.yml` runs on both `push` and `pull_request`, so each pushed PR branch builds twice. How to check: a push to a PR branch makes one run. Evidence: workflow `on:` block. Needs the repo owner's approval since it changes a workflow outside docket.
-6. **Take a measured baseline once `gh` is logged in.** For you: this audit could not measure points or Actions minutes; one session with `gh` access records `rate_limit` before and after a minute of idle windows, and `actions/runs` totals for the last 30 days for we_go_next_dev and ui-o-matic. How to check: the numbers replace the "not measured" cells here. Evidence: this note's measurement status.
+4. **Share one reader across windows (low; defer).** For you: several windows share one quota, so a second window would reuse the first's recent read. How to check: two windows open, calls per hour equal one window's. Evidence: each window has its own `Cache` and `RateLimit`. Measured 2026-12-25: only one window was running, so this did **not** cause today's refusals. Only worth doing if tickets 2–3 leave two windows above budget.
+5. **Dropped: ui-o-matic double CI.** `check.yml` triggers on `push` and `pull_request`, but it had 0 runs in 30 days (coordinator, REST). Nothing to save; note only.
+6. **Dropped: measured baseline.** Done by the coordinator's numbers above. Optional leftover: Actions minutes for we_go_next_dev (31 runs; minutes not measured); low value.
+7. **Tickets 2 and 3 now carry the measured case.** One window alone is ~1,570 points/hr (~30% of the allowance), so cutting idle ticks (2) and per-read cost (3) is the lever, not window sharing. Estimated saving (arithmetic, not measured): ticket 2 removes the reads for parked repos (we_go_next_dev) and any repo with its screen closed, about 1/6 per parked repo of the 360 queries/hr.
 
 ## Not examined
 
-Window count and open-PR counts per repo on 2026-12-25; coordinator and build sessions' own `gh` calls; Actions history; the farview example; anything on work_mac (out of scope).
+Open-PR counts per repo; the share of the ~26 points/min that came from coordinators and builds rather than the window; what the account used at the time of the refusal (only the 17:57–17:58 UTC sample exists; the refusal was 12:34–12:39 EST); Actions minutes; runs for repos other than the two with workflows; the farview example; anything on work_mac (out of scope).
