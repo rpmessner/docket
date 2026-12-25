@@ -43,8 +43,14 @@ pub struct Edge<'a> {
     pub to: &'a str,
     /// Empty slot rows, one for every intermediate layer in traversal order.
     pub waypoints: Vec<usize>,
-    /// Zero-based track per gutter, starting at the source layer. None for a straight, unbundled hop.
+    /// Zero-based lane of this line in each gutter, starting at the source layer.
+    /// Lanes are never shared. None for a straight hop.
     pub tracks: Vec<Option<usize>>,
+    /// Height of the line in the row it runs along at the source layer and at
+    /// every layer after, in half-steps below the row's center (negative is
+    /// above). Equal for stops joined by a straight hop; lines in one row never
+    /// share a height where their stretches overlap.
+    pub levels: Vec<i32>,
 }
 #[derive(Clone, Copy, Debug, Serialize, Eq, PartialEq, Ord, PartialOrd)]
 #[serde(rename_all = "lowercase")]

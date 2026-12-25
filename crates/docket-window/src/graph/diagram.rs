@@ -5,6 +5,9 @@ pub(super) const WIDTH: i64 = 210;
 pub(super) const HEIGHT: i64 = 46;
 const TRACK: i64 = 9;
 pub(super) const HEAD: i64 = 7;
+// Up to this many half-steps either side of a row's center, each is three pixels.
+const REACH: i64 = 6;
+const REACH_PX: i64 = 18;
 
 pub(super) struct Card {
     pub id: String,
@@ -55,6 +58,8 @@ pub(super) struct Line {
     pub to: String,
     pub closed: bool,
     pub points: Vec<Pos>,
+    /// Half the height of this line's own arrowhead.
+    pub head: i64,
 }
 impl Line {
     pub(super) fn touches(&self, id: &str) -> bool {
@@ -123,7 +128,27 @@ impl Diagram {
                 .saturating_mul(HEIGHT.saturating_add(22))
                 .saturating_add(24)
         };
-        let center = |row| y(row).saturating_add(HEIGHT / 2);
+        // Levels are half-steps from a row's center: three pixels each, closer
+        // together when a busy row needs more than six on one side.
+        let reach = epic
+            .edges
+            .iter()
+            .flat_map(|e| &e.levels)
+            .map(|l| i64::from(l.unsigned_abs()))
+            .max()
+            .unwrap_or(0)
+            .max(REACH);
+        let unit = |level: i32| i64::from(level).saturating_mul(REACH_PX) / reach;
+        let center = |row, level| {
+            y(row)
+                .saturating_add(HEIGHT / 2)
+                .saturating_add(unit(level))
+        };
+        let mut arrivals = BTreeMap::<&str, usize>::new();
+        for edge in &epic.edges {
+            let count = arrivals.entry(edge.to).or_default();
+            *count = count.saturating_add(1);
+        }
         let nodes: BTreeMap<_, _> = epic
             .nodes
             .iter()
@@ -141,8 +166,12 @@ impl Diagram {
             else {
                 continue;
             };
+            let level = |stop: usize| edge.levels.get(stop).copied().unwrap_or(0);
             let mut row = a.row;
-            let mut points = vec![sum(point(x(a.layer), center(row)), point(WIDTH, 0))];
+            let mut points = vec![sum(
+                point(x(a.layer), center(row, level(0))),
+                point(WIDTH, 0),
+            )];
             let stops = edge.waypoints.iter().copied().chain([b.row]);
             for (i, (next, track)) in stops.zip(&edge.tracks).enumerate() {
                 if let Some(lane) = track
@@ -151,17 +180,28 @@ impl Diagram {
                     let bend = x(a.layer.saturating_add(i))
                         .saturating_add(WIDTH + 14)
                         .saturating_add(TRACK.saturating_mul(index(*lane)));
-                    points.extend([point(bend, center(row)), point(bend, center(next))]);
+                    points.extend([
+                        point(bend, center(row, level(i))),
+                        point(bend, center(next, level(i.saturating_add(1)))),
+                    ]);
                 }
                 row = next;
             }
-            points.push(point(x(b.layer).saturating_sub(HEAD), center(b.row)));
+            points.push(point(
+                x(b.layer).saturating_sub(HEAD),
+                center(b.row, level(edge.tracks.len())),
+            ));
             lines.push(Line {
                 from: edge.from.to_owned(),
                 source: *source,
                 to: edge.to.to_owned(),
                 closed: matches!(a.state, Status::Closed),
                 points,
+                head: if arrivals.get(edge.to).copied().unwrap_or(1) > 1 {
+                    (REACH_PX / reach).clamp(2, 3)
+                } else {
+                    5
+                },
             });
         }
         let last = epic.nodes.iter().map(|n| n.layer).max().unwrap_or_default();

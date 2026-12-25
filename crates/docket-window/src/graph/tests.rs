@@ -121,7 +121,45 @@ fn largest_epic_routes_miss_every_card() -> std::io::Result<()> {
     check_clearance(&Diagram::new(epic, &repo, &BTreeSet::new(), None, None));
     Ok(())
 }
+// Every line can be followed alone: no two share a stretch, and each one
+// arrives at its own height with its own arrowhead.
+fn check_apart(diagram: &Diagram) {
+    let segments: Vec<_> = diagram
+        .lines
+        .iter()
+        .enumerate()
+        .flat_map(|(i, l)| l.points.windows(2).map(move |w| (i, w[0], w[1])))
+        .collect();
+    let span = |a: i64, b: i64| (a.min(b), a.max(b));
+    for (n, &(i, a, b)) in segments.iter().enumerate() {
+        for &(j, c, d) in &segments[n + 1..] {
+            if i == j {
+                continue;
+            }
+            let (shared, p, q) = if a.y == b.y && c.y == d.y && a.y == c.y {
+                (true, span(a.x, b.x), span(c.x, d.x))
+            } else if a.x == b.x && c.x == d.x && a.x == c.x {
+                (true, span(a.y, b.y), span(c.y, d.y))
+            } else {
+                (false, (0, 0), (0, 0))
+            };
+            assert!(
+                !(shared && p.0.max(q.0) < p.1.min(q.1)),
+                "{} -> {} and {} -> {} share a stretch",
+                diagram.lines[i].from,
+                diagram.lines[i].to,
+                diagram.lines[j].from,
+                diagram.lines[j].to
+            );
+        }
+    }
+    let mut ends = std::collections::BTreeSet::new();
+    for line in &diagram.lines {
+        assert!(ends.insert(line.points.last().copied().map(|p| (p.x, p.y))));
+    }
+}
 fn check_clearance(diagram: &Diagram) {
+    check_apart(diagram);
     assert_eq!(diagram.cards.len(), 31);
     assert_eq!(diagram.lines.len(), 24);
     for percent in [25, 28, 33, 45, 46, 54, 55, 60, 100, 300] {
