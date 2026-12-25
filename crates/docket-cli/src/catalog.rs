@@ -459,7 +459,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         Write,
         "repo",
         "Add a checkout or request a place in the window.",
-        "add --owner | request | status | review-routing | withdraw",
+        "add --owner | request | status | review-routing | rules | withdraw",
         "Run in the checkout. Only the owner can add it.",
         &[],
         ["repo add --owner", "repo request", "repo status"],
@@ -508,6 +508,19 @@ pub(crate) static COMMANDS: &[Command] = &[
         &[],
         ["repo review-routing", "repo review-routing --json"],
         "Project type and whether review is required. JSON uses null for unknown values."
+    ),
+    command!(
+        Read,
+        "repo rules",
+        "Say which stages and approvals apply to a ticket, and which rule decided each.",
+        "<ticket> [--pull <url>]",
+        "Reads the project's type and the shared factory's cached default branch, then the ticket. With --pull, also reads the open pull request's changes and evidence at its head; a pull request that cannot be read counts every fact as a match, so the owner's Approve is asked for. Reads no settings file. Run in the project's checkout.",
+        &[("--pull", "URL", "An open pull request of this project.")],
+        [
+            "repo rules docket-1",
+            "repo rules docket-1 --pull \"$url\" --json"
+        ],
+        "Project type, the ticket's facts, how it starts, each stage with whether it applies and its rule, and the approval: whether the owner's Approve is needed, every rule that asks for it, and what a merge without the owner would rest on. JSON has version 1 and a null answer when the project's rules cannot be read."
     ),
     command!(
         Write,

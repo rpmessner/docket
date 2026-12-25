@@ -217,25 +217,51 @@ fn live_fields(store: &Store<'_>) -> &'static str {
     }
 }
 
+fn live_check(store: &Store<'_>, live: &Live) -> LiveCheck {
+    let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
+    let checks = evaluate_checks(rollup);
+    let base = if checks == CheckStatus::Passed {
+        read_base_freshness(store, &live.head_ref_oid)
+    } else {
+        BaseFreshness::Unavailable
+    };
+    LiveCheck { checks, base }
+}
+
 fn open_verdict(store: &Store<'_>, live: &Live, fields: &str) -> Result<Allowed, Refused> {
     let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
-    let freshness = || {
-        let checks = evaluate_checks(rollup);
-        let base = if checks == CheckStatus::Passed {
-            read_base_freshness(store, &live.head_ref_oid)
-        } else {
-            BaseFreshness::Unavailable
-        };
-        LiveCheck { checks, base }
-    };
     let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
     store.merge_verdict(
         head,
-        freshness,
+        || live_check(store, live),
         || read_live_base_tip(store, head.base),
         rollup,
         || read_changes(store, &live.url, fields, live),
     )
+}
+
+/// What the typed route read about an open pull request, as facts for `rules::answer`.
+/// A pull request that cannot be read leaves every fact unreadable, which counts as a match.
+pub(super) fn rule_facts(url: &str) -> Result<docket_core::rules::Pull, Verdict> {
+    let store = resolve(url)?;
+    let fields = live_fields(&store);
+    let live = read_live(&store, url, fields)?;
+    if live.url != url {
+        return Err(Verdict::WrongPull);
+    }
+    if live.state != "OPEN" {
+        return Err(Verdict::Closed);
+    }
+    let rollup = live.status_check_rollup.as_deref().unwrap_or(&[]);
+    let head = PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
+    let evaluation = store.merge_evaluation(
+        head,
+        || live_check(&store, &live),
+        || read_live_base_tip(&store, head.base),
+        rollup,
+        || read_changes(&store, &live.url, fields, &live),
+    );
+    Ok(evaluation.typed.facts())
 }
 
 /// Read the verdict without the ordinary CLI lookup's finish notices or hold cleanup.

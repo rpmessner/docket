@@ -2,7 +2,7 @@
 id: docket-nwi.62
 title: "Go pickup: a failed pull request read must not read as unclaimed"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged in #601: a failed pull request read is unknown, not unclaimed"
+stage: "end"
 ---
 
 ## For you
