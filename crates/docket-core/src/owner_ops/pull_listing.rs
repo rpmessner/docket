@@ -82,15 +82,6 @@ impl PullMetadata {
         self.status_check_rollup.is_some()
     }
 
-    /// Whether every check has finished. No checks yet counts as unfinished: CI
-    /// may not have registered.
-    #[must_use]
-    pub fn checks_finished(&self) -> bool {
-        self.status_check_rollup
-            .as_ref()
-            .is_some_and(|checks| !checks.is_empty() && checks.iter().all(Check::finished))
-    }
-
     pub fn set_checks(&mut self, checks: Option<Vec<Check>>) {
         self.status_check_rollup = checks;
     }
