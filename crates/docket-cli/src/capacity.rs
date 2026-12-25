@@ -611,9 +611,10 @@ fn queue<'a>(
             continue;
         }
         let count = match facts.base_pickup(ticket) {
-            stopped @ (Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError) => {
-                counts.stopped.entry(stopped.key()).or_default()
-            }
+            stopped @ (Pickup::TurnEnded
+            | Pickup::BuildBlocked
+            | Pickup::BuildError
+            | Pickup::AgentDead) => counts.stopped.entry(stopped.key()).or_default(),
             Pickup::Held | Pickup::WaitingForUndo => &mut counts.held,
             // A design round with no terminal starts like a new start.
             Pickup::NeedsDesign

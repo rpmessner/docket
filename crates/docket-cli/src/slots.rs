@@ -720,7 +720,7 @@ fn classify(
             }
             (Bucket::Startable, JobKind::New)
         }
-        Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => {
+        Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError | Pickup::AgentDead => {
             let kind = if project.facts.design_pick_approved(ticket) {
                 JobKind::AfterPick
             } else {

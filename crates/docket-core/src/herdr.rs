@@ -57,6 +57,9 @@ pub(crate) struct Terminal {
     pub(crate) pid: Option<u32>,
     pub(crate) status: Option<Status>,
     pub(crate) foreground: Option<Program>,
+    /// Set by the snapshot, never by Herdr: the agent ended and left a bare shell.
+    #[serde(skip)]
+    agent_dead: bool,
 }
 #[derive(Debug, Deserialize)]
 pub(crate) struct Program {
@@ -110,8 +113,14 @@ pub enum Turn {
     Ended,
     Blocked,
     Error,
+    /// The agent is gone and the terminal fell back to a bare shell.
+    Dead,
     Building,
 }
+
+/// Age before a build terminal with no agent status may read as dead. A
+/// launching agent has not reported yet; a reboot restore starts the clock anew.
+const DEAD_AFTER_MS: u64 = 5 * 60 * 1000;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Build {
@@ -142,6 +151,7 @@ impl Terminal {
             Some("done" | "idle") => Turn::Ended,
             Some("blocked") => Turn::Blocked,
             Some("error") => Turn::Error,
+            None if self.agent_dead => Turn::Dead,
             // Working, plain programs and unrecognised future words retain the claim.
             _ => Turn::Building,
         };
@@ -150,6 +160,41 @@ impl Terminal {
 
     pub(crate) fn live(&self) -> bool {
         matches!(self.state, State::Live)
+    }
+
+    /// Mark a build whose agent ended. The loop record must also still say the
+    /// build stage: later stages are the coordinator's, and an ended agent is expected.
+    pub(crate) fn mark_dead_agent(
+        &mut self,
+        now_ms: u64,
+        in_build_stage: impl Fn(&Path, &str) -> bool,
+    ) {
+        self.agent_dead = self.bare_shell(now_ms)
+            && self.build().is_some_and(|(label, _)| {
+                self.cwd
+                    .as_deref()
+                    .zip(ticket_ids(label).next())
+                    .is_some_and(|(cwd, id)| in_build_stage(cwd, id))
+            });
+    }
+
+    /// A restored or abandoned build terminal: no agent status, and the one
+    /// program in it is the shell it was opened with. A plain program (any
+    /// other foreground) and a terminal younger than `DEAD_AFTER_MS` (an agent
+    /// that has not reported yet) are not dead. Anything unclear is not dead.
+    pub(crate) fn bare_shell(&self, now_ms: u64) -> bool {
+        const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "nu"];
+        self.live()
+            && self.status.is_none()
+            && self
+                .created_ms
+                .is_some_and(|created| now_ms.saturating_sub(created) >= DEAD_AFTER_MS)
+            && self.foreground.as_ref().is_some_and(|program| {
+                SHELLS.contains(&program.name.as_str())
+                    && program.argv.is_some()
+                    && program.argv == self.argv
+                    && self.argv.as_ref().is_some_and(|argv| argv.len() == 1)
+            })
     }
 
     pub(crate) fn foreground_agent(&self) -> Result<&str, &'static str> {
@@ -880,6 +925,20 @@ pub(crate) fn send_back_snapshot() -> io::Result<Snapshot> {
     })
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Only the build stage belongs to the agent. An unreadable record says nothing.
+fn in_build_stage(cwd: &Path, id: &str) -> bool {
+    crate::doc::read_loop(cwd, id)
+        .ok()
+        .and_then(|record| record.current_stage().map(|(stage, _)| stage == "build"))
+        .unwrap_or(false)
+}
+
 fn live_snapshot(hc: &Client) -> io::Result<Snapshot> {
     let deadline = scan_deadline(Duration::from_secs(5))?;
     let listing: Listing = snapshot_query(hc, &["ls", "--json"], deadline)?;
@@ -896,9 +955,10 @@ fn live_snapshot(hc: &Client) -> io::Result<Snapshot> {
     // state because a build may have finished since listing.
     for entry in listing.local_terminals() {
         if matches!(entry.state, State::Live) {
-            let terminal: Terminal =
+            let mut terminal: Terminal =
                 snapshot_query(hc, &["get", &entry.address, "--json"], deadline)?;
             if terminal.live() {
+                terminal.mark_dead_agent(now_ms(), in_build_stage);
                 terminal.labels.as_ref().ok_or(io::ErrorKind::InvalidData)?;
                 if let Some((label, Turn::Building)) = terminal.build() {
                     result.builds.push(label.to_owned());
@@ -1529,6 +1589,71 @@ printf true
             })
         );
         assert!(observed.building_ids().contains("ex-1"));
+    }
+
+    const LATE: u64 = 42 + super::DEAD_AFTER_MS;
+
+    fn terminal(argv: &str, foreground: &str, status: &str, created: u64) -> super::Terminal {
+        let reply = format!(
+            r#"{{"state":"live","labels":{{"ticket":"ex-1"}},"created_ms":{created},"turn":0,
+"cwd":"/w","argv":["{argv}"],"foreground":{{"name":"{foreground}","argv":["{argv}"]}}{status}}}"#
+        );
+        serde_json::from_str(&reply).unwrap()
+    }
+
+    fn turn_of(mut terminal: super::Terminal, now: u64, stage_is_build: bool) -> super::Turn {
+        terminal.mark_dead_agent(now, |_, _| stage_is_build);
+        terminal.build().unwrap().1
+    }
+
+    #[test]
+    fn restored_bare_shell_in_build_stage_reads_as_dead() {
+        let shell = terminal("/usr/bin/zsh", "zsh", "", 42);
+        assert_eq!(turn_of(shell, LATE, true), super::Turn::Dead);
+    }
+
+    #[test]
+    fn dead_build_stops_counting_and_is_listed_with_its_reason() {
+        let mut snap = super::Snapshot::default();
+        let mut shell = terminal("/usr/bin/zsh", "zsh", "", 42);
+        shell.mark_dead_agent(LATE, |_, _| true);
+        snap.terminals.insert("t1".into(), shell);
+        assert!(snap.building_ids().is_empty());
+        assert!(snap.live_build_ids().contains("ex-1"));
+        let build = &snap.ticket_terminals()["ex-1"];
+        assert_eq!(build.turn, super::Turn::Dead);
+        let accounted = crate::stalled::Accounted::AgentDead {
+            terminal: build.terminal.clone(),
+        };
+        assert_eq!(
+            accounted.problem("ex-1").unwrap().1,
+            "agent in t1 died; the terminal is a bare shell"
+        );
+    }
+
+    #[test]
+    fn plain_program_without_status_still_reads_as_building() {
+        let program = terminal("/usr/bin/make", "make", "", 42);
+        assert_eq!(turn_of(program, LATE, true), super::Turn::Building);
+    }
+
+    #[test]
+    fn just_started_build_without_status_is_not_dead() {
+        let shell = terminal("/usr/bin/zsh", "zsh", "", 42);
+        assert_eq!(turn_of(shell, 42 + 1000, true), super::Turn::Building);
+    }
+
+    #[test]
+    fn unclear_cases_keep_the_building_reading() {
+        let reporting = terminal("zsh", "zsh", r#","status":{"state":"working"}"#, 42);
+        assert_eq!(turn_of(reporting, LATE, true), super::Turn::Building);
+        // The coordinator owns later stages: an ended agent is expected there.
+        let publishing = terminal("zsh", "zsh", "", 42);
+        assert_eq!(turn_of(publishing, LATE, false), super::Turn::Building);
+        // A shell running a child is busy, not bare.
+        let mut busy = terminal("zsh", "make", "", 42);
+        busy.argv = Some(vec!["zsh".into()]);
+        assert_eq!(turn_of(busy, LATE, true), super::Turn::Building);
     }
 
     #[test]

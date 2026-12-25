@@ -588,9 +588,11 @@ impl Facts {
             Standing::Waiting { job, .. } | Standing::Granted(job) => job,
         };
         let may_wait = match self.base_pickup(ticket) {
-            Pickup::Unclaimed | Pickup::TurnEnded | Pickup::BuildBlocked | Pickup::BuildError => {
-                true
-            }
+            Pickup::Unclaimed
+            | Pickup::TurnEnded
+            | Pickup::BuildBlocked
+            | Pickup::BuildError
+            | Pickup::AgentDead => true,
             // Only finishing work waits on a ticket in review.
             Pickup::InReview => job.finishing(),
             Pickup::NeedsDesign => self.design_round(ticket),
