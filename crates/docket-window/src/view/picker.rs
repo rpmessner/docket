@@ -28,8 +28,10 @@ pub(crate) struct Picker {
 #[derive(Clone, Default)]
 struct Menu {
     first: Vec<PathBuf>,
-    /// `first` came from the Projects button's running count: tag those rows `N running`.
-    tag_running: bool,
+    /// Hidden projects with running builds, from the Projects button's count: tagged `N running`
+    /// where the saved order puts them. Kept apart from `first`, which would drop the order
+    /// controls.
+    running: Vec<PathBuf>,
     error: Option<String>,
     order_error: Option<(PathBuf, String)>,
     query: String,
@@ -407,21 +409,20 @@ impl Shell {
                 }
             })
     }
-    /// Open from the Projects button: hidden projects with running builds first, tagged.
-    /// With none, it is the plain list.
-    pub(super) fn open_running_picker(
+    /// Open from the Projects button: the saved-order list with hidden running projects tagged
+    /// in place.
+    pub(crate) fn open_running_picker(
         &mut self,
         running: Vec<PathBuf>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tag = !running.is_empty();
-        self.open_picker(running, w, cx);
+        self.open_picker(Vec::new(), w, cx);
         if let Some(menu) = &mut self.picker.menu {
-            menu.tag_running = tag;
+            menu.running = running;
         }
     }
-    fn open_picker(&mut self, first: Vec<PathBuf>, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_picker(&mut self, first: Vec<PathBuf>, w: &mut Window, cx: &mut Context<Self>) {
         let types = self
             .model
             .as_ref()
@@ -441,7 +442,7 @@ impl Shell {
         let Choice::Project(root) = choice else {
             return None;
         };
-        if !menu.tag_running || !menu.first.contains(root) {
+        if !menu.running.contains(root) {
             return None;
         }
         let index = self
@@ -579,7 +580,11 @@ impl Shell {
             .absolute()
             .right_3()
             .top(top)
-            .w(px(if menu.first.is_empty() { 560. } else { 382. }))
+            .w(px(match (menu.first.is_empty(), menu.running.is_empty()) {
+                (false, _) => 382.,
+                (true, true) => 560.,
+                (true, false) => 660.,
+            }))
             .max_w(gpui::Pixels::from(
                 u32::from(self.size.width).saturating_sub(24),
             ))

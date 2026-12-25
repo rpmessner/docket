@@ -94,24 +94,99 @@ fn the_label_reserves_room_so_the_button_never_leaves_the_window() {
 }
 
 #[test]
-fn the_list_puts_hidden_running_projects_first_each_tagged() {
+fn the_list_keeps_saved_order_with_hidden_running_projects_tagged_in_place() {
     let mut s = session(1225., &["fb-1", "fb-2", "dy-1"]);
     s.hit("Projects · 2 running");
     s.draw();
+    // Saved order: the hidden project is last, not first.
     let hidden = s.bounds(&format!("Choose {OVERFLOW_PROJECT}"));
     let open = s.bounds("Choose dockyard");
-    let all = s.bounds("Choose All projects");
-    assert!(
-        hidden.top() < open.top(),
-        "hidden running project not first"
-    );
-    assert!(hidden.top() < all.top());
+    assert!(open.top() < hidden.top(), "running project was lifted");
     assert!(s.visible("2 running"));
     // dockyard's one build is on its own tab: untagged.
     assert!(!s.visible("1 running"));
     s.hit(&format!("Choose {OVERFLOW_PROJECT}"));
     s.draw();
     assert_eq!(s.state().repo.as_deref(), Some(OVERFLOW_PROJECT));
+}
+
+/// Save an order, as the owner would from the list, with the hidden project in the middle.
+fn save_order(s: &mut Session) {
+    let dir = s.dir.path().to_path_buf();
+    let config = dir.join("config.toml");
+    let order: Vec<_> = ["herald", "dockyard", OVERFLOW_PROJECT, "skyline", "dotcraft"]
+        .iter()
+        .map(|n| dir.join(n))
+        .collect();
+    // The move writes the order back to the settings file, so it must hold the saved order.
+    docket_core::capacity::Limits::set_global(&config, Some(4)).unwrap();
+    let limits = docket_core::capacity::Limits::set_order_if(&config, &order, &[]).unwrap();
+    s.shell.update(&mut s.app, |shell, cx| {
+        let model = shell.model.as_mut().unwrap();
+        model.config_path = config;
+        model.limits = limits;
+        cx.notify();
+    });
+    s.draw();
+}
+
+#[test]
+fn the_running_list_has_places_arrows_and_type_buttons_for_every_unparked_project() {
+    let mut s = session(1225., &["fb-1", "fb-2", "dy-1"]);
+    save_order(&mut s);
+    s.hit("Projects · 2 running");
+    s.draw();
+    let names = ["dockyard", "dotcraft", "skyline", "herald", OVERFLOW_PROJECT];
+    for name in names {
+        assert!(
+            (1..=5).any(|n| s.visible(&format!("Place {n} {name}"))),
+            "{name} place"
+        );
+        // The first can't go up and the last can't go down: those arrows are disabled.
+        if name != "herald" {
+            assert!(s.visible(&format!("Move up {name}")), "{name} up");
+        }
+        if name != "dotcraft" {
+            assert!(s.visible(&format!("Move down {name}")), "{name} down");
+        }
+        assert!(s.visible(&format!("Park {name}")), "{name} park");
+        assert!(s.visible(&format!("Pin {name}")), "{name} pin");
+    }
+    // One row: the running label sits left of the controls.
+    let label = s.bounds("2 running");
+    assert!(label.right() <= s.bounds(&format!("Move up {OVERFLOW_PROJECT}")).left());
+    // Moving the hidden project up renumbers it.
+    let place = |s: &mut Session| {
+        (1..=5)
+            .find(|n| s.visible(&format!("Place {n} {OVERFLOW_PROJECT}")))
+            .unwrap()
+    };
+    let before = place(&mut s);
+    assert_eq!(before, 3, "hidden project sits at its saved place");
+    s.hit(&format!("Move up {OVERFLOW_PROJECT}"));
+    s.draw();
+    assert_eq!(place(&mut s), 2);
+    assert!(s.visible("2 running"), "the label follows the project");
+}
+
+#[test]
+fn the_running_list_is_wide_enough_for_the_project_name() {
+    for width in [1198., 658.] {
+        let mut s = session(width, &["fb-1", "fb-2", "dy-1"]);
+        let label = if s.visible("Projects · 2 running") {
+            "Projects · 2 running"
+        } else {
+            "Projects"
+        };
+        s.hit(label);
+        s.draw();
+        let choose = s.bounds(&format!("Choose {OVERFLOW_PROJECT}"));
+        // The name plus its tag need room beyond a few letters.
+        assert!(
+            f32::from(choose.right()) - f32::from(choose.left()) > 150.,
+            "{width}: name cell {choose:?}"
+        );
+    }
 }
 
 #[test]
@@ -156,9 +231,8 @@ fn projects_without_a_tab_because_they_are_unranked_count_too() {
     assert!(s.visible("Projects · 2 running"));
     s.hit("Projects · 2 running");
     s.draw();
-    let zeta = s.bounds("Choose zeta-garage");
-    assert!(zeta.top() < s.bounds("Choose dockyard").top());
-    assert!(zeta.top() < s.bounds("Choose All projects").top());
+    assert!(s.visible("Choose zeta-garage"));
+    assert!(s.visible("Move up zeta-garage"));
     assert!(s.visible("2 running"));
 }
 
