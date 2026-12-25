@@ -1162,7 +1162,16 @@ fn ticket_reviews_count_branch_title_and_ticket_files_not_the_body() {
     assert_eq!(reviews.get("test-1.5"), Some(&24));
 }
 
-fn refusal_lines(dir: &std::path::Path) -> Vec<serde_json::Value> {
+#[derive(serde::Deserialize)]
+struct Line {
+    kind: String,
+    repo: String,
+    message: String,
+    retry_after: Option<i64>,
+    rate_limit: Option<String>,
+}
+
+fn refusal_lines(dir: &Path) -> Vec<Line> {
     fs::read_to_string(dir.join("events.jsonl"))
         .unwrap()
         .lines()
@@ -1202,17 +1211,20 @@ echo 'GraphQL: API rate limit already exceeded for user ID 42.' >&2; exit 1"#
     assert!(run().is_err());
     let lines = refusal_lines(&log);
     assert_eq!(lines.len(), 1);
-    assert_eq!(lines[0]["kind"], "github_refused");
-    assert_eq!(lines[0]["repo"], "demo/alpha");
+    assert_eq!(lines[0].kind, "github_refused");
+    assert_eq!(lines[0].repo, "demo/alpha");
     assert_eq!(
-        lines[0]["message"],
+        lines[0].message,
         "API rate limit already exceeded for user ID 42."
     );
-    assert_eq!(lines[0].get("retry_after"), None);
+    assert_eq!(lines[0].retry_after, None);
     assert_eq!(
-        lines[0]["rate_limit"],
-        format!(
-            "graphql used=5000 remaining=0 reset={reset}; core used=12 remaining=4988 reset=77"
+        lines[0].rate_limit.as_deref(),
+        Some(
+            format!(
+                "graphql used=5000 remaining=0 reset={reset}; core used=12 remaining=4988 reset=77"
+            )
+            .as_str()
         )
     );
 }
@@ -1239,9 +1251,9 @@ fn a_secondary_refusal_logs_retry_after_even_when_the_quota_is_unreadable() {
     let lines = refusal_lines(&log);
     assert_eq!(lines.len(), 1);
     assert_eq!(
-        lines[0]["message"],
+        lines[0].message,
         "You have exceeded a secondary rate limit."
     );
-    assert_eq!(lines[0]["retry_after"], 30);
-    assert_eq!(lines[0].get("rate_limit"), None);
+    assert_eq!(lines[0].retry_after, Some(30));
+    assert_eq!(lines[0].rate_limit, None);
 }

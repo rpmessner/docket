@@ -108,12 +108,12 @@ pub(super) fn fetch(repo: &Repo, root: &Path, path: Option<&OsStr>, timeout: Dur
 pub(super) const LIMITED: &str = "GitHub rate limit reached.";
 
 fn log_refusal(
-    dir: Option<&Path>,
+    dir: io::Result<std::path::PathBuf>,
     repo: &Repo,
     refusal: &forge::refusal::Refusal,
     snapshot: Option<&forge::refusal::Snapshot>,
 ) {
-    let Some(dir) = dir else {
+    let Ok(dir) = dir else {
         return;
     };
     let detail = docket_wire::Detail::GithubRefused {
@@ -122,7 +122,7 @@ fn log_refusal(
         rate_limit: snapshot.map(forge::refusal::Snapshot::summary),
     };
     if let Err(error) =
-        docket_wire::journal::record(dir, "pulls", Some(repo.slug().to_owned()), detail)
+        docket_wire::journal::record(&dir, "pulls", Some(repo.slug().to_owned()), detail)
     {
         drop(writeln!(io::stderr(), "docket interaction log: {error}"));
     }

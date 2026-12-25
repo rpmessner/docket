@@ -23,14 +23,16 @@ pub struct Refusal {
 /// `None` unless `stderr` is GitHub refusing the read for rate limiting.
 #[must_use]
 pub fn parse(stderr: &[u8]) -> Option<Refusal> {
-    let text = std::str::from_utf8(stderr).ok()?;
+    let Ok(text) = std::str::from_utf8(stderr) else {
+        return None;
+    };
     let message = text.lines().find_map(|line| {
         let mut line = line.trim();
         for lead in ["gh: ", "graphql: ", "http 403: ", "http 429: "] {
-            if line.len() >= lead.len() && line.is_char_boundary(lead.len()) {
-                if line[..lead.len()].eq_ignore_ascii_case(lead) {
-                    line = &line[lead.len()..];
-                }
+            if let Some((head, rest)) = line.get(..lead.len()).zip(line.get(lead.len()..))
+                && head.eq_ignore_ascii_case(lead)
+            {
+                line = rest;
             }
         }
         let lower = line.to_ascii_lowercase();
@@ -42,7 +44,10 @@ pub fn parse(stderr: &[u8]) -> Option<Refusal> {
     let retry_after = text.lines().find_map(|line| {
         let lower = line.to_ascii_lowercase();
         let (_, value) = lower.split_once("retry-after:")?;
-        value.trim().parse::<i64>().ok().filter(|s| *s > 0)
+        let Ok(seconds) = value.trim().parse::<i64>() else {
+            return None;
+        };
+        (seconds > 0).then_some(seconds)
     });
     Some(Refusal {
         secondary: message.to_ascii_lowercase().contains("secondary"),
@@ -77,9 +82,12 @@ impl Snapshot {
             graphql: Bucket,
             core: Option<Bucket>,
         }
-        let Quota {
+        let Ok(Quota {
             resources: Resources { graphql, core },
-        } = serde_json::from_slice(bytes).ok()?;
+        }) = serde_json::from_slice(bytes)
+        else {
+            return None;
+        };
         Some(Self { graphql, core })
     }
 
@@ -108,14 +116,16 @@ impl Snapshot {
 /// One REST call; it does not draw on the GraphQL points.
 #[must_use]
 pub fn snapshot(root: &Path, path: Option<&OsStr>) -> Option<Snapshot> {
-    let output = docket_platform::checkout::run(
+    let Ok(output) = docket_platform::checkout::run(
         root,
         path,
         Duration::from_secs(5),
         65_536,
         command(&["api", "rate_limit"]),
-    )
-    .ok()?;
+    ) else {
+        return None;
+    };
+
     output
         .status
         .success()

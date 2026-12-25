@@ -2,7 +2,11 @@
 //! reading the deadline on the UI thread never waits for a gh process.
 use docket_core::forge::refusal::{self, Refusal, Snapshot};
 use jiff::Timestamp;
-use std::sync::{Mutex, MutexGuard};
+use std::{
+    io,
+    path::PathBuf,
+    sync::{Mutex, MutexGuard},
+};
 
 #[derive(Clone, Copy, Default)]
 struct Budget {
@@ -12,39 +16,31 @@ struct Budget {
     delay: i64,
 }
 
+#[derive(Default)]
 pub(super) struct RateLimit {
     budget: Mutex<Budget>,
     probe: Mutex<()>,
     /// Where refusals are logged; `None` logs nothing.
-    journal: Option<std::path::PathBuf>,
-}
-
-impl Default for RateLimit {
-    /// Tests log nowhere unless they name a folder with `journaling`.
-    fn default() -> Self {
-        Self {
-            budget: Mutex::default(),
-            probe: Mutex::default(),
-            journal: if cfg!(test) {
-                None
-            } else {
-                docket_platform::journal_dir().ok()
-            },
-        }
-    }
+    journal: Option<PathBuf>,
 }
 
 impl RateLimit {
     #[cfg(test)]
-    pub(super) fn journaling(dir: std::path::PathBuf) -> Self {
+    pub(super) fn journaling(dir: PathBuf) -> Self {
         Self {
             journal: Some(dir),
             ..Self::default()
         }
     }
 
-    pub(super) fn journal(&self) -> Option<&std::path::Path> {
-        self.journal.as_deref()
+    /// The folder refusals go to: the one a test named, else the interaction log.
+    /// Tests that did not name one log nowhere.
+    pub(super) fn journal(&self) -> io::Result<PathBuf> {
+        match &self.journal {
+            Some(dir) => Ok(dir.clone()),
+            None if cfg!(test) => Err(io::Error::other("no log in tests")),
+            None => docket_platform::journal_dir(),
+        }
     }
 
     fn budget(&self) -> MutexGuard<'_, Budget> {
