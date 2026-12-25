@@ -422,7 +422,12 @@ impl Shell {
             menu.running = running;
         }
     }
-    pub(crate) fn open_picker(&mut self, first: Vec<PathBuf>, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_picker(
+        &mut self,
+        first: Vec<PathBuf>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let types = self
             .model
             .as_ref()

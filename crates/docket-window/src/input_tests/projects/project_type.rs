@@ -119,7 +119,8 @@ fn the_list_from_the_running_button_keeps_type_buttons_and_arrows() {
     let (mut s, _) = session(1198., "type = 'staging'", None);
     let beta = s.dir.path().join("beta");
     let live = ["beta-1".to_owned()].into();
-    s.shell.update(&mut s.app, |shell, _| shell.builds = Some(live));
+    s.shell
+        .update(&mut s.app, |shell, _| shell.builds = Some(live));
     s.app
         .update_window(s.handle.into(), |_, w, cx| {
             cx.update_entity(&s.shell, |shell, cx| {

@@ -114,10 +114,16 @@ fn the_list_keeps_saved_order_with_hidden_running_projects_tagged_in_place() {
 fn save_order(s: &mut Session) {
     let dir = s.dir.path().to_path_buf();
     let config = dir.join("config.toml");
-    let order: Vec<_> = ["herald", "dockyard", OVERFLOW_PROJECT, "skyline", "dotcraft"]
-        .iter()
-        .map(|n| dir.join(n))
-        .collect();
+    let order: Vec<_> = [
+        "herald",
+        "dockyard",
+        OVERFLOW_PROJECT,
+        "skyline",
+        "dotcraft",
+    ]
+    .iter()
+    .map(|n| dir.join(n))
+    .collect();
     // The move writes the order back to the settings file, so it must hold the saved order.
     docket_core::capacity::Limits::set_global(&config, Some(4)).unwrap();
     let limits = docket_core::capacity::Limits::set_order_if(&config, &order, &[]).unwrap();
@@ -136,7 +142,13 @@ fn the_running_list_has_places_arrows_and_type_buttons_for_every_unparked_projec
     save_order(&mut s);
     s.hit("Projects · 2 running");
     s.draw();
-    let names = ["dockyard", "dotcraft", "skyline", "herald", OVERFLOW_PROJECT];
+    let names = [
+        "dockyard",
+        "dotcraft",
+        "skyline",
+        "herald",
+        OVERFLOW_PROJECT,
+    ];
     for name in names {
         assert!(
             (1..=5).any(|n| s.visible(&format!("Place {n} {name}"))),
@@ -290,6 +302,88 @@ fn running_hidden_capture() {
         docket_platform::write_private_atomic(
             &folder,
             &folder.join(format!("{name}.png")),
+            &bytes.into_inner(),
+        )
+        .unwrap();
+    }
+}
+
+/// Pictures for the owner (`docket-cuj`): `DOCKET_CUJ_OUT` names the folder and `DOCKET_CUJ_NAME`
+/// is `before` or `after`. Made-up projects; writes `<folder>/<name>-menu-<width>.png`.
+#[test]
+fn running_menu_capture() {
+    use docket_platform::Appearance::{Dark, Light};
+    let (Some(out), Ok(name)) = (
+        std::env::var_os("DOCKET_CUJ_OUT"),
+        std::env::var("DOCKET_CUJ_NAME"),
+    ) else {
+        return;
+    };
+    let out = std::path::Path::new(&out);
+    for (width, appearance) in [(1198_u16, Dark), (658, Light)] {
+        let mut s = session(f32::from(width), &["fb-1", "fb-2", "dy-1"]);
+        save_order(&mut s);
+        s.shell.update(&mut s.app, |shell, cx| {
+            shell.model.as_mut().unwrap().theme = crate::theme::Theme::default()
+                .resolve(Some(appearance))
+                .pinned();
+            cx.notify();
+        });
+        s.draw();
+        let button = if s.visible("Projects · 2 running") {
+            "Projects · 2 running"
+        } else {
+            "Projects"
+        };
+        s.hit(button);
+        s.draw();
+        let rows: Vec<_> = [
+            "All projects",
+            "dockyard",
+            "dotcraft",
+            "skyline",
+            "herald",
+            OVERFLOW_PROJECT,
+        ]
+        .iter()
+        .map(|n| s.bounds(&format!("Choose {n}")))
+        .collect();
+        let first = rows
+            .iter()
+            .map(|r| r.top())
+            .fold(px(1e6), gpui::Pixels::min);
+        let last = rows
+            .iter()
+            .map(|r| r.bottom())
+            .fold(px(0.), gpui::Pixels::max);
+        let png = s
+            .shell
+            .update(&mut s.app, |shell, _| shell.request(Request::Shot).1);
+        let img = image::load_from_memory(&png).unwrap();
+        let k = img.width() / u32::from(width);
+        let px_of = |p: gpui::Pixels| f32::from(p).max(0.) as u32;
+        let panel = if s.visible("Move up dockyard") {
+            660
+        } else {
+            382
+        };
+        let left = u32::from(width) - 12 - panel.min(u32::from(width) - 24);
+        let top = px_of(first).saturating_sub(60);
+        let bottom = px_of(last) + 36;
+        let cropped = img.crop_imm(
+            left * k,
+            top * k,
+            (u32::from(width) - left) * k,
+            (bottom - top) * k,
+        );
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        cropped
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        fs::create_dir_all(out).unwrap();
+        docket_platform::write_private_atomic(
+            out,
+            &out.join(format!("{name}-menu-{width}.png")),
             &bytes.into_inner(),
         )
         .unwrap();
