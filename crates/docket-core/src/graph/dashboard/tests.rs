@@ -219,23 +219,18 @@ fn graph_places_isolates_last_and_routes_downward_bundles_first() {
         [row("test-a"), row("test-b"), row("test-c"), row("test-2")],
         [0, 1, 2, 3]
     );
-    // Every bend has a lane of its own; downward bends run leftmost.
-    let rows: std::collections::BTreeMap<_, _> = epic
-        .nodes
-        .iter()
-        .map(|n| (n.ticket.id.as_str(), n.row))
-        .collect();
-    let mut bends: Vec<_> = epic
-        .edges
-        .iter()
-        .filter_map(|e| Some((e.tracks[0]?, rows[e.to] > rows[e.from])))
-        .collect();
-    assert_eq!(bends.len(), 4, "{bends:?}");
-    bends.sort_unstable();
-    let lanes: Vec<_> = bends.iter().map(|b| b.0).collect();
-    assert_eq!(lanes, [0, 1, 2, 3]);
-    let downs: Vec<_> = bends.iter().map(|b| b.1).collect();
-    assert!(downs.is_sorted_by(|a, b| a >= b), "{downs:?}");
+    // f bends down, d bends up, and e is centered between its sources.
+    for (target, track) in [("test-f", 0), ("test-d", 1), ("test-e", 2)] {
+        let arrivals: Vec<_> = epic.edges.iter().filter(|edge| edge.to == target).collect();
+        assert!(!arrivals.is_empty());
+        for edge in arrivals {
+            // Lines into one ticket share its lane; a straight one needs none.
+            assert!(
+                edge.tracks == [Some(track)] || edge.tracks == [None],
+                "{target}"
+            );
+        }
+    }
 }
 
 #[test]

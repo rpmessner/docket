@@ -91,12 +91,12 @@ fn route(points: &[Pos], camera: Camera, weight: Pixels) -> PathBuilder {
     }
     path
 }
-fn arrow(end: Pos, head: i64, camera: Camera) -> PathBuilder {
+fn arrow(end: Pos, camera: Camera) -> PathBuilder {
     let mut path = PathBuilder::fill();
     let at = |x, y| camera.project(sum(end, point(x, y))).map(pixels);
-    path.move_to(at(-2, -head));
+    path.move_to(at(-2, -5));
     path.line_to(at(HEAD, 0));
-    path.line_to(at(-2, head));
+    path.line_to(at(-2, 5));
     path.close();
     path
 }
@@ -110,9 +110,9 @@ impl Diagram {
         window: &mut Window,
     ) {
         let [_, _, blocked] = t.colors;
-        // Paint lines and their arrows in priority order: a closed blocker
-        // must not hide an open (or highlighted) one.
-        let mut arrows = Vec::new();
+        // Paint shared tracks and their single arrow in priority order:
+        // a closed blocker must not hide an open (or highlighted) one.
+        let mut arrows = std::collections::BTreeMap::new();
         let mut strokes = Vec::new();
         for line in &self.lines {
             let hot = selected.is_some_and(|id| line.touches(id));
@@ -143,17 +143,20 @@ impl Diagram {
                 px(1.5)
             };
             let path = if line.closed {
-                dashed_route(&line.points, camera, weight)
+                // Dashes count from the arrowhead, so lines joining into one
+                // ticket lay their dashes on the shared stretch exactly.
+                let backwards: Vec<_> = line.points.iter().rev().copied().collect();
+                dashed_route(&backwards, camera, weight)
             } else {
                 route(&line.points, camera, weight)
             };
             draw(path, priority);
             if let Some(&end) = line.points.last() {
-                arrows.push((end, line.head, priority));
+                arrows.insert(&line.to, (end, priority));
             }
         }
-        for (end, head, priority) in arrows {
-            draw(arrow(end, head, camera), priority);
+        for (end, priority) in arrows.into_values() {
+            draw(arrow(end, camera), priority);
         }
         for line in &self.lines {
             let Some(flow) = self

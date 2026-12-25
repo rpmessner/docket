@@ -58,8 +58,6 @@ pub(super) struct Line {
     pub to: String,
     pub closed: bool,
     pub points: Vec<Pos>,
-    /// Half the height of this line's own arrowhead.
-    pub head: i64,
 }
 impl Line {
     pub(super) fn touches(&self, id: &str) -> bool {
@@ -144,11 +142,6 @@ impl Diagram {
                 .saturating_add(HEIGHT / 2)
                 .saturating_add(unit(level))
         };
-        let mut arrivals = BTreeMap::<&str, usize>::new();
-        for edge in &epic.edges {
-            let count = arrivals.entry(edge.to).or_default();
-            *count = count.saturating_add(1);
-        }
         let nodes: BTreeMap<_, _> = epic
             .nodes
             .iter()
@@ -197,11 +190,6 @@ impl Diagram {
                 to: edge.to.to_owned(),
                 closed: matches!(a.state, Status::Closed),
                 points,
-                head: if arrivals.get(edge.to).copied().unwrap_or(1) > 1 {
-                    (REACH_PX / reach).clamp(2, 3)
-                } else {
-                    5
-                },
             });
         }
         let last = epic.nodes.iter().map(|n| n.layer).max().unwrap_or_default();

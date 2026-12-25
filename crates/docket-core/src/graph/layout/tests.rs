@@ -56,10 +56,9 @@ fn check_routes(masks: &[u16]) {
             }
             if let Some(number) = track {
                 let key = (layer, number);
-                assert!(
-                    lanes.insert(key, (edge.from, edge.to)).is_none(),
-                    "{key:?} shared"
-                );
+                // Only lines into the same ticket share a lane.
+                let owner = *lanes.entry(key).or_insert(edge.to);
+                assert_eq!(owner, edge.to, "{key:?} shared");
             }
             layer = layer.saturating_add(1);
             if layer != end {
@@ -129,16 +128,19 @@ fn crosses(a: Seg, b: Seg) -> bool {
     let (x, y) = (v.0.0, h.0.1);
     h.0.0.min(h.1.0) < x && x < h.0.0.max(h.1.0) && v.0.1.min(v.1.1) < y && y < v.0.1.max(v.1.1)
 }
-fn check_geometry(layout: &super::Layout<'_>, _lanes: &BTreeMap<(usize, usize), (&str, &str)>) {
+fn check_geometry(layout: &super::Layout<'_>, _lanes: &BTreeMap<(usize, usize), &str>) {
     let lines: Vec<_> = layout
         .edges
         .iter()
         .map(|e| (e, segments(&polyline(layout, e))))
         .collect();
-    for (i, (_, a)) in lines.iter().enumerate() {
-        for (_, b) in &lines[i + 1..] {
-            for &x in a {
-                for &y in b {
+    // Lines into one ticket join: their last bend and arrival run are one stretch.
+    for (i, (ea, a)) in lines.iter().enumerate() {
+        for (eb, b) in &lines[i + 1..] {
+            let joined = ea.to == eb.to;
+            let keep = |n: usize| n.saturating_sub(if joined { 2 } else { 0 });
+            for &x in &a[..keep(a.len())] {
+                for &y in &b[..keep(b.len())] {
                     assert!(!overlap(x, y), "{x:?} shares a stretch with {y:?}");
                 }
             }
@@ -214,17 +216,15 @@ fn lines_out_of_one_ticket_start_at_their_own_heights() {
 }
 
 #[test]
-fn lines_into_one_ticket_arrive_at_their_own_heights() {
+fn lines_into_one_ticket_join_into_one_arrival() {
     let links: Vec<_> = ["a", "b", "c", "d"].iter().map(|&t| (t, "z")).collect();
     let layout = arrange(vec!["a", "b", "c", "d", "z"], &links).unwrap();
-    let mut ends: Vec<_> = layout
-        .edges
-        .iter()
-        .map(|e| *e.levels.last().unwrap())
-        .collect();
-    ends.sort_unstable();
-    ends.dedup();
-    assert_eq!(ends.len(), 4);
+    for edge in &layout.edges {
+        assert_eq!(*edge.levels.last().unwrap(), 0);
+    }
+    let mut lanes: Vec<_> = layout.edges.iter().filter_map(|e| e.tracks[0]).collect();
+    lanes.dedup();
+    assert!(lanes.len() <= 1, "{lanes:?}");
 }
 
 #[test]

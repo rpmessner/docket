@@ -121,19 +121,25 @@ fn largest_epic_routes_miss_every_card() -> std::io::Result<()> {
     check_clearance(&Diagram::new(epic, &repo, &BTreeSet::new(), None, None));
     Ok(())
 }
-// Every line can be followed alone: no two share a stretch, and each one
-// arrives at its own height with its own arrowhead.
+// Every line can be followed alone: no two share a stretch, except that lines
+// into one ticket join for their last bend and arrival, and arrive together.
 fn check_apart(diagram: &Diagram) {
     let segments: Vec<_> = diagram
         .lines
         .iter()
         .enumerate()
-        .flat_map(|(i, l)| l.points.windows(2).map(move |w| (i, w[0], w[1])))
+        .flat_map(|(i, l)| {
+            let n = l.points.len().saturating_sub(1);
+            l.points
+                .windows(2)
+                .enumerate()
+                .map(move |(k, w)| (i, k + 2 >= n, w[0], w[1]))
+        })
         .collect();
     let span = |a: i64, b: i64| (a.min(b), a.max(b));
-    for (n, &(i, a, b)) in segments.iter().enumerate() {
-        for &(j, c, d) in &segments[n + 1..] {
-            if i == j {
+    for (n, &(i, tail, a, b)) in segments.iter().enumerate() {
+        for &(j, other, c, d) in &segments[n + 1..] {
+            if i == j || (tail && other && diagram.lines[i].to == diagram.lines[j].to) {
                 continue;
             }
             let (shared, p, q) = if a.y == b.y && c.y == d.y && a.y == c.y {
@@ -153,9 +159,11 @@ fn check_apart(diagram: &Diagram) {
             );
         }
     }
-    let mut ends = std::collections::BTreeSet::new();
+    // Lines into one ticket end at the same point, under one arrowhead.
+    let mut ends = std::collections::BTreeMap::new();
     for line in &diagram.lines {
-        assert!(ends.insert(line.points.last().copied().map(|p| (p.x, p.y))));
+        let end = line.points.last().copied();
+        assert_eq!(*ends.entry(&line.to).or_insert(end), end);
     }
 }
 fn check_clearance(diagram: &Diagram) {

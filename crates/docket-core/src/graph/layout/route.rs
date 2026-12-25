@@ -1,5 +1,7 @@
 //! Gives every line its own vertical lane in each gutter it bends in, and its
 //! own height in each row it runs along, so no two lines share a stretch.
+//! Lines into one ticket are the exception: their last bend shares a lane and
+//! their arrival runs along the row's center into one arrow.
 //!
 //! Positions are abstract: a column has a left and a right edge and each gutter
 //! holds numbered lanes between them; heights are in half-steps from a row's
@@ -22,7 +24,6 @@ pub(super) struct Routed {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Port<'a> {
     Out(&'a str),
-    In(&'a str),
     Alone(usize, usize),
 }
 struct Run<'a> {
@@ -35,6 +36,7 @@ struct Run<'a> {
     side: i8,
     order: usize,
     port: Port<'a>,
+    join: Option<&'a str>,
 }
 
 fn lane_x(stride: usize, gap: usize, lane: usize) -> usize {
@@ -49,37 +51,61 @@ fn right(stride: usize, layer: usize) -> usize {
     left(stride, layer).saturating_add(1)
 }
 
-// Downward lines run leftmost, those reaching furthest down first; upward lines
-// follow, those reaching furthest up first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Lane<'a> {
+    Join(&'a str),
+    Own(usize),
+}
+
+// A line's last bend shares a lane with the others into its ticket. Downward
+// lanes run leftmost, those reaching furthest down first; upward lanes follow,
+// those reaching furthest up first.
 fn lanes(paths: &[Path<'_>]) -> BTreeMap<(usize, usize), usize> {
-    let mut gaps = BTreeMap::<usize, Vec<(usize, usize, usize)>>::new();
+    let mut gaps = BTreeMap::<usize, BTreeMap<Lane<'_>, Vec<(usize, usize, usize)>>>::new();
     for (line, path) in paths.iter().enumerate() {
+        let last = path
+            .stops
+            .windows(2)
+            .rposition(|pair| pair.first() != pair.get(1));
         for (j, pair) in path.stops.windows(2).enumerate() {
             if let &[a, b] = pair
                 && a != b
             {
+                let key = if Some(j) == last {
+                    Lane::Join(path.to)
+                } else {
+                    Lane::Own(line)
+                };
                 gaps.entry(path.first.saturating_add(j))
+                    .or_default()
+                    .entry(key)
                     .or_default()
                     .push((line, a, b));
             }
         }
     }
     let mut lanes = BTreeMap::new();
-    for (gap, mut hops) in gaps {
-        hops.sort_by_key(|&(line, a, b)| {
-            if a < b {
+    for (gap, groups) in gaps {
+        let mut groups: Vec<_> = groups.into_values().collect();
+        groups.sort_by_key(|hops| {
+            let n = hops.len();
+            let from = hops.iter().map(|h| h.1).sum::<usize>().saturating_mul(1024) / n;
+            let (dest, first) = hops.first().map_or((0, 0), |h| (h.2, h.0));
+            if from < dest.saturating_mul(1024) {
                 (
                     0,
-                    usize::MAX.saturating_sub(b),
-                    usize::MAX.saturating_sub(a),
-                    line,
+                    usize::MAX.saturating_sub(dest),
+                    usize::MAX.saturating_sub(from),
+                    first,
                 )
             } else {
-                (1, b, a, line)
+                (1, dest, from, first)
             }
         });
-        for (lane, (line, _, _)) in hops.into_iter().enumerate() {
-            lanes.insert((gap, line), lane);
+        for (lane, hops) in groups.into_iter().enumerate() {
+            for (line, _, _) in hops {
+                lanes.insert((gap, line), lane);
+            }
         }
     }
     lanes
@@ -121,14 +147,9 @@ fn runs<'a>(
                 .get(stop.saturating_add(1))
                 .copied()
                 .unwrap_or(row);
-            let before = path
-                .stops
-                .get(start.saturating_sub(1))
-                .copied()
-                .unwrap_or(row);
-            let (side, port, order) = if first && finish {
+            let (side, port, order) = if finish {
                 (0, Port::Alone(line, start), 0)
-            } else if !finish {
+            } else {
                 let side = if after > row { 1 } else { -1 };
                 let port = if first {
                     Port::Out(path.from)
@@ -136,10 +157,6 @@ fn runs<'a>(
                     Port::Alone(line, start)
                 };
                 (side, port, x1)
-            } else {
-                let side = if before < row { -1 } else { 1 };
-                // Arrivals from further right come in closer to the card.
-                (side, Port::In(path.to), usize::MAX.saturating_sub(x0))
             };
             out.push(Run {
                 line,
@@ -151,6 +168,7 @@ fn runs<'a>(
                 side,
                 order,
                 port,
+                join: finish.then_some(path.to),
             });
             start = stop.saturating_add(1);
         }
@@ -158,22 +176,23 @@ fn runs<'a>(
     out
 }
 
-fn free(placed: &[(usize, usize, i32)], run: &Run<'_>, y: i32) -> bool {
-    !placed
-        .iter()
-        .any(|&(p, q, o)| p < run.x1 && run.x0 < q && (o - y).abs() < 2)
+type Placed<'a> = (usize, usize, i32, Option<&'a str>);
+fn free(placed: &[Placed<'_>], run: &Run<'_>, y: i32) -> bool {
+    !placed.iter().any(|&(p, q, o, join)| {
+        p < run.x1 && run.x0 < q && (o - y).abs() < 2 && (join.is_none() || join != run.join)
+    })
 }
 
 /// Reaching this far from the center still keeps a line on its card.
 const COMFORT: i32 = 6;
 
-pub(super) fn route(paths: &[Path<'_>]) -> Vec<Routed> {
+pub(super) fn route<'a>(paths: &[Path<'a>]) -> Vec<Routed> {
     let stride = paths.len().saturating_add(4);
     let lanes = lanes(paths);
     let all = runs(paths, &lanes, stride);
-    let mut placed = BTreeMap::<usize, Vec<(usize, usize, i32)>>::new();
+    let mut placed = BTreeMap::<usize, Vec<Placed<'a>>>::new();
     let mut levels: Vec<Vec<i32>> = paths.iter().map(|p| vec![0; p.stops.len()]).collect();
-    let mut set = |run: &Run<'_>, y: i32, placed: &mut BTreeMap<usize, Vec<_>>| {
+    let mut set = |run: &Run<'a>, y: i32, placed: &mut BTreeMap<usize, Vec<Placed<'a>>>| {
         if let Some(l) = levels.get_mut(run.line) {
             for stop in run.first_stop..=run.last_stop {
                 if let Some(slot) = l.get_mut(stop) {
@@ -181,15 +200,18 @@ pub(super) fn route(paths: &[Path<'_>]) -> Vec<Routed> {
                 }
             }
         }
-        placed.entry(run.row).or_default().push((run.x0, run.x1, y));
+        placed
+            .entry(run.row)
+            .or_default()
+            .push((run.x0, run.x1, y, run.join));
     };
     let mut straight = std::collections::BTreeSet::new();
     let mut groups = BTreeMap::<Port<'_>, Vec<&Run<'_>>>::new();
     for run in &all {
         if run.side == 0 {
             set(run, 0, &mut placed);
-            if let Some(path) = paths.get(run.line) {
-                straight.extend([Port::Out(path.from), Port::In(path.to)]);
+            if let Some(path) = paths.get(run.line).filter(|_| run.first_stop == 0) {
+                straight.insert(Port::Out(path.from));
             }
         } else {
             groups.entry(run.port).or_default().push(run);
