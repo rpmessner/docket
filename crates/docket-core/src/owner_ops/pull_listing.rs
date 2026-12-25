@@ -50,6 +50,19 @@ impl Check {
     pub fn failure(&self) -> Option<&str> {
         self.run.failure()
     }
+
+    /// Whether this check has a final result that will not change by itself.
+    #[must_use]
+    pub fn finished(&self) -> bool {
+        let text = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.is_empty());
+        let run = &self.run;
+        if text(&run.conclusion) {
+            return run.status.as_deref().is_none_or(|s| s == "COMPLETED");
+        }
+        run.state
+            .as_deref()
+            .is_some_and(|s| matches!(s, "SUCCESS" | "FAILURE" | "ERROR"))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +76,25 @@ pub enum Readiness {
 }
 
 impl PullMetadata {
+    /// Whether the check list was read (a cheap listing leaves it unread).
+    #[must_use]
+    pub fn has_checks(&self) -> bool {
+        self.status_check_rollup.is_some()
+    }
+
+    /// Whether every check has finished. No checks yet counts as unfinished: CI
+    /// may not have registered.
+    #[must_use]
+    pub fn checks_finished(&self) -> bool {
+        self.status_check_rollup
+            .as_ref()
+            .is_some_and(|checks| !checks.is_empty() && checks.iter().all(Check::finished))
+    }
+
+    pub fn set_checks(&mut self, checks: Option<Vec<Check>>) {
+        self.status_check_rollup = checks;
+    }
+
     pub fn classify(&mut self, names: &BTreeSet<String>) {
         for check in self.status_check_rollup.iter_mut().flatten() {
             check.advisory = check
@@ -150,12 +182,13 @@ pub struct OpenPull {
     )]
     pub is_cross_repository: Option<bool>,
     pub body: String,
+    #[serde(default)]
     pub files: Vec<ChangedPath>,
     #[serde(default, deserialize_with = "forge::optional_evidence")]
     pub changed_files: Option<u64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangedPath {
     pub path: String,
