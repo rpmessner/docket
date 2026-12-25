@@ -2,7 +2,7 @@
 id: docket-n0r.2
 title: "Change project settings from the command line"
 type: feature
-status: deferred
+status: in_progress
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.1","dot-rqr"]
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-25
 closed: null
 close_reason: null
+stage: "review"
 ---
 
 ## For you
@@ -63,3 +64,5 @@ Spec: docket `docs/specs/project-settings.md`. Design pack: docket `docs/specs/p
 
 ## Notes
 - 2026-12-25 docket: Backlog: Deferred by request
+- 2026-12-25 user: 2026-12-25 coordinator t805: names agreed with the dotfiles guard (dot-rqr, building): `docket guard paths --json` key `settings` = list of absolute paths (settings repository, local exceptions, rule copies, release records; protected at or under each); add `settings` to guard_paths_keys in consumer_contract.json. Merge verdict reason `settings_allowed`, accepted only with approved=true at the pinned head, never carried forward.
+- 2026-12-25 user: 2026-12-25 coordinator t805: agreed with the dotfiles guard (dot-rqr round 2): every settings path (settings repository, local exceptions, rule copies, release records) lives under $XDG_DATA_HOME/docket or $XDG_CONFIG_HOME/docket. The guard refuses agent writes anywhere under those two folders when `docket guard paths` fails, so a path outside them would be unprotected then. Rule copies must not sit in build worktrees.
