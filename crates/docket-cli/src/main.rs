@@ -19,6 +19,7 @@ mod pull;
 mod question;
 mod registry;
 mod remote;
+mod rules;
 mod slots;
 mod stalled;
 mod steps;
@@ -312,6 +313,7 @@ fn command(args: Args<'_>, input: &[String]) -> Result<ExitCode, CliError> {
             return check::run(&checkout()?, &args);
         }
         Job::Read if args.cmd.path == "repo review-routing" => review_routing(json)?,
+        Job::Read if args.cmd.path == "repo rules" => return rules::run(&args),
         Job::Read if args.cmd.path == "coordinator" => coordinator(json)?,
         Job::Read if args.cmd.path == "contract" => {
             if !json {
