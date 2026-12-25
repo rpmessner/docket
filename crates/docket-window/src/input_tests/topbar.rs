@@ -2,6 +2,7 @@ use super::*;
 
 mod chips_evidence;
 mod request_evidence;
+mod running_hidden;
 
 fn tickets(dir: &std::path::Path) {
     let write = |id: &str, text: String| {

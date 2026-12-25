@@ -12,7 +12,7 @@ mod project_type;
 mod shortcuts;
 use order::ProjectOrder;
 pub(crate) use shortcuts::{
-    adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button, width,
+    Mark, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button, width,
 };
 
 const FILE: &str = "pinned-projects.json";
@@ -27,6 +27,8 @@ pub(crate) struct Picker {
 #[derive(Clone, Default)]
 struct Menu {
     first: Vec<PathBuf>,
+    /// `first` came from the Projects button's running count: tag those rows `N running`.
+    tag_running: bool,
     error: Option<String>,
     order_error: Option<(PathBuf, String)>,
     query: String,
@@ -404,6 +406,20 @@ impl Shell {
                 }
             })
     }
+    /// Open from the Projects button: hidden projects with running builds first, tagged.
+    /// With none, it is the plain list.
+    pub(super) fn open_running_picker(
+        &mut self,
+        running: Vec<PathBuf>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tag = !running.is_empty();
+        self.open_picker(running, w, cx);
+        if let Some(menu) = &mut self.picker.menu {
+            menu.tag_running = tag;
+        }
+    }
     fn open_picker(&mut self, first: Vec<PathBuf>, w: &mut Window, cx: &mut Context<Self>) {
         let types = self
             .model
@@ -418,6 +434,32 @@ impl Shell {
             h.focus(w, cx);
         }
         cx.notify();
+    }
+
+    fn running_tag(&self, menu: &Menu, choice: &Choice, t: Theme) -> Option<Div> {
+        let Choice::Project(root) = choice else {
+            return None;
+        };
+        if !menu.tag_running || !menu.first.contains(root) {
+            return None;
+        }
+        let index = self
+            .model
+            .as_ref()?
+            .repos
+            .iter()
+            .position(|r| &r.root == root)?;
+        let n = self.running_in(index);
+        (n > 0).then(|| {
+            let text = format!("{n} running");
+            div()
+                .ml_2()
+                .flex_none()
+                .text_size(px(12.))
+                .text_color(rgb(t.muted))
+                .map(crate::hit!(text.clone()))
+                .child(text)
+        })
     }
 
     pub(super) fn project_menu(&self, t: Theme, cx: &Context<Self>) -> Option<gpui::Stateful<Div>> {
@@ -469,6 +511,7 @@ impl Shell {
                         .hover(|d| d.text_color(rgb(t.accent)))
                         .children(ranked.map(|(order, index, _)| order.place_cell(index, t)))
                         .child(self.project_label(&choice, t, Some(cx)))
+                        .children(self.running_tag(menu, &choice, t))
                         .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&select, cx))),
                 )
                 .children(ranked.and_then(|(order, index, root)| order.arrows(index, root, t, cx)));

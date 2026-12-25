@@ -682,7 +682,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        use crate::view::{all_projects_divider, fit_tabs, more};
+        use crate::view::{Mark, all_projects_divider, fit_tabs, more};
         let projects = self.remote_projects(s);
         let current = projects
             .iter()
@@ -690,7 +690,13 @@ impl Shell {
         let tab = |index: Option<usize>, _: &Context<Self>| {
             Some(self.remote_project_tab(&projects, current, index, t))
         };
-        let needs = projects.iter().map(|p| waiting(p) > 0).collect::<Vec<_>>();
+        let needs = projects
+            .iter()
+            .map(|p| Mark {
+                waiting: waiting(p) > 0,
+                running: 0,
+            })
+            .collect::<Vec<_>>();
         let tab_room = self.tab_room_with_all_projects(
             self.project_room(t, window, cx),
             current.is_some(),
