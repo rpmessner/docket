@@ -38,6 +38,7 @@ struct Shortcut {
     index: usize,
     root: PathBuf,
     count: usize,
+    running: usize,
     pinned: bool,
 }
 
@@ -52,10 +53,20 @@ pub(crate) fn more(t: Theme, count: usize) -> Stateful<Div> {
 }
 
 pub(crate) fn projects_button(t: Theme, open: bool) -> Stateful<Div> {
+    projects_button_with(t, open, 0)
+}
+
+/// The Projects button, counting the running builds in projects whose tabs the bar dropped.
+pub(crate) fn projects_button_with(t: Theme, open: bool, running: usize) -> Stateful<Div> {
+    let label = if running > 0 {
+        format!("Projects · {running} running")
+    } else {
+        "Projects".into()
+    };
     kit::control(
         t,
         "project-picker",
-        "Projects".into(),
+        label,
         kit::Kind::Menu,
         t.accent,
         kit::State::Rest,
@@ -100,21 +111,41 @@ pub(crate) fn all_projects_divider(t: Theme) -> Div {
         .map(crate::hit!("all projects divider"))
 }
 
+/// What a ranked tab behind the bar's edge would leave unsaid: that its project waits on the
+/// owner, and how many builds it has running.
+#[derive(Clone, Copy)]
+pub(crate) struct Mark {
+    pub(crate) waiting: bool,
+    pub(crate) running: usize,
+}
+
+/// The tabs' marks, ranked, and the running builds of projects the ranking left without a tab
+/// at all: those are hidden at every width.
+#[derive(Clone, Copy)]
+pub(crate) struct Marks<'a> {
+    pub(crate) ranked: &'a [Mark],
+    pub(crate) untabbed_running: usize,
+}
+
 /// How many ranked tabs fit, the width they take with their overflow action, and how many
 /// waiting projects that action holds.
 pub(crate) struct Fit {
     pub(crate) shown: usize,
     pub(crate) width: u32,
     pub(crate) hidden: usize,
+    /// The Projects button carries its running count. False when even the open tab alone
+    /// leaves no room for the longer label: the tab stays, the count waits for room.
+    pub(crate) labelled: bool,
 }
 
 /// Reserve the current tab first, then find the longest ranked prefix that
-/// also fits its overflow action. Hiding the last badge can cost more than
-/// showing it, so don't stop until the tabs alone exceed the budget.
+/// also fits its overflow action and the Projects button's running count for the tabs left
+/// behind (`running` is per ranked tab, empty for none). Hiding the last badge can cost more
+/// than showing it, so don't stop until the tabs alone exceed the budget.
 pub(crate) fn fit_tabs(
     room: u32,
     current: Option<usize>,
-    waiting: &[bool],
+    marks: Marks,
     tab: impl Fn(Option<usize>, &Context<Shell>) -> Option<Stateful<Div>>,
     t: Theme,
     window: &mut Window,
@@ -123,25 +154,52 @@ pub(crate) fn fit_tabs(
     let measure = |index, window: &mut Window, cx: &mut Context<Shell>| {
         width(row().children(tab(index, cx)), window, cx).saturating_add(2)
     };
-    let chip = |remaining: usize, window: &mut Window, cx: &mut Context<Shell>| {
-        if remaining == 0 {
+    // The "+N more" chip plus what the longer Projects label adds to the button.
+    let chip = |remaining: usize, running: usize, window: &mut Window, cx: &mut Context<Shell>| {
+        let more = if remaining == 0 {
             0
         } else {
             width(row().child(more(t, remaining)), window, cx).saturating_add(8)
-        }
+        };
+        let label = if running == 0 {
+            0
+        } else {
+            width(
+                row().child(projects_button_with(t, false, running)),
+                window,
+                cx,
+            )
+            .saturating_sub(width(row().child(projects_button(t, false)), window, cx))
+        };
+        more.saturating_add(label)
     };
     let mut used = measure(current, window, cx);
-    let mut remaining = waiting
+    let mut remaining = marks
+        .ranked
         .iter()
         .enumerate()
-        .filter(|(i, w)| Some(*i) != current && **w)
+        .filter(|(i, m)| Some(*i) != current && m.waiting)
         .count();
+    let mut running_left = marks
+        .ranked
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| Some(*i) != current)
+        .map(|(_, m)| m.running)
+        .fold(marks.untabbed_running, usize::saturating_add);
+    let labelled = used.saturating_add(chip(remaining, running_left, window, cx)) <= room;
     let mut fit = Fit {
         shown: 0,
-        width: used.saturating_add(chip(remaining, window, cx)),
+        width: used.saturating_add(chip(
+            remaining,
+            if labelled { running_left } else { 0 },
+            window,
+            cx,
+        )),
         hidden: remaining,
+        labelled,
     };
-    for (i, needed) in waiting.iter().enumerate() {
+    for (i, mark) in marks.ranked.iter().enumerate() {
         if Some(i) == current {
             continue;
         }
@@ -149,13 +207,15 @@ pub(crate) fn fit_tabs(
         if used > room {
             break;
         }
-        remaining = remaining.saturating_sub(usize::from(*needed));
-        let with_chip = used.saturating_add(chip(remaining, window, cx));
+        remaining = remaining.saturating_sub(usize::from(mark.waiting));
+        running_left = running_left.saturating_sub(mark.running);
+        let with_chip = used.saturating_add(chip(remaining, running_left, window, cx));
         if with_chip <= room {
             fit = Fit {
                 shown: i.saturating_add(1),
                 width: with_chip,
                 hidden: remaining,
+                labelled: true,
             };
         }
     }
@@ -165,12 +225,26 @@ pub(crate) fn fit_tabs(
 /// The local project tabs that fit the top bar, ranked, with the room they were fitted in.
 struct LocalTabs {
     projects: Vec<Shortcut>,
+    /// Projects the ranking gave no tab, with their running builds (only those with any).
+    untabbed: Vec<(PathBuf, usize)>,
     current: Option<usize>,
     fit: Fit,
     room: u32,
 }
 
 impl Shell {
+    /// Running builds in the project at `index`, by its ticket prefix.
+    pub(crate) fn running_in(&self, index: usize) -> usize {
+        let Some(model) = &self.model else { return 0 };
+        let Some(repo) = model.repos.get(index).and_then(|r| r.readable()) else {
+            return 0;
+        };
+        model
+            .limits
+            .capacity(repo.prefix(), None, self.builds.as_deref())
+            .repo_running
+            .unwrap_or(0)
+    }
     fn measure_requests(&self, t: Theme) -> Option<Stateful<Div>> {
         let count = self.local_requests().len();
         (count > 0).then(|| request_trigger(t, count, false))
@@ -347,6 +421,7 @@ impl Shell {
                 index,
                 root: repo.root.clone(),
                 count: self.needs_you(index),
+                running: self.running_in(index),
                 pinned: self.picker.pins.contains(&repo.root),
             })
             .collect();
@@ -428,7 +503,22 @@ impl Shell {
         let current = (!self.all_projects()).then_some(self.repo);
         let projects = self.ranked(model);
         let active = projects.iter().position(|p| Some(p.index) == current);
-        let waiting = projects.iter().map(|p| p.count > 0).collect::<Vec<_>>();
+        let marks = projects
+            .iter()
+            .map(|p| Mark {
+                waiting: p.count > 0,
+                running: p.running,
+            })
+            .collect::<Vec<_>>();
+        let untabbed = model
+            .active_projects()
+            .filter(|(i, _)| !projects.iter().any(|p| p.index == *i))
+            .map(|(i, repo)| (repo.root.clone(), self.running_in(i)))
+            .filter(|(_, n)| *n > 0)
+            .collect::<Vec<_>>();
+        let untabbed_running = untabbed.iter().fold(0, |sum, (_, n): &(PathBuf, usize)| {
+            usize::saturating_add(sum, *n)
+        });
         let room = self.tab_room_with_all_projects(
             room,
             current.is_some(),
@@ -440,7 +530,10 @@ impl Shell {
         let fit = fit_tabs(
             room,
             active,
-            &waiting,
+            Marks {
+                ranked: &marks,
+                untabbed_running,
+            },
             |i, cx| {
                 self.project_tab(
                     model,
@@ -455,6 +548,7 @@ impl Shell {
         );
         LocalTabs {
             projects,
+            untabbed,
             current,
             fit,
             room,
@@ -479,19 +573,36 @@ impl Shell {
         }
         let LocalTabs {
             projects,
+            untabbed,
             current,
             fit,
             ..
         } = self.local_tabs(model, t, window, cx);
-        let shown = fit.shown;
+        let (shown, labelled) = (fit.shown, fit.labelled);
         let mut visible = vec![None];
         let mut hidden = Vec::new();
+        let mut hidden_running = Vec::new();
+        let mut running = 0_usize;
         for (i, p) in projects.into_iter().enumerate() {
             if i < shown || Some(p.index) == current {
                 visible.push(Some(p.index));
-            } else if p.count > 0 {
-                hidden.push(p.root);
+            } else {
+                if p.running > 0 {
+                    running = running.saturating_add(p.running);
+                    hidden_running.push(p.root.clone());
+                }
+                if p.count > 0 {
+                    hidden.push(p.root);
+                }
             }
+        }
+        for (root, n) in untabbed {
+            running = running.saturating_add(n);
+            hidden_running.push(root);
+        }
+        if !labelled {
+            // No count on the button, so no tagged list behind it either.
+            hidden_running.clear();
         }
         let mut tabs = kit::group(t).map(crate::hit!("Project scroller"));
         for (pos, index) in visible.iter().enumerate() {
@@ -529,8 +640,10 @@ impl Shell {
         }
         header.child(
             line.child(
-                projects_button(t, self.picker.open())
-                    .on_click(cx.listener(|s, _, w, cx| s.open_picker(Vec::new(), w, cx))),
+                projects_button_with(t, self.picker.open(), if labelled { running } else { 0 })
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.open_running_picker(hidden_running.clone(), w, cx);
+                    })),
             ),
         )
     }

@@ -256,6 +256,77 @@ x-house:
         assert!(!root.join("gh-called").exists());
     }
 
+    #[derive(serde::Deserialize)]
+    struct Rules {
+        project_type: Option<String>,
+        answer: Option<RulesAnswer>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct RulesAnswer {
+        stages: Vec<RulesStage>,
+        approval: RulesApproval,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct RulesStage {
+        stage: String,
+        applies: bool,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct RulesApproval {
+        owner_needed: bool,
+    }
+
+    fn rules(root: &Path) -> Rules {
+        let ticket_file = root.join("tickets/demo-1.md");
+        if !ticket_file.exists() {
+            fs::create_dir_all(root.join("tickets")).unwrap();
+            put(&ticket_file, &ticket("demo-1", "open", ""));
+        }
+        let output = docket(root)
+            .args(["repo", "rules", "demo-1", "--json"])
+            .output()
+            .expect("rules");
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).expect("rules JSON")
+    }
+
+    #[test]
+    fn repo_rules_agrees_with_review_routing_for_each_type() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        for kind in ["prototyping", "personal", "production"] {
+            project_type(root, kind);
+            let found = rules(root);
+            let answer = found.answer.expect("an answer");
+            assert_eq!(found.project_type.as_deref(), Some(kind));
+            // The ticket's Visual change is unanswered, which routes as a visual change:
+            // review applies to it under every type.
+            let review = answer.stages.iter().find(|s| s.stage == "review").unwrap();
+            assert!(review.applies);
+            assert_eq!(
+                routing(root),
+                format!(
+                    "{{\"project_type\":\"{kind}\",\"needs_review\":{}}}\n",
+                    kind != "prototyping"
+                )
+            );
+            assert_eq!(answer.approval.owner_needed, kind == "production");
+        }
+    }
+
+    #[test]
+    fn repo_rules_has_no_answer_when_the_type_cannot_be_read() {
+        let dir = typed_setup("prototyping");
+        let root = dir.path();
+        put(&root.join("docket/projects.toml"), "[[repos]");
+        let found = rules(root);
+        assert_eq!(found.project_type, None);
+        assert!(found.answer.is_none());
+    }
+
     #[test]
     fn review_routing_uses_production_for_a_registered_project_without_a_type() {
         let dir = typed_setup("prototyping");

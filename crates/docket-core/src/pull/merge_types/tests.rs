@@ -1,13 +1,14 @@
 use super::*;
+use crate::rules::Template;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const PERSONAL: Policy = Policy {
-    rule: Rule::GateAndReview,
+    settings: Settings::template(Template::Personal),
     protected: Vec::new(),
 };
 const PROTOTYPING: Policy = Policy {
-    rule: Rule::GateOnly,
+    settings: Settings::template(Template::Prototyping),
     protected: Vec::new(),
 };
 
@@ -16,7 +17,11 @@ const fn evidence<'a>(policy: &'a Policy, gate: &'a str, clean: bool, safe: bool
         policy,
         gate_head: gate,
         review_clean: clean,
-        changes_allowed: safe,
+        changes: if safe {
+            ChangeCheck::Clear
+        } else {
+            ChangeCheck::ProtectedPath
+        },
     }
 }
 

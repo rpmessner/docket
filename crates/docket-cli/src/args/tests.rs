@@ -104,6 +104,8 @@ fn cases() -> &'static [(Job, &'static str)] {
     ]
 }
 
+const RULES: &[(Job, &str)] = &[(Job::Read, "repo rules ID --pull URL")];
+
 const PROJECT_SETTINGS: &[(Job, &str)] = &[(Job::Write, "project-type personal --owner")];
 
 const SLOTS: &[(Job, &str)] = &[
@@ -132,6 +134,7 @@ fn catalog_routes_keep_their_jobs() {
         .chain(SLOTS)
         .chain(INSTRUCTIONS)
         .chain(PROJECT_SETTINGS)
+        .chain(RULES)
     {
         let input: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
         let request = parse(&input).expect(line);
