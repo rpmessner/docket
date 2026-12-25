@@ -3,7 +3,7 @@ pub(crate) mod needs_you;
 pub(crate) mod panes;
 mod picker;
 pub(super) use picker::{
-    Mark, Picker, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more,
+    Mark, Marks, Picker, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more,
     projects_button, width,
 };
 pub(crate) mod requests;

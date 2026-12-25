@@ -12,7 +12,8 @@ mod project_type;
 mod shortcuts;
 use order::ProjectOrder;
 pub(crate) use shortcuts::{
-    Mark, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button, width,
+    Mark, Marks, adjacent, all_projects_divider, all_projects_tab, fit_tabs, more, projects_button,
+    width,
 };
 
 const FILE: &str = "pinned-projects.json";
@@ -311,7 +312,7 @@ impl Shell {
             .map(|(index, _)| self.needs_you(index))
             .fold(0, usize::saturating_add)
     }
-    pub(super) fn needs_you(&self, index: usize) -> usize {
+    pub(crate) fn needs_you(&self, index: usize) -> usize {
         self.project_counts(index)
             .into_iter()
             .fold(self.project_review_count(index), usize::saturating_add)

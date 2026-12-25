@@ -119,6 +119,14 @@ pub(crate) struct Mark {
     pub(crate) running: usize,
 }
 
+/// The tabs' marks, ranked, and the running builds of projects the ranking left without a tab
+/// at all: those are hidden at every width.
+#[derive(Clone, Copy)]
+pub(crate) struct Marks<'a> {
+    pub(crate) ranked: &'a [Mark],
+    pub(crate) untabbed_running: usize,
+}
+
 /// How many ranked tabs fit, the width they take with their overflow action, and how many
 /// waiting projects that action holds.
 pub(crate) struct Fit {
@@ -137,7 +145,7 @@ pub(crate) struct Fit {
 pub(crate) fn fit_tabs(
     room: u32,
     current: Option<usize>,
-    marks: &[Mark],
+    marks: Marks,
     tab: impl Fn(Option<usize>, &Context<Shell>) -> Option<Stateful<Div>>,
     t: Theme,
     window: &mut Window,
@@ -167,16 +175,18 @@ pub(crate) fn fit_tabs(
     };
     let mut used = measure(current, window, cx);
     let mut remaining = marks
+        .ranked
         .iter()
         .enumerate()
         .filter(|(i, m)| Some(*i) != current && m.waiting)
         .count();
     let mut running_left = marks
+        .ranked
         .iter()
         .enumerate()
         .filter(|(i, _)| Some(*i) != current)
         .map(|(_, m)| m.running)
-        .fold(0, usize::saturating_add);
+        .fold(marks.untabbed_running, usize::saturating_add);
     let labelled = used.saturating_add(chip(remaining, running_left, window, cx)) <= room;
     let mut fit = Fit {
         shown: 0,
@@ -189,7 +199,7 @@ pub(crate) fn fit_tabs(
         hidden: remaining,
         labelled,
     };
-    for (i, mark) in marks.iter().enumerate() {
+    for (i, mark) in marks.ranked.iter().enumerate() {
         if Some(i) == current {
             continue;
         }
@@ -215,6 +225,8 @@ pub(crate) fn fit_tabs(
 /// The local project tabs that fit the top bar, ranked, with the room they were fitted in.
 struct LocalTabs {
     projects: Vec<Shortcut>,
+    /// Projects the ranking gave no tab, with their running builds (only those with any).
+    untabbed: Vec<(PathBuf, usize)>,
     current: Option<usize>,
     fit: Fit,
     room: u32,
@@ -498,6 +510,15 @@ impl Shell {
                 running: p.running,
             })
             .collect::<Vec<_>>();
+        let untabbed = model
+            .active_projects()
+            .filter(|(i, _)| !projects.iter().any(|p| p.index == *i))
+            .map(|(i, repo)| (repo.root.clone(), self.running_in(i)))
+            .filter(|(_, n)| *n > 0)
+            .collect::<Vec<_>>();
+        let untabbed_running = untabbed.iter().fold(0, |sum, (_, n): &(PathBuf, usize)| {
+            usize::saturating_add(sum, *n)
+        });
         let room = self.tab_room_with_all_projects(
             room,
             current.is_some(),
@@ -509,7 +530,10 @@ impl Shell {
         let fit = fit_tabs(
             room,
             active,
-            &marks,
+            Marks {
+                ranked: &marks,
+                untabbed_running,
+            },
             |i, cx| {
                 self.project_tab(
                     model,
@@ -524,6 +548,7 @@ impl Shell {
         );
         LocalTabs {
             projects,
+            untabbed,
             current,
             fit,
             room,
@@ -548,6 +573,7 @@ impl Shell {
         }
         let LocalTabs {
             projects,
+            untabbed,
             current,
             fit,
             ..
@@ -569,6 +595,10 @@ impl Shell {
                     hidden.push(p.root);
                 }
             }
+        }
+        for (root, n) in untabbed {
+            running = running.saturating_add(n);
+            hidden_running.push(root);
         }
         if !labelled {
             // No count on the button, so no tagged list behind it either.

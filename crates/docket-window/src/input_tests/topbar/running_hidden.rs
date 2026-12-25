@@ -123,6 +123,45 @@ fn the_plain_button_opens_the_list_untagged() {
     assert!(s.visible("Choose dockyard"));
 }
 
+/// A sixth project makes the bar rank its tabs: only the open, pinned or waiting ones keep a
+/// tab, so `zeta-garage` (zg), with its one ticket closed and nothing waiting, gets none.
+fn crowded(builds: &[&str]) -> Session {
+    let mut s = session(1225., &[]);
+    let dir = s.dir.path().to_owned();
+    s.shell.update(&mut s.app, |shell, cx| {
+        let model = shell.model.as_mut().unwrap();
+        let root = dir.join("zeta-garage");
+        let tickets = root.join("tickets");
+        fs::create_dir_all(&tickets).unwrap();
+        chips_evidence::write_ticket(
+            &tickets,
+            "zg-1",
+            &chips_evidence::task_md("zg-1", "null", "Garden planner", "closed", 1, &[]),
+        );
+        chips_evidence::init_git(&root, "zeta-garage");
+        model.add_repo(docket_core::Repository::load(&root).unwrap());
+        cx.notify();
+    });
+    set_builds(&mut s, builds);
+    s
+}
+
+#[test]
+fn projects_without_a_tab_because_they_are_unranked_count_too() {
+    let mut s = crowded(&["zg-1", "zg-2", "dy-1"]);
+    let waiting = s.shell.update(&mut s.app, |shell, _| shell.needs_you(5));
+    assert_eq!(waiting, 0, "zeta-garage must not wait on the owner");
+    assert!(!s.visible("repo frame zeta-garage"));
+    // Its two builds; the open project's own build is on its tab.
+    assert!(s.visible("Projects · 2 running"));
+    s.hit("Projects · 2 running");
+    s.draw();
+    let zeta = s.bounds("Choose zeta-garage");
+    assert!(zeta.top() < s.bounds("Choose dockyard").top());
+    assert!(zeta.top() < s.bounds("Choose All projects").top());
+    assert!(s.visible("2 running"));
+}
+
 /// Pictures for the owner: `DOCKET_ISM_OUT` names the folder; made-up projects and builds.
 /// Writes `<folder>/<change>/<NAME>.png` for each change in `CHANGES`, `NAME` from
 /// `DOCKET_ISM_NAME` (`before` or `after`).
