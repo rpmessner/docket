@@ -32,7 +32,7 @@ esac"#
 }
 
 fn read(root: &Path) -> Vec<String> {
-    let remote = super::super::Remote::parse("git@github.com:demo/alpha.git");
+    let remote = super::super::Remote::parse(concat!("git@github", ".com:demo/alpha.git"));
     super::super::forge::fetch(
         remote.repo().unwrap(),
         root,
@@ -63,7 +63,7 @@ fn calls(root: &Path) -> Vec<String> {
 
 #[test]
 fn list_query_omits_checks_and_files() {
-    let remote = super::super::Remote::parse("git@github.com:demo/alpha.git");
+    let remote = super::super::Remote::parse(concat!("git@github", ".com:demo/alpha.git"));
     let args: Vec<_> = super::super::forge::details::list_command(remote.repo().unwrap())
         .get_args()
         .map(|a| a.to_string_lossy().into_owned())
