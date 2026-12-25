@@ -107,7 +107,8 @@ impl Model {
             target,
             design,
             question.is_some() || step.is_some(),
-            pull.is_some(),
+            pull.is_some()
+                || (pulls.read_failed(root) && docket_core::pickup::pull_by_stage(ticket)),
         )
         .for_ticket(ticket);
         if state == Pickup::InReview {
@@ -181,6 +182,7 @@ impl Shell {
             steps: model.complete_steps(&repo.root),
             holds: model.holds.get(&repo.root),
             pulls: self.pulls.ticket_reviews(&repo.root),
+            pulls_unknown: self.pulls.read_failed(&repo.root),
         })
     }
     pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {

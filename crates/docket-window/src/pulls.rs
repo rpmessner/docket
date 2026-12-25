@@ -281,6 +281,12 @@ impl Feed {
             .get(root)
             .is_some_and(|cache| cache.rows.is_some() && cache.error.is_none())
     }
+    /// The listing was tried and failed: open pulls are unknown, not absent.
+    pub(super) fn read_failed(&self, root: &Path) -> bool {
+        self.listings
+            .get(root)
+            .is_some_and(|cache| cache.error.is_some())
+    }
     pub(super) fn collision_roster(
         &self,
         root: &Path,

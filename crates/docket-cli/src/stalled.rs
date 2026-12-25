@@ -312,7 +312,9 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
     } else {
         (Vec::new(), Vec::new())
     };
-    let pulls = pull_index(&repo.root).unwrap_or_else(|| {
+    let index = pull_index(&repo.root);
+    let pulls_unknown = index.is_none();
+    let pulls = index.unwrap_or_else(|| {
         skipped.push("Pull request read skipped.");
         PullIndex {
             mentions: BTreeMap::new(),
@@ -346,6 +348,7 @@ pub(super) fn read(repo: &Repository, json: bool, scope: Option<&str>) -> Result
         steps: &steps,
         holds: Some(&holds),
         pulls: pulls.mentions,
+        pulls_unknown,
     };
     // A job waiting in the wait history waits for a slot, prepared or not.
     let limits = docket_core::capacity::Limits::read(&docket_platform::window_config()?)?;

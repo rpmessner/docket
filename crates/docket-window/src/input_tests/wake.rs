@@ -4456,6 +4456,40 @@ esac"#,
     assert_eq!(messages().matches("ready: test-1.1").count(), 1);
 }
 
+#[test]
+fn unreadable_pulls_at_merge_approval_do_not_wake_as_unclaimed() {
+    if !isolated("unreadable_pulls_at_merge_approval_do_not_wake_as_unclaimed") {
+        return;
+    }
+    let mut s = Session::open();
+    let root = s.dir.path().join("alpha");
+    stub(
+        s.dir.path(),
+        "echo 'GraphQL: API rate limit already exceeded' >&2; exit 1",
+    );
+    let file = root.join("tickets/test-1.1.md");
+    let text = fs::read_to_string(&file).expect("ticket");
+    fs::write(
+        &file,
+        text.replacen("\n---\n", "\nstage: \"merge-approval\"\n---\n", 1),
+    )
+    .expect("stage");
+    docket_core::Repository::load(&root)
+        .unwrap()
+        .edit_go("test-1.1", true, Some(docket_core::Role::Owner))
+        .unwrap();
+    reload(&mut s, Some("t99"));
+    s.shell.update(&mut s.app, crate::Shell::activate_pulls);
+    s.draw();
+    reload(&mut s, Some("t99"));
+    reload(&mut s, Some("t99"));
+    assert_ne!(
+        s.state().pickup_by_repo[&root]["test-1.1"].pickup,
+        "unclaimed"
+    );
+    assert!(!messages().contains("test-1.1"), "{}", messages());
+}
+
 fn step_questions(s: &mut Session) {
     let (questions, id) = s.ask(None);
     questions
