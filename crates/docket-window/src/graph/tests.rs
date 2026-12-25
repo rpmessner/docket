@@ -133,12 +133,12 @@ fn check_apart(diagram: &Diagram) {
             l.points
                 .windows(2)
                 .enumerate()
-                .map(move |(k, w)| (i, k + 2 >= n, w[0], w[1]))
+                .map(move |(k, w)| (i, k.saturating_add(2) >= n, w[0], w[1]))
         })
         .collect();
     let span = |a: i64, b: i64| (a.min(b), a.max(b));
     for (n, &(i, tail, a, b)) in segments.iter().enumerate() {
-        for &(j, other, c, d) in &segments[n + 1..] {
+        for &(j, other, c, d) in &segments[n.saturating_add(1)..] {
             if i == j || (tail && other && diagram.lines[i].to == diagram.lines[j].to) {
                 continue;
             }

@@ -97,6 +97,25 @@ fn attention_bounds(cards: &[Card], first_column: i64) -> Option<(Pos, Pos)> {
         })
 }
 
+// Levels are half-steps from a row's center: three pixels each, closer
+// together when a busy row needs more than six on one side.
+fn reach(epic: &graph::Epic<'_>) -> i64 {
+    epic.edges
+        .iter()
+        .flat_map(|e| &e.levels)
+        .map(|l| i64::from(l.unsigned_abs()))
+        .max()
+        .unwrap_or(0)
+        .max(REACH)
+}
+
+fn offset(level: i32, reach: i64) -> i64 {
+    i64::from(level)
+        .saturating_mul(REACH_PX)
+        .checked_div(reach)
+        .unwrap_or(0)
+}
+
 fn index(i: usize) -> i64 {
     i64::try_from(i).unwrap_or(i64::MAX)
 }
@@ -126,21 +145,11 @@ impl Diagram {
                 .saturating_mul(HEIGHT.saturating_add(22))
                 .saturating_add(24)
         };
-        // Levels are half-steps from a row's center: three pixels each, closer
-        // together when a busy row needs more than six on one side.
-        let reach = epic
-            .edges
-            .iter()
-            .flat_map(|e| &e.levels)
-            .map(|l| i64::from(l.unsigned_abs()))
-            .max()
-            .unwrap_or(0)
-            .max(REACH);
-        let unit = |level: i32| i64::from(level).saturating_mul(REACH_PX) / reach;
+        let reach = reach(epic);
         let center = |row, level| {
             y(row)
                 .saturating_add(HEIGHT / 2)
-                .saturating_add(unit(level))
+                .saturating_add(offset(level, reach))
         };
         let nodes: BTreeMap<_, _> = epic
             .nodes

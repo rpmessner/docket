@@ -50,7 +50,7 @@ fn check_routes(masks: &[u16]) {
             .enumerate()
         {
             assert_eq!(row != next, track.is_some());
-            let (here, there) = (edge.levels[hop], edge.levels[hop + 1]);
+            let (here, there) = (edge.levels[hop], edge.levels[hop.saturating_add(1)]);
             if row == next {
                 assert_eq!(here, there, "a straight hop keeps its height");
             }
@@ -74,15 +74,19 @@ fn check_routes(masks: &[u16]) {
 
 // Abstract plane: x grows with layer then lane, y is the row (100 apart) plus level.
 type Seg = (Pt, Pt);
-type Pt = (usize, i64);
-fn lane_of(layer: usize, lane: usize) -> usize {
-    layer * 1000 + 2 + lane
+type Pt = (i64, i64);
+fn n(v: usize) -> i64 {
+    i64::try_from(v).unwrap_or(i64::MAX)
 }
 fn polyline(layout: &super::Layout<'_>, edge: &crate::graph::Edge<'_>) -> Vec<Pt> {
     let (layer, row) = layout.cards[edge.from];
     let (end, dest) = layout.cards[edge.to];
-    let y = |row: usize, hop: usize| (row * 100) as i64 + i64::from(edge.levels[hop]);
-    let mut points = vec![(layer * 1000 + 1, y(row, 0))];
+    let y = |row: usize, hop: usize| {
+        n(row)
+            .saturating_mul(100)
+            .saturating_add(i64::from(edge.levels[hop]))
+    };
+    let mut points = vec![(n(layer).saturating_mul(1000).saturating_add(1), y(row, 0))];
     let mut row = row;
     for (hop, (&next, track)) in edge
         .waypoints
@@ -92,41 +96,50 @@ fn polyline(layout: &super::Layout<'_>, edge: &crate::graph::Edge<'_>) -> Vec<Pt
         .enumerate()
     {
         if let Some(lane) = track {
-            let x = lane_of(layer + hop, *lane);
-            points.extend([(x, y(row, hop)), (x, y(next, hop + 1))]);
+            let x = n(layer.saturating_add(hop))
+                .saturating_mul(1000)
+                .saturating_add(2)
+                .saturating_add(n(*lane));
+            points.extend([(x, y(row, hop)), (x, y(next, hop.saturating_add(1)))]);
         }
         row = next;
     }
-    points.push((end * 1000, y(row, edge.levels.len() - 1)));
+    points.push((
+        n(end).saturating_mul(1000),
+        y(row, edge.levels.len().saturating_sub(1)),
+    ));
     points
 }
 fn segments(points: &[Pt]) -> Vec<Seg> {
     points.windows(2).map(|w| (w[0], w[1])).collect()
 }
-fn overlap(a: Seg, b: Seg) -> bool {
+fn span(from: i64, to: i64) -> (i64, i64) {
+    (from.min(to), from.max(to))
+}
+fn overlap(first: Seg, second: Seg) -> bool {
+    let (a, b) = (first, second);
     let (ah, bh) = (a.0.1 == a.1.1, b.0.1 == b.1.1);
+    let meet = |p: (i64, i64), q: (i64, i64)| p.0.max(q.0) < p.1.min(q.1);
     if ah && bh {
-        return a.0.1 == b.0.1
-            && a.0.0.max(a.1.0).min(b.0.0.max(b.1.0)) > a.0.0.min(a.1.0).max(b.0.0.min(b.1.0));
+        return a.0.1 == b.0.1 && meet(span(a.0.0, a.1.0), span(b.0.0, b.1.0));
     }
     if !ah && !bh {
-        return a.0.0 == b.0.0
-            && a.0.1.max(a.1.1).min(b.0.1.max(b.1.1)) > a.0.1.min(a.1.1).max(b.0.1.min(b.1.1));
+        return a.0.0 == b.0.0 && meet(span(a.0.1, a.1.1), span(b.0.1, b.1.1));
     }
     false
 }
-fn crosses(a: Seg, b: Seg) -> bool {
-    let ((h, v), swap) = if a.0.1 == a.1.1 {
-        ((a, b), false)
+fn crosses(first: Seg, second: Seg) -> bool {
+    let (h, v) = if first.0.1 == first.1.1 {
+        (first, second)
     } else {
-        ((b, a), true)
+        (second, first)
     };
-    let _ = swap;
     if h.0.1 != h.1.1 || v.0.0 != v.1.0 {
         return false;
     }
     let (x, y) = (v.0.0, h.0.1);
-    h.0.0.min(h.1.0) < x && x < h.0.0.max(h.1.0) && v.0.1.min(v.1.1) < y && y < v.0.1.max(v.1.1)
+    let (hx, vy) = (span(h.0.0, h.1.0), span(v.0.1, v.1.1));
+    hx.0 < x && x < hx.1 && vy.0 < y && y < vy.1
 }
 fn check_geometry(layout: &super::Layout<'_>, _lanes: &BTreeMap<(usize, usize), &str>) {
     let lines: Vec<_> = layout
@@ -136,9 +149,9 @@ fn check_geometry(layout: &super::Layout<'_>, _lanes: &BTreeMap<(usize, usize), 
         .collect();
     // Lines into one ticket join: their last bend and arrival run are one stretch.
     for (i, (ea, a)) in lines.iter().enumerate() {
-        for (eb, b) in &lines[i + 1..] {
+        for (eb, b) in &lines[i.saturating_add(1)..] {
             let joined = ea.to == eb.to;
-            let keep = |n: usize| n.saturating_sub(if joined { 2 } else { 0 });
+            let keep = |len: usize| len.saturating_sub(if joined { 2 } else { 0 });
             for &x in &a[..keep(a.len())] {
                 for &y in &b[..keep(b.len())] {
                     assert!(!overlap(x, y), "{x:?} shares a stretch with {y:?}");
@@ -148,7 +161,7 @@ fn check_geometry(layout: &super::Layout<'_>, _lanes: &BTreeMap<(usize, usize), 
     }
     // Lines leaving one ticket never cross on the way out: the first run and first rise.
     for (i, (ea, a)) in lines.iter().enumerate() {
-        for (eb, b) in &lines[i + 1..] {
+        for (eb, b) in &lines[i.saturating_add(1)..] {
             if ea.from != eb.from {
                 continue;
             }

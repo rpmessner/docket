@@ -89,7 +89,13 @@ fn lanes(paths: &[Path<'_>]) -> BTreeMap<(usize, usize), usize> {
         let mut groups: Vec<_> = groups.into_values().collect();
         groups.sort_by_key(|hops| {
             let n = hops.len();
-            let from = hops.iter().map(|h| h.1).sum::<usize>().saturating_mul(1024) / n;
+            let from = hops
+                .iter()
+                .map(|h| h.1)
+                .sum::<usize>()
+                .saturating_mul(1024)
+                .checked_div(n)
+                .unwrap_or(0);
             let (dest, first) = hops.first().map_or((0, 0), |h| (h.2, h.0));
             if from < dest.saturating_mul(1024) {
                 (
@@ -179,12 +185,39 @@ fn runs<'a>(
 type Placed<'a> = (usize, usize, i32, Option<&'a str>);
 fn free(placed: &[Placed<'_>], run: &Run<'_>, y: i32) -> bool {
     !placed.iter().any(|&(p, q, o, join)| {
-        p < run.x1 && run.x0 < q && (o - y).abs() < 2 && (join.is_none() || join != run.join)
+        p < run.x1
+            && run.x0 < q
+            && o.saturating_sub(y).unsigned_abs() < 2
+            && (join.is_none() || join != run.join)
     })
 }
 
 /// Reaching this far from the center still keeps a line on its card.
 const COMFORT: i32 = 6;
+
+// The nearest spot to the ideal heights where none of the stack touches a
+// line that must stay apart; a straight line at the center splits a port, so
+// then no line crosses to the other side of it.
+fn shift_for(base: &[i32], stack: &[&Run<'_>], here: &[Placed<'_>], split: bool) -> i32 {
+    let fits = |shift: i32, limit: Option<i32>| {
+        base.iter().zip(stack).all(|(&y, run)| {
+            let y = y.saturating_add(shift);
+            limit.is_none_or(|l| y.unsigned_abs() <= l.unsigned_abs())
+                && (!split || y.saturating_mul(i32::from(run.side)) >= 2)
+                && free(here, run, y)
+        })
+    };
+    let nudge = |limit: Option<i32>, n: i32| {
+        [n, n.saturating_neg()]
+            .into_iter()
+            .find(|&s| fits(s, limit))
+    };
+    // Prefer a spot within comfortable reach; else anywhere clear.
+    (0..=COMFORT.saturating_mul(2))
+        .find_map(|n| nudge(Some(COMFORT), n))
+        .or_else(|| (0..).find_map(|n| nudge(None, n)))
+        .unwrap_or(0)
+}
 
 pub(super) fn route<'a>(paths: &[Path<'a>]) -> Vec<Routed> {
     let stride = paths.len().saturating_add(4);
@@ -240,35 +273,26 @@ pub(super) fn route<'a>(paths: &[Path<'a>]) -> Vec<Routed> {
         let split = straight.contains(&port);
         let stacks: Vec<(Vec<&Run<'_>>, Vec<i32>)> = if split {
             let above = (0..up.len())
-                .map(|k| 2 * (count(k) - count(up.len())))
+                .map(|k| count(k).saturating_sub(count(up.len())).saturating_mul(2))
                 .collect();
-            let below = (0..down.len()).map(|k| 2 * (count(k) + 1)).collect();
+            let below = (0..down.len())
+                .map(|k| count(k).saturating_add(1).saturating_mul(2))
+                .collect();
             vec![(up, above), (down, below)]
         } else {
-            let n = count(up.len() + down.len());
+            let n = count(up.len().saturating_add(down.len()));
             vec![(
                 up.into_iter().chain(down).collect(),
-                (0..n).map(|k| 2 * k - (n - 1)).collect(),
+                (0..n)
+                    .map(|k| k.saturating_mul(2).saturating_sub(n.saturating_sub(1)))
+                    .collect(),
             )]
         };
         for (stack, base) in stacks {
             let here = placed.entry(row).or_default().clone();
-            let fits = |shift: i32, limit: Option<i32>| {
-                base.iter().zip(&stack).all(|(&y, run)| {
-                    let y = y + shift;
-                    limit.is_none_or(|l| y.abs() <= l)
-                        && (!split || y * i32::from(run.side) >= 2)
-                        && free(&here, run, y)
-                })
-            };
-            let nudge = |limit: Option<i32>, n: i32| [n, -n].into_iter().find(|&s| fits(s, limit));
-            // Prefer a spot within comfortable reach; else anywhere clear.
-            let shift = (0..=2 * COMFORT)
-                .find_map(|n| nudge(Some(COMFORT), n))
-                .or_else(|| (0..).find_map(|n| nudge(None, n)))
-                .unwrap_or(0);
+            let shift = shift_for(&base, &stack, &here, split);
             for (run, y) in stack.into_iter().zip(base) {
-                set(run, y + shift, &mut placed);
+                set(run, y.saturating_add(shift), &mut placed);
             }
         }
     }
