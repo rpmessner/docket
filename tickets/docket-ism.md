@@ -2,7 +2,7 @@
 id: docket-ism
 title: "A project with running builds can lose its tab with no hint"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,10 +11,10 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-25
-closed: null
-close_reason: null
+closed: 2026-12-25
+close_reason: "Merged in #600: the Projects button counts running builds in hidden projects"
 kind: break_fix
-stage: "merge-approval"
+stage: "end"
 ---
 
 ## For you
