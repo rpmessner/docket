@@ -94,6 +94,9 @@ pub enum Accounted {
     BuildError {
         terminal: String,
     },
+    AgentDead {
+        terminal: String,
+    },
     UsageLimit {
         terminal: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -182,6 +185,9 @@ impl Accounted {
             Self::TurnEnded { terminal } => format!("{terminal} finished its turn, not closed out"),
             Self::BuildBlocked { terminal } => format!("build blocked in {terminal}"),
             Self::BuildError { terminal } => format!("build error in {terminal}"),
+            Self::AgentDead { terminal } => {
+                format!("agent in {terminal} died; the terminal is a bare shell")
+            }
             Self::UsageLimit {
                 terminal,
                 harness,
@@ -378,7 +384,7 @@ impl Evidence<'_> {
                         .as_ref()
                         .and_then(|gate| gate.stalled(terminal.clone(), now.as_second()))
                         .unwrap_or(Accounted::Building { terminal }),
-                    Turn::Ended | Turn::Blocked | Turn::Error
+                    Turn::Ended | Turn::Blocked | Turn::Error | Turn::Dead
                         if let Some(limit) = &b.usage_limit =>
                     {
                         Accounted::UsageLimit {
@@ -391,6 +397,7 @@ impl Evidence<'_> {
                     Turn::Ended => Accounted::TurnEnded { terminal },
                     Turn::Blocked => Accounted::BuildBlocked { terminal },
                     Turn::Error => Accounted::BuildError { terminal },
+                    Turn::Dead => Accounted::AgentDead { terminal },
                 }
             });
         if matches!(
@@ -461,6 +468,7 @@ fn waiting(
                 | Accounted::TurnEnded { .. }
                 | Accounted::BuildBlocked { .. }
                 | Accounted::BuildError { .. }
+                | Accounted::AgentDead { .. }
                 | Accounted::UsageLimit { .. }
                 | Accounted::GateStalled { .. },
             ) => {
@@ -591,6 +599,7 @@ fn in_line(
             Accounted::TurnEnded { .. }
             | Accounted::BuildBlocked { .. }
             | Accounted::BuildError { .. }
+            | Accounted::AgentDead { .. }
             | Accounted::UsageLimit { .. },
         ) => true,
         Some(Accounted::InReview { .. }) => job.finishing(),

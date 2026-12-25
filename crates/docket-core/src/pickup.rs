@@ -330,7 +330,8 @@ impl From<crate::herdr::Turn> for Pickup {
             Turn::Building => Self::Building,
             Turn::Ended => Self::TurnEnded,
             Turn::Blocked => Self::BuildBlocked,
-            Turn::Error => Self::BuildError,
+            // A dead agent stops like an errored one; the stalled list gives the reason.
+            Turn::Error | Turn::Dead => Self::BuildError,
         }
     }
 }

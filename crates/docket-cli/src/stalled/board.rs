@@ -349,7 +349,8 @@ fn record_attention(
         match state {
             Accounted::TurnEnded { .. }
             | Accounted::BuildBlocked { .. }
-            | Accounted::BuildError { .. } => board.stopped_build(id, state, skip),
+            | Accounted::BuildError { .. }
+            | Accounted::AgentDead { .. } => board.stopped_build(id, state, skip),
             // A live build stuck on the gate or stopped on a usage limit cannot be explained away by an unread PR.
             Accounted::GateStalled { .. } | Accounted::UsageLimit { .. } => {
                 board.stopped_build(id, state, None);

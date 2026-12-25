@@ -174,7 +174,7 @@ impl Shell {
             (_, Some(b)) => match b.turn {
                 Turn::Building => Build::Running,
                 Turn::Ended => Build::Ended,
-                Turn::Error | Turn::Blocked => Build::Attention,
+                Turn::Error | Turn::Blocked | Turn::Dead => Build::Attention,
             },
             (Some(false), None) => Build::Absent,
         };
