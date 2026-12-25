@@ -268,7 +268,6 @@ impl Shell {
             | Pickup::TurnEnded
             | Pickup::BuildBlocked
             | Pickup::BuildError
-            | Pickup::AgentDead
             | Pickup::WaitingForSlot
             | Pickup::Granted
             | Pickup::Unclaimed => None,

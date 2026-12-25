@@ -277,7 +277,6 @@ fn observe_with<'a>(
             | Pickup::TurnEnded
             | Pickup::BuildBlocked
             | Pickup::BuildError
-            | Pickup::AgentDead
             | Pickup::Held
             | Pickup::InReview
             | Pickup::WaitingOnYou

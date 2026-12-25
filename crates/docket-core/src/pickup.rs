@@ -310,8 +310,6 @@ pickups! {
     TurnEnded,
     BuildBlocked,
     BuildError,
-    /// The agent ended and left a bare shell in a build-stage terminal.
-    AgentDead,
     Held,
     NeedsDesign,
     InReview,
@@ -333,7 +331,8 @@ impl From<crate::herdr::Turn> for Pickup {
             Turn::Ended => Self::TurnEnded,
             Turn::Blocked => Self::BuildBlocked,
             Turn::Error => Self::BuildError,
-            Turn::Dead => Self::AgentDead,
+            // A dead agent stops like an errored one; the stalled list gives the reason.
+            Turn::Dead => Self::BuildError,
         }
     }
 }
@@ -366,7 +365,6 @@ impl Pickup {
             Self::TurnEnded => "turn_ended",
             Self::BuildBlocked => "build_blocked",
             Self::BuildError => "build_error",
-            Self::AgentDead => "agent_dead",
             Self::NeedsDesign => "needs_design",
             Self::InReview => "in_review",
             Self::WaitingOnYou => "waiting_on_you",
@@ -383,7 +381,6 @@ impl Pickup {
             Self::TurnEnded => "turn ended",
             Self::BuildBlocked => "build blocked",
             Self::BuildError => "build error",
-            Self::AgentDead => "agent died",
             Self::Held => "held",
             Self::NeedsDesign => "Needs design approval",
             Self::InReview => "in review",
