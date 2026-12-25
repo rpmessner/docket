@@ -2,7 +2,7 @@
 id: docket-nwi.61
 title: "A build whose agent died still counts as running and holds a slot"
 type: bug
-status: in_progress
+status: closed
 priority: 2
 parent: docket-nwi
 blocked_by: []
@@ -11,10 +11,10 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
+closed: 2026-12-25
+close_reason: "Merged in #597 (1ddeb1ae): a build whose agent died and left a bare shell reads as Dead, stops counting as running and frees its slot; the stalled list names it."
 kind: break_fix
-stage: "review"
+stage: "end"
 ---
 
 ## For you

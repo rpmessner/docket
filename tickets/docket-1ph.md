@@ -2,7 +2,7 @@
 id: docket-1ph
 title: "What needs you, wherever you are"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-19
-closed: null
-close_reason: null
+closed: 2026-12-24
+close_reason: "All tickets closed"
 ---
 
 ## For you

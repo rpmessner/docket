@@ -2,7 +2,7 @@
 id: docket-e7x
 title: "Adopt the current docket, skills and dotfiles setup on work_mac"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: []
 created: 2026-12-14
-closed: null
-close_reason: null
+closed: 2026-12-24
+close_reason: "All tickets closed"
 ---
 
 ## For you
@@ -73,3 +73,11 @@ Owner, 2026-12-14: he will install and run docket on work_mac from that end, and
 - 2026-12-20 user: 2026-12-20 coordinator: work_mac's updater (LaunchAgent loaded at c865008e) polls every 300 s and rejects every receipt, so it never checks in. Likely cause, from the code: the desktop receipt names 671c40a0, which is on the work branch feat/docket-dnc.37.3-split-desk but not on main, and verify_integration_history only accepts commits in the Mac checkout's refs/heads/main or refs/heads/integration, so it raises 'revision not in published integration history'. The poller doesn't record which check failed (schedule-status says only 'rejected'). It should clear once #416 brings the work branch into main and the receipt is republished (docket-39o).
 - 2026-12-20 user: 2026-12-20 correction (work_mac read-only check): the rejection isn't the work-branch history check. Every poll fails earlier with 'invalid pinned desktop': work_mac's enrollment.json has only cli, source, token and version, with no desktop {name, id} and no alias, so registration() returns desktop=None, and check-ins would also skip without an alias. Second gap behind it: the LaunchAgent runs with launchd's default PATH (/usr/bin:/bin:/usr/sbin:/sbin) and no --hc, while hc 0.1.23 is at ~/.local/bin/hc, so once the desktop is pinned every poll would be 'offline'. Filed as docket-e7x.2. The history check may still bite after that, until #416.
 - 2026-12-21 docket: Backlog: No Go mark or approved epic after editing docket-e7x
+- 2026-12-23 user: [instruction ed448cb54c01] From owner chat, 2026-12-23 15:05 EST: diagnosis of the work_mac schedule.err.log the owner pasted for step docket-s-cd3679f526ae5384. The log holds no build error: 41 old "no pinned desktop" lines, then one BlockingIOError on the install lock. The traceback line numbers match the scripts at bf174c23 (2026-12-21) and not later versions, so that run predates docket-e7x.4 (PR 537, finds cargo under launchd and logs build errors) and docket-e7x.8 (PR 569, install lock). Likely cause of the build failures, not confirmed: the Mac still runs that older code, where launchd cannot find cargo and nothing is logged. It also checks in under the alias "desktop", the wrong name docket-e7x.4 describes. Filed owner step docket-s-2a6a7e6ff7a7e10d (update main, revoke, re-enroll as work_mac), so please do not file another. After it: expect a work_mac entry in docket updater check-ins --json, and explain or clear the stale "desktop" entry. Separate finding to check and ticket if you agree: updater_schedule.py _report_checkin sends candidate.revision as running_sha when no managed build is active, so a Mac that never activated a build reports the desktop revision as its own; "Still on 4e42fd8" in the step is therefore not evidence of what the Mac runs.
+- 2026-12-23 user: [instruction ed448cb54c01 acting] reading the diagnosis; checking the running_sha finding in updater_schedule.py
+- 2026-12-23 user: [instruction ed448cb54c01 done] confirmed updater_schedule.py:516 falls back to candidate.revision; filed docket-e7x.9; no duplicate step filed; waiting on owner step docket-s-2a6a7e6ff7a7e10d, then expect a work_mac check-in and clear the stale desktop entry
+- 2026-12-23 user: [instruction b861709790ff] From owner chat, 2026-12-23 15:08 EST, correcting instruction ed448cb54c01: the old checkout was not the whole cause. The owner updated work_mac to 12579cc5 and re-enrolled; the build still failed, and the log now gives the reason: cargo is recorded as an asdf shim, and the shim cannot find asdf under launchd PATH (exit 127). Filed as docket-e7x.10, a bug under docket-e7x with inherited Go; please do not file another. The Mac is enrolled as "Desktop" for now, so this desktop lists both "desktop" and "Desktop". I withdrew step docket-s-2a6a7e6ff7a7e10d, because docket-e7x.10 needs one more revoke and enroll anyway; please file that step after it merges, with the alias work_mac. docket-e7x.3 should stay open until a work_mac check-in is current. The running_sha finding in ed448cb54c01 still stands. Constraint: change nothing on work_mac from here.
+- 2026-12-23 user: Owner chat correction to instruction b861709790ff: step docket-s-2a6a7e6ff7a7e10d was not withdrawn; the owner had already marked it done.
+- 2026-12-23 user: [instruction b861709790ff acting] reading the correction; e7x.10 already filed by owner chat
+- 2026-12-23 user: [instruction b861709790ff done] e7x.10 held for a build model (no duplicate filed); e7x.3 stays open; e7x.9 (running_sha) filed; re-enroll step with alias work_mac to be filed after e7x.10 merges
+- 2026-12-24 user: 2026-12-24 coordinator t5cg: after step docket-s-6849e9da92d11ea9 (re-enroll the Mac as work_mac) was marked done, check-ins at 15:33 UTC show no work_mac row. The old 'Desktop' row last checked in at 15:18 (Update failed: check) and has stopped, so the revoke worked; the stale 'desktop' row is from 2026-12-23 20:00. Neither row can be removed: the updater has no command to forget a machine.
