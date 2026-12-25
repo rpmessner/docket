@@ -492,4 +492,6 @@ fn git(repo: &Path, args: &[&str]) -> Option<String> {
 }
 
 #[cfg(test)]
+mod baseline;
+#[cfg(test)]
 mod tests;
