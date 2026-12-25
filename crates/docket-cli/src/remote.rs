@@ -298,6 +298,7 @@ fn ledger(
                     .map(move |id| (id, pull.number))
             })
             .collect(),
+        pulls_unknown: false,
     };
     remote::ledger(repo, &evidence, a.live.as_ref(), rows);
 }

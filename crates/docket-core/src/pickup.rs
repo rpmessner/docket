@@ -411,6 +411,16 @@ pub fn map_work(ticket: &crate::Ticket) -> bool {
         .any(|label| MAP_LABELS.contains(&label.as_str()))
 }
 
+/// The stage a ticket sits at once its pull request is published and waits to merge.
+const PULL_OPEN_STAGE: &str = "merge-approval";
+
+/// Local evidence of an open pull request, for when the forge cannot be read.
+/// A failed read is unknown, never empty, so this stands in for the listing.
+#[must_use]
+pub fn pull_by_stage(ticket: &crate::Ticket) -> bool {
+    ticket.stage.as_deref() == Some(PULL_OPEN_STAGE)
+}
+
 pub const HOLD_UNREADABLE: &str = "Hold unreadable";
 
 /// Owner handoff and machine-condition holds end a claim's building fallback, not a live build.
