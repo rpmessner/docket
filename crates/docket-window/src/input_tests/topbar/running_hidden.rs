@@ -350,18 +350,18 @@ fn running_menu_capture() {
         .collect();
         let first = rows
             .iter()
-            .map(|r| r.top())
+            .map(gpui::Bounds::top)
             .fold(px(1e6), gpui::Pixels::min);
         let last = rows
             .iter()
-            .map(|r| r.bottom())
+            .map(gpui::Bounds::bottom)
             .fold(px(0.), gpui::Pixels::max);
         let png = s
             .shell
             .update(&mut s.app, |shell, _| shell.request(Request::Shot).1);
         let img = image::load_from_memory(&png).unwrap();
         let k = img.width() / u32::from(width);
-        let px_of = |p: gpui::Pixels| f32::from(p).max(0.) as u32;
+        let px_of = |p: gpui::Pixels| u32::from(p.max(px(0.)));
         let panel = if s.visible("Move up dockyard") {
             660
         } else {
