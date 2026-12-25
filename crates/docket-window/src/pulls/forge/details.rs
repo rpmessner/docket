@@ -21,7 +21,15 @@ static SEEN: LazyLock<Mutex<HashMap<(PathBuf, String), Seen>>> = LazyLock::new(M
 struct Seen {
     head: String,
     costly: Costly,
+    /// Consecutive reads of this head that found no checks at all.
+    empty_reads: u32,
 }
+
+/// No checks at all is either "no CI here" or "CI not registered yet". After this
+/// many consecutive empty reads of one head it is treated as the former and the
+/// pull request is no longer refetched, so a repo without workflows costs one
+/// list per read. A head change or checks appearing starts over.
+const EMPTY_SETTLES_AFTER: u32 = 2;
 
 #[derive(Clone, Deserialize)]
 struct Costly {
@@ -70,27 +78,52 @@ pub(super) fn complete(
     for row in rows.iter_mut().filter(|r| !r.metadata.has_checks()) {
         let key = (root.to_path_buf(), row.metadata.url.clone());
         let head = row.metadata.head_ref_oid.clone();
-        let cached = SEEN
-            .lock()
-            .map_err(|_e| INVALID)?
-            .get(&key)
-            .filter(|seen| seen.head == head && seen.costly.finished())
-            .map(|seen| seen.costly.clone());
-        let costly = if let Some(costly) = cached {
-            costly
+        let (cached, empty_before) = {
+            let seen = SEEN.lock().map_err(|_e| INVALID)?;
+            let same = seen.get(&key).filter(|seen| seen.head == head);
+            (
+                same.filter(|seen| seen.settled())
+                    .map(|seen| (seen.costly.clone(), seen.empty_reads)),
+                same.map_or(0, |seen| seen.empty_reads),
+            )
+        };
+        let (costly, empty_reads) = if let Some(settled) = cached {
+            settled
         } else {
             let bytes = fetch(view_command(repo, row.metadata.number))?;
-            serde_json::from_slice::<Costly>(&bytes).map_err(|_e| INVALID)?
+            let costly = serde_json::from_slice::<Costly>(&bytes).map_err(|_e| INVALID)?;
+            let empty = costly.checks.as_ref().is_none_or(Vec::is_empty);
+            (
+                costly,
+                if empty {
+                    empty_before.saturating_add(1)
+                } else {
+                    0
+                },
+            )
         };
         row.metadata.set_checks(costly.checks.clone());
         row.files.clone_from(&costly.files);
-        read.push((key, Seen { head, costly }));
+        read.push((
+            key,
+            Seen {
+                head,
+                costly,
+                empty_reads,
+            },
+        ));
     }
     // Forget pull requests of this checkout that are no longer listed.
     let mut seen = SEEN.lock().map_err(|_e| INVALID)?;
     seen.retain(|(dir, _), _| dir != root);
     seen.extend(read);
     Ok(())
+}
+
+impl Seen {
+    fn settled(&self) -> bool {
+        self.costly.finished() || self.empty_reads >= EMPTY_SETTLES_AFTER
+    }
 }
 
 impl Costly {

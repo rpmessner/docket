@@ -147,3 +147,54 @@ fn a_full_reply_is_used_as_it_is() {
     assert!(read(root)[0].contains("Mergeable"));
     assert_eq!(calls(root), ["list"]);
 }
+
+fn view_count(root: &Path) -> usize {
+    calls(root)
+        .iter()
+        .filter(|c| c.starts_with("pr view"))
+        .count()
+}
+
+#[test]
+fn no_checks_are_refetched_until_empty_twice_then_only_the_cheap_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    gh(root, super::HEAD, "[]");
+    read(root);
+    assert_eq!(view_count(root), 1);
+    read(root);
+    assert_eq!(view_count(root), 2, "second empty read confirms");
+    for _ in 0..3 {
+        read(root);
+    }
+    assert_eq!(view_count(root), 2, "settled: cheap list only");
+}
+
+#[test]
+fn ci_that_registers_late_still_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    gh(root, super::HEAD, "[]");
+    read(root);
+    gh(root, super::HEAD, RUNNING);
+    assert!(read(root)[0].contains("CheckingChecks"));
+    gh(root, super::HEAD, DONE);
+    assert!(read(root)[0].contains("Mergeable"));
+    assert_eq!(view_count(root), 3);
+    read(root);
+    assert_eq!(view_count(root), 3, "finished checks are cached");
+}
+
+#[test]
+fn head_change_after_settling_refetches() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    gh(root, super::HEAD, "[]");
+    for _ in 0..3 {
+        read(root);
+    }
+    assert_eq!(view_count(root), 2);
+    gh(root, HEAD2, RUNNING);
+    assert!(read(root)[0].contains("CheckingChecks"));
+    assert_eq!(view_count(root), 3);
+}
