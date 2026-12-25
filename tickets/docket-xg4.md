@@ -2,7 +2,7 @@
 id: docket-xg4
 title: "Design critique 2026-12-17 (Neon): fallout"
 type: epic
-status: open
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,8 +11,8 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-17
-closed: null
-close_reason: null
+closed: 2026-12-24
+close_reason: "All tickets closed"
 ---
 
 ## For you
@@ -38,5 +38,5 @@ Yes
 
 ## Notes
 - 2026-12-17 docket: Backlog: Created without an approved epic
-- 2026-12-17 docket-chat: Neon critique saved at /home/rpmessner/dev/utils/docket/notes/2026-12-17-audit-neon-design-critique.md (23 findings F1-F23; captures in Claude's scratchpad, not committed: they show real data).
+- 2026-12-17 docket-chat: Neon critique saved at ~/dev/utils/docket/notes/2026-12-17-audit-neon-design-critique.md (23 findings F1-F23; captures in Claude's scratchpad, not committed: they show real data).
 - 2026-12-17 docket-chat: Triage applied (docket-q-b562fea128b5d79a: Go with this triage). F1 Answered half covered by docket-u1l. Tickets xg4.1-.14; spec decisions filed for /tight-spec (owner runs it).
