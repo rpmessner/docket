@@ -171,7 +171,7 @@ pub fn tickets(repo: &Repository, live: Option<&BTreeSet<String>>) -> Section<Ti
                 )
             });
             TicketRow {
-                approved_by: repo.go_source(&t.id).map(|source| source.id.clone()),
+                approved_by: repo.go_approver(&t.id).map(str::to_owned),
                 backlogged: Some(t.is_backlogged()),
                 complete: Some(crate::work_approval::check(t).gaps.is_empty()),
                 id: t.id.clone(),

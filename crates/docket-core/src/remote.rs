@@ -251,7 +251,7 @@ pub fn work(repo: &Repository, roots: &[PathBuf], live: Option<&BTreeSet<String>
             id: t.id.clone(),
             title: t.title.clone(),
             priority: t.priority,
-            approved_by: repo.go_source(&t.id).map(|mark| mark.id.clone()),
+            approved_by: repo.go_approver(&t.id).map(str::to_owned),
             blocked_by: t.blocked_by.clone(),
             progress: format!("{:?}", graph::state(repo, t, live)),
             hold: if repo.unreadable_hold(&t.id) {
