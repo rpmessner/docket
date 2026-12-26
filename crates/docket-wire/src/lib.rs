@@ -6,6 +6,7 @@
 //! bytes. A v1 window rejects the request before dispatch. A v1 client can
 //! still receive inline state if it fits, or an upgrade error otherwise.
 mod frame;
+pub mod journal;
 
 pub use docket_platform::control::runtime;
 pub use frame::{INVALID_REQUEST, ReplyFormat, exchange, read, read_request, write, write_reply};
@@ -357,6 +358,18 @@ pub enum Detail {
     /// (with its path) stays in this log; the window shows plain copy.
     RelaunchFailed {
         reason: String,
+    },
+    /// GitHub refused a read for rate limiting. `message` is its own line;
+    /// `rate_limit` is the quota read once right after. No token is ever here.
+    GithubRefused {
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        retry_after: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rate_limit: Option<String>,
+        /// The refused response's own `X-Ratelimit-*` headers and error type/code.
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        refused: Option<String>,
     },
     /// A coordinator notice (approval or question answer) was delivered.
     /// `subject` names the question id or pull URL; never the notice text.

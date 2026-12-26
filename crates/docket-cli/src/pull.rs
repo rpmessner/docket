@@ -173,16 +173,48 @@ struct Lookup {
     detail: Option<String>,
 }
 
+/// One log line the first time GitHub refuses this process a read, with the quota
+/// read once beside it. A merge check reads many times; later refusals add nothing.
+fn log_refusal(store: &Store<'_>, stderr: &[u8]) {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some(refusal) = forge::refusal::parse(stderr) else {
+        return;
+    };
+    if LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let Ok(dir) = docket_platform::journal_dir() else {
+        return;
+    };
+    let snapshot = forge::refusal::snapshot(store.checkout(), None);
+    drop(docket_wire::journal::record(
+        &dir,
+        "pull",
+        Some(store.slug().to_owned()),
+        docket_wire::Detail::GithubRefused {
+            message: refusal.message,
+            retry_after: refusal.retry_after,
+            rate_limit: snapshot.map(|s| s.summary()),
+            refused: forge::refusal::refused_bucket(store.checkout(), None),
+        },
+    ));
+}
+
 fn read_live(store: &Store<'_>, url: &str, fields: &str) -> Result<Live, Verdict> {
     let command = forge::command(&["pr", "view", url, "--json", fields]);
-    let bytes = forge::response(docket_platform::checkout::run(
+    let output = docket_platform::checkout::run(
         store.checkout(),
         None,
         Duration::from_secs(10),
         524_288,
         command,
-    ))
-    .map_err(|_error| Verdict::Unavailable)?;
+    );
+    if let Ok(reply) = &output
+        && !reply.status.success()
+    {
+        log_refusal(store, &reply.stderr);
+    }
+    let bytes = forge::response(output).map_err(|_error| Verdict::Unavailable)?;
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return Err(Verdict::Unavailable);
     }

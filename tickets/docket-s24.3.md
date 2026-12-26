@@ -2,7 +2,7 @@
 id: docket-s24.3
 title: "Fetch check results and files only for pull requests whose head changed"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-s24
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-zoc
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged in #606: cheaper pull request list reads"
+stage: "end"
 ---
 
 ## For you

@@ -2,7 +2,7 @@
 id: docket-s24.2
 title: "Stop reading pull requests for repos nobody is looking at"
 type: task
-status: in_progress
+status: closed
 priority: 2
 parent: docket-s24
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-zoc
 labels: []
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged in #604: idle Pull requests reads back off"
+stage: "end"
 ---
 
 ## For you

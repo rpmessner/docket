@@ -721,7 +721,10 @@ echo 'GraphQL: API rate limit already exceeded' >&2; exit 1"#,
             deadline.checked_sub(Duration::from_secs(1)).unwrap()
         ));
     }
-    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "pr\napi\n");
+    assert_eq!(
+        fs::read_to_string(root.join("calls")).unwrap(),
+        "pr\napi\napi\n"
+    );
     stub(root, "echo $1 >> calls; echo '[]'");
     assert!(cache.request_at(Trigger::Tick, now, deadline));
     let rows = fetch(
@@ -734,7 +737,7 @@ echo 'GraphQL: API rate limit already exceeded' >&2; exit 1"#,
     assert_eq!(cache.error, None);
     assert_eq!(
         fs::read_to_string(root.join("calls")).unwrap(),
-        "pr\napi\npr\n"
+        "pr\napi\napi\npr\n"
     );
 }
 
@@ -790,7 +793,7 @@ echo 'GraphQL: API rate limit exceeded' >&2; exit 1"#
 }
 
 #[test]
-fn secondary_limit_pauses_other_checkouts_without_querying_primary_quota() {
+fn secondary_limit_pauses_other_checkouts_and_reads_the_quota_only_for_the_log() {
     use super::refresh::{Cache, Trigger};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -823,7 +826,11 @@ fn secondary_limit_pauses_other_checkouts_without_querying_primary_quota() {
     );
     // A job already queued on the worker must check again before starting gh.
     assert!(poll().is_err());
-    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "pr\n");
+    // Two reads for the log (quota, refused bucket); it does not set the delay (`Retry-After` does).
+    assert_eq!(
+        fs::read_to_string(root.join("calls")).unwrap(),
+        "pr\napi\napi\n"
+    );
     assert!(!other.request_at(
         Trigger::Enter,
         now,
@@ -844,7 +851,10 @@ fn secondary_limit_pauses_other_checkouts_without_querying_primary_quota() {
     assert!(!cache.finish(rows, now));
     assert_eq!(cache.error, None);
     assert_eq!(cache.rows.unwrap().len(), 1);
-    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "pr\npr\n");
+    assert_eq!(
+        fs::read_to_string(root.join("calls")).unwrap(),
+        "pr\napi\napi\npr\n"
+    );
 }
 
 #[test]
@@ -853,14 +863,19 @@ fn repeated_limits_grow_once_per_attempt_and_a_late_success_cannot_clear_them() 
     let denied = b"GraphQL: API rate limit exceeded";
     let first = limit.begin(false).unwrap();
     let late = limit.begin(false).unwrap();
-    assert!(limit.observe(first, denied, || None));
+    assert!(limit.observe(first, denied, || None, |_, _| {}));
     limit.success(late);
     assert!(limit.begin(false).is_none());
     let mut queried = false;
-    assert!(limit.observe(late, denied, || {
-        queried = true;
-        None
-    }));
+    assert!(limit.observe(
+        late,
+        denied,
+        || {
+            queried = true;
+            None
+        },
+        |_, _| {}
+    ));
     assert!(!queried);
     let at = |seconds| {
         jiff::Timestamp::now()
@@ -870,11 +885,11 @@ fn repeated_limits_grow_once_per_attempt_and_a_late_success_cannot_clear_them() 
     assert!(limit.active(at(55)));
     assert!(!limit.active(at(61)));
     let retry = limit.begin(true).unwrap();
-    assert!(limit.observe(retry, denied, || None));
+    assert!(limit.observe(retry, denied, || None, |_, _| {}));
     assert!(limit.active(at(115)));
     assert!(!limit.active(at(121)));
     limit.success(limit.begin(true).unwrap());
-    assert!(limit.observe(limit.begin(false).unwrap(), denied, || None));
+    assert!(limit.observe(limit.begin(false).unwrap(), denied, || None, |_, _| {}));
     assert!(!limit.active(at(61)));
 }
 
@@ -1152,4 +1167,108 @@ fn ticket_reviews_count_branch_title_and_ticket_files_not_the_body() {
     assert_eq!(reviews.get("test-1.3"), Some(&22));
     assert_eq!(reviews.get("test-1.4"), Some(&23));
     assert_eq!(reviews.get("test-1.5"), Some(&24));
+}
+
+#[derive(serde::Deserialize)]
+struct Line {
+    kind: String,
+    repo: String,
+    message: String,
+    retry_after: Option<i64>,
+    rate_limit: Option<String>,
+    refused: Option<String>,
+}
+
+fn refusal_lines(dir: &Path) -> Vec<Line> {
+    fs::read_to_string(dir.join("events.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_primary_refusal_logs_githubs_message_and_both_quotas() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, log) = (dir.path().join("repo"), dir.path().join("log"));
+    fs::create_dir(&root).unwrap();
+    let remote = super::Remote::parse("git@github.com:demo/alpha.git");
+    let limit = super::throttle::RateLimit::journaling(log.clone());
+    let reset = jiff::Timestamp::now().as_second() + 600;
+    stub(
+        &root,
+        &format!(
+            r#"if [ "$1" = api ] && [ "$2" = graphql ]; then printf 'HTTP/2.0 200 OK\nX-Ratelimit-Resource: graphql\nX-Ratelimit-Used: 5000\nX-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: 18\n\n{{"errors":[{{"type":"RATE_LIMIT","code":"graphql_rate_limit"}}]}}'; exit; fi
+if [ "$1" = api ]; then echo '{{"resources":{{"graphql":{{"limit":5000,"used":5000,"remaining":0,"reset":{reset}}},"core":{{"limit":5000,"used":12,"remaining":4988,"reset":77}}}}}}'; exit; fi
+echo 'GraphQL: API rate limit already exceeded for user ID 42.' >&2; exit 1"#
+        ),
+    );
+    let run = || {
+        super::forge::list(
+            remote.repo().unwrap(),
+            &root,
+            Some(root.as_os_str()),
+            NO_DEADLINE,
+            Some((&limit, false)),
+        )
+    };
+    assert_eq!(
+        run().err(),
+        Some(super::forge::LIMITED.to_owned()).as_deref()
+    );
+    // The window is open: the next attempt does not read again, so no second line.
+    assert!(run().is_err());
+    let lines = refusal_lines(&log);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].kind, "github_refused");
+    assert_eq!(lines[0].repo, "demo/alpha");
+    assert_eq!(
+        lines[0].message,
+        "API rate limit already exceeded for user ID 42."
+    );
+    assert_eq!(lines[0].retry_after, None);
+    assert_eq!(
+        lines[0].refused.as_deref(),
+        Some(
+            "resource=graphql used=5000 remaining=0 reset=18 type=RATE_LIMIT code=graphql_rate_limit"
+        )
+    );
+    assert_eq!(
+        lines[0].rate_limit.as_deref(),
+        Some(
+            format!(
+                "graphql used=5000 remaining=0 reset={reset}; core used=12 remaining=4988 reset=77"
+            )
+            .as_str()
+        )
+    );
+}
+
+#[test]
+fn a_secondary_refusal_logs_retry_after_even_when_the_quota_is_unreadable() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, log) = (dir.path().join("repo"), dir.path().join("log"));
+    fs::create_dir(&root).unwrap();
+    let remote = super::Remote::parse("git@github.com:demo/alpha.git");
+    let limit = super::throttle::RateLimit::journaling(log.clone());
+    stub(
+        &root,
+        "echo 'You have exceeded a secondary rate limit.' >&2; echo 'Retry-After: 30' >&2; exit 1",
+    );
+    let result = super::forge::list(
+        remote.repo().unwrap(),
+        &root,
+        Some(root.as_os_str()),
+        NO_DEADLINE,
+        Some((&limit, false)),
+    );
+    assert!(result.is_err());
+    let lines = refusal_lines(&log);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(
+        lines[0].message,
+        "You have exceeded a secondary rate limit."
+    );
+    assert_eq!(lines[0].retry_after, Some(30));
+    assert_eq!(lines[0].rate_limit, None);
 }
