@@ -7,6 +7,7 @@ use std::fs;
 // gh 2.106 pr list, sanitized and reduced to the fields we consume.
 pub(crate) const HEAD: &str = "abcdef1234567890abcdef1234567890abcdef12";
 pub(crate) mod buttons;
+mod cheap_list;
 pub(crate) mod open_pulls;
 pub(crate) mod project_type;
 
@@ -603,7 +604,7 @@ fn first_source_with_open_local_tickets_wins() {
             .replace(r#""body":"""#, &format!(r#""body":"{body}""#));
         stub(
             dir.path(),
-            &format!("case \"$*\" in *body*files*) echo '{json}';; *) exit 1;; esac"),
+            &format!("case \"$*\" in *body*changedFiles*) echo '{json}';; *) exit 1;; esac"),
         );
         let rows = fetch(
             super::Remote::parse("git@github.com:demo/alpha.git")

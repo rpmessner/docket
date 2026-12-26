@@ -1,3 +1,4 @@
+pub(in crate::pulls) mod details;
 mod image;
 pub(super) mod merge_info;
 mod row;
@@ -96,6 +97,7 @@ fn into_pull(
     }
 }
 
+#[cfg(test)]
 pub(super) fn parse(bytes: &[u8]) -> Listing {
     parse_open_pulls(bytes).map(|rows| rows.into_iter().map(into_pull).collect())
 }
@@ -153,7 +155,7 @@ pub(super) fn list(
         path,
         timeout,
         forge::LIST_LIMIT,
-        forge::open_pulls(repo),
+        details::list_command(repo),
     );
     if let Some((limit, generation)) = attempt
         && let Ok(reply) = &output
@@ -163,7 +165,21 @@ pub(super) fn list(
         return Err(LIMITED);
     }
     forge::response(output)
-        .and_then(|bytes| parse(&bytes))
+        .and_then(|bytes| parse_open_pulls(&bytes))
+        .and_then(|mut rows| {
+            details::complete(&mut rows, repo, root, |command| {
+                let output = checkout::run(root, path, timeout, forge::LIST_LIMIT, command);
+                if let Some((limit, generation)) = attempt
+                    && let Ok(reply) = &output
+                    && !reply.status.success()
+                    && limit.observe(generation, &reply.stderr, || graphql_reset(root, path))
+                {
+                    return Err(LIMITED);
+                }
+                forge::response(output)
+            })
+            .map(|()| rows.into_iter().map(into_pull).collect::<Vec<_>>())
+        })
         .map(|mut rows| {
             if let Some((limit, generation)) = attempt {
                 limit.success(generation);
