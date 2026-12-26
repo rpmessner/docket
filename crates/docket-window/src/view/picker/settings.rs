@@ -525,10 +525,14 @@ impl Shell {
         if screen.state != State::Preview {
             return;
         }
-        let editor = screen
-            .why
-            .get_or_insert_with(|| cx.new(|cx| crate::editor::Editor::reason(theme, cx)))
-            .clone();
+        if let Some(editor) = &screen.why {
+            editor.read(cx).focus.clone().focus(window, cx);
+            return;
+        }
+        // A fresh field starts empty, and only a fresh field needs watching.
+        screen.why_text.clear();
+        let editor = cx.new(|cx| crate::editor::Editor::reason(theme, cx));
+        screen.why = Some(editor.clone());
         editor.read(cx).focus.clone().focus(window, cx);
         cx.observe(&editor, |shell, editor, cx| {
             let text = editor.read(cx).text.clone();
