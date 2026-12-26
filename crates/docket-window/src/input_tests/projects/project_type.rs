@@ -56,8 +56,17 @@ fn skills(dir: &Path) -> PathBuf {
 }
 
 /// alpha has no type, beta an unknown one; `gamma` is not in the settings.
-fn session(width: f32, beta: &str, local: Option<&str>) -> (Session, PathBuf) {
-    let mut s = Session::sized(width, 689.);
+pub(super) fn session(width: f32, beta: &str, local: Option<&str>) -> (Session, PathBuf) {
+    session_sized(width, 689., beta, local)
+}
+
+pub(super) fn session_sized(
+    width: f32,
+    height: f32,
+    beta: &str,
+    local: Option<&str>,
+) -> (Session, PathBuf) {
+    let mut s = Session::sized(width, height);
     let root = s.dir.path().to_owned();
     let config = root.join("settings");
     fs::create_dir_all(&config).expect("settings");
@@ -76,6 +85,7 @@ fn session(width: f32, beta: &str, local: Option<&str>) -> (Session, PathBuf) {
     s.shell.update(&mut s.app, |shell, _| {
         let model = shell.model.as_mut().expect("model");
         model.registry_dir = Some(config.clone());
+        model.data_dir = Some(root.join("data"));
         model.routing.repos = vec![skills];
     });
     s.draw();
@@ -83,14 +93,14 @@ fn session(width: f32, beta: &str, local: Option<&str>) -> (Session, PathBuf) {
 }
 
 /// Open a project's settings screen from the gear in the Projects menu.
-fn open_settings(s: &mut Session, name: &str) {
+pub(super) fn open_settings(s: &mut Session, name: &str) {
     s.hit("Project picker");
     s.draw();
     s.hit(&format!("Settings {name}"));
     s.draw();
 }
 
-fn click(s: &mut Session, label: &str) {
+pub(super) fn click(s: &mut Session, label: &str) {
     s.hit(label);
     s.draw();
 }

@@ -3,6 +3,7 @@ use crate::pulls::tests::{SAMPLE, stub};
 
 mod order;
 mod project_type;
+mod settings;
 
 fn projects(width: f32, total: usize) -> Session {
     let mut s = Session::sized(width, 689.);

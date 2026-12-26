@@ -6,7 +6,10 @@ use docket_core::{
     rules::Template,
     settings::{Reading, Store},
 };
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 /// One project's settings in a line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +53,16 @@ impl Summary {
     }
 }
 
+/// What a project's settings store holds, if it has one on this machine.
+fn saved(model: &model::Model, root: &Path, now: jiff::Timestamp) -> Option<Reading> {
+    let key = super::project_type::settings_key(model, root)?;
+    let data = model.data_dir.as_deref()?;
+    let Ok(store) = Store::at(data, &key) else {
+        return None;
+    };
+    Some(store.read(now))
+}
+
 /// Every project's summary. A project with saved settings reports its template and changes;
 /// one without falls back to its project type, which is what its pull requests follow today.
 pub(super) fn read(model: &model::Model, types: &Types) -> BTreeMap<PathBuf, Summary> {
@@ -58,16 +71,7 @@ pub(super) fn read(model: &model::Model, types: &Types) -> BTreeMap<PathBuf, Sum
         .repos
         .iter()
         .map(|repo| {
-            let saved = model
-                .registry_dir
-                .as_deref()
-                .and_then(|dir| {
-                    let main = super::project_type::main_of(model, &repo.root)?;
-                    docket_core::project_type::key(&main, dir).ok()
-                })
-                .and_then(|key| Store::open(&key).ok())
-                .map(|store| store.read(now));
-            let summary = match saved {
+            let summary = match saved(model, &repo.root, now) {
                 Some(Reading::Readable { document, .. }) => Summary {
                     starts_from: Some(template_name(document.template).to_owned()),
                     changed: document.changed_count(),

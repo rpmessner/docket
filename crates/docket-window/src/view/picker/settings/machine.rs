@@ -50,12 +50,6 @@ docket_fsm::machine! {
     }
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self::Loading
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Effect, Event, Refused, State, TABLE, step};

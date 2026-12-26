@@ -28,12 +28,6 @@ docket_fsm::machine! {
     }
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self::Browsing
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Effect, Event, Refused, State, TABLE, step};

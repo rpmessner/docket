@@ -46,7 +46,7 @@ impl Render for Lifted {
 fn tool(
     t: Theme,
     id: (&'static str, usize),
-    hit: String,
+    hit: &str,
     tip: String,
     icon: Icon,
     on: bool,
@@ -54,7 +54,7 @@ fn tool(
 ) -> Stateful<Div> {
     let text = tip.clone();
     // Only the test build reads `hit`; the release macro drops it.
-    let _ = &hit;
+    let _: &str = hit;
     div()
         .id(id)
         .role(Role::Button)
@@ -123,6 +123,159 @@ impl Shell {
         self.place_project(&held.root, to, menu_machine::Event::Drop, cx);
     }
 
+    /// The "All projects" row.
+    fn all_row(&self, i: usize, choice: &Choice, menu: &Menu, t: Theme, cx: &Context<Self>) -> Div {
+        let select = choice.clone();
+        div().child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(40.))
+                .px_2()
+                .rounded_md()
+                .when(i == menu.active, |d| {
+                    d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))
+                })
+                .child(
+                    div()
+                        .id(("choose", i))
+                        .map(crate::hit!("Choose All projects"))
+                        .map(crate::hit!("All projects"))
+                        .flex_1()
+                        .min_w_0()
+                        .cursor_pointer()
+                        .hover(|d| d.text_color(rgb(t.accent)))
+                        .child(self.project_label(choice, t, Some(cx)))
+                        .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&select, cx))),
+                ),
+        )
+    }
+
+    /// The grip a row is dragged by; it only shows (`grabbable`) on a row that can be moved.
+    fn grip(
+        i: usize,
+        root: &std::path::Path,
+        name: &str,
+        line: &str,
+        (grabbable, t): (bool, Theme),
+    ) -> Stateful<Div> {
+        let grip = div()
+            .id(("grip", i))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(18.))
+            .h(px(26.));
+        if !grabbable {
+            return grip;
+        }
+        let held = Held {
+            root: root.to_path_buf(),
+        };
+        let (ghost_name, ghost_line) = (name.to_owned(), line.to_owned());
+        grip.cursor_grab()
+            .map(crate::hit!(format!("Reorder {name}")))
+            .child(Icon::Grip.draw(16., t.muted))
+            .on_drag(held, move |_, _, _, cx| {
+                cx.new(|_| Lifted {
+                    name: ghost_name.clone(),
+                    line: ghost_line.clone(),
+                    t,
+                })
+            })
+    }
+
+    /// A row's tools: settings, pin and park, or Bring back for a parked one; a pinned row
+    /// that isn't hovered keeps its filled pin mark.
+    fn tools(
+        i: usize,
+        root: &std::path::Path,
+        name: &str,
+        (shown, parked, pinned): (bool, bool, bool),
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let tools = div().flex().flex_none().items_center().gap(px(2.));
+        if shown && parked {
+            let path = root.to_path_buf();
+            tools.child(tool(
+                t,
+                ("restore", i),
+                &format!("Bring back {name}"),
+                format!("Bring back {name}"),
+                Icon::Restore,
+                false,
+                cx.listener(move |s, _, _, cx| s.park_project(&path, true, cx)),
+            ))
+        } else if shown {
+            let settings = root.to_path_buf();
+            let pin = root.to_path_buf();
+            let park = root.to_path_buf();
+            let verb = if pinned { "Unpin" } else { "Pin" };
+            tools
+                .child(tool(
+                    t,
+                    ("settings", i),
+                    &format!("Settings {name}"),
+                    "Project settings".into(),
+                    Icon::Settings,
+                    false,
+                    cx.listener(move |s, _, _, cx| s.open_settings(&settings, cx)),
+                ))
+                .child(tool(
+                    t,
+                    ("pin", i),
+                    &format!("{verb} {name}"),
+                    format!("{verb} {name}"),
+                    if pinned { Icon::PinFilled } else { Icon::Pin },
+                    pinned,
+                    cx.listener(move |s, _, _, cx| s.pin(&pin, cx)),
+                ))
+                .child(tool(
+                    t,
+                    ("park", i),
+                    &format!("Park {name}"),
+                    format!("Park {name}"),
+                    Icon::Archive,
+                    false,
+                    cx.listener(move |s, _, _, cx| s.park_project(&park, false, cx)),
+                ))
+        } else if pinned {
+            tools.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.))
+                    .map(crate::hit!(format!("Pinned {name}")))
+                    .child(Icon::PinFilled.draw(14., t.accent)),
+            )
+        } else {
+            tools
+        }
+    }
+
+    /// Makes a row something a dragged project can be moved over and dropped on.
+    fn drop_target(
+        line: Stateful<Div>,
+        i: usize,
+        root: &std::path::Path,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let over = root.to_path_buf();
+        line.on_drag_move::<Held>(cx.listener(move |s, e: &DragMoveEvent<Held>, _, cx| {
+            if e.bounds.contains(&e.event.position) {
+                let held = e.drag(cx).root.clone();
+                if held != over {
+                    s.drag_over(i, &held, cx);
+                }
+            }
+        }))
+        .on_drop(cx.listener(move |s, held: &Held, _, cx| s.drop_on(i, held, cx)))
+    }
+
     /// The row for choice `i`, with the line a drop would land on drawn above or below it.
     pub(super) fn menu_row(
         &self,
@@ -133,31 +286,8 @@ impl Shell {
         t: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let select = choice.clone();
         let Choice::Project(root) = choice else {
-            return div().child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(40.))
-                    .px_2()
-                    .rounded_md()
-                    .when(i == menu.active, |d| {
-                        d.bg(rgb(t.wash(t.accent, 15))).text_color(rgb(t.accent))
-                    })
-                    .child(
-                        div()
-                            .id(("choose", i))
-                            .map(crate::hit!("Choose All projects"))
-                            .map(crate::hit!("All projects"))
-                            .flex_1()
-                            .min_w_0()
-                            .cursor_pointer()
-                            .hover(|d| d.text_color(rgb(t.accent)))
-                            .child(self.project_label(choice, t, Some(cx)))
-                            .on_click(cx.listener(move |s, _, _, cx| s.choose_scope(&select, cx))),
-                    ),
-            );
+            return self.all_row(i, choice, menu, t, cx);
         };
         let name = choice.label();
         let parked = self.model.as_ref().is_some_and(|m| m.parked.contains(root));
@@ -181,29 +311,7 @@ impl Shell {
             .flatten();
         let drop_line = || div().h(px(2.)).mx_2().rounded_full().bg(rgb(t.accent));
 
-        let mut grip = div()
-            .id(("grip", i))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(18.))
-            .h(px(26.));
-        if draggable && shown {
-            let held = Held { root: root.clone() };
-            let (ghost_name, ghost_line) = (name.clone(), line.clone());
-            grip = grip
-                .cursor_grab()
-                .map(crate::hit!(format!("Reorder {name}")))
-                .child(Icon::Grip.draw(16., t.muted))
-                .on_drag(held, move |_, _, _, cx| {
-                    cx.new(|_| Lifted {
-                        name: ghost_name.clone(),
-                        line: ghost_line.clone(),
-                        t,
-                    })
-                });
-        }
+        let grip = Self::grip(i, root, &name, &line, (draggable && shown, t));
 
         let choose_root = root.clone();
         let choose = div()
@@ -239,63 +347,7 @@ impl Shell {
                 s.choose_scope(&Choice::Project(choose_root.clone()), cx);
             }));
 
-        let mut tools = div().flex().flex_none().items_center().gap(px(2.));
-        if shown && parked {
-            let path = root.clone();
-            tools = tools.child(tool(
-                t,
-                ("restore", i),
-                format!("Bring back {name}"),
-                format!("Bring back {name}"),
-                Icon::Restore,
-                false,
-                cx.listener(move |s, _, _, cx| s.park_project(&path, true, cx)),
-            ));
-        } else if shown {
-            let settings = root.clone();
-            let pin = root.clone();
-            let park = root.clone();
-            let verb = if pinned { "Unpin" } else { "Pin" };
-            tools = tools
-                .child(tool(
-                    t,
-                    ("settings", i),
-                    format!("Settings {name}"),
-                    "Project settings".into(),
-                    Icon::Settings,
-                    false,
-                    cx.listener(move |s, _, _, cx| s.open_settings(&settings, cx)),
-                ))
-                .child(tool(
-                    t,
-                    ("pin", i),
-                    format!("{verb} {name}"),
-                    format!("{verb} {name}"),
-                    if pinned { Icon::PinFilled } else { Icon::Pin },
-                    pinned,
-                    cx.listener(move |s, _, _, cx| s.pin(&pin, cx)),
-                ))
-                .child(tool(
-                    t,
-                    ("park", i),
-                    format!("Park {name}"),
-                    format!("Park {name}"),
-                    Icon::Archive,
-                    false,
-                    cx.listener(move |s, _, _, cx| s.park_project(&park, false, cx)),
-                ));
-        } else if pinned {
-            tools = tools.child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(28.))
-                    .map(crate::hit!(format!("Pinned {name}")))
-                    .child(Icon::PinFilled.draw(14., t.accent)),
-            );
-        }
+        let tools = Self::tools(i, root, &name, (shown, parked, pinned), t, cx);
 
         let mut line = div()
             .id(("row", i))
@@ -316,17 +368,7 @@ impl Shell {
             .child(choose)
             .child(tools);
         if !parked {
-            let over = root.clone();
-            line = line
-                .on_drag_move::<Held>(cx.listener(move |s, e: &DragMoveEvent<Held>, _, cx| {
-                    if e.bounds.contains(&e.event.position) {
-                        let held = e.drag(cx).root.clone();
-                        if held != over {
-                            s.drag_over(i, &held, cx);
-                        }
-                    }
-                }))
-                .on_drop(cx.listener(move |s, held: &Held, _, cx| s.drop_on(i, held, cx)));
+            line = Self::drop_target(line, i, root, cx);
         }
         let error = menu
             .order_error

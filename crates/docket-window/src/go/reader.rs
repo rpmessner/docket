@@ -66,28 +66,6 @@ fn reading(decision: &Decision, t: Theme) -> (String, u32, Option<Icon>) {
     }
 }
 
-#[cfg(test)]
-mod reading_tests {
-    use super::*;
-    use docket_core::StartedBy;
-
-    #[test]
-    fn a_settings_started_ticket_never_reads_as_the_owners_go() {
-        let t = Theme::default();
-        let settings = Decision::Go(Approval::Settings {
-            started_by: StartedBy::Settings,
-        });
-        let (label, color, sign) = reading(&settings, t);
-        assert_eq!(label, "Starts by project settings");
-        assert!(sign.is_none(), "no approved tick");
-        assert_ne!(color, t.colors[1], "not the approved colour");
-        assert_ne!(label, reading(&Decision::Undecided, t).0);
-        // The list, board and drawer read "approved" from the wording's label.
-        assert!(crate::go::decision_wording(&settings).label.is_none());
-        assert_eq!(crate::go::decision_wording(&settings).action, "Approve");
-    }
-}
-
 impl Shell {
     fn toggle_approval(&mut self, cx: &mut Context<Self>) {
         if self.go.menu.take().is_none() {
@@ -550,5 +528,27 @@ impl Shell {
             panel = panel.children(self.reader_park(repo, id, t, cx));
         }
         panel
+    }
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use super::*;
+    use docket_core::StartedBy;
+
+    #[test]
+    fn a_settings_started_ticket_never_reads_as_the_owners_go() {
+        let t = Theme::default();
+        let settings = Decision::Go(Approval::Settings {
+            started_by: StartedBy::Settings,
+        });
+        let (label, color, sign) = reading(&settings, t);
+        assert_eq!(label, "Starts by project settings");
+        assert!(sign.is_none(), "no approved tick");
+        assert_ne!(color, t.colors[1], "not the approved colour");
+        assert_ne!(label, reading(&Decision::Undecided, t).0);
+        // The list, board and drawer read "approved" from the wording's label.
+        assert!(crate::go::decision_wording(&settings).label.is_none());
+        assert_eq!(crate::go::decision_wording(&settings).action, "Approve");
     }
 }

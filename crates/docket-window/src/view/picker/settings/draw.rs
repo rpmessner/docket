@@ -1,12 +1,12 @@
 //! Drawing the settings screen: a steps list, the pane of the selected step, "What will happen",
 //! and a bar for what to do with unsaved edits.
 use super::{
-    RISKS, Screen, Step, chosen, differing, examples::examples, machine::State, options,
-    step_differs, template_name,
+    RISKS, Screen, Step, chosen, examples::examples, machine::State, options, step_differs,
+    template_name,
 };
 use crate::view::picker::{Shell, Theme, kit, row, stack};
 use docket_core::{rules::Risk, settings::Direction};
-use gpui::{Div, FontWeight, Window, div, prelude::*, px, rgb};
+use gpui::{Div, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
 
 fn pill(t: Theme, text: &str, hue: u32) -> Div {
     div()
@@ -138,10 +138,10 @@ impl Shell {
         let show_pane = wide || s.in_step;
         let mut main = row().flex_1().min_h_0().items_start().gap_4().p_4();
         if show_list {
-            main = main.child(self.steps_list(t, &s, wide, cx));
+            main = main.child(Self::steps_list(t, &s, wide, cx));
         }
         if show_pane {
-            main = main.child(self.pane_column(t, &s, wide, short, cx));
+            main = main.child(Self::pane_column(t, &s, wide, short, cx));
         }
         stack()
             .gap_0()
@@ -149,17 +149,17 @@ impl Shell {
             .min_h_0()
             .w_full()
             .bg(rgb(t.background))
-            .child(self.settings_header(t, &s, wide, cx))
+            .child(Self::settings_header(t, &s, wide, cx))
             .children(
                 (!s.follows)
                     .then(|| crate::view::picker::project_type::panel(t, &s.root, &s.types, cx))
                     .flatten(),
             )
             .child(main)
-            .child(self.settings_bar(t, &s, cx))
+            .child(Self::settings_bar(t, &s, cx))
     }
 
-    fn settings_header(&self, t: Theme, s: &Screen, wide: bool, cx: &mut Context<Self>) -> Div {
+    fn settings_header(t: Theme, s: &Screen, wide: bool, cx: &mut Context<Self>) -> Div {
         let line = if s.changed == 0 {
             format!(
                 "Starts from {} · Nothing changed",
@@ -199,7 +199,7 @@ impl Shell {
                         row()
                             .gap_2()
                             .child(muted(t, line))
-                            .when(!s.follows, |d| d.child(self.type_row(t, s, &root, cx))),
+                            .when(!s.follows, |d| d.child(Self::type_row(t, s, &root, cx))),
                     ),
             )
             .child(div().flex_1())
@@ -222,12 +222,11 @@ impl Shell {
             )
     }
 
-    fn steps_list(&self, t: Theme, s: &Screen, wide: bool, cx: &mut Context<Self>) -> Div {
+    fn steps_list(t: Theme, s: &Screen, wide: bool, cx: &mut Context<Self>) -> Div {
         let mut list = card(t).gap_1().flex_none().when(wide, |d| d.w(px(300.)));
         if !wide {
             list = list.w_full();
         }
-        let mut n = 0usize;
         for (group, steps) in GROUPS {
             list = list.child(heading(t, group).pt_2());
             for step in steps {
@@ -241,7 +240,10 @@ impl Shell {
                 });
                 list = list.child(
                     row()
-                        .id(("settings-step", n))
+                        .id((
+                            "settings-step",
+                            Step::ALL.iter().position(|x| *x == step).unwrap_or(0),
+                        ))
                         .map(crate::hit!(format!("Settings step {}", step_label(step))))
                         .px_2()
                         .py_1()
@@ -264,7 +266,6 @@ impl Shell {
                             s.with_settings(cx, |screen| screen.select(step));
                         })),
                 );
-                n += 1;
             }
         }
         list.child(muted(
@@ -273,14 +274,7 @@ impl Shell {
         ).pt_2())
     }
 
-    fn pane_column(
-        &self,
-        t: Theme,
-        s: &Screen,
-        wide: bool,
-        short: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn pane_column(t: Theme, s: &Screen, wide: bool, short: bool, cx: &mut Context<Self>) -> Div {
         let mut col = stack().gap_3().flex_1().min_w_0().max_w(px(820.));
         if !wide {
             col = col.child(
@@ -322,14 +316,14 @@ impl Shell {
         if s.state == State::Loading {
             return col.child(muted(t, "Loading settings\u{2026}"));
         }
-        col = col.child(self.step_pane(t, s, cx));
+        col = col.child(Self::step_pane(t, s, cx));
         if s.step.editable() {
             col = col.child(Self::what_will_happen(t, s, short));
         }
         col
     }
 
-    fn step_pane(&self, t: Theme, s: &Screen, cx: &mut Context<Self>) -> Div {
+    fn step_pane(t: Theme, s: &Screen, cx: &mut Context<Self>) -> Div {
         let step = s.step;
         let mut pane = card(t)
             .gap_3()
@@ -518,7 +512,11 @@ impl Shell {
         let Some(shown) = &s.preview else {
             return muted(t, "Loading the preview\u{2026}");
         };
-        let count = shown.preview.stricter.len() + shown.preview.looser.len();
+        let count = shown
+            .preview
+            .stricter
+            .len()
+            .saturating_add(shown.preview.looser.len());
         let mut pane = card(t).gap_3().child(
             div()
                 .text_size(px(16.))
@@ -550,7 +548,12 @@ impl Shell {
                 .pl_3()
                 .border_l_2()
                 .border_color(rgb(hue))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title)
+                        .map(crate::hit!(title)),
+                )
                 .child(muted(t, sub));
             for line in lines {
                 debug_assert!(matches!(
@@ -589,7 +592,35 @@ impl Shell {
         pane
     }
 
-    fn settings_bar(&self, t: Theme, s: &Screen, cx: &mut Context<Self>) -> Div {
+    /// "Keep editing", which leaves the preview; off while the save is being written.
+    fn keep_button(t: Theme, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let state = if busy {
+            kit::State::Disabled
+        } else {
+            kit::State::Rest
+        };
+        kit::secondary(t, "settings-keep", "Keep editing".into(), state)
+            .px_2()
+            .map(crate::hit!("Keep editing"))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.with_settings(cx, Screen::keep_editing);
+            }))
+    }
+
+    /// "Save", which writes what the preview showed.
+    fn save_button(t: Theme, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let state = if busy {
+            kit::State::Busy("Saving\u{2026}")
+        } else {
+            kit::State::Rest
+        };
+        kit::primary(t, "settings-save", "Save".into(), state)
+            .px_2()
+            .map(crate::hit!("Save settings"))
+            .on_click(cx.listener(|s, _, _, cx| s.with_settings(cx, Screen::save)))
+    }
+
+    fn settings_bar(t: Theme, s: &Screen, cx: &mut Context<Self>) -> Div {
         let n = s.unsaved_count();
         let mut bar = row()
             .px_4()
@@ -637,39 +668,11 @@ impl Shell {
                     .child(preview);
             }
             State::Preview | State::Saving => {
-                let busy = s.state == State::Saving;
                 bar = bar
                     .child(div().child("Saving writes exactly what is shown above."))
                     .child(div().flex_1())
-                    .child(
-                        kit::secondary(
-                            t,
-                            "settings-keep",
-                            "Keep editing".into(),
-                            busy.then_some(kit::State::Disabled)
-                                .unwrap_or(kit::State::Rest),
-                        )
-                        .px_2()
-                        .map(crate::hit!("Keep editing"))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.with_settings(cx, Screen::keep_editing);
-                        })),
-                    )
-                    .child(
-                        kit::primary(
-                            t,
-                            "settings-save",
-                            "Save".into(),
-                            if busy {
-                                kit::State::Busy("Saving\u{2026}")
-                            } else {
-                                kit::State::Rest
-                            },
-                        )
-                        .px_2()
-                        .map(crate::hit!("Save settings"))
-                        .on_click(cx.listener(|s, _, _, cx| s.with_settings(cx, Screen::save))),
-                    );
+                    .child(Self::keep_button(t, s.state == State::Saving, cx))
+                    .child(Self::save_button(t, s.state == State::Saving, cx));
             }
             State::Loading | State::Viewing | State::CantRead => {
                 bar = bar
@@ -677,7 +680,6 @@ impl Shell {
                     .when(s.state == State::CantRead, |d| d.child(discard));
             }
         }
-        let _ = differing;
         stack()
             .gap_0()
             .child(bar)
@@ -693,13 +695,7 @@ impl Shell {
     }
 
     /// "Starts from <type>" and the control that changes it, for a project no settings drive yet.
-    fn type_row(
-        &self,
-        t: Theme,
-        s: &Screen,
-        root: &std::path::Path,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn type_row(t: Theme, s: &Screen, root: &std::path::Path, cx: &mut Context<Self>) -> Div {
         let root_owned = root.to_path_buf();
         let open = s.types.is_open(root);
         let mut line = row().gap_2().child(

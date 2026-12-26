@@ -73,6 +73,16 @@ pub(super) fn main_of(model: &model::Model, root: &Path) -> Option<PathBuf> {
     Some(main)
 }
 
+/// The name a project's settings and type setting are stored under, if it has one.
+pub(super) fn settings_key(model: &model::Model, root: &Path) -> Option<String> {
+    let dir = model.registry_dir.as_deref()?;
+    let main = main_of(model, root)?;
+    let Ok(key) = docket_core::project_type::key(&main, dir) else {
+        return None;
+    };
+    Some(key)
+}
+
 impl Types {
     pub(super) fn read(model: &model::Model) -> Self {
         let dir = model.registry_dir.as_deref();

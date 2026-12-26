@@ -30,7 +30,7 @@ pub(crate) struct Picker {
     pins: BTreeSet<PathBuf>,
     menu: Option<Menu>,
 }
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Menu {
     first: Vec<PathBuf>,
     /// Hidden projects with running builds, from the Projects button's count: tagged `N running`
@@ -56,7 +56,9 @@ impl Menu {
     /// Run one event through the table; `Some(true)` when it asks for the order to be written,
     /// `None` when the table refuses it in this state.
     fn step(&mut self, event: menu_machine::Event) -> Option<bool> {
-        let step = menu_machine::step(self.state, event).ok()?;
+        let Ok(step) = menu_machine::step(self.state, event) else {
+            return None;
+        };
         self.state = step.to;
         Some(step.effects.contains(&menu_machine::Effect::WriteOrder))
     }
@@ -483,8 +485,17 @@ impl Shell {
             .map_or_else(Default::default, |model| summaries::read(model, &types));
         self.picker.menu = Some(Menu {
             first,
+            running: Vec::new(),
+            error: None,
+            order_error: None,
+            query: String::new(),
+            active: 0,
+            scroll: ScrollHandle::default(),
+            state: menu_machine::State::Browsing,
+            over: None,
+            dragging: None,
+            hovered: None,
             summaries,
-            ..Menu::default()
         });
         if let Some(h) = &self.desk_focus {
             h.focus(w, cx);

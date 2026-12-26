@@ -60,6 +60,7 @@ pub(crate) struct Screen {
     pub(super) root: PathBuf,
     pub(super) name: String,
     key: String,
+    data: PathBuf,
     pub(super) state: State,
     pub(super) step: Step,
     /// Narrow window: the step's pane is showing instead of the list.
@@ -193,16 +194,14 @@ pub(super) const RISKS: [(Risk, &str); 4] = [
 impl Screen {
     pub(crate) fn open(model: &model::Model, root: &Path) -> Self {
         let types = Types::read(model);
-        let key = model.registry_dir.as_deref().and_then(|dir| {
-            let main = super::project_type::main_of(model, root)?;
-            docket_core::project_type::key(&main, dir).ok()
-        });
+        let key = super::project_type::settings_key(model, root);
         let blank = blank();
         let mut screen = Self {
             root: root.to_path_buf(),
             name: model::name(root),
             key: key.clone().unwrap_or_default(),
-            state: State::default(),
+            data: model.data_dir.clone().unwrap_or_default(),
+            state: State::Loading,
             step: Step::Go,
             in_step: false,
             template: Template::Production,
@@ -238,9 +237,13 @@ impl Screen {
         machine::step(self.state, event)
     }
 
+    fn store(&self) -> Result<Store, docket_core::settings::Error> {
+        Store::at(&self.data, &self.key)
+    }
+
     /// Reads the project's settings again and shows what the store says is happening.
     pub(super) fn reload(&mut self) {
-        let Ok(store) = Store::open(&self.key) else {
+        let Ok(store) = self.store() else {
             self.unreadable = Some("Cannot find this project's settings".to_owned());
             self.see(Event::SeeCantRead);
             return;
@@ -260,16 +263,22 @@ impl Screen {
                 self.template = document.template;
                 self.changed = document.changed_count();
                 self.base = Values::of(&base);
-                self.draft = store
-                    .unsaved()
-                    .and_then(|draft| draft.values().ok())
-                    .unwrap_or_else(|| saved.clone());
+                self.draft = if let Some(draft) = store.unsaved()
+                    && let Ok(values) = draft.values()
+                {
+                    values
+                } else {
+                    saved.clone()
+                };
                 self.saved = saved;
                 let event = match store.phase(at) {
                     docket_core::settings::Phase::Viewing => Event::SeeViewing,
                     docket_core::settings::Phase::Unsaved => Event::SeeUnsaved,
                     docket_core::settings::Phase::Preview => {
-                        self.preview = store.preview(at).ok();
+                        self.preview = None;
+                        if let Ok(shown) = store.preview(at) {
+                            self.preview = Some(shown);
+                        }
                         Event::SeePreview
                     }
                     docket_core::settings::Phase::CantRead => Event::SeeCantRead,
@@ -292,7 +301,7 @@ impl Screen {
         let Ok(next) = self.allow(Event::Edit) else {
             return;
         };
-        let result = Store::open(&self.key).and_then(|store| store.change(edits, now()));
+        let result = self.store().and_then(|store| store.change(edits, now()));
         match result {
             Ok(_) => {
                 debug_assert!(next.effects.contains(&Effect::Change));
@@ -360,7 +369,7 @@ impl Screen {
             return;
         };
         debug_assert!(next.effects.contains(&Effect::Discard));
-        match Store::open(&self.key).and_then(|store| store.discard(now())) {
+        match self.store().and_then(|store| store.discard(now())) {
             Ok(_) => {
                 self.error = None;
                 self.reload();
@@ -374,7 +383,7 @@ impl Screen {
             return;
         };
         debug_assert!(next.effects.contains(&Effect::Preview));
-        match Store::open(&self.key).and_then(|store| store.preview(now())) {
+        match self.store().and_then(|store| store.preview(now())) {
             Ok(shown) => {
                 self.error = None;
                 self.preview = Some(shown);
@@ -398,7 +407,7 @@ impl Screen {
         };
         debug_assert!(next.effects.contains(&Effect::Write));
         self.state = next.to;
-        match Store::open(&self.key).and_then(|store| store.save(None, now())) {
+        match self.store().and_then(|store| store.save(None, now())) {
             Ok(Saved::Written { .. }) => {
                 self.see_write(Event::Saved);
                 self.error = None;
@@ -432,20 +441,23 @@ impl Screen {
     pub(super) fn move_step(&mut self, down: bool) {
         let i = Step::ALL.iter().position(|s| *s == self.step).unwrap_or(0);
         let j = if down {
-            (i + 1).min(Step::ALL.len() - 1)
+            i.saturating_add(1)
         } else {
             i.saturating_sub(1)
         };
-        self.step = Step::ALL[j];
+        if let Some(step) = Step::ALL.get(j) {
+            self.step = *step;
+        }
     }
 
     pub(super) fn show_history(&mut self) {
         self.history = match self.history {
             Some(_) => None,
-            None => Store::open(&self.key)
-                .and_then(|store| store.history())
-                .ok()
-                .or(Some(Vec::new())),
+            None => Some(
+                self.store()
+                    .and_then(|store| store.history())
+                    .unwrap_or_else(|_| Vec::new()),
+            ),
         };
     }
 }
@@ -525,7 +537,7 @@ impl Shell {
             "up" => self.with_settings(cx, |s| s.move_step(false)),
             "down" => self.with_settings(cx, |s| s.move_step(true)),
             "1" | "2" | "3" => {
-                let n = key.parse::<usize>().map_or(0, |n| n - 1);
+                let n = key.parse::<usize>().map_or(0, |n| n.saturating_sub(1));
                 self.with_settings(cx, |s| s.choose(n));
             }
             "u" => self.with_settings(cx, Screen::use_template),
@@ -535,7 +547,7 @@ impl Shell {
             "enter" => match state {
                 State::Preview => self.with_settings(cx, Screen::save),
                 State::Unsaved | State::Failed => self.with_settings(cx, Screen::show_preview),
-                _ => {}
+                State::Loading | State::Viewing | State::Saving | State::CantRead => {}
             },
             _ => {}
         }

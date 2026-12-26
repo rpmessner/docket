@@ -939,10 +939,10 @@ impl Session {
             self.reveal(label, "›");
         }
         // A project row's tools show on the hovered row, so reach for them the way a hand does.
-        if !self.visible(label) {
-            if let Some(name) = row_tool_owner(label) {
-                self.hover_row(name);
-            }
+        if !self.visible(label)
+            && let Some(name) = row_tool_owner(label)
+        {
+            self.hover_row(name);
         }
         self.click_target(label);
     }
