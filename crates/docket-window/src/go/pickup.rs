@@ -223,6 +223,7 @@ impl Shell {
         }
         asks
     }
+
     pub(crate) fn stalled(&self, repo: &Repository) -> Vec<docket_wire::StalledTicket> {
         if self
             .model
