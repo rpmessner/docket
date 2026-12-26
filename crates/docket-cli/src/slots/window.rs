@@ -299,21 +299,25 @@ mod tests {
         // The window reader never waits for the slot lock: a read that finds it
         // held reports `Paused` and the next poll retries. Under load a sibling
         // test's fork can hold the descriptor for a moment, so poll until ranked.
-        fn read(&mut self, total: u32, builds: Vec<String>) -> Reading {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        fn read(&mut self, total: u32, builds: &[String]) -> Reading {
+            let started = std::time::Instant::now();
             loop {
-                match self.read_once(total, builds.clone()) {
+                match self.read_once(total, builds) {
                     Slots::Ranked(reading) => return *reading,
-                    Slots::Paused(reason) if std::time::Instant::now() < deadline => {
+                    Slots::Paused(reason)
+                        if started.elapsed() < std::time::Duration::from_secs(60) =>
+                    {
                         drop(reason);
                         std::thread::sleep(std::time::Duration::from_millis(20));
                     }
-                    other => panic!("expected rank: {other:?}"),
+                    other @ (Slots::Unranked | Slots::Paused(_) | Slots::Refused(_)) => {
+                        panic!("expected rank: {other:?}")
+                    }
                 }
             }
         }
 
-        fn read_once(&mut self, total: u32, builds: Vec<String>) -> Slots {
+        fn read_once(&mut self, total: u32, builds: &[String]) -> Slots {
             let (reader, machine) = self
                 .projects
                 .read(
@@ -344,7 +348,7 @@ mod tests {
                     Read {
                         snapshot: || {
                             let mut snapshot = Snapshot::default();
-                            snapshot.builds = builds;
+                            snapshot.builds = builds.to_vec();
                             Ok(snapshot)
                         },
                         pulls: |_: &Path| super::super::Pulls::default(),
@@ -358,10 +362,10 @@ mod tests {
         }
 
         fn grant_and_settle(&mut self) {
-            let first = self.read(1, vec![]);
+            let first = self.read(1, &[]);
             assert_eq!(first.granted.first().expect("grant").ticket, "app-1");
             assert!(first.lines.iter().any(|line| line.event == Event::Granted));
-            let settled = self.read(1, vec![]);
+            let settled = self.read(1, &[]);
             assert_eq!(settled.lines, []);
             assert_eq!(settled.granted, first.granted);
         }
@@ -397,7 +401,7 @@ mod tests {
         }
         fixture.grant_and_settle();
         let before = fixture.history.read().expect("history");
-        let reading = fixture.read(1, vec![]);
+        let reading = fixture.read(1, &[]);
         assert_eq!(reading.forecast.get("app-2"), Some(&Forecast::Place(1)));
         assert_eq!(reading.forecast.get("app-3"), Some(&Forecast::Blocked));
         assert!(!reading.forecast.contains_key("app-1"));
@@ -411,7 +415,7 @@ mod tests {
     fn unchanged_poll_does_not_read_ticket_bodies_again() {
         let mut fixture = Fixture::new();
         fixture.grant_and_settle();
-        assert_eq!(fixture.read(1, vec![]).granted.len(), 1);
+        assert_eq!(fixture.read(1, &[]).granted.len(), 1);
         assert_eq!(
             fixture.reads, 1,
             "the unchanged polls must not load the ticket again"
@@ -434,7 +438,7 @@ mod tests {
             .expect("open ticket")
             .write_all(closed.as_bytes())
             .expect("close ticket in place");
-        let after = fixture.read(1, vec![]);
+        let after = fixture.read(1, &[]);
         assert_eq!(after.granted, []);
         assert!(after.lines.iter().any(|line| line.event == Event::Left));
     }
@@ -453,7 +457,7 @@ mod tests {
                 &fixture.config.repos,
             )
             .expect("hold");
-        let after = fixture.read(1, vec![]);
+        let after = fixture.read(1, &[]);
         assert_eq!(after.granted, []);
         assert!(after.lines.iter().any(|line| line.event == Event::Left));
     }
@@ -462,7 +466,7 @@ mod tests {
     fn new_herdr_build_consumes_its_grant_on_the_next_poll() {
         let mut fixture = Fixture::new();
         fixture.grant_and_settle();
-        let after = fixture.read(1, vec!["app-1".into()]);
+        let after = fixture.read(1, &["app-1".into()]);
         assert_eq!(after.granted, []);
         assert_eq!(after.ungranted, []);
         assert!(after.lines.iter().any(|line| line.event == Event::Started));
@@ -485,7 +489,7 @@ mod tests {
             )])
             .expect("append from another reader");
         drop(lock);
-        let after = fixture.read(1, vec![]);
+        let after = fixture.read(1, &[]);
         assert_eq!(after.granted.len(), 1);
         assert!(after.lines.iter().any(|line| line.event == Event::Granted));
         assert_eq!(fixture.reads, 1);
@@ -494,9 +498,9 @@ mod tests {
     #[test]
     fn raising_the_limit_grants_the_waiting_ticket_on_the_next_poll() {
         let mut fixture = Fixture::new();
-        assert_eq!(fixture.read(0, vec![]).waiting.len(), 1);
-        assert_eq!(fixture.read(0, vec![]).lines, []);
-        let after = fixture.read(1, vec![]);
+        assert_eq!(fixture.read(0, &[]).waiting.len(), 1);
+        assert_eq!(fixture.read(0, &[]).lines, []);
+        let after = fixture.read(1, &[]);
         assert_eq!(after.granted.len(), 1);
         assert_eq!(after.waiting, []);
         assert_eq!(fixture.reads, 1);

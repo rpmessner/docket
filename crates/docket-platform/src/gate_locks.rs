@@ -1280,14 +1280,14 @@ mod tests {
             .unwrap();
 
         // Wait until the waiter is blocked on the lock held by the sleep, not a fixed time.
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let polling_since = Instant::now();
         let result = loop {
             let seen = inspect(&[waiter.id()]);
             // The holder may still show as the `sh` that is forking the sleep.
             let holder_is_sleep = seen
                 .get(&waiter.id())
                 .is_some_and(|wait| wait.holder.command.contains("sleep 30"));
-            if holder_is_sleep || Instant::now() >= deadline {
+            if holder_is_sleep || polling_since.elapsed() >= Duration::from_secs(20) {
                 break seen;
             }
             thread::sleep(Duration::from_millis(10));
