@@ -24,6 +24,7 @@ impl Render for Lifted {
         let t = self.t.for_window(window);
         div()
             .w(px(400.))
+            .text_size(px(13.))
             .px_2()
             .py_1()
             .rounded_md()
