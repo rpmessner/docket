@@ -63,6 +63,7 @@ pub fn pulls(root: &Path, kind: Kind) -> Result<Vec<Pull>, &'static str> {
                 | Verdict::ApprovalCarried
                 | Verdict::TypePersonal
                 | Verdict::TypePrototyping
+                | Verdict::SettingsAllowed
                 | Verdict::Blocked
                 | Verdict::ReleaseBranch
                 | Verdict::Malformed

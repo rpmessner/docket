@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a1b7c5f85b6ba4cd539e6cf13f57ca60549a64fbbcba25c4c5e4991417be767b # shrinks to a = Settings { go: Epics, design_pick: Owner, design: Always, review: Always, visual_skips_review: false, try_it: Always, approve: Never, checklist: Checklist { ticked: Ticks(4), size_over: None } }, b = Settings { go: Epics, design_pick: Owner, design: Always, review: Always, visual_skips_review: false, try_it: Always, approve: Risky, checklist: Checklist { ticked: Ticks(4), size_over: None } }, ticket = Ticket { kind: Other, visual: false, hard_to_undo: false, in_epic: true }, pull = Pull { one_way: Unreadable, named_folders: NotYet, new_dependency: NotYet, size: NotYet, gate: NotYet, review: NotYet }

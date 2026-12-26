@@ -9,6 +9,7 @@ use crate::{
     forge::Remote,
     pull::{
         carry::{Carry, GitGraph, NoCarry, carry},
+        merge_settings::{self, SettingsAllowed},
         merge_types::{self, Evidence, FactoryPolicy, Policy, Stages},
         records::FileList,
         rules::Rules,
@@ -47,6 +48,17 @@ pub struct Store<'a> {
 struct ProjectPolicy {
     kind: ProjectType,
     policy: Option<Policy>,
+    /// Set only when the project has moved over to following its settings (docket-n0r.3).
+    follows: Option<Follows>,
+}
+
+/// A project whose merges follow its settings: where they are saved, and the protected
+/// folders (the factory's and the project's) that the changed files are judged against.
+/// `factory` is `None` when they can't be read, which asks for the owner's Approve.
+#[derive(Debug)]
+struct Follows {
+    settings: crate::settings::Store,
+    factory: Option<FactoryPolicy>,
 }
 
 #[cfg(test)]
@@ -190,6 +202,8 @@ pub enum Allowed {
     Prototyping,
     /// docket-0my: records only, without the owner.
     Records,
+    /// docket-n0r.3: the project follows its settings and they allow this merge.
+    Settings(SettingsAllowed),
 }
 
 /// The live head and branch names of one pull request.
@@ -486,7 +500,8 @@ impl<'a> Store<'a> {
     /// ordinary production requests do not fetch any of it.
     #[must_use]
     pub fn has_type_rule(&self) -> bool {
-        self.project_policy().policy.is_some()
+        let project = self.project_policy();
+        project.policy.is_some() || project.follows.is_some()
     }
 
     fn project_policy(&self) -> &ProjectPolicy {
@@ -503,11 +518,22 @@ impl<'a> Store<'a> {
         let Some(settings) = crate::config::project_merge_settings(&main) else {
             return ProjectPolicy::default();
         };
+        // The marker is a file the guard keeps agents from writing; no marker, no change.
+        let follows = crate::settings::Store::open(&settings.key)
+            .ok()
+            .filter(crate::settings::Store::follows)
+            .map(|store| Follows {
+                settings: store,
+                factory: settings.protected.clone().and_then(|protected| {
+                    load_factory_policy(self.repos.as_deref()?, &settings.kind, protected)
+                }),
+            });
         ProjectPolicy {
             kind: ProjectType::from_kind(&settings.kind),
             policy: settings
                 .protected
                 .and_then(|paths| self.load_type_policy(&settings.kind, paths)),
+            follows,
         }
     }
 
@@ -528,6 +554,103 @@ impl<'a> Store<'a> {
         Some((id.to_owned(), stages))
     }
 
+    fn gate_requirement(
+        &self,
+        head: PullHead<'_>,
+        stages: Option<&(String, Stages)>,
+    ) -> Requirement {
+        stages.map_or(Requirement::Unreadable, |(ticket, stages)| {
+            stages.gate(head.oid, |tested| {
+                let Ok(mut graph) = self.carry_graph(head) else {
+                    return Requirement::Unreadable;
+                };
+                match merge_types::gate_carries(&mut graph, head.oid, tested, ticket) {
+                    Ok(true) => Requirement::Satisfied,
+                    Ok(false) => Requirement::Unmet,
+                    Err(_) => Requirement::Unreadable,
+                }
+            })
+        })
+    }
+
+    fn review_requirement(
+        &self,
+        head: PullHead<'_>,
+        stages: Option<&(String, Stages)>,
+    ) -> Requirement {
+        stages.map_or(Requirement::Unreadable, |(_, stages)| {
+            stages.review(head.oid, |review| {
+                match self.carry_from(head, |oid| oid == review) {
+                    Ok(_) => Requirement::Satisfied,
+                    Err(NoCarry::Unreadable) => Requirement::Unreadable,
+                    Err(_) => Requirement::Unmet,
+                }
+            })
+        })
+    }
+
+    /// The merge answer for a project that follows its settings (docket-n0r.3): the rules the
+    /// build started under and the settings as saved now, whichever is stricter, applied to
+    /// this pull request. Anything that can't be read or isn't there asks for the owner's Approve.
+    fn settings_approval<'b>(
+        &self,
+        head: PullHead<'_>,
+        follows: &Follows,
+        reason: Verdict,
+        changes: impl FnOnce() -> &'b PullChanges<'b>,
+    ) -> Result<Allowed, Verdict> {
+        let stages = self.type_stages(head.branch, head.oid);
+        let Some((id, _)) = &stages else {
+            return Err(reason);
+        };
+        let Ok(main) = super::super::recorded::main_root(&self.checkout) else {
+            return Err(reason);
+        };
+        let Ok(repository) = Repository::load(&main) else {
+            return Err(reason);
+        };
+        let Some(ticket) = repository.get(id) else {
+            return Err(reason);
+        };
+        let ticket = crate::rules::Ticket::read(&repository, ticket);
+        let copy = match follows.settings.existing_copy(id) {
+            Ok(Some(copy)) => Some(copy.values.settings()),
+            Ok(None) | Err(_) => None,
+        };
+        let current = match follows.settings.read(jiff::Timestamp::now()).effective() {
+            Some(
+                crate::settings::store::Effective::Current(values)
+                | crate::settings::store::Effective::LastGood { values, .. },
+            ) => Some(values.settings()),
+            None => None,
+        };
+        let (Some(copy), Some(current)) = (copy, current) else {
+            return Err(reason);
+        };
+        let combined = copy.stricter(current);
+        // The changed files and the protected folders are judged under the combined settings.
+        let Some(factory) = &follows.factory else {
+            return Err(reason);
+        };
+        let changes = changes();
+        let (one_way, named_folders) = factory
+            .under(combined)
+            .check_changes(changes.body, &changes.files)
+            .facts();
+        let pull = crate::rules::Pull {
+            one_way,
+            named_folders,
+            new_dependency: merge_settings::touches_dependencies(&changes.files),
+            // The file list carries no line counts, so the size is unknown, never "small".
+            size: crate::rules::Fact::Unreadable,
+            gate: self.gate_requirement(head, stages.as_ref()).evidence(),
+            review: self.review_requirement(head, stages.as_ref()).evidence(),
+        };
+        merge_settings::decide(Some(copy), Some(current), ticket, &pull)
+            .map(Allowed::Settings)
+            .ok_or(reason)
+    }
+
     fn typed_approval<'b>(
         &self,
         head: PullHead<'_>,
@@ -539,6 +662,9 @@ impl<'a> Store<'a> {
             return approval;
         };
         let project = self.project_policy();
+        if let Some(follows) = &project.follows {
+            return self.settings_approval(head, follows, reason, changes);
+        }
         let Some(policy) = &project.policy else {
             if let Some(typed @ TypedPolicy::NotEvaluated) = explanation {
                 *typed = TypedPolicy::PolicyUnavailable;
@@ -546,38 +672,15 @@ impl<'a> Store<'a> {
             return Err(reason);
         };
         let stages = self.type_stages(head.branch, head.oid);
-        let gate = stages
-            .as_ref()
-            .map_or(Requirement::Unreadable, |(ticket, stages)| {
-                stages.gate(head.oid, |tested| {
-                    let Ok(mut graph) = self.carry_graph(head) else {
-                        return Requirement::Unreadable;
-                    };
-                    match merge_types::gate_carries(&mut graph, head.oid, tested, ticket) {
-                        Ok(true) => Requirement::Satisfied,
-                        Ok(false) => Requirement::Unmet,
-                        Err(_) => Requirement::Unreadable,
-                    }
-                })
-            });
+        let gate = self.gate_requirement(head, stages.as_ref());
         // The legacy verdict needs neither review nor paths once the gate fails. An
         // explanation also reports independent missing items and confirmed path refusals.
         if gate != Requirement::Satisfied && explanation.is_none() {
             return Err(reason);
         }
-        let review = policy.needs_review().then(|| {
-            stages
-                .as_ref()
-                .map_or(Requirement::Unreadable, |(_, stages)| {
-                    stages.review(head.oid, |review| {
-                        match self.carry_from(head, |oid| oid == review) {
-                            Ok(_) => Requirement::Satisfied,
-                            Err(NoCarry::Unreadable) => Requirement::Unreadable,
-                            Err(_) => Requirement::Unmet,
-                        }
-                    })
-                })
-        });
+        let review = policy
+            .needs_review()
+            .then(|| self.review_requirement(head, stages.as_ref()));
         let changes = changes();
         let changes = policy.check_changes(changes.body, &changes.files);
         if let Some(typed) = explanation {

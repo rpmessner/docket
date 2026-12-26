@@ -11,6 +11,7 @@ use super::{
     valid_head,
 };
 pub use explanation::{ChangeCheck, MergeEvaluation, ProjectType, Requirement, TypedPolicy};
+pub use super::merge_settings::SettingsAllowed;
 use serde::{Deserialize, Serialize};
 pub(crate) use store::skills_checkout;
 pub use store::{
@@ -39,6 +40,9 @@ pub enum Verdict {
     TypePersonal,
     /// The project's type accepts the build and tests at this head, without review.
     TypePrototyping,
+    /// docket-n0r.3: the project follows its settings and they allow this merge at this head
+    /// without the owner. Reported with `why`.
+    SettingsAllowed,
     /// docket-p9m.10: approved, but the ticket the head branch names waits on an open ticket.
     /// Reported with `blockers`; never approved.
     Blocked,
