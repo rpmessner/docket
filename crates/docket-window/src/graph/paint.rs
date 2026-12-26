@@ -143,7 +143,10 @@ impl Diagram {
                 px(1.5)
             };
             let path = if line.closed {
-                dashed_route(&line.points, camera, weight)
+                // Dashes count from the arrowhead, so lines joining into one
+                // ticket lay their dashes on the shared stretch exactly.
+                let backwards: Vec<_> = line.points.iter().rev().copied().collect();
+                dashed_route(&backwards, camera, weight)
             } else {
                 route(&line.points, camera, weight)
             };
