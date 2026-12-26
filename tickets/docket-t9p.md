@@ -2,7 +2,7 @@
 id: docket-t9p
 title: "Graph: a card's 'blocks N' label is cut to 'locks N'"
 type: bug
-status: in_progress
+status: closed
 priority: 3
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: docket-yxv
 labels: ["design"]
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged in #611: Graph card shows 'unblocks N' whole on the title line"
+stage: "end"
 ---
 
 ## For you
