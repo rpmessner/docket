@@ -1,0 +1,841 @@
+//! Where one project's settings live on this machine, and the only code that touches them.
+//!
+//! Every path is under `$XDG_DATA_HOME/docket` or `$XDG_CONFIG_HOME/docket`, so the agent guard
+//! protects them even when `docket guard paths` cannot be asked (see `guarded_paths`).
+//!
+//! ```text
+//! <data>/settings/projects/<project>/
+//!     versions/<n>.json   every save, append-only: who, when, why, and the whole document
+//!     last-good.json      the newest copy known to be readable, with when it was made
+//!     draft.json          unsaved edits (the target document and the version they started from)
+//!     preview.json        the last preview: the exact document a save will write
+//! <data>/rule-copies/<project>/<ticket>.json   a build's rules, saved once at its start
+//! <data>/releases/                              reserved: release records (a later part)
+//! <config>/settings-local/                      reserved: this machine's exceptions
+//! ```
+use super::{
+    flow::{self, Effect, Event, Refused, State},
+    format::{CustomStep, Document, Edit, FORMAT, Unusable, Values},
+    preview::{self, Preview},
+};
+use crate::rules::Template;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    fmt, fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+use tempfile::NamedTempFile;
+
+const SETTINGS: &str = "settings";
+const RULE_COPIES: &str = "rule-copies";
+const RELEASES: &str = "releases";
+const LOCAL: &str = "settings-local";
+
+/// Said with every preview: no project reads these settings yet.
+pub const NOT_FOLLOWED: &str =
+    "No project follows these settings yet, so no pull request or build changes behaviour.";
+
+/// Every settings path, absolute: the settings store, rule copies, release records and this
+/// machine's exceptions. Everything at or under each is protected from agents.
+/// # Errors
+/// Fails when no data or config folder is available.
+pub fn guarded_paths() -> io::Result<Vec<PathBuf>> {
+    let data = docket_platform::data_dir()?;
+    let mut config = docket_platform::window_config()?;
+    config.pop();
+    let mut paths = vec![
+        data.join(SETTINGS),
+        data.join(RULE_COPIES),
+        data.join(RELEASES),
+        config.join(LOCAL),
+    ];
+    paths.sort_unstable();
+    Ok(paths)
+}
+
+#[derive(Debug)]
+pub enum Error {
+    /// The state table refuses this command now.
+    Refused(Refused),
+    /// The stored settings cannot be read.
+    Unreadable(String),
+    /// A name, edit or version that cannot be used.
+    Invalid(String),
+    Io(io::Error),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(why) => out.write_str(why.words()),
+            Self::Unreadable(why) => write!(out, "These settings can't be read: {why}"),
+            Self::Invalid(why) => out.write_str(why),
+            Self::Io(error) => write!(out, "Couldn't save: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+/// A name that is safe as a file name: no separators, no leading dot.
+fn name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VersionFile {
+    format: u32,
+    number: u32,
+    at: String,
+    by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    why: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    restores: Option<u32>,
+    document: Document,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LastGoodFile {
+    format: u32,
+    number: u32,
+    at: String,
+    document: Document,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftFile {
+    format: u32,
+    base_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    restores: Option<u32>,
+    document: Document,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewFile {
+    format: u32,
+    base_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    restores: Option<u32>,
+    /// The document a save writes.
+    document: Document,
+    preview: Preview,
+}
+
+/// One saved version, as history lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Entry {
+    pub version: u32,
+    pub at: String,
+    pub by: String,
+    pub why: Option<String>,
+    /// The earlier version this one put back.
+    pub restores: Option<u32>,
+}
+
+/// The newest copy known to be readable.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LastGood {
+    pub version: u32,
+    pub made_at: String,
+    pub age_seconds: i64,
+    #[serde(skip)]
+    pub document: Document,
+}
+
+/// What a read of the stored settings found.
+#[derive(Clone, Debug)]
+pub enum Reading {
+    Readable {
+        /// `0` while nothing has been saved: the starting document stands in.
+        version: u32,
+        document: Document,
+    },
+    Unreadable {
+        reason: String,
+        last_good: Option<LastGood>,
+    },
+}
+
+/// The settings a reader of the rules should use, and where they came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effective {
+    Current(Values),
+    /// The stored settings can't be read: the last good copy, and its age in seconds.
+    LastGood {
+        values: Values,
+        age_seconds: i64,
+    },
+}
+
+impl Reading {
+    /// `None` means no readable settings and no last good copy: everything needs Approve.
+    #[must_use]
+    pub fn effective(&self) -> Option<Effective> {
+        match self {
+            Self::Readable { document, .. } => match document.values() {
+                Ok(values) => Some(Effective::Current(values)),
+                Err(_unusable) => None,
+            },
+            Self::Unreadable { last_good, .. } => {
+                let good = last_good.as_ref()?;
+                match good.document.values() {
+                    Ok(values) => Some(Effective::LastGood {
+                        values,
+                        age_seconds: good.age_seconds,
+                    }),
+                    Err(_unusable) => None,
+                }
+            }
+        }
+    }
+}
+
+/// What is happening to the owner's edits, in the spec's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Viewing,
+    Unsaved,
+    Preview,
+    CantRead,
+}
+
+impl From<State> for Phase {
+    fn from(state: State) -> Self {
+        match state {
+            State::Viewing => Self::Viewing,
+            State::Unsaved => Self::Unsaved,
+            State::Preview => Self::Preview,
+            State::CantRead => Self::CantRead,
+        }
+    }
+}
+
+/// Builds and pull requests a change reaches. Nothing follows settings yet, so `enforced` is
+/// false; `running_builds` are the builds that hold a rule copy and keep it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Effects {
+    pub enforced: bool,
+    pub note: String,
+    pub running_builds: Vec<String>,
+    pub open_pull_requests: Vec<String>,
+}
+
+/// A preview and what it was computed from.
+#[derive(Clone, Debug, Serialize)]
+pub struct Shown {
+    pub project: String,
+    /// The stored version the preview was computed against.
+    pub base_version: u32,
+    pub restores: Option<u32>,
+    #[serde(flatten)]
+    pub preview: Preview,
+    pub effects: Effects,
+}
+
+#[derive(Clone, Debug)]
+pub enum Saved {
+    Written {
+        version: u32,
+    },
+    /// The stored settings changed since the preview. Nothing was written; here is a new one.
+    Changed(Shown),
+}
+
+/// A rule copy: the rules a build started under (decision 38).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuleCopy {
+    pub format: u32,
+    pub ticket: String,
+    pub project: String,
+    /// The saved version it was copied from; `0` when the project had saved nothing.
+    pub settings_version: u32,
+    pub saved_at: String,
+    /// `saved`, `starting_template` or `last_good` (the stored settings could not be read).
+    pub source: String,
+    pub values: Values,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_steps: Vec<CustomStep>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Copied {
+    Saved(RuleCopy),
+    /// The build already has a copy, which is never replaced.
+    Existing(RuleCopy),
+    /// Nothing readable and no last good copy: the build has no copy, so every merge needs
+    /// the owner's Approve.
+    None(String),
+}
+
+/// One project's settings on this machine.
+#[derive(Debug)]
+pub struct Store {
+    project: String,
+    dir: PathBuf,
+    copies: PathBuf,
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn write_json(path: &Path, value: &impl Serialize, replace: bool) -> io::Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("a settings file needs a folder"))?;
+    fs::create_dir_all(dir)?;
+    let mut file = NamedTempFile::new_in(dir)?;
+    serde_json::to_writer_pretty(&mut file, value).map_err(io::Error::other)?;
+    file.write_all(b"\n")?;
+    file.as_file().sync_all()?;
+    if replace {
+        file.persist(path).map_err(|e| e.error)?;
+    } else {
+        file.persist_noclobber(path).map_err(|e| e.error)?;
+    }
+    Ok(())
+}
+
+fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+fn age(now: Timestamp, at: &str) -> i64 {
+    at.parse::<Timestamp>().map_or(0, |then| {
+        now.as_second().saturating_sub(then.as_second()).max(0)
+    })
+}
+
+impl Store {
+    /// The store for `project` under this machine's data folder.
+    /// # Errors
+    /// Fails for a project name that is not a safe file name, or with no data folder.
+    pub fn open(project: &str) -> Result<Self, Error> {
+        Self::at(&docket_platform::data_dir()?, project)
+    }
+
+    /// The store for `project` under `data` (the folder `data_dir` names).
+    /// # Errors
+    /// Fails for a project name that is not a safe file name.
+    pub fn at(data: &Path, project: &str) -> Result<Self, Error> {
+        if !name_ok(project) {
+            return Err(Error::Invalid(format!(
+                "{project:?} is not a usable project name"
+            )));
+        }
+        Ok(Self {
+            project: project.to_owned(),
+            dir: data.join(SETTINGS).join("projects").join(project),
+            copies: data.join(RULE_COPIES).join(project),
+        })
+    }
+
+    #[must_use]
+    pub fn project(&self) -> &str {
+        &self.project
+    }
+
+    fn versions(&self) -> PathBuf {
+        self.dir.join("versions")
+    }
+
+    fn version_path(&self, number: u32) -> PathBuf {
+        self.versions().join(format!("{number}.json"))
+    }
+
+    fn numbers(&self) -> io::Result<Vec<u32>> {
+        let mut numbers = Vec::new();
+        let files = match fs::read_dir(self.versions()) {
+            Ok(files) => files,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(numbers),
+            Err(e) => return Err(e),
+        };
+        for file in files {
+            let path = file?.path();
+            let stem = path.file_stem().and_then(|s| s.to_str());
+            if let Some(Ok(number)) = stem.map(str::parse::<u32>)
+                && path.extension().is_some_and(|e| e == "json")
+            {
+                numbers.push(number);
+            }
+        }
+        numbers.sort_unstable();
+        Ok(numbers)
+    }
+
+    fn version_file(&self, number: u32) -> Result<VersionFile, String> {
+        let file: VersionFile = read_json(&self.version_path(number))
+            .map_err(|e| format!("version {number}: {e}"))?
+            .ok_or_else(|| format!("version {number} is missing"))?;
+        if file.format != FORMAT {
+            return Err(format!(
+                "version {number}: {}",
+                Unusable::Format(file.format)
+            ));
+        }
+        if file.number != number {
+            return Err(format!(
+                "version {number} carries the number {}",
+                file.number
+            ));
+        }
+        Ok(file)
+    }
+
+    fn document_of(&self, number: u32, document: &Document) -> Result<Document, String> {
+        let document = document
+            .clone()
+            .check()
+            .map_err(|e| format!("version {number}: {e}"))?;
+        if document.project == self.project {
+            Ok(document)
+        } else {
+            Err(format!("version {number} belongs to another project"))
+        }
+    }
+
+    fn last_good(&self, now: Timestamp) -> Option<LastGood> {
+        let Ok(Some(file)) = read_json::<LastGoodFile>(&self.dir.join("last-good.json")) else {
+            return None;
+        };
+        if file.format != FORMAT {
+            return None;
+        }
+        let Ok(document) = file.document.check() else {
+            return None;
+        };
+        Some(LastGood {
+            version: file.number,
+            age_seconds: age(now, &file.at),
+            made_at: file.at,
+            document,
+        })
+    }
+
+    /// Reads the stored settings. A project that has saved nothing reads as its starting
+    /// document at version 0.
+    #[must_use]
+    pub fn read(&self, now: Timestamp) -> Reading {
+        let unreadable = |reason: String| Reading::Unreadable {
+            reason,
+            last_good: self.last_good(now),
+        };
+        let numbers = match self.numbers() {
+            Ok(numbers) => numbers,
+            Err(e) => return unreadable(e.to_string()),
+        };
+        let Some(&newest) = numbers.last() else {
+            return Reading::Readable {
+                version: 0,
+                document: Document::starting(&self.project, Template::Production),
+            };
+        };
+        match self
+            .version_file(newest)
+            .and_then(|file| self.document_of(newest, &file.document))
+        {
+            Ok(document) => Reading::Readable {
+                version: newest,
+                document,
+            },
+            Err(reason) => unreadable(reason),
+        }
+    }
+
+    fn draft(&self) -> Option<DraftFile> {
+        match read_json::<DraftFile>(&self.dir.join("draft.json")) {
+            Ok(Some(draft)) if draft.format == FORMAT => Some(draft),
+            _ => None,
+        }
+    }
+
+    fn stored_preview(&self) -> Option<PreviewFile> {
+        match read_json::<PreviewFile>(&self.dir.join("preview.json")) {
+            Ok(Some(preview)) if preview.format == FORMAT => Some(preview),
+            _ => None,
+        }
+    }
+
+    /// What is happening to the owner's edits.
+    #[must_use]
+    pub fn phase(&self, now: Timestamp) -> Phase {
+        self.state(&self.read(now)).into()
+    }
+
+    fn state(&self, reading: &Reading) -> State {
+        if matches!(reading, Reading::Unreadable { .. }) {
+            State::CantRead
+        } else if self.draft().is_some() && self.stored_preview().is_some() {
+            State::Preview
+        } else if self.draft().is_some() {
+            State::Unsaved
+        } else {
+            State::Viewing
+        }
+    }
+
+    /// The unsaved edits, if any.
+    #[must_use]
+    pub fn unsaved(&self) -> Option<Document> {
+        self.draft().map(|draft| draft.document)
+    }
+
+    fn run(&self, reading: &Reading, event: Event) -> Result<&'static [Effect], Error> {
+        flow::step(self.state(reading), event)
+            .map(|step| step.effects)
+            .map_err(|why| match (why, reading) {
+                (Refused::CantRead, Reading::Unreadable { reason, .. }) => {
+                    Error::Unreadable(reason.clone())
+                }
+                (why, _) => Error::Refused(why),
+            })
+    }
+
+    fn drop_edits(&self, effects: &[Effect]) -> io::Result<()> {
+        if effects.contains(&Effect::DropDraft) {
+            remove(&self.dir.join("draft.json"))?;
+        }
+        if effects.contains(&Effect::DropPreview) {
+            remove(&self.dir.join("preview.json"))?;
+        }
+        Ok(())
+    }
+
+    /// Applies `edits` to the unsaved edits, or to the stored settings when there are none.
+    /// Edits that bring the settings back to what is stored leave nothing unsaved.
+    /// # Errors
+    /// Refused while settings can't be read; invalid edits; a failed write.
+    pub fn change(&self, edits: &[Edit], now: Timestamp) -> Result<Phase, Error> {
+        let reading = self.read(now);
+        let effects = self.run(&reading, Event::Change)?;
+        let Reading::Readable { version, document } = &reading else {
+            return Err(Error::Refused(Refused::CantRead));
+        };
+        let draft = self.draft();
+        let mut target = draft
+            .as_ref()
+            .map_or_else(|| document.clone(), |d| d.document.clone());
+        let base = draft.as_ref().map_or(*version, |d| d.base_version);
+        let restores = draft.as_ref().and_then(|d| d.restores);
+        for edit in edits {
+            edit.apply(&mut target)
+                .map_err(|e| Error::Invalid(e.to_string()))?;
+        }
+        target.values().map_err(|e| Error::Invalid(e.to_string()))?;
+        if &target == document && draft.is_none() {
+            return Ok(Phase::Viewing);
+        }
+        // A restore keeps saying so only while its document is untouched.
+        write_json(
+            &self.dir.join("draft.json"),
+            &DraftFile {
+                format: FORMAT,
+                base_version: base,
+                restores: restores.filter(|_| edits.is_empty()),
+                document: target,
+            },
+            true,
+        )?;
+        remove(&self.dir.join("preview.json"))?;
+        debug_assert!(effects.contains(&Effect::WriteDraft));
+        Ok(Phase::Unsaved)
+    }
+
+    /// Drops the unsaved edits and any preview.
+    /// # Errors
+    /// A failed removal.
+    pub fn discard(&self, now: Timestamp) -> Result<Phase, Error> {
+        let reading = self.read(now);
+        let effects = self.run(&reading, Event::Discard)?;
+        self.drop_edits(effects)?;
+        Ok(self.phase(now))
+    }
+
+    fn effects(&self) -> Effects {
+        let mut running_builds: Vec<String> = fs::read_dir(&self.copies)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                (path.extension().is_some_and(|e| e == "json"))
+                    .then(|| path.file_stem()?.to_str().map(str::to_owned))
+                    .flatten()
+            })
+            .collect();
+        running_builds.sort_unstable();
+        Effects {
+            enforced: false,
+            note: NOT_FOLLOWED.to_owned(),
+            running_builds,
+            open_pull_requests: Vec::new(),
+        }
+    }
+
+    fn shown(&self, file: &PreviewFile) -> Shown {
+        Shown {
+            project: self.project.clone(),
+            base_version: file.base_version,
+            restores: file.restores,
+            preview: file.preview.clone(),
+            effects: self.effects(),
+        }
+    }
+
+    fn write_preview(
+        &self,
+        version: u32,
+        stored: &Document,
+        draft: &DraftFile,
+    ) -> Result<Shown, Error> {
+        let file = PreviewFile {
+            format: FORMAT,
+            base_version: version,
+            restores: draft.restores,
+            document: draft.document.clone(),
+            preview: preview::preview(stored, &draft.document)
+                .map_err(|e| Error::Invalid(e.to_string()))?,
+        };
+        write_json(&self.dir.join("preview.json"), &file, true)?;
+        Ok(self.shown(&file))
+    }
+
+    /// Reads the stored settings, works out the effect of the unsaved edits and keeps it. A save
+    /// writes exactly what this shows.
+    /// # Errors
+    /// Refused with nothing to preview or while settings can't be read.
+    pub fn preview(&self, now: Timestamp) -> Result<Shown, Error> {
+        let reading = self.read(now);
+        self.run(&reading, Event::Preview)?;
+        let (Reading::Readable { version, document }, Some(draft)) = (&reading, self.draft())
+        else {
+            return Err(Error::Refused(Refused::NothingToPreview));
+        };
+        self.write_preview(*version, document, &draft)
+    }
+
+    /// Writes the previewed document as a new version, if the stored settings are still the ones
+    /// the preview was computed against. Otherwise writes nothing and returns a new preview.
+    /// # Errors
+    /// Refused without a preview or while settings can't be read; a failed write keeps the edits.
+    pub fn save(&self, why: Option<&str>, now: Timestamp) -> Result<Saved, Error> {
+        let reading = self.read(now);
+        let (Reading::Readable { version, document }, Some(file), Some(draft)) =
+            (&reading, self.stored_preview(), self.draft())
+        else {
+            self.run(&reading, Event::Save)?;
+            return Err(Error::Refused(Refused::NoPreview));
+        };
+        if file.base_version != *version {
+            self.run(&reading, Event::SaveStale)?;
+            return Ok(Saved::Changed(
+                self.write_preview(*version, document, &draft)?,
+            ));
+        }
+        let effects = self.run(&reading, Event::Save)?;
+        if file.document == *document {
+            return Err(Error::Invalid(
+                "No setting would change, so there is nothing to save. Run settings discard."
+                    .to_owned(),
+            ));
+        }
+        let number = version.saturating_add(1);
+        let written = self.write_version(number, &file, why, now);
+        if let Err(error) = written {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                // Another save won the race between the read and the write.
+                let reading = self.read(now);
+                if let Reading::Readable { version, document } = &reading {
+                    self.run(&reading, Event::SaveStale)?;
+                    return Ok(Saved::Changed(
+                        self.write_preview(*version, document, &draft)?,
+                    ));
+                }
+            }
+            let failed = self.run(&reading, Event::SaveFailed)?;
+            self.drop_edits(failed)?;
+            return Err(error.into());
+        }
+        self.drop_edits(effects)?;
+        Ok(Saved::Written { version: number })
+    }
+
+    fn write_version(
+        &self,
+        number: u32,
+        file: &PreviewFile,
+        why: Option<&str>,
+        now: Timestamp,
+    ) -> io::Result<()> {
+        let at = now.to_string();
+        let document = file.document.clone();
+        write_json(
+            &self.version_path(number),
+            &VersionFile {
+                format: FORMAT,
+                number,
+                at: at.clone(),
+                by: "owner".to_owned(),
+                why: why
+                    .map(str::trim)
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_owned),
+                restores: file.restores,
+                document: document.clone(),
+            },
+            false,
+        )?;
+        write_json(
+            &self.dir.join("last-good.json"),
+            &LastGoodFile {
+                format: FORMAT,
+                number,
+                at,
+                document,
+            },
+            true,
+        )
+    }
+
+    /// Puts an earlier version's settings in as unsaved edits and previews them. Saving them
+    /// writes a new version that says which one it restores.
+    /// # Errors
+    /// Refused while settings can't be read or with unsaved edits; an unknown or unreadable
+    /// version; a version that is already the current one.
+    pub fn restore(&self, number: u32, now: Timestamp) -> Result<Shown, Error> {
+        let reading = self.read(now);
+        let effects = self.run(&reading, Event::Restore)?;
+        let Reading::Readable { version, document } = &reading else {
+            return Err(Error::Refused(Refused::CantRead));
+        };
+        let old = self
+            .version_file(number)
+            .and_then(|file| self.document_of(number, &file.document))
+            .map_err(Error::Invalid)?;
+        if &old == document {
+            return Err(Error::Invalid(format!(
+                "Version {number} has the same settings as the current version {version}."
+            )));
+        }
+        let draft = DraftFile {
+            format: FORMAT,
+            base_version: *version,
+            restores: Some(number),
+            document: old,
+        };
+        write_json(&self.dir.join("draft.json"), &draft, true)?;
+        debug_assert!(effects.contains(&Effect::WritePreview));
+        self.write_preview(*version, document, &draft)
+    }
+
+    /// Every saved version, oldest first.
+    /// # Errors
+    /// An unreadable store, or a version file that cannot be read.
+    pub fn history(&self) -> Result<Vec<Entry>, Error> {
+        self.numbers()?
+            .into_iter()
+            .map(|number| {
+                let file = self.version_file(number).map_err(Error::Unreadable)?;
+                Ok(Entry {
+                    version: number,
+                    at: file.at,
+                    by: file.by,
+                    why: file.why,
+                    restores: file.restores,
+                })
+            })
+            .collect()
+    }
+
+    /// Where the build's rule copy is (or would be) kept.
+    #[must_use]
+    pub fn copy_path(&self, ticket: &str) -> PathBuf {
+        self.copies.join(format!("{ticket}.json"))
+    }
+
+    /// Saves the rules a build starts under, once. The copy is never replaced, and it takes the
+    /// stored settings, the last good copy when they can't be read, or nothing (then the build
+    /// has no copy and every merge needs the owner's Approve).
+    /// # Errors
+    /// An unusable ticket name, an existing copy that cannot be read, or a failed write.
+    pub fn rule_copy(&self, ticket: &str, now: Timestamp) -> Result<Copied, Error> {
+        if !name_ok(ticket) {
+            return Err(Error::Invalid(format!(
+                "{ticket:?} is not a usable ticket ID"
+            )));
+        }
+        let path = self.copy_path(ticket);
+        match read_json::<RuleCopy>(&path) {
+            Ok(Some(copy)) => return Ok(Copied::Existing(copy)),
+            Ok(None) => {}
+            Err(e) => {
+                return Err(Error::Unreadable(format!(
+                    "this build's rule copy exists and can't be read: {e}"
+                )));
+            }
+        }
+        let (version, document, source) = match self.read(now) {
+            Reading::Readable {
+                version: 0,
+                document,
+            } => (0, document, "starting_template"),
+            Reading::Readable { version, document } => (version, document, "saved"),
+            Reading::Unreadable { reason, last_good } => match last_good {
+                Some(good) => (good.version, good.document, "last_good"),
+                None => return Ok(Copied::None(reason)),
+            },
+        };
+        let values = document
+            .values()
+            .map_err(|e| Error::Unreadable(e.to_string()))?;
+        let copy = RuleCopy {
+            format: FORMAT,
+            ticket: ticket.to_owned(),
+            project: self.project.clone(),
+            settings_version: version,
+            saved_at: now.to_string(),
+            source: source.to_owned(),
+            values,
+            custom_steps: document.custom_steps,
+        };
+        match write_json(&path, &copy, false) {
+            Ok(()) => Ok(Copied::Saved(copy)),
+            // Two starts at once: the first copy stands.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                Ok(Copied::Existing(read_json(&path)?.ok_or_else(|| {
+                    Error::Unreadable("the rule copy disappeared".to_owned())
+                })?))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+}

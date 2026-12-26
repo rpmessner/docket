@@ -742,6 +742,117 @@ pub(crate) static COMMANDS: &[Command] = &[
         "True if parked."
     ),
     command!(
+        Read,
+        "settings",
+        "Show, change, preview, save and restore this project's settings (owner only to change).",
+        "show | history | change | preview | save | discard | restore | rule-copy",
+        "Settings start from a template and record only what differs. A change is staged, previewed (stricter now, looser for builds that start later) and then saved as a new version with who, when and why. Settings live on this machine only, under docket's data folder, which agents cannot write. No project follows them yet: nothing here changes how a project behaves today.",
+        &[],
+        ["settings show", "settings history --json"],
+        "The project's settings, or the state of its edits."
+    ),
+    command!(
+        Read,
+        "settings show",
+        "Show this project's saved settings beside its template's values.",
+        "",
+        "Shows the template and its version, each setting with the template's value where it differs, custom steps and any unsaved changes. When the stored settings can't be read it shows the last good copy and its age; with no copy, everything needs Approve. Reads only.",
+        &[],
+        ["settings show", "settings show --json"],
+        "Phase (viewing, unsaved, preview, cant_read), saved version, template, settings, last good copy, and which settings are in force."
+    ),
+    command!(
+        Read,
+        "settings history",
+        "List every saved version with who, when and why.",
+        "",
+        "Oldest first. A version that went back to an earlier one says which.",
+        &[],
+        ["settings history", "settings history --json"],
+        "Version, time, who, why and the version it restored."
+    ),
+    command!(
+        Write,
+        "settings change",
+        "Stage changes to this project's settings (owner only).",
+        "<setting=value>... --owner",
+        "Settings: go (every_ticket|epics|bugs_and_chores), design_pick (owner|agent), design, review, try_it, approve (always|risky|never), visual_skips_review (true|false), checklist (visual,hard_to_undo,named_folders,new_dependency,size or none), size_over (lines or none), template (production|personal|prototyping). A value of template puts the template's own value back. Changes stay unsaved until previewed and saved; discard drops them.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings change approve=risky --owner",
+            "settings change review=never try_it=risky --owner"
+        ],
+        "The phase after the change."
+    ),
+    command!(
+        Write,
+        "settings preview",
+        "Preview the staged changes against the saved settings (owner only).",
+        "--owner",
+        "Splits the changes into stricter (starts now) and looser (only for builds that start later). A change whose direction is not obvious counts as looser. Names builds that hold a rule copy. A save writes exactly this preview.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings preview --owner",
+            "settings preview --owner --json"
+        ],
+        "Stricter and looser lines, and the effect on builds and pull requests."
+    ),
+    command!(
+        Write,
+        "settings save",
+        "Save the previewed settings as a new version (owner only).",
+        "[--why <text>] --owner",
+        "Writes exactly what the last preview showed. Refused without a preview, with changes made since, and while the settings can't be read. If the saved settings changed since the preview, nothing is written, a new preview is shown and the exit code is 1.",
+        &[
+            ("--why", "TEXT", "Why, kept in the history."),
+            ("--owner", "", "Required. Agents must not change settings.")
+        ],
+        [
+            "settings save --owner",
+            "settings save --why 'trial' --owner"
+        ],
+        "The new version number."
+    ),
+    command!(
+        Write,
+        "settings discard",
+        "Drop the staged changes (owner only).",
+        "--owner",
+        "The only way to lose staged changes besides saving them.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings discard --owner",
+            "settings discard --owner --json"
+        ],
+        "The phase after the discard."
+    ),
+    command!(
+        Write,
+        "settings restore",
+        "Go back to an earlier version, as a new change (owner only).",
+        "<version> --owner",
+        "Stages that version's settings and previews them. Saving writes a new version that says which one it restored; no version is rewritten. Refused with unsaved changes.",
+        &[("--owner", "", "Required. Agents must not change settings.")],
+        [
+            "settings restore 1 --owner",
+            "settings restore 2 --owner --json"
+        ],
+        "The preview of going back."
+    ),
+    command!(
+        Write,
+        "settings rule-copy",
+        "Save a build's copy of the rules, once.",
+        "<ticket>",
+        "Run at build start. Copies the saved settings (or the last good copy when they can't be read) to a place agents cannot edit. An existing copy is never replaced. With no readable settings and no last good copy there is no copy, and every merge for the build needs the owner's Approve.",
+        &[],
+        [
+            "settings rule-copy docket-1",
+            "settings rule-copy docket-1 --json"
+        ],
+        "Whether a copy was written or existed, its source and settings version."
+    ),
+    command!(
         Write,
         "project-type",
         "Set this project's merge type (owner only).",

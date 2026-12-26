@@ -5,10 +5,10 @@
 //! A fact that does not exist yet at a stage is `Fact::NotYet`, which matches no risk.
 //! A fact that exists but cannot be read is `Fact::Unreadable`, which counts as a match
 //! (decision 8), so it can never loosen a rule.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The starting settings docket ships. Today's three project types are these three templates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Template {
     Production,
@@ -17,7 +17,7 @@ pub enum Template {
 }
 
 /// How often a switchable step applies.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum When {
     Always,
@@ -27,7 +27,7 @@ pub enum When {
 }
 
 /// What the owner's Go mark covers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GoScope {
     EveryTicket,
@@ -38,7 +38,7 @@ pub enum GoScope {
 }
 
 /// Who picks among design options.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesignPick {
     Owner,
@@ -243,7 +243,7 @@ pub enum Setting {
 }
 
 /// One checklist item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Risk {
     Visual,

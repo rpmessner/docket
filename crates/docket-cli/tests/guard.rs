@@ -18,6 +18,7 @@ mod tests {
         owner_flags: Vec<String>,
         owner_commands: Vec<String>,
         owner_ui_send: Vec<String>,
+        settings: Vec<PathBuf>,
     }
 
     #[test]
@@ -86,6 +87,11 @@ mod tests {
                 "question reopen",
                 "remote act",
                 "repo add",
+                "settings change",
+                "settings discard",
+                "settings preview",
+                "settings restore",
+                "settings save",
                 "step cannot-do",
                 "step done",
                 "triage",
@@ -94,6 +100,17 @@ mod tests {
             ]
         );
         assert_eq!(facts.owner_ui_send, ["answer", "go", "ungo"]);
+        // Every settings path is under the data or config folder, which stay protected even when
+        // this query fails. The dotfiles guard protects everything at or under each entry.
+        assert_eq!(
+            facts.settings,
+            [
+                root.join("data/docket/releases"),
+                root.join("data/docket/rule-copies"),
+                root.join("data/docket/settings"),
+                root.join("docket/settings-local"),
+            ]
+        );
         assert!(!root.join("data").exists());
         assert!(!root.join("docket").exists());
     }

@@ -66,6 +66,19 @@ fn current_in(main: &Path, dir: Option<&Path>) -> Current {
     }
 }
 
+/// The registry key of the project whose main checkout is `main`, in the settings folder `dir`.
+/// # Errors
+/// Refuses a project the settings do not list, and unreadable or ambiguous settings.
+pub fn key(main: &Path, dir: &Path) -> io::Result<String> {
+    match matching(main, Some(dir)) {
+        Ok(repo) => Ok(repo.key),
+        Err(Lookup::Unregistered) => Err(other("This project is not in your project settings")),
+        Err(Lookup::Unreadable) => Err(other(
+            "Your project settings are unreadable or list this project twice",
+        )),
+    }
+}
+
 enum Lookup {
     Unregistered,
     Unreadable,
