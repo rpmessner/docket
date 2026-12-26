@@ -210,7 +210,7 @@ fn seed_zoomed_epic_repo(repo_root: &std::path::Path) -> docket_core::Repository
     docket_core::Repository::load(repo_root).unwrap()
 }
 
-fn open_zoomed_graph(width: f32) -> (Session, tempfile::TempDir) {
+pub(super) fn open_zoomed_graph(width: f32) -> (Session, tempfile::TempDir) {
     let mut s = Session::sized(width, 689.);
     let dir = tempfile::tempdir().unwrap();
     let repo_root = dir.path().join("harbour");
