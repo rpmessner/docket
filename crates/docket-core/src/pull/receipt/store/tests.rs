@@ -665,6 +665,46 @@ fn added_and_removed_lines_are_summed_across_files() {
     assert!(size_wait(files).is_some());
 }
 
+fn counted(path: &str, additions: Option<u64>, deletions: Option<u64>) -> ChangedFile {
+    ChangedFile {
+        filename: path.to_owned(),
+        additions,
+        deletions,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn change_documents_under_builds_do_not_count_toward_the_size() {
+    let with_docs = |code: u64, docs: Option<u64>| {
+        FileList::Complete(vec![
+            counted("src/app.rs", Some(code), Some(0)),
+            counted("builds/docket-x/report.md", docs, docs.map(|_| 0)),
+            counted("builds/docket-x/pr.md", Some(0), Some(0)),
+        ])
+    };
+    assert!(size_wait(with_docs(50, Some(400))).is_none());
+    assert!(size_wait(with_docs(50, None)).is_none());
+    assert!(size_wait(with_docs(900, Some(400))).is_some());
+    // Only change documents: size 0.
+    assert!(
+        size_wait(FileList::Complete(vec![counted(
+            "builds/docket-x/brief.md",
+            Some(900),
+            Some(0)
+        )]))
+        .is_none()
+    );
+    // A code file without counts still makes the size unknown.
+    assert!(
+        size_wait(FileList::Complete(vec![
+            counted("src/app.rs", None, None),
+            counted("builds/docket-x/report.md", Some(1), Some(0)),
+        ]))
+        .is_some()
+    );
+}
+
 #[test]
 fn a_size_that_cannot_be_read_counts_as_risky() {
     assert!(size_wait(FileList::Unreadable).is_some());

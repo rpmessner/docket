@@ -2,7 +2,7 @@
 //! started under, combined with the settings as they are saved now, applied to this pull
 //! request. Pure; `receipt::Store` reads the files and the stage log and calls in.
 
-use super::records::FileList;
+use super::records::{FileList, is_change_document};
 use crate::rules::{self, Allowance, Fact, Pull, Settings, Stage, Ticket, Why};
 
 /// Dependency manifests and lockfiles. A pull request that touches one may add an outside
@@ -66,13 +66,22 @@ pub(super) fn touches_dependencies(files: &FileList) -> Fact {
 }
 
 /// The pull request's size: lines added plus lines removed across every file, as GitHub
-/// reports them. A file list that can't be read in full, or a file without counts, is unreadable.
+/// reports them, leaving out change documents under `builds/` (both sides of a rename). A file
+/// list that can't be read in full, or a counted file without counts, is unreadable.
 pub(super) fn changed_lines(files: &FileList) -> Fact<u64> {
     let FileList::Complete(files) = files else {
         return Fact::Unreadable;
     };
     let mut total = 0_u64;
     for file in files {
+        if is_change_document(&file.filename)
+            && file
+                .previous_filename
+                .as_deref()
+                .is_none_or(is_change_document)
+        {
+            continue;
+        }
         let (Some(added), Some(removed)) = (file.additions, file.deletions) else {
             return Fact::Unreadable;
         };
