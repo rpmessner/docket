@@ -29,6 +29,7 @@ fn name(result: &Result<Allowed, Verdict>) -> String {
         Ok(Allowed::Personal) => "type_personal".into(),
         Ok(Allowed::Prototyping) => "type_prototyping".into(),
         Ok(Allowed::Records) => "records_only".into(),
+        Ok(Allowed::Settings(_)) => "settings_allowed".into(),
         Err(reason) => format!("refused:{reason:?}"),
     }
 }

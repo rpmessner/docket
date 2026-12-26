@@ -49,6 +49,30 @@ impl Fixture {
     }
 
     fn with_factory(kind: &str, factory: &str) -> Self {
+        Self::build(kind, factory, false)
+    }
+
+    /// A project whose merges follow its settings: `settings()` holds them, and the ticket
+    /// `demo-1` is a bug that says it is not a visual change.
+    fn following() -> Self {
+        let fixture = Self::build("personal", FACTORY, true);
+        fs::create_dir_all(fixture.temp.path().join("tickets")).unwrap();
+        put(
+            fixture.temp.path().join("tickets/demo-1.md"),
+            "---\nid: demo-1\ntitle: \"Work\"\ntype: bug\nstatus: open\npriority: 2\nparent: null\nblocked_by: []\nrelated: []\nsupersedes: []\ndiscovered_from: null\nlabels: []\ncreated: 2026-12-25\nclosed: null\nclose_reason: null\n---\n\n## Visual change\n\nNo\n",
+        );
+        fixture
+    }
+
+    fn data(&self) -> PathBuf {
+        self.temp.path().join("data")
+    }
+
+    fn settings(&self) -> crate::settings::Store {
+        crate::settings::Store::at(&self.data(), "proj").unwrap()
+    }
+
+    fn build(kind: &str, factory: &str, follow: bool) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         git(&root, &["init", "-qb", "main"]);
@@ -84,6 +108,11 @@ impl Fixture {
                 kind: ProjectType::from_kind(kind),
                 policy: FactoryPolicy::load(&root, kind, Vec::new())
                     .and_then(FactoryPolicy::into_typed),
+                follows: follow.then(|| Follows {
+                    settings: crate::settings::Store::at(&temp.path().join("data"), "proj")
+                        .unwrap(),
+                    factory: FactoryPolicy::load(&root, "personal", Vec::new()),
+                }),
             })
             .unwrap();
         Self { temp, store }
@@ -370,4 +399,228 @@ fn release_refusal_means_typed_policy_was_not_evaluated() {
     let evaluation = fixture.evaluate(HEAD, None, || panic!("preflight already refused"));
     assert_eq!(evaluation.verdict, Err(Verdict::ReleaseBranch.into()));
     assert_eq!(evaluation.typed, TypedPolicy::NotEvaluated);
+}
+
+// --- a project that follows its settings (docket-n0r.3) ---
+
+fn now() -> jiff::Timestamp {
+    "2026-12-25T12:00:00Z".parse().unwrap()
+}
+
+impl Fixture {
+    /// Saves the project's settings with `edits` applied.
+    fn save_settings(&self, edits: &[&str]) {
+        let settings = self.settings();
+        let edits: Vec<_> = edits
+            .iter()
+            .map(|e| crate::settings::Edit::parse(e).unwrap())
+            .collect();
+        // Edits that change nothing leave nothing to save.
+        if settings.change(&edits, now()).unwrap() == crate::settings::Phase::Viewing {
+            return;
+        }
+        settings.preview(now()).unwrap();
+        settings.save(None, now()).unwrap();
+    }
+
+    /// The rules build `demo-1` started under: the settings as saved now.
+    fn start_build(&self) {
+        self.settings().rule_copy("demo-1", now()).unwrap();
+    }
+
+    /// Gate and review passed at the pull request's head.
+    fn finished(&self) {
+        self.log(&(check("gate", HEAD, "pass") + &check("review", HEAD, "pass")));
+    }
+
+    fn follows_verdict(&self, path: &str) -> Result<Allowed, Refused> {
+        self.evaluate(HEAD, Some(""), || file(path)).verdict
+    }
+
+    fn settings_dir(&self) -> PathBuf {
+        self.data().join("settings/projects/proj")
+    }
+}
+
+fn allowed_by_settings(verdict: &Result<Allowed, Refused>) -> bool {
+    matches!(verdict, Ok(Allowed::Settings(_)))
+}
+
+fn waits(verdict: &Result<Allowed, Refused>) -> bool {
+    *verdict == Err(Verdict::Missing.into())
+}
+
+#[test]
+fn a_followed_project_that_never_waits_merges_a_plain_fix_and_says_why() {
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=never"]);
+    fixture.start_build();
+    fixture.finished();
+    let Ok(Allowed::Settings(allowed)) = fixture.follows_verdict("src/app.rs") else {
+        panic!("a plain fix under never should merge");
+    };
+    assert_eq!(allowed.why.value, "never");
+}
+
+#[test]
+fn approve_changing_after_the_build_starts_never_loosens_it() {
+    // Acceptance 3: always -> never, the copy stays and the running build still waits.
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=always"]);
+    fixture.start_build();
+    fixture.save_settings(&["approve=never"]);
+    fixture.finished();
+    assert!(waits(&fixture.follows_verdict("src/app.rs")));
+
+    // never -> always: the stricter of the two waits.
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=never"]);
+    fixture.start_build();
+    fixture.save_settings(&["approve=always"]);
+    fixture.finished();
+    assert!(waits(&fixture.follows_verdict("src/app.rs")));
+
+    // Neither changed: the same build merges.
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=never"]);
+    fixture.start_build();
+    fixture.finished();
+    assert!(allowed_by_settings(&fixture.follows_verdict("src/app.rs")));
+}
+
+#[test]
+fn a_risky_project_waits_for_a_new_dependency_and_merges_a_plain_fix() {
+    // Acceptance 5.
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=risky"]);
+    fixture.start_build();
+    fixture.finished();
+    assert!(allowed_by_settings(&fixture.follows_verdict("src/app.rs")));
+    assert!(waits(&fixture.follows_verdict("Cargo.toml")));
+    assert!(waits(&fixture.follows_verdict("package-lock.json")));
+}
+
+#[test]
+fn unreadable_settings_follow_the_last_good_copy() {
+    // Acceptance 6: the saved settings can't be read, the last good copy is followed.
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=never"]);
+    fixture.start_build();
+    fixture.finished();
+    put(fixture.settings_dir().join("versions/1.json"), "garbage");
+    assert!(allowed_by_settings(&fixture.follows_verdict("src/app.rs")));
+    // With nothing readable at all, it waits.
+    fs::remove_file(fixture.settings_dir().join("last-good.json")).unwrap();
+    assert!(waits(&fixture.follows_verdict("src/app.rs")));
+}
+
+#[test]
+fn a_followed_build_with_no_rule_copy_waits() {
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=never"]);
+    fixture.finished();
+    assert!(waits(&fixture.follows_verdict("src/app.rs")));
+}
+
+#[test]
+fn a_followed_build_without_passing_checks_waits() {
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=never"]);
+    fixture.start_build();
+    fixture.log("");
+    assert!(waits(&fixture.follows_verdict("src/app.rs")));
+    fixture.log(&check("gate", HEAD, "pass"));
+    assert!(waits(&fixture.follows_verdict("src/app.rs")));
+}
+
+#[test]
+fn a_followed_project_still_refuses_what_never_merges_unasked() {
+    // Protected folders and one-way changes wait whatever Approve says.
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=never"]);
+    fixture.start_build();
+    fixture.finished();
+    assert!(waits(&fixture.follows_verdict(".factory/rules.md")));
+}
+
+#[test]
+fn the_owners_approve_at_the_pinned_head_wins_over_a_settings_wait() {
+    // `always` waits for everyone; a risky change under `risky` waits too.
+    for (setting, path) in [
+        ("approve=always", "src/app.rs"),
+        ("approve=risky", "Cargo.toml"),
+    ] {
+        let fixture = Fixture::following();
+        fixture.save_settings(&[setting]);
+        fixture.start_build();
+        fixture.finished();
+        assert!(waits(&fixture.follows_verdict(path)), "{setting} {path}");
+        fixture.store.publish(HEAD).unwrap();
+        let verdict = fixture.follows_verdict(path);
+        assert!(
+            matches!(verdict, Ok(Allowed::Owner(_))),
+            "{setting} {path}: {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn an_owner_approve_for_an_older_head_does_not_turn_a_settings_wait_into_approved() {
+    const MOVED: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=always"]);
+    fixture.start_build();
+    fixture.finished();
+    fixture.store.publish(MOVED).unwrap();
+    let verdict = fixture.follows_verdict("src/app.rs");
+    assert_eq!(verdict, Err(Verdict::Stale.into()), "{verdict:?}");
+}
+
+#[test]
+fn a_followed_project_names_the_setting_and_risk_that_made_it_wait() {
+    // Acceptance 5: the wait says why.
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=risky"]);
+    fixture.start_build();
+    fixture.finished();
+    let head = PullHead::new(HEAD, BRANCH, "main");
+    let why = |path: &str| {
+        fixture.store.settings_waiting(head, || PullChanges {
+            body: Some(""),
+            files: file(path),
+        })
+    };
+    let why_dependency = why("Cargo.toml").expect("the dependency makes it wait");
+    assert_eq!(why_dependency.value, "risky");
+    assert!(
+        why_dependency
+            .risks
+            .iter()
+            .any(|counted| counted.risk == crate::rules::Risk::NewDependency)
+    );
+    // A pull request the settings allow is not waiting.
+    assert!(why("src/app.rs").is_none());
+}
+
+#[test]
+fn a_risky_project_with_the_size_limit_ticked_waits_on_every_pull_request() {
+    // The forge line count is not read yet, so the size fact is unreadable
+    // and counts as a match: with the tick and a limit set, nothing is allowed.
+    let fixture = Fixture::following();
+    fixture.save_settings(&["approve=risky", "checklist=size", "size_over=800"]);
+    fixture.start_build();
+    fixture.finished();
+    let head = PullHead::new(HEAD, BRANCH, "main");
+    let why = fixture
+        .store
+        .settings_waiting(head, || PullChanges {
+            body: Some(""),
+            files: file("src/app.rs"),
+        })
+        .expect("an unreadable size counts as a risk");
+    assert!(
+        why.risks
+            .iter()
+            .any(|counted| counted.risk == crate::rules::Risk::Size)
+    );
 }

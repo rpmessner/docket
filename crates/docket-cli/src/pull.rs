@@ -171,6 +171,9 @@ struct Lookup {
     blockers: Option<Vec<String>>,
     // The resolution error behind `WorkBranchUnresolved`.
     detail: Option<String>,
+    // The rule behind a followed project's answer: it let the merge through (`SettingsAllowed`) or
+    // made it wait (`Missing`, `Stale`).
+    why: Option<docket_core::rules::Why>,
 }
 
 /// One log line the first time GitHub refuses this process a read, with the quota
@@ -358,6 +361,7 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
         return Err(Verdict::WrongPull);
     }
     let mut blockers = None;
+    let mut why = None;
     let (reason, approved_at, approved_head) = match live.state.as_str() {
         "OPEN" => match open_verdict(&store, &live, fields) {
             Ok(Allowed::Owner(at)) => (Verdict::OwnerApproved, Some(at.to_string()), None),
@@ -367,11 +371,23 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
             Ok(Allowed::Records) => (Verdict::RecordsOnly, None, None),
             Ok(Allowed::Personal) => (Verdict::TypePersonal, None, None),
             Ok(Allowed::Prototyping) => (Verdict::TypePrototyping, None, None),
+            Ok(Allowed::Settings(allowed)) => {
+                why = Some(allowed.why);
+                (Verdict::SettingsAllowed, None, None)
+            }
             Err(Refused::Blocked(open)) => {
                 blockers = Some(open);
                 (Verdict::Blocked, None, None)
             }
-            Err(Refused::Verdict(reason)) => (reason, None, None),
+            Err(Refused::Verdict(reason)) => {
+                if matches!(reason, Verdict::Missing | Verdict::Stale) {
+                    // A followed project says which setting made this wait.
+                    let head =
+                        PullHead::new(&live.head_ref_oid, &live.head_ref_name, &live.base_ref_name);
+                    why = store.settings_waiting(head, || read_changes(&store, url, fields, &live));
+                }
+                (reason, None, None)
+            }
         },
         "CLOSED" | "MERGED" => {
             notify_finished(url);
@@ -401,6 +417,7 @@ fn lookup(url: &str) -> Result<Lookup, Verdict> {
         approved_head,
         blockers,
         detail,
+        why,
     })
 }
 
@@ -418,10 +435,14 @@ struct Report<'a> {
     // docket-p9m.10: present only with `blocked`.
     #[serde(skip_serializing_if = "Option::is_none")]
     blockers: Option<Vec<String>>,
+    // docket-n0r.3: the setting, its value and the risks behind a followed project's answer. Shown
+    // only in the human text: the merge guard accepts exactly the keys above.
+    #[serde(skip)]
+    why: Option<docket_core::rules::Why>,
 }
 
 pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
-    let (head, reason, approved_at, approved_head, blockers, detail) = match lookup(url) {
+    let (head, reason, approved_at, approved_head, blockers, detail, why) = match lookup(url) {
         Ok(found) => (
             Some(found.head),
             found.reason,
@@ -429,25 +450,20 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
             found.approved_head,
             found.blockers,
             found.detail,
+            found.why,
         ),
-        Err(reason) => (None, reason, None, None, None, None),
+        Err(reason) => (None, reason, None, None, None, None, None),
     };
     let verdict = Report {
         version: 1,
         pull: url,
         head,
-        approved: matches!(
-            reason,
-            Verdict::OwnerApproved
-                | Verdict::ApprovalCarried
-                | Verdict::RecordsOnly
-                | Verdict::TypePersonal
-                | Verdict::TypePrototyping
-        ),
+        approved: is_approved(reason),
         approved_at,
         reason,
         approved_head,
         blockers,
+        why,
     };
     if json {
         output::json(&verdict)
@@ -459,14 +475,19 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         }
         if matches!(
             reason,
-            Verdict::RecordsOnly | Verdict::TypePersonal | Verdict::TypePrototyping
+            Verdict::RecordsOnly
+                | Verdict::TypePersonal
+                | Verdict::TypePrototyping
+                | Verdict::SettingsAllowed
         ) {
             writeln!(
                 out,
                 "{url}: Allowed without owner approval for {}: {}",
                 verdict.head.as_deref().unwrap_or_default(),
                 message(reason)
-            )
+            )?;
+            write_why(&mut out, verdict.why.as_ref())?;
+            Ok(())
         } else if let Some(approved) = verdict.approved_head.as_deref() {
             writeln!(
                 out,
@@ -483,7 +504,8 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
         } else if let Some(detail) = detail {
             writeln!(out, "{url}: Not approved: {}: {detail}", message(reason))
         } else {
-            writeln!(out, "{url}: Not approved: {}", message(reason))
+            writeln!(out, "{url}: Not approved: {}", message(reason))?;
+            write_why(&mut out, verdict.why.as_ref())
         }
     }
     .map_err(CliError::Stdout)?;
@@ -495,6 +517,7 @@ pub(super) fn show(url: &str, json: bool) -> Result<ExitCode, CliError> {
                 | Verdict::RecordsOnly
                 | Verdict::TypePersonal
                 | Verdict::TypePrototyping
+                | Verdict::SettingsAllowed
                 | Verdict::Missing
                 | Verdict::Stale
                 | Verdict::Blocked
@@ -748,6 +771,32 @@ pub(super) fn unpair(args: &crate::args::Args<'_>) -> Result<(), CliError> {
     Ok(())
 }
 
+/// Whether the verdict lets the merge through.
+fn is_approved(reason: Verdict) -> bool {
+    matches!(
+        reason,
+        Verdict::OwnerApproved
+            | Verdict::ApprovalCarried
+            | Verdict::RecordsOnly
+            | Verdict::TypePersonal
+            | Verdict::TypePrototyping
+            | Verdict::SettingsAllowed
+    )
+}
+
+/// The rule behind a followed project's answer, one line under the verdict.
+fn write_why(out: &mut impl Write, why: Option<&docket_core::rules::Why>) -> io::Result<()> {
+    let Some(why) = why else {
+        return Ok(());
+    };
+    let risks: Vec<String> = why.risks.iter().map(|r| format!("{:?}", r.risk)).collect();
+    write!(out, "  Approve is set to {}", why.value)?;
+    if !risks.is_empty() {
+        write!(out, "; checked: {}", risks.join(", "))?;
+    }
+    writeln!(out)
+}
+
 fn message(reason: Verdict) -> &'static str {
     match reason {
         Verdict::OwnerApproved => "approved by owner",
@@ -757,6 +806,7 @@ fn message(reason: Verdict) -> &'static str {
         Verdict::ApprovalCarried => "every commit since is a clean merge of the base branch",
         Verdict::TypePersonal => "personal rule: gate and clean review at this head",
         Verdict::TypePrototyping => "prototyping rule: build and tests passed at this head",
+        Verdict::SettingsAllowed => "the project's approval setting allows it at this head",
         Verdict::Missing => "no approval record",
         Verdict::Stale => "head changed",
         Verdict::Blocked => "the pull request's ticket waits on an open ticket",

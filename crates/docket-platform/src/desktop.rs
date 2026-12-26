@@ -1,9 +1,8 @@
 use gpui::{AppContext, HeadlessAppContext, Pixels, Render, Size};
 use std::{
-    env,
-    fs::{Metadata, OpenOptions},
+    fs::Metadata,
     io::{self, Cursor},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -17,12 +16,7 @@ pub use gestures::{keep_horizontal_scroll, trace_gestures, track_history_swipe};
 mod shortcuts;
 pub use shortcuts::{KeyMap, Shortcut, remote_shortcut, shortcut, shortcut_hint};
 
-fn state_home() -> Option<PathBuf> {
-    env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| env::home_dir().map(|h| h.join(".local/state")))
-}
+use crate::journal_open::state_home;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ThemeSource {
@@ -74,23 +68,6 @@ impl ThemeSource {
 #[must_use]
 pub fn theme_source() -> Option<PathBuf> {
     THEME_SOURCE.path()
-}
-
-/// # Errors
-/// Fails when no state directory is available.
-pub fn journal_dir() -> io::Result<PathBuf> {
-    Ok(state_home()
-        .ok_or_else(|| io::Error::other("no state directory"))?
-        .join("docket"))
-}
-
-#[must_use]
-pub fn journal_options() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    options
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
-    options
 }
 
 #[must_use]

@@ -2,7 +2,7 @@
 id: docket-n0r.3
 title: "Merges follow the project’s approval setting"
 type: feature
-status: deferred
+status: in_progress
 priority: 2
 parent: docket-n0r
 blocked_by: ["docket-n0r.2","sk-04s.1","sk-04s.2"]
@@ -13,6 +13,7 @@ labels: []
 created: 2026-12-25
 closed: null
 close_reason: null
+stage: "review"
 ---
 
 ## For you
@@ -52,3 +53,4 @@ Spec: docket `docs/specs/project-settings.md`. Design pack: docket `docs/specs/p
 
 ## Notes
 - 2026-12-25 docket: Backlog: Deferred by request
+- 2026-12-25 user: 2026-12-25 coordinator t805, from docket-n0r.2's report: (1) the settings preview's open pull requests list is empty today (no local source of open pull requests); this ticket needs a real source when projects follow settings. (2) Rule copies are saved once and never replaced; the stricter-of-copy-and-current merge (decision 38) lands here. (3) Restore while current settings are unreadable is refused for now.

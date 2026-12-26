@@ -656,3 +656,171 @@ fn the_answer_serializes_as_data() {
     assert_eq!(json["stages"][4]["stage"], "review");
     assert_eq!(json["stages"][4]["why"]["setting"], "review");
 }
+
+mod stricter {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn when() -> impl Strategy<Value = When> {
+        prop_oneof![Just(When::Always), Just(When::Risky), Just(When::Never)]
+    }
+
+    fn fact() -> impl Strategy<Value = Fact> {
+        prop_oneof![
+            Just(Fact::NotYet),
+            Just(Fact::Unreadable),
+            any::<bool>().prop_map(Fact::Known)
+        ]
+    }
+
+    fn evidence() -> impl Strategy<Value = Evidence> {
+        prop_oneof![
+            Just(Evidence::NotYet),
+            Just(Evidence::Met),
+            Just(Evidence::Unmet),
+            Just(Evidence::Unreadable)
+        ]
+    }
+
+    fn settings() -> impl Strategy<Value = Settings> {
+        (
+            (when(), when(), when(), any::<bool>(), 0u8..32),
+            prop::option::of(0u64..100),
+        )
+            .prop_map(|((approve, review, try_it, skips, ticks), size_over)| {
+                let mut ticked = Ticks::NONE;
+                for (bit, risk) in [
+                    Risk::Visual,
+                    Risk::HardToUndo,
+                    Risk::NamedFolders,
+                    Risk::NewDependency,
+                    Risk::Size,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if ticks & (1 << bit) != 0 {
+                        ticked = ticked.with(risk);
+                    }
+                }
+                Settings {
+                    approve,
+                    review,
+                    try_it,
+                    visual_skips_review: skips,
+                    checklist: Checklist { ticked, size_over },
+                    ..base()
+                }
+            })
+    }
+
+    fn pull() -> impl Strategy<Value = Pull> {
+        (
+            (fact(), fact(), fact()),
+            prop_oneof![
+                Just(Fact::NotYet),
+                Just(Fact::Unreadable),
+                (0u64..200).prop_map(Fact::Known)
+            ],
+            (evidence(), evidence()),
+        )
+            .prop_map(
+                |((one_way, named_folders, new_dependency), size, (gate, review))| Pull {
+                    one_way,
+                    named_folders,
+                    new_dependency,
+                    size,
+                    gate,
+                    review,
+                },
+            )
+    }
+
+    fn ticket() -> impl Strategy<Value = Ticket> {
+        (any::<bool>(), any::<bool>()).prop_map(|(visual, hard_to_undo)| Ticket {
+            visual,
+            hard_to_undo,
+            ..PLAIN
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn never_allows_what_either_refuses(
+            a in settings(), b in settings(), ticket in ticket(), pull in pull()
+        ) {
+            let combined = a.stricter(b);
+            let (left, right) = (
+                answer(&a, ticket, Some(&pull)).approval,
+                answer(&b, ticket, Some(&pull)).approval,
+            );
+            let both = answer(&combined, ticket, Some(&pull)).approval;
+            if left.owner_needed || right.owner_needed {
+                prop_assert!(both.owner_needed);
+            }
+            if both.without_owner.is_some() {
+                prop_assert!(left.without_owner.is_some() && right.without_owner.is_some());
+            }
+            if let Some(allowance) = both.without_owner {
+                // Never a lighter proof than either side asks for.
+                if left.review_needed || right.review_needed {
+                    prop_assert_eq!(allowance, Allowance::GateAndReview);
+                }
+            }
+        }
+
+        #[test]
+        fn is_order_free_and_idempotent(a in settings(), b in settings()) {
+            prop_assert_eq!(a.stricter(b), b.stricter(a));
+            prop_assert_eq!(a.stricter(a), a);
+        }
+    }
+
+    #[test]
+    fn lists_combine_so_every_tick_and_the_smaller_size_limit_apply() {
+        let left = Settings {
+            checklist: Checklist {
+                ticked: Ticks::NONE.with(Risk::Visual).with(Risk::Size),
+                size_over: Some(300),
+            },
+            ..base()
+        };
+        let right = Settings {
+            checklist: Checklist {
+                ticked: Ticks::NONE.with(Risk::NewDependency),
+                size_over: Some(100),
+            },
+            ..base()
+        };
+        let both = left.stricter(right).checklist;
+        for risk in [Risk::Visual, Risk::NewDependency, Risk::Size] {
+            assert!(both.ticked.has(risk), "{risk:?}");
+        }
+        assert!(!both.ticked.has(Risk::NamedFolders));
+        assert_eq!(both.size_over, Some(100));
+        // A limit on one side only still applies.
+        let none = Settings {
+            checklist: Checklist {
+                ticked: Ticks::NONE,
+                size_over: None,
+            },
+            ..base()
+        };
+        assert_eq!(left.stricter(none).checklist.size_over, Some(300));
+    }
+
+    #[test]
+    fn the_looser_approve_loses() {
+        let risky = Settings {
+            approve: When::Risky,
+            ..base()
+        };
+        let never = Settings {
+            approve: When::Never,
+            ..base()
+        };
+        assert_eq!(never.stricter(risky).approve, When::Risky);
+        assert_eq!(never.stricter(base()).approve, When::Always);
+        assert_eq!(never.stricter(never).approve, When::Never);
+    }
+}

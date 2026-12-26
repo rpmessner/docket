@@ -2,7 +2,7 @@
 id: docket-yxv
 title: "Graph: spread the lines leaving a ticket and crossing a row"
 type: feature
-status: in_progress
+status: closed
 priority: 2
 parent: null
 blocked_by: []
@@ -11,9 +11,9 @@ supersedes: []
 discovered_from: null
 labels: ["design"]
 created: 2026-12-25
-closed: null
-close_reason: null
-stage: "review"
+closed: 2026-12-25
+close_reason: "Merged in #610: Graph lines leaving a ticket and crossing a row each get their own height"
+stage: "end"
 ---
 
 ## For you

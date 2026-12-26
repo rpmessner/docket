@@ -27,6 +27,10 @@ pub use file_stamp::FileStamp;
 pub mod control;
 #[cfg(feature = "window")]
 mod desktop;
+#[cfg(feature = "client")]
+mod journal_open;
+#[cfg(feature = "client")]
+pub use journal_open::{journal_dir, journal_options};
 #[cfg(feature = "window")]
 pub mod graph_input;
 #[cfg(feature = "client")]

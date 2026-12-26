@@ -381,6 +381,7 @@ mod model {
             Ok(Allowed::Records) => Verdict::RecordsOnly,
             Ok(Allowed::Personal) => Verdict::TypePersonal,
             Ok(Allowed::Prototyping) => Verdict::TypePrototyping,
+            Ok(Allowed::Settings(_)) => Verdict::SettingsAllowed,
             Err(why) => why.reason(),
         }
     }

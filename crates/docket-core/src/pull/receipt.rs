@@ -1,6 +1,7 @@
 //! Local v1 and paired remote v2 approval receipts. Never infer an approval from question history.
 mod explanation;
 mod store;
+pub use super::merge_settings::SettingsAllowed;
 use super::{
     pull_identity,
     signed::{
@@ -39,6 +40,9 @@ pub enum Verdict {
     TypePersonal,
     /// The project's type accepts the build and tests at this head, without review.
     TypePrototyping,
+    /// docket-n0r.3: the project follows its settings and they allow this merge at this head
+    /// without the owner. Reported with `why`.
+    SettingsAllowed,
     /// docket-p9m.10: approved, but the ticket the head branch names waits on an open ticket.
     /// Reported with `blockers`; never approved.
     Blocked,

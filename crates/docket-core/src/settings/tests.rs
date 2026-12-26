@@ -720,3 +720,37 @@ fn names_that_could_leave_the_settings_folders_are_refused() {
         assert!(store(dir.path()).rule_copy(bad, noon()).is_err(), "{bad:?}");
     }
 }
+
+// --- following the settings (docket-n0r.3) ---
+
+#[test]
+fn a_project_follows_its_settings_only_when_the_marker_file_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(dir.path());
+    assert!(!store.follows());
+    // Saving settings is not switching over.
+    save(&store, &["approve=risky"], None, noon());
+    assert!(!store.follows());
+    let marker = dir.path().join("settings/projects/scratch/follows");
+    assert_eq!(store.follows_path(), marker);
+    put(&marker, "follows\n").unwrap();
+    assert!(store.follows());
+    // Another project is unaffected.
+    assert!(!Store::at(dir.path(), "other").unwrap().follows());
+}
+
+#[test]
+fn an_existing_copy_is_read_without_ever_creating_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(dir.path());
+    save(&store, &["approve=risky"], None, noon());
+    assert!(store.existing_copy("scratch-1").unwrap().is_none());
+    assert!(!store.copy_path("scratch-1").exists());
+    store.rule_copy("scratch-1", noon()).unwrap();
+    let copy = store.existing_copy("scratch-1").unwrap().unwrap();
+    assert_eq!(copy.values.approve, When::Risky);
+    // A copy that can't be read is an error, never "no copy".
+    put(store.copy_path("scratch-2"), "{ not json").unwrap();
+    assert!(store.existing_copy("scratch-2").is_err());
+    assert!(store.existing_copy("../x").is_err());
+}

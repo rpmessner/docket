@@ -23,6 +23,7 @@ pub(super) struct Policy {
     protected: Vec<String>,
 }
 
+#[derive(Debug)]
 pub(super) struct FactoryPolicy {
     policy: Policy,
 }
@@ -157,6 +158,14 @@ impl FactoryPolicy {
 
     pub(super) const fn settings(&self) -> Settings {
         self.policy.settings
+    }
+
+    /// The same protected folders, judged under the project's own settings.
+    pub(super) fn under(&self, settings: Settings) -> Policy {
+        Policy {
+            settings,
+            protected: self.policy.protected.clone(),
+        }
     }
 
     pub(super) fn into_typed(self) -> Option<Policy> {

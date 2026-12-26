@@ -155,6 +155,8 @@ fn is_project(repo: &Registration, main: &Path) -> bool {
 }
 
 pub(crate) struct ProjectMergeSettings {
+    /// The registry key, which names the project's settings on this machine.
+    pub key: String,
     pub kind: String,
     pub protected: Option<Vec<String>>,
 }
@@ -183,6 +185,7 @@ fn read_project_merge_settings(main: &Path, dir: Option<&Path>) -> Option<Projec
         Some(paths) => {
             let Ok(paths) = paths.try_into() else {
                 return Some(ProjectMergeSettings {
+                    key: repo.key,
                     kind,
                     protected: None,
                 });
@@ -190,7 +193,11 @@ fn read_project_merge_settings(main: &Path, dir: Option<&Path>) -> Option<Projec
             Some(paths)
         }
     };
-    Some(ProjectMergeSettings { kind, protected })
+    Some(ProjectMergeSettings {
+        key: repo.key,
+        kind,
+        protected,
+    })
 }
 
 #[cfg(test)]

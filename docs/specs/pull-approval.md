@@ -26,6 +26,12 @@ The timestamp is metadata, not an independent grant of approval.
 Require integer 1, exact target URL, 40 lowercase hex characters equal to the
 single literal `--match-head-commit` argument, boolean true and the exact reason.
 
+**Settings allowed (docket-n0r.3).** A third allow, for a project that follows its
+settings: `"approved":true`, `"approved_at":null`, `"reason":"settings_allowed"`, the same
+six keys and pin rules; only the human `pull show` text names the setting and risks checked. Docket gives it only when the stricter of the ticket's rule
+copy and the saved Approve setting allows the pull request at the pinned head. A guard
+that does not accept the reason keeps refusing it.
+
 **Records only (docket-0my).** A second allow, opt-in per project
 ([decision 13](docket.md)): `"approved":true`, `"approved_at":null`,
 `"reason":"records_only"`, same pin rules. Docket gives it only for an open pull

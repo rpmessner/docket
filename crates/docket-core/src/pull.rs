@@ -1,5 +1,6 @@
 //! Durable, local pull decisions. Never open a question store.
 pub mod carry;
+pub(crate) mod merge_settings;
 pub(crate) mod merge_types;
 pub mod observations;
 pub mod receipt;
