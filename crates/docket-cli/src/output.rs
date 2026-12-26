@@ -206,6 +206,45 @@ pub(crate) fn json(value: &impl Serialize) -> io::Result<()> {
     serde_json::to_writer(&mut out, value)?;
     writeln!(out)
 }
+/// A filed or reused ask: the record's own fields plus `reused`.
+#[derive(Serialize)]
+struct Filed<'a, T: Serialize> {
+    #[serde(flatten)]
+    record: &'a T,
+    /// Only present when true, so a freshly filed record is byte-for-byte what `show` prints.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    reused: bool,
+}
+pub(crate) fn json_filed(record: &impl Serialize, reused: bool) -> io::Result<()> {
+    json(&Filed { record, reused })
+}
+/// The ticket waits on this pull request, which is the ask; nothing was filed.
+pub(crate) fn pull_is_the_ask(url: &str, as_json: bool) -> io::Result<()> {
+    if as_json {
+        #[derive(Serialize)]
+        struct Pull<'a> {
+            id: &'a str,
+            #[serde(rename = "pull")]
+            url: &'a str,
+            reused: bool,
+        }
+        return json(&Pull {
+            id: url,
+            url,
+            reused: true,
+        });
+    }
+    writeln!(
+        io::stdout().lock(),
+        "The ticket waits on {url}; that pull request is the ask. Nothing was filed."
+    )
+}
+pub(crate) fn reuse_note(id: &str) -> io::Result<()> {
+    writeln!(
+        io::stderr().lock(),
+        "reused open ask {id}; nothing new was filed"
+    )
+}
 pub(crate) fn sent_back(
     out: &mut impl Write,
     r: docket_core::pull::sent_back::Record,

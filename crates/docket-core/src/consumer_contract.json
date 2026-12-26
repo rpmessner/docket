@@ -33,6 +33,8 @@
     "capacity.launching[]": ["admission", "id", "ticket"],
     "capacity.launching[].admission": ["id"],
     "capacity.waiting[]": ["job", "ticket"],
+    "question new": ["reused"],
+    "step create": ["id", "reused"],
     "slot ask": ["state"],
     "slot redeem": ["launch", "state", "ticket"],
     "slot redeem.launch": ["admission", "id", "job", "ticket"],

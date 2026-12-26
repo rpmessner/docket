@@ -1,6 +1,7 @@
 use crate::{Args, CliError, output, usage};
 use docket_core::{
     Role,
+    ask::Outcome,
     steps::{Action, Context, Details, Extras, Instruction, OwnerStep, State, Steps},
 };
 use std::{
@@ -51,6 +52,20 @@ fn extras(args: &Args<'_>) -> io::Result<Extras> {
         evidence: args.step_evidence.clone(),
         details: Some(details),
     })
+}
+/// A step that copies or runs something names the machine that does it.
+fn require_machine(copy: Option<&str>, extras: &Extras) -> io::Result<()> {
+    let details = extras.details.as_ref();
+    let runs = details.is_some_and(|d| d.actions.iter().any(|a| a.run.is_some()));
+    let named = details
+        .and_then(|d| d.machine.as_deref())
+        .is_some_and(|m| !m.trim().is_empty());
+    if (copy.is_some() || runs) && !named {
+        return Err(usage(
+            "for --copy or --run add --machine <name>, for example --machine work_mac",
+        ));
+    }
+    Ok(())
 }
 fn show_context(out: &mut impl Write, context: &Context) -> io::Result<()> {
     for (name, values) in [
@@ -131,14 +146,43 @@ pub(super) fn run(args: &Args<'_>) -> Result<(), CliError> {
         }
         ("step create", [instruction]) => {
             crate::pull::wording::check_instruction(instruction, option("--copy"))?;
-            store.create_with_details(
-                option("--ticket"),
-                instruction,
-                option("--then").ok_or_else(|| usage("missing --then"))?,
-                option("--copy"),
-                &asker()?,
-                extras(args)?,
-            )?
+            let extras = extras(args)?;
+            require_machine(option("--copy"), &extras)?;
+            let then = option("--then").ok_or_else(|| usage("missing --then"))?;
+            let asker = asker()?;
+            let outcome = match option("--ticket") {
+                Some(ticket) => store.file_or_reuse(
+                    ticket,
+                    instruction,
+                    then,
+                    option("--copy"),
+                    &asker,
+                    extras,
+                )?,
+                // No ticket, no open ask to match.
+                None => Outcome::Filed(store.create_with_details(
+                    None,
+                    instruction,
+                    then,
+                    option("--copy"),
+                    &asker,
+                    extras,
+                )?),
+            };
+            let (row, reused) = match outcome {
+                Outcome::Filed(row) => (row, false),
+                Outcome::Reused(row) => (row, true),
+                Outcome::Pull(url) => {
+                    return output::pull_is_the_ask(&url, args.json).map_err(CliError::Stdout);
+                }
+            };
+            if args.json {
+                return output::json_filed(&row, reused).map_err(CliError::Stdout);
+            }
+            if reused {
+                output::reuse_note(&row.id)?;
+            }
+            row
         }
         ("step show", [id]) => store.show(id)?,
         (path, [id]) => {

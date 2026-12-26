@@ -41,6 +41,15 @@ mod tests {
     }
 
     #[test]
+    fn contract_lists_the_ask_filing_verbs_and_the_reused_field() {
+        let dir = tempfile::tempdir().unwrap();
+        let contract: Contract = json(dir.path(), &["contract", "--json"]);
+        assert!(contract.launcher_fields["question new"].contains(&"reused".into()));
+        let step = &contract.launcher_fields["step create"];
+        assert!(step.contains(&"id".into()) && step.contains(&"reused".into()));
+    }
+
+    #[test]
     fn guard_paths_keys_match_the_versioned_declaration() {
         let dir = tempfile::tempdir().unwrap();
         let actual: BTreeMap<String, Option<IgnoredAny>> =

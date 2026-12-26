@@ -1,6 +1,9 @@
 use super::herdr::asker;
-use super::{CliError, Questions, display, usage};
-use docket_core::question::{Draft, Kind};
+use super::{CliError, Questions, display_filed, output, usage};
+use docket_core::{
+    ask::Outcome,
+    question::{Draft, Kind},
+};
 use std::io::{self, Write};
 
 fn requests_pull_approval(title: Option<&str>, ask: Option<&str>, evidence: &[String]) -> bool {
@@ -85,11 +88,15 @@ pub(super) fn run(store: &Questions, mut args: &[String], json: bool) -> Result<
             "warning: missing recommendation (--recommendation)"
         )?;
     }
-    let question = match (draft.kind, design_options, supersedes) {
-        (Kind::Design, Some(mapping), previous) => store.create_design(draft, mapping, previous)?,
+    let design = match (draft.kind, design_options, supersedes) {
+        (Kind::Design, Some(mapping), previous) => Some((mapping, previous)),
         (Kind::Design, None, _) => return Err(usage("missing --design-options").into()),
-        (_, None, None) => store.create(draft)?,
+        (_, None, None) => None,
         _ => return Err(usage("--design-options and --supersedes require --kind design").into()),
     };
-    display(&question, json)
+    match store.file_or_reuse(draft, design)? {
+        Outcome::Filed(q) => display_filed(&q, json, false),
+        Outcome::Reused(q) => display_filed(&q, json, true),
+        Outcome::Pull(url) => output::pull_is_the_ask(&url, json).map_err(CliError::Stdout),
+    }
 }
