@@ -806,9 +806,8 @@ impl Store {
                 "{ticket:?} is not a usable ticket ID"
             )));
         }
-        read_json::<RuleCopy>(&self.copy_path(ticket)).map_err(|e| {
-            Error::Unreadable(format!("this build's rule copy can't be read: {e}"))
-        })
+        read_json::<RuleCopy>(&self.copy_path(ticket))
+            .map_err(|e| Error::Unreadable(format!("this build's rule copy can't be read: {e}")))
     }
 
     /// Saves the rules a build starts under, once. The copy is never replaced, and it takes the

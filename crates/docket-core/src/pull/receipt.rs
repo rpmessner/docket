@@ -1,6 +1,7 @@
 //! Local v1 and paired remote v2 approval receipts. Never infer an approval from question history.
 mod explanation;
 mod store;
+pub use super::merge_settings::SettingsAllowed;
 use super::{
     pull_identity,
     signed::{
@@ -11,7 +12,6 @@ use super::{
     valid_head,
 };
 pub use explanation::{ChangeCheck, MergeEvaluation, ProjectType, Requirement, TypedPolicy};
-pub use super::merge_settings::SettingsAllowed;
 use serde::{Deserialize, Serialize};
 pub(crate) use store::skills_checkout;
 pub use store::{

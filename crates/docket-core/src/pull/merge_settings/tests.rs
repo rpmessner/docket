@@ -50,7 +50,10 @@ fn allowed(copy: Settings, current: Settings, ticket: Ticket, pull: Pull) -> boo
 }
 
 // One table of cases; splitting it would scatter the rows.
-#[expect(clippy::too_many_lines, reason = "one table of cases; splitting scatters the rows")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table of cases; splitting scatters the rows"
+)]
 #[test]
 fn the_verdict_table() {
     struct Case {

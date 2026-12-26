@@ -552,12 +552,10 @@ fn a_followed_project_names_the_setting_and_risk_that_made_it_wait() {
     fixture.finished();
     let head = PullHead::new(HEAD, BRANCH, "main");
     let why = |path: &str| {
-        fixture
-            .store
-            .settings_waiting(head, || PullChanges {
-                body: Some(""),
-                files: file(path),
-            })
+        fixture.store.settings_waiting(head, || PullChanges {
+            body: Some(""),
+            files: file(path),
+        })
     };
     let why_dependency = why("Cargo.toml").expect("the dependency makes it wait");
     assert_eq!(why_dependency.value, "risky");
