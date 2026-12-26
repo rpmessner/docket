@@ -152,3 +152,37 @@ fn the_first_example_stays_visible_in_a_short_window() {
     let bar = s.bounds("Preview and save");
     assert!(f32::from(first.bottom()) <= f32::from(bar.top()));
 }
+
+#[test]
+fn the_size_limit_is_chosen_from_a_visible_list_of_values() {
+    let (mut s, _) = session_sized(1600., 900., "", None);
+    let root = s.dir.path().to_owned();
+    approve_step(&mut s);
+    for lines in [100, 200, 400, 800, 1600] {
+        assert!(s.visible(&format!("Size limit {lines}")), "{lines}");
+    }
+    assert!(!s.visible("Next size limit"));
+    assert!(!s.visible("Discard changes"));
+    click(&mut s, "Size limit 800");
+    // Choosing a value ticks the row and counts as an edit.
+    assert!(s.visible("Discard changes"));
+    click(&mut s, "Preview and save");
+    let dir = store_dir(&root).expect("the draft lives in the store");
+    let draft = fs::read_to_string(dir.join("draft.json")).expect("draft");
+    assert!(draft.contains("800"), "{draft}");
+    click(&mut s, "Save settings");
+    assert_eq!(saved_versions(&root), 1);
+}
+
+#[test]
+fn a_changed_approve_and_a_changed_size_offer_the_template_back() {
+    let (mut s, _) = session_sized(1600., 900., "", None);
+    approve_step(&mut s);
+    assert!(!s.visible("Use the template's risks"));
+    s.list_key("3");
+    assert!(s.visible("Use Always"));
+    click(&mut s, "Size limit 400");
+    assert!(s.visible("Use the template's risks"));
+    click(&mut s, "Use the template's risks");
+    assert!(!s.visible("Use the template's risks"));
+}

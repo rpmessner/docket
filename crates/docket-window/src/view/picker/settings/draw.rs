@@ -1,8 +1,8 @@
 //! Drawing the settings screen: a steps list, the pane of the selected step, "What will happen",
 //! and a bar for what to do with unsaved edits.
 use super::{
-    RISKS, Screen, Step, chosen, examples::examples, machine::State, options, step_differs,
-    template_name,
+    RISKS, SIZE_LIMITS, Screen, Step, chosen, examples::examples, machine::State, options,
+    step_differs, template_name,
 };
 use crate::view::picker::{Shell, Theme, kit, row, stack};
 use docket_core::{rules::Risk, settings::Direction};
@@ -79,7 +79,7 @@ fn tick(t: Theme, on: bool) -> Div {
         })
 }
 
-const fn step_label(step: Step) -> &'static str {
+pub(super) const fn step_label(step: Step) -> &'static str {
     match step {
         Step::Go => "Starting work (Go)",
         Step::Design => "Design",
@@ -232,12 +232,17 @@ impl Shell {
                     ),
             )
             .child(div().flex_1())
-            .when(wide, |d| {
-                d.child(muted(t, "The coordinator runs builds here"))
-            })
-            .when(s.versions > 0, |d| {
-                d.child(muted(t, "Saved here. Not on your other machines yet."))
-            })
+            .child(muted(
+                t,
+                match (wide, s.versions > 0) {
+                    (true, true) => {
+                        "The coordinator runs builds here \u{b7} Saved here. Not on your other machines yet."
+                    }
+                    (true, false) => "The coordinator runs builds here",
+                    (false, true) => "Saved here. Not on your other machines yet.",
+                    (false, false) => "",
+                },
+            ))
             .child(
                 kit::secondary(
                     t,
@@ -293,7 +298,7 @@ impl Shell {
                                 .child(muted(t, summary)),
                         )
                         .when(differs, |d| d.child(pill(t, "changed", t.colors[0])))
-                        .when(!wide, |d| d.child(muted(t, "\u{203a}")))
+                        .child(muted(t, "\u{203a}"))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.with_settings(cx, |screen| screen.select(step));
                         })),
@@ -351,7 +356,13 @@ impl Shell {
         if s.state == State::Loading {
             return col.child(muted(t, "Loading settings\u{2026}"));
         }
-        col = col.child(Self::step_pane(t, s, cx).when(short, |d| d.min_h_0().overflow_hidden()));
+        col = col.child(if short {
+            Self::step_pane(t, s, cx).min_h_0().overflow_hidden()
+        } else {
+            // The column scrolls, so the pane keeps its height instead of shrinking under the
+            // examples below it.
+            Self::step_pane(t, s, cx).flex_none()
+        });
         if s.step.editable() {
             col = col.child(Self::what_will_happen(t, s, short).flex_none());
         }
@@ -455,53 +466,72 @@ impl Shell {
             || "Template: no limit".to_owned(),
             |n| format!("Template: {n} lines"),
         );
+        let mut limits = row()
+            .gap_1()
+            .items_center()
+            .pl_6()
+            .child(muted(t, "Limit, in lines:"));
+        for (n, lines) in SIZE_LIMITS.into_iter().enumerate() {
+            limits = limits.child(
+                kit::secondary(
+                    t,
+                    ("settings-size-limit", n),
+                    lines.to_string().into(),
+                    (on && limit == Some(lines)).into(),
+                )
+                .px_2()
+                .map(crate::hit!(format!("Size limit {lines}")))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.with_settings(cx, |screen| screen.set_size(lines));
+                })),
+            );
+        }
         rows.child(
-            row()
-                .gap_2()
+            stack()
+                .gap_1()
                 .py_1()
                 .child(
                     row()
-                        .id("settings-size")
-                        .map(crate::hit!("Risk A pull request over a size"))
                         .gap_2()
-                        .cursor_pointer()
-                        .child(tick(t, on))
-                        .child(div().child(text))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.with_settings(cx, |screen| screen.toggle_risk(Risk::Size));
-                        })),
-                )
-                .child(div().flex_1())
-                .child(
-                    kit::secondary(t, "settings-size-next", "Next limit".into(), on.into())
-                        .px_2()
-                        .map(crate::hit!("Next size limit"))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.with_settings(cx, Screen::next_size);
-                        })),
-                )
-                .when(
-                    s.draft.checklist.size_over != template_limit
-                        || s.draft.checklist.ticked != s.base.checklist.ticked,
-                    |d| {
-                        d.child(muted(t, template_text)).child(
-                            kit::secondary(
-                                t,
-                                "settings-size-use",
-                                "Use this".into(),
-                                kit::State::Rest,
-                            )
-                            .px_2()
-                            .map(crate::hit!("Use the template's risks"))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.with_settings(cx, |screen| {
-                                    screen.use_template_size();
-                                });
-                            })),
+                        .child(
+                            row()
+                                .id("settings-size")
+                                .map(crate::hit!("Risk A pull request over a size"))
+                                .gap_2()
+                                .cursor_pointer()
+                                .child(tick(t, on))
+                                .child(div().child(text))
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.with_settings(cx, |screen| screen.toggle_risk(Risk::Size));
+                                })),
                         )
-                    },
+                        .child(div().flex_1())
+                        .when(
+                            s.draft.checklist.size_over != template_limit
+                                || s.draft.checklist.ticked != s.base.checklist.ticked,
+                            |d| {
+                                d.child(muted(t, template_text)).child(
+                                    kit::secondary(
+                                        t,
+                                        "settings-size-use",
+                                        "Use this".into(),
+                                        kit::State::Rest,
+                                    )
+                                    .px_2()
+                                    .map(crate::hit!("Use the template's risks"))
+                                    .on_click(cx.listener(
+                                        |s, _, _, cx| {
+                                            s.with_settings(cx, |screen| {
+                                                screen.use_template_size();
+                                            });
+                                        },
+                                    )),
+                                )
+                            },
+                        )
+                        .when(size_edited, |d| d.child(pill(t, "unsaved", t.accent))),
                 )
-                .when(size_edited, |d| d.child(pill(t, "unsaved", t.accent))),
+                .child(limits),
         )
     }
 
@@ -595,10 +625,7 @@ impl Shell {
                     line.direction,
                     Direction::Stricter | Direction::Looser
                 ));
-                block = block.child(div().child(format!(
-                    "{}: {} \u{2192} {}",
-                    line.setting, line.before, line.after
-                )));
+                block = block.child(div().child(super::say::line_words(line)));
             }
             pane = pane.child(block);
         }

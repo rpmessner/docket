@@ -16,6 +16,7 @@ use std::{
 mod draw;
 mod examples;
 mod machine;
+mod say;
 use machine::{Effect, Event, State};
 
 /// The steps the screen lists, in the order it lists them.
@@ -52,8 +53,8 @@ impl Step {
     }
 }
 
-/// The limits the size row steps through, in lines.
-const SIZE_LIMITS: [u64; 5] = [100, 200, 400, 800, 1600];
+/// The limits the size row offers, in lines.
+pub(super) const SIZE_LIMITS: [u64; 5] = [100, 200, 400, 800, 1600];
 
 #[derive(Clone)]
 pub(crate) struct Screen {
@@ -342,17 +343,11 @@ impl Screen {
         self.edit(&edits);
     }
 
-    /// Step the size limit to the next one in the list.
-    pub(super) fn next_size(&mut self) {
-        let now = self.draft.checklist.size_over;
-        let next = SIZE_LIMITS
-            .iter()
-            .copied()
-            .find(|limit| Some(*limit) > now)
-            .unwrap_or(SIZE_LIMITS[0]);
+    /// Count a pull request over `limit` lines as risky.
+    pub(super) fn set_size(&mut self, limit: u64) {
         let mut ticks = self.draft.checklist.ticked.clone();
         ticks.insert(Risk::Size);
-        self.edit(&[Edit::Ticks(ticks), Edit::SizeOver(Some(next))]);
+        self.edit(&[Edit::Ticks(ticks), Edit::SizeOver(Some(limit))]);
     }
 
     pub(super) fn use_template_size(&mut self) {
