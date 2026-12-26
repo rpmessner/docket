@@ -123,16 +123,17 @@ fn a_looser_choice_previews_as_looser_and_a_stricter_one_as_stricter() {
 
 #[test]
 fn a_failed_save_says_so_and_keeps_the_edits() {
-    use std::os::unix::fs::PermissionsExt;
     let (mut s, _) = session(1600., "", None);
     let root = s.dir.path().to_owned();
     approve_step(&mut s);
     s.list_key("3");
     s.list_key("enter");
     let dir = store_dir(&root).expect("the draft lives in the store");
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).expect("lock");
+    // A file where the versions folder belongs makes the write fail on any platform.
+    let blocker = dir.join("versions");
+    fs::File::create(&blocker).expect("block");
     click(&mut s, "Save settings");
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).expect("unlock");
+    fs::remove_file(&blocker).expect("unblock");
     assert_eq!(saved_versions(&root), 0);
     // The edits are still there to preview again.
     assert!(s.visible("Preview and save"));
